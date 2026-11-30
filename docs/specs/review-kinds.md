@@ -26,15 +26,18 @@ Until this spec every pull request outside a narrow low-risk lane needed a poste
 | --- | --- | --- |
 | Diagram source | an `.html` or `.htm` file directly in `docs/diagrams/` | docs + ui |
 | UI | extension `.tsx`, `.jsx`, `.vue`, `.svelte`, `.astro`, `.html`, `.htm`, `.css`, `.scss`, `.sass`, `.less`; a `tailwind.config.*` file; a design-token file (`tokens.*`, `design-tokens.*`, `*.tokens.json`, or any file in a `tokens/` or `design-tokens/` folder) | ui + code + security |
-| Instruction | a file named `SKILL.md`, `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`, or `CLAUDE.*.md` / `AGENTS.*.md`; any file in a `rules/` folder; any file in the top-level `agents/` folder; any file under `.claude/`, `.codex/`, `.agents/`, `.specify/`, `.cursor/`, `.gemini/`; Markdown inside a `skills/` folder, except a `skills/help/references/` folder | code + security |
+| Instruction | a file named `SKILL.md`, `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`, or `CLAUDE.*.md` / `AGENTS.*.md`; `copilot-instructions.md`, `*.instructions.md`, `*.prompt.md`, `*.agent.md`, `*.chatmode.md`; any file in a `rules/`, `agents/`, `commands/` or `prompts/` folder; any file under `.github/`, `.claude/`, `.codex/`, `.agents/`, `.specify/`, `.cursor/`, `.gemini/`; Markdown inside a `skills/` folder, except a `skills/help/references/` folder | code + security |
 | Tests and evals | any file in a `tests/`, `test/` or `evals/` folder | code + security |
+| Tool folders | any file in a `scripts/`, `hooks/` or `bin/` folder, whatever its extension | code + security |
 | Plugin manifest | `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.antigravity-plugin/plugin.json` | docs when modified only in its top-level `"version"`, else code + security |
 | Plugin catalog | `.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json` | docs when modified only in existing entries' `source.ref` (to a release tag) and descriptions, else code + security |
 | Docs | extension `.md`, `.mdx`, `.markdown`, `.rst`, `.adoc`, `.txt`; raster images (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`); a root `LICENSE`, `NOTICE` or `AUTHORS` file | docs |
 | Everything else | scripts, hooks, workflows, configuration, `.svg`, files with no known extension, and any status other than added, modified, removed or renamed (a mode change, a copy) | code + security |
 
-Rules, in order, the first that matches wins: manifest, catalog, tests and evals, instruction, diagram source, UI, docs, everything else (a catalog under `.agents/` is a catalog, not an instruction file). Names compare case-insensitively.
+Rules, in order, the first that matches wins: manifest, catalog, tests and evals, tool folders, instruction, diagram source, UI, docs, everything else (a catalog under `.agents/` is a catalog, not an instruction file). Names compare case-insensitively.
 
+- **Location and role before extension** (code and security review of this pull request, 30/11/2026): a Markdown file under `.github/`, in a tool folder or named as an agent, prompt or instruction file configures a tool or an agent, so it is never docs.
+- **A regular file only.** A docs or diagram file, and a manifest or catalog under its docs condition, counts as docs only when it is a regular file (git mode `100644`) on each side it exists (the head for an added file, the base for a removed one, both for a modified one, the old name at the base and the new name at the head for a rename), read from the git tree API at the merge base and the head. A symlink, an executable, a submodule, a truncated tree or a mode that cannot be read gives code + security.
 - **The docs kind** is required only when the floor has no code kind. A pull request that touches code and docs gets code + security; the code review reads the docs in it.
 - **An unknown file list** (the compare API fails, or lists 300 files or more) gives the floor code + security, with a line that says why. A manifest or catalog whose content cannot be read is code + security.
 - **The release record** (`docs/specs/release-X.Y.Z.md`) and the spec index are Markdown, so they are docs whatever they change; the strict post-release condition no longer decides the review kind, and `merge_check.py` drops the lane's release-record and index checks (decision 6).
@@ -88,3 +91,6 @@ The Reviews section of `CLAUDE.md` and `review-gate` "Pull requests" rule 4 stop
 | A8 | `add=security` in the router marker of a docs-only pull request | floor `docs security` |
 | A9 | `review_route.py --kind docs` | the `docs-review` owner when available, else the code-review pick |
 | A10 | Only `docs/diagrams/x.html` (with or without `README.md`) changes | floor `docs ui`; a script beside it makes it `code security ui` |
+| A11 | `.github/copilot-instructions.md`, `.github/pull_request_template.md`, `scripts/notes.md`, `hooks/x.md` or `docs/a.prompt.md` changes | floor `code security` |
+| A12 | `README.md` becomes a symlink or executable, or its mode cannot be read | floor `code security` |
+| A13 | `review_route.py` with any two kinds (`security,docs`, `code,docs`) | one row per kind; only `code,security` can share one run |

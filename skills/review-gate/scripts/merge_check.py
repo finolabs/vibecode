@@ -208,7 +208,12 @@ TOKEN_FILE = re.compile(r"(?:design-)?tokens(?:\.[a-z0-9]+)+|.+\.tokens\.json")
 DOC_EXTENSIONS = {".md", ".mdx", ".markdown", ".rst", ".adoc", ".txt", ".png", ".jpg", ".jpeg", ".gif", ".webp"}
 DOC_ROOT_NAMES = {"license", "notice", "authors"}
 INSTRUCTION_NAMES = {"skill.md", "claude.md", "agents.md", "gemini.md"}
-INSTRUCTION_FOLDERS = {".claude", ".codex", ".agents", ".specify", ".cursor", ".gemini"}
+INSTRUCTION_FOLDERS = {".claude", ".codex", ".agents", ".specify", ".cursor", ".gemini", ".github", "agents", "commands",
+                       "prompts"}
+INSTRUCTION_FILE = re.compile(r"(?:claude|agents)\..+\.md|.+\.(?:instructions|prompt|agent|chatmode)\.md|copilot-instructions\.md")
+# A file in these folders runs or configures a tool, whatever its extension (Codex review of PR 411).
+CODE_FOLDERS = {"scripts", "hooks", "bin"}
+REGULAR = "100644"  # the only git mode a docs file may have on each side: no symlink, executable or submodule
 TEST_FOLDERS = {"tests", "test", "evals"}
 STATUSES = {"added", "modified", "removed", "renamed"}
 FLOOR_CAP = 3  # files named per class on the kinds line
@@ -228,8 +233,10 @@ def path_class(name):
         return "catalog", CODE
     if any(part in TEST_FOLDERS for part in folders):
         return "tests", CODE
-    if (base in INSTRUCTION_NAMES or re.fullmatch(r"(?:claude|agents)\..+\.md", base) or "rules" in folders
-            or folders[:1] == ["agents"] or any(part in INSTRUCTION_FOLDERS for part in folders)
+    if any(part in CODE_FOLDERS for part in folders):
+        return "code", CODE
+    if (base in INSTRUCTION_NAMES or INSTRUCTION_FILE.fullmatch(base) or "rules" in folders
+            or any(part in INSTRUCTION_FOLDERS for part in folders)
             or ("skills" in folders and extension in {".md", ".mdx", ".markdown"}
                 and not folded.startswith("skills/help/references/"))):
         return "instruction", CODE
@@ -244,9 +251,23 @@ def path_class(name):
     return "code", CODE
 
 
-def file_kinds(entry, read):
+def regular_file(entry, name, mode):
+    """Whether `name` is a regular, non-executable file (git mode 100644) on each side the entry has it."""
+    status = entry.get("status")
+    if name == entry.get("filename"):
+        sides = {"added": ("head",), "removed": ("base",), "renamed": ("head",)}.get(status, ("base", "head"))
+    else:  # a rename's old name exists at the base only
+        sides = ("base",)
+    try:
+        return mode is not None and all(mode(name, side) == REGULAR for side in sides)
+    except Exception:  # an unreadable mode is not proof of a regular file
+        return False
+
+
+def file_kinds(entry, read, mode=None):
     """(class, kinds) for one compare entry; a renamed file is classified under both names, and anything uncertain is
-    code + security. Manifests and catalogs are docs only under the former lane's strict conditions."""
+    code + security. Manifests and catalogs are docs only under the former lane's strict conditions, and a docs or
+    diagram file only as a regular file: `mode(path, side)` gives its git mode, and without it nothing is docs."""
     if not isinstance(entry, dict) or entry.get("status") not in STATUSES:
         return "code", CODE
     names = [entry.get("filename")]
@@ -262,20 +283,23 @@ def file_kinds(entry, read):
             except (Unknown, OSError, ValueError, TypeError):
                 strict = False
             label, more = ("docs", frozenset(("docs",))) if strict else (label, CODE)
+        if "docs" in more and not regular_file(entry, name, mode):
+            label, more = "mode", (more - {"docs"}) | CODE
         found.append(label)
         kinds |= more
     label = next((item for item in found if item not in ("docs", "diagram")), found[0] if found else "docs")
     return label, frozenset(kinds)
 
 
-def required_kinds(files, read):
+def required_kinds(files, read, mode=None):
     """(kinds, reasons): the floor of review kinds for a changed-file list (docs/specs/review-kinds.md). `read(path,
-    side)` returns a manifest's or catalog's text at "base" or "head". The docs kind stands only without code."""
+    side)` returns a manifest's or catalog's text at "base" or "head", `mode(path, side)` a file's git mode there.
+    The docs kind stands only without code."""
     if not isinstance(files, list) or not files:
         return set(CODE), ["unknown: no changed files listed"]
     kinds, by_class = set(), {}
     for entry in files:
-        label, more = file_kinds(entry, read)
+        label, more = file_kinds(entry, read, mode)
         kinds |= more
         if label != "docs":
             name = entry.get("filename") if isinstance(entry, dict) else None
@@ -867,6 +891,15 @@ def compare(repo, base, head):
     return files, merge_base
 
 
+def tree_modes(repo, ref):
+    """{path: git mode} for every file at `ref`; a truncated tree is unknown."""
+    data = json.loads(gh("api", f"repos/{repo}/git/trees/{ref}?recursive=1"))
+    tree = data.get("tree") if isinstance(data, dict) else None
+    if data.get("truncated") is not False or not isinstance(tree, list):
+        raise Unknown("the git tree API did not list every file")
+    return {item["path"]: item.get("mode") for item in tree if isinstance(item, dict) and isinstance(item.get("path"), str)}
+
+
 def file_at(repo, path, ref):
     return gh("api", "-H", "Accept: application/vnd.github.raw+json", f"repos/{repo}/contents/{path}?ref={ref}")
 
@@ -962,7 +995,13 @@ def main(argv=None):
             except (Unknown, KeyError, ValueError, TypeError):
                 return set(CODE), ["unknown: the changed files could not be listed"]
             refs = {"base": files_cache[0][1], "head": pr["headRefOid"]}
-            return required_kinds(files, lambda path, side: file_at(args.repo, path, refs[side]))
+            modes = {}
+
+            def mode(path, side):
+                if side not in modes:
+                    modes[side] = tree_modes(args.repo, refs[side])
+                return modes[side].get(path)
+            return required_kinds(files, lambda path, side: file_at(args.repo, path, refs[side]), mode)
 
         if args.lane or args.kinds:
             print(f"head {pr['headRefOid']}")

@@ -207,6 +207,17 @@ class RouteTest(unittest.TestCase):
         # --lane is an alias of --kind docs.
         self.assertEqual(self.pick(text, lane=True), self.pick(text, kinds=("docs",)))
 
+    def test_any_pair_of_kinds_routes_without_a_combined_code_pair(self):
+        """Codex review of PR 411 finding 3: `security,docs` (an added kind) must route, not raise KeyError."""
+        text = host() + matrix(code="codex", security="codex")
+        for kinds in (("security", "docs"), ("code", "docs"), ("docs", "ui"), ("security", "ui")):
+            with self.subTest(kinds=kinds):
+                rows = self.pick(text, kinds=kinds)
+                self.assertEqual(len(rows), 2)
+                self.assertFalse(any(reason.endswith("-one-run-two-comments") for _, _, reason in rows))
+        self.assertTrue(all(reason.endswith("-one-run-two-comments")
+                            for _, _, reason in self.pick(text, kinds=("code", "security"))))
+
     def test_same_family_fresh_context_disclosure(self):
         rows = self.pick(host(("claude",)))
         self.assertEqual({r[0] for r in rows}, {"claude"})

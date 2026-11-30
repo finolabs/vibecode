@@ -61,6 +61,12 @@ if args[0] == 'pr':
 elif args[0] == 'api' and '/compare/' in args[1]:
     files = [{'filename': name, 'status': 'modified'} for name in os.environ['FAKE_FILES'].split(',')]
     print(json.dumps({'merge_base_commit': {'sha': 'c' * 40}, 'files': files}))
+elif args[0] == 'api' and '/git/trees/' in args[1]:
+    modes = os.environ.get('FAKE_MODES', '')
+    override = dict(item.split('=', 1) for item in modes.split(',') if '=' in item)
+    tree = [{'path': name, 'type': 'blob', 'mode': override.get(name, '100644')}
+            for name in os.environ['FAKE_FILES'].split(',')]
+    print(json.dumps({'tree': tree, 'truncated': modes == 'truncated'}))
 elif args[0] == 'api' and '/contents/' in args[-1]:
     endpoint = args[-1]
     if len(args) > 2:  # the low-risk lane reads raw manifest content
@@ -94,7 +100,7 @@ def contents_file(content):
             "content": base64.encodebytes(raw).decode("ascii")}
 
 
-def run_cli(data, *extra, files="CHANGELOG.md", base_files=None, base=None, head_files=None, cwd=None):
+def run_cli(data, *extra, files="CHANGELOG.md", base_files=None, base=None, head_files=None, cwd=None, modes=""):
     """Serve base/head contents through fake gh; run without creating any git repository.
 
     Strings/bytes become file responses, dictionaries model API responses or errors,
@@ -114,7 +120,8 @@ def run_cli(data, *extra, files="CHANGELOG.md", base_files=None, base=None, head
                         .replace("@CONTENTS@", json.dumps(json.dumps(contents))))
         fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
         env = {"PATH": f"{bin_dir}{os.pathsep}{os.defpath}", "FAKE_FILES": files,
-               "FAKE_BASE": BASE if base is None else base, "GIT_CEILING_DIRECTORIES": tmp}
+               "FAKE_BASE": BASE if base is None else base, "GIT_CEILING_DIRECTORIES": tmp,
+               "FAKE_MODES": modes}
         return subprocess.run([sys.executable, "-I", str(SCRIPT), "7", "--repo", "acme/demo", *extra],
                               capture_output=True, text=True, env=env, cwd=cwd or tmp)
 
@@ -265,7 +272,7 @@ class MergeCheckTest(unittest.TestCase):
             return json.dumps(data)
         def check(head, path=".claude-plugin/marketplace.json"):
             texts = {"base": base, "head": head}
-            return mc.required_kinds([{"filename": path, "status": "modified"},
+            return kinds_of([{"filename": path, "status": "modified"},
                                       {"filename": "README.md", "status": "modified"}],
                                      lambda name, side: texts[side])[0] == {"docs"}
         self.assertTrue(check(pinned(ref="v0.1.3")))
@@ -280,13 +287,13 @@ class MergeCheckTest(unittest.TestCase):
         strict = json.loads(base); strict["plugins"][0]["strict"] = True
         loose = json.loads(json.dumps(strict)); loose["plugins"][0]["strict"] = 1
         texts = {"base": json.dumps(strict), "head": json.dumps(loose)}
-        self.assertEqual(mc.required_kinds([{"filename": ".claude-plugin/marketplace.json", "status": "modified"}],
+        self.assertEqual(kinds_of([{"filename": ".claude-plugin/marketplace.json", "status": "modified"}],
                                            lambda name, side: texts[side])[0], {"code", "security"})
         # An unchanged ref that is not a tag does not block another entry's pin.
         branch = json.loads(base); branch["plugins"][1]["source"]["ref"] = "main"
         moved = json.loads(json.dumps(branch)); moved["plugins"][0]["source"]["ref"] = "v0.1.3"
         texts = {"base": json.dumps(branch), "head": json.dumps(moved)}
-        self.assertEqual(mc.required_kinds([{"filename": ".claude-plugin/marketplace.json", "status": "modified"}],
+        self.assertEqual(kinds_of([{"filename": ".claude-plugin/marketplace.json", "status": "modified"}],
                                            lambda name, side: texts[side])[0], {"docs"})
 
     def test_a_manifest_bump_keeps_json_types(self):
@@ -300,7 +307,7 @@ class MergeCheckTest(unittest.TestCase):
         read = lambda path, side: texts[side]
         ok = [{"filename": "CHANGELOG.md", "status": "modified"},
               {"filename": ".claude-plugin/plugin.json", "status": "modified"}]
-        self.assertEqual(mc.required_kinds(ok, read)[0], {"docs"})
+        self.assertEqual(kinds_of(ok, read)[0], {"docs"})
         for bad in (
             {"filename": "CLAUDE.md", "status": "modified"},
             {"filename": "skills/x/SKILL.md", "status": "modified"},
@@ -308,11 +315,11 @@ class MergeCheckTest(unittest.TestCase):
             {"filename": "CHANGELOG.md", "status": "renamed", "previous_filename": "skills/x/SKILL.md"},
             {"filename": "CHANGELOG.md", "status": "changed"},
         ):
-            self.assertEqual(mc.required_kinds(ok + [bad], read)[0], {"code", "security"}, bad)
+            self.assertEqual(kinds_of(ok + [bad], read)[0], {"code", "security"}, bad)
         # A release record and the spec index are Markdown: docs whatever they change.
         records = [{"filename": "docs/specs/release-0.3.0.md", "status": "modified"},
                    {"filename": "docs/specs/index.md", "status": "modified"}]
-        self.assertEqual(mc.required_kinds(records, no_read)[0], {"docs"})
+        self.assertEqual(kinds_of(records, no_read)[0], {"docs"})
 
     def test_a_manifest_qualifies_only_for_its_top_level_version(self):
         base = '{"name": "demo", "version": "0.1.2", "author": {"name": "x"}}'
@@ -636,16 +643,24 @@ def no_read(path, side):
     raise AssertionError(f"read {path} at {side}")
 
 
+def regular(path, side):
+    return "100644"
+
+
+def kinds_of(entries, read, mode=regular):
+    return mc.required_kinds(entries, read, mode)
+
+
 class ReviewKindsTest(unittest.TestCase):
     """docs/specs/review-kinds.md (owner decisions 29/11/2026): the review kinds follow the pull request's content."""
 
-    def floor(self, entries, read=no_read):
-        return mc.required_kinds(entries, read)[0]
+    def floor(self, entries, read=no_read, mode=regular):
+        return kinds_of(entries, read, mode)[0]
 
     def test_docs_only_needs_one_docs_review(self):
         for name in ("README.md", "CHANGELOG.md", "docs/specs/x.md", "docs/how-it-compares.md", "PRIVACY.md",
                      "skills/help/references/map.md", "skills/help/references/skills/review-gate.md",
-                     "assets/banner.png", "LICENSE", ".github/pull_request_template.md", "notes/a.txt"):
+                     "assets/banner.png", "LICENSE", "notes/a.txt"):
             with self.subTest(name=name):
                 self.assertEqual(self.floor(files(name)), {"docs"})
         self.assertEqual(self.floor(files("README.md", "docs/a.md") + files("docs/b.md", status="added")
@@ -658,6 +673,48 @@ class ReviewKindsTest(unittest.TestCase):
                      "skills/review-gate/references/merge-check.md", "skills/help/SKILL.md"):
             with self.subTest(name=name):
                 self.assertEqual(self.floor(files(name)), {"code", "security"})
+
+    def test_location_and_role_are_never_docs(self):
+        """Codex review of PR 411 finding 1: a Markdown file is not docs where it configures an agent or a tool."""
+        for name in (".github/pull_request_template.md", ".github/copilot-instructions.md",
+                     ".github/instructions/a.instructions.md", ".github/prompts/a.prompt.md", "docs/a.prompt.md",
+                     "x.agent.md", "a.chatmode.md", "scripts/notes.md", "hooks/readme.md", "bin/tool.md",
+                     "skills/x/scripts/help.md", "plugins/p/agents/x.md", "commands/go.md", "plugin/hooks/hooks.md"):
+            with self.subTest(name=name):
+                self.assertEqual(self.floor(files(name)), {"code", "security"})
+
+    def test_a_docs_file_needs_a_regular_mode_on_each_side(self):
+        """Codex review of PR 411 finding 2: a symlink or an executable or unknown mode is never docs."""
+        def modes(head="100644", base="100644"):
+            def read(path, side):
+                value = {"head": head, "base": base}[side]
+                if isinstance(value, Exception):
+                    raise value
+                return value
+            return read
+        self.assertEqual(self.floor(files("README.md"), mode=modes()), {"docs"})
+        for mode in (modes(head="120000"), modes(head="100755"), modes(base="100755"), modes(base="120000"),
+                     modes(head=None), modes(head=mc.Unknown("truncated")), modes(head="160000")):
+            self.assertEqual(self.floor(files("README.md"), mode=mode), {"code", "security"})
+        self.assertEqual(mc.required_kinds(files("README.md"), no_read)[0], {"code", "security"})
+        # An added file has no base side, a removed one no head side; a rename reads its old name at the base.
+        self.assertEqual(self.floor(files("docs/a.md", status="added"), mode=modes(base=AssertionError("base"))),
+                         {"docs"})
+        self.assertEqual(self.floor(files("docs/a.md", status="removed"), mode=modes(head=AssertionError("head"))),
+                         {"docs"})
+        seen = []
+        def record(path, side):
+            seen.append((path, side))
+            return "100644"
+        moved = [{"filename": "docs/b.md", "previous_filename": "docs/a.md", "status": "renamed"}]
+        self.assertEqual(self.floor(moved, mode=record), {"docs"})
+        self.assertEqual(sorted(set(seen)), [("docs/a.md", "base"), ("docs/b.md", "head")])
+        self.assertTrue({"code", "security"} <= self.floor(files("docs/diagrams/x.html"), mode=modes(head="120000")))
+        # A manifest bump is docs only as a regular file.
+        base = '{"name": "demo", "version": "0.1.2"}'
+        texts = {"base": base, "head": base.replace("0.1.2", "0.1.3")}
+        self.assertEqual(self.floor(files(".claude-plugin/plugin.json"), lambda p, s: texts[s], modes(head="120000")),
+                         {"code", "security"})
 
     def test_scripts_hooks_and_tests_count_as_code(self):
         for name in ("scripts/a.py", "skills/x/scripts/run.sh", ".claude-plugin/hooks.json",
@@ -722,7 +779,7 @@ class ReviewKindsTest(unittest.TestCase):
         self.assertEqual(self.floor(files(manifest), broken), {"code", "security"})
 
     def test_reasons_name_the_files_that_raised_the_floor(self):
-        kinds, reasons = mc.required_kinds(files("README.md", "web/app.tsx", "scripts/a.py"), no_read)
+        kinds, reasons = kinds_of(files("README.md", "web/app.tsx", "scripts/a.py"), no_read)
         self.assertTrue(any("web/app.tsx" in reason for reason in reasons), reasons)
         self.assertTrue(any("scripts/a.py" in reason for reason in reasons), reasons)
         self.assertFalse(any("README.md" in reason for reason in reasons), reasons)
@@ -822,6 +879,10 @@ class ReviewKindsTest(unittest.TestCase):
         self.assertIn("LANE OK", result.stdout)
         result = run_cli(pr(), "--lane", files="CHANGELOG.md,CLAUDE.md")
         self.assertEqual(result.returncode, 1, result.stdout)
+        result = run_cli(pr(), "--kinds", files="CHANGELOG.md,docs/a.md", modes="docs/a.md=120000")
+        self.assertIn("kinds: code security", result.stdout)
+        result = run_cli(pr(), "--kinds", files="CHANGELOG.md", modes="truncated")
+        self.assertIn("kinds: code security", result.stdout)
 
     def test_cli_merge_check_enforces_the_floor(self):
         docs_only = pr(comments=[comment(marker("docs", "APPROVE") + "\nreport")])

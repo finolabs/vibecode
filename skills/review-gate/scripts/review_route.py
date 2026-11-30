@@ -405,7 +405,7 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
     # The low-risk lane folded into the docs kind (docs/specs/review-kinds.md decision 6): `lane` is one docs review.
     kinds = ("docs",) if lane else kinds
     picks = {kind: choose(kind) for kind in kinds}
-    combined = len(picks) == 2 and picks["code"][0] == picks["security"][0]
+    combined = set(picks) == {"code", "security"} and picks["code"][0] == picks["security"][0]
     rows = []
     for kind in kinds:
         family, reason = picks[kind]
