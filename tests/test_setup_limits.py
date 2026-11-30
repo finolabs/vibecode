@@ -379,6 +379,26 @@ class EntryAndVocabularyTests(unittest.TestCase):
             text = "\n".join(line for line in path.read_text(errors="ignore").splitlines() if "no alias" not in line)
             self.assertNotRegex(text, retired, str(path.relative_to(ROOT)))
 
+    def test_live_specs_name_the_new_commands(self):
+        # Release records keep the names of their time; a design spec that still shows an old
+        # form must say so in a historical note, and every other spec uses the new commands.
+        retired = re.compile(r"setup`?\s+add\b|setup`? check\b|\$setup add\b|\$setup check\b")
+        historical = {"setup-restructure.md": "Historical command names", "agent-levels.md": "command names of its time"}
+        for path in sorted((ROOT / "docs/specs").glob("*.md")):
+            if path.name.startswith("release-"):
+                continue
+            text = path.read_text()
+            if path.name in historical:
+                self.assertIn(historical[path.name], text, path.name)
+                self.assertIn("/setup doctor", text, path.name)
+            else:
+                stale = [n for n, line in enumerate(text.splitlines(), 1) if retired.search(line)]
+                self.assertEqual(stale, [], path.name)
+
+    def test_dashboard_hint_names_the_setup_command(self):
+        text = (ROOT / "skills/status/assets/dashboard.js").read_text()
+        self.assertIn("project settings need setup again (/setup delegation).", text)
+
     def test_removed_skills_are_gone_and_scripts_moved(self):
         for name in ("fnl-setup-instructions", "fnl-scan-agents", "fnl-set-mode"):
             self.assertFalse((ROOT / "skills" / name).exists(), name)

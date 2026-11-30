@@ -17,8 +17,8 @@ content must be transcribed from images, video or audio.
 
 - One matrix, one stored section, replacing both `## Agent roles` and `## Agent levels` (the owner chose a new stored
   section over keeping three sections behind one setup flow).
-- It is set at user scope in `/setup add delegation`, which absorbs `/setup add roles` for the assignments; `add
-  roles` keeps only review posting (the verified ability to post) until a later release folds it in.
+- It is set at user scope in `/setup delegation`, which absorbs `/setup roles` for the assignments; `roles`
+  keeps only review posting (the verified ability to post) until a later release folds it in.
 - Until this exists, the owner's host config carries the work-type preference as one paragraph under `## Coordinators and
   reach`, read by agent judgment only.
 
@@ -86,8 +86,8 @@ answer and makes deviation visible, without turning a preference into a block.
   `CLAUDE.md`, fourth scoped exception, now a removal note): no procedure runs it, and its code in `judge.py` is removed
   in the pull request that follows, after which no matrix state makes the plugin call a judge endpoint.
 - `## Agent levels` is no longer read from 0.3.1 (it stayed readable without a matrix until then; the old global ledger
-  lines were removed in 0.2.5), and `## Agent roles` is no longer read from 0.2.6; `/setup check` reports either one without a matrix as
-  `roles: missing` or `levels: missing`, and one beside a matrix in its legacy host settings row, with the fix `/setup add delegation`. `matrix_setup.py migrate` previews the matrix built from the old sections and, after a yes, writes
+  lines were removed in 0.2.5), and `## Agent roles` is no longer read from 0.2.6; `/setup doctor` reports either one without a matrix as
+  `roles: missing` or `levels: missing`, and one beside a matrix in its legacy host settings row, with the fix `/setup delegation`. `matrix_setup.py migrate` previews the matrix built from the old sections and, after a yes, writes
   it with a backup and removes the old two in one atomic write. The mapping is explicit, not "lossless by backup":
   each `- code review|security review|navigator: <agent>` line becomes `roles code-review|security-review|navigator` on that agent's line (an agent
   named only in roles gets a line with the levels it had or, with none recorded, `levels 1-5` shown in the preview for the user to
@@ -116,7 +116,7 @@ the same table. The session-start line keeps its current summary of roles.
 
 `matrix_setup.py` in `skills/setup/scripts/`, built like the former `levels_setup.py` (removed in 0.3.1): `validate`, `preview`, `apply` (backup,
 SHA-256 digest, 60-minute expiry, section-only atomic write, symlink refusal), `show`, `migrate`, `candidates` (the
-existing command listing extra Claude Code commands). It runs no command. `/setup add delegation` asks once per
+existing command listing extra Claude Code commands). It runs no command. `/setup delegation` asks once per
 agent for levels, types, model and roles in one pass, shows the preview and writes only after a neutral yes.
 
 ## Routing query
@@ -163,8 +163,8 @@ is skipped and the report says why.
 
 ## Settled and provisional
 
-Settled by the owner: one stored section replacing the two old ones; setup in `/setup add delegation`; review posting
-stays in `/setup add roles` for now; the interim paragraph in the host config.
+Settled by the owner: one stored section replacing the two old ones; setup in `/setup delegation`; review posting
+stays in `/setup roles` for now; the interim paragraph in the host config.
 
 Provisional (proposed by this design, pending the owner): the ledger records and warns but never refuses an off-order
 dispatch; a model not allowed on this machine is kept and reported as unverified rather than refused.

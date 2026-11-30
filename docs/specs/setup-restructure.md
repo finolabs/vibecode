@@ -2,6 +2,8 @@
 
 Status: implemented; release 0.2.0 core, features, Quick/Advanced companions and guarded instructions writer have local tests; live-host interviews and Codex word passing remain unverified.
 
+Historical command names: since 0.3.5 (owner decisions, 28/11/2026) a feature opens as `/setup <feature>` and the read-only check is `/setup doctor`; the `add <feature>` and `check` forms below record the 0.2.0 design and no longer work.
+
 ## Why
 
 Reading `setup` and `fnl-setup-instructions` on 2026-11-07, against what the plugin now does, showed seven problems:

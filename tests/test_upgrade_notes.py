@@ -259,8 +259,11 @@ class NotesSchemaTest(unittest.TestCase):
         items = {item['id']: item for entry in u.parse_notes(json.loads(NOTES.read_text())) for item in entry['items']}
         note = items['0.3.5/setup-commands']
         self.assertEqual(note['kind'], 'rename')
-        for phrase in ('no alias', '/setup <feature>', '/setup <feature>', '/setup doctor', '/setup doctor'):
-            self.assertIn(phrase, note['text'])
+        self.assertIn('no alias', note['text'])
+        # Each old spelling must be named with its new one, so the note maps both changes.
+        self.assertIn('type /setup <feature>', note['text'])
+        self.assertIn('instead of /setup add <feature>', note['text'])
+        self.assertIn('/setup doctor instead of /setup check', note['text'])
 
     def test_release_version_needs_an_entry(self):
         notes = u.parse_notes(json.loads(NOTES.read_text()))
