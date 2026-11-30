@@ -167,7 +167,7 @@ the preferred set.
 - `ledger.py summary` shows, per agent, the share of dispatches at rank 1, at a lower rank and outside the set, counted only over the dispatches that recorded a `pick_rank` (an older dispatch or one started without a type and level has none and is left out of the denominator, never counted as outside the set), together with how many were left out, so an
   ignored preference is visible; `status` may show it. The enforcer of the choice stays agent judgment (advisory); the
   script enforces the computation and the record.
-- Session start prints one fixed line, `Assignments: <n> agents set; run route_pick.py before a dispatch and pass its model and effort`, about 20 tokens,
+- Session start prints one fixed line, `Assignments: <n> agents set; dispatch with route_pick.py's model and effort`, about 20 tokens,
   instead of the roles summary only; the roles summary stays.
 - Expected cost: about 100 tokens per decision instead of about 5k of reading, and 20 tokens per session. These are
   estimates from the sizes above; the code pull request measures them with the real files.
