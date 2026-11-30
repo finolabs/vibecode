@@ -1847,12 +1847,11 @@ class AutoMergeFlagTest(unittest.TestCase):
     def main(self, data, *extra, setting=("on", "project")):
         data = dict(data, baseRefOid=OLD)
         out = __import__("io").StringIO()
-        import auto_merge
         with patch.object(mc, "gh", return_value=json.dumps(data)), \
                 patch.object(mc, "adoption_at", return_value=(False, False)), \
                 patch.object(mc, "permission", return_value=True), \
                 patch.object(mc, "local_receipt", lambda head, repo: None), \
-                patch.object(auto_merge, "effective", return_value=setting) as effective, \
+                patch.object(mc, "auto_merge_setting", return_value=setting) as effective, \
                 patch("sys.stdout", out):
             code = mc.main(["7", "--repo", "acme/demo", *extra])
         return code, out.getvalue(), effective
