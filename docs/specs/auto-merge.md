@@ -117,15 +117,15 @@ Under a live away lease the afk merge gate applies instead and needs no auto-mer
 
 | Part | Files |
 | --- | --- |
-| Rule | `CLAUDE.md` "Reviews" (the draft below, after the owner's yes) |
+| Rule | the "Reviews" section of `CLAUDE.md` (the draft below, after the owner's yes) |
 | Reader and record | `skills/review-gate/scripts/auto_merge.py`; `merge_check.py --auto-merge`; `review_config.auto_merge` (copies in `delegate` kept equal) |
 | Project key | `project_store.py` `SETTING_KEYS` and `valid_setting` (all copies), `project_progress.py` `--set`/`--clear` (all copies) |
-| Setup | `skills/setup/references/auto-merge.md`, asked from `features/roles.md` (user) and `features/project.md` (project); `delegate/references/host-template.md` |
-| Gates | `review-gate` "Pull requests" rule 4 and `references/merge-check.md`; `afk/references/merge-gate.md` (one line: the lease needs no setting) ; `commit-messages` merge wording where it says the owner's go |
-| Docs | `README.md`, `PRIVACY.md`, help (`skills/review-gate.md`, `setup.md`, `map.md`, `tips.md`), `setup/references/check.md`, `CHANGELOG.md`, `update/references/upgrades.json` |
+| Setup | `skills/setup/references/features/auto-merge.md`, asked only through `/setup add auto-merge` (never offered from the menu, which keeps the beginner step inside its size budget and makes the grant an explicit request); `setup_features.py`; `delegate/references/host-template.md` |
+| Gates | `review-gate` `SKILL.md` (the merge-authority sentence) and the "Auto-merge" section of its `references/merge-check.md`; `relay-and-posting-setup.md`; `afk/references/merge-gate.md` (one line: the lease needs no setting) |
+| Docs | `README.md`, `PRIVACY.md`, help (`skills/review-gate.md`, `setup.md`, `map.md`), `CHANGELOG.md`, `update/references/upgrades.json` |
 | Tests | `tests/test_merge_check.py` (flag), a new `tests/test_auto_merge.py` (reader, record), project settings tests for the key |
 
-## Rule in `CLAUDE.md` "Reviews"
+## Rule in the "Reviews" section of `CLAUDE.md`
 
 Added as a new paragraph after "Same-family security fallback":
 

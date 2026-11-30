@@ -74,6 +74,7 @@ The skill folders and their purposes match the README.
 | Confirm outcome anchors, work records or dashboard project settings | `/setup instructions` for conventions/anchors; `/setup add project` for settings | |
 | Save which checks a repository runs before a push (read from its CI, `package.json`, `pyproject.toml` or `Makefile`) | `/setup add checks` (reads the files, runs nothing, saves after a yes) | |
 | Assign review families, judge or posting setup | `/setup add roles` | |
+| Let a pull request that passes `merge_check.py` merge without asking you | `/setup add auto-merge` (off by default; user scope or this repository, which wins) | |
 | Set concurrent-run total and optional family caps, or the assignment matrix | `/setup add delegation` | |
 | Read how much quota each agent has left before routing, or stop using one install before its week runs out | `/setup add quota` (opt-in, off by default; `--weekly-floor` per install) | |
 | Turn usage metrics, project progress or the running-agent snapshot on or off | `/setup add metrics` (each needs its own consent) | |
