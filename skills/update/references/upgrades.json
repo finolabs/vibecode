@@ -595,6 +595,12 @@
           "text": "Claude Code: the compaction nudge fires at 80% and 90% of your own auto-compact threshold, else of the context window (/autocompact auto counts as none); with no known window it stays silent."
         },
         {
+          "id": "0.3.5/review-kinds",
+          "kind": "info",
+          "text": "Pull requests now get the reviews their files need: one docs review for docs-only changes, code and security for code and instruction files, and a UI review whenever UI files change. The low-risk lane is gone. Assign a docs-review helper if you want docs reviewed by another helper.",
+          "setup": "/setup add roles"
+        },
+        {
           "id": "0.3.5/codex-hook-trust",
           "kind": "hook",
           "text": "On Codex, open /hooks in a new session after the refresh and trust the plugin's hooks again; the compaction nudge script changed."
