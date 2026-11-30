@@ -9,7 +9,7 @@ Works beside `review-gate`, which holds the pull request protocol, reviewer inde
 
 ## Triggers
 
-Every pull request gets a security review (`review-gate` "Pull requests"). Inside a pull request's work, a change needs security scrutiny of its own when it touches any of:
+Every pull request whose review kinds include security gets a security review: code, instruction and unclassified files; a docs-only pull request, diagram sources included, gets a docs review instead (`review-gate` "Pull requests" rule 7). Inside a pull request's work, a change needs security scrutiny of its own when it touches any of:
 
 - authentication, sessions, tokens or credentials handling;
 - authorization: permissions, roles, grants, tenancy, sharing, scopes;

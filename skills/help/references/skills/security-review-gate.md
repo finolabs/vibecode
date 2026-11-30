@@ -10,6 +10,6 @@ Typed by the user, or loaded by the agent when the task matches.
 
 ## Tips
 
-- Every pull request gets a security review; a trigger adds scrutiny of its own and raises the depth to at least NORMAL.
+- Every pull request whose review kinds include security (code, instruction and unclassified files, not a docs-only change or a diagram source) gets a security review; a trigger adds scrutiny of its own and raises the depth to at least NORMAL.
 - A denied caller gets the same response as for a resource that does not exist.
 - For a wider audit it recommends `security-audit` from cloudflare/security-audit-skill, a separate project.
