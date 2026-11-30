@@ -29,7 +29,7 @@ The router imports `quota_probe.status_lines`, the implementation of `quota_prob
 
 Selection: a valid assigned independent family first; otherwise present, available independent families in code capability order (Claude, Codex, Antigravity), with posting `yes` preferred between otherwise valid fallback candidates; otherwise the available author's family. A blocked or absent author is not a fallback. An unknown presence section or no available family exits 2.
 
-Output has no heading: one `family form reason` line per kind, code then security by default. `form` is `agent` for Claude or `headless` for Codex and Antigravity. Reasons start with `assigned`, `capability` or `same-family`; `-lane` and `-one-run-two-comments` describe combined coverage. Exit 0 means routed; exit 1 with `--security-trigger` and `same-family` means stop for the user's decision; exit 2 means invalid input or unavailable evidence. Do not dispatch after exits 1 or 2 (advisory, agent judgment).
+Output has no heading: one `family form reason` line per kind, code then security by default. `form` is `agent` for Claude, `desktop` for Antigravity (the `agybird` desktop transport, `agy -p` only as its fallback) or `headless` for Codex and ZCode. Reasons start with `assigned`, `capability` or `same-family`; `-lane` and `-one-run-two-comments` describe combined coverage. Exit 0 means routed; exit 1 with `--security-trigger` and `same-family` means stop for the user's decision; exit 2 means invalid input or unavailable evidence. Do not dispatch after exits 1 or 2 (advisory, agent judgment).
 
 Enforcers: `merge_check.py --lane` decides lane eligibility; invoking it before `review_route.py --lane` is advisory (agent judgment). The lane uses the code route for both kinds. The coordinator makes one run with one packet when both lines name the same family and obtains two comments, not two runs (advisory, agent judgment).
 
@@ -37,7 +37,7 @@ Enforcers: `merge_check.py --lane` decides lane eligibility; invoking it before 
 
 Enforcer: `review_route.build_packet(checkout, base, head, criteria, decisions, known_consumers)`. The coordinator calls this Python function when assembling a brief. It resolves refs to full OIDs and computes per-file additions/removals, binary changes and mode changes from local Git trees and blobs. This is the local-object equivalent of the packet's `git diff --stat`; it runs no subprocess. Unsupported or oversized objects fail closed. The return value contains `base`, `head`, `diff_stat`, `known_consumers`, `acceptance_criteria` and `decisions`. Criteria, decisions and starting consumers come from the coordinator, never inferred by the script. Keep it in the review brief; no packet content enters an event or receipt (advisory, agent judgment).
 
-Add test results and limits, requested coverage, the hard budget and the triggered security-audit requirement before dispatch. Re-review resumes the same run (advisory, agent judgment). Reading the diff and extending the known-consumer list remain the reviewer's work.
+Add test results and limits, requested coverage, the hard budget and the triggered security-audit requirement before dispatch. A review run is one-shot and saves no session (`codex exec review --ephemeral`, `claude -p --no-session-persistence`), so a re-review is a new run on the new head whose brief carries the earlier findings and the diff since the reviewed head (advisory, agent judgment). Reading the diff and extending the known-consumer list remain the reviewer's work.
 
 ## Post
 
