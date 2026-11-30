@@ -1,6 +1,6 @@
 # Merge check, batching, other reviewers and review kinds
 
-Detail behind `SKILL.md` "Pull requests" rules 4 to 8. Enforcer: `merge_check.py`; the manual check below is advisory (agent judgment) and applies when the script exits 2 or is unavailable.
+Detail behind `SKILL.md` "Pull requests" rules 4 to 7 and its "Cannot post and relay" merge sentence. Enforcer: `merge_check.py`; the manual check below is advisory (agent judgment) and applies when the script exits 2 or is unavailable.
 
 ## Merge check
 
