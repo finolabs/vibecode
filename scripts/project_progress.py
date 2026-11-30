@@ -171,6 +171,16 @@ def set_setting(cwd, key, value, expect=None):
         return changed
     if expect is not None:
         raise ValueError('only the away object takes a preview token')
+    if key == 'auto-merge':
+        # Bound to the validated identity and its origin's GitHub repository (docs/specs/auto-merge.md).
+        if value is not None and not valid_setting(key, value):
+            raise ValueError('invalid project setting')
+        found, ident = store.identity(cwd)
+        if found != 'found':
+            raise ValueError('no validated repository')
+        changed = store.write_setting(ident.checkout, key, value, ident=ident)
+        store.ensure_excluded(ident.checkout)
+        return changed
     if key not in ('ledger', 'tasks', 'parallel', 'parallel-caps', 'auto-merge') or value is not None and not valid_setting(key, value):
         raise ValueError('invalid project setting')
     # Keep the consent schema shared with metrics, without a cross-skill import. The parallel and auto-merge

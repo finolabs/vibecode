@@ -4,8 +4,9 @@
 The setting is off unless setup recorded it: at user scope one line `- Auto-merge: on (YYYY-MM-DD)` under
 `## Reviews` of the canonical host config, at project scope the key `"auto-merge": "on"` or `"off"` in this
 repository's approved project settings file, which overrides user scope only for pull requests of the repository
-its `origin` names. Any doubt reads as off. The setting is advisory: `merge_check.py --auto-merge` prints whether
-the host may merge without asking, and nothing here blocks or runs a merge.
+its `origin` fetches from and pushes to, the one its approval bound at setup. Any doubt reads as off. The setting
+is advisory: `merge_check.py --auto-merge` prints whether the host may merge without asking, and nothing here blocks
+or runs a merge.
 
 Usage:
   auto_merge.py state --repo owner/name       the effective value and its source, read from the working folder
@@ -58,7 +59,11 @@ def target(repo):
 
 def project_value(github, cwd):
     """(value, 'project') for an approved, bound project key whose origin is `github`; None when project scope does not
-    decide; ('off', <reason>) when the project settings cannot be trusted."""
+    decide; ('off', <reason>) when the project settings cannot be trusted.
+
+    The key counts only while origin fetches from and pushes to the GitHub repository its approval bound at setup. An
+    unreadable, ambiguous or changed origin is off, never user scope; a pull request of another repository, from a
+    checkout that still matches its binding, is left to user scope."""
     found, ident = store.identity(cwd)
     if found == "absent":
         return None
@@ -69,7 +74,12 @@ def project_value(github, cwd):
         return None
     if state != "approved" or not store.bound(record, ident):
         return "off", "project settings need setup again"
-    if "auto-merge" not in values or store.origin_target(ident) != github:
+    if "auto-merge" not in values:
+        return None
+    fetch = store.origin_target(ident)
+    if fetch is None or store.push_target(ident) != fetch or record.get("target") != fetch:
+        return "off", "auto-merge needs setup again for this origin"
+    if fetch != github:
         return None
     return values["auto-merge"], "project"
 

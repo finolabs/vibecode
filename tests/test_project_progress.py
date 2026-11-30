@@ -142,6 +142,9 @@ class ProgressTest(unittest.TestCase):
             self.assertTrue(self.pp.valid_setting('auto-merge', value))
         for value in ('', 'yes', 'On', 'true', ' on', None, 1):
             self.assertFalse(self.pp.valid_setting('auto-merge', value))
+        with self.assertRaises(ValueError):  # no origin to bind (docs/specs/auto-merge.md)
+            self.pp.set_setting(self.repo, 'auto-merge', 'on')
+        (self.repo / '.git/config').write_text('[remote "origin"]\n\turl = https://github.com/acme/demo.git\n')
         self.assertTrue(self.pp.set_setting(self.repo, 'auto-merge', 'on'))
         self.assertEqual(self.stored()['auto-merge'], 'on')
         import io

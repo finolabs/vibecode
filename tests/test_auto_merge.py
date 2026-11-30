@@ -73,9 +73,10 @@ class EffectiveTest(unittest.TestCase):
         self.origin("https://github.com/Acme/Demo.git")
         self.user = ""
 
-    def origin(self, url):
-        (self.repo / ".git/config").write_text('[core]\n\tbare = false\n[remote "origin"]\n\turl = %s\n'
-                                               '\tfetch = +refs/heads/*:refs/remotes/origin/*\n' % url)
+    def origin(self, url, push=None):
+        (self.repo / ".git/config").write_text('[core]\n\tbare = false\n[remote "origin"]\n\turl = %s\n%s'
+                                               '\tfetch = +refs/heads/*:refs/remotes/origin/*\n'
+                                               % (url, '\tpushurl = %s\n' % push if push else ''))
 
     def effective(self, repo="acme/demo", cwd=None):
         with mock.patch.object(self.am.review_config, "host_text", return_value=self.user):
@@ -100,8 +101,60 @@ class EffectiveTest(unittest.TestCase):
         self.assertTrue(self.pp.set_setting(self.repo, "auto-merge", "on"))
         self.assertEqual(self.effective("acme/other"), ("off", "user"))
         self.assertEqual(self.effective("ACME/Demo"), ("on", "project"))
+
+    def test_project_grant_is_bound_to_the_consented_repository(self):
+        self.user = "## Reviews\n- Auto-merge: on (2026-11-30)\n"
+        self.assertTrue(self.pp.set_setting(self.repo, "auto-merge", "off"))
+        again = ("off", "auto-merge needs setup again for this origin")
+        # A repointed checkout keeps no grant and never falls back to user scope, for --repo old or new.
         self.origin("https://github.com/acme/fork.git")
+        self.assertEqual(self.effective("acme/fork"), again)
+        self.assertEqual(self.effective(), again)
+        # Fetch and push must name the one bound repository; an unreadable origin is off too.
+        self.origin("https://github.com/acme/demo.git", push="https://github.com/acme/fork.git")
+        self.assertEqual(self.effective(), again)
+        self.origin("https://example.com/acme/demo.git")
+        self.assertEqual(self.effective(), again)
+        (self.repo / ".git/config").write_text('[core]\n\tbare = false\n')
+        self.assertEqual(self.effective(), again)
+
+    def test_setup_refuses_an_origin_that_pushes_elsewhere_or_cannot_be_read(self):
+        self.origin("https://github.com/acme/demo.git", push="https://github.com/acme/fork.git")
+        with self.assertRaises(ValueError):
+            self.pp.set_setting(self.repo, "auto-merge", "on")
+        self.origin("https://example.com/acme/demo.git")
+        with self.assertRaises(ValueError):
+            self.pp.set_setting(self.repo, "auto-merge", "on")
+        self.origin("https://github.com/acme/demo.git")
+        self.assertTrue(self.pp.set_setting(self.repo, "auto-merge", "on"))
+        self.assertEqual(self.am.store.read_record(self.am.store.code_of(self.repo))["target"], "github.com/acme/demo")
+        # Another key keeps the binding; only a new auto-merge consent binds the new origin.
+        self.origin("https://github.com/acme/fork.git")
+        self.assertTrue(self.pp.set_setting(self.repo, "parallel", "2"))
+        self.assertEqual(self.am.store.read_record(self.am.store.code_of(self.repo))["target"], "github.com/acme/demo")
+        self.assertTrue(self.pp.set_setting(self.repo, "auto-merge", "on"))
+        self.assertEqual(self.am.store.read_record(self.am.store.code_of(self.repo))["target"], "github.com/acme/fork")
+        self.assertEqual(self.effective("acme/fork"), ("on", "project"))
+
+    def test_a_new_origin_never_moves_the_away_settings_binding(self):
+        store = self.am.store
+        ident = store.identity(self.repo)[1]
+        self.assertTrue(store.write_setting(ident.checkout, "autopilot", {"mode": "open"}, ident=ident))
+        self.origin("https://github.com/acme/fork.git")
+        with self.assertRaises(ValueError):
+            self.pp.set_setting(self.repo, "auto-merge", "on")
+        self.origin("https://github.com/acme/demo.git")
+        self.assertTrue(self.pp.set_setting(self.repo, "auto-merge", "on"))
+        self.origin("https://github.com/acme/fork.git")
+        with self.assertRaises(ValueError):
+            store.write_setting(ident.checkout, "autopilot", {"mode": "strict"}, ident=ident)
+
+    def test_missing_or_unreadable_user_config_is_off(self):
+        self.user = ""
         self.assertEqual(self.effective(), ("off", "user"))
+        with mock.patch.object(self.am.review_config.dr, "read_data", side_effect=OSError("unreadable")), \
+                mock.patch.object(self.am.review_config.dr, "consent_root", return_value=self.data):
+            self.assertEqual(self.am.effective("acme/demo", cwd=self.repo), ("off", "user"))
 
     def test_unapproved_or_broken_project_file_never_turns_it_on(self):
         folder = self.repo / ".finolabs/vibecode"
