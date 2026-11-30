@@ -193,6 +193,19 @@ class RouteTest(unittest.TestCase):
         busy = host(present=("claude", "codex")) + matrix(code="codex", security="codex", ui="antigravity")
         self.assertEqual(self.pick(busy, kinds=("ui",)), self.pick(busy, kinds=("code",)))
 
+    def test_docs_review_goes_to_its_role_owner_else_the_code_route(self):
+        """A `kind=docs` review routes to the docs-review role, else as a code review (docs/specs/review-kinds.md 5)."""
+        text = host() + matrix(code="codex", security="codex", docs="antigravity")
+        self.assertEqual(self.pick(text, kinds=("docs",)), [("antigravity", route.FORMS["antigravity"], "assigned")])
+        plain = host() + matrix(code="codex", security="codex")
+        self.assertEqual(self.pick(plain, kinds=("docs",)), self.pick(plain, kinds=("code",)))
+        busy = host(present=("claude", "codex")) + matrix(code="codex", security="codex", docs="antigravity")
+        self.assertEqual(self.pick(busy, kinds=("docs",)), self.pick(busy, kinds=("code",)))
+        own = host() + matrix(code="codex", security="codex", docs="claude")
+        self.assertEqual(self.pick(own, kinds=("docs",)), self.pick(own, kinds=("code",)))
+        # --lane is an alias of --kind docs.
+        self.assertEqual(self.pick(text, lane=True), self.pick(text, kinds=("docs",)))
+
     def test_same_family_fresh_context_disclosure(self):
         rows = self.pick(host(("claude",)))
         self.assertEqual({r[0] for r in rows}, {"claude"})
@@ -207,9 +220,9 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertTrue(all(r == ("codex", "headless", "capability-one-run-two-comments") for r in rows))
 
-    def test_lane_uses_code_reviewer_for_both(self):
+    def test_lane_is_one_docs_review_by_the_code_reviewer_without_a_docs_owner(self):
         rows = self.pick(host() + matrix(code="antigravity", security="codex"), lane=True)
-        self.assertTrue(all(r[0] == "antigravity" and "lane-one-run-two-comments" in r[2] for r in rows))
+        self.assertEqual(rows, [("antigravity", route.FORMS["antigravity"], "assigned")])
 
     def test_posting_tie_break_never_overrides_independence_or_assignment(self):
         posting = "- claude: yes (checked 2026-11-01)\n- antigravity: yes (checked 2026-11-01)"

@@ -427,6 +427,8 @@ class StateBlockTest(SyntheticStateTest):
         self.assertNotIn("ui review", self.state())
         self.write("host.md", base + "- claude: levels 1-5; roles ui-review\n")
         self.assertIn("navigator unassigned; judge host; ui review claude; posting", self.state())
+        self.write("host.md", base + "- claude: levels 1-5; roles docs-review\n")
+        self.assertIn("navigator unassigned; judge host; docs review claude; posting", self.state())
 
     def test_assignment_matrix_states(self):
         legacy = ("## Agents on this machine\n| Claude Code | yes | x | x | x |\n| Codex | yes | x | x | x |\n"

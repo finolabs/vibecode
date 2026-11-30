@@ -105,9 +105,10 @@ def roles_words(families=ALL_FAMILIES):
             word = "host (jev retired)" if key == "judge" and word == "jev" else word
             parts.append(f"{key} {word}")
         # The ui-review role (28/11/2026) prints only when assigned, so the line is unchanged without it.
-        owner = roles.get("ui review")
-        if owner is not None:
-            parts.append("ui review " + (owner if isinstance(owner, str) and owner in ALL_FAMILIES else "unknown"))
+        for key in ("ui review", "docs review"):
+            owner = roles.get(key)
+            if owner is not None:
+                parts.append(key + " " + (owner if isinstance(owner, str) and owner in ALL_FAMILIES else "unknown"))
         posts = []
         for family in families:
             value = posting.get(family, "unverified")

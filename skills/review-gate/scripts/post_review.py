@@ -44,7 +44,8 @@ import git_metadata as metadata
 import record
 
 CAP = 64 * 1024
-MARKER = re.compile(r"<!-- fnl-review kind=(code|security|ui) head=([0-9a-f]{40}) verdict=(APPROVE|REWORK)( lane=yes)? -->")
+# The low-risk lane's `lane=yes` was retired with the review kinds (docs/specs/review-kinds.md); no new marker carries it.
+MARKER = re.compile(r"<!-- fnl-review kind=(code|security|docs|ui) head=([0-9a-f]{40}) verdict=(APPROVE|REWORK) -->")
 RUN = re.compile(r"post-[0-9a-f]{32}")
 ROOT = Path("state/review-posting")
 REASONS = {"no-cli", "no-network", "no-auth", "no-permission", "other"}

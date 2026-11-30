@@ -28,7 +28,10 @@ class ConstantsTest(unittest.TestCase):
         self.assertEqual(A.HEADING, '## Assignment matrix')
         self.assertEqual(A.TYPES, ('frontend', 'design', 'video', 'three-d', 'image-generation', 'transcription'))
         # ui-review joins the roles for ui-review-gate (owner decision, 28/11/2026).
-        self.assertEqual(A.ROLES, ('code-review', 'security-review', 'navigator', 'advisor', 'ui-review'))
+        self.assertEqual(A.ROLES, ('code-review', 'security-review', 'navigator', 'advisor', 'ui-review', 'docs-review'))
+        # docs-review owns docs reviews (docs/specs/review-kinds.md 5).
+        self.assertEqual(A.parse(HEAD + '- claude: levels 1-5\n- codex: levels 1-5; roles docs-review\n').roles,
+                         {'docs-review': 'codex'})
         self.assertIn('ui-review', A.KINDS)
         m = A.parse(HEAD + '- claude: levels 1-5\n- antigravity: levels 1-5; works on design; roles ui-review\n')
         self.assertEqual((m.state, m.roles), ('valid', {'ui-review': 'antigravity'}))
