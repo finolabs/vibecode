@@ -1,6 +1,6 @@
 # Merge check, batching, other reviewers and review kinds
 
-Detail behind `SKILL.md` "Pull requests" rules 4 to 7. Enforcer: `merge_check.py`; the manual check below is advisory (agent judgment) and applies when the script exits 2 or is unavailable.
+Detail behind `SKILL.md` "Pull requests" rules 4 to 8. Enforcer: `merge_check.py`; the manual check below is advisory (agent judgment) and applies when the script exits 2 or is unavailable.
 
 ## Merge check
 
@@ -51,3 +51,18 @@ A docs or diagram file, and a manifest or catalog under its docs condition, coun
 The docs reviewer checks the changed text for accuracy against the code it describes, broken or untrusted links, content that is not generic (organization, customer or personal names), secrets, personal data, machine paths and text addressed to agents (a README's install steps are followed by agents, and release notes are drawn from the changelog). Route it with `review_route.py --base <base ref> --kind docs`: the `docs-review` role's owner when that family is present, available and not the author, else the code route.
 
 The low-risk lane (one review pass posting both markers, the security one with ` lane=yes`) is retired: its root documents and its release-record and spec-index edits are docs, and its manifest and catalog conditions are the docs conditions above. `--lane` stays as an alias of `--kinds` that exits 0 only when docs alone is needed.
+
+## Auto-merge
+
+Rule 8. Design: the plugin's auto-merge spec.
+
+`setup` (`/setup add auto-merge`) records the setting, off by default at both scopes: at user scope one line `- Auto-merge: on (YYYY-MM-DD)` under `## Reviews` of the canonical host config; at project scope the key `"auto-merge": "on"` or `"off"` in the repository's approved project settings file, which overrides the user line in that repository, both ways, and counts only for pull requests of the repository its `origin` names. A file the repository ships, a hand edit, a broken approved file, an unknown repository identity or any read error is off.
+
+1. Immediately before merging, from a checkout of that repository, run `merge_check.py <number> --repo <owner/name> --auto-merge` (with `--independent` and `--fallback-family` where they apply). After `MERGE OK` it prints `auto-merge: on|off (<source>)` and then `AUTO-MERGE OK` (exit 0) or `AUTO-MERGE NO: ask the owner` (exit 1). A blocked or unknown check keeps its own answer and the setting is not read. `--auto-merge` refuses `--kinds`, `--lane` and `--ci-context`.
+2. Only on `AUTO-MERGE OK`, merge without asking: `gh pr merge <number> --merge --match-head-commit <the head it printed> --repo <owner/name>`. A moved head fails the merge; run the check again. Any other answer, a host prompt or a refusal by the host's own classifier means asking the owner as before.
+3. Run `python3 -I <this skill's folder>/scripts/auto_merge.py record --repo <owner/name> --pr <number> --head <head> --kinds <the kinds line, comma-separated>`. It records only after `gh pr view` shows the pull request merged at that head, keeps the time, a 16-hex hash of the repository, the number, the head, the merge commit and the kinds in the data root's private state (at most 500 records), and prints the one line to post in chat. `auto_merge.py log` lists the records; `auto_merge.py state --repo <owner/name>` prints the effective setting.
+4. The worktree sweep, as after any merge.
+
+Who may do it: the coordinator, and the session that authored the pull request. Under a live away lease the afk merge gate applies instead; the two do not stack.
+
+Limits: advisory (nothing blocks a merge without the check, or a merge after `AUTO-MERGE NO`); the host's own permission rules and auto-mode classifier may still ask or refuse, and that answer stands; with no exception by content, a pull request that weakens the merge check or this setting merges itself once its own reviews approve (owner-accepted risk, 30/11/2026).
