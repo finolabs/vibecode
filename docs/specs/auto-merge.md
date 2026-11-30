@@ -37,14 +37,15 @@ One key in the repository's project settings file (`.finolabs/vibecode/settings.
 
 The file counts only when its SHA-256 matches the approval record in the data root's private state (`project_store.settings_state` is `approved`). A file a repository ships or a hand edit is never approved, so a repository cannot turn its own auto-merge on. A broken approved file (edited, deleted, unsafe) reads as off, never as user scope. `--clear auto-merge` removes the key, so user scope applies again.
 
-The project value applies only to pull requests of the repository the checkout pushes to: the checkout's `origin` (fetch and push, as `merge_check.checkout_origin` resolves it) must name the same github.com repository as `--repo`. Otherwise the project value is ignored and user scope decides.
+The project value is bound to one GitHub repository. Setting it (`on` or `off`) needs a validated repository identity and an `origin` whose single fetch URL and push URL (its `pushurl`, else its `url`) name the same github.com repository, read from the repository's own Git config by `project_store` (an include, a URL rewrite or any line it does not recognize is doubt); setup refuses otherwise. The approval record keeps that repository as its `target`, the same field the away settings bind, so a binding never moves while the other of those two keys is set. On read, the value counts only while `origin` still fetches from and pushes to that bound repository: a changed, split or unreadable origin reads as off ("auto-merge needs setup again for this origin"), never as user scope. When the checkout still matches its binding and `--repo` names another repository, the project value is ignored and user scope decides.
 
 ### Effective value
 
-| Project key (approved, origin matches) | User line | Effective |
+| Project key (approved, origin matches its binding and `--repo`) | User line | Effective |
 | --- | --- | --- |
 | `on` | any | on (project) |
 | `off` | any | off (project) |
+| set, origin changed, split or unreadable | any | off (auto-merge needs setup again for this origin) |
 | not set | `on` | on (user) |
 | not set | `off`, missing or invalid | off (user) |
 | broken project file | any | off (project settings need setup again) |
@@ -64,6 +65,8 @@ The project value applies only to pull requests of the repository the checkout p
 - on: prints `auto-merge: on (<source>)` and `AUTO-MERGE OK: merge pinned to the head above without asking`, exit 0;
 - off: prints `auto-merge: off (<source>)` and `AUTO-MERGE NO: ask the owner`, exit 1;
 - a blocked or unknown check keeps its own lines and exit code (1 or 2).
+
+Under `--auto-merge` the check consults no local receipt, so its checks pass only on positive hosted results, and a changed-file list it cannot read in full (a failed compare, or one at the API's file cap) is `UNKNOWN` (exit 2) instead of the ordinary fallback to code and security, so a required kind is never lost.
 
 `--auto-merge` refuses `--kinds`, `--lane` and `--ci-context` (exit 2).
 

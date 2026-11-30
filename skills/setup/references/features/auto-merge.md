@@ -18,7 +18,8 @@ Only `review_config.auto_merge` reads the line, strictly: one exact line, a real
 
 ## Project scope
 
-From inside the repository, show the exact value and where it goes: `"auto-merge": "on"` (or `"off"`) in this repository's own settings file (`.finolabs/vibecode/settings.json` of the main checkout), and that it overrides the user line in this repository, both ways, for pull requests of the repository its `origin` names. Say the current value when that file holds one, else "not set". Ask: "For this repository only, merge pull requests without asking you whenever the merge check passes?"
+From inside the repository, show the exact value and where it goes: `"auto-merge": "on"` (or `"off"`) in this repository's own settings file (`.finolabs/vibecode/settings.json` of the main checkout), and that it overrides the user line in this repository, both ways, for pull requests of the GitHub repository its `origin` fetches from and pushes to, which the approval binds (a later change of origin reads as off until setup runs again).
+Say the current value when that file holds one, else "not set". Ask: "For this repository only, merge pull requests without asking you whenever the merge check passes?"
 Yes: Save `on` for this repository; it wins over the user line here. Nothing is sent.
 No: Ask a second question only when the user line is on: "Keep asking before merges in this repository, even though auto-merge is on for your account?" Yes saves `off`; No leaves the key unset, so the user line decides.
 Undo: `python3 -I <this skill folder>/scripts/project_progress.py settings --clear auto-merge`, so the user line decides again.
