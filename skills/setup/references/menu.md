@@ -24,5 +24,6 @@ Choices: "Yes, draft instructions" / "No, leave instructions unchanged".
 | `companions` | user | optional helpers; prints commands only |
 | `project` | project | task counts, display name |
 | `checks` | project | the repository's check list; runs nothing |
+| `auto-merge` | user, project | merge without asking when the merge check passes |
 
 Install nothing (advisory, agent judgment).
