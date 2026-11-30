@@ -614,7 +614,7 @@
         {
           "id": "0.3.5/effort-medium-default",
           "kind": "info",
-          "text": "Delegated agents now default to medium effort on the strong tier. If your assignment matrix pins Opus, Fable, Astra or a -high model, keep it only for very complex work or change it.",
+          "text": "Delegated runs now get a model and effort fitted to the work. An Antigravity model in your assignment matrix ending in -high runs at high; use -medium unless the work is very complex.",
           "setup": "/setup add roles"
         }
       ]

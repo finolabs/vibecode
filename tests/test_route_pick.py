@@ -61,6 +61,15 @@ MATRIX = """## Assignment matrix
 """
 
 
+def picked(result):
+    """The pick itself (agent, the matrix's model or default, fallback) without the printed model and effort."""
+    answer = [f"{agent} {model or 'default'}" + (" quota-fallback" if agent in result.fallbacks else "")
+              for agent, model in result.survivors] or ["no preference: use the strength table"]
+    if result.state == "invalid":
+        answer.append("matrix invalid")
+    return (answer + [f"drop {agent}: {reason}" for agent, reason in result.drops])[:5]
+
+
 def host(matrix=MATRIX, agy="yes"):
     return MACHINE + REACH.format(agy=agy) + matrix
 
@@ -85,7 +94,11 @@ class PickTest(unittest.TestCase):
     def test_ordering_follows_matrix_lines_and_models(self):
         result = self.pick()
         self.assertEqual(result.survivors, [("claude", None), ("claudework", "claude-opus-5-5"), ("codex", None)])
-        self.assertEqual(self.rp.lines(result), ["claude default", "claudework claude-opus-5-5", "codex default"])
+        self.assertEqual(picked(result), ["claude default", "claudework claude-opus-5-5", "codex default"])
+        self.assertEqual(self.rp.lines(result), [
+            "claude claude-opus-5-5 effort=medium why=matrix-implement-3,level-3 reason-required",
+            "claudework claude-opus-5-5 effort=medium why=matrix-model,level-3 reason-required",
+            "codex gpt-6.2-sol effort=medium why=matrix-implement-3,level-3"])
 
     def test_only_agents_listing_the_type_are_candidates(self):
         result = self.pick(work_type="image-generation", level=2)
@@ -204,7 +217,10 @@ class PickTest(unittest.TestCase):
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--type", "frontend", "--level", "3"])
         self.assertEqual(code, 0)
-        self.assertEqual(output.getvalue(), "claude default\nclaudework claude-opus-5-5\ncodex default\n")
+        self.assertEqual(output.getvalue(),
+                         "claude claude-opus-5-5 effort=medium why=matrix-implement-3,level-3 reason-required\n"
+                         "claudework claude-opus-5-5 effort=medium why=matrix-model,level-3 reason-required\n"
+                         "codex gpt-6.2-sol effort=medium why=matrix-implement-3,level-3\n")
         self.assertNotIn("subprocess", SCRIPT.read_text())
         self.assertNotIn("socket", SCRIPT.read_text())
 
@@ -234,7 +250,10 @@ class CommandTest(unittest.TestCase):
         (self.root / "host.md").write_text(host())
         result = self.run_pick("--type", "frontend", "--level", "5", "--author", "codex")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "claude default\nclaudework claude-opus-5-5\ndrop codex: level 5 outside 1-4\n")
+        self.assertEqual(result.stdout,
+                         "claude claude-opus-5-5 effort=high why=matrix-implement-5,level-5 reason-required\n"
+                         "claudework claude-opus-5-5 effort=high why=matrix-model,level-5 reason-required\n"
+                         "drop codex: level 5 outside 1-4\n")
         self.assertNotIn(self.dir.name, result.stdout + result.stderr)
 
     def test_without_host_config_no_preference(self):
@@ -267,7 +286,7 @@ class ModelsTest(unittest.TestCase):
         self.rp = load()
 
     def lines(self, kind="implement", work_type=None, level=3, quota=(), matrix=OWNER):
-        return self.rp.lines(self.rp.pick(host(matrix), work_type, level, quota_lines=list(quota), kind=kind))
+        return picked(self.rp.pick(host(matrix), work_type, level, quota_lines=list(quota), kind=kind))
 
     def test_security_review_uses_argon_then_flash_when_argon_is_out(self):
         self.assertEqual(self.lines("security-review"), ["codex gpt-codex-9", "antigravity gemini-4-argon-high"])
@@ -298,7 +317,10 @@ class ModelsTest(unittest.TestCase):
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--kind", "security-review", "--level", "3"])
         self.assertEqual(code, 0)
-        self.assertEqual(output.getvalue(), "codex gpt-codex-9\nantigravity gemini-3.8-flash-high quota-fallback\n")
+        # The removed Flash model the rule fell back to is replaced by the matrix cell when printed.
+        self.assertEqual(output.getvalue(), "codex gpt-codex-9 effort=high why=matrix-model,level-3 reason-required\n"
+                         "antigravity gemini-4-neon-high effort=high why=excluded-pin,matrix-security-review-3,level-3"
+                         " reason-required quota-fallback\n")
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             self.rp.main(["pick", "--kind", "reviewing", "--level", "3"])
 
@@ -324,8 +346,45 @@ class ModelsTest(unittest.TestCase):
                          ["no preference: use the strength table", "drop codex: out of quota"])
 
     def test_without_rules_behavior_is_unchanged(self):
-        self.assertEqual(self.rp.lines(self.rp.pick(host(), "frontend", 3, kind="security-review")),
+        self.assertEqual(picked(self.rp.pick(host(), "frontend", 3, kind="security-review")),
                          ["claude default", "claudework claude-opus-5-5", "codex default"])
+
+    def test_model_and_effort_come_from_the_owner_matrix(self):
+        # Owner decision, 01/12/2026 (models.md "Matrix"): the cell of kind, family and level; a pin keeps its model
+        # and takes the cell's effort; a removed or excluded pin is replaced by the cell.
+        c = self.rp.choice
+        self.assertEqual(c("claude", None, "implement", 1), ("claude-haiku-5-5", "low", "matrix-implement-1,level-1", False))
+        self.assertEqual(c("claude", None, "implement", 2)[:2], ("claude-sonnet-5-5", "medium"))
+        self.assertEqual(c("claude", None, "implement", 3, "frontend")[:2], ("claude-opus-5-5", "medium"))
+        self.assertEqual(c("claudework", "claude-opus-5-5", "implement", 2),
+                         ("claude-opus-5-5", "medium", "matrix-model,level-2", True))
+        self.assertEqual(c("claude", None, "implement", 5)[:2], ("claude-opus-5-5", "high"))
+        self.assertEqual(c("codex", None, "implement", 2), ("gpt-6.2-sol", "low", "matrix-implement-2,level-2", False))
+        self.assertEqual(c("codex", None, "code-review", 4)[:2], ("gpt-6.2-sol", "xhigh"))
+        self.assertEqual(c("codex", None, "implement", 5)[:2], ("gpt-6.2-astra", "high"))
+        self.assertEqual(c("codex", None, "implement", 2, "transcription")[:2], ("gpt-6.1-terra", "low"))
+        self.assertEqual(c("codex", "gpt-6-luna", "code-review", 2)[:3],
+                         ("gpt-6.1-terra", "medium", "excluded-pin,matrix-code-review-2,level-2"))
+        self.assertEqual(c("codex", None, "mechanical", 1)[:2], ("gpt-6-luna", "low"))
+        self.assertEqual(c("antigravity", None, "implement", 3), ("gemini-4-hydrogen-high", "high", "matrix-implement-3,level-3", True))
+        self.assertEqual(c("antigravity", None, "implement", 4)[:2], ("gemini-pro-orchestrator-neon", "planner"))
+        self.assertEqual(c("antigravity", None, "security-review", 4)[:2], ("gemini-4-carbon-medium", "medium"))
+        self.assertEqual(c("antigravity", "gemini-4-argon-high", "docs-review", 1)[:2], ("gemini-4-hydrogen-low", "low"))
+        self.assertEqual(c("antigravity", "gemini-4-hydrogen-medium", "implement", 5),
+                         ("gemini-4-hydrogen-medium", "medium", "matrix-model,model-suffix", False))
+        self.assertEqual(c("antigravity", "app", "implement", 3), ("app", "app", "matrix-model,app-effort", False))
+        self.assertEqual(c("zcode", None, "implement", 3), ("default", "none", "no-effort-flag", False))
+        self.assertEqual(c("claude", None, "navigator", 2)[:2], ("claude-sonnet-5-5", "low"))
+
+    def test_mechanical_kind_runs_from_the_command_line(self):
+        with mock.patch.object(self.rp, "host_text", return_value=host(OWNER)), \
+                mock.patch.object(self.rp, "quota_lines", return_value=[]):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                code = self.rp.main(["pick", "--kind", "mechanical", "--level", "1"])
+        self.assertEqual(code, 0)
+        self.assertEqual(output.getvalue(), "codex gpt-codex-9 effort=low why=matrix-model,level-1\n"
+                         "antigravity gemini-4-hydrogen-low effort=low why=matrix-mechanical-1,level-1\n")
 
     def test_invalid_rule_means_no_route(self):
         broken = OWNER.replace("for code-review", "for reviewing")

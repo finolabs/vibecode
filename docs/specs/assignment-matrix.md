@@ -127,11 +127,29 @@ Models per kind of work (the `models` field, `route_pick.py pick --kind`, and qu
 candidates for a task, at most five lines, from the matrix and local state only: an agent whose levels do not contain the
 level is dropped, an agent the host config marks unreachable from this coordinator is dropped, one whose cached quota
 reading says out of quota is dropped, with `--author` the independent-review rule drops the author's own family, and
-each survivor prints as `<agent> <model or default>` in preference order with the reason for every drop on one short line
-each. No answer (nothing survives or the matrix is missing) prints `no preference: use the strength table`. It runs no
+each survivor prints as `<agent> <model> effort=<level> why=<reason>[ reason-required][ quota-fallback]` in preference
+order with the reason for every drop on one short line each. No answer (nothing survives or the matrix is missing) prints `no preference: use the strength table`. It runs no
 program, reads no repository, makes no network call and prints no path. `route.md` replaces its prose on levels and
 strength overrides with the command, so the coordinator reads the answer instead of the rules (advisory, agent
 judgment, to run it before each dispatch; the script computes the answer exactly).
+
+Model and effort per dispatch (owner decisions, 30/11/2026 and 01/12/2026; Fio approved the model and effort matrix on
+01/12/2026): both are chosen from the work, never inherited from the coordinator's session or left at a high default,
+and every shipped command form and agent definition passes them explicitly. `route_pick.py` holds the owner's matrix
+(`MATRIX`, kept in step with the `delegate` capability map, section "Matrix"): for each kind (`implement`, the review
+kinds, `navigator`, `advisor`, and the route_pick-only `mechanical` for re-posts and chores), each family and each level
+1-5, one model and one effort. A survivor prints that cell, with two exceptions: a model the matrix line pins (a
+`model`, or a `models` rule for the kind, type and level) stays, so a pinned Opus for an install's main implementation
+is valid, and only its effort comes from the cell, or from the model's own suffix (Antigravity's `-low` to `-xhigh`);
+and a pinned model the capability map excludes (removed, not selectable, dominated, Luna outside mechanical work) is
+replaced by the cell, marked `excluded-pin`. Claude Code frontend, design, video and 3D implementation at level 3 takes
+Opus at `medium`, and Codex transcription takes Terra at `low` (Sol at `medium` from level 4). A family without a model
+or effort flag (ZCode) prints its matrix model or `default` with `effort=none`, Antigravity's `model app` prints
+`effort=app`, and an orchestrator prints `effort=planner`. `why=` names both sources (`matrix-model`,
+`matrix-<kind>-<level>` or `excluded-pin,...`, then `level-<n>` or `model-suffix`); `reason-required` marks a
+frontier-tier model or an effort of `high` or above, whose dispatch line and ledger label state the reason. The ranking
+and the ledger comparison still read the matrix line's model only, so a printed cell model never makes a dispatch off
+the preferred set.
 
 ## Compliance and token cost
 

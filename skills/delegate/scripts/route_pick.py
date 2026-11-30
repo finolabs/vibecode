@@ -2,16 +2,19 @@
 """Answer the routing query from the assignment matrix and local state only.
 
 `pick [--kind <kind>] [--type <type>] --level <1-5> [--author <family>] [--coordinator <family>]` prints at most five
-lines: each surviving agent as `<agent> <model or default> effort=<level>[ reason-required][ quota-fallback]` in
+lines: each surviving agent as `<agent> <model> effort=<level> why=<reason>[ reason-required][ quota-fallback]` in
 preference order, then one
 `drop <agent>: <reason>` line per dropped agent. `--kind` (default `implement`) never filters candidates: it only
 chooses, through the line's `models` rules, the model each candidate would use; without `--type` every line is a
 candidate.
 With no survivor, or no usable matrix, the first line is `no preference: use the strength table`.
-The effort is `medium` for levels 1-3 and `high` for 4-5 (`delegate` "Decision matrix"); a model id that carries its
-own effort suffix (`-low`, `-medium`, `-high`, as Antigravity's do) runs at that suffix. `reason-required` marks an
-effort above `medium` or a frontier-tier model: the dispatch line and the ledger label must say why (owner decision,
-30/11/2026).
+Model and effort are chosen per dispatch from the work, never inherited from the coordinator's session (owner decision,
+30/11/2026). The model is the matrix's (a pinned `model` or a `models` rule) when it names one, else the family's model
+for the tier that the kind and level set (`delegate` references/models.md "Tiers"); a family with no model flag prints
+`default`. The effort comes from the level (`medium` for 1-3, `high` for 4-5); a model id that carries its own effort
+suffix (`-low` ... `-xhigh`, as Antigravity's do) runs at that suffix, and Antigravity's app model at `app`. `why=`
+names where both came from; `reason-required` marks an effort above `medium` or a frontier-tier model, whose dispatch
+line and ledger label must say why.
 It reads the canonical host config and the cached quota status, runs no program, reads no repository,
 makes no network call and prints no path. A preference never blocks and never grants anything.
 """
@@ -26,9 +29,74 @@ import assignments as am
 import review_config as config
 
 NO_PREFERENCE = "no preference: use the strength table"
-# `delegate` references/models.md "Tiers": the frontier-tier model names (Claude Opus and Fable, Codex Astra).
-FRONTIER = re.compile(r"(?:^|[-_.])(?:opus|fable|astra)(?:$|[-_.])")
+# The owner's model and effort matrix (owner decision, 01/12/2026; `delegate` references/models.md "Matrix", which
+# this table must match): kind -> family -> the (model, effort) of each level 1-5. Claude ids are full ids;
+# Antigravity's take the effort as a suffix at print time, except the orchestrators, which set it themselves.
+CLAUDE = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}
+TERRA, SOL, ASTRA, LUNA = "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna"
+HYDROGEN, NEON, CARBON = "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"
+ORCHESTRATOR_NEON, ORCHESTRATOR_CARBON = "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator"
+
+
+def _row(*cells):
+    return dict(enumerate(cells, 1))
+
+
+H, S, O = CLAUDE["haiku"], CLAUDE["sonnet"], CLAUDE["opus"]
+MATRIX = {
+    "implement": {
+        "claude": _row((H, "low"), (S, "medium"), (S, "medium"), (O, "medium"), (O, "high")),
+        "codex": _row((TERRA, "low"), (SOL, "low"), (SOL, "medium"), (SOL, "high"), (ASTRA, "high")),
+        "antigravity": _row((HYDROGEN, "low"), (HYDROGEN, "medium"), (HYDROGEN, "high"),
+                            (ORCHESTRATOR_NEON, None), (ORCHESTRATOR_CARBON, None)),
+    },
+    "code-review": {
+        "claude": _row((S, "low"), (S, "low"), (S, "medium"), (O, "medium"), (O, "high")),
+        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (SOL, "high"), (SOL, "xhigh"), (ASTRA, "high")),
+        "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "high"), (NEON, "xhigh"),
+                            (CARBON, "high")),
+    },
+    "security-review": {
+        "claude": _row((S, "medium"), (S, "medium"), (S, "high"), (O, "medium"), (O, "high")),
+        "codex": _row((SOL, "medium"), (SOL, "medium"), (SOL, "high"), (SOL, "xhigh"), (ASTRA, "high")),
+        "antigravity": _row((NEON, "medium"), (NEON, "medium"), (NEON, "high"), (CARBON, "medium"), (CARBON, "high")),
+    },
+    "docs-review": {
+        "claude": _row((H, "low"), (H, "low"), (S, "medium"), (S, "medium"), (S, "high")),
+        "codex": _row((TERRA, "low"), (TERRA, "low"), (SOL, "medium"), (SOL, "medium"), (SOL, "high")),
+        "antigravity": _row((HYDROGEN, "low"), (HYDROGEN, "low"), (HYDROGEN, "high"), (HYDROGEN, "high"),
+                            (NEON, "high")),
+    },
+    "ui-review": {
+        "claude": _row((S, "medium"), (S, "medium"), (O, "medium"), (O, "high"), (O, "high")),
+        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (TERRA, "high"), (SOL, "high"), (SOL, "high")),
+        "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "high"), (CARBON, "high"),
+                            (CARBON, "high")),
+    },
+    "advisor": {
+        "claude": _row((S, "low"), (S, "low"), (S, "medium"), (S, "medium"), (O, "high")),
+        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (SOL, "medium"), (SOL, "medium"), (ASTRA, "high")),
+        "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "high"), (NEON, "high"),
+                            (CARBON, "high")),
+    },
+    # Re-posts and mechanical chores; never escalated past these rows (level 5 reads as 4).
+    "mechanical": {
+        "claude": _row((H, "low"), (H, "low"), (S, "low"), (S, "low"), (S, "low")),
+        "codex": _row((LUNA, "low"), (LUNA, "low"), (TERRA, "low"), (TERRA, "low"), (TERRA, "low")),
+        "antigravity": _row((HYDROGEN, "low"), (HYDROGEN, "low"), (HYDROGEN, "medium"), (HYDROGEN, "medium"),
+                            (HYDROGEN, "medium")),
+    },
+}
+MATRIX["navigator"] = MATRIX["advisor"]
+# Graphics, frontend, video and 3D work on Claude Code takes Opus at medium from level 3 (the owner's work preference).
+VISUAL_TYPES = ("frontend", "design", "video", "three-d")
+# Models never routed: removed by the provider, not selectable, not a diff reviewer, or dominated (models.md
+# "Exclusions"); Luna only for mechanical work. A matrix pin of one of these is replaced by the table.
+EXCLUDED = re.compile(r"^(?:gemini-4-argon-|gemini-3\.8-flash-|gpt-oss-|codex-auto-review$|gpt-reserve$|gpt-6-sol$"
+                      r"|gpt-5\.|gpt-6-astra$)")
+FRONTIER = re.compile(r"(?:^|[-_.])(?:opus|fable|astra|neon|carbon|orchestrator)(?:$|[-_.])")
 SUFFIX = re.compile(r"-(low|medium|high|xhigh|max)$")
+EXTRA_KINDS = ("mechanical",)
 MAX_LINES = 5
 DISPLAY = {"Claude Code": "claude", "Codex": "codex", "Antigravity": "antigravity", "ZCode": "zcode"}
 
@@ -114,7 +182,7 @@ def out_of_quota(lines, agent):
 
 
 def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, kind="implement"):
-    if kind not in am.KINDS:
+    if kind not in am.KINDS + EXTRA_KINDS:
         raise ValueError("kind")
     matrix = am.parse(text)
     state = "absent" if matrix.state == "absent" else "valid" if config.usable(matrix) else "invalid"
@@ -144,18 +212,50 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
     return result
 
 
-def effort(model, level):
-    """(effort, reason required) for one candidate: the model's own suffix wins over the level's default."""
-    suffix = SUFFIX.search(model or "")
-    level_effort = suffix.group(1) if suffix else "medium" if level <= 3 else "high"
-    return level_effort, level_effort not in ("low", "medium") or bool(FRONTIER.search((model or "").lower()))
+def cell(name, kind, work_type, level):
+    """(model, effort) of the matrix cell, or None for a family the matrix does not cover (ZCode)."""
+    rows = MATRIX.get(kind, MATRIX["implement"]).get(name)
+    if rows is None:
+        return None
+    model, effort = rows[level]
+    if name == "claude" and kind == "implement" and work_type in VISUAL_TYPES and level == 3:
+        model, effort = O, "medium"
+    if name == "codex" and kind == "implement" and work_type == "transcription":
+        model, effort = (TERRA, "low") if level <= 3 else (SOL, "medium")
+    return model, effort
+
+
+def choice(agent, model, kind, level, work_type=None):
+    """(model, effort, why, reason required) for one candidate: a matrix pin keeps its model, the cell gives the effort."""
+    name = "zcode" if agent.startswith("zcode") else family(agent)
+    if model == "app":
+        return "app", "app", "matrix-model,app-effort", False
+    found = cell(name, kind, work_type, level)
+    if found is None:
+        return model or "default", "none", ("matrix-model," if model else "") + "no-effort-flag", False
+    table_model, effort = found
+    excluded = bool(model) and (EXCLUDED.search(model) or (model == LUNA and kind != "mechanical"))
+    if model and not excluded:
+        suffix = SUFFIX.search(model)
+        source = "matrix-model"
+    else:
+        model, suffix = table_model, None
+        source = f"excluded-pin,matrix-{kind}-{level}" if excluded else f"matrix-{kind}-{level}"
+    if suffix:
+        effort = suffix.group(1)
+    elif effort is None:
+        effort = "planner"
+    elif name == "antigravity" and source != "matrix-model":
+        model = f"{model}-{effort}"
+    why = f"{source},{'model-suffix' if suffix else f'level-{level}'}"
+    return model, effort, why, effort in ("high", "xhigh", "max") or bool(FRONTIER.search(model.lower()))
 
 
 def lines(result):
     answer = []
-    for agent, model in result.survivors:
-        level_effort, reason = effort(model, result.level)
-        answer.append(f"{agent} {model or 'default'} effort={level_effort}" + (" reason-required" if reason else "")
+    for agent, listed in result.survivors:
+        model, effort, why, reason = choice(agent, listed, result.kind, result.level, result.work_type)
+        answer.append(f"{agent} {model} effort={effort} why={why}" + (" reason-required" if reason else "")
                       + (" quota-fallback" if agent in result.fallbacks else ""))
     answer = answer or [NO_PREFERENCE]
     if result.state == "invalid":
@@ -197,7 +297,7 @@ def build_parser():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("pick", help="ordered candidates for one task", allow_abbrev=False)
-    p.add_argument("--kind", default="implement", choices=am.KINDS,
+    p.add_argument("--kind", default="implement", choices=am.KINDS + EXTRA_KINDS,
                    help="the kind of work; chooses the model through `models` rules, never the candidates")
     p.add_argument("--type", choices=am.TYPES, help="the work type; default: every agent line is a candidate")
     p.add_argument("--level", required=True, type=int, choices=range(1, 6))

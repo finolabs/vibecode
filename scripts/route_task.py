@@ -27,7 +27,7 @@ TIERS = ("fast", "strong", "frontier")
 MATRIX = {
     "easy": ("fast", "medium", "20", "headless"),
     "medium": ("strong", "medium", "30-45", "headless"),
-    "hard": ("strong", "medium", "60-90", "headless"),
+    "hard": ("frontier", "medium", "60-90", "headless"),
     "very-hard": ("frontier", "high", "90-per-sub-run", "session"),
     "ultra-hard": ("frontier", "high", "90-per-sub-run", "session"),
 }
@@ -46,6 +46,8 @@ def route(kind, grade):
     fields = {"kind": kind, "grade": grade}
     if kind == "implement":
         fields["tier"] = tier
+        if grade == "hard":
+            fields["tier-alt"] = "strong-with-clear-acceptance-tests"
     else:
         # A review, advice or committee seat takes the tier of the work it covers, at least strong.
         fields["tier"] = TIERS[max(TIERS.index(tier), TIERS.index("strong"))]

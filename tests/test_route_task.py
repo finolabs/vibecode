@@ -16,14 +16,15 @@ CODE_ORDER = "agents=claude-code>codex>antigravity>zcode"
 EXPECTED = {
     ("implement", "easy"): "tier=fast effort=medium budget-min=20 runs-as=headless agents=most-quota-left",
     ("implement", "medium"): f"tier=strong effort=medium budget-min=30-45 runs-as=headless {CODE_ORDER}",
-    ("implement", "hard"): f"tier=strong effort=medium budget-min=60-90 runs-as=headless {CODE_ORDER}",
+    ("implement", "hard"): "tier=frontier tier-alt=strong-with-clear-acceptance-tests effort=medium"
+                           f" budget-min=60-90 runs-as=headless {CODE_ORDER} reason=required",
     ("implement", "very-hard"): "tier=frontier effort=high budget-min=90-per-sub-run runs-as=session"
                                 f" {CODE_ORDER} reason=required",
     ("implement", "ultra-hard"): "tier=frontier effort=high retry-effort=xhigh budget-min=90-per-sub-run"
                                  f" runs-as=session {CODE_ORDER} reason=required",
 }
 # Reviews, advice and committee seats take the tier of the work, at least strong (owner, 30/11/2026).
-OTHER_TIERS = {kind: ("strong", "strong", "strong", "frontier", "frontier") for kind in ("review", "advise", "committee")}
+OTHER_TIERS = {kind: ("strong", "strong", "frontier", "frontier", "frontier") for kind in ("review", "advise", "committee")}
 GRADES = ("easy", "medium", "hard", "very-hard", "ultra-hard")
 EFFORT = ("effort=medium", "effort=medium", "effort=medium", "effort=high", "effort=high retry-effort=xhigh")
 BUDGET = {"review": "30", "advise": "15-30", "committee": "30-45"}
