@@ -2,7 +2,7 @@
 
 Typed by the user, or loaded by the agent when the task matches.
 
-**What it does.** Gates work on an independent code review: after each user story or increment, and before every pull request merges, where both a code review and a security review are posted on the pull request. Every finding gets a disposition, and every runtime fix gets a regression test.
+**What it does.** Gates work on an independent code review: after each user story or increment, and before every pull request merges, where the reviews its changed files need are posted on the pull request: a code and a security review for code and instruction files, one docs review for a docs-only change, and a UI review beside them for UI files. Every finding gets a disposition, and every runtime fix gets a regression test.
 
 **When to use it.** A story is committed, a pull request is about to merge, review findings arrive and need a disposition, or you are deciding whether a fix needs re-review.
 
@@ -16,4 +16,4 @@ Typed by the user, or loaded by the agent when the task matches.
 - Rework rounds stop at the `Rework limit` under `## Reviews` of `host.md` (2 by default, 2 to 4); then the work goes back to you.
 - Reviews can route to Codex, Antigravity (through the `agybird` desktop app, which posts its own markers with `post_review.py --body-stdin` under the `Turbo` or `Auto` preset; a relay is only the fallback) or ZCode; outside an away lease a same-family security review counts when you recorded that fallback in `/setup roles` or when you approve it for that pull request.
 - A relayed review is posted with `post_review.py`'s relay options, so the relay is counted on the `/status` dashboard (metadata only, with metrics consent).
-- Where a repository adopts it, a low-risk lane gives root-document, version-bump, catalog-pin and post-release record pull requests one review pass.
+- `merge_check.py --kinds` prints the kinds a pull request needs and why; the agent may add a kind with the router line's `add=`, never remove one. Root documents, version bumps, catalog pins and post-release records, once the low-risk lane, are docs-only and get one docs review.

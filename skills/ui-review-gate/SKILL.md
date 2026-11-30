@@ -7,7 +7,7 @@ description: Review what a change does to the user interface, with measured evid
 
 Works beside `review-gate`, which holds the pull request protocol, reviewer independence and finding dispositions; install both (`npx skills add finolabs/vibecode --skill review-gate`). This gate never replaces the code and security reviews: a UI change still needs both posted reviews (`review-gate` "Pull requests").
 
-Enforcer: agent judgment, advisory, for every rule below. Where a repository's `## Agent skills` section names `ui-review-gate` (its opt-in, asked in `setup`), the run's result is also posted through `post_review.py` as a `kind=ui` marker, and `merge_check.py` blocks a pull request whose router marker says `ui=yes` until that marker approves the head (script); elsewhere `merge_check.py` does not read this gate or its receipt.
+Enforcer: agent judgment, advisory, for every rule below. The run's result on a pull request is posted through `post_review.py` as a `kind=ui` marker, and `merge_check.py` blocks a pull request that changes UI files (`review-gate` rule 7), or whose router marker adds `ui`, until that marker approves the head (script). Naming `ui-review-gate` in `## Agent skills` is no longer an opt-in; the changed files decide.
 
 Who runs it: `review_route.py --kind ui` names the family that owns the `ui-review` role of the assignment matrix, when that family is present, available and not the author; otherwise it routes the UI review as a code review (script; owner decision, 28/11/2026). The user assigns the role in `/setup roles`. A `models` rule `for ui-review` chooses that family's model, and `route_pick.py --kind ui-review` takes it too.
 

@@ -61,6 +61,12 @@ if args[0] == 'pr':
 elif args[0] == 'api' and '/compare/' in args[1]:
     files = [{'filename': name, 'status': 'modified'} for name in os.environ['FAKE_FILES'].split(',')]
     print(json.dumps({'merge_base_commit': {'sha': 'c' * 40}, 'files': files}))
+elif args[0] == 'api' and '/git/trees/' in args[1]:
+    modes = os.environ.get('FAKE_MODES', '')
+    override = dict(item.split('=', 1) for item in modes.split(',') if '=' in item)
+    tree = [{'path': name, 'type': 'blob', 'mode': override.get(name, '100644')}
+            for name in os.environ['FAKE_FILES'].split(',')]
+    print(json.dumps({'tree': tree, 'truncated': modes == 'truncated'}))
 elif args[0] == 'api' and '/contents/' in args[-1]:
     endpoint = args[-1]
     if len(args) > 2:  # the low-risk lane reads raw manifest content
@@ -94,7 +100,7 @@ def contents_file(content):
             "content": base64.encodebytes(raw).decode("ascii")}
 
 
-def run_cli(data, *extra, files="CHANGELOG.md", base_files=None, base=None, head_files=None, cwd=None):
+def run_cli(data, *extra, files="CHANGELOG.md", base_files=None, base=None, head_files=None, cwd=None, modes=""):
     """Serve base/head contents through fake gh; run without creating any git repository.
 
     Strings/bytes become file responses, dictionaries model API responses or errors,
@@ -114,7 +120,8 @@ def run_cli(data, *extra, files="CHANGELOG.md", base_files=None, base=None, head
                         .replace("@CONTENTS@", json.dumps(json.dumps(contents))))
         fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
         env = {"PATH": f"{bin_dir}{os.pathsep}{os.defpath}", "FAKE_FILES": files,
-               "FAKE_BASE": BASE if base is None else base, "GIT_CEILING_DIRECTORIES": tmp}
+               "FAKE_BASE": BASE if base is None else base, "GIT_CEILING_DIRECTORIES": tmp,
+               "FAKE_MODES": modes}
         return subprocess.run([sys.executable, "-I", str(SCRIPT), "7", "--repo", "acme/demo", *extra],
                               capture_output=True, text=True, env=env, cwd=cwd or tmp)
 
@@ -232,16 +239,17 @@ class MergeCheckTest(unittest.TestCase):
         with self.assertRaises(mc.Unknown):
             run(data)
 
-    def test_a_lane_verdict_needs_a_lane_pull_request(self):
+    def test_a_lane_verdict_counts_only_toward_a_docs_floor(self):
+        """The low-risk lane folded into the docs kind (docs/specs/review-kinds.md 6)."""
         data = pr(comments=[comment(marker("code", "APPROVE")),
                             comment(marker("security", "APPROVE").replace(" -->", " lane=yes -->"))])
-        self.assertTrue(mc.evaluate(data, lambda who: who in WRITERS, lambda: (True, []), adopted=False)[0])
-        ok, lines = mc.evaluate(data, lambda who: who in WRITERS, lambda: (False, ["README.md: outside the lane"]), adopted=False)
+        self.assertTrue(mc.evaluate(data, lambda who: who in WRITERS, adopted=False, required={"docs"})[0])
+        # A lane_ok callback is read no more.
+        ok, lines = mc.evaluate(data, lambda who: who in WRITERS, lambda: (True, []), adopted=False)
         self.assertFalse(ok)
         self.assertTrue(any("took the low-risk lane" in line for line in lines), lines)
-        self.assertFalse(mc.evaluate(data, lambda who: who in WRITERS, adopted=False)[0])
 
-    def test_a_catalog_pin_takes_the_lane(self):
+    def test_only_a_catalog_pin_is_docs(self):
         # A catalog pin may change only an existing entry's source ref, to a vX.Y.Z tag, and its description.
         base = json.dumps({"name": "cat", "plugins": [
             {"name": "demo", "source": {"source": "github", "repo": "org/demo", "ref": "v0.1.2"},
@@ -264,9 +272,9 @@ class MergeCheckTest(unittest.TestCase):
             return json.dumps(data)
         def check(head, path=".claude-plugin/marketplace.json"):
             texts = {"base": base, "head": head}
-            return mc.lane_files([{"filename": path, "status": "modified"},
-                                  {"filename": "README.md", "status": "modified"}],
-                                 lambda name, side: texts[side])[0]
+            return kinds_of([{"filename": path, "status": "modified"},
+                                      {"filename": "README.md", "status": "modified"}],
+                                     lambda name, side: texts[side])[0] == {"docs"}
         self.assertTrue(check(pinned(ref="v0.1.3")))
         self.assertTrue(check(pinned(ref="v0.1.3", description="New text.")))
         self.assertTrue(check(pinned(ref="v0.1.3"), ".agents/plugins/marketplace.json"))
@@ -279,127 +287,39 @@ class MergeCheckTest(unittest.TestCase):
         strict = json.loads(base); strict["plugins"][0]["strict"] = True
         loose = json.loads(json.dumps(strict)); loose["plugins"][0]["strict"] = 1
         texts = {"base": json.dumps(strict), "head": json.dumps(loose)}
-        self.assertFalse(mc.lane_files([{"filename": ".claude-plugin/marketplace.json", "status": "modified"}],
-                                       lambda name, side: texts[side])[0])
+        self.assertEqual(kinds_of([{"filename": ".claude-plugin/marketplace.json", "status": "modified"}],
+                                           lambda name, side: texts[side])[0], {"code", "security"})
         # An unchanged ref that is not a tag does not block another entry's pin.
         branch = json.loads(base); branch["plugins"][1]["source"]["ref"] = "main"
         moved = json.loads(json.dumps(branch)); moved["plugins"][0]["source"]["ref"] = "v0.1.3"
         texts = {"base": json.dumps(branch), "head": json.dumps(moved)}
-        self.assertTrue(mc.lane_files([{"filename": ".claude-plugin/marketplace.json", "status": "modified"}],
-                                      lambda name, side: texts[side])[0])
+        self.assertEqual(kinds_of([{"filename": ".claude-plugin/marketplace.json", "status": "modified"}],
+                                           lambda name, side: texts[side])[0], {"docs"})
 
     def test_a_manifest_bump_keeps_json_types(self):
         base = '{"name": "demo", "version": "0.1.2", "strict": true}'
         texts = {"base": base, "head": base.replace("0.1.2", "0.1.3").replace("true", "1")}
         self.assertFalse(mc.version_only(texts["base"], texts["head"]))
 
-    def test_lane_files(self):
+    def test_former_lane_files_and_their_look_alikes(self):
         base = '{"name": "demo", "version": "0.1.2", "author": {"name": "x"}}'
         texts = {"base": base, "head": base.replace("0.1.2", "0.1.3-dev")}
         read = lambda path, side: texts[side]
         ok = [{"filename": "CHANGELOG.md", "status": "modified"},
               {"filename": ".claude-plugin/plugin.json", "status": "modified"}]
-        self.assertTrue(mc.lane_files(ok, read)[0])
-        self.assertTrue(mc.lane_files(ok + [{"filename": "README.md", "status": "modified"}], read)[0])
+        self.assertEqual(kinds_of(ok, read)[0], {"docs"})
         for bad in (
             {"filename": "CLAUDE.md", "status": "modified"},
-            {"filename": "docs/README.md", "status": "modified"},
-            {"filename": "readme.md", "status": "modified"},
             {"filename": "skills/x/SKILL.md", "status": "modified"},
             {"filename": "README.md", "status": "renamed", "previous_filename": "skills/x/SKILL.md"},
             {"filename": "CHANGELOG.md", "status": "renamed", "previous_filename": "skills/x/SKILL.md"},
             {"filename": "CHANGELOG.md", "status": "changed"},
-            {"filename": "CHANGELOG.md", "status": "added"},
         ):
-            self.assertFalse(mc.lane_files(ok + [bad], read)[0], bad)
-        self.assertFalse(mc.lane_files([], read)[0])
-
-    def release_texts(self, record_head=None, index_head=None):
-        record = "# Release 0.3.0: scope\n\nStatus: accepted; release prepared for 2026-11-15, not yet tagged.\n\nBody.\n"
-        index = ("| Spec | Status |\n|---|---|\n"
-                 "| [Release 0.2.6: scope](release-0.2.6.md) | released; tagged v0.2.6 on 2026-11-14. |\n"
-                 "| [Release 0.3.0: scope](release-0.3.0.md) | accepted; release prepared, not yet tagged. |\n")
-        released = "released; tagged v0.3.0 on 2026-11-15; a real upgrade remains unverified."
-        if record_head is None:
-            record_head = record.replace("accepted; release prepared for 2026-11-15, not yet tagged.", released)
-        if index_head is None:
-            index_head = index.replace("accepted; release prepared, not yet tagged.", released)
-        texts = {("docs/specs/release-0.3.0.md", "base"): record, ("docs/specs/release-0.3.0.md", "head"): record_head,
-                 ("docs/specs/index.md", "base"): index, ("docs/specs/index.md", "head"): index_head}
-        return record, index, (lambda path, side: texts[(path, side)])
-
-    RELEASE_FILES = [{"filename": "docs/specs/release-0.3.0.md", "status": "modified"},
-                     {"filename": "docs/specs/index.md", "status": "modified"}]
-
-    def test_a_release_status_change_qualifies(self):
-        _, _, read = self.release_texts()
-        self.assertTrue(mc.lane_files(self.RELEASE_FILES, read)[0], mc.lane_files(self.RELEASE_FILES, read))
-        changelog = [{"filename": "CHANGELOG.md", "status": "modified"}]
-        self.assertTrue(mc.lane_files(self.RELEASE_FILES + changelog, read)[0])
-        # Ending the released form at the date also qualifies.
-        record, _, _ = self.release_texts()
-        _, _, read = self.release_texts(
-            record_head=record.replace("accepted; release prepared for 2026-11-15, not yet tagged.",
-                                       "released; tagged v0.3.0 on 2026-11-15."))
-        self.assertTrue(mc.lane_files(self.RELEASE_FILES, read)[0])
-
-    def test_a_second_changed_line_disqualifies(self):
-        _, index, good = self.release_texts()
-        extra_record = good("docs/specs/release-0.3.0.md", "head").replace("Body.", "Body changed.")
-        _, _, read = self.release_texts(record_head=extra_record)
-        ok, reasons = mc.lane_files(self.RELEASE_FILES, read)
-        self.assertFalse(ok)
-        self.assertTrue(any("release-0.3.0.md" in reason for reason in reasons), reasons)
-        extra_index = good("docs/specs/index.md", "head").replace("released; tagged v0.2.6 on 2026-11-14.",
-                                                                  "released; tagged v0.2.6 on 2026-11-14; edited.")
-        _, _, read = self.release_texts(index_head=extra_index)
-        self.assertFalse(mc.lane_files(self.RELEASE_FILES, read)[0])
-        _, _, read = self.release_texts(record_head=good("docs/specs/release-0.3.0.md", "head") + "New line.\n")
-        self.assertFalse(mc.lane_files(self.RELEASE_FILES, read)[0])
-        # The record or the index alone does not qualify.
-        self.assertFalse(mc.lane_files(self.RELEASE_FILES[:1], good)[0])
-        self.assertFalse(mc.lane_files(self.RELEASE_FILES[1:], good)[0])
-        # The row's link cell may not change with its status.
-        renamed = index.replace("[Release 0.3.0: scope](release-0.3.0.md) | accepted; release prepared, not yet tagged.",
-                                "[Release 0.3.0: renamed](release-0.3.0.md) | released; tagged v0.3.0 on 2026-11-15.")
-        _, _, read = self.release_texts(index_head=renamed)
-        self.assertFalse(mc.lane_files(self.RELEASE_FILES, read)[0])
-
-    def test_a_non_release_spec_disqualifies(self):
-        texts = {"base": "# Merge guard\n\nStatus: deferred.\n",
-                 "head": "# Merge guard\n\nStatus: released; tagged v0.3.0 on 2026-11-15.\n"}
-        read = lambda path, side: texts[side]
-        for name in ("docs/specs/merge-guard.md", "docs/specs/release-0.3.md", "docs/release-0.3.0.md",
-                     "docs/specs/release-0.3.0.md.bak"):
-            self.assertFalse(mc.lane_files([{"filename": name, "status": "modified"}], read)[0], name)
-        _, _, read = self.release_texts()
-        for status in ("added", "renamed"):
-            files = [{"filename": "docs/specs/release-0.3.0.md", "status": status},
-                     {"filename": "docs/specs/index.md", "status": "modified"}]
-            self.assertFalse(mc.lane_files(files, read)[0], status)
-
-    def test_a_wrong_status_form_disqualifies(self):
-        record, index, _ = self.release_texts()
-        prepared = "accepted; release prepared for 2026-11-15, not yet tagged."
-        row = "accepted; release prepared, not yet tagged."
-        for released in ("released; tagged v0.2.9 on 2026-11-15.",       # another version
-                         "released; tagged 0.3.0 on 2026-11-15.",        # no v
-                         "released; tagged v0.3.0 on 15/11/2026.",       # wrong date form
-                         "released; tagged v0.3.0 on 2026-13-40.",       # not a date
-                         "released; tagged v0.3.0 on 2026-11-15 and more",
-                         "released on 2026-11-15.",
-                         "accepted; tagged v0.3.0 on 2026-11-15."):
-            _, _, read = self.release_texts(record_head=record.replace(prepared, released))
-            self.assertFalse(mc.lane_files(self.RELEASE_FILES, read)[0], released)
-            _, _, read = self.release_texts(index_head=index.replace(row, released))
-            self.assertFalse(mc.lane_files(self.RELEASE_FILES, read)[0], released)
-        # A record already in the released form does not qualify again.
-        done = record.replace(prepared, "released; tagged v0.3.0 on 2026-11-15.")
-        texts = {("docs/specs/release-0.3.0.md", "base"): done,
-                 ("docs/specs/release-0.3.0.md", "head"): done.replace("2026-11-15.", "2026-11-16."),
-                 ("docs/specs/index.md", "base"): index,
-                 ("docs/specs/index.md", "head"): index.replace(row, "released; tagged v0.3.0 on 2026-11-16.")}
-        self.assertFalse(mc.lane_files(self.RELEASE_FILES, lambda path, side: texts[(path, side)])[0])
+            self.assertEqual(kinds_of(ok + [bad], read)[0], {"code", "security"}, bad)
+        # A release record and the spec index are Markdown: docs whatever they change.
+        records = [{"filename": "docs/specs/release-0.3.0.md", "status": "modified"},
+                   {"filename": "docs/specs/index.md", "status": "modified"}]
+        self.assertEqual(kinds_of(records, no_read)[0], {"docs"})
 
     def test_a_manifest_qualifies_only_for_its_top_level_version(self):
         base = '{"name": "demo", "version": "0.1.2", "author": {"name": "x"}}'
@@ -569,8 +489,9 @@ class RouterMarkerTest(unittest.TestCase):
     def test_a_lane_or_bot_pull_request_still_needs_the_marker(self):
         lane = [comment(marker("code", "APPROVE")),
                 comment(marker("security", "APPROVE").replace(" -->", " lane=yes -->"))]
-        self.assertMarkerBlocks(self.adopted(pr(comments=lane), lambda: (True, [])))
-        self.assertTrue(self.adopted(pr(comments=lane, body=ROUTED), lambda: (True, []))[0])
+        docs = lambda data: mc.evaluate(data, lambda who: who in WRITERS, adopted=True, required={"docs"})
+        self.assertMarkerBlocks(docs(pr(comments=lane)))
+        self.assertTrue(docs(pr(comments=lane, body=ROUTED))[0])
         bot = pr(author="dependabot[bot]", reviews=[review("APPROVED")])
         self.assertMarkerBlocks(self.adopted(bot))
         bot["body"] = ROUTED
@@ -682,11 +603,12 @@ class RouterMarkerTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_cli_unadopted_output_is_byte_identical(self):
-        result = run_cli(pr())
+        result = run_cli(pr(), files="scripts/a.py")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout.encode(), (
             "repo acme/demo pull request #7\n"
             f"head {HEAD}\n"
+            "kinds: code security (code: scripts/a.py)\n"
             "ok    code review: APPROVE (2026-11-02T01:00:00Z)\n"
             "ok    security review: APPROVE (2026-11-02T01:00:00Z)\n"
             "ok    author has write access\n"
@@ -713,67 +635,265 @@ class RouterMarkerTest(unittest.TestCase):
 RECORDED_FALLBACK = "## Reviews\n- Rework limit: 3\n- Same-family security fallback: yes (2026-11-17)\n"
 
 
-class UiReviewMarkerTest(unittest.TestCase):
-    """docs/specs/ui-review-gate.md decision 4 (owner decision 19/11/2026): the opt-in UI review marker."""
+def files(*names, status="modified"):
+    return [{"filename": name, "status": status} for name in names]
 
-    def check(self, body, extra=(), ui_adopted=True, adopted=True):
-        comments = [comment(marker("code", "APPROVE") + "\nreport"),
-                    comment(marker("security", "APPROVE") + "\nreport"), *extra]
+
+def no_read(path, side):
+    raise AssertionError(f"read {path} at {side}")
+
+
+def regular(path, side):
+    return "100644"
+
+
+def kinds_of(entries, read, mode=regular):
+    return mc.required_kinds(entries, read, mode)
+
+
+class ReviewKindsTest(unittest.TestCase):
+    """docs/specs/review-kinds.md (owner decisions 29/11/2026): the review kinds follow the pull request's content."""
+
+    def floor(self, entries, read=no_read, mode=regular):
+        return kinds_of(entries, read, mode)[0]
+
+    def test_docs_only_needs_one_docs_review(self):
+        for name in ("README.md", "CHANGELOG.md", "docs/specs/x.md", "docs/how-it-compares.md", "PRIVACY.md",
+                     "skills/help/references/map.md", "skills/help/references/skills/review-gate.md",
+                     "assets/banner.png", "LICENSE", "notes/a.txt"):
+            with self.subTest(name=name):
+                self.assertEqual(self.floor(files(name)), {"docs"})
+        self.assertEqual(self.floor(files("README.md", "docs/a.md") + files("docs/b.md", status="added")
+                                    + files("docs/c.md", status="removed")), {"docs"})
+
+    def test_instruction_files_count_as_code(self):
+        for name in ("skills/x/SKILL.md", "CLAUDE.md", "AGENTS.md", "sub/dir/claude.md", "AGENTS.afk.md", "GEMINI.md",
+                     "rules/a.md", "agents/reviewer.md", "agents/openai.yaml", ".claude/agents/x.md",
+                     ".claude/commands/go.md", ".specify/memory/constitution.md",
+                     "skills/review-gate/references/merge-check.md", "skills/help/SKILL.md"):
+            with self.subTest(name=name):
+                self.assertEqual(self.floor(files(name)), {"code", "security"})
+
+    def test_location_and_role_are_never_docs(self):
+        """Codex review of PR 411 finding 1: a Markdown file is not docs where it configures an agent or a tool."""
+        for name in (".github/pull_request_template.md", ".github/copilot-instructions.md",
+                     ".github/instructions/a.instructions.md", ".github/prompts/a.prompt.md", "docs/a.prompt.md",
+                     "x.agent.md", "a.chatmode.md", "scripts/notes.md", "hooks/readme.md", "bin/tool.md",
+                     "skills/x/scripts/help.md", "plugins/p/agents/x.md", "commands/go.md", "plugin/hooks/hooks.md"):
+            with self.subTest(name=name):
+                self.assertEqual(self.floor(files(name)), {"code", "security"})
+
+    def test_a_docs_file_needs_a_regular_mode_on_each_side(self):
+        """Codex review of PR 411 finding 2: a symlink or an executable or unknown mode is never docs."""
+        def modes(head="100644", base="100644"):
+            def read(path, side):
+                value = {"head": head, "base": base}[side]
+                if isinstance(value, Exception):
+                    raise value
+                return value
+            return read
+        self.assertEqual(self.floor(files("README.md"), mode=modes()), {"docs"})
+        for mode in (modes(head="120000"), modes(head="100755"), modes(base="100755"), modes(base="120000"),
+                     modes(head=None), modes(head=mc.Unknown("truncated")), modes(head="160000")):
+            self.assertEqual(self.floor(files("README.md"), mode=mode), {"code", "security"})
+        self.assertEqual(mc.required_kinds(files("README.md"), no_read)[0], {"code", "security"})
+        # An added file has no base side, a removed one no head side; a rename reads its old name at the base.
+        self.assertEqual(self.floor(files("docs/a.md", status="added"), mode=modes(base=AssertionError("base"))),
+                         {"docs"})
+        self.assertEqual(self.floor(files("docs/a.md", status="removed"), mode=modes(head=AssertionError("head"))),
+                         {"docs"})
+        seen = []
+        def record(path, side):
+            seen.append((path, side))
+            return "100644"
+        moved = [{"filename": "docs/b.md", "previous_filename": "docs/a.md", "status": "renamed"}]
+        self.assertEqual(self.floor(moved, mode=record), {"docs"})
+        self.assertEqual(sorted(set(seen)), [("docs/a.md", "base"), ("docs/b.md", "head")])
+        self.assertTrue({"code", "security"} <= self.floor(files("docs/diagrams/x.html"), mode=modes(head="120000")))
+        # A manifest bump is docs only as a regular file.
+        base = '{"name": "demo", "version": "0.1.2"}'
+        texts = {"base": base, "head": base.replace("0.1.2", "0.1.3")}
+        self.assertEqual(self.floor(files(".claude-plugin/plugin.json"), lambda p, s: texts[s], modes(head="120000")),
+                         {"code", "security"})
+
+    def test_scripts_hooks_and_tests_count_as_code(self):
+        for name in ("scripts/a.py", "skills/x/scripts/run.sh", ".claude-plugin/hooks.json",
+                     ".github/workflows/validate.yml", "tests/fixture.md", "evals/x/prompt.md"):
+            with self.subTest(name=name):
+                self.assertEqual(self.floor(files(name)), {"code", "security"})
+
+    def test_ui_files_need_a_ui_review_beside_code_and_security(self):
+        for name in ("web/app.tsx", "src/Button.jsx", "a.vue", "b.svelte", "c.astro", "site/docs/diagrams/x.html",
+                     "styles/main.css", "a.scss", "b.less", "tailwind.config.js", "tailwind.config.ts",
+                     "design/tokens.json", "src/tokens/color.json", "theme.tokens.json"):
+            with self.subTest(name=name):
+                self.assertEqual(self.floor(files(name)), {"code", "security", "ui"})
+
+    def test_unknown_files_and_statuses_need_code_and_security(self):
+        for entries in (files("Makefile"), files("assets/logo.svg"), files(".gitignore"), files("data.bin"),
+                        files("README.md", status="changed"), files("README.md", status="copied"), [],
+                        [{"status": "modified"}], [{"filename": "", "status": "modified"}]):
+            with self.subTest(entries=entries):
+                self.assertEqual(self.floor(entries), {"code", "security"})
+
+    def test_diagram_sources_are_docs_and_ui(self):
+        """Owner decision 30/11/2026: `docs/diagrams/*.html` are illustrations that do not run."""
+        for name in ("docs/diagrams/x.html", "docs/diagrams/request-to-merge-dark.html"):
+            self.assertEqual(self.floor(files(name)), {"docs", "ui"})
+        self.assertEqual(self.floor(files("docs/diagrams/x.html", "README.md")), {"docs", "ui"})
+        self.assertEqual(self.floor(files("docs/diagrams/x.js")), {"code", "security"})
+        self.assertEqual(self.floor(files("docs/diagrams/sub/x.html")), {"code", "security", "ui"})
+        self.assertEqual(self.floor(files("docs/diagrams/x.html", "scripts/a.py")), {"code", "security", "ui"})
+        both = [comment(marker("docs", "APPROVE")), comment(marker("ui", "APPROVE"))]
+        self.assertTrue(self.check({"docs", "ui"}, both)[0])
+        self.assertFalse(self.check({"docs", "ui"}, both[:1])[0])
+
+    def test_mixed_takes_the_union_and_drops_docs(self):
+        self.assertEqual(self.floor(files("README.md", "scripts/a.py")), {"code", "security"})
+        self.assertEqual(self.floor(files("README.md", "web/app.tsx")), {"code", "security", "ui"})
+
+    def test_a_rename_is_classified_under_both_names(self):
+        moved = [{"filename": "docs/a.md", "previous_filename": "scripts/a.py", "status": "renamed"}]
+        self.assertEqual(self.floor(moved), {"code", "security"})
+        moved = [{"filename": "docs/b.md", "previous_filename": "docs/a.md", "status": "renamed"}]
+        self.assertEqual(self.floor(moved), {"docs"})
+
+    def test_former_lane_changes_are_docs_only_under_their_strict_conditions(self):
+        manifest = ".claude-plugin/plugin.json"
+        texts = {(manifest, "base"): '{"name": "demo", "version": "1"}', (manifest, "head"): '{"name": "demo", "version": "2"}'}
+        read = lambda path, side: texts[(path, side)]
+        self.assertEqual(self.floor(files(manifest, "CHANGELOG.md"), read), {"docs"})
+        texts[(manifest, "head")] = '{"name": "demo", "version": "2", "hooks": "./h.json"}'
+        self.assertEqual(self.floor(files(manifest, "CHANGELOG.md"), read), {"code", "security"})
+        self.assertEqual(self.floor(files(manifest, status="added"), read), {"code", "security"})
+        catalog = ".claude-plugin/marketplace.json"
+        entry = {"name": "demo", "source": {"source": "github", "repo": "acme/demo", "ref": "v0.1.0"}}
+        moved = dict(entry, source=dict(entry["source"], ref="v0.2.0"))
+        texts = {(catalog, "base"): json.dumps({"plugins": [entry]}), (catalog, "head"): json.dumps({"plugins": [moved]})}
+        self.assertEqual(self.floor(files(catalog), read), {"docs"})
+        texts[(catalog, "head")] = json.dumps({"plugins": [dict(moved, source=dict(moved["source"], repo="evil/demo"))]})
+        self.assertEqual(self.floor(files(catalog), read), {"code", "security"})
+
+        def broken(path, side):
+            raise mc.Unknown("unreadable")
+        self.assertEqual(self.floor(files(manifest), broken), {"code", "security"})
+
+    def test_reasons_name_the_files_that_raised_the_floor(self):
+        kinds, reasons = kinds_of(files("README.md", "web/app.tsx", "scripts/a.py"), no_read)
+        self.assertTrue(any("web/app.tsx" in reason for reason in reasons), reasons)
+        self.assertTrue(any("scripts/a.py" in reason for reason in reasons), reasons)
+        self.assertFalse(any("README.md" in reason for reason in reasons), reasons)
+
+    def check(self, required, comments, body=ROUTED, adopted=True):
         return mc.evaluate(pr(comments=comments, body=body), lambda who: who in WRITERS, adopted=adopted,
-                           ui_adopted=ui_adopted)
+                           required=required)
 
-    def test_only_ui_review_gate_names_the_ui_opt_in(self):
-        self.assertTrue(mc.adopts("## Agent skills\nUI changes follow `ui-review-gate`.\n", mc.UI_ADOPTION_TOKEN))
-        # ui-review-gate alone does not adopt review-gate, and review-gate alone does not opt in to UI reviews.
-        self.assertFalse(mc.adopts("## Agent skills\nUI changes follow `ui-review-gate`.\n"))
-        self.assertFalse(mc.adopts(ADOPTED, mc.UI_ADOPTION_TOKEN))
-        self.assertFalse(mc.adopts("## Agent skills\nmy-ui-review-gate\n", mc.UI_ADOPTION_TOKEN))
-
-    def test_an_opted_in_base_needs_ui_yes_or_no(self):
-        ok, lines = self.check(ROUTED)
+    def test_a_docs_floor_needs_only_a_docs_approval(self):
+        docs = comment(marker("docs", "APPROVE") + "\nreport")
+        ok, lines = self.check({"docs"}, [docs])
+        self.assertTrue(ok, lines)
+        self.assertIn("ok    docs review: APPROVE (2026-11-02T01:00:00Z)", lines)
+        self.assertFalse(any("security review" in line for line in lines), lines)
+        ok, lines = self.check({"docs"}, [])
         self.assertFalse(ok)
-        self.assertIn("BLOCK ui review: the router marker needs ui=yes or ui=no in this repository", lines)
-        ok, lines = self.check("<!-- fnl-router depth=NORMAL trigger=none ui=no -->\n")
-        self.assertTrue(ok, lines)
-        self.assertIn("ok    ui review: not needed (ui=no)", lines)
+        self.assertIn("BLOCK docs review: no counted verdict for this head", lines)
+        self.assertFalse(self.check({"docs"}, [comment(marker("docs", "REWORK"))])[0])
+        self.assertFalse(self.check({"docs"}, [comment(marker("docs", "APPROVE", head=OLD))])[0])
+        self.assertFalse(self.check({"docs"}, [comment(marker("docs", "APPROVE"), who="stranger")])[0])
+        # Neither a security nor a UI marker stands in for a docs review.
+        self.assertFalse(self.check({"docs"}, [comment(marker("security", "APPROVE")), comment(marker("ui", "APPROVE"))])[0])
 
-    def test_ui_yes_needs_an_approving_ui_marker_for_the_head(self):
-        body = "<!-- fnl-router depth=NORMAL trigger=none ui=yes -->\n"
-        self.assertIn("BLOCK ui review: no counted verdict for this head (ui=yes)", self.check(body)[1])
-        stale = comment(marker("ui", "APPROVE", head=OLD) + "\nreport")
-        self.assertFalse(self.check(body, [stale])[0])
-        rework = comment(marker("ui", "REWORK") + "\nreport")
-        self.assertFalse(self.check(body, [rework])[0])
-        lane = comment(f"<!-- fnl-review kind=ui head={HEAD} verdict=APPROVE lane=yes -->\nreport")
-        self.assertFalse(self.check(body, [lane])[0])
-        outsider = comment(marker("ui", "APPROVE") + "\nreport", who="stranger")
-        self.assertFalse(self.check(body, [outsider])[0])
-        ok, lines = self.check(body, [comment(marker("ui", "APPROVE") + "\nreport")])
-        self.assertTrue(ok, lines)
+    def test_a_code_review_or_an_old_lane_pass_counts_as_the_docs_review(self):
+        self.assertTrue(self.check({"docs"}, [comment(marker("code", "APPROVE"))])[0])
+        lane = [comment(marker("code", "APPROVE").replace(" -->", " lane=yes -->")),
+                comment(marker("security", "APPROVE").replace(" -->", " lane=yes -->"))]
+        self.assertTrue(self.check({"docs"}, lane)[0])
+        # The latest of the docs and code markers decides.
+        later = [comment(marker("code", "APPROVE"), at="2026-11-02T01:00:00Z"),
+                 comment(marker("docs", "REWORK"), at="2026-11-02T02:00:00Z")]
+        self.assertFalse(self.check({"docs"}, later)[0])
 
-    def test_without_the_opt_in_the_ui_value_and_marker_change_nothing(self):
-        for body in (ROUTED, "<!-- fnl-router depth=NORMAL trigger=none ui=yes -->\n"):
-            ok, lines = self.check(body, ui_adopted=False)
-            self.assertTrue(ok, lines)
-            self.assertFalse(any("ui review" in line for line in lines), lines)
-        # A ui marker never stands in for a code or security review.
-        only_ui = mc.evaluate(pr(comments=[comment(marker("ui", "APPROVE") + "\nreport")], body=ROUTED),
-                              lambda who: who in WRITERS, adopted=True, ui_adopted=True)
-        self.assertFalse(only_ui[0])
+    def test_a_code_floor_needs_code_and_security_and_retires_the_lane(self):
+        both = [comment(marker("code", "APPROVE")), comment(marker("security", "APPROVE"))]
+        self.assertTrue(self.check({"code", "security"}, both)[0])
+        self.assertFalse(self.check({"code", "security"}, [comment(marker("docs", "APPROVE")),
+                                                            comment(marker("security", "APPROVE"))])[0])
+        lane = [comment(marker("code", "APPROVE")),
+                comment(marker("security", "APPROVE").replace(" -->", " lane=yes -->"))]
+        ok, lines = self.check({"code", "security"}, lane)
+        self.assertFalse(ok)
+        self.assertTrue(any(line.startswith("BLOCK security review") and "low-risk lane" in line for line in lines), lines)
+
+    def test_a_ui_floor_needs_a_ui_approval_whatever_the_base_adopts(self):
+        both = [comment(marker("code", "APPROVE")), comment(marker("security", "APPROVE"))]
+        for adopted in (True, False):
+            ok, lines = self.check({"code", "security", "ui"}, both, adopted=adopted)
+            self.assertFalse(ok)
+            self.assertIn("BLOCK ui review: no counted verdict for this head", lines)
+            self.assertTrue(self.check({"code", "security", "ui"}, both + [comment(marker("ui", "APPROVE"))],
+                                       adopted=adopted)[0])
+        lane = comment(marker("ui", "APPROVE").replace(" -->", " lane=yes -->"))
+        self.assertFalse(self.check({"code", "security", "ui"}, both + [lane])[0])
+
+    def test_the_router_marker_adds_kinds_but_never_removes_one(self):
+        docs = [comment(marker("docs", "APPROVE"))]
+        body = "<!-- fnl-router depth=NORMAL trigger=none add=security -->\n"
+        ok, lines = self.check({"docs"}, docs, body=body)
+        self.assertFalse(ok)
+        self.assertIn("BLOCK security review: no counted verdict for this head", lines)
+        self.assertTrue(self.check({"docs"}, docs + [comment(marker("security", "APPROVE"))], body=body)[0])
+        # The older ui=yes still adds a UI review; ui=no removes nothing.
+        old = "<!-- fnl-router depth=NORMAL trigger=none ui=yes -->\n"
+        self.assertFalse(self.check({"docs"}, docs, body=old)[0])
+        both = [comment(marker("code", "APPROVE")), comment(marker("security", "APPROVE"))]
+        self.assertFalse(self.check({"code", "security", "ui"}, both,
+                                    body="<!-- fnl-router depth=NORMAL trigger=none ui=no -->\n")[0])
+        for bad in ("add=", "add=docs,,ui", "add=secret", "add=ui ui=yes"):
+            with self.subTest(bad=bad):
+                ok, lines = self.check({"docs"}, docs, body=f"<!-- fnl-router depth=NORMAL trigger=none {bad} -->\n")
+                self.assertFalse(ok)
+                self.assertTrue(any(line.startswith("BLOCK router marker") for line in lines), lines)
+        self.assertTrue(self.check({"docs"}, docs + [comment(marker("ui", "APPROVE"))],
+                                   body="<!-- fnl-router depth=NORMAL trigger=none ui=yes add=docs,ui -->\n")[0])
+
+    def test_the_floor_line_is_printed(self):
+        ok, lines = self.check({"docs"}, [comment(marker("docs", "APPROVE"))])
+        self.assertIn("kinds: docs (every changed file is documentation)", lines)
 
     def test_a_ui_marker_never_breaks_the_fallback_reader(self):
         comments = [comment(marker("code", "APPROVE")), comment(marker("security", "APPROVE")),
-                    comment(marker("ui", "APPROVE"))]
+                    comment(marker("ui", "APPROVE")), comment(marker("docs", "APPROVE"))]
         found = mc.head_markers(pr(comments=comments), lambda who: who in WRITERS)
-        self.assertEqual((len(found["code"]), len(found["security"]), len(found["ui"])), (1, 1, 1))
+        self.assertEqual([len(found[k]) for k in ("code", "security", "ui", "docs")], [1, 1, 1, 1])
 
-    def test_cli_reads_the_ui_opt_in_from_the_base(self):
-        base = {"CLAUDE.md": "# Demo\n\n## Agent skills\n\nPull requests follow `review-gate`. UI changes follow `ui-review-gate`.\n"}
-        result = run_cli(pr(body=ROUTED), base_files=base)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("ui=yes or ui=no", result.stdout)
-        result = run_cli(pr(body="<!-- fnl-router depth=NORMAL trigger=none ui=no -->\n"), base_files=base)
+    def test_cli_kinds_and_the_lane_alias(self):
+        result = run_cli(pr(), "--kinds", files="CHANGELOG.md,docs/a.md")
         self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("kinds: docs", result.stdout)
+        result = run_cli(pr(), "--kinds", files="CHANGELOG.md,web/app.tsx")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("kinds: code security ui", result.stdout)
+        self.assertIn("web/app.tsx", result.stdout)
+        result = run_cli(pr(), "--lane", files="CHANGELOG.md,.claude-plugin/plugin.json")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("LANE OK", result.stdout)
+        result = run_cli(pr(), "--lane", files="CHANGELOG.md,CLAUDE.md")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        result = run_cli(pr(), "--kinds", files="CHANGELOG.md,docs/a.md", modes="docs/a.md=120000")
+        self.assertIn("kinds: code security", result.stdout)
+        result = run_cli(pr(), "--kinds", files="CHANGELOG.md", modes="truncated")
+        self.assertIn("kinds: code security", result.stdout)
+
+    def test_cli_merge_check_enforces_the_floor(self):
+        docs_only = pr(comments=[comment(marker("docs", "APPROVE") + "\nreport")])
+        result = run_cli(docs_only, files="README.md")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("kinds: docs", result.stdout)
+        result = run_cli(docs_only, files="README.md,scripts/a.py")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        result = run_cli(pr(), files="web/app.tsx")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("BLOCK ui review", result.stdout)
 
 
 class SameFamilyFallbackTest(unittest.TestCase):

@@ -2,20 +2,21 @@
 """Merge check for a GitHub pull request under the review gate.
 
 Reads the pull request with `gh` and applies "Pull requests" rules 4 and 7 of
-`review-gate`: for the current head, the latest unedited `fnl-review`
-marker of each kind from an author with write access must be APPROVE; a
-security verdict that took the low-risk lane counts only when the pull request
-qualifies for it; a pull request from an author without write access also
+`review-gate`: it computes the review kinds the pull request needs from its
+changed files (docs/specs/review-kinds.md), and for the current head the latest
+unedited `fnl-review` marker of each required kind from an author with write
+access must be APPROVE; a pull request from an author without write access also
 needs an owner's approving review on the head; checks must pass. When the
 pull request's base commit has adopted the gate (its `CLAUDE.md` or
 `AGENTS.md` has a `## Agent skills` section naming `review-gate` or its older name), the body
-must also carry one router marker line; the marker never changes which review
-markers or lane apply. Prints one line per condition and exits 0 when the
+must also carry one router marker line, whose `add=` suffix (or older `ui=yes`)
+may add review kinds but never removes one. Prints one line per condition and exits 0 when the
 merge may go ahead, 1 when it is blocked, 2 when it cannot tell.
 
 Usage:
   merge_check.py <number> --repo owner/name          the merge check
-  merge_check.py <number> --repo owner/name --lane   whether the low-risk lane applies
+  merge_check.py <number> --repo owner/name --kinds  the review kinds the changed files need
+  merge_check.py <number> --repo owner/name --lane   alias of --kinds; exits 0 only for docs alone
   merge_check.py <number> --repo owner/name --independent  require other-family reviews
   merge_check.py <number> --repo owner/name --independent --fallback-family <family>
                                                        same-family reviews while away, no other family reachable
@@ -99,8 +100,9 @@ import unicodedata
 from datetime import datetime, timezone
 
 MARKER = re.compile(
-    r"<!-- fnl-review kind=(code|security|ui) head=([0-9a-f]{40}) verdict=(APPROVE|REWORK)( lane=yes)? -->"
+    r"<!-- fnl-review kind=(code|security|docs|ui) head=([0-9a-f]{40}) verdict=(APPROVE|REWORK)( lane=yes)? -->"
 )
+KIND_ORDER = ("code", "security", "docs", "ui")
 WRITE = {"admin", "maintain", "write"}
 REVIEW_STATES = {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}
 CHECK_OK = {"SUCCESS", "NEUTRAL", "SKIPPED"}
@@ -112,11 +114,13 @@ FIELDS = "author,headRefOid,comments,reviews,statusCheckRollup,mergeStateStatus,
 DEPTHS = ("MIN", "NORMAL", "DEEP")
 TRIGGERS = ("none", "contract", "security", "privacy", "permission", "migration", "dependency",
             "uncertainty", "consumers", "irreversible", "calculation", "prediction", "input")
-ROUTER = re.compile(r"<!-- fnl-router depth=(%s) trigger=(%s)(?: ui=(yes|no))? -->" % ("|".join(DEPTHS), "|".join(TRIGGERS)))
+# `ui=` is the older UI suffix and `add=` names review kinds the agent adds to the floor (docs/specs/review-kinds.md).
+ROUTER = re.compile(r"<!-- fnl-router depth=(%s) trigger=(%s)(?: ui=(yes|no))?(?: add=((?:%s)(?:,(?:%s))*))? -->"
+                    % ("|".join(DEPTHS), "|".join(TRIGGERS), "|".join(KIND_ORDER), "|".join(KIND_ORDER)))
 ADOPTION_FILES = ("CLAUDE.md", "AGENTS.md")
 ADOPTION_TOKEN = re.compile(r"(?<![\w-])(?:fnl-)?review-gate(?![\w-])")  # the older fnl- name still adopts
-# A repository that also names `ui-review-gate` in that section opts in to the UI review marker
-# (docs/specs/ui-review-gate.md decision 4, owner decision 19/11/2026).
+# Until 29/11/2026 naming `ui-review-gate` there opted in to the UI review marker; the floor now asks for a UI review
+# from the changed files (docs/specs/review-kinds.md decision 4), and this token is no longer read by the check.
 UI_ADOPTION_TOKEN = re.compile(r"(?<![\w-])ui-review-gate(?![\w-])")
 ADOPTION_CAP = 256 * 1024  # maximum size in bytes of one adoption file
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -153,7 +157,7 @@ def fallback_model(second, family):
 
 def head_markers(pr, can_write):
     """Every counted marker for the head, by kind: [(verdict, createdAt, second line)], read like `verdicts`."""
-    found = {"code": [], "security": [], "ui": []}  # ui markers are read but never count for the fallback
+    found = {kind: [] for kind in KIND_ORDER}  # ui markers are read but never count for the fallback
     for comment in pr["comments"]:
         first = (comment.get("body") or "").split("\n", 1)[0].strip()
         match = MARKER.fullmatch(first)
@@ -167,10 +171,10 @@ def head_markers(pr, can_write):
     return found
 
 
-def two_models(markers, family):
+def two_models(markers, family, kinds=("code", "security")):
     """(granted, detail): each kind has head approvals from two different models, every counted marker of the kind
     names its model on the fallback line, and the latest marker of each model is APPROVE (on a tie, REWORK wins)."""
-    for kind in ("code", "security"):
+    for kind in kinds:
         latest = {}
         for verdict, created, second in markers.get(kind, []):
             model = fallback_model(second, family)
@@ -187,26 +191,129 @@ def two_models(markers, family):
 
 TIMEOUT = 60  # seconds for each gh call
 
-# The low-risk lane: files a pull request may change and still take one review
-# pass. The changelog and the root documents written for people may change
-# freely; a plugin manifest only in its top-level "version"; a plugin catalog
-# only as LANE_CATALOG below says; a release record
-# and the spec index only as RELEASE_RECORD below says. Agent context
-# files (CLAUDE.md, AGENTS.md), skills, agents and rules never qualify.
-LANE_FREE = {"CHANGELOG.md", "README.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md",
-             "SECURITY.md", "PRIVACY.md", "TERMS.md"}
+# The former low-risk lane's strict conditions (owner decisions 15/11 and 17/11/2026), now the docs class of
+# `required_kinds` (docs/specs/review-kinds.md decision 6): a plugin manifest is docs only when modified in its
+# top-level "version", a plugin catalog only as `catalog_pin_only` says.
 LANE_VERSION_ONLY = {".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".antigravity-plugin/plugin.json"}
-# A post-release record (owner decision, 15/11/2026): a release record may change
-# only its one `Status:` line, from a prepared form to the released form, and the
-# spec index only that release's row, in the same pull request.
-RELEASE_RECORD = re.compile(r"docs/specs/release-(\d+\.\d+\.\d+)\.md")
 # A catalog pin (owner decision, 17/11/2026): a plugin catalog may change only an
 # existing entry's `source.ref`, to a release tag vX.Y.Z, and its `description`;
 # no entry is added, removed or moved and no source, repository or URL changes.
 LANE_CATALOG = {".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json"}
 RELEASE_TAG = re.compile(r"v\d+\.\d+\.\d+")
-SPEC_INDEX = "docs/specs/index.md"
-RELEASED = r"released; tagged v{version} on (\d{{4}}-\d{{2}}-\d{{2}})(?:; .+|\.)?"
+
+# Review kinds by content (docs/specs/review-kinds.md, owner decisions 29/11/2026). The first class that matches wins.
+CODE = frozenset(("code", "security"))
+UI_EXTENSIONS = {".tsx", ".jsx", ".vue", ".svelte", ".astro", ".html", ".htm", ".css", ".scss", ".sass", ".less"}
+TOKEN_FILE = re.compile(r"(?:design-)?tokens(?:\.[a-z0-9]+)+|.+\.tokens\.json")
+DOC_EXTENSIONS = {".md", ".mdx", ".markdown", ".rst", ".adoc", ".txt", ".png", ".jpg", ".jpeg", ".gif", ".webp"}
+DOC_ROOT_NAMES = {"license", "notice", "authors"}
+INSTRUCTION_NAMES = {"skill.md", "claude.md", "agents.md", "gemini.md"}
+INSTRUCTION_FOLDERS = {".claude", ".codex", ".agents", ".specify", ".cursor", ".gemini", ".github", "agents", "commands",
+                       "prompts"}
+INSTRUCTION_FILE = re.compile(r"(?:claude|agents)\..+\.md|.+\.(?:instructions|prompt|agent|chatmode)\.md|copilot-instructions\.md")
+# A file in these folders runs or configures a tool, whatever its extension (Codex review of PR 411).
+CODE_FOLDERS = {"scripts", "hooks", "bin"}
+REGULAR = "100644"  # the only git mode a docs file may have on each side: no symlink, executable or submodule
+TEST_FOLDERS = {"tests", "test", "evals"}
+STATUSES = {"added", "modified", "removed", "renamed"}
+FLOOR_CAP = 3  # files named per class on the kinds line
+
+
+def path_class(name):
+    """(class, kinds) for one path by name alone; manifests and catalogs return their class for a content check."""
+    if not isinstance(name, str) or not name or name.startswith("/") or "\\" in name:
+        return "code", CODE
+    folded = name.casefold()
+    parts = folded.split("/")
+    base, folders = parts[-1], parts[:-1]
+    extension = "." + base.rsplit(".", 1)[1] if "." in base.lstrip(".") else ""
+    if name in LANE_VERSION_ONLY:
+        return "manifest", CODE
+    if name in LANE_CATALOG:
+        return "catalog", CODE
+    if any(part in TEST_FOLDERS for part in folders):
+        return "tests", CODE
+    if any(part in CODE_FOLDERS for part in folders):
+        return "code", CODE
+    if (base in INSTRUCTION_NAMES or INSTRUCTION_FILE.fullmatch(base) or "rules" in folders
+            or any(part in INSTRUCTION_FOLDERS for part in folders)
+            or ("skills" in folders and extension in {".md", ".mdx", ".markdown"}
+                and not folded.startswith("skills/help/references/"))):
+        return "instruction", CODE
+    # Diagram sources are illustrations that do not run: docs + ui (owner decision 30/11/2026).
+    if folders == ["docs", "diagrams"] and extension in {".html", ".htm"}:
+        return "diagram", frozenset(("docs", "ui"))
+    if (extension in UI_EXTENSIONS or base.startswith("tailwind.config.") or TOKEN_FILE.fullmatch(base)
+            or any(part in {"tokens", "design-tokens"} for part in folders)):
+        return "UI", CODE | {"ui"}
+    if extension in DOC_EXTENSIONS or (not folders and base in DOC_ROOT_NAMES):
+        return "docs", frozenset(("docs",))
+    return "code", CODE
+
+
+def regular_file(entry, name, mode):
+    """Whether `name` is a regular, non-executable file (git mode 100644) on each side the entry has it."""
+    status = entry.get("status")
+    if name == entry.get("filename"):
+        sides = {"added": ("head",), "removed": ("base",), "renamed": ("head",)}.get(status, ("base", "head"))
+    else:  # a rename's old name exists at the base only
+        sides = ("base",)
+    try:
+        return mode is not None and all(mode(name, side) == REGULAR for side in sides)
+    except Exception:  # an unreadable mode is not proof of a regular file
+        return False
+
+
+def file_kinds(entry, read, mode=None):
+    """(class, kinds) for one compare entry; a renamed file is classified under both names, and anything uncertain is
+    code + security. Manifests and catalogs are docs only under the former lane's strict conditions, and a docs or
+    diagram file only as a regular file: `mode(path, side)` gives its git mode, and without it nothing is docs."""
+    if not isinstance(entry, dict) or entry.get("status") not in STATUSES:
+        return "code", CODE
+    names = [entry.get("filename")]
+    if entry.get("status") == "renamed":
+        names.append(entry.get("previous_filename"))
+    found, kinds = [], set()
+    for name in names:
+        label, more = path_class(name)
+        if label in ("manifest", "catalog"):
+            check = version_only if label == "manifest" else catalog_pin_only
+            try:
+                strict = entry.get("status") == "modified" and check(read(name, "base"), read(name, "head"))
+            except (Unknown, OSError, ValueError, TypeError):
+                strict = False
+            label, more = ("docs", frozenset(("docs",))) if strict else (label, CODE)
+        if "docs" in more and not regular_file(entry, name, mode):
+            label, more = "mode", (more - {"docs"}) | CODE
+        found.append(label)
+        kinds |= more
+    label = next((item for item in found if item not in ("docs", "diagram")), found[0] if found else "docs")
+    return label, frozenset(kinds)
+
+
+def required_kinds(files, read, mode=None):
+    """(kinds, reasons): the floor of review kinds for a changed-file list (docs/specs/review-kinds.md). `read(path,
+    side)` returns a manifest's or catalog's text at "base" or "head", `mode(path, side)` a file's git mode there.
+    The docs kind stands only without code."""
+    if not isinstance(files, list) or not files:
+        return set(CODE), ["unknown: no changed files listed"]
+    kinds, by_class = set(), {}
+    for entry in files:
+        label, more = file_kinds(entry, read, mode)
+        kinds |= more
+        if label != "docs":
+            name = entry.get("filename") if isinstance(entry, dict) else None
+            by_class.setdefault(label, []).append(name if isinstance(name, str) and name else "?")
+    if "code" in kinds:
+        kinds.discard("docs")
+    reasons = [f"{label}: {', '.join(names[:FLOOR_CAP])}" + (f" and {len(names) - FLOOR_CAP} more" if len(names) > FLOOR_CAP else "")
+               for label, names in by_class.items()]
+    return kinds, reasons
+
+
+def kinds_line(kinds, reasons):
+    words = " ".join(kind for kind in KIND_ORDER if kind in kinds)
+    return f"kinds: {words} ({'; '.join(reasons) if reasons else 'every changed file is documentation'})"
 
 
 class Unknown(Exception):
@@ -236,6 +343,14 @@ def verdicts(pr, can_write):
             second = ((comment.get("body") or "").split("\n") + ["", ""])[1].rstrip("\r")
             latest[kind] = (verdict, created, bool(lane), second)
     return latest
+
+
+def docs_verdict(found):
+    """The docs kind takes the latest of its own and the code markers: a code review covers docs (decision 5)."""
+    candidates = [found[kind] for kind in ("docs", "code") if kind in found]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda item: (item[1], item[0] == "REWORK"))
 
 
 def owner_review(pr, can_write):
@@ -347,99 +462,6 @@ def catalog_pin_only(base_text, head_text):
     return True
 
 
-def one_changed_line(base_text, head_text):
-    """(index, base line, head line) when the texts differ in exactly one line, else None."""
-    if base_text is None or head_text is None:
-        return None
-    base, head = base_text.split("\n"), head_text.split("\n")
-    if len(base) != len(head):
-        return None
-    changed = [i for i, (old, new) in enumerate(zip(base, head)) if old != new]
-    return (changed[0], base[changed[0]], head[changed[0]]) if len(changed) == 1 else None
-
-
-def released_status(text, version):
-    """True when `text` is the released form for `version` with a real date."""
-    match = re.fullmatch(RELEASED.format(version=re.escape(version)), text)
-    if not match:
-        return False
-    try:
-        datetime.strptime(match.group(1), "%Y-%m-%d")
-    except ValueError:
-        return False
-    return True
-
-
-def release_record_only(version, base_text, head_text):
-    """True when a release record changes only its `Status:` line, from a prepared form to the released form."""
-    change = one_changed_line(base_text, head_text)
-    if change is None:
-        return False
-    _, old, new = change
-    if not old.startswith("Status: ") or old.startswith("Status: released") or not new.startswith("Status: "):
-        return False
-    return released_status(new[len("Status: "):], version)
-
-
-INDEX_ROW = re.compile(r"\| (\[Release (\d+\.\d+\.\d+)[^\]]*\]\(release-\2\.md\)) \| (.+) \|")
-
-
-def index_row_only(base_text, head_text, versions):
-    """The release version when the spec index changes only that release's row,
-    from a prepared status to the released form, and the version is in `versions`; else None."""
-    change = one_changed_line(base_text, head_text)
-    if change is None:
-        return None
-    _, old, new = change
-    old_row, new_row = INDEX_ROW.fullmatch(old), INDEX_ROW.fullmatch(new)
-    if not old_row or not new_row or old_row.group(1) != new_row.group(1):
-        return None
-    version = new_row.group(2)
-    if version not in versions or old_row.group(3).startswith("released"):
-        return None
-    return version if released_status(new_row.group(3), version) else None
-
-
-def lane_files(files, read):
-    """(eligible, reasons) for the low-risk lane. `read(path, side)` returns the
-    file's text at "base" or "head"."""
-    reasons = []
-    if not files:
-        reasons.append("no files listed")
-    records = {}
-    for entry in files:
-        match = RELEASE_RECORD.fullmatch(entry.get("filename") or "")
-        if match and entry.get("status") == "modified":
-            records[match.group(1)] = entry["filename"]
-    index_version = None
-    if any(entry.get("filename") == SPEC_INDEX and entry.get("status") == "modified" for entry in files):
-        index_version = index_row_only(read(SPEC_INDEX, "base"), read(SPEC_INDEX, "head"), records)
-    for entry in files:
-        name, status = entry.get("filename"), entry.get("status")
-        if status != "modified":
-            reasons.append(f"{name}: {status} (only modified files qualify)")
-        elif name in LANE_FREE:
-            continue
-        elif name in LANE_VERSION_ONLY:
-            if not version_only(read(name, "base"), read(name, "head")):
-                reasons.append(f"{name}: changes more than the top-level version")
-        elif name in LANE_CATALOG:
-            if not catalog_pin_only(read(name, "base"), read(name, "head")):
-                reasons.append(f"{name}: changes more than entries' release refs and descriptions")
-        elif RELEASE_RECORD.fullmatch(name or ""):
-            version = RELEASE_RECORD.fullmatch(name).group(1)
-            if not release_record_only(version, read(name, "base"), read(name, "head")):
-                reasons.append(f"{name}: changes more than its Status line to the released form")
-            elif index_version != version:
-                reasons.append(f"{name}: its row in {SPEC_INDEX} is not changed with it")
-        elif name == SPEC_INDEX:
-            if index_version is None:
-                reasons.append(f"{name}: changes more than one changed release's row to the released form")
-        else:
-            reasons.append(f"{name}: outside the lane")
-    return not reasons, reasons
-
-
 def adopts(text, token=ADOPTION_TOKEN):
     """True when a `## Agent skills` section of an agent context file names `review-gate` (or, with
     `UI_ADOPTION_TOKEN`, `ui-review-gate`)."""
@@ -468,18 +490,32 @@ def router_marker(body):
         return False, "missing; the body needs one line <!-- fnl-router depth=... trigger=... -->"
     if len(found) > 1:
         return False, "multiple fnl-router lines; keep exactly one"
-    depth, trigger, ui = ROUTER.fullmatch(found.pop()).groups()
-    return True, f"depth={depth} trigger={trigger}" + (f" ui={ui}" if ui else "")
+    depth, trigger, ui, add = ROUTER.fullmatch(found.pop()).groups()
+    return True, f"depth={depth} trigger={trigger}" + (f" ui={ui}" if ui else "") + (f" add={add}" if add else "")
 
 
 def ui_declared(body):
     """`yes`, `no` or None: the router marker's `ui=` value, read only from a valid single marker line."""
+    match = single_router(body)
+    return match.group(3) if match else None
+
+
+def single_router(body):
     lines = [line[:-1] if line.endswith("\r") else line for line in body.split("\n")] if isinstance(body, str) else []
     found = [ROUTER.fullmatch(line) for line in lines if ROUTER.fullmatch(line)]
-    return found[0].group(3) if len(found) == 1 else None
+    return found[0] if len(found) == 1 else None
 
 
-def independent_families(pr):
+def added_kinds(body):
+    """The kinds a valid single router marker adds: its `add=` list, and `ui` for the older `ui=yes`."""
+    match = single_router(body)
+    if not match:
+        return set()
+    added = set(match.group(4).split(",")) if match.group(4) else set()
+    return added | ({"ui"} if match.group(3) == "yes" else set())
+
+
+def independent_families(pr, kinds=("code", "security")):
     """Reuse canonical role/route evidence; unknown fails closed, never guess a family."""
     from pathlib import Path
     # Standard-library modules load first, so a new sibling file can never shadow them inside this gate.
@@ -496,8 +532,8 @@ def independent_families(pr):
         # A weekly floor is a routing preference, not absence: a family between 10% and its floor can still review, so
         # strip the floor suffix as `out_families` does, or a posted independent review would block with no way through.
         lines = [re.sub(r"; weekly floor \d+%(?= \(|$)", "", line) for line in quota_probe.status_lines()]
-        rows = review_route.route(author, review_config.host_text(), lines)
-        result = {"author": author, "code": rows[0][0], "security": rows[1][0]}
+        rows = review_route.route(author, review_config.host_text(), lines, kinds=tuple(kinds))
+        result = {"author": author, **{kind: row[0] for kind, row in zip(kinds, rows)}}
         if any(value not in review_config.FAMILIES for value in result.values()):
             raise ValueError("unknown family")
         return result
@@ -542,7 +578,7 @@ def out_families(lines, current=None, configured=None):
     return out
 
 
-def fallback(pr, family, families, files, verdicts_found, markers=None):
+def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("code", "security")):
     """(granted, detail) for the same-family fallback; every unknown refuses and the detail never echoes text.
     `markers` is `head_markers` of the pull request; without it a changed enforcer or instruction file refuses.
     Under a live lease only `open_fallback` applies (afk has one mode since 0.3.3). Outside a lease it applies only
@@ -560,7 +596,7 @@ def fallback(pr, family, families, files, verdicts_found, markers=None):
         if not isinstance(families, dict) or families.get("author") != family:
             return False, f"{family} is not the pull request author's family"
         if leased:
-            return open_fallback(family, verdicts_found)
+            return open_fallback(family, verdicts_found, kinds)
         # Only a family routing could pick for review counts (`review_config.review_families`, as `review_route` uses).
         present = set(review_config.review_families(review_config.host_text()))
         if family not in present:
@@ -579,7 +615,7 @@ def fallback(pr, family, families, files, verdicts_found, markers=None):
         sensitive = any(name.rsplit("/", 1)[-1].casefold() in ENFORCERS | INSTRUCTION_FILES
                         or name.casefold().startswith("skills/delegate/references/agents/") for name in names)
         expected = fallback_line(family)
-        for kind in ("code", "security"):
+        for kind in kinds:
             found = verdicts_found.get(kind)
             second = found[3] if found and len(found) > 3 else ""
             if not (second == expected or second.startswith(expected + " ")):
@@ -591,7 +627,7 @@ def fallback(pr, family, families, files, verdicts_found, markers=None):
             # kind at the head (owner decision 15/11/2026, docs/specs/afk-per-project.md D).
             if markers is None:
                 return False, "an enforcer script or instruction file changed"
-            granted, detail = two_models(markers, family)
+            granted, detail = two_models(markers, family, kinds)
             return (True, f"{reachable}; {detail}") if granted else (False, detail)
         return True, reachable
     except (ImportError, OSError, ValueError, KeyError, TypeError, AttributeError, Unknown):
@@ -602,7 +638,7 @@ def fallback(pr, family, families, files, verdicts_found, markers=None):
 REVIEWER_WORD = re.compile(r"Reviewer:\s*([^\s,;:()]+)")
 
 
-def open_fallback(family, verdicts_found):
+def open_fallback(family, verdicts_found, kinds=("code", "security")):
     """(granted, detail) under an `open` lease (docs/specs/afk-autonomy.md D): each kind's counted head marker either
     starts its second line with the exact fallback reviewer line of `family`, or carries no fallback reviewer line
     and the configured review role for its kind (`review_config.read_roles`) names a family other than `family`, so
@@ -610,7 +646,7 @@ def open_fallback(family, verdicts_found):
     import review_config
     roles = review_config.read_roles(review_config.host_text())
     expected, parts = fallback_line(family), []
-    for kind in ("code", "security"):
+    for kind in kinds:
         found = verdicts_found.get(kind)
         second = found[3] if found and len(found) > 3 else ""
         if not isinstance(second, str):
@@ -620,7 +656,8 @@ def open_fallback(family, verdicts_found):
             continue
         if any(second.startswith(fallback_line(other)) for other in review_config.FAMILIES):
             return False, f"{kind} marker has a malformed or another family's fallback line"
-        role = roles.get(f"{kind} review")
+        # A docs review with no docs-review owner is the code-review owner's (docs/specs/review-kinds.md 5).
+        role = roles.get(f"{kind} review") or (roles.get("code review") if kind == "docs" else None)
         # Fold case, spacing and compatibility forms first, so `Reviewer:  Claude` cannot slip past as another name.
         folded = unicodedata.normalize("NFKC", second).strip()
         word = REVIEWER_WORD.match(folded)
@@ -700,10 +737,14 @@ def local_receipt(head, repo):
 
 
 def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, families=None, local_receipt=None,
-             repo=None, fallback_family=None, changed_files=None, blocked_ok=False, ui_adopted=False):
-    """Return (ok, lines). `can_write(login)` answers write access; `lane_ok()` the lane;
-    `adopted` whether the base commit adopted the gate, which makes the router marker required.
-    The marker is checked beside the review markers and never relaxes them.
+             repo=None, fallback_family=None, changed_files=None, blocked_ok=False, ui_adopted=False,
+             required=None, reasons=None):
+    """Return (ok, lines). `can_write(login)` answers write access; `lane_ok` and `ui_adopted` are read no
+    more (the low-risk lane and the UI opt-in became review kinds, docs/specs/review-kinds.md).
+    `required` is the floor of review kinds from `required_kinds` (code + security when None, the floor
+    for a file list that cannot be read) and `reasons` its per-class lines.
+    `adopted` whether the base commit adopted the gate, which makes the router marker required; a valid
+    marker may add kinds, never remove one.
     `local_receipt(head, repo)` is consulted only when the hosted checks are missing or not passing;
     `repo` is the owner/name the pull request was fetched from."""
     if pr.get("state") != "OPEN":
@@ -714,51 +755,59 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     if len(pr["comments"]) >= PAGE or len(pr["reviews"]) >= PAGE:
         raise Unknown(f"{PAGE} or more comments or reviews; a later verdict may be cut off")
     lines, ok = [f"head {head}"], True
+    floor = set(CODE) if required is None else set(required)
+    kinds = floor | (added_kinds(pr.get("body")) if adopted else set())
+    if "code" in kinds:
+        kinds.discard("docs")
+    lines.append(kinds_line(kinds, list(reasons or [])
+                            + ([f"added by the router marker: {','.join(k for k in KIND_ORDER if k in kinds - floor)}"]
+                               if kinds - floor else [])))
     found = verdicts(pr, can_write)
-    for kind in ("code", "security"):
-        verdict = found.get(kind)
+    for kind in KIND_ORDER:
+        if kind not in kinds:
+            continue
+        verdict = docs_verdict(found) if kind == "docs" else found.get(kind)
         if verdict is None:
             ok = False
             lines.append(f"BLOCK {kind} review: no counted verdict for this head")
         elif verdict[0] != "APPROVE":
             ok = False
             lines.append(f"BLOCK {kind} review: latest verdict is {verdict[0]} ({verdict[1]})")
-        elif verdict[2] and kind == "security":
-            eligible, reasons = lane_ok() if lane_ok else (False, ["lane not checked"])
-            if eligible:
-                lines.append(f"ok    {kind} review: APPROVE in the low-risk lane ({verdict[1]})")
-            else:
-                ok = False
-                lines.append(f"BLOCK {kind} review: took the low-risk lane, but {'; '.join(reasons)}")
+        elif verdict[2] and kind != "docs":
+            # One pass posting both markers was the low-risk lane, folded into the docs kind (decision 6).
+            ok = False
+            lines.append(f"BLOCK {kind} review: took the low-risk lane, which no longer applies; post a full {kind} review")
         else:
             lines.append(f"ok    {kind} review: APPROVE ({verdict[1]})")
+    reviewed = [kind for kind in ("code", "security", "docs") if kind in kinds]
     if independent:
         known = {"claude", "codex", "antigravity", "zcode"}
         if (not isinstance(families, dict)
-                or any(families.get(key) not in known for key in ("author", "code", "security"))):
+                or any(families.get(key) not in known for key in ("author", *reviewed))):
             ok = False
             lines.append("BLOCK independent reviews: author or reviewing family cannot be determined")
         else:
             granted = False
             if fallback_family is not None:
-                # A fallback request treats both reviews as same-family, whatever routing would pick now.
-                same = ["code", "security"]
-                granted, detail = fallback(pr, fallback_family, families, changed_files or (lambda: []), found,
-                                           head_markers(pr, can_write))
+                # A fallback request treats every review as same-family, whatever routing would pick now.
+                same = reviewed
+                granted, detail = fallback(pr, fallback_family, families, changed_files or (lambda: []),
+                                           {**found, **({"docs": docs_verdict(found)} if "docs" in reviewed else {})},
+                                           head_markers(pr, can_write), tuple(reviewed))
                 lines.append(f"{'ok   ' if granted else 'BLOCK'} same-family review: {detail}")
                 ok = ok and granted
             else:
-                same = [kind for kind in ("code", "security") if families[kind] == families["author"]]
+                same = [kind for kind in reviewed if families[kind] == families["author"]]
                 from pathlib import Path
                 sys.path.insert(0, str(Path(__file__).resolve().parent))
                 import review_config
-                for kind in ("code", "security"):
-                    second = (found.get(kind) or ("", "", None, ""))[3]
+                for kind in reviewed:
+                    second = ((docs_verdict(found) if kind == "docs" else found.get(kind)) or ("", "", None, ""))[3]
                     if any(second == fallback_line(f) or second.startswith(fallback_line(f) + " ")
                            for f in review_config.FAMILIES):
                         ok = False
                         lines.append(f"BLOCK independent {kind} review: a same-family fallback marker needs --fallback-family")
-            for kind in ("code", "security"):
+            for kind in reviewed:
                 if kind in same and granted:
                     lines.append(f"ok    independent {kind} review: same family, allowed by the fallback")
                 elif kind in same:
@@ -770,24 +819,6 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
         marked, detail = router_marker(pr.get("body"))
         ok = ok and marked
         lines.append(f"{'ok   ' if marked else 'BLOCK'} router marker: {detail}")
-    if adopted and ui_adopted:
-        # The base opted in to UI reviews: the router marker says whether the change touches user-facing UI,
-        # and `ui=yes` needs a UI review APPROVE for this head (docs/specs/ui-review-gate.md decision 4).
-        ui = ui_declared(pr.get("body"))
-        verdict = found.get("ui")
-        if ui is None:
-            ok = False
-            lines.append("BLOCK ui review: the router marker needs ui=yes or ui=no in this repository")
-        elif ui == "no":
-            lines.append("ok    ui review: not needed (ui=no)")
-        elif verdict is None:
-            ok = False
-            lines.append("BLOCK ui review: no counted verdict for this head (ui=yes)")
-        elif verdict[0] != "APPROVE" or verdict[2]:
-            ok = False
-            lines.append(f"BLOCK ui review: latest verdict is {verdict[0]}{' with lane=yes' if verdict[2] else ''} ({verdict[1]})")
-        else:
-            lines.append(f"ok    ui review: APPROVE ({verdict[1]})")
     if can_write(login(pr)):
         lines.append("ok    author has write access")
     elif owner_review(pr, can_write):
@@ -860,6 +891,15 @@ def compare(repo, base, head):
     return files, merge_base
 
 
+def tree_modes(repo, ref):
+    """{path: git mode} for every file at `ref`; a truncated tree is unknown."""
+    data = json.loads(gh("api", f"repos/{repo}/git/trees/{ref}?recursive=1"))
+    tree = data.get("tree") if isinstance(data, dict) else None
+    if data.get("truncated") is not False or not isinstance(tree, list):
+        raise Unknown("the git tree API did not list every file")
+    return {item["path"]: item.get("mode") for item in tree if isinstance(item, dict) and isinstance(item.get("path"), str)}
+
+
 def file_at(repo, path, ref):
     return gh("api", "-H", "Accept: application/vnd.github.raw+json", f"repos/{repo}/contents/{path}?ref={ref}")
 
@@ -914,20 +954,21 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("number")
     parser.add_argument("--repo", required=True, help="owner/name of the repository the pull request belongs to")
-    parser.add_argument("--lane", action="store_true", help="only report whether the low-risk lane applies")
+    parser.add_argument("--kinds", action="store_true", help="only report the review kinds the changed files need")
+    parser.add_argument("--lane", action="store_true", help="alias of --kinds that exits 0 only when docs alone is needed")
     parser.add_argument("--independent", action="store_true", help="require both reviewing families to differ from the author")
     parser.add_argument("--fallback-family", choices=("claude", "codex", "antigravity"),
                         help="with --independent, during an away lease or with the recorded same-family security fallback: accept the author's own family when no other is reachable")
     parser.add_argument("--ci-context", metavar="NAME",
                         help="run as the hosted status NAME: ignore that status, accept merge state BLOCKED, exit 3 while checks run")
     args = parser.parse_args(argv)
-    if args.lane and args.independent:
-        print("UNKNOWN --lane cannot verify independent merge reviews")
+    if (args.lane or args.kinds) and args.independent:
+        print("UNKNOWN --kinds and --lane cannot verify independent merge reviews")
         return 2
     if args.fallback_family and not args.independent:
         print("UNKNOWN --fallback-family needs --independent")
         return 2
-    if args.ci_context is not None and (args.lane or args.independent
+    if args.ci_context is not None and (args.lane or args.kinds or args.independent
                                         or not re.fullmatch(r"[a-z][a-z0-9-]{0,39}", args.ci_context)):
         print("UNKNOWN --ci-context takes a lowercase status name and no --lane or --independent")
         return 2
@@ -940,22 +981,37 @@ def main(argv=None):
         if args.ci_context is not None and isinstance(pr.get("statusCheckRollup"), list):
             pr["statusCheckRollup"] = [check for check in pr["statusCheckRollup"] if not isinstance(check, dict)
                                        or (check.get("name") or check.get("context")) != args.ci_context]
-        lane_cache = []
+        files_cache = []
 
-        def lane_ok():
-            if not lane_cache:
-                files, merge_base = compare(args.repo, pr["baseRefOid"], pr["headRefOid"])
-                refs = {"base": merge_base, "head": pr["headRefOid"]}
-                read = lambda path, side: file_at(args.repo, path, refs[side])
-                lane_cache.append(lane_files(files, read))
-            return lane_cache[0]
+        def changed_files():
+            if not files_cache:
+                files_cache.append(compare(args.repo, pr["baseRefOid"], pr["headRefOid"]))
+            return files_cache[0][0]
 
-        if args.lane:
+        def floor():
+            """The review kinds the changed files need; a list that cannot be read is code + security (decision 1)."""
+            try:
+                files = changed_files()
+            except (Unknown, KeyError, ValueError, TypeError):
+                return set(CODE), ["unknown: the changed files could not be listed"]
+            refs = {"base": files_cache[0][1], "head": pr["headRefOid"]}
+            modes = {}
+
+            def mode(path, side):
+                if side not in modes:
+                    modes[side] = tree_modes(args.repo, refs[side])
+                return modes[side].get(path)
+            return required_kinds(files, lambda path, side: file_at(args.repo, path, refs[side]), mode)
+
+        if args.lane or args.kinds:
             print(f"head {pr['headRefOid']}")
-            eligible, reasons = lane_ok()
-            print("\n".join(f"BLOCK {reason}" for reason in reasons) or "ok    every file qualifies")
-            print("LANE OK: one review pass may post both markers" if eligible else "LANE NO: both reviewers")
-            return 0 if eligible else 1
+            kinds, reasons = floor()
+            print(kinds_line(kinds, reasons))
+            if args.kinds:
+                return 0
+            docs = kinds == {"docs"}
+            print("LANE OK: docs review only" if docs else "LANE NO: " + " and ".join(k for k in KIND_ORDER if k in kinds))
+            return 0 if docs else 1
         cache = {}
 
         def can_write(who):
@@ -967,20 +1023,17 @@ def main(argv=None):
 
         if not isinstance(pr.get("body"), str):
             raise Unknown("the pull request body could not be read")
-        adopted, ui_adopted = adoption_at(args.repo, pr.get("baseRefOid"))
-        families = independent_families(pr) if args.independent else None
-        files_cache = []
+        adopted = adoption_at(args.repo, pr.get("baseRefOid"))[0]
+        required, reasons = floor()
+        kinds = required | (added_kinds(pr["body"]) if adopted else set())
+        reviewed = [kind for kind in ("code", "security", "docs") if kind in kinds and not (kind == "docs" and "code" in kinds)]
+        families = independent_families(pr, reviewed) if args.independent else None
 
-        def changed_files():
-            if not files_cache:
-                files_cache.append(compare(args.repo, pr["baseRefOid"], pr["headRefOid"])[0])
-            return files_cache[0]
-
-        ok, lines = evaluate(pr, can_write, lane_ok, adopted=adopted,
+        ok, lines = evaluate(pr, can_write, adopted=adopted, required=required, reasons=reasons,
                              independent=args.independent, families=families,
                              local_receipt=None if args.ci_context is not None else local_receipt,
                              repo=args.repo, fallback_family=args.fallback_family, changed_files=changed_files,
-                             blocked_ok=args.ci_context is not None, ui_adopted=ui_adopted)
+                             blocked_ok=args.ci_context is not None)
     except (Unknown, ValueError, KeyError, TypeError, AttributeError) as error:
         print(f"UNKNOWN {error}")
         return 2
