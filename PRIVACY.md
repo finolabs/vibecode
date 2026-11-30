@@ -45,7 +45,7 @@ The `delegate` worktree cleanup (`ledger.py clean-worktrees`, run in the backgro
 
 ## Project settings
 
-Since 0.2.5 a repository's settings (`ledger`, `tasks`, `parallel`, `parallel-caps`, the display
+Since 0.2.5 a repository's settings (`ledger`, `tasks`, `parallel`, `parallel-caps`, `auto-merge` (`on` or `off`), the display
 `label` and the optional `autopilot` object: the repository's own afk guards (`third-party-instructions`, `default-branch`),
 which `afk.py check` reads in memory and never stores; since 0.3.3 afk has one mode, and the keys an older object may
 still hold (choices, lists, targets, `mode` and the limits) are not read; a save replaces the object without them; a repository's guard replaces the one the user sets in `## afk` of
@@ -208,6 +208,10 @@ Previews are saved before you approve them, in `<data root>/state/checks-setup/p
 - Canonical `<data root>/host.md` holds confirmed role families and the judge only under `## Assignment matrix`, set in `setup`, together with each agent's task levels, types of work, model and roles (that section carries its own consent line; a damaged one is read as unset; the older `## Agent roles` section is no longer read since 13/11/2026, so without a matrix no role is set and the judge is the host model), and `## Review posting` holds only each family’s `yes`, `no` or `unverified` state and check date; these facts grant no posting rights, and SessionStart prints only fixed role and posting words.
 - `## Setup features` in canonical `host.md` records only declined feature names with `declined`, separately from any consent, so a bare setup skips those offers while explicit `add <feature>` asks again; malformed records refuse updates without discarding foreign lines.
 - The host config file you create from `skills/delegate/references/host-template.md` holds local machine facts; consent-bearing sections are read only from canonical `<data root>/host.md`.
+
+## Auto-merge
+
+Off unless you turn it on in `/setup add auto-merge`: one line `- Auto-merge: on (YYYY-MM-DD)` under `## Reviews` of the canonical host config, or `"auto-merge": "on"` in a repository's approved project settings file. After each merge made without asking you, `auto_merge.py record` appends one record to `<data root>/state/auto-merge/merges.jsonl` (file mode `0600`, folder mode `0700`, at most 500 records, the oldest dropped): the time, the first 16 hex characters of the SHA-256 of the repository's `owner/name` (never the name), the pull request number, the head and merge commit SHAs and the review kinds counted. No title, body, branch, author, path, command or review text is kept. It runs `gh pr view` for that pull request to see the merge; the plugin sends nothing else and the record never leaves your machine. It is not a usage event. Deleting the file removes the history.
 
 ## Reporting issues
 
