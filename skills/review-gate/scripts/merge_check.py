@@ -94,8 +94,9 @@ another hosted check is still running it prints MERGE PENDING and exits 3.
 With --auto-merge (docs/specs/auto-merge.md), a MERGE OK is followed by the effective auto-merge setting that
 `auto_merge.py` reads for --repo from the working folder (an approved project key whose origin is --repo, else the
 user line in the canonical host config's `## Reviews`): on prints AUTO-MERGE OK and exits 0, off prints AUTO-MERGE NO
-and exits 1. A blocked or unknown check keeps its own lines and exit code and the setting is not read. The answer is
-advisory: nothing here runs or blocks a merge.
+and exits 1. It consults no local receipt, so checks pass only on positive hosted results, and a changed-file list
+it cannot read in full is UNKNOWN, never code + security. A blocked or unknown check keeps its own lines and exit
+code and the setting is not read. The answer is advisory: nothing here runs or blocks a merge.
 """
 
 import argparse
@@ -1003,10 +1004,13 @@ def main(argv=None):
             return files_cache[0][0]
 
         def floor():
-            """The review kinds the changed files need; a list that cannot be read is code + security (decision 1)."""
+            """The review kinds the changed files need; a list that cannot be read is code + security (decision 1),
+            except under --auto-merge, where an incomplete inventory is unknown (docs/specs/auto-merge.md)."""
             try:
                 files = changed_files()
             except (Unknown, KeyError, ValueError, TypeError):
+                if args.auto_merge:
+                    raise Unknown("auto-merge needs every changed file listed") from None
                 return set(CODE), ["unknown: the changed files could not be listed"]
             refs = {"base": files_cache[0][1], "head": pr["headRefOid"]}
             modes = {}
@@ -1045,7 +1049,7 @@ def main(argv=None):
 
         ok, lines = evaluate(pr, can_write, adopted=adopted, required=required, reasons=reasons,
                              independent=args.independent, families=families,
-                             local_receipt=None if args.ci_context is not None else local_receipt,
+                             local_receipt=None if args.ci_context is not None or args.auto_merge else local_receipt,
                              repo=args.repo, fallback_family=args.fallback_family, changed_files=changed_files,
                              blocked_ok=args.ci_context is not None)
     except (Unknown, ValueError, KeyError, TypeError, AttributeError) as error:
