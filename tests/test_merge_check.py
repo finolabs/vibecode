@@ -666,7 +666,7 @@ class ReviewKindsTest(unittest.TestCase):
                 self.assertEqual(self.floor(files(name)), {"code", "security"})
 
     def test_ui_files_need_a_ui_review_beside_code_and_security(self):
-        for name in ("web/app.tsx", "src/Button.jsx", "a.vue", "b.svelte", "c.astro", "docs/diagrams/x.html",
+        for name in ("web/app.tsx", "src/Button.jsx", "a.vue", "b.svelte", "c.astro", "site/docs/diagrams/x.html",
                      "styles/main.css", "a.scss", "b.less", "tailwind.config.js", "tailwind.config.ts",
                      "design/tokens.json", "src/tokens/color.json", "theme.tokens.json"):
             with self.subTest(name=name):
@@ -678,6 +678,18 @@ class ReviewKindsTest(unittest.TestCase):
                         [{"status": "modified"}], [{"filename": "", "status": "modified"}]):
             with self.subTest(entries=entries):
                 self.assertEqual(self.floor(entries), {"code", "security"})
+
+    def test_diagram_sources_are_docs_and_ui(self):
+        """Owner decision 30/11/2026: `docs/diagrams/*.html` are illustrations that do not run."""
+        for name in ("docs/diagrams/x.html", "docs/diagrams/request-to-merge-dark.html"):
+            self.assertEqual(self.floor(files(name)), {"docs", "ui"})
+        self.assertEqual(self.floor(files("docs/diagrams/x.html", "README.md")), {"docs", "ui"})
+        self.assertEqual(self.floor(files("docs/diagrams/x.js")), {"code", "security"})
+        self.assertEqual(self.floor(files("docs/diagrams/sub/x.html")), {"code", "security", "ui"})
+        self.assertEqual(self.floor(files("docs/diagrams/x.html", "scripts/a.py")), {"code", "security", "ui"})
+        both = [comment(marker("docs", "APPROVE")), comment(marker("ui", "APPROVE"))]
+        self.assertTrue(self.check({"docs", "ui"}, both)[0])
+        self.assertFalse(self.check({"docs", "ui"}, both[:1])[0])
 
     def test_mixed_takes_the_union_and_drops_docs(self):
         self.assertEqual(self.floor(files("README.md", "scripts/a.py")), {"code", "security"})

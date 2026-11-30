@@ -233,6 +233,9 @@ def path_class(name):
             or ("skills" in folders and extension in {".md", ".mdx", ".markdown"}
                 and not folded.startswith("skills/help/references/"))):
         return "instruction", CODE
+    # Diagram sources are illustrations that do not run: docs + ui (owner decision 30/11/2026).
+    if folders == ["docs", "diagrams"] and extension in {".html", ".htm"}:
+        return "diagram", frozenset(("docs", "ui"))
     if (extension in UI_EXTENSIONS or base.startswith("tailwind.config.") or TOKEN_FILE.fullmatch(base)
             or any(part in {"tokens", "design-tokens"} for part in folders)):
         return "UI", CODE | {"ui"}
@@ -261,7 +264,7 @@ def file_kinds(entry, read):
             label, more = ("docs", frozenset(("docs",))) if strict else (label, CODE)
         found.append(label)
         kinds |= more
-    label = next((item for item in found if item != "docs"), "docs")
+    label = next((item for item in found if item not in ("docs", "diagram")), found[0] if found else "docs")
     return label, frozenset(kinds)
 
 

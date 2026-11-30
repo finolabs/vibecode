@@ -40,6 +40,7 @@ Rule 7. `merge_check.py` lists the files changed from the merge base to the head
 | Plugin catalog | `.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json` | docs when modified only in existing entries' `source.ref`, moved to a release tag `vX.Y.Z`, and their `description`; an added, removed or reordered entry or any other change is code + security |
 | Tests and evals | any file in a `tests/`, `test/` or `evals/` folder | code + security |
 | Instruction | `SKILL.md`, `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `CLAUDE.*.md`, `AGENTS.*.md`; any file in a `rules/` folder, in the top-level `agents/` folder, or under `.claude/`, `.codex/`, `.agents/`, `.specify/`, `.cursor/`, `.gemini/`; Markdown in a `skills/` folder except `skills/help/references/` | code + security |
+| Diagram source | an `.html` or `.htm` file directly in `docs/diagrams/` (illustrations that do not run) | docs + ui |
 | UI | `.tsx`, `.jsx`, `.vue`, `.svelte`, `.astro`, `.html`, `.htm`, `.css`, `.scss`, `.sass`, `.less`; `tailwind.config.*`; design tokens (`tokens.*`, `design-tokens.*`, `*.tokens.json`, a `tokens/` or `design-tokens/` folder) | ui + code + security |
 | Docs | `.md`, `.mdx`, `.markdown`, `.rst`, `.adoc`, `.txt`; `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`; a root `LICENSE`, `NOTICE` or `AUTHORS` | docs |
 | Everything else | scripts, hooks, workflows, configuration, `.svg`, unknown names, and any status other than added, modified, removed or renamed | code + security |
