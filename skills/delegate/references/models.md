@@ -10,8 +10,8 @@ Model lineups, quotas and flags change every few weeks: before routing on a row,
 
 Route by tier first, then by agent. A tier names what the work needs; the agent sections below say which model on each agent serves it.
 
-- **frontier**: novel design, subtle bugs, security, long autonomous runs, reviews of medium and harder work.
-- **strong**: everyday agentic coding across several files, reviews of easy work.
+- **frontier**: very complex work and complex UI only (very hard and ultra hard grades), with the reason stated in the dispatch line and the ledger label.
+- **strong**: the default for delegated and spawned agents (owner decision, 30/11/2026): everyday and hard agentic coding across several files, and code and security reviews of all but very hard work.
 - **fast**: bounded edits, mechanical changes, extraction, bulk runs.
 
 | Tier | Claude Code | Codex | Antigravity | ZCode |
@@ -20,7 +20,7 @@ Route by tier first, then by agent. A tier names what the work needs; the agent 
 | strong | Sonnet 5.5 | `gpt-6.1-sol` | `gemini-4-argon-*`, `claude-sonnet-5-5-*` | unverified |
 | fast | Haiku 5.5 | `gpt-6.1-terra`, `gpt-6-luna` | `gemini-3.8-flash-*` | unverified |
 
-The model places the work in a tier; effort is a separate choice. **Default to `medium` effort on every agent and tier, hard work included**: a `medium` run still does hard work, and it spends less quota and time. By grade (`SKILL.md` "Grade"): `medium` for easy, medium and hard work, `high` for very hard, `xhigh` for ultra hard, and `max` only when `xhigh` has fallen short. A run that fell short at its level is retried one level up. A host config's "Effort preference" overrides this default.
+The model places the work in a tier; effort is a separate choice. **Default to `medium` effort on the strong tier for every delegated or spawned agent, implementation and review, hard work included** (owner decision, 30/11/2026, narrowing the effort default of 04/11/2026): a `medium` run still does hard work, and it spends less quota and time. `high` is reserved for very complex work or complex UI (the very hard and ultra hard grades, `grade.md`), with the reason stated; `xhigh` and `max` run only after a `high` run fell short. A run that fell short at its level is retried one level up. Every command form passes the effort explicitly (`--effort medium`, `-c model_reasoning_effort=medium`, the `-medium` suffix, `effort: medium` in the agent files), so no run inherits the coordinator's own effort. Enforcer: the agent files' frontmatter on Claude Code (host); `route_task.py` and `route_pick.py` print the effort and mark escalations `reason-required`; passing them is advisory (agent judgment). A host config's "Effort preference" overrides this default.
 
 Each agent's own scale (checked 04/11/2026 with its CLI): Claude Code `low`, `medium`, `high`, `xhigh`, `max`; Codex the same five plus `ultra` (maximum reasoning with automatic task delegation; `gpt-6-luna` has no `ultra`); Antigravity `low`, `medium`, `high`, written as the model name's suffix. Use one five-level scale across agents, `low`, `medium`, `high`, `xhigh`, `max`, and map it to the agent in hand: an agent that lacks a level takes the nearest one below it (Antigravity has nothing above `high`). Routing never picks Codex's `ultra` or Claude Code's `ultracode`: both delegate on their own, and delegation stays with the coordinator.
 

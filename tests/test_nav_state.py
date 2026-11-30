@@ -389,9 +389,10 @@ class NavStateTest(unittest.TestCase):
         self.assertTrue(text.startswith('---\n'))
         front, body = text[4:].split('\n---\n', 1)
         fields = dict(line.split(': ', 1) for line in front.splitlines())
-        self.assertEqual(set(fields), {'name', 'description', 'model', 'disallowedTools'})
+        self.assertEqual(set(fields), {'name', 'description', 'model', 'effort', 'disallowedTools'})
         self.assertEqual(fields['name'], 'navigator')
         self.assertEqual(fields['model'], 'inherit')
+        self.assertEqual(fields['effort'], 'medium')
         self.assertEqual([s.strip() for s in fields['disallowedTools'].strip('[]').split(',')],
                          ['Write', 'Edit', 'NotebookEdit'])
         headings = {line[3:] for line in body.splitlines() if line.startswith('## ')}

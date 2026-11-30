@@ -2,11 +2,16 @@
 """Answer the routing query from the assignment matrix and local state only.
 
 `pick [--kind <kind>] [--type <type>] --level <1-5> [--author <family>] [--coordinator <family>]` prints at most five
-lines: each surviving agent as `<agent> <model or default>[ quota-fallback]` in preference order, then one
+lines: each surviving agent as `<agent> <model or default> effort=<level>[ reason-required][ quota-fallback]` in
+preference order, then one
 `drop <agent>: <reason>` line per dropped agent. `--kind` (default `implement`) never filters candidates: it only
 chooses, through the line's `models` rules, the model each candidate would use; without `--type` every line is a
 candidate.
 With no survivor, or no usable matrix, the first line is `no preference: use the strength table`.
+The effort is `medium` for levels 1-3 and `high` for 4-5 (`delegate` "Decision matrix"); a model id that carries its
+own effort suffix (`-low`, `-medium`, `-high`, as Antigravity's do) runs at that suffix. `reason-required` marks an
+effort above `medium` or a frontier-tier model: the dispatch line and the ledger label must say why (owner decision,
+30/11/2026).
 It reads the canonical host config and the cached quota status, runs no program, reads no repository,
 makes no network call and prints no path. A preference never blocks and never grants anything.
 """
@@ -21,6 +26,9 @@ import assignments as am
 import review_config as config
 
 NO_PREFERENCE = "no preference: use the strength table"
+# `delegate` references/models.md "Tiers": the frontier-tier model names (Claude Opus and Fable, Codex Astra).
+FRONTIER = re.compile(r"(?:^|[-_.])(?:opus|fable|astra)(?:$|[-_.])")
+SUFFIX = re.compile(r"-(low|medium|high|xhigh|max)$")
 MAX_LINES = 5
 DISPLAY = {"Claude Code": "claude", "Codex": "codex", "Antigravity": "antigravity", "ZCode": "zcode"}
 
@@ -136,9 +144,20 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
     return result
 
 
+def effort(model, level):
+    """(effort, reason required) for one candidate: the model's own suffix wins over the level's default."""
+    suffix = SUFFIX.search(model or "")
+    level_effort = suffix.group(1) if suffix else "medium" if level <= 3 else "high"
+    return level_effort, level_effort not in ("low", "medium") or bool(FRONTIER.search((model or "").lower()))
+
+
 def lines(result):
-    answer = [f"{agent} {model or 'default'}" + (" quota-fallback" if agent in result.fallbacks else "")
-              for agent, model in result.survivors] or [NO_PREFERENCE]
+    answer = []
+    for agent, model in result.survivors:
+        level_effort, reason = effort(model, result.level)
+        answer.append(f"{agent} {model or 'default'} effort={level_effort}" + (" reason-required" if reason else "")
+                      + (" quota-fallback" if agent in result.fallbacks else ""))
+    answer = answer or [NO_PREFERENCE]
     if result.state == "invalid":
         answer.append("matrix invalid")
     answer += [f"drop {agent}: {reason}" for agent, reason in result.drops]

@@ -2,6 +2,7 @@
 name: security-reviewer
 description: Security review of a pull request or commit range: the changed code first, then every trust path that reaches it, with a permission-boundary review where it crosses authentication, authorization, tenancy, private data, secrets, untrusted input, payments, or file and network access. Use on every pull request whose review kinds include security, when `security-review-gate` triggers, or when re-reviewing a security fix.
 model: inherit
+effort: medium
 disallowedTools: [Write, Edit, NotebookEdit]
 ---
 

@@ -127,7 +127,7 @@ def assignments_line():
         text = config.host_text()
         count = config.matrix_agents(text) if isinstance(text, str) else None
         if type(count) is int and 0 <= count <= 8:
-            return f"Assignments: {count} agents set; run route_pick.py before a dispatch\n"
+            return f"Assignments: {count} agents set; run route_pick.py before a dispatch and pass its model and effort\n"
     except Exception:
         pass
     return ""

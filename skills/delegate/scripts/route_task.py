@@ -2,7 +2,9 @@
 """Print the route for one task from the decision matrix of `delegate`.
 
 Takes the task's kind and grade and prints one line: the tier, effort, budget
-and how it runs, plus the agent order to pick from. Grading the task is the one
+and how it runs, plus the agent order to pick from. A frontier tier or an
+effort above `medium` adds `reason=required`: the dispatch line and the ledger
+label must say why (owner decision, 30/11/2026). Grading the task is the one
 judgment; this applies the table to it. The script runs no model, reads no
 file and makes no network call: which families are present, the user's allowed
 models and quota stay with the coordinator, who reads them from the host config
@@ -25,12 +27,13 @@ TIERS = ("fast", "strong", "frontier")
 MATRIX = {
     "easy": ("fast", "medium", "20", "headless"),
     "medium": ("strong", "medium", "30-45", "headless"),
-    "hard": ("frontier", "medium", "60-90", "headless"),
+    "hard": ("strong", "medium", "60-90", "headless"),
     "very-hard": ("frontier", "high", "90-per-sub-run", "session"),
-    "ultra-hard": ("frontier", "xhigh", "90-per-sub-run", "session"),
+    "ultra-hard": ("frontier", "high", "90-per-sub-run", "session"),
 }
-# "A run that fell short at its level is retried one level up"; only ultra hard names it.
-RETRY_EFFORT = {"ultra-hard": "max"}
+# "A run that fell short at its level is retried one level up"; only ultra hard names it:
+# `xhigh` after a `high` run fell short, then `max`.
+RETRY_EFFORT = {"ultra-hard": "xhigh"}
 # `delegate` "Budget and liveness" for the other kinds.
 BUDGET = {"review": "30", "advise": "15-30", "committee": "30-45"}
 # `delegate` "Route", step 3: the capability order for code.
@@ -43,15 +46,9 @@ def route(kind, grade):
     fields = {"kind": kind, "grade": grade}
     if kind == "implement":
         fields["tier"] = tier
-        if grade == "hard":
-            fields["tier-alt"] = "strong-with-clear-acceptance-tests"
     else:
-        # Reviews take the tier above the work they review; every review, advice
-        # or committee seat runs at least on the strong tier.
-        rank = TIERS.index(tier)
-        if kind == "review":
-            rank += 1
-        fields["tier"] = TIERS[min(max(rank, TIERS.index("strong")), len(TIERS) - 1)]
+        # A review, advice or committee seat takes the tier of the work it covers, at least strong.
+        fields["tier"] = TIERS[max(TIERS.index(tier), TIERS.index("strong"))]
         budget = BUDGET[kind]
         runs_as = "fresh-context"
     fields["effort"] = effort
@@ -63,6 +60,8 @@ def route(kind, grade):
     fields["agents"] = "most-quota-left" if fields["tier"] == "fast" else CODE_ORDER
     if kind != "implement":
         fields["agent-rule"] = "not-the-implementer"
+    if fields["tier"] == "frontier" or effort != "medium":
+        fields["reason"] = "required"
     fields["model"] = "coordinator"
     return fields
 
