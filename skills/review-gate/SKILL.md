@@ -12,7 +12,7 @@ Enforcers: `review_route.py` chooses families; `post_review.py` bounds posting; 
 
 - **After each user story** or increment, and always for major features and work produced by delegated agents: review it, dispose every finding, fix and verify, then review the next story. The next story's implementation starts only after the previous gate is closed.
 - **Before merge**: every pull request, whatever its size, passes the review kinds its content needs, each posted on the pull request, as "Pull requests" below says.
-- A change that touches user-facing UI (components, pages, templates, styles, design tokens, interface copy) also runs `ui-review-gate`, beside the code and security reviews and never instead of them; its blocking findings take the "Findings" dispositions. `merge_check.py` requires its `kind=ui` marker when UI files change (rule 7); other UI is agent judgment, added with `add=ui`.
+- A change that touches user-facing UI (components, pages, templates, styles, design tokens, interface copy) also runs `ui-review-gate`, beside the other reviews it needs, never instead of them; its blocking findings take the "Findings" dispositions. `merge_check.py` requires its `kind=ui` marker when UI files change (rule 7); other UI is agent judgment, added with `add=ui`.
 - Inside a pull request's work, a no-runtime-impact text edit needs its checks, not a reviewer per edit; the pull request still gets the reviews its kinds need.
 
 ## Instruments
