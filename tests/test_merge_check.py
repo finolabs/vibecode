@@ -1841,5 +1841,51 @@ class CiContextTest(unittest.TestCase):
             self.assertEqual(self.main(pr(), *extra)[0], 2, extra)
 
 
+class AutoMergeFlagTest(unittest.TestCase):
+    """--auto-merge: AUTO-MERGE OK only on MERGE OK with the setting on; blocked keeps its own answer."""
+
+    def main(self, data, *extra, setting=("on", "project")):
+        data = dict(data, baseRefOid=OLD)
+        out = __import__("io").StringIO()
+        import auto_merge
+        with patch.object(mc, "gh", return_value=json.dumps(data)), \
+                patch.object(mc, "adoption_at", return_value=(False, False)), \
+                patch.object(mc, "permission", return_value=True), \
+                patch.object(mc, "local_receipt", lambda head, repo: None), \
+                patch.object(auto_merge, "effective", return_value=setting) as effective, \
+                patch("sys.stdout", out):
+            code = mc.main(["7", "--repo", "acme/demo", *extra])
+        return code, out.getvalue(), effective
+
+    def test_on_prints_auto_merge_ok_and_off_asks_the_owner(self):
+        code, out, effective = self.main(pr(), "--auto-merge")
+        self.assertEqual(code, 0, out)
+        self.assertIn("MERGE OK", out)
+        self.assertIn("auto-merge: on (project)", out)
+        self.assertTrue(out.rstrip().endswith("AUTO-MERGE OK: merge pinned to the head above without asking"), out)
+        effective.assert_called_once_with("acme/demo")
+        code, out, _ = self.main(pr(), "--auto-merge", setting=("off", "user"))
+        self.assertEqual(code, 1, out)
+        self.assertIn("auto-merge: off (user)", out)
+        self.assertTrue(out.rstrip().endswith("AUTO-MERGE NO: ask the owner"), out)
+
+    def test_blocked_check_keeps_its_answer_and_never_reads_the_setting(self):
+        code, out, effective = self.main(pr(comments=[]), "--auto-merge")
+        self.assertEqual(code, 1, out)
+        self.assertIn("MERGE BLOCKED", out)
+        self.assertNotIn("AUTO-MERGE", out)
+        effective.assert_not_called()
+
+    def test_without_the_flag_nothing_changes(self):
+        code, out, effective = self.main(pr())
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("auto-merge", out.lower())
+        effective.assert_not_called()
+
+    def test_refuses_with_kinds_lane_and_ci_context(self):
+        for extra in (["--kinds"], ["--lane"], ["--ci-context", "merge-check"]):
+            self.assertEqual(self.main(pr(), "--auto-merge", *extra)[0], 2, extra)
+
+
 if __name__ == "__main__":
     unittest.main()

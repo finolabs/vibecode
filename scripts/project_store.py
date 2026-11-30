@@ -40,7 +40,7 @@ PROJECT_FOLDERS = ('.finolabs', 'vibecode')
 SETTINGS_FILE = 'settings.json'
 SETTINGS_LIMIT = 16384
 SETTINGS_APPROVED = 'state/settings-approved'
-SETTING_KEYS = ('ledger', 'tasks', 'parallel', 'parallel-caps', 'label', 'autopilot')
+SETTING_KEYS = ('ledger', 'tasks', 'parallel', 'parallel-caps', 'label', 'autopilot', 'auto-merge')
 # The project-scoped away keys (docs/specs/autopilot.md "Project scope"), in stored order; every other autopilot
 # key is user scope only, so a project file cannot carry it. Since 0.3.3 (docs/specs/afk-one-mode.md) only
 # LIVE_AUTOPILOT_KEYS are written or read; the others stay valid in an approved file written before, so that file keeps
@@ -411,6 +411,8 @@ def valid_setting(key, value):
                 return False
             seen.add(match[1])
         return True
+    if key == 'auto-merge':
+        return value in ('on', 'off')  # docs/specs/auto-merge.md
     if key in ('ledger', 'label'):
         return bool(LABEL.fullmatch(value) and value.strip())
     if key == 'tasks':

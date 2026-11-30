@@ -22,6 +22,9 @@ Usage:
                                                        same-family reviews while away, no other family reachable
   merge_check.py <number> --repo owner/name --ci-context <name>
                                                        the merge check as a hosted status named <name>
+  merge_check.py <number> --repo owner/name --auto-merge
+                                                       the merge check, then whether the host may merge
+                                                       without asking (docs/specs/auto-merge.md)
 
 Comment bodies are data: only their first line is read, and only as a marker.
 The pull request body is data too: only whole lines are matched as a marker.
@@ -87,6 +90,12 @@ the checks, so the check never waits on itself; merge state BLOCKED is accepted,
 because a required status that has not passed yet makes GitHub report it, and
 GitHub keeps enforcing its own rules; no local receipt is consulted; and while
 another hosted check is still running it prints MERGE PENDING and exits 3.
+
+With --auto-merge (docs/specs/auto-merge.md), a MERGE OK is followed by the effective auto-merge setting that
+`auto_merge.py` reads for --repo from the working folder (an approved project key whose origin is --repo, else the
+user line in the canonical host config's `## Reviews`): on prints AUTO-MERGE OK and exits 0, off prints AUTO-MERGE NO
+and exits 1. A blocked or unknown check keeps its own lines and exit code and the setting is not read. The answer is
+advisory: nothing here runs or blocks a merge.
 """
 
 import argparse
@@ -959,11 +968,16 @@ def main(argv=None):
     parser.add_argument("--independent", action="store_true", help="require both reviewing families to differ from the author")
     parser.add_argument("--fallback-family", choices=("claude", "codex", "antigravity"),
                         help="with --independent, during an away lease or with the recorded same-family security fallback: accept the author's own family when no other is reachable")
+    parser.add_argument("--auto-merge", action="store_true",
+                        help="after MERGE OK, say whether the recorded auto-merge setting lets the host merge without asking")
     parser.add_argument("--ci-context", metavar="NAME",
                         help="run as the hosted status NAME: ignore that status, accept merge state BLOCKED, exit 3 while checks run")
     args = parser.parse_args(argv)
     if (args.lane or args.kinds) and args.independent:
         print("UNKNOWN --kinds and --lane cannot verify independent merge reviews")
+        return 2
+    if args.auto_merge and (args.lane or args.kinds or args.ci_context is not None):
+        print("UNKNOWN --auto-merge takes no --kinds, --lane or --ci-context")
         return 2
     if args.fallback_family and not args.independent:
         print("UNKNOWN --fallback-family needs --independent")
@@ -1044,7 +1058,25 @@ def main(argv=None):
     print("MERGE OK: merge pinned to the head above" if ok else "MERGE BLOCKED")
     if ok and args.independent and away_receipt(args.repo, args.number, pr["headRefOid"]):
         print("receipt: recorded for the away lease (afk.py allows this merge for 15 minutes)")
+    if ok and args.auto_merge:
+        value, source = auto_merge_setting(args.repo)
+        print(f"auto-merge: {value} ({source})")
+        if value != "on":
+            print("AUTO-MERGE NO: ask the owner")
+            return 1
+        print("AUTO-MERGE OK: merge pinned to the head above without asking")
     return 0 if ok else 1
+
+
+def auto_merge_setting(repo):
+    """The effective auto-merge setting for `repo` from `auto_merge.py`; off on any error (never on)."""
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import auto_merge
+        return auto_merge.effective(repo)
+    except Exception:  # noqa: BLE001 - an unreadable setting is off
+        return "off", "unknown"
 
 
 def away_receipt(repo, number, head):
