@@ -380,11 +380,12 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
     def choose(kind):
         # A ui review (ui-review-gate) goes to its own role's owner when that family is available, else it is
         # routed as a code review (owner decision, 28/11/2026).
-        if kind == "ui":
-            owner = roles.get("ui review")
+        # A docs review (docs/specs/review-kinds.md decision 5) works the same way with the docs-review role.
+        if kind in ("ui", "docs"):
+            owner = roles.get(kind + " review")
             if owner is None or owner == author or owner not in present:
                 return choose("code")
-            if owner in review_blocked(text, quota_lines, "ui-review", level):
+            if owner in review_blocked(text, quota_lines, kind + "-review", level):
                 return choose("code")
             return owner, "assigned"
         blocked = review_blocked(text, quota_lines, kind + "-review", level)
@@ -401,12 +402,13 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
         if author in present and author not in blocked:
             return author, "same-family"
         raise ValueError("no available family")
-    picks = {kind: choose("code" if lane else kind) for kind in kinds}
-    combined = len(picks) == 2 and picks["code"][0] == picks["security"][0]
+    # The low-risk lane folded into the docs kind (docs/specs/review-kinds.md decision 6): `lane` is one docs review.
+    kinds = ("docs",) if lane else kinds
+    picks = {kind: choose(kind) for kind in kinds}
+    combined = set(picks) == {"code", "security"} and picks["code"][0] == picks["security"][0]
     rows = []
     for kind in kinds:
         family, reason = picks[kind]
-        reason += "-lane" if lane else ""
         reason += "-one-run-two-comments" if combined else ""
         rows.append((family, FORMS[family], reason))
     return rows
@@ -472,10 +474,10 @@ def build_packet(checkout, base, head, criteria, decisions, known_consumers):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--kind", choices=("code", "security", "both", "ui"), default="both",
-                        help="ui routes a ui-review-gate review to the ui-review role, else as a code review")
+    parser.add_argument("--kind", choices=("code", "security", "both", "ui", "docs"), default="both",
+                        help="ui and docs route to the ui-review and docs-review roles, else as a code review")
     parser.add_argument("--base", help="reviewed base ref; missing base cannot route")
-    parser.add_argument("--lane", action="store_true", help="coordinator must first pass merge_check.py --lane")
+    parser.add_argument("--lane", action="store_true", help="alias of --kind docs (the former low-risk lane)")
     parser.add_argument("--security-trigger", action="store_true")
     parser.add_argument("--level", type=int, choices=range(1, 6),
                         help="the reviewed work's level; picks the model of a level-bound `models` rule")

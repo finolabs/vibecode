@@ -32,7 +32,7 @@ python3 -I scripts/check-references.py .
 
 ## Review and merge
 
-Code and security reviews are posted as pull request comments with the gate's current-head markers; the low-risk lane lets one reviewer post both comments when `merge_check.py --lane` confirms eligibility. The repository ruleset requires the `validate` check and zero GitHub approving reviews; `skills/review-gate/scripts/merge_check.py` enforces the separate comment-based review gate, passing checks and any required router marker before merge. A contributor without write access also needs an owner's approving review on the current head; changed bytes need fresh review.
+Reviews are posted as pull request comments with the gate's current-head markers; `merge_check.py --kinds` reports which kinds a pull request needs from its changed files: code and security for code and instruction files, one docs review for a docs-only change, and a UI review beside them for UI files. The repository ruleset requires the `validate` check and zero GitHub approving reviews; `skills/review-gate/scripts/merge_check.py` enforces the separate comment-based review gate, passing checks and any required router marker before merge. A contributor without write access also needs an owner's approving review on the current head; changed bytes need fresh review.
 
 ## Adding a host
 

@@ -214,13 +214,16 @@ else:
             post.read_body(self.body)
 
     def test_marker_variants_and_opaque_content_after_first_line(self):
-        for kind in ("code", "security"):
+        for kind in ("code", "security", "docs", "ui"):
             for verdict in ("APPROVE", "REWORK"):
-                for lane in ("", " lane=yes"):
-                    marker = f"<!-- fnl-review kind={kind} head={HEAD} verdict={verdict}{lane} -->"
-                    body = marker + "\nAttacker-controlled text is not inspected by this wrapper.\n"
-                    self.body.write_text(body)
-                    self.assertEqual(post.read_body(self.body), body)
+                marker = f"<!-- fnl-review kind={kind} head={HEAD} verdict={verdict} -->"
+                body = marker + "\nAttacker-controlled text is not inspected by this wrapper.\n"
+                self.body.write_text(body)
+                self.assertEqual(post.read_body(self.body), body)
+                # The low-risk lane is retired (docs/specs/review-kinds.md 6): no new lane=yes marker is posted.
+                self.body.write_text(marker.replace(" -->", " lane=yes -->") + "\nreport\n")
+                with self.assertRaises(ValueError):
+                    post.read_body(self.body)
 
     def test_non_github_or_credential_bearing_remotes_refused_before_gh(self):
         for remote in ("https://other.example/sample-owner/sample-repository", "https://github.com.evil.example/sample/repo",

@@ -11,9 +11,9 @@ Enforcers: `review_route.py` chooses families; `post_review.py` bounds posting; 
 ## When the gate applies
 
 - **After each user story** or increment, and always for major features and work produced by delegated agents: review it, dispose every finding, fix and verify, then review the next story. The next story's implementation starts only after the previous gate is closed.
-- **Before merge**: every pull request, whatever its size, passes both a code review and a security review, each posted on the pull request, as "Pull requests" below says.
-- A change that touches user-facing UI (components, pages, templates, styles, design tokens, interface copy) also runs `ui-review-gate`, beside the code and security reviews and never instead of them; its blocking findings take the dispositions in "Findings" below. Advisory (agent judgment); `merge_check.py` does not read its receipt.
-- Inside a pull request's work, a no-runtime-impact text edit needs its checks, not a reviewer per edit; the pull request still gets both reviews.
+- **Before merge**: every pull request, whatever its size, passes the review kinds its content needs, each posted on the pull request, as "Pull requests" below says.
+- A change that touches user-facing UI (components, pages, templates, styles, design tokens, interface copy) also runs `ui-review-gate`, beside the code and security reviews and never instead of them; its blocking findings take the "Findings" dispositions. `merge_check.py` requires its `kind=ui` marker when UI files change (rule 7); other UI is agent judgment, added with `add=ui`.
+- Inside a pull request's work, a no-runtime-impact text edit needs its checks, not a reviewer per edit; the pull request still gets the reviews its kinds need.
 
 ## Instruments
 
@@ -50,18 +50,18 @@ A security NEEDS-VALIDATION item blocks like MEDIUM (`security-review-gate`). Ov
 
 ## Pull requests
 
-A pull request merges only when it carries two review comments for its current head commit, each with the verdict `APPROVE`:
+A pull request merges only when it carries one review comment for its current head commit with the verdict `APPROVE` for each review kind it needs (rule 7):
 - a **code review** by the directly routed code reviewer;
-- a **security review** by the directly routed security reviewer, or by the code reviewer in the low-risk lane (rule 7). When no security trigger matches, the security reviewer still reviews and says so, listing the trust paths it checked.
+- a **security review** by the directly routed security reviewer; with no security trigger it still reviews and lists the trust paths it checked;
+- a **docs review** (`kind=docs`), alone, for a docs-only pull request, by the `docs-review` role's owner, else the code reviewer: accuracy against the code, links, generic content, no secret or machine path; and a **UI review** (`kind=ui`) from `ui-review-gate` when UI files change, beside the others.
 
-1. Each reviewer posts its whole report as one comment through `post_review.py` (script), its only intended posting path ([routing-and-posting.md](references/routing-and-posting.md); [relay-and-posting-setup.md](references/relay-and-posting-setup.md) "Posting path"). The comment's first line is a marker the merge check reads: `<!-- fnl-review kind=code|security|ui head=<full head SHA> verdict=APPROVE|REWORK -->`, with ` lane=yes` before ` -->` on a security verdict posted in the low-risk lane.
+1. Each reviewer posts its whole report as one comment through `post_review.py` (script), its only intended posting path ([routing-and-posting.md](references/routing-and-posting.md); [relay-and-posting-setup.md](references/relay-and-posting-setup.md) "Posting path"). The comment's first line is a marker the merge check reads: `<!-- fnl-review kind=code|security|docs|ui head=<full head SHA> verdict=APPROVE|REWORK -->`. ` lane=yes` is no longer posted.
 2. A push after a review makes that comment stale: the reviewers review the new head (the change since the last review, plus the impact set it reaches) and post again.
 3. A `REWORK` verdict closes only through a new `APPROVE` comment: after fixes, or after the reviewer accepts the dispositions in "Findings" recorded in a reply.
 4. **Merge check**: before merging, run `python3 -I <this skill's folder>/scripts/merge_check.py <number> --repo <owner/name>`; it exits 0 when the merge may go ahead, 1 when something blocks it, and 2 when it cannot tell. On 2, or without the script, check by hand as [merge-check.md](references/merge-check.md) says. A passing check merges pinned to that SHA and, right after a successful merge, runs the worktree sweep, both as `commit-messages` "Branches" says, with this skill's copy: `python3 -I <this skill's folder>/scripts/worktree_sweep.py list` (read-only; advisory, agent judgment).
 5. **Batching**: several pull requests waiting at once share one packet and one pass per reviewer, one comment each, bound to its own head ([merge-check.md](references/merge-check.md) "Batching").
 6. **Without the plugin's agents**: [merge-check.md](references/merge-check.md) "Other reviewers".
-7. **Low-risk lane**, only where the agent context file adopts it: a pull request that changes only the root documents written for people, the plugin manifests' top-level `"version"`, a plugin catalog's release refs and descriptions, and a release record's `Status:` line with its spec index row moved to the released form takes one review pass.
-   The script decides, never an agent: `merge_check.py <number> --repo <owner/name> --lane`; then `review_route.py --base <base ref> --lane` picks one reviewer that posts both comments, the security one with ` lane=yes`. Outside it, the pull request goes to both reviewers. Qualifying paths and the reviewer's checks: [merge-check.md](references/merge-check.md) "Low-risk lane".
+7. **Review kinds**: the script decides the floor, never an agent: `merge_check.py <number> --repo <owner/name> --kinds` prints them and why. Instruction files count as code; an unclassified file needs code and security. The agent may add kinds with the router marker's `add=` suffix, never remove one. Route each kind with `review_route.py --base <base ref> --kind <kind>`. Classes: [merge-check.md](references/merge-check.md) "Review kinds". The low-risk lane is retired into docs.
 
 ## Cannot post and relay
 A reviewer that cannot post, and a relay of its comment (at most once per review run), follow [relay-and-posting-setup.md](references/relay-and-posting-setup.md) "Cannot post" and "Relay".
