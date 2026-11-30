@@ -597,7 +597,7 @@
         {
           "id": "0.3.5/review-kinds",
           "kind": "info",
-          "text": "Pull requests now get the reviews their files need: one docs review for docs-only changes, code and security for code and instruction files, and a UI review whenever UI files change. The low-risk lane is gone. Assign a docs-review helper if you want docs reviewed by another helper.",
+          "text": "Pull requests get the reviews their files need: docs alone for docs-only, code and security for code, plus UI for UI files. The low-risk lane is gone. Optionally assign a docs-review helper.",
           "setup": "/setup add roles"
         },
         {

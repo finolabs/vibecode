@@ -164,7 +164,7 @@ class SnippetRules(unittest.TestCase):
     def test_skill_states_the_settled_decisions(self):
         text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
         for needed in ("Report only", "BLOCKED", "pinned dev dependency", "axe pass skipped",
-                       "below 24 by 24 CSS px", "24 to 43 px", "advisory", "`merge_check.py` does not read"):
+                       "below 24 by 24 CSS px", "24 to 43 px", "advisory", "no longer an opt-in"):
             self.assertIn(needed, text)
         a11y = (SKILL / "references/accessibility.md").read_text(encoding="utf-8")
         for criterion in ("1.4.3", "1.4.10", "1.4.11", "2.4.11", "2.5.7", "2.5.8", "3.3.7", "3.3.8"):
