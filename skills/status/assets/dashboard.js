@@ -119,7 +119,8 @@
   function num(v) { return v == null ? "—" : String(v); }
   function tok(v) { return v >= 1000 ? (Math.round(v / 100) / 10) + "k" : String(v); }
   function missing(k) { return D.missing && D.missing[k]; }
-  function stack(kids) { var g = h("div", "", kids); g.style.display = "grid"; g.style.gap = "12px"; return g; }
+  /* One shrinkable track, so a wide child (a heatmap) scrolls inside its own container instead of being clipped. */
+  function stack(kids) { var g = h("div", "", kids); g.style.display = "grid"; g.style.gridTemplateColumns = "minmax(0, 1fr)"; g.style.gap = "12px"; return g; }
   function swatch(c) { var b = h("b"); b.style.background = c; return b; }
   function legend(items) { return h("div", "legend", items.map(function (i) { return h("span", "", [swatch(i[1]), i[0]]); })); }
   /* Placeholder shapes keep an empty pane the size of a filled one. */

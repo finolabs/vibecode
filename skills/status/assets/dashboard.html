@@ -90,7 +90,7 @@ button:focus-visible, summary:focus-visible, .heat i:focus-visible, svg:focus-vi
 .pane > h2 { margin: 0; padding: 9px 14px; font-size: var(--t-sm); font-weight: 600; color: var(--fg); border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; }
 .pane > h2 span:first-child::before { content: "▍"; color: var(--prompt); margin-right: 6px; }
 .pane > h2 span + span { color: var(--faint); font-weight: 400; }
-.pane .body { padding: 14px; display: grid; gap: 14px; align-content: start; flex: 1; }
+.pane .body { padding: 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; flex: 1; }
 .pane.wide { grid-column: 1 / -1; }
 .nodata { color: var(--faint); }
 .nodata::before { content: "// "; }

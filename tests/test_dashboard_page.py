@@ -1352,6 +1352,13 @@ class DashboardScriptTest(unittest.TestCase):
             self.assertEqual(line['attrs']['role'], 'group')
             self.assertTrue(line['attrs']['aria-label'].startswith(line['text'].strip() + '. '))
 
+    def test_metrics_grids_let_a_wide_heatmap_scroll_inside_its_own_container(self):
+        css = PAGE.read_text()
+        self.assertRegex(css, r'\.pane \.body \{[^}]*grid-template-columns: minmax\(0, 1fr\)')
+        self.assertRegex(css, r'\.hm \{[^}]*overflow-x: auto')
+        js = (PAGE.parent / 'dashboard.js').read_text()
+        self.assertRegex(js, r'function stack\(kids\) \{[^}]*gridTemplateColumns = "minmax\(0, 1fr\)"')
+
     def test_dashboard_metrics_tooltips_stay_within_their_line_limits(self):
         out = self.render(FIXTURE)
         limits = []
