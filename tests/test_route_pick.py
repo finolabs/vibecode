@@ -91,6 +91,16 @@ class PickTest(unittest.TestCase):
         result = self.pick(work_type="image-generation", level=2)
         self.assertEqual([a for a, _ in result.survivors], ["codex", "antigravity"])
 
+    def test_type_filters_out_a_role_holder_so_role_kinds_go_without_it(self):
+        matrix = MATRIX.replace("- codex: levels 1-4; works on image-generation, transcription, frontend",
+                                "- codex: levels 1-4; works on image-generation; roles plan")
+        typed = self.rp.pick(host(matrix), "frontend", 3, quota_lines=[], kind="plan")
+        self.assertNotIn("codex", [a for a, _ in typed.survivors])
+        untyped = self.rp.pick(host(matrix), None, 3, quota_lines=[], kind="plan")
+        self.assertEqual(untyped.survivors[0][0], "codex")
+        route = (SCRIPTS.parent / "references/route.md").read_text()
+        self.assertIn("never pass `--type` with any other `--kind`: role routing wins", route)
+
     def test_level_outside_range_is_dropped_with_reason(self):
         result = self.pick(level=5)
         self.assertEqual([a for a, _ in result.survivors], ["claude", "claudework"])

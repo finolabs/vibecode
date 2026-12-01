@@ -257,6 +257,15 @@ class AgentScanTest(unittest.TestCase):
         self.assertIsNone(scan.mt.read_text(base))
         big = self.write_table("x" * (scan.mt.MAX_BYTES + 1), self.home / "big")
         self.assertIsNone(scan.mt.read_text(big))
+        real_fstat = os.fstat
+
+        def shrunk(fd):
+            info = real_fstat(fd)
+            fields = list(info)
+            fields[6] = min(info.st_size, scan.mt.MAX_BYTES)
+            return os.stat_result(fields)
+        with mock.patch.object(scan.mt.os, "fstat", side_effect=shrunk):
+            self.assertIsNone(scan.mt.read_text(big))
         edge = self.write_table("x" * scan.mt.MAX_BYTES, self.home / "edge")
         self.assertEqual(len(scan.mt.read_text(edge)), scan.mt.MAX_BYTES)
 

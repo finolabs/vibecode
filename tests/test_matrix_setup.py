@@ -656,7 +656,8 @@ class MatrixSetupTest(unittest.TestCase):
         self.assertEqual(lines[2], 'claudework: levels 1-5; works on frontend, design, video, three-d')
         args = [a for line in lines for a in ('--line', line)]
         self.assertEqual(self.cli('validate', '--judge', 'host', '--consent', 'yes', *args)[0], 0)
-        for bad in ('antigravity=video', 'claudeother=video', 'claude=painting', 'claude=', 'claude=a,b,c,d,e'):
+        for bad in ('antigravity=video', 'claudeother=video', 'claude=painting', 'claude=',
+                    'claude=frontend,design,video,three-d,transcription'):
             code, out, _ = self.cli('recommend', '--works', bad)
             self.assertEqual((code, out), (1, ''), bad)
 
