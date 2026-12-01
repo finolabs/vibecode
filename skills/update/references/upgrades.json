@@ -629,9 +629,21 @@
           "setup": "/setup auto-merge"
         },
         {
+          "id": "0.3.5/setup-defaults",
+          "kind": "info",
+          "text": "Setup is shorter: /setup scan proposes the plugin's model ids for you to confirm, and /setup roles offers a recommended assignment to preview and save instead of one question per role.",
+          "setup": "/setup roles"
+        },
+        {
+          "id": "0.3.5/work-types",
+          "kind": "setup",
+          "text": "A work preference written as prose in host.md (for example design goes to claudework first) is not read by routing. Record it as the helper's work types in setup.",
+          "setup": "/setup roles"
+        },
+        {
           "id": "0.3.5/effort-medium-default",
           "kind": "info",
-          "text": "Delegated runs now get a model and effort fitted to the work. An Antigravity model in your assignment matrix ending in -high runs at high; use -medium unless the work is very complex.",
+          "text": "Delegated runs now get a model and effort fitted to the work. They run at medium up to level 3 and at high only for very complex work, so an Antigravity model in your assignment matrix ending in -high or -xhigh is held to that level.",
           "setup": "/setup roles"
         }
       ]
