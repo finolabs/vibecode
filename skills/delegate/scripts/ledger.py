@@ -51,6 +51,14 @@ REQUIRED = {
 }
 # The dispatch wrapper's `ended` line: the run's process exited with this code. It is not a finish.
 ENDED = {"id", "ts", "exit"}
+# A `bind-head` line: a session bound the head it committed to its family (docs/specs/routing-resolver.md decision 7).
+# It is no dispatch: load() skips it, and review_route.author_families reads it.
+BIND = {"ts", "head", "agent"}
+# The routing kinds `--pick-kind` names (route_pick.py `--kind`), and the default per ledger kind; a review has none.
+PICK_KINDS = ["implement", "code-review", "security-review", "docs-review", "ui-review", "advisor", "navigator", "plan",
+              "mechanical"]
+PICK_DEFAULT = {"implement": "implement", "advise": "advisor", "committee": "advisor"}
+FAMILIES = ["claude", "codex", "antigravity", "zcode"]
 # A posted review comment, checked by pattern only and never fetched.
 REVIEW_URL = re.compile(r"https://github\.com/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/pull/[1-9][0-9]{0,9}"
                         r"#issuecomment-[1-9][0-9]{0,19}")
@@ -144,6 +152,8 @@ def load(ended=None):
             rec = None
         if isinstance(rec, dict) and rec.get("event") in AWAY_EVENTS:
             continue  # away lines are read by load_away(), never reported as malformed
+        if isinstance(rec, dict) and rec.get("event") == "bind" and BIND <= rec.keys():
+            continue  # a head binding, read by review routing; it opens and closes nothing
         if isinstance(rec, dict) and rec.get("event") == "ended" and valid_ended(rec):
             if ended is not None:
                 ended[rec["id"]] = rec
@@ -172,15 +182,22 @@ def install_name(value):
 
 
 def pick_fields(args):
-    """Record the routing query's rank and its stderr notice; any failure leaves the rank out."""
+    """Record the routing query the coordinator ran (`pick_query`), its survivors (`pick_result`) and the dispatch's
+    rank among them, with a stderr notice; any failure leaves the rank out (routing-resolver.md decision 11)."""
     fields = {k: v for k, v in (("install", args.install), ("work_type", args.work_type), ("level", args.level))
               if v is not None}
     notice = None
-    if args.work_type is not None and args.level is not None:
+    kind = args.pick_kind or PICK_DEFAULT.get(args.kind)
+    if args.level is not None and kind is not None:
+        query = {"kind": kind, "work_type": args.work_type, "level": args.level, "author": args.author,
+                 "coordinator": args.coordinator, "retry": bool(args.retry)}
         try:
             import route_pick
-            ranked = route_pick.rank(route_pick.answer(args.work_type, args.level, dispatcher=args.coordinator),
-                                     args.install or args.agent, args.model)
+            result = route_pick.answer(args.work_type, args.level, author=args.author, dispatcher=args.coordinator,
+                                       kind=kind, retry=bool(args.retry))
+            fields["pick_query"] = query
+            fields["pick_result"] = [agent for agent, _ in result.survivors][:route_pick.MAX_LINES]
+            ranked = route_pick.rank(result, args.install or args.agent, args.model)
             if ranked is not None:
                 fields["pick_rank"] = ranked[0]
                 if ranked[0] > 1:
@@ -188,7 +205,8 @@ def pick_fields(args):
                 elif ranked[0] == 0:
                     notice = f"off the preferred set: {ranked[1]}"
         except Exception:
-            fields.pop("pick_rank", None)
+            for key in ("pick_rank", "pick_query", "pick_result"):
+                fields.pop(key, None)
             notice = None  # a preference never refuses or changes a dispatch
     return fields, notice
 
@@ -302,6 +320,26 @@ def cmd_start(args):
     for warning in warnings:
         print(warning, file=sys.stderr)
     spawn_cleanup(args.checkout)
+
+
+def cmd_bind_head(args):
+    """Bind the checkout's current head to the agent's family, for review routing and the merge check."""
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    coord_session = (hashlib.sha256(session.encode("utf-8")).hexdigest()[:12]
+                     if re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session) else None)
+    try:
+        from record import checkout_identity, current_head
+        head = current_head(args.checkout)
+        checkout_id = checkout_identity(args.checkout)
+    except (ImportError, OSError, ValueError, subprocess.SubprocessError):
+        sys.exit("ledger: bind-head refused: --checkout must be a git checkout with a commit")
+    if not re.fullmatch(r"[0-9a-f]{40}", head or ""):
+        sys.exit("ledger: bind-head refused: the head is not a SHA-1 commit id")
+    with finish_lock():
+        append({"event": "bind", "ts": now(), "head": head, "agent": args.agent, "checkout_id": checkout_id,
+                "coord_session": coord_session})
+    family = "claude" if args.agent in ("claude-session", "subagent") else args.agent
+    print(f"bound {head[:12]} to {family}")
 
 
 LOG_REFUSED = ("ledger: log refused: --log-path must name a regular file you own, not a link, directly inside "
@@ -1574,7 +1612,17 @@ def build_parser():
     s.add_argument("--install", type=install_name, help="install compared with the matrix in place of --agent")
     s.add_argument("--work-type", choices=WORK_TYPES)
     s.add_argument("--level", type=int, choices=range(1, 6), help="numeric level of the grade, 1 to 5")
+    s.add_argument("--pick-kind", choices=PICK_KINDS,
+                   help="the route_pick.py --kind this dispatch was routed with; default implement for --kind implement, "
+                        "advisor for advise and committee, none (no rank) for review")
+    s.add_argument("--author", choices=FAMILIES, help="the route_pick.py --author this dispatch was routed with")
+    s.add_argument("--retry", action="store_true", help="the dispatch was routed with route_pick.py --retry")
     s.set_defaults(func=cmd_start)
+
+    b = sub.add_parser("bind-head", help="bind the checkout's current head to the agent that committed it")
+    b.add_argument("--agent", required=True, choices=AGENTS)
+    b.add_argument("--checkout", default=".", help="the checkout whose HEAD to bind; only its hash is stored")
+    b.set_defaults(func=cmd_bind_head)
 
     f = sub.add_parser("finish", help="record how a dispatch ended")
     f.add_argument("id")

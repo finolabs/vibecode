@@ -188,7 +188,7 @@ def _stale(record, now):
     return (now - begun).total_seconds() / 60 > max(budget * 4 / 3, budget + 10)
 
 
-SKIPPED_EVENTS = ('ended', 'decision', 'question_denied', 'decision_review')
+SKIPPED_EVENTS = ('ended', 'bind', 'decision', 'question_denied', 'decision_review')
 
 
 def open_counts(raw, now=None, stale=None, scope=None, other=None):
@@ -200,7 +200,7 @@ def open_counts(raw, now=None, stale=None, scope=None, other=None):
             continue
         record = json.loads(line)
         if isinstance(record, dict) and record.get('event') in SKIPPED_EVENTS:
-            continue  # run-ended and away lines carry no dispatch count
+            continue  # run-ended, head-binding and away lines carry no dispatch count
         if (not isinstance(record, dict) or not isinstance(record.get('id'), str)
                 or not record['id'] or record.get('event') not in ('start', 'finish')):
             raise ValueError('invalid ledger')

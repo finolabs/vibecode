@@ -676,6 +676,60 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(warning.getvalue().splitlines()[0], "label: claude: demo add page")
         self.assertNotIn("pick_rank", self.records()[-1])
 
+    def test_the_recorded_query_is_the_one_the_coordinator_ran(self):
+        # AC7 (docs/specs/routing-resolver.md decision 11): a review start records its own routing query, author
+        # included, and ranks the dispatch within that query's survivors, not within an implement query.
+        self.write_matrix_host()
+        argv = ["start", "--project", "demo", "--task", "review 7", "--kind", "review", "--grade", "hard",
+                "--agent", "codex", "--budget", "30", "--level", "3"]
+        self.run_ledger(*argv)
+        self.assertFalse({"pick_rank", "pick_query", "pick_result"} & self.records()[-1].keys())  # no guessed kind
+        self.run_ledger(*argv, "--pick-kind", "code-review", "--author", "claude")
+        rec = self.records()[-1]
+        self.assertEqual(rec["pick_query"], {"kind": "code-review", "work_type": None, "level": 3, "author": "claude",
+                                             "coordinator": "claude", "retry": False})
+        self.assertNotIn("claude", rec["pick_result"])
+        self.assertIn("codex", rec["pick_result"])
+        import route_pick
+        with mock.patch.dict(os.environ, self.env):
+            expected = route_pick.rank(route_pick.pick((self.path.parent / "host.md").read_text(), None, 3,
+                                                       author="claude", dispatcher="claude", kind="code-review"),
+                                       "codex", "default")
+        self.assertEqual(rec["pick_rank"], expected[0])
+        self.run_ledger("start", "--project", "demo", "--task", "plan", "--kind", "advise", "--grade", "easy",
+                        "--agent", "codex", "--budget", "5", "--level", "2", "--retry")
+        self.assertEqual(self.records()[-1]["pick_query"]["kind"], "advisor")
+        self.assertTrue(self.records()[-1]["pick_query"]["retry"])
+
+    def test_bind_head_binds_the_current_head_for_review_routing(self):
+        # AC4: a desktop or local session binds its head without hand-written implement records.
+        repo = Path(self.dir.name).resolve() / "repo"
+        repo.mkdir()
+        env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+        git = lambda *args: subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True,
+                                           env=env).stdout.strip()
+        git("init", "-q")
+        git("config", "user.name", "Synthetic Author")
+        git("config", "user.email", "author@example.com")
+        git("commit", "--allow-empty", "-qm", "Base")
+        base = git("rev-parse", "HEAD")
+        git("commit", "--allow-empty", "-qm", "Change\n\nCo-Authored-By: Claude Opus 5.5 <noreply@example.com>")
+        head = git("rev-parse", "HEAD")
+        result = self.run_ledger("bind-head", "--agent", "claude-session", "--checkout", str(repo))
+        self.assertEqual(result.stdout, f"bound {head[:12]} to claude\n")
+        rec = self.records()[-1]
+        self.assertEqual((rec["event"], rec["head"], rec["agent"]), ("bind", head, "claude-session"))
+        self.assertRegex(rec["checkout_id"], r"^[0-9a-f]{64}$")
+        self.assertEqual(self.run_ledger("open").returncode, 0)
+        self.assertNotIn("malformed", self.run_ledger("open").stderr)
+        import review_route
+        ledger = self.path.read_text()
+        self.assertEqual(review_route.author_families(repo, ledger, base=base), ("claude",))
+        refused = self.run_ledger("bind-head", "--agent", "claude", "--checkout", self.dir.name, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertNotEqual(self.run_ledger("bind-head", "--agent", "human", "--checkout", str(repo),
+                                            check=False).returncode, 0)
+
     def test_new_options_reject_values_outside_their_lists(self):
         for extra in (["--install", "Claude Work"], ["--install", "other"], ["--work-type", "cooking"],
                       ["--level", "0"], ["--level", "6"]):
