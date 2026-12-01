@@ -170,8 +170,36 @@ def fallback_model(second, family):
     return match[1].casefold() if match else None
 
 
+# A marker comment's own number, from the comment URL GitHub returns; it ties the marker to its dispatch.
+COMMENT_URL = re.compile(r"https://github\.com/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/pull/[1-9][0-9]{0,9}"
+                         r"#issuecomment-([1-9][0-9]{0,19})")
+# The model a marker's second line names: ` model=<name>` anywhere on it.
+MARKER_MODEL = re.compile(r" model=([A-Za-z0-9][A-Za-z0-9._:-]{0,79})(?=$|[ ;,(])")
+
+
+def comment_id(comment):
+    url = comment.get("url")
+    match = COMMENT_URL.fullmatch(url) if isinstance(url, str) else None
+    return int(match[1]) if match else None
+
+
+def tied(families, cid, family, second):
+    """(dispatch id, None) when the counted marker's own comment `cid` was recorded by an accepted, posted review
+    dispatch of `family` at the head (`review_route.posted_reviews`) whose model, when the marker names one too, is
+    the marker's; else (None, the refusal) (routing-resolver.md decision 9)."""
+    reviews = families.get("reviews") if isinstance(families, dict) else None
+    record = reviews.get((cid, family)) if reviews is not None and cid is not None else None
+    if record is None:
+        return None, f"no accepted {family} review dispatch at this head"
+    named = MARKER_MODEL.search(second) if isinstance(second, str) else None
+    if named and isinstance(record[0], str) and record[0].casefold() != named[1].casefold():
+        return None, f"the {family} dispatch that recorded it ran another model"
+    return record[1], None
+
+
 def head_markers(pr, can_write):
-    """Every counted marker for the head, by kind: [(verdict, createdAt, second line)], read like `verdicts`."""
+    """Every counted marker for the head, by kind: [(verdict, createdAt, second line, comment id)], read like
+    `verdicts`."""
     found = {kind: [] for kind in KIND_ORDER}
     for comment in pr["comments"]:
         first = (comment.get("body") or "").split("\n", 1)[0].strip()
@@ -182,26 +210,35 @@ def head_markers(pr, can_write):
         if sha != pr["headRefOid"] or not can_write(login(comment)):
             continue
         second = ((comment.get("body") or "").split("\n") + ["", ""])[1].rstrip("\r")
-        found[kind].append((verdict, comment.get("createdAt") or "", second))
+        found[kind].append((verdict, comment.get("createdAt") or "", second, comment_id(comment)))
     return found
 
 
-def two_models(markers, family, kinds=("code", "security")):
+def two_models(markers, family, kinds=("code", "security"), families=None):
     """(granted, detail): each kind has head approvals from two different models, every counted marker of the kind
-    names its model on the fallback line, and the latest marker of each model is APPROVE (on a tie, REWORK wins)."""
+    names its model on the fallback line, and the latest marker of each model is APPROVE (on a tie, REWORK wins) and
+    is tied to its own dispatch of that model (`tied`); the two models' markers never share a dispatch."""
     for kind in kinds:
         latest = {}
-        for verdict, created, second in markers.get(kind, []):
+        for verdict, created, second, cid in markers.get(kind, []):
             model = fallback_model(second, family)
             if model is None:
                 return False, f"a {kind} fallback marker names no model"
             current = latest.get(model)
             if current is None or created > current[1] or (created == current[1] and verdict == "REWORK"):
-                latest[model] = (verdict, created)
-        if any(verdict != "APPROVE" for verdict, _ in latest.values()):
+                latest[model] = (verdict, created, second, cid)
+        if any(item[0] != "APPROVE" for item in latest.values()):
             return False, f"a {kind} model's latest verdict is not APPROVE"
         if len(latest) < 2:
             return False, f"an enforcer script or instruction file changed; {kind} needs approvals from two models"
+        dispatches = set()
+        for verdict, created, second, cid in latest.values():
+            dispatch, refusal = tied(families, cid, family, second)
+            if refusal:
+                return False, f"a {kind} model's marker: {refusal}"
+            dispatches.add(dispatch)
+        if len(dispatches) < len(latest):
+            return False, f"the {kind} models' markers share one dispatch"
     return True, "two models approved each kind"
 
 TIMEOUT = 60  # seconds for each gh call
@@ -340,7 +377,7 @@ def login(node):
 
 
 def verdicts(pr, can_write):
-    """Latest counted verdict per kind for the head: {kind: (verdict, createdAt, lane, second line)}."""
+    """Latest counted verdict per kind for the head: {kind: (verdict, createdAt, lane, second line, comment id)}."""
     head = pr["headRefOid"]
     latest = {}
     for comment in pr["comments"]:
@@ -356,7 +393,7 @@ def verdicts(pr, can_write):
         # On a tie the REWORK wins, so the check never passes on ordering luck.
         if current is None or created > current[1] or (created == current[1] and verdict == "REWORK"):
             second = ((comment.get("body") or "").split("\n") + ["", ""])[1].rstrip("\r")
-            latest[kind] = (verdict, created, bool(lane), second)
+            latest[kind] = (verdict, created, bool(lane), second, comment_id(comment))
     return latest
 
 
@@ -547,10 +584,11 @@ def independent_families(pr, kinds=("code", "security")):
         import review_route
         import review_config
         authors = review_route.author_families(Path.cwd(), base=pr.get("baseRefOid"), head=pr["headRefOid"])
-        posted = review_route.posted_reviewers(pr["headRefOid"])
+        reviews = review_route.posted_reviews(pr["headRefOid"])
+        posted = {family for _, family in reviews}
         if not authors or any(f not in review_config.FAMILIES for f in (*authors, *posted)):
             raise ValueError("unknown family")
-        return {"authors": tuple(authors), "posted": set(posted)}
+        return {"authors": tuple(authors), "posted": posted, "reviews": reviews}
     except (ImportError, OSError, ValueError, KeyError, TypeError, IndexError, struct.error, zlib.error):
         return None
 
@@ -643,9 +681,12 @@ def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("
             second = found[3] if found and len(found) > 3 else ""
             if not (second == expected or second.startswith(expected + " ")):
                 return False, f"{kind} marker lacks the fallback reviewer line"
-        # Every counted fallback marker needs its family's posting record at the head (routing-resolver.md 10).
-        if family not in (families.get("posted") or set()):
-            return False, f"fallback markers have no accepted {family} review dispatch at this head"
+        # Every counted fallback marker needs its own posting record at the head (routing-resolver.md 9-10).
+        for kind in kinds:
+            found = verdicts_found.get(kind)
+            _, refusal = tied(families, found[4] if len(found) > 4 else None, family, found[3])
+            if refusal:
+                return False, f"{kind} marker has {refusal}" if refusal.startswith("no ") else f"{kind} marker: {refusal}"
         reachable = ("outside a lease, by the recorded same-family security fallback: "
                      f"no other family reachable ({', '.join(sorted(others)) or 'none present'})")
         if sensitive:
@@ -653,7 +694,7 @@ def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("
             # kind at the head (owner decision 15/11/2026, docs/specs/afk-per-project.md D).
             if markers is None:
                 return False, "an enforcer script or instruction file changed"
-            granted, detail = two_models(markers, family, kinds)
+            granted, detail = two_models(markers, family, kinds, families)
             return (True, f"{reachable}; {detail}") if granted else (False, detail)
         return True, reachable
     except (ImportError, OSError, ValueError, KeyError, TypeError, AttributeError, Unknown):
@@ -669,16 +710,17 @@ def open_fallback(family, verdicts_found, kinds=("code", "security"), families=N
     No quota evidence, router trigger or two-model condition applies."""
     import review_config
     authors = set((families or {}).get("authors") or ())
-    posted = (families or {}).get("posted") or set()
     expected, parts = fallback_line(family), []
     for kind in kinds:
         found = verdicts_found.get(kind)
         second = found[3] if found and len(found) > 3 else ""
         if not isinstance(second, str):
             return False, f"{kind} marker cannot be read"
+        cid = found[4] if found and len(found) > 4 else None
         if second == expected or second.startswith(expected + " "):
-            if family not in posted:
-                return False, f"{kind} marker has no accepted {family} review dispatch at this head"
+            _, refusal = tied(families, cid, family, second)
+            if refusal:
+                return False, f"{kind} marker has {refusal}" if refusal.startswith("no ") else f"{kind} marker: {refusal}"
             parts.append(f"{kind} same family")
             continue
         if any(second.startswith(fallback_line(other)) for other in review_config.FAMILIES):
@@ -688,8 +730,9 @@ def open_fallback(family, verdicts_found, kinds=("code", "security"), families=N
             return False, f"{kind} marker names no reviewing family"
         if reviewer in authors:
             return False, f"{kind} marker names an author family without the fallback reviewer line"
-        if reviewer not in posted:
-            return False, f"{kind} marker has no accepted {reviewer} review dispatch at this head"
+        _, refusal = tied(families, cid, reviewer, second)
+        if refusal:
+            return False, f"{kind} marker has {refusal}" if refusal.startswith("no ") else f"{kind} marker: {refusal}"
         parts.append(f"{kind} by {reviewer}")
     return True, "open lease: " + "; ".join(parts)
 
@@ -804,7 +847,8 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
         known = {"claude", "codex", "antigravity", "zcode"}
         authors = families.get("authors") if isinstance(families, dict) else None
         if (not isinstance(authors, (tuple, list)) or not authors or any(f not in known for f in authors)
-                or not isinstance(families.get("posted"), (set, frozenset))):
+                or not isinstance(families.get("posted"), (set, frozenset))
+                or not isinstance(families.get("reviews"), dict)):
             ok = False
             lines.append("BLOCK independent reviews: the author families or the posting records cannot be determined")
         elif fallback_family is not None:
@@ -824,8 +868,10 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             import review_config
             for kind in reviewed:
-                second = ((docs_verdict(found) if kind == "docs" else found.get(kind)) or ("", "", None, ""))[3]
+                counted = (docs_verdict(found) if kind == "docs" else found.get(kind)) or ("", "", None, "", None)
+                second, cid = counted[3], counted[4] if len(counted) > 4 else None
                 reviewer = reviewer_family(second)
+                _, refusal = tied(families, cid, reviewer, second) if reviewer else (None, None)
                 if any(second == fallback_line(f) or second.startswith(fallback_line(f) + " ")
                        for f in review_config.FAMILIES):
                     ok = False
@@ -834,10 +880,10 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
                     ok = False
                     lines.append(f"BLOCK independent {kind} review: the marker's second line names no reviewing family "
                                  "(Reviewer: <family>)")
-                elif reviewer not in families["posted"]:
+                elif refusal:
                     ok = False
-                    lines.append(f"BLOCK independent {kind} review: no accepted {reviewer} review dispatch at this head "
-                                 "in the local ledger")
+                    lines.append(f"BLOCK independent {kind} review: {refusal}"
+                                 + (" in the local ledger for this marker" if refusal.startswith("no ") else ""))
                 elif reviewer in authors:
                     ok = False
                     lines.append(f"BLOCK independent {kind} review: same family as the pull request author")

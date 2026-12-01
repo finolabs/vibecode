@@ -41,6 +41,8 @@ MAX_OBJECT = 16 * 1024 * 1024
 # bytes read from loose objects, pack indexes and packs, and pack indexes listed per lookup. Past it a lookup refuses.
 MAX_LOOKUP_BYTES = 1024 * 1024 * 1024
 MAX_INDEXES = 256
+MAX_PACK_ENTRIES = 4 * MAX_INDEXES  # each pack has an .idx, a .pack and at most a few sidecar files
+MAX_PARENTS = 64
 spent = {"bytes": 0}
 indexes_read = {}  # pack index path: its bytes, read once per process (an index's name is its content's hash)
 
@@ -91,6 +93,7 @@ def resolve_ref(git, common, ref="HEAD", depth=0):
 def inflate(data):
     unpacker = zlib.decompressobj()
     result = unpacker.decompress(data, MAX_OBJECT + 1)
+    charge(len(result))
     if len(result) > MAX_OBJECT or not unpacker.eof:
         raise ValueError("oversized or incomplete object")
     return result
@@ -182,7 +185,9 @@ def packed_object(common, pack, offset, depth):
                 raise ValueError("incomplete object")
             charge(len(chunk))
             read += len(chunk)
-            data += unpacker.decompress(chunk, MAX_OBJECT + 1 - len(data))
+            out = unpacker.decompress(chunk, MAX_OBJECT + 1 - len(data))
+            charge(len(out))
+            data += out
             if len(data) > MAX_OBJECT or unpacker.unconsumed_tail or read > MAX_OBJECT + 65536:
                 raise ValueError("oversized object")
         data = bytes(data)
@@ -212,7 +217,16 @@ def git_object(common, oid, depth=0):
     target = bytes.fromhex(oid)
     try:
         with metadata.opened(common / "objects/pack", directory=True) as fd:
-            indexes = sorted(name for name in os.listdir(fd) if name.endswith(".idx"))
+            indexes, entries = [], 0
+            with os.scandir(fd) as listing:
+                for entry in listing:
+                    # Bounded while listing: never more than MAX_PACK_ENTRIES names are read.
+                    entries += 1
+                    if entries > MAX_PACK_ENTRIES:
+                        raise ValueError("too many pack entries")
+                    if entry.name.endswith(".idx"):
+                        indexes.append(entry.name)
+            indexes.sort()
     except FileNotFoundError:
         indexes = []
     if len(indexes) > MAX_INDEXES:
@@ -295,7 +309,7 @@ def ledger_index(records):
         if record.get("event") != "start":
             continue
         ident = record.get("id")
-        if not isinstance(ident, str) or ident in starts:
+        if not isinstance(ident, str) or not ident or ident in starts:
             raise ValueError("corrupt ledger")
         starts[ident] = record
     return starts
@@ -306,17 +320,36 @@ def ledger_pairs(records):
     after its start in file order, as `ledger.py` writes them; a finish without an entry is doubtful evidence."""
     starts, counts, pairs = {}, {}, {}
     for position, record in enumerate(records):
+        ident = record.get("id")
+        if not isinstance(ident, str) or not ident:
+            continue
         if record.get("event") == "start":
-            starts[record.get("id")] = (position, record)
+            starts[ident] = (position, record)
         elif record.get("event") == "finish":
-            ident = record.get("id")
-            if isinstance(ident, str):
-                counts[ident] = counts.get(ident, 0) + 1
+            counts[ident] = counts.get(ident, 0) + 1
     for position, record in enumerate(records):
-        found = starts.get(record.get("id")) if record.get("event") == "finish" else None
-        if found and found[0] < position and counts.get(record["id"]) == 1:
+        ident = record.get("id")
+        if record.get("event") != "finish" or not isinstance(ident, str) or not ident:
+            continue
+        found = starts.get(ident)
+        if (found and found[0] < position and counts[ident] == 1 and well_formed(found[1], record)):
             pairs[position] = found[1]
     return pairs
+
+
+# The finish outcomes `ledger.py` writes (its OUTCOMES).
+OUTCOMES = {"accepted", "rejected", "timeout", "stalled", "error", "blocked", "needs-permission", "quota",
+            "cancelled", "deferred"}
+
+
+def well_formed(start, finish):
+    """Whether a start and its finish carry the fields `ledger.py` always writes: ISO times with an offset, the finish
+    no earlier than the start, a kind and a known outcome."""
+    if not (aware_time(start.get("ts")) and aware_time(finish.get("ts"))):
+        return False
+    if datetime.fromisoformat(finish["ts"]) < datetime.fromisoformat(start["ts"]):
+        return False
+    return isinstance(start.get("kind"), str) and finish.get("outcome") in OUTCOMES
 
 
 def aware_time(value):
@@ -372,10 +405,29 @@ def trailer_block(message):
         return []
     lines = paragraphs[-1].split("\n")
     if all(TRAILER_LINE.match(line) for line in lines):
-        return lines
+        # A continuation line is part of the trailer before it, so the whole value is validated.
+        trailers = []
+        for line in lines:
+            if line[:1] in (" ", "\t") and trailers:
+                trailers[-1] += "\n" + line
+            else:
+                trailers.append(line)
+        return trailers
     if any(COAUTHOR.match(line) for line in lines):
         raise ValueError("unverified or conflicting trailers")
     return []
+
+
+def commit_parents(commit):
+    """A commit's parents, read once from its header block: at most MAX_PARENTS, each listed once, every `parent` line
+    well formed; anything else refuses, so a malformed commit never passes as a merge."""
+    headers = commit.split(b"\n\n", 1)[0].split(b"\n")
+    lines = [line for line in headers if line.startswith(b"parent")]
+    parents = [line[7:].decode("ascii", "replace") for line in lines]
+    if (len(parents) > MAX_PARENTS or len(set(parents)) != len(parents)
+            or any(not re.fullmatch(rb"parent [0-9a-f]{40}", line) for line in lines)):
+        raise ValueError("malformed commit parents")
+    return parents
 
 
 def author_families(checkout, ledger_text=None, *, base=None, head="HEAD"):
@@ -408,8 +460,9 @@ bound family. Trailers are corroboration only: repository authors cannot choose 
             kind, commit = git_object(common, oid)
             if kind != "commit":
                 raise ValueError("not a commit")
-            headers = commit.split(b"\n\n", 1)[0]
-            pending.extend(p.decode() for p in re.findall(rb"^parent ([0-9a-f]{40})$", headers, re.M))
+            pending.extend(p for p in commit_parents(commit) if p not in seen)
+            if len(pending) > 10000:
+                raise ValueError("oversized commit range")
         return seen
 
     excluded = ancestry(base)
@@ -435,7 +488,7 @@ bound family. Trailers are corroboration only: repository authors cannot choose 
             found.add(match[1].split()[0].lower())
         # A merge commit (two or more parents, such as syncing the base branch into the pull request) needs no
         # trailer; one it carries must still lie inside the bound set (routing-resolver.md decision 8).
-        merge = len(re.findall(rb"^parent [0-9a-f]{40}$", headers, re.M)) >= 2
+        merge = len(commit_parents(commit)) >= 2
         if (not found and not merge) or not found <= families:
             raise ValueError("unverified or conflicting trailers")
     return tuple(f for f in ORDER if f in families)
@@ -447,6 +500,34 @@ def author_family(checkout, ledger_text=None, *, base=None, head="HEAD"):
     if len(families) != 1:
         raise ValueError("several author families")
     return families[0]
+
+
+def posted_reviews(head, ledger_text=None):
+    """{(comment id, family): (model, dispatch id)} of the posted reviews at `head`: each review comment a posted,
+    accepted review dispatch recorded (`ledger.py finish --review-url`, stored as `review_comments`), the evidence
+    `merge_check.py` ties each counted marker to (routing-resolver.md decision 9). A comment two dispatches claim is
+    corrupt and raises; a finish with no recorded comment backs no marker."""
+    records = ledger_records(ledger_text)
+    ledger_index(records)
+    pairs, reviews = ledger_pairs(records), {}
+    for position, record in enumerate(records):
+        if record.get("event") != "finish" or record.get("reviewed_head") != head:
+            continue
+        start = pairs.get(position)
+        family = ledger_family(start.get("agent")) if start else None
+        if start is None or start.get("kind") != "review" or family is None:
+            raise ValueError("corrupt ledger")
+        if record.get("outcome") != "accepted" or record.get("review_posted") is not True:
+            continue
+        comments = record.get("review_comments", [])
+        if not isinstance(comments, list) or any(type(c) is not int or c < 1 for c in comments):
+            raise ValueError("corrupt ledger")
+        model = start.get("model") if isinstance(start.get("model"), str) else None
+        for comment in comments:
+            if any(key[0] == comment for key in reviews):
+                raise ValueError("corrupt ledger")
+            reviews[(comment, family)] = (model, record["id"])
+    return reviews
 
 
 def posted_reviewers(head, ledger_text=None):
@@ -698,7 +779,7 @@ def main(argv=None):
         for row in rows:
             print(" ".join(row))
         return 1 if args.security_trigger and any("same-family" in row[2] for row in rows) else 0
-    except (OSError, ValueError, KeyError, IndexError, UnicodeError, struct.error, zlib.error):
+    except (OSError, ValueError, KeyError, IndexError, TypeError, UnicodeError, struct.error, zlib.error):
         return 2
 
 

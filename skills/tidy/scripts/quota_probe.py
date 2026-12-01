@@ -9,6 +9,7 @@ except ImportError:
 import hashlib
 import json
 import math
+from decimal import Decimal, ROUND_FLOOR
 import os
 try:
     import pwd
@@ -1013,7 +1014,7 @@ def quota_state(lines, family, *, pool=None, labels=None, configured=None, curre
     agent = _agent(family)
     if agent not in SOURCES:
         return "unknown"
-    readings = {}
+    readings, unlimited_labels = {}, set()
     for line in lines:
         marker = MARKED.fullmatch(line)
         if marker:
@@ -1025,10 +1026,12 @@ def quota_state(lines, family, *, pool=None, labels=None, configured=None, curre
             continue
         unlimited = UNLIMITED.fullmatch(line)
         if unlimited and agent == "claude":
+            # A live "no plan limits" record wins over a cached reading of the same install, which it supersedes.
             readings[unlimited[1]] = "ok"
+            unlimited_labels.add(unlimited[1])
             continue
         match = READING.fullmatch(line)
-        if match and match[1] == agent:
+        if match and match[1] == agent and match[2] not in unlimited_labels:
             state = install_state(match[4], match[3], family, pool, current)
             readings[match[2]] = state if match[2] not in readings else max(
                 readings[match[2]], state, key=STATES.index)
@@ -1048,25 +1051,25 @@ def quota_state(lines, family, *, pool=None, labels=None, configured=None, curre
 def configured_labels(strict=False):
     """{family: labels} of the installs the canonical quota config records, for `quota_state`'s `configured`.
 
-    A family the config does not record reads its installs from the status lines, as routing does. With `strict`
-    (the merge check's fallback evidence), one snapshot of the config lists every agent it records, confirmed or not,
-    and a config that cannot be read raises ValueError, so a broken or incomplete config is never taken for a missing
-    one."""
+    One snapshot lists every agent the config records, confirmed or not, for routing and the merge check alike; a
+    family the config does not record reads its installs from the status lines. With `strict` (the merge check's
+    fallback evidence) a config that cannot be read raises ValueError, so a broken config is never taken for a
+    missing one."""
     return {("antigravity" if agent == "agy" else agent): set(entry["configs"])
-            for agent, entry in canonical_config(inventory=strict, strict=strict).items()}
+            for agent, entry in canonical_config(inventory=True, strict=strict).items()}
 
 
 def percent_text(fraction):
-    """A remaining fraction as the percent a status line prints: rounded down to one decimal, so a pool below a whole
-    percent threshold (`OUT_PERCENT`, a weekly floor) never prints at or above it (9.96% prints 9.9%, not 10%), and
-    float noise is cleared first (0.29 prints 29%)."""
-    tenths = math.floor(round(fraction * 1000, 6))
-    return f"{tenths // 10}%" if tenths % 10 == 0 else f"{tenths / 10:.1f}%"
+    """A remaining fraction as the percent a status line prints: the validated reading's own decimal value
+    (`repr`, exact, no float multiplication), rounded down to one decimal. Every threshold (`OUT_PERCENT`, a weekly
+    floor) is a whole percent, so the printed value is below a threshold exactly when the reading is."""
+    tenths = int((Decimal(repr(float(fraction))) * 1000).to_integral_value(rounding=ROUND_FLOOR))
+    return f"{tenths // 10}%" if tenths % 10 == 0 else f"{tenths // 10}.{tenths % 10}%"
 
 
 def status_lines(strict=False):
-    """The status lines every quota consumer reads. `strict` (the merge check's fallback evidence) reads a cache of
-    the wrong shape as a failure, so no line comes from the other files beside it."""
+    """The status lines every quota consumer reads. `strict` (the merge check's fallback evidence) raises ValueError
+    on unreadable or malformed state, so it never reads as no reading; a missing state folder is still no reading."""
     try:
         with state_folder(read_only=True) as folder:
             cache = read_cache(folder, strict=strict)
@@ -1090,7 +1093,11 @@ def status_lines(strict=False):
                              (f"; weekly floor {floor}%" if floor else "") +
                              (" (unverified: reset passed or future measurement)" if not fresh(entry, current) else ""))
         return lines or ["Quota: unverified (no reading)."]
-    except (OSError, ValueError, TypeError, KeyError):
+    except FileNotFoundError:
+        return ["Quota: unverified (no reading)."]
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        if strict:
+            raise ValueError("quota state unreadable") from error
         return ["Quota: unverified (no reading)."]
 
 

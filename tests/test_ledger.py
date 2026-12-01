@@ -325,6 +325,12 @@ class LedgerTest(unittest.TestCase):
         finish = self.records()[-1]
         self.assertIs(finish["review_posted"], True)
         self.assertNotIn("issuecomment", self.path.read_text())  # the URL itself is never stored
+        # Round-3 review of PR 418: only each comment's number is kept, so each counted marker ties to this dispatch.
+        self.assertEqual(finish["review_comments"], [345678])
+        both = self.start_kind("review")
+        self.run_ledger("finish", both, "--outcome", "accepted", "--review-url", self.REVIEW_URL,
+                        "--review-url", self.REVIEW_URL.replace("345678", "345679"))
+        self.assertEqual(self.records()[-1]["review_comments"], [345678, 345679])
         [row] = json.loads(self.run_ledger("summary", "--json").stdout)
         self.assertEqual((row["kind"], row["accepted"], row["accepted_unverified"]), ("review", 1, 0))
 

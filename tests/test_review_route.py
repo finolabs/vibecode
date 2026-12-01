@@ -35,6 +35,15 @@ def host(present=("claude", "codex", "antigravity"), roles="", posting=""):
     return text + "\n## Agent roles\n" + roles + "\n## Review posting\n" + posting + "\n"
 
 
+T0, T1 = "2026-12-01T00:00:00+00:00", "2026-12-01T01:00:00+00:00"
+
+
+def records(*rows):
+    """Ledger lines; a start or finish without a time gets the one `ledger.py` would write (start, then finish)."""
+    return "\n".join(json.dumps({**({"ts": T0 if r.get("event") == "start" else T1}
+                                    if r.get("event") in ("start", "finish") else {}), **r}) for r in rows)
+
+
 def bound(head, agent):
     """One `ledger.py bind-head` line."""
     return json.dumps({"event": "bind", "ts": "2026-12-01T00:00:00+00:00", "head": head, "agent": agent})
@@ -585,8 +594,8 @@ class LocalEvidenceTest(unittest.TestCase):
         tip = self.git("rev-parse", "HEAD").strip()
         ledger = "\n".join((
             bound(inner, "claude-session"),
-            json.dumps({"event": "start", "id": "d1", "ts": "t", "kind": "implement", "agent": "codex"}),
-            json.dumps({"event": "finish", "id": "d1", "ts": "t", "outcome": "deferred", "head": tip, "agent": "codex"})))
+            json.dumps({"event": "start", "id": "d1", "ts": T0, "kind": "implement", "agent": "codex"}),
+            json.dumps({"event": "finish", "id": "d1", "ts": T1, "outcome": "deferred", "head": tip, "agent": "codex"})))
         self.assertEqual(route.author_families(self.checkout, ledger, base=self.second), ("claude", "codex"))
         with self.assertRaisesRegex(ValueError, "several"):
             route.author_family(self.checkout, ledger, base=self.second)
@@ -630,8 +639,6 @@ class LocalEvidenceTest(unittest.TestCase):
 
     def test_posted_reviewers_need_a_posted_accepted_review_at_the_head(self):
         # Security review of PR 418: only a finish with review_posted counts, paired with a review start.
-        def records(*rows):
-            return "\n".join(json.dumps(r) for r in rows)
         ledger = records(
             {"event": "start", "id": "r1", "kind": "review", "agent": "codex"},
             {"event": "finish", "id": "r1", "outcome": "accepted", "reviewed_head": HEAD, "review_posted": True},
@@ -654,6 +661,82 @@ class LocalEvidenceTest(unittest.TestCase):
                         {"event": "start", "id": "r1", "kind": "review", "agent": "claude"})):
             with self.subTest(corrupt=corrupt[-40:]), self.assertRaises(ValueError):
                 route.posted_reviewers(HEAD, corrupt)
+
+    def test_posted_reviews_tie_each_recorded_comment_to_its_dispatch(self):
+        # Round-3 review of PR 418: the comments a dispatch recorded back markers, each to one dispatch only.
+        ledger = records(
+            {"event": "start", "id": "r1", "kind": "review", "agent": "codex", "model": "gpt-x"},
+            {"event": "finish", "id": "r1", "outcome": "accepted", "reviewed_head": HEAD, "review_posted": True,
+             "review_comments": [11, 12]},
+            {"event": "start", "id": "r2", "kind": "review", "agent": "codex", "model": "gpt-y"},
+            {"event": "finish", "id": "r2", "outcome": "accepted", "reviewed_head": HEAD, "review_posted": True},
+            {"event": "start", "id": "r3", "kind": "review", "agent": "antigravity", "model": "gemini-4-neon"},
+            {"event": "finish", "id": "r3", "outcome": "accepted", "reviewed_head": HEAD, "review_posted": True,
+             "review_comments": [13]})
+        self.assertEqual(route.posted_reviews(HEAD, ledger), {(11, "codex"): ("gpt-x", "r1"),
+                                                              (12, "codex"): ("gpt-x", "r1"),
+                                                              (13, "antigravity"): ("gemini-4-neon", "r3")})
+        self.assertEqual(route.posted_reviewers(HEAD, ledger), {"codex", "antigravity"})
+        claimed = ledger + "\n" + records(
+            {"event": "start", "id": "r4", "kind": "review", "agent": "claude"},
+            {"event": "finish", "id": "r4", "outcome": "accepted", "reviewed_head": HEAD, "review_posted": True,
+             "review_comments": [12]})
+        for corrupt in (claimed, ledger.replace("[13]", '["13"]'), ledger.replace("[13]", "13")):
+            with self.subTest(corrupt=corrupt[-50:]), self.assertRaises(ValueError):
+                route.posted_reviews(HEAD, corrupt)
+
+    def test_evidence_records_need_the_fields_the_writer_writes(self):
+        # Round-3 review of PR 418: an empty start id is corrupt, and a pair with a bad time, a finish before its
+        # start or no known outcome neither binds a head nor posts a review.
+        head = self.second
+        with self.assertRaises(ValueError):
+            route.posted_reviewers(HEAD, records({"event": "start", "id": "", "kind": "review", "agent": "codex"}))
+        implement = {"event": "start", "id": "d1", "kind": "implement", "agent": "codex"}
+        done = {"event": "finish", "id": "d1", "outcome": "accepted", "head": head, "agent": "codex"}
+        self.assertEqual(route.author_families(self.checkout, records(implement, done), base=self.first), ("codex",))
+        for start, finish in ((dict(implement, ts="t"), done), (implement, dict(done, ts="2026-12-01")),
+                              (implement, dict(done, ts="2025-01-01T00:00:00+00:00")),
+                              (implement, {k: v for k, v in done.items() if k != "outcome"}),
+                              (implement, dict(done, outcome="great"))):
+            with self.subTest(start=start, finish=finish), self.assertRaisesRegex(ValueError, "ledger author"):
+                route.author_families(self.checkout, records(start, finish), base=self.first)
+        review = {"event": "start", "id": "r1", "kind": "review", "agent": "codex"}
+        posted = {"event": "finish", "id": "r1", "outcome": "accepted", "reviewed_head": HEAD, "review_posted": True}
+        self.assertEqual(route.posted_reviewers(HEAD, records(review, posted)), {"codex"})
+        for start, finish in ((dict(review, ts="t"), posted), (review, dict(posted, ts="2025-01-01T00:00:00+00:00"))):
+            with self.subTest(start=start, finish=finish), self.assertRaises(ValueError):
+                route.posted_reviewers(HEAD, records(start, finish))
+        with self.assertRaises(ValueError):
+            route.posted_reviewers(HEAD, records(review) + "\n" + json.dumps(dict(posted, id=["r1"], ts=T1)))
+
+    def test_continued_trailers_and_parent_headers_are_read_whole(self):
+        # Round-3 review of PR 418: a co-author trailer's continuation is part of its value, and duplicate or
+        # malformed parent headers never make a commit a merge.
+        self.git("commit", "--allow-empty", "-qm", "Fixture\n\nCo-Authored-By: Codex <noreply@example.com>\n x")
+        tip = self.git("rev-parse", "HEAD").strip()
+        with self.assertRaisesRegex(ValueError, "trailers"):
+            route.author_families(self.checkout, bound(tip, "codex"), base=self.second)
+        self.git("reset", "-q", "--hard", self.second)
+        parent = f"parent {self.first}\n".encode()
+        commit = b"tree " + b"0" * 40 + b"\n" + parent + parent + b"author a\n\nMerge"
+        with self.assertRaisesRegex(ValueError, "parents"):
+            route.commit_parents(commit)
+        for bad in (b"tree x\nparent nothex\n\nm", b"tree x\nparentx " + b"a" * 40 + b"\n\nm",
+                    b"tree x\n" + b"".join(b"parent %040x\n" % i for i in range(route.MAX_PARENTS + 1)) + b"\nm"):
+            with self.subTest(bad=bad[:30]), self.assertRaisesRegex(ValueError, "parents"):
+                route.commit_parents(bad)
+        self.assertEqual(route.commit_parents(b"tree x\n" + parent + b"\nm"), [self.first])
+
+    def test_pack_listing_is_bounded_while_it_is_read(self):
+        # Round-3 review of PR 418: the pack folder is read entry by entry and refuses past its cap.
+        folder = self.base / "common" / "objects" / "pack"
+        folder.mkdir(parents=True)
+        for number in range(5):
+            (folder / f"pack-{number}.keep").write_text("")
+        with mock.patch.object(route, "MAX_PACK_ENTRIES", 4), self.assertRaisesRegex(ValueError, "pack entries"):
+            route.git_object(self.base / "common", "a" * 40)
+        with mock.patch.object(route, "MAX_PACK_ENTRIES", 5), self.assertRaisesRegex(ValueError, "missing object"):
+            route.git_object(self.base / "common", "a" * 40)
 
     def test_only_well_formed_bindings_count_and_a_doubtful_one_refuses(self):
         # Security review of PR 418: a bare object with a head, a bind without its fields or an implementation finish

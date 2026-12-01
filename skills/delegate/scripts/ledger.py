@@ -450,7 +450,7 @@ def finish_locked(args, status, thread=None):
     if args.review_url is not None:
         if kind != "review" or args.outcome != "accepted":
             sys.exit("ledger: --review-url goes only with an accepted review dispatch")
-        if not REVIEW_URL.fullmatch(args.review_url):
+        if len(args.review_url) > 8 or any(not REVIEW_URL.fullmatch(url) for url in args.review_url):
             sys.exit("ledger: invalid review URL")
     extra = {}
     if args.accept_unverified and args.outcome != "accepted":
@@ -466,8 +466,10 @@ def finish_locked(args, status, thread=None):
             print("ledger: warning: accepted without a verify receipt; run checks.py run --dispatch " + args.id
                   + " on the run's head to record one next time", file=sys.stderr)
         elif kind == "review":
-            # A review produces a posted review, not a test receipt; the URL is checked by pattern, never stored.
-            extra = {"review_posted": True} if args.review_url is not None else {}
+            # A review produces a posted review, not a test receipt; the URL is checked by pattern and only the
+            # comment's number is kept, so merge_check.py can tie each counted marker to this dispatch.
+            extra = {"review_posted": True, "review_comments": sorted(
+                {int(url.rsplit("-", 1)[1]) for url in args.review_url})} if args.review_url is not None else {}
             if args.review_url is None:
                 print("ledger: warning: review accepted without --review-url; the posted review is not recorded",
                       file=sys.stderr)
@@ -1637,8 +1639,9 @@ def build_parser():
     f.add_argument("--log-path", help="regular file inside the private run-log folder")
     f.add_argument("--head", help="exact implementation head for trusted review routing, or the head a review "
                                   "dispatch reviewed")
-    f.add_argument("--review-url", help="the posted review comment of an accepted review dispatch; pattern-checked, "
-                                        "never fetched or stored")
+    f.add_argument("--review-url", action="append",
+                   help="each review comment an accepted review dispatch posted (repeat for a code and a security "
+                        "comment); pattern-checked, never fetched; only the comment number is stored")
     f.add_argument("--outcome", required=True, choices=OUTCOMES)
     f.add_argument("--rework-rounds", type=int, default=0)
     f.add_argument("--tests", default="not-run", choices=TESTS)

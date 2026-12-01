@@ -26,8 +26,12 @@ def marker(kind, verdict, head=HEAD):
     return f"<!-- fnl-review kind={kind} head={head} verdict={verdict} -->"
 
 
-def comment(body, who="owner", at="2026-11-02T01:00:00Z", edited=False):
-    return {"author": {"login": who}, "body": body, "createdAt": at, "includesCreatedEdit": edited}
+def comment(body, who="owner", at="2026-11-02T01:00:00Z", edited=False, cid=None):
+    """A pull request comment; its URL carries a number derived from its content unless `cid` names one."""
+    import hashlib
+    cid = cid or int(hashlib.sha256(f"{body}|{who}|{at}".encode()).hexdigest()[:12], 16) + 1
+    return {"author": {"login": who}, "body": body, "createdAt": at, "includesCreatedEdit": edited,
+            "url": f"https://github.com/acme/demo/pull/7#issuecomment-{cid}"}
 
 
 def review(state, who="owner", oid=HEAD, at="2026-11-02T02:00:00Z"):
@@ -51,9 +55,25 @@ def reviewed(code, security=None):
             comment(marker("security", "APPROVE") + f"\nReviewer: {security or code} model=synthetic\nreport")]
 
 
+class Posted(dict):
+    """Stand-in for `review_route.posted_reviews`: every comment that names a family in `families` was recorded by a
+    dispatch of its own of that family, with no recorded model. Real records are a plain dict."""
+    def __init__(self, families):
+        super().__init__()
+        self.families = frozenset(families)
+
+    def get(self, key, default=None):
+        cid, family = key
+        return (None, f"d-{family}-{cid}") if family in self.families else default
+
+    def __eq__(self, other):
+        return isinstance(other, Posted) and self.families == other.families
+
+
 def fam(*authors, posted=()):
-    """`independent_families`' answer: the verified author families and the families with a posting record."""
-    return {"authors": tuple(authors), "posted": set(posted)}
+    """`independent_families`' answer: the verified author families, the families with a posting record and the
+    posted reviews each counted marker is tied to."""
+    return {"authors": tuple(authors), "posted": set(posted), "reviews": Posted(posted)}
 
 
 def run(data):
@@ -986,6 +1006,30 @@ class SameFamilyFallbackTest(unittest.TestCase):
                 comments.append(comment(marker(kind, verdict) + "\n" + second, at=at))
         return pr(comments=comments, body="Summary\n<!-- fnl-router depth=NORMAL trigger=none -->\n")
 
+    def test_two_models_need_two_dispatches_of_those_models(self):
+        # Round-3 review of PR 418: each model's marker is tied to its own dispatch of that model; one dispatch never
+        # backs both models, and a marker its dispatch did not record counts for nothing.
+        first = "2026-11-02T01:00:00Z"
+        self.files = [{"filename": "CLAUDE.md"}]
+        data = self.models(("opus-5", "APPROVE", first), ("sonnet-5", "APPROVE", first))
+        ids = [mc.comment_id(c) for c in data["comments"]]  # opus code, opus security, sonnet code, sonnet security
+        def run(reviews):
+            return self.evaluate(data, families={"authors": ("claude",), "posted": {"claude"}, "reviews": reviews})
+        own = {(ids[0], "claude"): ("opus-5", "r1"), (ids[1], "claude"): ("opus-5", "r1"),
+               (ids[2], "claude"): ("sonnet-5", "r2"), (ids[3], "claude"): ("sonnet-5", "r2")}
+        ok, lines = run(own)
+        self.assertTrue(ok, lines)
+        shared = {key: ("opus-5", "r1") for key in own}
+        shared.update({(ids[2], "claude"): (None, "r1"), (ids[3], "claude"): (None, "r1")})
+        cases = {"one dispatch for both models": (shared, "share one dispatch"),
+                 "another model's dispatch": (dict(own, **{(ids[2], "claude"): ("opus-5", "r2")}), "another model"),
+                 "an unrecorded marker": ({k: v for k, v in own.items() if k[0] != ids[3]}, "no accepted claude")}
+        for case, (reviews, text) in cases.items():
+            with self.subTest(case=case):
+                ok, lines = run(reviews)
+                self.assertFalse(ok)
+                self.assertTrue(any(text in line for line in lines), lines)
+
     def test_an_enforcer_or_instruction_change_needs_two_models_of_each_kind(self):
         # Owner decision 15/11/2026: two different models of the author's family, both APPROVE at the head.
         first, later = "2026-11-02T01:00:00Z", "2026-11-02T02:00:00Z"
@@ -1102,6 +1146,42 @@ class SameFamilyFallbackTest(unittest.TestCase):
         self.assertTrue(ok, lines)
         self.assertIn("ok    same-family review: outside a lease, by the recorded same-family security fallback: "
                       "no other family reachable (antigravity, codex)", lines)
+
+    def test_strict_quota_failures_and_the_shared_inventory(self):
+        # Round-3 review of PR 418: unreadable or malformed quota state refuses the fallback even when no other family
+        # is present; a live "no plan limits" record wins over a depleted cached reading of the same install; and
+        # routing and the merge check expect the same installs of an incomplete config.
+        import quota_probe
+        import review_config
+        import review_route
+        from contextlib import contextmanager
+        @contextmanager
+        def folder(**kw):
+            yield None
+        with patch.object(quota_probe, "status_lines", self.real_status_lines), \
+                patch.object(quota_probe, "state_folder", folder), \
+                patch.object(quota_probe, "read_cache", side_effect=ValueError("cache shape")), \
+                patch.object(review_config, "present_families", return_value={"claude"}):
+            ok, lines = self.evaluate()
+        self.assertFalse(ok)
+        self.assertIn("BLOCK same-family review: fallback evidence cannot be read", lines)
+        from datetime import datetime, timezone, timedelta
+        current = datetime.now(timezone.utc)
+        spent = (f"Quota claude/default: measured {current.isoformat()}; week-all weekly: 2% remaining, resets "
+                 f"{(current + timedelta(days=1)).isoformat()}")
+        for lines in ([f"Quota claude/default: no plan limits (no reading)", spent],
+                      [spent, f"Quota claude/default: no plan limits (no reading)"]):
+            with self.subTest(order=lines[0][:30]):
+                self.assertEqual(quota_probe.quota_state(lines, "claude", current=current), "ok")
+                self.assertNotIn("claude", mc.out_families(lines, current, {"claude": {"default"}}))
+        # One snapshot for both: an unconfirmed Claude install with two labels and one depleted reading is not out.
+        expected = {"claude": {"default", "work"}}
+        with patch.object(quota_probe, "canonical_config", side_effect=lambda **kw: {
+                "claude": {"configs": {"default": None, "work": None}}} if kw.get("inventory") else {}):
+            self.assertEqual(quota_probe.configured_labels(), expected)
+            self.assertEqual(quota_probe.configured_labels(strict=True), expected)
+        self.assertNotIn("claude", review_route.blocked_families([spent], current, expected))
+        self.assertNotIn("claude", mc.out_families([spent], current, expected))
 
     def test_fallback_markers_need_their_posting_record(self):
         # Round-2 review of PR 418: a same-family marker counts only with an accepted, posted review dispatch of that
@@ -1477,6 +1557,12 @@ class OpenLeaseFallbackTest(SameFamilyFallbackTest):
     def test_an_enforcer_or_instruction_change_needs_two_models_of_each_kind(self):
         pass
 
+    def test_two_models_need_two_dispatches_of_those_models(self):
+        pass
+
+    def test_strict_quota_failures_and_the_shared_inventory(self):
+        pass
+
     def test_only_positive_evidence_counts_as_out(self):
         pass
 
@@ -1529,12 +1615,30 @@ class IndependentMergeTest(unittest.TestCase):
         self.assertIn("BLOCK independent code review: same family as the pull request author", lines)
         self.assertTrue(self.evaluate(fam("claude", "antigravity", posted={"codex"}))[0])
 
+    def test_a_marker_counts_only_with_its_own_recorded_comment(self):
+        # Round-3 review of PR 418: a dispatch that recorded the code comment does not back the security comment.
+        data = pr(comments=reviewed("codex"))
+        code, security = (mc.comment_id(c) for c in data["comments"])
+        families = {"authors": ("claude",), "posted": {"codex"}, "reviews": {(code, "codex"): (None, "r1")}}
+        ok, lines = self.evaluate(families, data)
+        self.assertFalse(ok)
+        self.assertIn("ok    independent code review: different family (codex)", lines)
+        self.assertIn("BLOCK independent security review: no accepted codex review dispatch at this head in the local "
+                      "ledger for this marker", lines)
+        families["reviews"][(security, "codex")] = ("synthetic", "r1")  # the model the marker names
+        self.assertTrue(self.evaluate(families, data)[0])
+        other = pr(comments=[data["comments"][0], comment(marker("security", "APPROVE") + "\nReviewer: codex model=gpt-z")])
+        families["reviews"] = {(code, "codex"): (None, "r1"), (mc.comment_id(other["comments"][1]), "codex"): ("gpt-y", "r2")}
+        ok, lines = self.evaluate(families, other)
+        self.assertFalse(ok)
+        self.assertIn("BLOCK independent security review: the codex dispatch that recorded it ran another model", lines)
+
     def test_the_marker_and_the_posting_record_must_agree(self):
         # AC6: the named family needs an accepted review dispatch of that family at the head.
         ok, lines = self.evaluate(fam("claude", posted={"antigravity"}))
         self.assertFalse(ok)
         self.assertIn("BLOCK independent code review: no accepted codex review dispatch at this head in the local "
-                      "ledger", lines)
+                      "ledger for this marker", lines)
         for second in ("report", "", "Reviewer: Codex", "Reviewer: \u0441odex", "Reviewer: codexx",
                        "reviewer: codex", " Reviewer: codex"):
             with self.subTest(second=second):
@@ -1632,20 +1736,21 @@ class IndependentMergeTest(unittest.TestCase):
         import review_route
         data = dict(pr(), baseRefOid=BASE)
         with patch.object(review_route, "author_families", return_value=("codex",)) as authors, \
-             patch.object(review_route, "posted_reviewers", return_value={"claude"}) as posted, \
+             patch.object(review_route, "posted_reviews", return_value={(5, "claude"): (None, "r1")}) as posted, \
              patch.object(review_route, "route", side_effect=AssertionError("routing is not evidence")), \
              patch.object(review_route, "review_states", side_effect=AssertionError("quota is not evidence")):
-            self.assertEqual(mc.independent_families(data), fam("codex", posted={"claude"}))
+            self.assertEqual(mc.independent_families(data), {"authors": ("codex",), "posted": {"claude"},
+                                                             "reviews": {(5, "claude"): (None, "r1")}})
             self.assertEqual(authors.call_args.kwargs, dict(base=BASE, head=HEAD))
             posted.assert_called_once_with(HEAD)
         with patch.object(review_route, "author_families", side_effect=ValueError("unverified ledger author")):
             self.assertIsNone(mc.independent_families(data))
         for answer in ((), ("gemini",)):
             with patch.object(review_route, "author_families", return_value=answer), \
-                    patch.object(review_route, "posted_reviewers", return_value=set()):
+                    patch.object(review_route, "posted_reviews", return_value={}):
                 self.assertIsNone(mc.independent_families(data))
         with patch.object(review_route, "author_families", return_value=("codex",)), \
-                patch.object(review_route, "posted_reviewers", side_effect=OSError("ledger")):
+                patch.object(review_route, "posted_reviews", side_effect=OSError("ledger")):
             self.assertIsNone(mc.independent_families(data))
 
 

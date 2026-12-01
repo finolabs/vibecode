@@ -13,6 +13,7 @@ The page reads data.js; a browser will not read local JSON from a page, but it l
 sibling script. Nothing is sent anywhere. Dates are the machine's local dates.
 """
 
+from decimal import Decimal
 import argparse
 try:
     import fcntl
@@ -307,9 +308,9 @@ def quota_meters():
                 pools.append(dict(name=name, remaining_fraction=value,
                     resets=reset.isoformat() if reset else None, measured=measured.isoformat(),
                     unverified=stale, floor=weekly,
-                    # The whole percent the status line shows, compared as review_route.py does; a stale reading
-                    # counts for nothing there, so it is never marked.
-                    below_floor=bool(weekly and not stale and int(f'{value:.0%}'[:-1]) < weekly
+                    # The reading's own value against the floor, as quota_probe.quota_state compares it (never a
+                    # display rounding); a stale reading counts for nothing there, so it is never marked.
+                    below_floor=bool(weekly and not stale and Decimal(repr(float(value))) * 100 < weekly
                                      and reset and reset > current)))
         meters.append(dict(agent=family, pools=pools))
     return meters
