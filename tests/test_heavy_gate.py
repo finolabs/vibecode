@@ -69,10 +69,16 @@ class GateTest(unittest.TestCase):
 
     def run_hook(self, payload, raw=None):
         data = raw if raw is not None else json.dumps(payload).encode()
-        written = []
+        written, real_write = [], os.write
         stdin = types.SimpleNamespace(buffer=io.BytesIO(data))
+
+        def write(fd, b):  # capture stdout only; the metrics writer's own file writes pass through
+            if fd != 1:
+                return real_write(fd, b)
+            written.append((fd, b))
+            return len(b)
         with mock.patch.object(sys, 'stdin', stdin), \
-                mock.patch.object(hook.os, 'write', side_effect=lambda fd, b: written.append((fd, b)) or len(b)), \
+                mock.patch.object(hook.os, 'write', side_effect=write), \
                 mock.patch.object(hook.signal, 'alarm'), mock.patch.object(hook.signal, 'signal'), \
                 mock.patch.object(hook.signal, 'setitimer') as self.timer:
             code = hook.main()
@@ -199,7 +205,7 @@ class GateTest(unittest.TestCase):
         self.assertNotIn(b'zzmarkerzz', month.read_bytes())
         [event] = self.events()
         self.assertEqual({k: v for k, v in event.items() if k != 'ts'},
-                         {'v': event['v'], 'event': 'heavy_job', 'sid': 'cli', 'repo': '00000000', 'outcome': 'denied',
+                         {'event': 'heavy_job', 'sid': 'cli', 'repo': '00000000', 'outcome': 'denied',
                           'result': 'gate', 'last_wait': 'none', 'wait_s': 0, 'run_s': None, 'queue': None})
         bound = self.timer.call_args.args
         self.assertEqual(bound[0], hook.signal.ITIMER_REAL)
