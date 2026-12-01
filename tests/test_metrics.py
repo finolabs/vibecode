@@ -16,10 +16,8 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 CORE = ROOT / "scripts/fnl_metrics.py"
-CI_COPIES = [ROOT / "skills/coding-router/scripts/fnl_metrics.py", ROOT / "skills/status/scripts/fnl_metrics.py",
-             ROOT / "skills/update/scripts/fnl_metrics.py", ROOT / "skills/review-gate/scripts/fnl_metrics.py"]
-# The two command copies are checked by this test module in CI's test shards.
-COPIES = [*CI_COPIES, ROOT / "skills/checks/scripts/fnl_metrics.py", ROOT / "skills/delegate/scripts/fnl_metrics.py"]
+COPIES = [ROOT / "skills" / skill / "scripts/fnl_metrics.py"
+          for skill in ("coding-router", "status", "update", "review-gate", "checks", "delegate")]
 
 spec = importlib.util.spec_from_file_location("fnl_metrics", CORE)
 m = importlib.util.module_from_spec(spec)
@@ -253,9 +251,15 @@ class MetricsTest(unittest.TestCase):
                                              wait != "foreign" and (
                                                  outcome == "ran" or outcome == "denied" and wait == "none"
                                                  or outcome == "gave-up-memory" and wait == "memory"
-                                                 or outcome == "gave-up-timeout" and wait != "memory"))
+                                                 or outcome == "gave-up-timeout" and wait not in ("none", "memory")))
         denied = dict(outcome="denied", result="paused", last_wait="none", wait_s=0, run_s=None, queue=0)
-        self.assert_event_validation("heavy_job", {**denied, "wait_s": 1}, False)
+        for wait in ("none", "lock", "load", "memory", "orphan", "cap"):
+            self.assert_event_validation("heavy_job", {**denied, "last_wait": wait, "wait_s": 1}, True)
+        for result in ("detached", "unsafe-lock", "gate"):
+            for changes in ({"wait_s": 1}, {"last_wait": "memory"}):
+                self.assert_event_validation("heavy_job", {**denied, "result": result, **changes}, False)
+        self.assert_event_validation("heavy_job", dict(outcome="ran", result="start-failed",
+                                                      last_wait="none", wait_s=0, run_s=1, queue=None), False)
         self.assert_event_validation("heavy_job", {**denied, "outcome": "foreign"}, False)
         self.assert_event_validation("heavy_job", {**denied, "command": "free text"}, False)
 
@@ -268,14 +272,81 @@ class MetricsTest(unittest.TestCase):
                 self.assert_event_validation("heavy_job", {**ran, field: value}, False)
         self.assert_event_validation("heavy_job", {**ran, "wait_s": None}, False)
 
-    def test_command_sid_uses_only_a_valid_session_id(self):
-        with mock.patch.dict(os.environ):
-            os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
-            self.assertEqual(m.command_sid(), "cli")
-            for value, expected in (("sess-1", "sess-1"), ("../private", "cli")):
-                with self.subTest(value=value):
-                    os.environ["CLAUDE_CODE_SESSION_ID"] = value
-                    self.assertEqual(m.command_sid(), expected)
+    def test_command_sid_is_fixed(self):
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "sess-1"}):
+            self.assertEqual(m.COMMAND_SID, "cli")
+
+    def test_gate_denial_writes_one_fixed_event_without_reading_the_checkout(self):
+        self.consent()
+        self.repo.joinpath(".git").rmdir()
+        git = self.repo / ".git"
+        git.touch(mode=0)
+        at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        env = {"CLAUDE_CODE_SESSION_ID": "sess-1", "XDG_STATE_HOME": str(self.repo)}
+        cwd = Path.cwd()
+        try:
+            os.chdir(self.repo)
+            with mock.patch.dict(os.environ, env), mock.patch.object(m, "now", return_value=at), \
+                    mock.patch.object(m, "repo_code", side_effect=PermissionError) as repo_code:
+                os.environ.pop("FNL_STATE_DIR")
+                m.record_gate_denial()
+        finally:
+            os.chdir(cwd)
+        repo_code.assert_not_called()
+        path = self.dir / "events-2026-12.jsonl"
+        [line] = path.read_bytes().splitlines(keepends=True)
+        self.assertTrue(line.endswith(b"\n"))
+        event = json.loads(line)
+        self.assertTrue(m.valid_event(event))
+        self.assertEqual(event, dict(ts="2026-12-01T00:00:00.000+00:00", sid="cli", repo="00000000",
+                                     event="heavy_job", outcome="denied", result="gate", last_wait="none",
+                                     wait_s=0, run_s=None, queue=None))
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual({p.name for p in self.dir.iterdir()}, {"consent.json", path.name})
+
+    def test_gate_denial_requires_valid_consent(self):
+        os.environ.pop("FNL_STATE_DIR")
+        self.dir.mkdir(mode=0o700, parents=True)
+        m.record_gate_denial()
+        self.assertEqual(list(self.dir.iterdir()), [])
+        consent = self.dir / "consent.json"
+        consent.write_text("{}")
+        m.record_gate_denial()
+        self.assertEqual(list(self.dir.iterdir()), [consent])
+
+    def test_gate_denial_respects_the_off_switch_and_refuses_state_overrides(self):
+        self.consent()
+        os.environ.pop("FNL_STATE_DIR")
+        with mock.patch.dict(os.environ, {"FNL_METRICS": "off"}):
+            m.record_gate_denial()
+        override = self.repo / "state"
+        for value in (str(override), "relative", ""):
+            with mock.patch.dict(os.environ, {"FNL_STATE_DIR": value}):
+                m.record_gate_denial()
+        self.assertEqual({p.name for p in self.dir.iterdir()}, {"consent.json"})
+        self.assertFalse(override.exists())
+
+    def test_gate_denial_does_not_create_a_missing_state_folder(self):
+        os.environ.pop("FNL_STATE_DIR")
+        self.consent()
+        (self.dir / "consent.json").unlink()
+        self.dir.rmdir()
+        with mock.patch.object(m, "read_consent", return_value={"retention_days": 90}):
+            m.record_gate_denial()
+        self.assertFalse(self.dir.exists())
+
+    def test_gate_denial_swallows_append_failure_without_writing_errors(self):
+        self.consent()
+        os.environ.pop("FNL_STATE_DIR")
+        at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        path = self.dir / "events-2026-12.jsonl"
+        path.touch(mode=0o600)
+        with mock.patch.object(m, "now", return_value=at), \
+                mock.patch.object(os, "write", side_effect=OSError) as write:
+            m.record_gate_denial()
+        write.assert_called_once()
+        self.assertEqual(path.read_bytes(), b"")
+        self.assertEqual({p.name for p in self.dir.iterdir()}, {"consent.json", path.name})
 
     def test_an_unwritable_state_dir_never_raises(self):
         self.consent()
@@ -540,7 +611,7 @@ class MetricsTest(unittest.TestCase):
     def test_metrics_copy_list_covers_all_copies_and_ci(self):
         self.assertEqual(set(COPIES), set(ROOT.glob("skills/*/scripts/fnl_metrics.py")))
         ci = (ROOT / ".github/workflows/validate.yml").read_text()
-        for path in [CORE, *CI_COPIES]:
+        for path in [CORE, *COPIES]:
             self.assertIn(str(path.relative_to(ROOT)), ci)
 
     def test_shared_copies_equal_their_source(self):

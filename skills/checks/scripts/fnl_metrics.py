@@ -36,6 +36,8 @@ MERGE_VIA = ("auto", "owner")
 HEAVY_OUTCOMES = ("ran", "gave-up-memory", "gave-up-timeout", "denied")
 HEAVY_RESULTS = ("ok", "failed", "stopped", "start-failed", "detached", "paused", "unsafe-lock", "gate", "none")
 HEAVY_WAITS = ("none", "lock", "load", "memory", "orphan", "cap")
+COMMAND_SID = "cli"
+NEUTRAL_REPO = "00000000"
 KEPT_REASONS = ("needs-context", "brief-costs-more", "hard-grade", "no-delegate", "never-delegated", "user-choice")
 ROUTE_BY = ("table", "judge", "user")
 JUDGE_SITES = ("route", "depth", "activity", "instruction")
@@ -71,11 +73,6 @@ EVENT_FILE = re.compile(r"^events-(\d{4})-(\d{2})\.jsonl\Z")
 
 def valid_id(v):
     return isinstance(v, str) and ID.match(v) is not None
-
-
-def command_sid():
-    sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
-    return sid if valid_id(sid) else "cli"
 
 
 def _name(v):
@@ -181,23 +178,30 @@ def valid_heavy_pairs(fields):
     outcome = fields["outcome"]
     result = fields["result"]
     last_wait = fields["last_wait"]
+    run_s = fields["run_s"]
     if outcome == "ran":
-        return result in ("ok", "failed", "stopped", "start-failed") and fields["run_s"] is not None
-    if fields["run_s"] is not None:
+        return (result in ("ok", "failed", "stopped", "start-failed") and run_s is not None
+                and (result != "start-failed" or run_s == 0))
+    if run_s is not None:
         return False
     if outcome == "denied":
-        return result in ("detached", "paused", "unsafe-lock", "gate") and fields["wait_s"] == 0 and last_wait == "none"
-    return result == "none" and (outcome == "gave-up-memory") == (last_wait == "memory")
+        return (result == "paused" or
+                result in ("detached", "unsafe-lock", "gate") and fields["wait_s"] == 0 and last_wait == "none")
+    return (result == "none" and last_wait != "none"
+            and (outcome == "gave-up-memory") == (last_wait == "memory"))
 
 
-def state_dir():
+def state_dir(*, override_only=False):
     """FNL_STATE_DIR when it is an absolute path, else the resolved data root state folder.
 
     A relative override is ignored, as is a relative XDG_STATE_HOME. A machine that already
     keeps its state in the older folder (${XDG_STATE_HOME:-~/.local/state}/finolabs-vibecode)
     and has none in the new one keeps using the older folder; nothing is moved.
+    With override_only, report the raw override (None if unset) without resolving any path.
     """
     override = os.environ.get("FNL_STATE_DIR")
+    if override_only:
+        return override
     if override and os.path.isabs(override):
         return Path(override)
     root, source = dr.data_root()
@@ -425,6 +429,28 @@ def record(event, sid, cwd, **fields):
     except Exception as error:
         bump_errors(error)
         return False
+
+
+def record_gate_denial():
+    """Append the gate's fixed denial event to the existing canonical state folder."""
+    try:
+        if os.environ.get("FNL_METRICS", "").lower() == "off" or state_dir(override_only=True) is not None:
+            return
+        if read_consent() is None:
+            return
+        with dr.data_folder("state") as folder:
+            event = build_event("heavy_job", COMMAND_SID, NEUTRAL_REPO,
+                                dict(outcome="denied", result="gate", last_wait="none",
+                                     wait_s=0, run_s=None, queue=None))
+            name = "events-%s.jsonl" % event["ts"][:7]
+            data = (json.dumps(event, separators=(",", ":")) + "\n").encode("utf-8")
+            fd = os.open(name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+            try:
+                os.write(fd, data)
+            finally:
+                os.close(fd)
+    except Exception:
+        pass
 
 
 def first_edit(sid):
