@@ -35,6 +35,20 @@ def host(present=("claude", "codex", "antigravity"), roles="", posting=""):
     return text + "\n## Agent roles\n" + roles + "\n## Review posting\n" + posting + "\n"
 
 
+T0, T1 = "2026-12-01T00:00:00+00:00", "2026-12-01T01:00:00+00:00"
+
+
+def records(*rows):
+    """Ledger lines; a start or finish without a time gets the one `ledger.py` would write (start, then finish)."""
+    return "\n".join(json.dumps({**({"ts": T0 if r.get("event") == "start" else T1}
+                                    if r.get("event") in ("start", "finish") else {}), **r}) for r in rows)
+
+
+def bound(head, agent):
+    """One `ledger.py bind-head` line."""
+    return json.dumps({"event": "bind", "ts": "2026-12-01T00:00:00+00:00", "head": head, "agent": agent})
+
+
 def matrix(judge="host", **roles):
     """A consented matrix giving each role (code, security, navigator, advisor) to the named agent."""
     owned = {}
@@ -273,13 +287,16 @@ class RouteTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             route.route("claude", host(("claude",)), depleted)
 
-    def test_quota_view_freshness_follows_earliest_reset(self):
+    def test_quota_freshness_follows_earliest_reset_and_window(self):
+        # One freshness rule for routing and the merge check (quota_probe.fresh): every reset ahead, inside its window,
+        # measured no later than now (docs/specs/routing-resolver.md decision 2).
         now = qp.now()
-        for hours, reset, expected in ((2, -1, {}), (6, 1, {"codex": [{"session", "week"}]}), (9, 1, {"codex": [{"session", "week"}]}), (-1, 1, {})):
+        for hours, reset, expected in ((2, -1, "unknown"), (0.5, 1, "out"), (9, 1, "unknown"), (-1, 1, "unknown")):
             line = (f"Quota codex/default: measured {qp.stamp(now - timedelta(hours=hours))}; "
                     f"session 5h: 2% remaining, resets {qp.stamp(now + timedelta(hours=reset))}; "
                     f"week weekly: 2% remaining, resets {qp.stamp(now + timedelta(days=1))}")
-            self.assertEqual(route.quota_view([line], now), (set(), expected))
+            with self.subTest(hours=hours):
+                self.assertEqual(qp.quota_state([line], "codex", current=now), expected)
 
     def test_stale_and_future_quota_excludes_nothing(self):
         now = qp.now()
@@ -298,9 +315,21 @@ class RouteTest(unittest.TestCase):
         now = qp.now()
         low = f"Quota codex/default: measured {qp.stamp(now)}; primary 5h: 1% remaining, resets {qp.stamp(now + timedelta(hours=1))}"
         stale = f"Quota codex/finos: measured {qp.stamp(now + timedelta(hours=1))}; primary 5h: 1% remaining, resets {qp.stamp(now + timedelta(hours=2))}"
-        self.assertEqual(route.blocked_families([low], now), {"codex"})
-        self.assertEqual(route.blocked_families([low, "Quota codex/finos: unverified (no reading)"], now), set())
-        self.assertEqual(route.blocked_families([low, stale], now), set())
+        both = {"codex": {"default", "finos"}}
+        self.assertEqual(route.blocked_families([low], now, {"codex": {"default"}}), {"codex"})
+        self.assertEqual(route.blocked_families([low], now, both), set())
+        self.assertEqual(route.blocked_families([low, stale], now, both), set())
+
+    def test_a_level_with_no_eligible_codex_install_blocks_codex(self):
+        now = qp.now()
+        healthy = (f"Quota codex/default: measured {qp.stamp(now)}; codex weekly: 80% remaining, "
+                   f"resets {qp.stamp(now + timedelta(days=1))}")
+        text = host() + ("## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: host\n"
+                         "- claude: levels 1-5\n- codex: levels 1-2; roles code-review\n")
+        self.assertNotIn("codex", route.review_blocked(text, [healthy], "code-review", level=2, current=now))
+        self.assertIn("codex", route.review_blocked(text, [healthy], "code-review", level=4, current=now))
+        # The family selection and the follow-up picker agree: no Codex row survives at level 4 either.
+        self.assertEqual(route.route("claude", text, [healthy], level=4)[0][0] != "codex", True)
 
     def test_codex_review_availability_follows_its_matrix_installs(self):
         now = qp.now()
@@ -335,7 +364,10 @@ class RouteTest(unittest.TestCase):
         def line(remaining, window="weekly", floor=None):
             return (f"Quota claude/work: measured {qp.stamp(now)}; week-all {window}: {remaining}% remaining, "
                     f"resets {reset}" + (f"; weekly floor {floor}%" if floor else ""))
-        self.assertEqual(route.blocked_families([line(14, floor=15)], now), {"claude"})
+        # The floor is a routing preference: the install is a reserve, never out (routing-resolver.md decision 5).
+        self.assertEqual(route.blocked_families([line(14, floor=15)], now), set())
+        self.assertEqual(qp.quota_state([line(14, floor=15)], "claude", current=now), "reserve")
+        self.assertEqual(qp.quota_state([line(15, floor=15)], "claude", current=now), "ok")
         self.assertEqual(route.blocked_families([line(15, floor=15)], now), set())
         self.assertEqual(route.blocked_families([line(14)], now), set())
         self.assertEqual(route.blocked_families([line(14, window="5h", floor=15)], now), set())
@@ -405,11 +437,97 @@ class ModelQuotaTest(unittest.TestCase):
         text = matrix(code="antigravity", security="antigravity", navigator="codex")
         self.assertEqual(self.families(self.agy(argon=3, gemini=60), text), ("antigravity", "antigravity"))
         self.assertEqual(self.families(self.agy(argon=60, gemini=3), text), ("codex", "codex"))
-        self.assertEqual(route.blocked_families(self.agy(argon=3, gemini=60)), {"antigravity"})
+        # The family as a whole (the app, unset or default model) is out only when every pool is out.
+        self.assertEqual(route.blocked_families(self.agy(argon=3, gemini=60)), set())
+        self.assertEqual(route.blocked_families(self.agy(argon=3, gemini=3, claude_gpt=2)), {"antigravity"})
 
     def test_invalid_rule_routes_nothing(self):
         with self.assertRaises(ValueError):
             route.route("claude", host() + owner().replace("for code-review", "for reviewing"), [])
+
+
+class SharedQuotaTest(unittest.TestCase):
+    """docs/specs/routing-resolver.md: one quota decision for routing and the merge check's fallback evidence."""
+
+    def codex(self, five, weekly, floor=None):
+        now = qp.now()
+        return [f"Quota codex/default: measured {qp.stamp(now)}; codex 5h: {five}% remaining, resets "
+                f"{qp.stamp(now + timedelta(hours=2))}; codex weekly: {weekly}% remaining, resets "
+                f"{qp.stamp(now + timedelta(days=3))}" + (f"; weekly floor {floor}%" if floor else "")]
+
+    def test_one_spent_window_puts_codex_out_and_routing_goes_same_family(self):
+        # AC1: 5h 79% / weekly 2% is out (any pool the run spends), so a Claude author falls back to its own family.
+        lines = self.codex(79, 2)
+        self.assertEqual(qp.quota_state(lines, "codex"), "out")
+        self.assertEqual(route.blocked_families(lines), {"codex"})
+        rows = route.route("claude", host(("claude", "codex")) + matrix(code="codex", security="codex", navigator="claude"), lines)
+        self.assertEqual([r[0] for r in rows], ["claude", "claude"])
+        self.assertTrue(all(r[2].startswith("same-family") for r in rows))
+
+    def test_the_decision_keeps_the_cached_precision(self):
+        # Round-2 review of PR 418: a fresh 9.6% is below 10%, so the line keeps a decimal instead of rounding to 10%.
+        for fraction, text, state in ((.096, "9.6%", "out"), (.0996, "9.9%", "out"), (.1, "10%", "ok"),
+                                      (.104, "10.4%", "ok"), (.29, "29%", "ok"), (1, "100%", "ok")):
+            with self.subTest(fraction=fraction):
+                self.assertEqual(qp.percent_text(fraction), text)
+                self.assertEqual(qp.quota_state(self.codex(80, text[:-1]), "codex"), state)
+        self.assertEqual(qp.quota_state(self.codex(80, "19.9", floor=20), "codex"), "reserve")
+        self.assertEqual(qp.quota_state(self.codex(80, "20", floor=20), "codex"), "ok")
+
+    def test_weekly_floor_is_a_reserve_used_before_same_family(self):
+        # AC2: weekly 12% under a 20% floor: reserve, picked before the author's own family, never out.
+        lines = self.codex(80, 12, floor=20)
+        self.assertEqual(qp.quota_state(lines, "codex"), "reserve")
+        self.assertEqual(route.blocked_families(lines), set())
+        rows = route.route("claude", host(("claude", "codex")) + matrix(code="codex", security="codex", navigator="claude"), lines)
+        self.assertEqual([r[0] for r in rows], ["codex", "codex"])
+        # The implementation picker keeps dropping it, as the floor intends.
+        sys.path.insert(0, str(ROOT / "skills/delegate/scripts"))
+        import route_pick
+        text = host() + matrix(code="codex", security="codex", navigator="claude")
+        self.assertIn(("codex", "below weekly floor"), route_pick.pick(text, None, 3, quota_lines=lines).drops)
+        self.assertNotIn("codex", [a for a, _ in route_pick.pick(text, None, 3, quota_lines=self.codex(80, 50)).drops])
+        self.assertTrue(all(r[2].startswith("weekly-reserve") for r in rows))
+        # A family that is not held back still goes first.
+        rows = route.route("claude", host() + matrix(code="codex", security="codex", advisor="antigravity"), lines)
+        self.assertEqual([r[:1] + r[2:] for r in rows], [("antigravity", "capability-one-run-two-comments")] * 2)
+
+    def test_app_model_parity_with_route_pick(self):
+        # AC3: the app model's pool is unknown: out only when every pool is out, unknown when some are.
+        now = qp.now()
+        def agy(**pools):
+            body = "; ".join(f"{n.replace('_', '-')} 5h: {v}% remaining, resets {qp.stamp(now + timedelta(hours=1))}"
+                             for n, v in pools.items())
+            return [f"Quota agy/default: measured {qp.stamp(now)}; {body}"]
+        partly = agy(argon=3, gemini=60, claude_gpt=60)
+        self.assertEqual(route.model_state(partly, "antigravity", "app"), "unknown")
+        self.assertFalse(route.model_blocked(partly, "antigravity", "app"))
+        self.assertTrue(route.model_blocked(partly, "antigravity", "gemini-4-argon-high"))
+        spent = agy(argon=3, gemini=2, claude_gpt=1)
+        self.assertTrue(route.model_blocked(spent, "antigravity", "app"))
+        self.assertEqual(route.printed_model("antigravity", "app"), "app")
+        # The implementation picker reaches the same answer for the same reading.
+        sys.path.insert(0, str(ROOT / "skills/delegate/scripts"))
+        import route_pick
+        text = host() + ("## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: host\n"
+                         "- claude: levels 1-5\n- antigravity: levels 1-5; model app\n")
+        result = route_pick.pick(text, None, 3, quota_lines=partly)
+        self.assertIn("antigravity", [agent for agent, _ in result.survivors])
+        result = route_pick.pick(text, None, 3, quota_lines=spent)
+        self.assertIn(("antigravity", "out of quota"), result.drops)
+
+    def test_expected_installs_need_every_reading(self):
+        now = qp.now()
+        line = self.codex(50, 2)[0]
+        self.assertEqual(qp.quota_state([line], "codex", configured={"default"}), "out")
+        self.assertEqual(qp.quota_state([line], "codex", configured={"default", "other"}), "unknown")
+        self.assertEqual(qp.quota_state([], "codex", configured={"default"}), "unknown")
+        self.assertEqual(qp.quota_state([line], "zcode"), "unknown")
+        self.assertEqual(qp.quota_state([line], "codex", configured=set()), "out")  # unconfigured: the status lines
+        self.assertEqual(qp.quota_state([line], "codex", configured=None), "out")
+        marker = (f"Quota codex: rate-limit marker {qp.stamp(now - timedelta(minutes=5))}; "
+                  f"out of quota until {qp.stamp(now + timedelta(hours=1))} (advisory)")
+        self.assertEqual(qp.quota_state([marker], "codex", configured={"default"}), "out")
 
 
 class LocalEvidenceTest(unittest.TestCase):
@@ -433,7 +551,7 @@ class LocalEvidenceTest(unittest.TestCase):
 
     def bind(self, family):
         head = self.git("rev-parse", "HEAD").strip()
-        dr.write_data("ledger.jsonl", json.dumps(dict(head=head, agent=family)).encode())
+        dr.write_data("ledger.jsonl", bound(head, family).encode())
 
     def git(self, *args):
         return subprocess.run(["git", *args], cwd=self.checkout, check=True, capture_output=True, text=True,
@@ -502,12 +620,337 @@ class LocalEvidenceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             route.author_family(self.checkout, json.dumps({"agent": "codex", "project": "synthetic"}), base=self.first)
         with self.assertRaisesRegex(ValueError, "trailers"):
-            route.author_family(self.checkout, json.dumps({"head": head, "agent": "antigravity"}), base=self.second)
+            route.author_family(self.checkout, bound(head, "antigravity"), base=self.second)
+
+    def test_bound_heads_establish_every_contributing_family(self):
+        # AC4/AC5: a Claude session bound its inner head, Codex bound the tip: both families wrote the range.
+        dr.write_data("ledger.jsonl", (bound(self.second, "claude-session") + "\n").encode())
+        self.git("commit", "--allow-empty", "-qm", "Claude part\n\nCo-Authored-By: Claude Opus 5.5 <noreply@example.com>")
+        inner = self.git("rev-parse", "HEAD").strip()
+        self.git("commit", "--allow-empty", "-qm", "Codex part\n\nCo-Authored-By: Codex <noreply@example.com>")
+        tip = self.git("rev-parse", "HEAD").strip()
+        ledger = "\n".join((
+            bound(inner, "claude-session"),
+            json.dumps({"event": "start", "id": "d1", "ts": T0, "kind": "implement", "agent": "codex"}),
+            json.dumps({"event": "finish", "id": "d1", "ts": T1, "outcome": "deferred", "head": tip, "agent": "codex"})))
+        self.assertEqual(route.author_families(self.checkout, ledger, base=self.second), ("claude", "codex"))
+        with self.assertRaisesRegex(ValueError, "several"):
+            route.author_family(self.checkout, ledger, base=self.second)
+        rows = route.route(route.author_families(self.checkout, ledger, base=self.second),
+                           host() + matrix(code="codex", security="codex", advisor="antigravity"), [])
+        self.assertEqual([r[0] for r in rows], ["antigravity", "antigravity"])
+        # The head itself must be bound; a trailer of a family bound outside the range refuses.
+        with self.assertRaisesRegex(ValueError, "ledger author"):
+            route.author_families(self.checkout, ledger.splitlines()[0], base=self.second)
+        with self.assertRaisesRegex(ValueError, "trailers"):
+            route.author_families(self.checkout, "\n".join(ledger.splitlines()[1:]), base=self.second)
+
+    def test_a_merge_of_the_base_branch_needs_no_trailer(self):
+        # Regression (PR 415): syncing main into the branch adds a merge commit without a Co-Authored-By trailer,
+        # which made `merge_check --independent` refuse the whole range.
+        self.git("checkout", "-q", "-b", "upstream", self.first)
+        self.git("commit", "--allow-empty", "-qm", "Upstream work")
+        upstream = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "-")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge upstream into the branch", "upstream")
+        merge = self.git("rev-parse", "HEAD").strip()
+        ledger = bound(merge, "codex")
+        self.assertEqual(route.author_families(self.checkout, ledger, base=upstream), ("codex",))
+        self.assertEqual(route.author_family(self.checkout, ledger, base=upstream), "codex")
+        # A non-merge commit without a trailer still refuses, and a merge's own trailer must be a bound family.
+        self.git("commit", "--allow-empty", "-qm", "Untagged fix")
+        tip = self.git("rev-parse", "HEAD").strip()
+        with self.assertRaisesRegex(ValueError, "trailers"):
+            route.author_families(self.checkout, bound(tip, "codex"), base=upstream)
+        self.git("reset", "-q", "--hard", merge)
+        self.git("commit", "--amend", "-qm", "Merge upstream\n\nCo-Authored-By: Antigravity <noreply@example.com>")
+        amended = self.git("rev-parse", "HEAD").strip()
+        with self.assertRaisesRegex(ValueError, "trailers"):
+            route.author_families(self.checkout, bound(amended, "codex"), base=upstream)
+        # An unsupported co-author line on a merge is not a trailerless merge.
+        self.git("reset", "-q", "--hard", merge)
+        self.git("commit", "--amend", "-qm", "Merge upstream\n\nCo-authored-by: Somebody <someone@example.com>")
+        unsupported = self.git("rev-parse", "HEAD").strip()
+        with self.assertRaisesRegex(ValueError, "trailers"):
+            route.author_families(self.checkout, bound(unsupported, "codex"), base=upstream)
+
+    def test_posted_reviewers_need_a_posted_accepted_review_at_the_head(self):
+        # Security review of PR 418: only a finish with review_posted counts, paired with a review start.
+        ledger = records(
+            {"event": "start", "id": "r1", "kind": "review", "agent": "codex"},
+            {"event": "finish", "id": "r1", "outcome": "accepted", "reviewed_head": HEAD, "review_posted": True},
+            {"event": "start", "id": "r2", "kind": "review", "agent": "subagent"},
+            {"event": "finish", "id": "r2", "outcome": "rejected", "reviewed_head": HEAD, "review_posted": True},
+            {"event": "start", "id": "r3", "kind": "review", "agent": "antigravity"},
+            {"event": "finish", "id": "r3", "outcome": "accepted", "reviewed_head": HEAD},
+            {"event": "start", "id": "r4", "kind": "review", "agent": "claude-session"},
+            {"event": "finish", "id": "r4", "outcome": "accepted", "reviewed_head": "b" * 40, "review_posted": True})
+        self.assertEqual(route.posted_reviewers(HEAD, ledger), {"codex"})
+        self.assertEqual(route.posted_reviewers("b" * 40, ledger), {"claude"})
+        # Round 16: a task label with a Unicode line separator, written raw by ledger.py, stays one record.
+        labelled = "\n".join(json.dumps(r, ensure_ascii=False) for r in (
+            {"event": "start", "ts": T0, "id": "u1", "kind": "review", "agent": "antigravity",
+             "task": "label\u2028with\u0085separators\u2029"},
+            {"event": "finish", "ts": T1, "id": "u1", "outcome": "accepted", "reviewed_head": HEAD,
+             "review_posted": True}))
+        self.assertEqual(route.posted_reviewers(HEAD, ledger + "\n" + labelled), {"codex", "antigravity"})
+        for corrupt in (
+                records({"event": "start", "id": "r9", "kind": "implement", "agent": "codex"},
+                        {"event": "finish", "id": "r9", "outcome": "accepted", "reviewed_head": HEAD, "review_posted": True}),
+                records({"event": "finish", "id": "r8", "outcome": "accepted", "reviewed_head": HEAD, "review_posted": True}),
+                ledger + '\n{"event": "finish", "event": "start"}',
+                ledger + "\nnot json",
+                ledger + "\n[1]"):
+            with self.subTest(corrupt=corrupt[-40:]), self.assertRaises(ValueError):
+                route.posted_reviewers(HEAD, corrupt)
+        # Merge check of PR 418: a repeated start id pairs no finish, so an old repeat at another head no longer
+        # blocks every pull request, while a repeat at this head is doubtful evidence and refuses (round 13: it is
+        # never dropped, so it still contests a comment and still poisons a head).
+        def repeat(head):
+            return records({"event": "start", "id": "old", "kind": "review", "agent": "codex"},
+                           {"event": "start", "id": "old", "kind": "review", "agent": "claude"},
+                           {"event": "finish", "id": "old", "outcome": "accepted", "reviewed_head": head,
+                            "review_posted": True, "review_comments": [11]})
+        other = repeat("b" * 40)
+        self.assertEqual(route.posted_reviewers(HEAD, other + "\n" + ledger), {"codex"})
+        self.assertEqual(route.posted_reviews(HEAD, other), {})
+        for check in (route.posted_reviewers, route.posted_reviews):
+            for corrupt in (repeat(HEAD), repeat(HEAD) + "\n" + ledger, other + "\n[1]",
+                            other + "\n" + json.dumps({"event": "finish", "id": [1], "reviewed_head": HEAD})):
+                with self.subTest(check=check.__name__, corrupt=corrupt[-40:]), self.assertRaises(ValueError):
+                    check(HEAD, corrupt)
+
+    def test_posted_reviews_tie_each_recorded_comment_to_its_dispatch(self):
+        # Round-3 review of PR 418: the comments a dispatch recorded back markers, each to one dispatch only.
+        ledger = records(
+            {"event": "start", "id": "r1", "kind": "review", "agent": "codex", "model": "gpt-x"},
+            {"event": "finish", "id": "r1", "outcome": "accepted", "reviewed_head": HEAD, "review_posted": True,
+             "review_comments": [11, 12]},
+            {"event": "start", "id": "r2", "kind": "review", "agent": "codex", "model": "gpt-y"},
+            {"event": "finish", "id": "r2", "outcome": "accepted", "reviewed_head": HEAD, "review_posted": True},
+            {"event": "start", "id": "r3", "kind": "review", "agent": "antigravity", "model": "gemini-4-neon"},
+            {"event": "finish", "id": "r3", "outcome": "accepted", "reviewed_head": HEAD, "review_posted": True,
+             "review_comments": [13]})
+        self.assertEqual(route.posted_reviews(HEAD, ledger), {(11, "codex"): ("gpt-x", "r1"),
+                                                              (12, "codex"): ("gpt-x", "r1"),
+                                                              (13, "antigravity"): ("gemini-4-neon", "r3")})
+        self.assertEqual(route.posted_reviewers(HEAD, ledger), {"codex", "antigravity"})
+        claimed = ledger + "\n" + records(
+            {"event": "start", "id": "r4", "kind": "review", "agent": "claude"},
+            {"event": "finish", "id": "r4", "outcome": "accepted", "reviewed_head": HEAD, "review_posted": True,
+             "review_comments": [12]})
+        no_model = ledger.replace(', "model": "gemini-4-neon"', '')
+        self.assertNotEqual(no_model, ledger)
+        # Round 14 of PR 418: a dispatch at an older head, or one whose start repeats, that claims a comment counted
+        # here makes it doubtful too; an older dispatch with its own comments does not.
+        older = records({"event": "start", "id": "r5", "kind": "review", "agent": "claude"},
+                        {"event": "finish", "id": "r5", "outcome": "accepted", "reviewed_head": "b" * 40,
+                         "review_posted": True, "review_comments": [12]})
+        repeated = records({"event": "start", "id": "r6", "kind": "review", "agent": "claude"},
+                           {"event": "start", "id": "r6", "kind": "review", "agent": "claude"},
+                           {"event": "finish", "id": "r6", "outcome": "accepted", "reviewed_head": "b" * 40,
+                            "review_posted": True, "review_comments": [13]})
+        self.assertEqual(len(route.posted_reviews(HEAD, older.replace("[12]", "[99]") + "\n" + ledger)), 3)
+        nine = ledger.replace("[11, 12]", str(list(range(11, 20))))
+        twice = ledger.replace("[13]", "[13, 13]")
+        for corrupt in (nine, twice, claimed, older + "\n" + ledger, ledger + "\n" + older, repeated + "\n" + ledger, no_model,
+                        ledger.replace("[13]", '["13"]'), ledger.replace("[13]", "13")):
+            with self.subTest(corrupt=corrupt[-50:]), self.assertRaises(ValueError):
+                route.posted_reviews(HEAD, corrupt)
+
+    def test_evidence_records_need_the_fields_the_writer_writes(self):
+        # Round-3 review of PR 418: an empty start id is corrupt, and a pair with a bad time, a finish before its
+        # start or no known outcome neither binds a head nor posts a review.
+        head = self.second
+        with self.assertRaises(ValueError):
+            route.posted_reviewers(HEAD, records({"event": "start", "id": "", "kind": "review", "agent": "codex"}))
+        implement = {"event": "start", "id": "d1", "kind": "implement", "agent": "codex"}
+        done = {"event": "finish", "id": "d1", "outcome": "accepted", "head": head, "agent": "codex"}
+        self.assertEqual(route.author_families(self.checkout, records(implement, done), base=self.first), ("codex",))
+        for start, finish in ((dict(implement, ts="t"), done), (implement, dict(done, ts="2026-12-01")),
+                              (implement, dict(done, ts="2025-01-01T00:00:00+00:00")),
+                              (implement, {k: v for k, v in done.items() if k != "outcome"}),
+                              (implement, dict(done, outcome="great"))):
+            with self.subTest(start=start, finish=finish), self.assertRaisesRegex(ValueError, "ledger author"):
+                route.author_families(self.checkout, records(start, finish), base=self.first)
+        review = {"event": "start", "id": "r1", "kind": "review", "agent": "codex"}
+        posted = {"event": "finish", "id": "r1", "outcome": "accepted", "reviewed_head": HEAD, "review_posted": True}
+        self.assertEqual(route.posted_reviewers(HEAD, records(review, posted)), {"codex"})
+        for start, finish in ((dict(review, ts="t"), posted), (review, dict(posted, ts="2025-01-01T00:00:00+00:00"))):
+            with self.subTest(start=start, finish=finish), self.assertRaises(ValueError):
+                route.posted_reviewers(HEAD, records(start, finish))
+        with self.assertRaises(ValueError):
+            route.posted_reviewers(HEAD, records(review) + "\n" + json.dumps(dict(posted, id=["r1"], ts=T1)))
+
+    def test_continued_trailers_and_parent_headers_are_read_whole(self):
+        # Round-3 review of PR 418: a co-author trailer's continuation is part of its value, and duplicate or
+        # malformed parent headers never make a commit a merge.
+        self.git("commit", "--allow-empty", "-qm", "Fixture\n\nCo-Authored-By: Codex <noreply@example.com>\n x")
+        tip = self.git("rev-parse", "HEAD").strip()
+        with self.assertRaisesRegex(ValueError, "trailers"):
+            route.author_families(self.checkout, bound(tip, "codex"), base=self.second)
+        self.git("reset", "-q", "--hard", self.second)
+        parent = f"parent {self.first}\n".encode()
+        tree, people = b"tree " + b"0" * 40 + b"\n", b"author a <a@x> 0 +0000\ncommitter a <a@x> 0 +0000\n"
+        commit = tree + parent + parent + people + b"\nMerge"
+        with self.assertRaisesRegex(ValueError, "parents"):
+            route.commit_parents(commit)
+        other = b"parent " + b"b" * 40 + b"\n"
+        # Round 18: a parent outside its place after the tree, a missing tree, author or committer, an extra tree
+        # or no message separator refuses too.
+        for bad in (tree + b"parent nothex\n" + people + b"\nm", tree + b"parentx " + b"a" * 40 + b"\n" + people + b"\nm",
+                    tree + b"".join(b"parent %040x\n" % i for i in range(route.MAX_PARENTS + 1)) + people + b"\nm",
+                    tree + parent + people + other + b"\nm", tree + parent + b"author a <a@x> 0 +0000\n" + other
+                    + b"committer a <a@x> 0 +0000\n\nm", parent + tree + people + b"\nm", parent + people + b"\nm",
+                    tree + parent + b"committer a <a@x> 0 +0000\n\nm", tree + parent + people + tree + b"\nm",
+                    tree + parent + people, b"tree x\n" + parent + people + b"\nm"):
+            with self.subTest(bad=bad[-60:]), self.assertRaisesRegex(ValueError, "parents"):
+                route.commit_parents(bad)
+        self.assertEqual(route.commit_parents(tree + parent + people + b"\nm"), [self.first])
+        self.assertEqual(route.commit_parents(tree + parent + other + people + b"gpgsig x\n y\n\nm"),
+                         [self.first, "b" * 40])
+        self.assertEqual(route.commit_parents(tree + people + b"\n"), [])
+        # Round 19: an optional header whose name only starts with "tree" is valid, and an identity line must be whole.
+        self.assertEqual(route.commit_parents(tree + parent + people + b"tree-note x\n\nm"), [self.first])
+        for person in (b"author a\ncommitter a <a@x> 0 +0000\n", b"author a <a@x> 0 +0000\ncommitter a <a@x>\n",
+                       b"author a <a@x> now +0000\ncommitter a <a@x> 0 +0000\n",
+                       b"author a <a@x> 0 +0000 extra\ncommitter a <a@x> 0 +0000\n",
+                       # Round 20: a space must separate the name from the email, and no field holds a NUL byte.
+                       b"author a<a@x> 0 +0000\ncommitter a <a@x> 0 +0000\n",
+                       b"author a\x00b <a@x> 0 +0000\ncommitter a <a@x> 0 +0000\n",
+                       b"author a <a@x> 0 +0000\ncommitter a <a\x00@x> 0 +0000\n"):
+            with self.subTest(person=person), self.assertRaisesRegex(ValueError, "parents"):
+                route.commit_parents(tree + parent + person + b"\nm")
+
+    def test_delta_reconstruction_counts_toward_the_budget(self):
+        # Round-4 review of PR 418: the bytes a delta rebuilds are charged, not only the inflated ones.
+        patch = bytes([3, 3, 3]) + b"xyz"  # base size 3, result size 3, insert three bytes
+        self.assertEqual(route.delta(b"abc", patch), b"xyz")
+        with mock.patch.object(route, "MAX_LOOKUP_BYTES", 2), mock.patch.dict(route.spent, {"bytes": 0}):
+            with self.assertRaisesRegex(ValueError, "budget"):
+                route.delta(b"abc", patch)
+
+    def test_pack_listing_is_bounded_while_it_is_read(self):
+        # Round-3 review of PR 418: the pack folder is read entry by entry and refuses past its cap.
+        folder = self.base / "common" / "objects" / "pack"
+        folder.mkdir(parents=True)
+        for number in range(5):
+            (folder / f"pack-{number}.keep").write_text("")
+        with mock.patch.object(route, "MAX_PACK_ENTRIES", 4), self.assertRaisesRegex(ValueError, "pack entries"):
+            route.git_object(self.base / "common", "a" * 40)
+        with mock.patch.object(route, "MAX_PACK_ENTRIES", 5), self.assertRaisesRegex(ValueError, "missing object"):
+            route.git_object(self.base / "common", "a" * 40)
+
+    def test_only_well_formed_bindings_count_and_a_doubtful_one_refuses(self):
+        # Security review of PR 418: a bare object with a head, a bind without its fields or an implementation finish
+        # whose start does not match is doubtful, and a range holding a doubtful head refuses.
+        head = self.second
+        for ledger in (json.dumps({"head": head, "agent": "codex"}),
+                       json.dumps({"event": "bind", "head": head, "agent": "codex"}),
+                       json.dumps({"event": "bind", "ts": "t", "head": head, "agent": "gemini"}),
+                       json.dumps({"event": "finish", "id": "d1", "head": head, "agent": "codex"}),
+                       "\n".join((json.dumps({"event": "start", "id": "d1", "kind": "review", "agent": "codex"}),
+                                  json.dumps({"event": "finish", "id": "d1", "head": head, "agent": "codex"}))),
+                       "\n".join((json.dumps({"event": "start", "id": "d1", "kind": "implement", "agent": "claude"}),
+                                  json.dumps({"event": "finish", "id": "d1", "head": head, "agent": "codex"})))):
+            with self.subTest(ledger=ledger[:60]), self.assertRaisesRegex(ValueError, "ledger author"):
+                route.author_families(self.checkout, ledger, base=self.first)
+        # Round 13 of PR 418: an implementation finish whose start id repeats binds nothing and stays doubtful, so a
+        # good binding of the same head beside it still refuses; a repeat at a head outside the range does not.
+        repeated = "\n".join(json.dumps(r) for r in (
+            {"event": "start", "ts": T0, "id": "d2", "kind": "implement", "agent": "codex"},
+            {"event": "start", "ts": T0, "id": "d2", "kind": "implement", "agent": "codex"}))
+        with self.assertRaisesRegex(ValueError, "ledger author"):
+            route.author_families(self.checkout, "\n".join((bound(head, "claude-session"), repeated, json.dumps(
+                {"event": "finish", "ts": T1, "id": "d2", "outcome": "accepted", "head": head, "agent": "codex"}))),
+                base=self.first)
+        self.assertEqual(route.author_families(self.checkout, "\n".join((bound(head, "codex"), repeated, json.dumps(
+            {"event": "finish", "ts": T1, "id": "d2", "outcome": "accepted", "head": "c" * 40, "agent": "codex"}))),
+            base=self.first), ("codex",))
+        # A good binding beside a doubtful one for the same head still refuses.
+        with self.assertRaisesRegex(ValueError, "ledger author"):
+            route.author_families(self.checkout, bound(head, "codex") + "\n" + json.dumps({"head": head, "agent": "x"}),
+                                  base=self.first)
+        self.assertEqual(route.author_families(self.checkout, bound(head, "codex"), base=self.first), ("codex",))
+        with self.assertRaises(ValueError):
+            route.author_families(self.checkout, bound(head, "codex") + "\n{broken", base=self.first)
+
+    def test_every_co_author_line_must_be_a_bound_family(self):
+        # Security review of PR 418: an unsupported or malformed co-author line refuses, beside a recognized one too.
+        for trailer in ("Co-Authored-By: Gemini <noreply@example.com>", "Co-authored-by:Codex <noreply@example.com>",
+                        "co-authored-by: A Person <person@example.com>", "Co-Authored-By: Codex"):
+            with self.subTest(trailer=trailer):
+                self.git("commit", "--allow-empty", "-qm",
+                         f"Fixture\n\nCo-Authored-By: Codex <noreply@example.com>\n{trailer}")
+                tip = self.git("rev-parse", "HEAD").strip()
+                with self.assertRaisesRegex(ValueError, "trailers"):
+                    route.author_families(self.checkout, bound(tip, "codex"), base=self.second)
+                self.git("reset", "-q", "--hard", self.second)
+
+    def test_bindings_need_a_valid_time_and_one_ordered_finish(self):
+        # Round-2 review of PR 418: a bind's time must be an ISO time with its offset, and a finish binds or posts only
+        # when it is its dispatch's only finish and follows its start.
+        head = self.second
+        start = lambda kind, agent: json.dumps({"event": "start", "id": "d1", "ts": "2026-12-01T00:00:00+00:00",
+                                                "kind": kind, "agent": agent})
+        finish = lambda **extra: json.dumps({"event": "finish", "id": "d1", "ts": "2026-12-01T01:00:00+00:00",
+                                             "outcome": "accepted", **extra})
+        for ts in ("t", "2026-12-01", "2026-12-01T00:00:00", "", 5):
+            ledger = json.dumps({"event": "bind", "ts": ts, "head": head, "agent": "codex"})
+            with self.subTest(ts=ts), self.assertRaisesRegex(ValueError, "ledger author"):
+                route.author_families(self.checkout, ledger, base=self.first)
+        implement = finish(head=head, agent="codex")
+        for ledger in ("\n".join((implement, start("implement", "codex"))),
+                       "\n".join((start("implement", "codex"), implement, implement)),
+                       "\n".join((start("implement", "codex"), implement, finish(head=head, agent="claude")))):
+            with self.subTest(ledger=ledger[-60:]), self.assertRaisesRegex(ValueError, "ledger author"):
+                route.author_families(self.checkout, ledger, base=self.first)
+        # Legitimate records: a bind line as `ledger.py bind-head` writes it, and a paired implementation finish.
+        self.assertEqual(route.author_families(self.checkout, bound(head, "codex"), base=self.first), ("codex",))
+        self.assertEqual(route.author_families(self.checkout, "\n".join((start("implement", "codex"), implement)),
+                                               base=self.first), ("codex",))
+        review = finish(reviewed_head=HEAD, review_posted=True)
+        self.assertEqual(route.posted_reviewers(HEAD, "\n".join((start("review", "codex"), review))), {"codex"})
+        for ledger in ("\n".join((review, start("review", "codex"))),
+                       "\n".join((start("review", "codex"), review, review))):
+            with self.subTest(ledger=ledger[-60:]), self.assertRaises(ValueError):
+                route.posted_reviewers(HEAD, ledger)
+
+    def test_git_readers_bound_the_offset_header_and_the_lookup_work(self):
+        # Round-2 review of PR 418: an offset-delta header longer than a 64-bit offset refuses, and past the cumulative
+        # lookup budget the independence path refuses instead of reading on.
+        pack = self.base / "bad.pack"
+        pack.write_bytes(b"PACK\0\0\0\2\0\0\0\1" + bytes([0x60]) + b"\xff" * 20 + b"\0")
+        pack.chmod(0o600)
+        with self.assertRaisesRegex(ValueError, "pack offset header"):
+            route.packed_object(self.base, pack, 12, 0)
+        with mock.patch.object(route, "MAX_LOOKUP_BYTES", 0), mock.patch.dict(route.spent, {"bytes": 0}):
+            with self.assertRaisesRegex(ValueError, "budget"):
+                route.author_families(self.checkout, bound(self.second, "codex"), base=self.first)
+        self.assertEqual(route.author_families(self.checkout, bound(self.second, "codex"), base=self.first), ("codex",))
+
+    def test_only_the_trailer_block_counts(self):
+        # Round-2 review of PR 418: a co-author line in the body's prose neither supplies nor spoils a trailer; only
+        # the last paragraph, when it is a trailer block, is read, and a mixed last paragraph refuses.
+        prose = "Fixture\n\nWe paired as\nCo-Authored-By: Codex <noreply@example.com>\nduring the spike.\n\nCloses nothing."
+        quoted = ("Fixture\n\nThe old commit said\nCo-Authored-By: Gemini <noreply@example.com>\nwhich we drop.\n\n"
+                  "Co-Authored-By: Codex <noreply@example.com>")
+        mixed = "Fixture\n\nPaired with\nCo-Authored-By: Codex <noreply@example.com>"
+        for message, expected in ((prose, None), (quoted, ("codex",)), (mixed, None)):
+            with self.subTest(message=message[-40:]):
+                self.git("commit", "--allow-empty", "-qm", message)
+                tip = self.git("rev-parse", "HEAD").strip()
+                if expected is None:
+                    with self.assertRaisesRegex(ValueError, "trailers"):
+                        route.author_families(self.checkout, bound(tip, "codex"), base=self.second)
+                else:
+                    self.assertEqual(route.author_families(self.checkout, bound(tip, "codex"), base=self.second),
+                                     expected)
+                self.git("reset", "-q", "--hard", self.second)
 
     def test_spoofed_trailer_cannot_override_ledger(self):
-        ledger = json.dumps({"head": self.second, "agent": "claude"})
-        with self.assertRaises(ValueError):
-            route.author_family(self.checkout, ledger, base=self.first)
+        with self.assertRaisesRegex(ValueError, "trailers"):
+            route.author_family(self.checkout, bound(self.second, "claude"), base=self.first)
 
     def test_indented_and_unclosed_fences_do_not_expose_roles(self):
         for fence in (" ```md", "  ~~~md", "   ````md"):
@@ -537,7 +980,7 @@ class LocalEvidenceTest(unittest.TestCase):
         self.bind("claude")
         self.assertEqual(route.author_family(self.checkout, base=self.second), "claude")
         ledger = dr.read_data("ledger.jsonl").decode()
-        ledger += "\n" + json.dumps(dict(head=self.git("rev-parse", "HEAD").strip(), agent="codex"))
+        ledger += "\n" + bound(self.git("rev-parse", "HEAD").strip(), "codex")
         with self.assertRaises(ValueError):
             route.author_family(self.checkout, ledger, base=self.second)
 
@@ -574,6 +1017,20 @@ class LocalEvidenceTest(unittest.TestCase):
             qp.write_json(folder, "limits.json", {"claude": qp.stamp(now)})
         rows = route.route("codex", host(roles="- code review: claude"), qp.status_lines())
         self.assertEqual(rows[0][0], "antigravity")
+
+    def test_a_cache_with_a_repeated_key_is_no_evidence(self):
+        # Security review of PR 418: a repeated key would collapse silently; the cache is refused instead.
+        now = qp.now()
+        group = ('{"name": "codex", "window": "5h", "remaining_fraction": 0.01, "reset_time": "%s"}'
+                 % qp.stamp(now + timedelta(hours=1)))
+        raw = ('{"codex": {"default": {"source": "%s", "measured": "%s", "groups": [%s]}, "default": {}}}'
+               % (qp.SOURCES["codex"], qp.stamp(now), group)).encode()
+        with qp.state_folder(create=True, writer=True) as folder:
+            dr.atomic_write(folder, "quota.json", raw)
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                qp.read_json(folder, "quota.json")
+        self.assertEqual(qp.status_lines(), ["Quota: unverified (no reading)."])
+        self.assertEqual(qp.quota_state(qp.status_lines(), "codex"), "unknown")
 
     def test_canonical_reader_ignores_override_and_refuses_symlink(self):
         dr.write_data("host.md", (host() + matrix("jev")).encode())

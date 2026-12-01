@@ -162,15 +162,11 @@ class PickTest(unittest.TestCase):
         self.assertEqual(result.drops, [("codex", "author family"), ("codexfinos", "author family")])
 
     def test_codex_quota_keys_are_unambiguous(self):
-        current = datetime.now(timezone.utc)
-        def low(label):
-            return [f"Quota codex/{label}: measured {stamp(current - timedelta(minutes=5))}; "
-                    f"5h 5h: 3% remaining, resets {stamp(current + timedelta(hours=2))}"]
-        self.assertEqual(self.rp.install_lines(low("codex"), "codex"), [])
-        self.assertEqual(self.rp.install_lines(low("default"), "codexdefault"), [])
-        self.assertEqual(self.rp.install_lines(low("codexfinos"), "codexfinos"), [])
-        self.assertEqual(self.rp.install_lines(low("default"), "codex"), low("default"))
-        self.assertEqual(self.rp.install_lines(low("finos"), "codexfinos"), low("finos"))
+        self.assertEqual(self.rp.install_labels("codex"), ("default",))
+        self.assertEqual(self.rp.install_labels("codexfinos"), ("finos",))
+        self.assertEqual(self.rp.install_labels("claude"), ("default", "claude"))
+        self.assertEqual(self.rp.install_labels("claudework"), ("work", "claudework"))
+        self.assertIsNone(self.rp.install_labels("antigravity"))
 
     def test_a_rate_limit_marker_covers_every_claude_install(self):
         now = datetime.now(timezone.utc)

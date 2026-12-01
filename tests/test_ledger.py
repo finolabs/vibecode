@@ -141,7 +141,7 @@ class LedgerTest(unittest.TestCase):
                 self.assertEqual(result.stdout, "")
 
     def records(self):
-        return [json.loads(line) for line in self.path.read_text().splitlines()]
+        return [json.loads(line) for line in self.path.read_text().split("\n") if line]
 
     def set_mode(self, mode):
         (self.path.parent / "host.md").write_text(f"## Delegation mode\n\n{mode}\n")
@@ -311,6 +311,14 @@ class LedgerTest(unittest.TestCase):
     def start_kind(self, kind):
         return self.run_ledger(*[kind if a == "implement" else a for a in START]).stdout.strip()
 
+    def test_a_task_label_with_unicode_line_separators_still_finishes(self):
+        # Round 17 of PR 418: a raw U+2028, U+2029 or U+0085 in a label stays inside its one record.
+        args = list(START)
+        args[args.index("--task") + 1] = "label\u2028with\u2029separators\u0085"
+        dispatch = self.run_ledger(*args).stdout.strip()
+        self.run_ledger("finish", dispatch, "--outcome", "rejected", "--reason", "Synthetic fixture")
+        self.assertEqual([(r["event"], r["id"]) for r in self.records()][-2:], [("start", dispatch), ("finish", dispatch)])
+
     def test_review_accept_needs_no_receipt_and_records_a_given_url_as_a_flag(self):
         plain = self.start_kind("review")
         result = self.run_ledger("finish", plain, "--outcome", "accepted", "--head", "b" * 40)
@@ -325,6 +333,12 @@ class LedgerTest(unittest.TestCase):
         finish = self.records()[-1]
         self.assertIs(finish["review_posted"], True)
         self.assertNotIn("issuecomment", self.path.read_text())  # the URL itself is never stored
+        # Round-3 review of PR 418: only each comment's number is kept, so each counted marker ties to this dispatch.
+        self.assertEqual(finish["review_comments"], [345678])
+        both = self.start_kind("review")
+        self.run_ledger("finish", both, "--outcome", "accepted", "--review-url", self.REVIEW_URL,
+                        "--review-url", self.REVIEW_URL.replace("345678", "345679"))
+        self.assertEqual(self.records()[-1]["review_comments"], [345678, 345679])
         [row] = json.loads(self.run_ledger("summary", "--json").stdout)
         self.assertEqual((row["kind"], row["accepted"], row["accepted_unverified"]), ("review", 1, 0))
 
@@ -683,6 +697,81 @@ class LedgerTest(unittest.TestCase):
         self.assertRegex(output.getvalue(), r"^d\d{8}-\d{6}-[0-9a-f]{4}\n$")
         self.assertEqual(warning.getvalue().splitlines()[0], "label: claude: demo add page")
         self.assertNotIn("pick_rank", self.records()[-1])
+
+    def test_the_recorded_query_is_the_one_the_coordinator_ran(self):
+        # AC7 (docs/specs/routing-resolver.md decision 11): a review start records its own routing query, author
+        # included, and ranks the dispatch within that query's survivors, not within an implement query.
+        self.write_matrix_host()
+        argv = ["start", "--project", "demo", "--task", "review 7", "--kind", "review", "--grade", "hard",
+                "--agent", "codex", "--budget", "30", "--level", "3"]
+        self.run_ledger(*argv)
+        self.assertFalse({"pick_rank", "pick_query", "pick_result"} & self.records()[-1].keys())  # no guessed kind
+        self.run_ledger(*argv, "--pick-kind", "code-review", "--author", "claude")
+        rec = self.records()[-1]
+        # No --coordinator: the record says claude, and the query uses route_pick.py's own default, as the
+        # coordinator's own `route_pick.py pick` without the option does (code review of PR 418).
+        self.assertEqual(rec["coordinator"], "claude")
+        self.assertEqual(rec["pick_query"], {"kind": "code-review", "work_type": None, "level": 3, "author": "claude",
+                                             "coordinator": None, "retry": False})
+        self.assertNotIn("claude", rec["pick_result"])
+        self.assertIn("codex", rec["pick_result"])
+        import route_pick
+        with mock.patch.dict(os.environ, self.env):
+            expected = route_pick.rank(route_pick.pick((self.path.parent / "host.md").read_text(), None, 3,
+                                                       author="claude", dispatcher=None, kind="code-review"),
+                                       "codex", "default")
+        self.assertEqual(rec["pick_rank"], expected[0])
+        self.run_ledger("start", "--project", "demo", "--task", "plan", "--kind", "advise", "--grade", "easy",
+                        "--agent", "codex", "--budget", "5", "--level", "2", "--retry")
+        self.assertEqual(self.records()[-1]["pick_query"]["kind"], "advisor")
+        self.assertTrue(self.records()[-1]["pick_query"]["retry"])
+
+    def test_bind_head_binds_the_current_head_for_review_routing(self):
+        # AC4: a desktop or local session binds its head without hand-written implement records.
+        repo = Path(self.dir.name).resolve() / "repo"
+        repo.mkdir()
+        env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+        git = lambda *args: subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True,
+                                           env=env).stdout.strip()
+        git("init", "-q")
+        git("config", "user.name", "Synthetic Author")
+        git("config", "user.email", "author@example.com")
+        git("commit", "--allow-empty", "-qm", "Base")
+        base = git("rev-parse", "HEAD")
+        git("commit", "--allow-empty", "-qm", "Change\n\nCo-Authored-By: Claude Opus 5.5 <noreply@example.com>")
+        head = git("rev-parse", "HEAD")
+        result = self.run_ledger("bind-head", "--agent", "claude-session", "--checkout", str(repo))
+        self.assertEqual(result.stdout, f"bound {head[:12]} to claude\n")
+        rec = self.records()[-1]
+        self.assertEqual((rec["event"], rec["head"], rec["agent"]), ("bind", head, "claude-session"))
+        self.assertRegex(rec["checkout_id"], r"^[0-9a-f]{64}$")
+        self.assertEqual(self.run_ledger("open").returncode, 0)
+        self.assertNotIn("malformed", self.run_ledger("open").stderr)
+        import review_route
+        ledger = self.path.read_text()
+        self.assertEqual(review_route.author_families(repo, ledger, base=base), ("claude",))
+        # The head is read without starting git (security review of PR 418).
+        spec = importlib.util.spec_from_file_location("bind_ledger", LEDGER)
+        ledger_module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ledger_module)
+        args = ledger_module.build_parser().parse_args(["bind-head", "--agent", "codex", "--checkout", str(repo)])
+        with mock.patch.dict(os.environ, self.env), contextlib.redirect_stdout(io.StringIO()) as output, \
+                mock.patch.object(subprocess, "run", side_effect=AssertionError("git forbidden")), \
+                mock.patch.object(subprocess, "Popen", side_effect=AssertionError("git forbidden")):
+            args.func(args)
+        self.assertEqual(output.getvalue(), f"bound {head[:12]} to codex\n")
+        self.assertEqual(self.records()[-1]["checkout_id"], rec["checkout_id"])
+        # Round-2 review of PR 418: past the readers' cumulative budget the bind refuses and writes nothing.
+        count = len(self.records())
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(review_route, "MAX_LOOKUP_BYTES", 0), \
+                mock.patch.dict(review_route.spent, {"bytes": 0}), self.assertRaises(SystemExit) as refusal:
+            args.func(args)
+        self.assertIn("bind-head refused", str(refusal.exception))
+        self.assertEqual(len(self.records()), count)
+        refused = self.run_ledger("bind-head", "--agent", "claude", "--checkout", self.dir.name, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertNotEqual(self.run_ledger("bind-head", "--agent", "human", "--checkout", str(repo),
+                                            check=False).returncode, 0)
 
     def test_new_options_reject_values_outside_their_lists(self):
         for extra in (["--install", "Claude Work"], ["--install", "other"], ["--work-type", "cooking"],

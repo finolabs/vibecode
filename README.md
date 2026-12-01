@@ -294,7 +294,7 @@ The features `/setup <feature>` opens:
 | `checks` | A repository's check list, read from its scripts and CI without running them, saved in its own folder after a yes, each check marked light or heavy, with an optional local receipt, pre-push hook and cheaper CI workflow |
 | `roles` | Review roles in `## Assignment matrix` (offered first as a recommended assignment when none is set; the only source; `## Agent roles` is no longer read), the rework limit, review posting, the same-family security fallback and the instruction check; it no longer asks for a judge, and an existing `Judge:` line reads as the host model |
 | `project` | Per-repository ledger and task-file settings and the dashboard label, in the repository's own settings file |
-| `quota` | The opt-in quota probe, and an optional weekly floor per install below which routing stops handing it work |
+| `quota` | The opt-in quota probe, and an optional weekly floor per install below which routing stops handing it work (review routing keeps it as a reserve before same-family reviews) |
 | `metrics` | Usage-metrics consent and retention, then project progress, the process snapshot and the Antigravity usage hook |
 | `compaction` | The native compaction threshold (on Claude Code also for one repository or one model, with a launch line for a coordinator's own value), context snapshots and the opt-in Antigravity compaction stop |
 | `companions` | Companion skills, with install commands shown only on request |

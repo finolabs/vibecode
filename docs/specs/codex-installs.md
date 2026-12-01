@@ -59,3 +59,14 @@ The Codex code and security reviews of PR 420 asked for these, now part of the a
 - The session-start quota word is per recorded install: the family is `out` only when every recorded install is out.
 - Legacy rows: the `- codex: CODEX_HOME` migration acts only on an active row of the parsed `## Delegate environment` section (never a comment or another section), and a repeated or conflicting Codex row makes the section invalid.
 - `CLAUDE.md` already states the default-install exception ("left unset for the default install, whose folder and login the program resolves itself"); `PRIVACY.md` now spells out that a section with no `Codex home` lines checks no folder, and how setup withdrawal differs from `FNL_QUOTA_PROBE=off`.
+
+## Review round 3 and the routing resolver (01/12/2026)
+
+PR 418's routing resolver (`quota_probe.quota_state`, `docs/specs/routing-resolver.md`) merged first, so this pull request takes it as the one quota decision and drops its own (`status_snapshot`, the `quota_view` and `session_start` changes, the merge-check changes). The same-family fallback needs a live successful reading of every expected install from the last 15 minutes, read after the host config last changed, so a rebound home's older reading is no evidence there. This pull request keeps install identity and lifecycle:
+
+- Keys: `review_route.install_labels` maps `codex` to `default` and `codex<suffix>` to `<suffix>` beside the Claude mapping; `codexdefault` is reserved.
+- Review eligibility: with a matrix in force, a Claude or Codex family is judged only on its matrix lines that fit the level; with none, it is out, so family selection and the follow-up picker agree.
+- Launch admission: each reading's process starts inside the state lock, after the reservation and the recorded installs are checked again; setup apply takes the same lock while it invalidates and publishes, so a withdrawal or rebind applied before the launch starts no process, and a result for an install that changed is never stored.
+- SessionStart reads the recorded installs, the cache and the status lines under a shared lock, so a setup change cannot pair a rebound install with its previous home's reading.
+- Folder identities come from folders that pass the no-follow checks; a missing or broken folder names no install and never fails another one, at setup or at read time.
+

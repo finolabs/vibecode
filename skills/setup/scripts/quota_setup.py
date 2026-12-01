@@ -302,7 +302,7 @@ def apply(plan, supplied_digest, yes=False):
         raise ValueError("clear yes and full preview digest required")
     # The caller's JSON is only an optional consistency check; never authority.
     # No create here: a missing preview must leave even the state tree untouched.
-    with qp.state_folder() as state:
+    with qp.state_folder(writer=True) as state:
         saved = qp.read_json(state, "preview.json")
         if (not isinstance(saved, dict) or set(saved) != {"plan", "digest"}
                 or saved["digest"] != supplied_digest or digest(saved["plan"]) != supplied_digest

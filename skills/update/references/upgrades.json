@@ -647,6 +647,11 @@
           "setup": "/setup roles"
         },
         {
+          "id": "0.3.5/review-independence",
+          "kind": "info",
+          "text": "A review counts only with the dispatch of its named family that recorded its comment: finish reviews with one --review-url per posted comment; bind commits with ledger.py bind-head."
+        },
+        {
           "id": "0.3.5/codex-installs",
           "kind": "setup",
           "text": "A second Codex account (a command such as codexfinos that sets its own CODEX_HOME) can be a helper of its own in the assignment matrix. Add it in setup; nothing changes until you do.",

@@ -154,6 +154,24 @@ class ParsersTest(unittest.TestCase):
         bad["command"]["data"]["groups"][0]["name"] = "arbitrary provider text"
         self.assertEqual(qp.parse_agy(bad)[0]["name"], "other")
 
+    def test_a_disabled_bucket_is_skipped(self):
+        # agy /usage reports a window that does not apply now as `"disabled": true` with no reset (seen since
+        # 28/11/2026): the other buckets still parse, and the disabled one records no pool.
+        data = self.fixture("agy")
+        buckets = data["command"]["data"]["groups"][0]["buckets"]
+        kept = len([b for g in data["command"]["data"]["groups"] for b in g["buckets"]])
+        buckets.append({"id": "3p-5h", "window": "5h", "disabled": True, "remaining_fraction": 1})
+        groups = qp.parse("agy", json.dumps(data), MEASURED)
+        self.assertEqual(len(groups), kept)
+        buckets[-1]["disabled"] = False
+        with self.assertRaises(qp.ShapeError):
+            qp.parse("agy", json.dumps(data), MEASURED)
+        only = self.fixture("agy")
+        only["command"]["data"]["groups"] = [{"name": "Gemini Models", "buckets": [
+            {"id": "3p-5h", "window": "5h", "disabled": True, "remaining_fraction": 1}]}]
+        with self.assertRaises(qp.ShapeError):
+            qp.parse("agy", json.dumps(only), MEASURED)
+
     def test_unresolvable_zone_is_unverified(self):
         bad = self.fixture("claude")
         bad["result"] = bad["result"].replace("Asia/Saigon", "Invalid/Zone")
@@ -1338,23 +1356,21 @@ class QuotaTest(unittest.TestCase):
         moved.mkdir(mode=0o700)
         original = qp.command
         seen = []
-        def command(agent, entry, label):
+        def command(agent, entry, label, admit=None):
             if not seen:
                 # A concurrent setup rebinds finos0 while the first child runs.
                 with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
                     setup.apply(*setup.preview(["codex"], homes={"finos0": str(moved)}), True)
                 with qp.state_folder(read_only=True) as folder:
                     seen.append(qp.read_json(folder, "inflight.json"))
-            return original(agent, entry, label)
+            return original(agent, entry, label, admit)
         with mock.patch.object(qp, "command", side_effect=command):
             lines = qp.read_family("codex")
         self.assertEqual(set(seen[0]), {"token", "started"})  # the reservation outlived the apply
         self.assertTrue(all(": off;" in line for line in lines), lines)
         with qp.state_folder(read_only=True) as folder:
             self.assertEqual(qp.read_cache(folder), {})
-        recorded, status = qp.status_snapshot()
-        self.assertEqual(recorded, {"codex": {"default", "finos0"}})
-        self.assertIn("Quota codex/finos0: unverified (no reading)", status)
+        self.assertFalse(any(line.startswith("Quota codex/") for line in qp.status_lines()))
 
     def test_a_failed_invalidation_leaves_the_section_unchanged(self):
         setup = self.setup_module()
@@ -1370,17 +1386,64 @@ class QuotaTest(unittest.TestCase):
                 setup.apply(*plan, True)
         self.assertEqual(dr.read_data("host.md"), before)
 
-    def test_status_snapshot_is_unverified_when_the_section_changes_during_the_read(self):
-        entry = self.codex_server()
-        entry["configs"] = {"default": str(self.home / ".codex"), **self.homes(1)}
-        self.configure({"codex": entry})
-        calls = []
-        original = qp.canonical_config
-        def changing():
-            calls.append(1)
-            return original() if len(calls) == 1 else {}
-        with mock.patch.object(qp, "canonical_config", side_effect=changing):
-            self.assertEqual(qp.status_snapshot(), ({}, ["Quota: unverified (no reading)."]))
+    def test_a_shared_reader_waits_out_no_writer(self):
+        self.ready()
+        with qp.state_folder(writer=True):
+            with self.assertRaises(BlockingIOError):
+                with qp.state_folder(shared=True):
+                    pass
+        with qp.state_folder(shared=True), qp.state_folder(shared=True):
+            pass  # readers share
+
+    def setup_codex(self, homes):
+        setup = self.setup_module()
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+            setup.apply(*setup.preview(["codex"], homes=homes), True)
+        return setup
+
+    def apply_during_launch(self, setup, changes):
+        """Run read_family("codex") and apply each `changes` homes map from inside the first launch's command call,
+        before the launch is admitted. Returns (status lines, number of processes started)."""
+        started, original, done = [], qp.command, []
+        popen = qp.subprocess.Popen
+        def spawn(*args, **kwargs):
+            started.append(1)
+            return popen(*args, **kwargs)
+        def command(agent, entry, label, admit=None):
+            if not done:
+                done.append(1)
+                with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+                    for homes in changes:
+                        setup.apply(*setup.preview(["codex"], homes=homes), True)
+            return original(agent, entry, label, admit)
+        with mock.patch.object(qp, "command", side_effect=command), \
+                mock.patch.object(qp.subprocess, "Popen", side_effect=spawn):
+            lines = qp.read_family("codex")
+        return lines, len(started)
+
+    def test_a_home_withdrawn_before_launch_starts_no_process(self):
+        self.codex_server()
+        homes = self.homes(1)
+        setup = self.setup_codex(homes)
+        self.ready()
+        lines, started = self.apply_during_launch(setup, [{}])  # finos0 removed: the default home alone
+        self.assertEqual(started, 0)
+        self.assertTrue(all(": off;" in line for line in lines), lines)
+        with qp.state_folder(read_only=True) as folder:
+            self.assertNotIn("codex", qp.read_cache(folder))
+            self.assertNotIn("finos0", qp.read_json(folder, "backoff.json").get("codex", {}))
+
+    def test_a_change_then_restore_reads_the_restored_home(self):
+        self.codex_server()
+        homes = self.homes(1)
+        setup = self.setup_codex(homes)
+        self.ready()
+        moved = self.home / "codexmoved"
+        moved.mkdir(mode=0o700)
+        lines, started = self.apply_during_launch(setup, [{"finos0": str(moved)}, homes])
+        self.assertEqual(started, 2)  # the recorded installs equal the reading's again: both homes are read
+        with qp.state_folder(read_only=True) as folder:
+            self.assertEqual(set(qp.read_cache(folder)["codex"]), {"default", "finos0"})
 
     def test_a_renamed_home_at_the_cap_keeps_the_other_families(self):
         entry = self.codex_server()

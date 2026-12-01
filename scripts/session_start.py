@@ -133,62 +133,54 @@ def assignments_line():
     return ""
 
 
-def family_quota(probe, agent, labels, marked, current, recorded=None):
-    """One fixed word and, when measured, the lowest remaining percent (0 to 100).
+# The word printed for each state of `quota_probe.quota_state`, the one quota decision routing and the merge check use.
+QUOTA_WORDS = {"ok": "ok", "unknown": "unverified", "reserve": "reserve", "out": "out"}
 
-    `recorded` (the installs the quota section lists now) limits the readings to those installs; the family is `out`
-    only when every recorded install is out, as routing judges it, and an install with no fresh reading leaves it
-    `unverified` unless another install is ok."""
-    if recorded is not None:
-        labels = {label: entry for label, entry in labels.items() if label in recorded}
-    if marked is not None and probe.limited_until(agent, marked, {agent: labels}, current):
+
+def family_quota(probe, agent, labels, lines, configured, current):
+    """One fixed word from the shared quota decision and, when measured, the lowest remaining percent (display only).
+
+    `limited` is a live rate-limit marker; the percent is the lowest pool of the fresh readings, never the decision."""
+    family = QUOTA_FAMILY[agent]
+    markers = [line for line in lines if probe.MARKED.fullmatch(line)]
+    if markers and probe.quota_state(markers, family, current=current) == "out":
         return "limited", None
-    fractions, states = [], []
-    for label in (sorted(recorded) if recorded is not None else list(labels)):
-        entry = labels.get(label)
-        if entry is None or not probe.fresh(entry, current):
-            states.append(None)
+    word = QUOTA_WORDS[probe.quota_state(lines, family, configured=configured.get(family), current=current)]
+    fractions = []
+    for entry in labels.values():
+        if not probe.fresh(entry, current):
             continue
-        out = False
         for group in entry["groups"]:
             fraction = group["remaining_fraction"]
             if not isinstance(fraction, (int, float)) or isinstance(fraction, bool) or not math.isfinite(fraction):
                 raise ValueError("fraction")
             fractions.append(fraction)
-            if (fraction < .1 and not math.isclose(fraction, .1, rel_tol=0, abs_tol=1e-15)
-                    and probe.timestamp(group["reset_time"]) > current):
-                out = True
-        states.append(out)
-    if False in states:
-        word = "ok"
-    elif not states or None in states:
-        return "unverified", None
-    else:
-        word = "out"
+    if word == "unverified" or not fractions:
+        return word, None
     return word, min(100, max(0, int(min(fractions) * 100)))
 
 
 def quota_words(families=ALL_FAMILIES):
     try:
         import quota_probe as probe
-        with probe.state_folder(read_only=True) as folder:
+        # One coherent view (codex-installs.md): the recorded installs and the cache are read under a shared lock,
+        # so a setup change cannot pair a rebound install with its previous home's reading.
+        with probe.state_folder(shared=True) as folder:
+            configured = probe.configured_labels()
             cache = probe.read_cache(folder)
             limits = probe.limit_markers(folder)
             unlimited = probe.no_limits(folder)
+            lines = probe.status_lines()
         if not isinstance(cache, dict) or not isinstance(limits, dict):
             return "unknown"
         current = probe.now()
-        recorded = {agent: set(entry["configs"]) for agent, entry in probe.canonical_config().items()}
         parts = []
         for agent, name in FAMILIES:
             labels = cache.get(agent)
             no_plan = agent == "claude" and bool(unlimited)
             if QUOTA_FAMILY[agent] not in families or (not labels and agent not in limits and not no_plan):
                 continue
-            word, percent = family_quota(probe, agent, labels or {}, limits.get(agent), current,
-                                         recorded.get(agent))
-            if no_plan and word == "out":
-                word, percent = "unverified", None
+            word, percent = family_quota(probe, agent, labels or {}, lines, configured, current)
             parts.append(f"{name} {word}" + (f" {percent}%" if percent is not None else ""))
         return ", ".join(parts) or "no reading"
     except FileNotFoundError:
