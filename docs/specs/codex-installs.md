@@ -1,6 +1,6 @@
 # Extra Codex installs
 
-Status: accepted, 01/12/2026. Owner request: ship in 0.3.5. Rule amendment approved by the owner on 01/12/2026 ("Duyệt, 4 mỗi family": four per family).
+Status: accepted; 01/12/2026. Owner request: ship in 0.3.5. Rule amendment approved by the owner on 01/12/2026 ("Duyệt, 4 mỗi family": four per family).
 
 ## Problem
 
