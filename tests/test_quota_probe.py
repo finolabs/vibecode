@@ -859,6 +859,7 @@ class QuotaTest(unittest.TestCase):
         setup = self.setup_module()
         entry = self.fake("claude", "import os,json\nprint(json.dumps(sorted(os.environ)))\n")
         alternate = str(self.home / ".CLAUDE")
+        checked = qp.checked_path
         real_samefile = os.path.samefile
         def samefile(a, b):
             return real_samefile(str(a).replace(".CLAUDE", ".claude"),
@@ -867,7 +868,8 @@ class QuotaTest(unittest.TestCase):
         # Model case-insensitive lookup on hosts whose temporary volume is case-sensitive.
         with mock.patch.object(os.path, "samefile", side_effect=samefile), \
              mock.patch.object(qp, "validate_configs"), mock.patch.object(setup, "excluded"), \
-             mock.patch.object(qp, "checked_path"), \
+             mock.patch.object(qp, "checked_path", side_effect=lambda value, **kwargs:
+                               None if kwargs.get("directory") else checked(value, **kwargs)), \
              mock.patch.dict(os.environ, {"PATH": str(self.bin)}, clear=True):
             plan, _ = setup.preview(["claude"], entry["configs"])
             self.assertEqual(plan["configs"], entry["configs"])
