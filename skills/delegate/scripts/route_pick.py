@@ -299,8 +299,11 @@ def choice(agent, model, kind, level, work_type=None, retry=False):
             notes += ",retry"
         if suffix:
             model = model[:suffix.start()] + f"-{effort}"
-        elif name == "antigravity" and source != "matrix-model":
+        elif name == "antigravity" and "orchestrator" not in model:
+            # Antigravity reads the effort from the model id only, so a suffixless pin gets the routed suffix.
             model = f"{model}-{effort}"
+            if source == "matrix-model":
+                notes += ",suffix-added"
     why = f"{source},{notes}"
     return model, effort, why, effort in ("high", "xhigh", "max") or bool(FRONTIER.search(model.lower()))
 

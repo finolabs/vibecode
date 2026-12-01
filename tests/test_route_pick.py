@@ -406,6 +406,10 @@ class ModelsTest(unittest.TestCase):
         self.assertEqual(c("antigravity", "gemini-4-neon-xhigh", "code-review", 4),
                          ("gemini-4-neon-high", "high", "matrix-model,model-suffix,capped", True))
         self.assertEqual(c("antigravity", "gemini-4-neon-max", "code-review", 2)[:2], ("gemini-4-neon-medium", "medium"))
+        # A suffixless pin carries the routed effort in its id, the only place Antigravity reads it.
+        self.assertEqual(c("antigravity", "gemini-4-neon", "code-review", 4),
+                         ("gemini-4-neon-high", "high", "matrix-model,level-4,suffix-added", True))
+        self.assertEqual(c("antigravity", "gemini-4-hydrogen", "implement", 2)[:2], ("gemini-4-hydrogen-medium", "medium"))
 
     def test_plan_row_is_the_owner_s(self):
         # Owner decision, 01/12/2026: Opus from level 3 on Claude Code.
