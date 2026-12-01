@@ -38,3 +38,13 @@ Amended "Commands" bullet, Codex clause (the rest unchanged):
 ## Not changed
 
 No new command, network call, stored field or hook. The default install keeps working with no new setup step; an existing `## Quota probe` section without `Codex home` lines reads as the default home alone.
+
+## Review round 1 (01/12/2026)
+
+The Codex code and security reviews of PR 420 asked for these, now part of the acceptance:
+
+- One key per install: the default Codex home is exactly `~/.codex` (checked with no-follow, so a symlink is refused) under the label `default`, and no other label names it; `codex` reads `Quota codex/default`, `codex<suffix>` reads `Quota codex/<suffix>`, and `codexdefault` reads nothing. Claude keys keep their earlier form.
+- Removed or rebound installs: `quota_setup.py apply` deletes the cached readings and backoff of every label it removes or points at another folder, and any in-flight reading; a reading in flight rechecks the recorded installs before it writes; `read --family` prunes labels that are no longer recorded before it reserves or writes, so the four-install cap never discards the cache; `status` lists only recorded installs. No path, digest or account id is stored.
+- Evidence for every install: `status` lists a recorded Claude or Codex install with no reading as `unverified (no reading)`, and `review_route.py` counts a family as out only when every recorded install has a fresh depleted reading (`merge_check.py` already did).
+- A reading checks only its own folder: one broken extra folder no longer fails the other installs; the count and labels of the whole map are still checked when the section is read.
+- Legacy rows: a `## Delegate environment` row `- codex: CODEX_HOME` (which once passed the variable through unchecked) no longer makes the section invalid for every family; for Codex it now selects the inherited folder through the checked `--codex-home` form, and other families ignore it. A `## Quota probe` section with no `Codex home` lines still reads as the default home alone.
