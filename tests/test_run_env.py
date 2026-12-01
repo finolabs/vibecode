@@ -251,6 +251,14 @@ class MetricsSwitchTest(unittest.TestCase):
                 env = run_env.environment({**self.BASE, **extra})
                 self.assertEqual(env, {'PATH': '/usr/bin:/bin', 'HOME': '/synthetic', 'LANG': 'C'})
 
+    def test_an_explicitly_named_metrics_value_is_never_copied(self):
+        for value in ('on', '', 'anything'):
+            with self.subTest(value=value):
+                env = run_env.environment({**self.BASE, 'FNL_METRICS': value}, ['FNL_METRICS', 'OTHER'])
+                self.assertEqual(env, {'PATH': '/usr/bin:/bin', 'HOME': '/synthetic', 'LANG': 'C', 'OTHER': 'x'})
+        env = run_env.environment({**self.BASE, 'FNL_METRICS': 'OFF'}, ['FNL_METRICS'])
+        self.assertEqual(env['FNL_METRICS'], 'off')
+
     def test_the_override_name_is_refused(self):
         with self.assertRaises(ValueError):
             run_env.validate_name('FNL_STATE_DIR')

@@ -62,7 +62,8 @@ def environment(source=None, names=(), explicit=None):
         raise ValueError('duplicate environment name')
     for name in names:
         validate_name(name)
-    result = {name: source[name] for name in (*BASE_NAMES, *names) if name in source}
+    # FNL_METRICS is reserved for the derived literal `off` below; a named copy never carries the raw value.
+    result = {name: source[name] for name in (*BASE_NAMES, *names) if name in source and name != 'FNL_METRICS'}
     if _metrics_off(source):
         result['FNL_METRICS'] = 'off'  # the caller's metrics off switch reaches the child; the override path never does
     for name, value in (explicit or {}).items():
