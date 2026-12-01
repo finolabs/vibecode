@@ -1368,7 +1368,7 @@ class DashboardScriptTest(unittest.TestCase):
                     '2026-10-27 5 2 0 3', '2026-10-20 0 0 0 —', 'outcome: gave-up-timeout 3', 'result: start-failed 1'):
             self.assertIn(row, text)
         # One table row per week of the merge gate, all twelve, and every reason.
-        self.assertEqual(text.count('week of '), 12)
+        self.assertEqual(len(re.findall(r'week of \d{1,2} [A-Z][a-z]{2} \d{4}: runs', text)), 12)
         self.assertEqual(text.count('blocked: '), 9)
         self.assertNotIn('more rows in the ledger summary', text)
 
