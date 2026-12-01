@@ -37,7 +37,7 @@ One key in the repository's project settings file (`.finolabs/vibecode/settings.
 
 The file counts only when its SHA-256 matches the approval record in the data root's private state (`project_store.settings_state` is `approved`). A file a repository ships or a hand edit is never approved, so a repository cannot turn its own auto-merge on. A broken approved file (edited, deleted, unsafe) reads as off, never as user scope. `--clear auto-merge` removes the key, so user scope applies again.
 
-The project value is bound to one GitHub repository. Setting it (`on` or `off`) needs a validated repository identity and an `origin` whose single fetch URL and push URL (its `pushurl`, else its `url`) name the same github.com repository, read from the repository's own Git config by `project_store` (an include, a URL rewrite or any line it does not recognize is doubt); setup refuses otherwise. The approval record keeps that repository as its `target`, the same field the away settings bind, so a binding never moves while the other of those two keys is set. On read, the value counts only while `origin` still fetches from and pushes to that bound repository: a changed, split or unreadable origin reads as off ("auto-merge needs setup again for this origin"), never as user scope. When the checkout still matches its binding and `--repo` names another repository, the project value is ignored and user scope decides.
+The project value is bound to one GitHub repository. Setting it (`on` or `off`) needs a validated repository identity and an `origin` whose single fetch URL and push URL (its `pushurl`, else its `url`) name the same github.com repository, read from the repository's own Git config by `project_store` (an include, a URL rewrite or any line it does not recognize is doubt); setup refuses otherwise. The approval record keeps that repository as its `target`, the same field the away settings bind, so a binding never moves while the other of those two keys is set. On read, the value counts only while `origin` still fetches from and pushes to that bound repository: a changed, split or unreadable origin reads as off ("auto-merge needs setup again for this origin"), never as user scope. Because project scope overrides user scope, it must be readable: the check runs from a checkout of the `--repo` repository whose origin fetches from and pushes to it. From anywhere else (no checkout, another repository, a split or unreadable origin) the setting reads as off ("run it from a checkout of that repository"), never as user scope.
 
 ### Effective value
 
@@ -46,6 +46,7 @@ The project value is bound to one GitHub repository. Setting it (`on` or `off`) 
 | `on` | any | on (project) |
 | `off` | any | off (project) |
 | set, origin changed, split or unreadable | any | off (auto-merge needs setup again for this origin) |
+| check run outside a checkout of `--repo` | any | off (run it from a checkout of that repository) |
 | not set | `on` | on (user) |
 | not set | `off`, missing or invalid | off (user) |
 | broken project file | any | off (project settings need setup again) |
@@ -66,7 +67,7 @@ The project value is bound to one GitHub repository. Setting it (`on` or `off`) 
 - off: prints `auto-merge: off (<source>)` and `AUTO-MERGE NO: ask the owner`, exit 1;
 - a blocked or unknown check keeps its own lines and exit code (1 or 2).
 
-Under `--auto-merge` the check consults no local receipt, so its checks pass only on positive hosted results, and a changed-file list it cannot read in full (a failed compare, or one at the API's file cap) is `UNKNOWN` (exit 2) instead of the ordinary fallback to code and security, so a required kind is never lost.
+Under `--auto-merge` the check implies `--independent` (with `--fallback-family` still accepted), so a same-family review counts only through a recorded fallback. It consults no local receipt and needs at least one check that concluded `SUCCESS`, so its checks pass only on positive hosted results (skipped or neutral checks alone block), and a changed-file list it cannot read in full (a failed compare, or one at the API's file cap) is `UNKNOWN` (exit 2) instead of the ordinary fallback to code and security, so a required kind is never lost.
 
 `--auto-merge` refuses `--kinds`, `--lane` and `--ci-context` (exit 2).
 
