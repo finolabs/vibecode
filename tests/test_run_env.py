@@ -230,3 +230,58 @@ class HookSwitchTest(unittest.TestCase):
         for value in ('on', '', '1'):
             with self.assertRaises(ValueError):
                 run_env.environment({}, (), {'FNL_AFK_PERMIT': value})
+
+
+class MetricsSwitchTest(unittest.TestCase):
+    """Launchers keep the off switch (docs/specs/dashboard-metrics.md): FNL_METRICS=off reaches the child, the
+    FNL_STATE_DIR override path never does."""
+
+    BASE = {'PATH': '/usr/bin:/bin', 'HOME': '/synthetic', 'LANG': 'C', 'OTHER': 'x'}
+
+    def test_the_off_switch_is_derived_for_the_child(self):
+        for extra in ({'FNL_METRICS': 'off'}, {'FNL_METRICS': 'OFF'}, {'FNL_METRICS': 'Off'},
+                      {'FNL_STATE_DIR': '/synthetic/state'}, {'FNL_STATE_DIR': ''},
+                      {'FNL_METRICS': 'on', 'FNL_STATE_DIR': ''}):
+            with self.subTest(extra=extra):
+                env = run_env.environment({**self.BASE, **extra})
+                self.assertEqual(env, {**run_env.environment(self.BASE), 'FNL_METRICS': 'off'})
+                self.assertNotIn('FNL_STATE_DIR', env)
+        for extra in ({}, {'FNL_METRICS': 'on'}, {'FNL_METRICS': ''}):
+            with self.subTest(extra=extra):
+                env = run_env.environment({**self.BASE, **extra})
+                self.assertEqual(env, {'PATH': '/usr/bin:/bin', 'HOME': '/synthetic', 'LANG': 'C'})
+
+    def test_the_override_name_is_refused(self):
+        with self.assertRaises(ValueError):
+            run_env.validate_name('FNL_STATE_DIR')
+        with self.assertRaises(ValueError):
+            run_env.environment({'FNL_STATE_DIR': '/synthetic'}, ['FNL_STATE_DIR'])
+
+    def test_heavy_run_refuses_to_pass_the_override_before_any_child_starts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            marker = Path(folder) / 'ran'
+            done = subprocess.run(
+                [sys.executable, '-I', str(ROOT / 'skills/checks/scripts/heavy_run.py'), 'run', '--pass-env',
+                 'FNL_STATE_DIR', '--', sys.executable, '-c', 'open(%r, "w").close()' % str(marker)],
+                env={'PATH': os.environ.get('PATH', ''), 'FNL_STATE_DIR': folder}, capture_output=True, text=True,
+                timeout=30)
+            self.assertEqual(done.returncode, 2)
+            self.assertIn('refused environment name', done.stderr)
+            self.assertFalse(marker.exists())
+
+    def test_the_private_rule_agrees_with_the_metrics_rule(self):
+        import fnl_metrics
+        metrics_values = (None, 'off', 'OFF', 'Off', 'on', '')
+        state_values = (None, '', '/synthetic/state')
+        for metrics in metrics_values:
+            for state in state_values:
+                env = {key: value for key, value in (('FNL_METRICS', metrics), ('FNL_STATE_DIR', state))
+                       if value is not None}
+                with self.subTest(env=env):
+                    self.assertEqual(run_env._metrics_off(env), fnl_metrics.command_writes_off(env))
+
+    def test_the_five_copies_stay_equal(self):
+        original = (ROOT / 'scripts/run_env.py').read_bytes()
+        for skill in ('checks', 'delegate', 'setup', 'update'):
+            with self.subTest(skill=skill):
+                self.assertEqual((ROOT / 'skills' / skill / 'scripts/run_env.py').read_bytes(), original)
