@@ -362,6 +362,8 @@ class EntryAndVocabularyTests(unittest.TestCase):
 
     def test_stray_add_gets_one_line_and_stops(self):
         skill = (SKILL / "SKILL.md").read_text()
+        other = next(line for line in skill.splitlines() if line.startswith("| `<feature>`"))
+        self.assertIn("another word: list these words, stop", other)
         row = next(line for line in skill.splitlines() if line.startswith("| `add <x>`"))
         self.assertIn("say: \"The syntax is now `/setup <x>`.\"", row)
         self.assertIn("; stop", row)
@@ -374,10 +376,16 @@ class EntryAndVocabularyTests(unittest.TestCase):
         files = [f for r in roots for f in ([r] if r.is_file() else r.rglob("*")) if f.is_file()
                  and f.suffix in {".md", ".py", ".js", ".json", ".yaml", ".html", ".svg", ".mmd"}]
         retired = re.compile(r"setup`? add\b|setup`? check\b|\$setup add\b|\$setup check\b|`add <feature>`")
+        # Only these lines, which say the old forms are gone with no alias, may still name them.
+        allowed = {"skills/help/references/skills/setup.md": "were removed in 0.3.5 with no alias",
+                   "skills/update/references/upgrades.json": "Setup commands renamed, no alias"}
         for path in files:
-            # Only a line that says the old form is gone, with no alias, may still name it.
-            text = "\n".join(line for line in path.read_text(errors="ignore").splitlines() if "no alias" not in line)
-            self.assertNotRegex(text, retired, str(path.relative_to(ROOT)))
+            name = str(path.relative_to(ROOT))
+            stale = [n for n, line in enumerate(path.read_text(errors="ignore").splitlines(), 1)
+                     if retired.search(line) and not (name in allowed and allowed[name] in line)]
+            self.assertEqual(stale, [], name)
+        for name, phrase in allowed.items():
+            self.assertIn(phrase, (ROOT / name).read_text(), name)
 
     def test_live_specs_name_the_new_commands(self):
         # Release records keep the names of their time; a design spec that still shows an old

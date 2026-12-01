@@ -12,7 +12,7 @@ Show `host.md` (local settings) and data root (settings/records folder) before a
 | Command (Codex: `$setup <word>`) | Loads |
 | --- | --- |
 | none | the core path below, then the menu |
-| `<feature>` | `references/features/<feature>.md` (menu below) |
+| `<feature>` | `references/features/<feature>.md` (menu below); another word: list these words, stop |
 | `add <x>` / `check` | no alias; say: "The syntax is now `/setup <x>`." (`check`: `/setup doctor`); stop |
 | `instructions` | `references/instructions/procedure.md` |
 | `doctor` | `references/check.md` (read-only), then stop |
