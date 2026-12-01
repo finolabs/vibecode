@@ -1305,7 +1305,9 @@ class DashboardScriptTest(unittest.TestCase):
         self.assertEqual(len(shaded), 6)
         self.assertTrue(all(m['text'].strip().endswith('%') for m in shaded))
         self.assertEqual(len([m for m in cells if 'none' in m['cls'].split()]), 32)
-        bars = [m for m in out['picture'] if m['tag'] == 'i' and 'open' in m['cls'].split() and m['disclosure'] is None]
+        # Quota bars only: class `open`, perhaps with `neg` (a negative median); heatmap cells carry `hm-c` too.
+        bars = [m for m in out['picture'] if m['tag'] == 'i' and 'open' in m['cls'].split()
+                and set(m['cls'].split()) <= {'open', 'neg'} and m['disclosure'] is None]
         self.assertEqual(len(bars), 2)
         self.assertEqual([m['style'].get('background') for m in bars], [None, None])
         self.assertEqual(out['panels'][0]['text'].split('show the data as tables')[0].count('n<5'), 4)
