@@ -152,6 +152,30 @@ def security_fallback(text, today=None):
     return match[1] == "yes" and date <= today
 
 
+AUTO_MERGE = re.compile(r"- Auto-merge: (on|off) \((\d{4}-\d{2}-\d{2})\)")
+
+
+def auto_merge(text, today=None):
+    """True only when `## Reviews` holds exactly one `- Auto-merge: on (YYYY-MM-DD)` line with a real date not in the
+    future (owner decisions 30/11/2026, docs/specs/auto-merge.md). `off`, a malformed or duplicate line, or no section
+    is False. The user-scope value only; `auto_merge.py` lets an approved project value override it."""
+    today = today or datetime.date.today()
+    lines = section(text, "Reviews", 30)
+    if lines is None:
+        return False
+    found = [line for line in lines if line.startswith("- Auto-merge:")]
+    if len(found) != 1:
+        return False
+    match = AUTO_MERGE.fullmatch(found[0].rstrip())
+    if not match:
+        return False
+    try:
+        date = datetime.date.fromisoformat(match[2])
+    except ValueError:
+        return False
+    return match[1] == "on" and date <= today
+
+
 def host_text():
     """Never honor a repository or environment host-config override."""
     try:

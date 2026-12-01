@@ -40,7 +40,7 @@ PROJECT_FOLDERS = ('.finolabs', 'vibecode')
 SETTINGS_FILE = 'settings.json'
 SETTINGS_LIMIT = 16384
 SETTINGS_APPROVED = 'state/settings-approved'
-SETTING_KEYS = ('ledger', 'tasks', 'parallel', 'parallel-caps', 'label', 'autopilot')
+SETTING_KEYS = ('ledger', 'tasks', 'parallel', 'parallel-caps', 'label', 'autopilot', 'auto-merge')
 # The project-scoped away keys (docs/specs/autopilot.md "Project scope"), in stored order; every other autopilot
 # key is user scope only, so a project file cannot carry it. Since 0.3.3 (docs/specs/afk-one-mode.md) only
 # LIVE_AUTOPILOT_KEYS are written or read; the others stay valid in an approved file written before, so that file keeps
@@ -411,6 +411,8 @@ def valid_setting(key, value):
                 return False
             seen.add(match[1])
         return True
+    if key == 'auto-merge':
+        return value in ('on', 'off')  # docs/specs/auto-merge.md
     if key in ('ledger', 'label'):
         return bool(LABEL.fullmatch(value) and value.strip())
     if key == 'tasks':
@@ -462,7 +464,7 @@ def render_settings(values):
 def read_record(code):
     """The approval record filed under a code, `{sha256, approved[, target][, identity]}`; FileNotFoundError when
     none, ValueError when invalid. `target` is the GitHub repository (`github.com/<owner>/<name>`, or null) its
-    `autopilot` object is bound to; `identity` is the `identity_digest` of the main checkout it was approved for,
+    `autopilot` object and `auto-merge` key are bound to; `identity` is the `identity_digest` of the main checkout it was approved for,
     absent only in a record written before that binding."""
     if not isinstance(code, str) or not CODE.fullmatch(code):
         raise ValueError('invalid code')
@@ -573,13 +575,17 @@ def write_setting(root, key, value, ident=None, expect=None):
 
     The `autopilot` object is written only for a validated `ident` (never the `layout` fallback); its approval binds
     the origin read now, and `expect`, when given, must equal the `preview_token` of the state found under the lock,
-    so a concurrent change or a new origin refuses the write. Other keys carry the recorded binding forward unchanged.
+    so a concurrent change or a new origin refuses the write. Setting `auto-merge` also needs a validated `ident` and
+    binds the GitHub repository origin both fetches from and pushes to. A binding that would move while the other of
+    those two keys is set refuses. Other keys carry the recorded binding forward unchanged.
     The settings file is written before its approval, so an interrupted pair reads as broken.
     """
     if key not in SETTING_KEYS or value is not None and not valid_setting(key, value):
         raise ValueError('invalid project setting')
     if key == 'autopilot' and not isinstance(ident, Identity):
         raise ValueError('away settings need a validated repository identity')
+    if key == 'auto-merge' and not isinstance(ident, Identity):
+        raise ValueError('auto-merge needs a validated repository identity')
     main = ident.main if isinstance(ident, Identity) else layout(root)[0]
     code = code_of(main)
     with dr.data_folder(SETTINGS_APPROVED, create=True, private=True) as approvals:
@@ -593,10 +599,21 @@ def write_setting(root, key, value, ident=None, expect=None):
                 raise ValueError('the shown preview is stale')
             binding = {'target': target}
             same = (record or {}).get('target', ...) == target and bound(record, ident) or 'autopilot' not in values
+        elif key == 'auto-merge' and value is not None:
+            # The grant binds the one GitHub repository origin fetches from and pushes to (docs/specs/auto-merge.md).
+            target = origin_target(ident)
+            if target is None or push_target(ident) != target:
+                raise ValueError('auto-merge needs an origin that fetches from and pushes to one GitHub repository')
+            binding = {'target': target}
+            same = (record or {}).get('target', ...) == target and bound(record, ident)
         else:
             binding = {'target': record['target']} if record and 'target' in record else {}
             same = True
         binding['identity'] = identity_digest(main)
+        # A new binding never carries the other bound key's grant to another repository.
+        kept = [k for k in ('autopilot', 'auto-merge') if k != key and k in values]
+        if kept and binding.get('target') != (record or {}).get('target'):
+            raise ValueError('the origin changed: clear %s before this setting' % kept[0])
         values = dict(values)
         if values.get(key) == value and same:
             return False

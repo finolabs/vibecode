@@ -616,6 +616,12 @@
           "kind": "setup",
           "text": "A new plan role sends Spec Kit planning (specify, clarify, plan, tasks) to a helper you choose. Give it to a helper in setup; nothing changes until you do.",
           "setup": "/setup add roles"
+        },
+        {
+          "id": "0.3.5/auto-merge",
+          "kind": "setup",
+          "text": "Optional: let pull requests merge without asking you once merge_check.py passes, for your account or one repository. It stays off until you turn it on.",
+          "setup": "/setup add auto-merge"
         }
       ]
     }
