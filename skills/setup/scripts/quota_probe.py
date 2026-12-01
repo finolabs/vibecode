@@ -1069,6 +1069,14 @@ def live_evidence(current=None):
     raises ValueError or OSError; a missing state folder raises FileNotFoundError (no evidence)."""
     current = current or now()
     configs = canonical_config(inventory=True, strict=True)
+    # Agents whose live read this request would refuse: the probe is off, the install's executable is not
+    # confirmed, or the program changed since setup. Their cached readings are never evidence.
+    confirmed = config()
+    refused = set()
+    for agent in configs:
+        entry = confirmed.get(agent)
+        if entry is None or program_change(entry) is not None:
+            refused.add(agent)
     with state_folder(read_only=True) as folder:
         cache = read_cache(folder, strict=True)
         try:
@@ -1093,7 +1101,7 @@ def live_evidence(current=None):
     except FileNotFoundError:
         changed = None
     return {"current": current, "configs": configs, "cache": cache, "backoffs": backoffs, "markers": markers,
-            "config_changed": changed}
+            "config_changed": changed, "refused": refused}
 
 
 def live_out(evidence, family, pool=None):
@@ -1107,8 +1115,9 @@ def live_out(evidence, family, pool=None):
         return True
     labels = (evidence["configs"].get(agent) or {}).get("configs") or {}
     changed = evidence["config_changed"]
-    if not labels or changed is None:
-        return False  # no recorded install, or no proof of when the config last changed
+    if not labels or changed is None or agent in evidence.get("refused", ()):
+        # no recorded install, no proof of when the config last changed, or a live read this request refuses
+        return False
     for label in labels:
         entry = evidence["cache"].get(agent, {}).get(label)
         record = evidence["backoffs"].get(agent, {}).get(label)

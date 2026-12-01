@@ -1080,6 +1080,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
         two = self.models(("opus-5", "APPROVE", first), ("sonnet-5", "APPROVE", first))
         for listed in ([{"filename": "rules/review.md"}], [{"filename": "agents/helper.md"}],
                        [{"filename": "scripts/AGENTS.md"}], [{"filename": "hooks/sub/CLAUDE.md"}],
+                       [{"filename": "rules/scripts/review.md"}], [{"filename": "tests/agents/helper.md"}],
                        [{"filename": "docs/notes.md", "previous_filename": ".claude/agents/helper.md"}]):
             with self.subTest(listed=listed):
                 self.files = listed
@@ -1250,6 +1251,27 @@ class SameFamilyFallbackTest(unittest.TestCase):
         measured = qp.timestamp(evidence["cache"]["codex"]["default"]["measured"])
         self.assertFalse(qp.live_out({**evidence, "config_changed": measured}, "codex"))
         self.assertFalse(qp.live_out({**evidence, "config_changed": None}, "codex"))
+        # Round-6 review of PR 418: a family whose live read this request refuses (probe off, unconfirmed or changed
+        # program) is not out, whatever earlier success the cache holds; a live marker still is.
+        self.assertFalse(qp.live_out({**evidence, "refused": {"codex"}}, "codex"))
+        from contextlib import contextmanager
+        @contextmanager
+        def no_folder(**kw):
+            yield None
+        def snapshot(change):
+            with patch.object(qp, "config", return_value={"codex": {"executable": "/x", "resolved": "/y"}}), \
+                    patch.object(qp, "program_change", return_value=change), \
+                    patch.object(qp, "canonical_config", return_value={"codex": {"configs": {"default": None}}}), \
+                    patch.object(qp, "state_folder", no_folder), \
+                    patch.object(qp, "read_cache", return_value=evidence["cache"]), \
+                    patch.object(qp, "read_json", return_value=evidence["backoffs"]), \
+                    patch.object(qp, "limit_markers", return_value={}):
+                return self.real_live_evidence(current)
+        self.assertEqual(snapshot(("1.0", "1.1"))["refused"], {"codex"})
+        self.assertEqual(snapshot(None)["refused"], set())
+        refused = {**snapshot(("1.0", "1.1")), "config_changed": current - timedelta(hours=1)}
+        self.assertFalse(qp.live_out(refused, "codex"))
+        self.assertTrue(qp.live_out({**refused, "refused": set()}, "codex"))
         self.assertFalse(qp.live_out(ev([line], current, {"codex": {"default", "work"}}), "codex"))  # one of two
         self.assertFalse(qp.live_out(ev([line], current, {}), "codex"))  # the config records no codex install
         self.assertFalse(qp.live_out(ev([line.replace("2%", "10%")], current, {"codex": {"default"}}), "codex"))

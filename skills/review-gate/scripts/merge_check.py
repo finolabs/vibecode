@@ -294,8 +294,12 @@ def instruction_path(name):
     sits (a nested `AGENTS.md` under `scripts/` too): the two-model rule's scope (routing-resolver.md 12)."""
     if not isinstance(name, str) or not name:
         return False
-    base = name.rsplit("/", 1)[-1].casefold()
-    return path_class(name)[0] == "instruction" or base in INSTRUCTION_NAMES or bool(INSTRUCTION_FILE.fullmatch(base))
+    parts = name.casefold().split("/")
+    base, folders = parts[-1], parts[:-1]
+    # Instruction names and folders are checked first, so a code or test folder elsewhere in the path never masks
+    # them (`rules/scripts/review.md`, `scripts/AGENTS.md`).
+    return (base in INSTRUCTION_NAMES or bool(INSTRUCTION_FILE.fullmatch(base)) or "rules" in folders
+            or any(part in INSTRUCTION_FOLDERS for part in folders) or path_class(name)[0] == "instruction")
 
 
 def path_class(name):
