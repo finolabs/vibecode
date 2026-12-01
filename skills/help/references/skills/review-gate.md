@@ -11,6 +11,7 @@ Typed by the user, or loaded by the agent when the task matches.
 ## Tips
 
 - The reviewer is a fresh context, preferably another model family; `review_route.py` picks it from local state.
+- Each review's second line names its family (`Reviewer: <family> model=<model>`), and its dispatch is finished `accepted` with `--head` and one `--review-url` per comment it posted: `merge_check.py --independent` counts a marker only when a dispatch of the family it names recorded that marker's own comment (same-family fallback markers too, inside and outside a lease), never the family routing would pick now.
 - A push after a review makes that review stale; the reviewers review the new head and post again.
 - `merge_check.py` exits 0 when the merge may go ahead, 1 when something blocks it and 2 when it cannot tell.
 - Rework rounds stop at the `Rework limit` under `## Reviews` of `host.md` (2 by default, 2 to 4); then the work goes back to you.

@@ -645,6 +645,11 @@
           "kind": "info",
           "text": "Delegated runs now get a model and effort fitted to the work: medium up to level 3, high only for very complex work. A -high or -xhigh model in your matrix is held to that.",
           "setup": "/setup roles"
+        },
+        {
+          "id": "0.3.5/review-independence",
+          "kind": "info",
+          "text": "A review counts only with the dispatch of its named family that recorded its comment: finish reviews with one --review-url per posted comment; bind commits with ledger.py bind-head."
         }
       ]
     }

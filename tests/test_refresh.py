@@ -729,8 +729,9 @@ class RefreshTest(unittest.TestCase):
             ('session', None, False),     # not a weekly pool
             ('week-all', None, False),    # no floor recorded for this install
             ('week-all', 40, False)])     # stale reading: counts for nothing
-        # 39.5% shows as 40% in the status line review_route reads, so it is not under a 40% floor.
-        self.assertEqual(marks['codex'], [('codex / weekly', 40, False), ('codex / 5h', None, False)])
+        # 39.5% is under a 40% floor: the reading's own value decides, as quota_probe.quota_state compares it (round-3
+        # review of PR 418).
+        self.assertEqual(marks['codex'], [('codex / weekly', 40, True), ('codex / 5h', None, False)])
         self.assertEqual(marks['agy'], [('gemini / weekly', 40, False)])  # its reset has passed
 
     def test_weekly_floors_are_empty_without_the_delegate_parser(self):

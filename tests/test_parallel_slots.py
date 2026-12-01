@@ -124,6 +124,11 @@ class ParallelSlotsTest(unittest.TestCase):
         self.assertEqual(counts, dict(claude=1, codex=2, antigravity=1, zcode=0))
         self.assertEqual(stale, dict(codex=1, claude=1))
         self.assertEqual(slots.open_counts(raw, now=now), counts)
+        # Round 18 of PR 418: a finished dispatch whose label holds a raw U+2028, U+2029 or U+0085 stays one record.
+        labelled = json.dumps(dict(event='start', id='7', agent='codex', ts=now.isoformat(), budget_min=30,
+                                   task='label\u2028with\u2029separators\u0085'), ensure_ascii=False)
+        done = json.dumps(dict(event='finish', id='7', outcome='accepted', ts=now.isoformat()))
+        self.assertEqual(slots.open_counts(raw + ('\n' + labelled + '\n' + done).encode(), now=now), counts)
 
     def test_status_and_summary_report_stale_dispatches_without_counting_them(self):
         from datetime import datetime, timedelta, timezone
