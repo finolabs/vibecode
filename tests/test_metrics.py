@@ -775,8 +775,15 @@ class MetricsTest(unittest.TestCase):
     def test_a_failing_canonical_pass_leaves_the_override_pass_in_place(self):
         override = self.split_store()
         self.old_months(override)
-        with mock.patch.object(m, "_prune_event_files", side_effect=PermissionError):
+        real, calls = m._prune_event_files, []
+        def canonical_fails(*args):  # the canonical pass runs first; only it fails, the override pass is real
+            calls.append(args)
+            if len(calls) == 1:
+                raise PermissionError
+            return real(*args)
+        with mock.patch.object(m, "_prune_event_files", side_effect=canonical_fails):
             m.prune(30, at=self.LATER)
+        self.assertEqual(len(calls), 2)
         self.assertFalse((override / "events-2026-01.jsonl").exists())
         self.assertEqual(len((override / "events-2026-11.jsonl").read_text().splitlines()), 1)
 
