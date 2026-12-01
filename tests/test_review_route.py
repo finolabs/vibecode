@@ -35,6 +35,11 @@ def host(present=("claude", "codex", "antigravity"), roles="", posting=""):
     return text + "\n## Agent roles\n" + roles + "\n## Review posting\n" + posting + "\n"
 
 
+def bound(head, agent):
+    """One `ledger.py bind-head` line."""
+    return json.dumps({"event": "bind", "ts": "2026-12-01T00:00:00+00:00", "head": head, "agent": agent})
+
+
 def matrix(judge="host", **roles):
     """A consented matrix giving each role (code, security, navigator, advisor) to the named agent."""
     owned = {}
@@ -420,6 +425,12 @@ class SharedQuotaTest(unittest.TestCase):
         self.assertEqual(route.blocked_families(lines), set())
         rows = route.route("claude", host(("claude", "codex")) + matrix(code="codex", security="codex", navigator="claude"), lines)
         self.assertEqual([r[0] for r in rows], ["codex", "codex"])
+        # The implementation picker keeps dropping it, as the floor intends.
+        sys.path.insert(0, str(ROOT / "skills/delegate/scripts"))
+        import route_pick
+        text = host() + matrix(code="codex", security="codex", navigator="claude")
+        self.assertIn(("codex", "below weekly floor"), route_pick.pick(text, None, 3, quota_lines=lines).drops)
+        self.assertNotIn("codex", [a for a, _ in route_pick.pick(text, None, 3, quota_lines=self.codex(80, 50)).drops])
         self.assertTrue(all(r[2].startswith("weekly-reserve") for r in rows))
         # A family that is not held back still goes first.
         rows = route.route("claude", host() + matrix(code="codex", security="codex", advisor="antigravity"), lines)
@@ -439,9 +450,15 @@ class SharedQuotaTest(unittest.TestCase):
         spent = agy(argon=3, gemini=2, claude_gpt=1)
         self.assertTrue(route.model_blocked(spent, "antigravity", "app"))
         self.assertEqual(route.printed_model("antigravity", "app"), "app")
+        # The implementation picker reaches the same answer for the same reading.
         sys.path.insert(0, str(ROOT / "skills/delegate/scripts"))
         import route_pick
-        self.assertIsNone(route_pick.install_labels("antigravity"))
+        text = host() + ("## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: host\n"
+                         "- claude: levels 1-5\n- antigravity: levels 1-5; model app\n")
+        result = route_pick.pick(text, None, 3, quota_lines=partly)
+        self.assertIn("antigravity", [agent for agent, _ in result.survivors])
+        result = route_pick.pick(text, None, 3, quota_lines=spent)
+        self.assertIn(("antigravity", "out of quota"), result.drops)
 
     def test_expected_installs_need_every_reading(self):
         now = qp.now()
@@ -450,6 +467,8 @@ class SharedQuotaTest(unittest.TestCase):
         self.assertEqual(qp.quota_state([line], "codex", configured={"default", "other"}), "unknown")
         self.assertEqual(qp.quota_state([], "codex", configured={"default"}), "unknown")
         self.assertEqual(qp.quota_state([line], "zcode"), "unknown")
+        self.assertEqual(qp.quota_state([line], "codex", configured=set()), "out")  # unconfigured: the status lines
+        self.assertEqual(qp.quota_state([line], "codex", configured=None), "out")
         marker = (f"Quota codex: rate-limit marker {qp.stamp(now - timedelta(minutes=5))}; "
                   f"out of quota until {qp.stamp(now + timedelta(hours=1))} (advisory)")
         self.assertEqual(qp.quota_state([marker], "codex", configured={"default"}), "out")
@@ -476,7 +495,7 @@ class LocalEvidenceTest(unittest.TestCase):
 
     def bind(self, family):
         head = self.git("rev-parse", "HEAD").strip()
-        dr.write_data("ledger.jsonl", json.dumps(dict(head=head, agent=family)).encode())
+        dr.write_data("ledger.jsonl", bound(head, family).encode())
 
     def git(self, *args):
         return subprocess.run(["git", *args], cwd=self.checkout, check=True, capture_output=True, text=True,
@@ -545,19 +564,19 @@ class LocalEvidenceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             route.author_family(self.checkout, json.dumps({"agent": "codex", "project": "synthetic"}), base=self.first)
         with self.assertRaisesRegex(ValueError, "trailers"):
-            route.author_family(self.checkout, json.dumps({"head": head, "agent": "antigravity"}), base=self.second)
+            route.author_family(self.checkout, bound(head, "antigravity"), base=self.second)
 
     def test_bound_heads_establish_every_contributing_family(self):
         # AC4/AC5: a Claude session bound its inner head, Codex bound the tip: both families wrote the range.
-        dr.write_data("ledger.jsonl", (json.dumps({"event": "bind", "ts": "t", "head": self.second, "agent": "claude-session"})
-                                       + "\n").encode())
+        dr.write_data("ledger.jsonl", (bound(self.second, "claude-session") + "\n").encode())
         self.git("commit", "--allow-empty", "-qm", "Claude part\n\nCo-Authored-By: Claude Opus 5.5 <noreply@example.com>")
         inner = self.git("rev-parse", "HEAD").strip()
         self.git("commit", "--allow-empty", "-qm", "Codex part\n\nCo-Authored-By: Codex <noreply@example.com>")
         tip = self.git("rev-parse", "HEAD").strip()
-        ledger = "\n".join(json.dumps(r) for r in (
-            {"event": "bind", "ts": "t", "head": inner, "agent": "claude-session"},
-            {"event": "finish", "id": "d1", "ts": "t", "outcome": "deferred", "head": tip, "agent": "codex"}))
+        ledger = "\n".join((
+            bound(inner, "claude-session"),
+            json.dumps({"event": "start", "id": "d1", "ts": "t", "kind": "implement", "agent": "codex"}),
+            json.dumps({"event": "finish", "id": "d1", "ts": "t", "outcome": "deferred", "head": tip, "agent": "codex"})))
         self.assertEqual(route.author_families(self.checkout, ledger, base=self.second), ("claude", "codex"))
         with self.assertRaisesRegex(ValueError, "several"):
             route.author_family(self.checkout, ledger, base=self.second)
@@ -568,7 +587,7 @@ class LocalEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ledger author"):
             route.author_families(self.checkout, ledger.splitlines()[0], base=self.second)
         with self.assertRaisesRegex(ValueError, "trailers"):
-            route.author_families(self.checkout, ledger.splitlines()[1], base=self.second)
+            route.author_families(self.checkout, "\n".join(ledger.splitlines()[1:]), base=self.second)
 
     def test_a_merge_of_the_base_branch_needs_no_trailer(self):
         # Regression (PR 415): syncing main into the branch adds a merge commit without a Co-Authored-By trailer,
@@ -579,37 +598,90 @@ class LocalEvidenceTest(unittest.TestCase):
         self.git("checkout", "-q", "-")
         self.git("merge", "-q", "--no-ff", "-m", "Merge upstream into the branch", "upstream")
         merge = self.git("rev-parse", "HEAD").strip()
-        ledger = json.dumps({"head": merge, "agent": "codex"})
+        ledger = bound(merge, "codex")
         self.assertEqual(route.author_families(self.checkout, ledger, base=upstream), ("codex",))
         self.assertEqual(route.author_family(self.checkout, ledger, base=upstream), "codex")
         # A non-merge commit without a trailer still refuses, and a merge's own trailer must be a bound family.
         self.git("commit", "--allow-empty", "-qm", "Untagged fix")
         tip = self.git("rev-parse", "HEAD").strip()
         with self.assertRaisesRegex(ValueError, "trailers"):
-            route.author_families(self.checkout, json.dumps({"head": tip, "agent": "codex"}), base=upstream)
+            route.author_families(self.checkout, bound(tip, "codex"), base=upstream)
         self.git("reset", "-q", "--hard", merge)
         self.git("commit", "--amend", "-qm", "Merge upstream\n\nCo-Authored-By: Antigravity <noreply@example.com>")
         amended = self.git("rev-parse", "HEAD").strip()
         with self.assertRaisesRegex(ValueError, "trailers"):
-            route.author_families(self.checkout, json.dumps({"head": amended, "agent": "codex"}), base=upstream)
+            route.author_families(self.checkout, bound(amended, "codex"), base=upstream)
+        # An unsupported co-author line on a merge is not a trailerless merge.
+        self.git("reset", "-q", "--hard", merge)
+        self.git("commit", "--amend", "-qm", "Merge upstream\n\nCo-authored-by: Somebody <someone@example.com>")
+        unsupported = self.git("rev-parse", "HEAD").strip()
+        with self.assertRaisesRegex(ValueError, "trailers"):
+            route.author_families(self.checkout, bound(unsupported, "codex"), base=upstream)
 
-    def test_posted_reviewers_need_an_accepted_review_at_the_head(self):
-        ledger = "\n".join(json.dumps(r) for r in (
+    def test_posted_reviewers_need_a_posted_accepted_review_at_the_head(self):
+        # Security review of PR 418: only a finish with review_posted counts, paired with a review start.
+        def records(*rows):
+            return "\n".join(json.dumps(r) for r in rows)
+        ledger = records(
             {"event": "start", "id": "r1", "kind": "review", "agent": "codex"},
-            {"event": "finish", "id": "r1", "outcome": "accepted", "reviewed_head": HEAD},
+            {"event": "finish", "id": "r1", "outcome": "accepted", "reviewed_head": HEAD, "review_posted": True},
             {"event": "start", "id": "r2", "kind": "review", "agent": "subagent"},
-            {"event": "finish", "id": "r2", "outcome": "rejected", "reviewed_head": HEAD},
-            {"event": "start", "id": "r3", "kind": "implement", "agent": "antigravity"},
+            {"event": "finish", "id": "r2", "outcome": "rejected", "reviewed_head": HEAD, "review_posted": True},
+            {"event": "start", "id": "r3", "kind": "review", "agent": "antigravity"},
             {"event": "finish", "id": "r3", "outcome": "accepted", "reviewed_head": HEAD},
             {"event": "start", "id": "r4", "kind": "review", "agent": "claude-session"},
-            {"event": "finish", "id": "r4", "outcome": "accepted", "reviewed_head": "b" * 40}))
+            {"event": "finish", "id": "r4", "outcome": "accepted", "reviewed_head": "b" * 40, "review_posted": True})
         self.assertEqual(route.posted_reviewers(HEAD, ledger), {"codex"})
         self.assertEqual(route.posted_reviewers("b" * 40, ledger), {"claude"})
+        for corrupt in (
+                records({"event": "start", "id": "r9", "kind": "implement", "agent": "codex"},
+                        {"event": "finish", "id": "r9", "outcome": "accepted", "reviewed_head": HEAD, "review_posted": True}),
+                records({"event": "finish", "id": "r8", "outcome": "accepted", "reviewed_head": HEAD, "review_posted": True}),
+                ledger + '\n{"event": "finish", "event": "start"}',
+                ledger + "\nnot json",
+                ledger + "\n[1]",
+                records({"event": "start", "id": "r1", "kind": "review", "agent": "codex"},
+                        {"event": "start", "id": "r1", "kind": "review", "agent": "claude"})):
+            with self.subTest(corrupt=corrupt[-40:]), self.assertRaises(ValueError):
+                route.posted_reviewers(HEAD, corrupt)
+
+    def test_only_well_formed_bindings_count_and_a_doubtful_one_refuses(self):
+        # Security review of PR 418: a bare object with a head, a bind without its fields or an implementation finish
+        # whose start does not match is doubtful, and a range holding a doubtful head refuses.
+        head = self.second
+        for ledger in (json.dumps({"head": head, "agent": "codex"}),
+                       json.dumps({"event": "bind", "head": head, "agent": "codex"}),
+                       json.dumps({"event": "bind", "ts": "t", "head": head, "agent": "gemini"}),
+                       json.dumps({"event": "finish", "id": "d1", "head": head, "agent": "codex"}),
+                       "\n".join((json.dumps({"event": "start", "id": "d1", "kind": "review", "agent": "codex"}),
+                                  json.dumps({"event": "finish", "id": "d1", "head": head, "agent": "codex"}))),
+                       "\n".join((json.dumps({"event": "start", "id": "d1", "kind": "implement", "agent": "claude"}),
+                                  json.dumps({"event": "finish", "id": "d1", "head": head, "agent": "codex"})))):
+            with self.subTest(ledger=ledger[:60]), self.assertRaisesRegex(ValueError, "ledger author"):
+                route.author_families(self.checkout, ledger, base=self.first)
+        # A good binding beside a doubtful one for the same head still refuses.
+        with self.assertRaisesRegex(ValueError, "ledger author"):
+            route.author_families(self.checkout, bound(head, "codex") + "\n" + json.dumps({"head": head, "agent": "x"}),
+                                  base=self.first)
+        self.assertEqual(route.author_families(self.checkout, bound(head, "codex"), base=self.first), ("codex",))
+        with self.assertRaises(ValueError):
+            route.author_families(self.checkout, bound(head, "codex") + "\n{broken", base=self.first)
+
+    def test_every_co_author_line_must_be_a_bound_family(self):
+        # Security review of PR 418: an unsupported or malformed co-author line refuses, beside a recognized one too.
+        for trailer in ("Co-Authored-By: Gemini <noreply@example.com>", "Co-authored-by:Codex <noreply@example.com>",
+                        "co-authored-by: A Person <person@example.com>", "Co-Authored-By: Codex"):
+            with self.subTest(trailer=trailer):
+                self.git("commit", "--allow-empty", "-qm",
+                         f"Fixture\n\nCo-Authored-By: Codex <noreply@example.com>\n{trailer}")
+                tip = self.git("rev-parse", "HEAD").strip()
+                with self.assertRaisesRegex(ValueError, "trailers"):
+                    route.author_families(self.checkout, bound(tip, "codex"), base=self.second)
+                self.git("reset", "-q", "--hard", self.second)
 
     def test_spoofed_trailer_cannot_override_ledger(self):
-        ledger = json.dumps({"head": self.second, "agent": "claude"})
-        with self.assertRaises(ValueError):
-            route.author_family(self.checkout, ledger, base=self.first)
+        with self.assertRaisesRegex(ValueError, "trailers"):
+            route.author_family(self.checkout, bound(self.second, "claude"), base=self.first)
 
     def test_indented_and_unclosed_fences_do_not_expose_roles(self):
         for fence in (" ```md", "  ~~~md", "   ````md"):
@@ -639,7 +711,7 @@ class LocalEvidenceTest(unittest.TestCase):
         self.bind("claude")
         self.assertEqual(route.author_family(self.checkout, base=self.second), "claude")
         ledger = dr.read_data("ledger.jsonl").decode()
-        ledger += "\n" + json.dumps(dict(head=self.git("rev-parse", "HEAD").strip(), agent="codex"))
+        ledger += "\n" + bound(self.git("rev-parse", "HEAD").strip(), "codex")
         with self.assertRaises(ValueError):
             route.author_family(self.checkout, ledger, base=self.second)
 
@@ -676,6 +748,20 @@ class LocalEvidenceTest(unittest.TestCase):
             qp.write_json(folder, "limits.json", {"claude": qp.stamp(now)})
         rows = route.route("codex", host(roles="- code review: claude"), qp.status_lines())
         self.assertEqual(rows[0][0], "antigravity")
+
+    def test_a_cache_with_a_repeated_key_is_no_evidence(self):
+        # Security review of PR 418: a repeated key would collapse silently; the cache is refused instead.
+        now = qp.now()
+        group = ('{"name": "codex", "window": "5h", "remaining_fraction": 0.01, "reset_time": "%s"}'
+                 % qp.stamp(now + timedelta(hours=1)))
+        raw = ('{"codex": {"default": {"source": "%s", "measured": "%s", "groups": [%s]}, "default": {}}}'
+               % (qp.SOURCES["codex"], qp.stamp(now), group)).encode()
+        with qp.state_folder(create=True, writer=True) as folder:
+            dr.atomic_write(folder, "quota.json", raw)
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                qp.read_json(folder, "quota.json")
+        self.assertEqual(qp.status_lines(), ["Quota: unverified (no reading)."])
+        self.assertEqual(qp.quota_state(qp.status_lines(), "codex"), "unknown")
 
     def test_canonical_reader_ignores_override_and_refuses_symlink(self):
         dr.write_data("host.md", (host() + matrix("jev")).encode())

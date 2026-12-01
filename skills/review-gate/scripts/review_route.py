@@ -215,8 +215,19 @@ def git_object(common, oid, depth=0):
     raise ValueError("missing object")
 
 
+def unique_keys(pairs):
+    """`object_pairs_hook` refusing a repeated key: an ambiguous ledger line is corrupt, never read either way."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate key")
+        result[key] = value
+    return result
+
+
 def ledger_records(ledger_text=None):
-    """The local ledger's JSON objects, in file order; unreadable lines are skipped."""
+    """The local ledger's JSON objects, in file order. A line that does not parse, repeats a key or is not an object
+    makes the ledger corrupt: authorship and posting evidence are then uncertain, so this raises."""
     if ledger_text is None:
         try:
             ledger_text = dr.read_data("ledger.jsonl", MAX_OBJECT).decode()
@@ -224,39 +235,81 @@ def ledger_records(ledger_text=None):
             ledger_text = ""
     records = []
     for line in ledger_text.splitlines():
-        try:
-            record = json.loads(line)
-        except ValueError:
+        if not line.strip():
             continue
-        if isinstance(record, dict):
-            records.append(record)
+        record = json.loads(line, object_pairs_hook=unique_keys)
+        if not isinstance(record, dict):
+            raise ValueError("corrupt ledger")
+        records.append(record)
     return records
 
 
+# The ledger's agent names (`ledger.py` AGENTS) and the family each counts for.
+AGENT_FAMILY = {"claude": "claude", "claude-session": "claude", "subagent": "claude", "codex": "codex",
+                "antigravity": "antigravity", "zcode": "zcode"}
+
+
 def ledger_family(agent):
-    family = "claude" if agent in ("claude-session", "subagent") else agent
+    family = AGENT_FAMILY.get(agent) if isinstance(agent, str) else None
     return family if family in ORDER else None
 
 
+def ledger_index(records):
+    """The `start` records by dispatch id; a repeated or malformed start id is corrupt."""
+    starts = {}
+    for record in records:
+        if record.get("event") != "start":
+            continue
+        ident = record.get("id")
+        if not isinstance(ident, str) or ident in starts:
+            raise ValueError("corrupt ledger")
+        starts[ident] = record
+    return starts
+
+
+def bound_heads(records):
+    """({head: {family}}, {heads whose binding record is malformed}) from the ledger (routing-resolver.md 7-8).
+
+    A head is bound by a `bind` line (`ts`, `head`, a known `agent`) or by the `finish` of an `implement` dispatch
+    whose start names the same agent. Any other record carrying a head is doubtful: a range that holds a doubtful head
+    refuses, because its authorship cannot be told."""
+    starts = ledger_index(records)
+    bound, doubtful = {}, set()
+    for record in records:
+        oid = record.get("head")
+        if oid is None:
+            continue
+        if not isinstance(oid, str) or not OID.fullmatch(oid):
+            raise ValueError("corrupt ledger")
+        event, family = record.get("event"), ledger_family(record.get("agent"))
+        start = starts.get(record.get("id")) if event == "finish" else None
+        valid = (event == "bind" and isinstance(record.get("ts"), str) and family is not None) or (
+            event == "finish" and start is not None and start.get("kind") == "implement"
+            and start.get("agent") == record.get("agent") and family is not None)
+        if valid:
+            bound.setdefault(oid, set()).add(family)
+        else:
+            doubtful.add(oid)
+    return bound, doubtful
+
+
 TRAILER = re.compile(r"Co-Authored-By: (Codex|Claude(?: [A-Za-z0-9.-]+)*|Antigravity) <[^<>\s]+>", re.I)
+# Any line that looks like a co-author trailer, whatever its spelling: each must be a TRAILER of a bound family.
+COAUTHOR = re.compile(r"\s*co[-_ ]?authored[-_ ]?by\s*:", re.I)
 
 
 def author_families(checkout, ledger_text=None, *, base=None, head="HEAD"):
     """Every verified family that wrote base..head (docs/specs/routing-resolver.md decision 8), in `ORDER`.
 
 A family counts only when the local ledger binds it to a commit inside the range: an implementation finish with
-`--head` or a `ledger.py bind-head` line. The head itself must be bound. Every commit in the range except a merge commit
-needs at least one `Co-Authored-By` trailer, and every commit's trailer families must lie inside the bound set. Trailers are corroboration only:
-repository authors cannot choose their family, and a trailer for a family with no binding in the range refuses.
+`--head` or a `ledger.py bind-head` line. The head itself must be bound, and a malformed binding record of a commit in
+the range refuses. Every commit in the range except a merge commit needs at least one `Co-Authored-By` trailer; every
+co-author line of every commit, merges included, must be a recognized trailer of a bound family. Trailers are
+corroboration only: repository authors cannot choose their family.
 """
     git, common = git_dirs(checkout)
     head = resolve_ref(git, common, head)
-    bound = {}
-    for record in ledger_records(ledger_text):
-        oid = record.get("head")
-        if not isinstance(oid, str) or not OID.fullmatch(oid):
-            continue
-        bound.setdefault(oid, set()).add(ledger_family(record.get("agent")))
+    bound, doubtful = bound_heads(ledger_records(ledger_text))
     if head not in bound:
         raise ValueError("unverified ledger author")
     if base is None:
@@ -283,15 +336,23 @@ repository authors cannot choose their family, and a trailer for a family with n
     reviewed = ancestry(head) - excluded
     if not reviewed:
         raise ValueError("empty review range")
+    if reviewed & doubtful:
+        raise ValueError("unverified ledger author")
     families = set().union(*(bound[oid] for oid in reviewed if oid in bound))
-    if None in families or not families:
+    if not families:
         raise ValueError("unverified ledger author")
     for oid in reviewed:
         _, commit = git_object(common, oid)
         headers, body = commit.split(b"\n\n", 1)
         message = body.decode("utf-8", "replace").replace("\r\n", "\n").rstrip()
-        trailers = message.split("\n\n")[-1].splitlines()
-        found = {match[1].split()[0].lower() for match in map(TRAILER.fullmatch, trailers) if match}
+        found = set()
+        for line in message.splitlines():
+            if not COAUTHOR.match(line):
+                continue
+            match = TRAILER.fullmatch(line)
+            if not match:
+                raise ValueError("unverified or conflicting trailers")
+            found.add(match[1].split()[0].lower())
         # A merge commit (two or more parents, such as syncing the base branch into the pull request) needs no
         # trailer; one it carries must still lie inside the bound set (routing-resolver.md decision 8).
         merge = len(re.findall(rb"^parent [0-9a-f]{40}$", headers, re.M)) >= 2
@@ -309,15 +370,23 @@ def author_family(checkout, ledger_text=None, *, base=None, head="HEAD"):
 
 
 def posted_reviewers(head, ledger_text=None):
-    """Families with an accepted review dispatch whose finish recorded `reviewed_head` == head: the posting record
-    `merge_check.py --independent` pairs with a marker's `Reviewer: <family>` line (routing-resolver.md decision 9)."""
-    starts, families = {}, set()
-    for record in ledger_records(ledger_text):
-        if record.get("event") == "start" and record.get("kind") == "review":
-            starts[record.get("id")] = ledger_family(record.get("agent"))
-        elif (record.get("event") == "finish" and record.get("outcome") == "accepted"
-              and record.get("reviewed_head") == head and starts.get(record.get("id"))):
-            families.add(starts[record["id"]])
+    """Families with a posted, accepted review dispatch at `head`: the posting record `merge_check.py --independent`
+    pairs with a marker's `Reviewer: <family>` line (routing-resolver.md decision 9).
+
+    It counts a `finish` with `outcome: accepted`, `reviewed_head` == head and `review_posted: true` (recorded by
+    `--review-url`) whose start is a `review` dispatch of a known agent. A finish at that head that does not pair with
+    a review start is corrupt and raises; one without the posting flag counts for no family."""
+    records = ledger_records(ledger_text)
+    starts, families = ledger_index(records), set()
+    for record in records:
+        if record.get("event") != "finish" or record.get("reviewed_head") != head:
+            continue
+        start = starts.get(record.get("id"))
+        family = ledger_family(start.get("agent")) if start else None
+        if start is None or start.get("kind") != "review" or family is None:
+            raise ValueError("corrupt ledger")
+        if record.get("outcome") == "accepted" and record.get("review_posted") is True:
+            families.add(family)
     return families
 
 

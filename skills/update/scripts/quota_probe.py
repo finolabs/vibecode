@@ -515,6 +515,16 @@ def state_folder(*, create=False, writer=False, read_only=False):
         yield folder
 
 
+def unique_keys(pairs):
+    """`object_pairs_hook` that refuses a JSON object repeating a key, so an ambiguous cache is never read."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate key")
+        result[key] = value
+    return result
+
+
 def read_json(folder, name):
     # Check privacy on the descriptor actually read, never on a separate stat.
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
@@ -527,7 +537,7 @@ def read_json(folder, name):
         while len(data) <= LIMIT:
             chunk = os.read(fd, min(4096, LIMIT + 1 - len(data)))
             if not chunk:
-                return json.loads(data)
+                return json.loads(data, object_pairs_hook=unique_keys)
             data.extend(chunk)
         raise ValueError("file too large")
     finally:
@@ -939,7 +949,7 @@ def install_state(body, measured, family, pool=None, current=None):
 
     `unknown`: the reading is stale, from the future or unparsable. `out`: a pool the run spends is below
     `OUT_PERCENT`; for Antigravity with no known model pool (`pool` None: the `app`, unset or default model) only when
-    every pool is, and `unknown` when some are. `reserve`: not out, and a weekly pool it spends is below the user's
+    every bucket of every pool is (several buckets can share a pool name), and `unknown` when some are. `reserve`: not out, and a weekly pool it spends is below the user's
     weekly floor (a routing preference, never evidence). `ok` otherwise."""
     current = current or now()
     if "unverified" in body or "reset passed at" in body:
@@ -961,9 +971,9 @@ def install_state(body, measured, family, pool=None, current=None):
         spent = pools
     if not spent:
         return "unknown" if family == "antigravity" and pool is not None else "ok"
-    low = {p[1] for p in spent if int(p[3]) < OUT_PERCENT}
+    low = [p for p in spent if int(p[3]) < OUT_PERCENT]
     if family == "antigravity" and pool is None:
-        if low and low == {p[1] for p in spent}:
+        if low and len(low) == len(spent):
             return "out"
         if low:
             return "unknown"
@@ -1018,10 +1028,26 @@ def quota_state(lines, family, *, pool=None, labels=None, configured=None, curre
     return min(states, key=STATES.index)
 
 
-def configured_labels():
-    """{family: labels} of the installs the canonical quota config records, for `quota_state`'s `configured`."""
-    return {("antigravity" if agent == "agy" else agent): set(entry["configs"])
-            for agent, entry in canonical_config().items()}
+def configured_labels(strict=False):
+    """{family: labels} of the installs the canonical quota config records, for `quota_state`'s `configured`.
+
+    A family the config does not record reads its installs from the status lines, as routing does. With `strict`
+    (the merge check's fallback evidence), a config that turns the probe on but cannot be read raises ValueError, so
+    a broken config is never taken for a missing one."""
+    result = {("antigravity" if agent == "agy" else agent): set(entry["configs"])
+              for agent, entry in canonical_config().items()}
+    if strict and not result:
+        try:
+            text = dr.read_data("host.md").decode()
+        except FileNotFoundError:
+            return result
+        except (OSError, ValueError, UnicodeError) as error:
+            raise ValueError("quota config unreadable") from error
+        body = section(text)
+        if (re.search(r"^- Quota probe: on\s*$", body, re.M)
+                or len(re.findall(r"^## Quota probe\s*$", text, re.M)) > 1):
+            raise ValueError("quota config invalid")
+    return result
 
 
 def status_lines():

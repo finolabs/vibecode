@@ -53,7 +53,8 @@ local ledger binds to a commit in base..head (an implementation finish with --he
 `ledger.py bind-head`), the head bound, each commit's trailers inside that set. Each
 counted marker's second line must name its reviewing family (`Reviewer: <family>`),
 the local ledger must hold an accepted review dispatch of that family whose
-`reviewed_head` is the head, and that family must be none of the author families.
+`reviewed_head` is the head and whose finish recorded `review_posted`, on every
+required kind (ui included), and that family must be none of the author families.
 No family is inferred from a GitHub login (agents may share a login), a PR body, a
 comment's prose or the family routing would pick now, so quota recovery or a role
 change never flips the verdict for an unchanged comment. Missing or conflicting
@@ -63,9 +64,9 @@ path eligibility; those are the afk caller's separate gates.
 
 With --fallback-family <family> as well, under a live away lease the fallback
 needs only the lease, <family> as one of the author families, and for each kind either a
-counted marker whose second line starts with the exact fallback reviewer line or,
-inside this branch only, a marker without any fallback line whose kind's
-configured review role names a family other than <family>; no quota evidence,
+counted marker whose second line starts with the exact fallback reviewer line or a
+marker naming another family (`Reviewer: <family>`) that has a posted, accepted
+review dispatch at the head and is none of the author families; no quota evidence,
 router trigger or two-model condition applies (docs/specs/afk-autonomy.md D; afk
 has one mode since 0.3.3, docs/specs/afk-one-mode.md).
 
@@ -112,7 +113,6 @@ import re
 import subprocess
 import sys
 import time
-import unicodedata
 from datetime import datetime, timezone
 
 MARKER = re.compile(
@@ -172,7 +172,7 @@ def fallback_model(second, family):
 
 def head_markers(pr, can_write):
     """Every counted marker for the head, by kind: [(verdict, createdAt, second line)], read like `verdicts`."""
-    found = {kind: [] for kind in KIND_ORDER}  # ui markers are read but never count for the fallback
+    found = {kind: [] for kind in KIND_ORDER}
     for comment in pr["comments"]:
         first = (comment.get("body") or "").split("\n", 1)[0].strip()
         match = MARKER.fullmatch(first)
@@ -569,37 +569,31 @@ def reviewer_family(second):
 
 
 def out_families(lines, current=None, configured=None, text=None, kinds=("code", "security")):
-    """Families with positive evidence of being out for every review kind in `kinds`, by the shared quota decision
-    (`quota_probe.quota_state` through `review_route.review_states`, the one routing uses): a live rate-limit marker,
-    or a fresh reading of every configured install (`configured`: {agent: labels}, from the canonical quota config)
-    with a pool the family's review would spend below 10%. A missing, stale or partial reading is no evidence, and a
-    family held back only by its weekly floor is a reserve, never out."""
+    """Families with positive evidence of being out for every review kind in `kinds` at every level, by the shared
+    quota decision routing uses (`quota_probe.quota_state` through `review_route.review_states`): a live rate-limit
+    marker, or a fresh reading of every expected install with a pool the family's review would spend below 10%.
+    Expected installs are the ones routing expects: `configured` ({agent: labels}, else the canonical quota config's,
+    read strictly so a broken config raises instead of passing for a missing one), and for a family it does not record,
+    the installs that have a status line. The merge check does not know the reviewed work's level, so a family counts
+    as out only when it is out at every level and with no level (routing-resolver.md decision 6). A missing, stale or
+    partial reading is no evidence, and a family held back only by its weekly floor is a reserve, never out."""
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import quota_probe
     import review_route
     current = current or datetime.now(timezone.utc)
     if configured is None:
-        configured = {agent: set(entry["configs"]) for agent, entry in quota_probe.canonical_config().items()}
-    by_family = {("antigravity" if agent == "agy" else agent): set(labels) for agent, labels in configured.items()}
+        by_family = quota_probe.configured_labels(strict=True)
+    else:
+        by_family = {("antigravity" if agent == "agy" else agent): set(labels) for agent, labels in configured.items()}
     out = None
     for kind in kinds:
-        states = review_route.review_states(text or "", lines, kind + "-review", current=current, configured=by_family)
-        # Evidence needs a configured install: a family the quota config does not record is never shown out by a
-        # reading (a live rate-limit marker still is, as before).
-        found = {family for family, state in states.items() if state == "out"
-                 and (by_family.get(family) or marked(lines, family, current))}
-        out = found if out is None else out & found
+        for level in (None, 1, 2, 3, 4, 5):
+            states = review_route.review_states(text or "", lines, kind + "-review", level, current=current,
+                                                configured=by_family)
+            found = {family for family, state in states.items() if state == "out"}
+            out = found if out is None else out & found
     return out or set()
-
-
-def marked(lines, family, current):
-    """Whether a live rate-limit marker covers `family`: evidence even with no configured install."""
-    from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import quota_probe
-    markers = [line for line in lines if quota_probe.MARKED.fullmatch(line)]
-    return bool(markers) and quota_probe.quota_state(markers, family, current=current) == "out"
 
 
 def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("code", "security")):
@@ -620,14 +614,13 @@ def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("
         if not isinstance(families, dict) or family not in (families.get("authors") or ()):
             return False, f"{family} is not one of the pull request author's families"
         if leased:
-            return open_fallback(family, verdicts_found, kinds)
+            return open_fallback(family, verdicts_found, kinds, families)
         # Only a family routing could pick for review counts (`review_config.review_families`, as `review_route` uses).
         present = set(review_config.review_families(review_config.host_text()))
         if family not in present:
             return False, f"{family} is not a present family"
         others = present - set(families["authors"])
-        out = out_families(quota_probe.status_lines(), text=review_config.host_text(),
-                           kinds=tuple(k for k in kinds if k in ("code", "security", "docs", "ui")))
+        out = out_families(quota_probe.status_lines(), text=review_config.host_text(), kinds=tuple(kinds))
         reachable = sorted(others - out)
         if reachable:
             return False, f"no evidence that {', '.join(reachable)} is out"
@@ -660,17 +653,15 @@ def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("
         return False, "fallback evidence cannot be read"
 
 
-# The whole name word after `Reviewer:`, so a look-alike letter from another script (`Сlaude`) is caught, not skipped.
-REVIEWER_WORD = re.compile(r"Reviewer:\s*([^\s,;:()]+)")
-
-
-def open_fallback(family, verdicts_found, kinds=("code", "security")):
-    """(granted, detail) under an `open` lease (docs/specs/afk-autonomy.md D): each kind's counted head marker either
-    starts its second line with the exact fallback reviewer line of `family`, or carries no fallback reviewer line
-    and the configured review role for its kind (`review_config.read_roles`) names a family other than `family`, so
-    it counts as that family's. No quota evidence, router trigger or two-model condition applies."""
+def open_fallback(family, verdicts_found, kinds=("code", "security"), families=None):
+    """(granted, detail) under a live lease (docs/specs/afk-autonomy.md D): each kind's counted head marker either
+    starts its second line with the exact fallback reviewer line of `family`, or names another family on its second
+    line (`Reviewer: <family>`) that has a posting record at the head and is none of the author families, as the
+    Independence rule requires everywhere (routing-resolver.md decision 9; the role no longer supplies a family).
+    No quota evidence, router trigger or two-model condition applies."""
     import review_config
-    roles = review_config.read_roles(review_config.host_text())
+    authors = set((families or {}).get("authors") or ())
+    posted = (families or {}).get("posted") or set()
     expected, parts = fallback_line(family), []
     for kind in kinds:
         found = verdicts_found.get(kind)
@@ -682,22 +673,14 @@ def open_fallback(family, verdicts_found, kinds=("code", "security")):
             continue
         if any(second.startswith(fallback_line(other)) for other in review_config.FAMILIES):
             return False, f"{kind} marker has a malformed or another family's fallback line"
-        # A docs review with no docs-review owner is the code-review owner's (docs/specs/review-kinds.md 5).
-        role = roles.get(f"{kind} review") or (roles.get("code review") if kind == "docs" else None)
-        # Fold case, spacing and compatibility forms first, so `Reviewer:  Claude` cannot slip past as another name.
-        folded = unicodedata.normalize("NFKC", second).strip()
-        word = REVIEWER_WORD.match(folded)
-        if word and not word.group(1).isascii():
-            return False, f"{kind} marker names a reviewer with letters outside ASCII"
-        # A family name the word starts with counts, so an ASCII disguise (`ClaudeCode`, `Cl-aude`) is that family.
-        letters = "".join(c for c in word.group(1) if c.isalpha()).casefold() if word else ""
-        name = next((f for f in review_config.FAMILIES if letters.startswith(f)), None)
-        if name in review_config.FAMILIES and name != role:
-            return False, f"{kind} marker names the {name} reviewer, not the configured role"
-        if role in review_config.FAMILIES and role != family:
-            parts.append(f"{kind} by the configured {role} role")
-            continue
-        return False, f"{kind} marker lacks the fallback reviewer line"
+        reviewer = reviewer_family(second)
+        if reviewer is None:
+            return False, f"{kind} marker names no reviewing family"
+        if reviewer in authors:
+            return False, f"{kind} marker names an author family without the fallback reviewer line"
+        if reviewer not in posted:
+            return False, f"{kind} marker has no accepted {reviewer} review dispatch at this head"
+        parts.append(f"{kind} by {reviewer}")
     return True, "open lease: " + "; ".join(parts)
 
 
@@ -805,7 +788,8 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
             lines.append(f"BLOCK {kind} review: took the low-risk lane, which no longer applies; post a full {kind} review")
         else:
             lines.append(f"ok    {kind} review: APPROVE ({verdict[1]})")
-    reviewed = [kind for kind in ("code", "security", "docs") if kind in kinds]
+    # Every required kind, ui included, needs an independent reviewer (routing-resolver.md decision 9).
+    reviewed = [kind for kind in ("code", "security", "docs", "ui") if kind in kinds]
     if independent:
         known = {"claude", "codex", "antigravity", "zcode"}
         authors = families.get("authors") if isinstance(families, dict) else None

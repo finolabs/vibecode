@@ -1102,6 +1102,40 @@ class SameFamilyFallbackTest(unittest.TestCase):
         self.assertIn("ok    same-family review: outside a lease, by the recorded same-family security fallback: "
                       "no other family reachable (antigravity, codex)", lines)
 
+    def test_fallback_evidence_holds_at_every_level(self):
+        # Code review of PR 418: merge does not know the level, so a level-bound rule that reads another pool keeps
+        # Antigravity reachable for the fallback, as routing at that level would.
+        from datetime import datetime, timezone, timedelta
+        current = datetime.now(timezone.utc)
+        reset = (current + timedelta(hours=1)).isoformat()
+        agy = [f"Quota agy/default: measured {current.isoformat()}; gemini 5h: 3% remaining, resets {reset}; "
+               f"claude-gpt 5h: 60% remaining, resets {reset}"]
+        plain = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n- codex: levels 1-5\n"
+                 "- antigravity: levels 1-5; roles code-review, security-review\n")
+        ruled = plain.replace("roles code-review", "models claude-opus-5-5-high for code-review, levels 4-5; roles code-review")
+        self.assertIn("antigravity", mc.out_families(agy, current, {"agy": {"default"}}, text=plain, kinds=("code",)))
+        self.assertNotIn("antigravity", mc.out_families(agy, current, {"agy": {"default"}}, text=ruled, kinds=("code",)))
+
+    def test_unconfigured_installs_and_a_broken_config(self):
+        # Code review of PR 418: a family the quota config does not record reads its status lines, as routing does;
+        # a config that turns the probe on but cannot be read refuses instead of passing for a missing one.
+        from datetime import datetime, timezone, timedelta
+        current = datetime.now(timezone.utc)
+        line = (f"Quota codex/default: measured {current.isoformat()}; codex 5h: 79% remaining, resets "
+                f"{(current + timedelta(hours=2)).isoformat()}; codex weekly: 2% remaining, resets "
+                f"{(current + timedelta(days=1)).isoformat()}")
+        self.assertEqual(mc.out_families([line], current, {}), {"codex"})
+        import quota_probe
+        self.installs = {}
+        with patch.object(quota_probe.dr, "read_data", return_value=b"## Quota probe\n\n- Quota probe: on\n"):
+            with self.assertRaises(ValueError):
+                quota_probe.configured_labels(strict=True)
+            ok, lines = self.evaluate()
+        self.assertFalse(ok)
+        self.assertIn("BLOCK same-family review: fallback evidence cannot be read", lines)
+        with patch.object(quota_probe.dr, "read_data", side_effect=FileNotFoundError):
+            self.assertEqual(quota_probe.configured_labels(strict=True), {})
+
     def test_a_weekly_floor_suffix_neither_hides_nor_creates_evidence(self):
         iso = self.iso
         from datetime import timedelta
@@ -1283,8 +1317,10 @@ class RecordedSecurityFallbackTest(unittest.TestCase):
 
 class OpenLeaseFallbackTest(SameFamilyFallbackTest):
     """docs/specs/afk-autonomy.md D and acceptance 7: under a live lease (one mode since 0.3.3,
-    docs/specs/afk-one-mode.md) the fallback needs only the lease, the author's family and the fallback line (or a
-    non-author configured role) on each kind."""
+    docs/specs/afk-one-mode.md) the fallback needs only the lease, an author family and, on each kind, the fallback
+    line or a marker naming another family with its posting record (routing-resolver.md decision 9: the role no
+    longer supplies the family)."""
+    FAMILIES = fam("claude", posted={"codex"})
 
     def setUp(self):
         super().setUp()
@@ -1318,12 +1354,18 @@ class OpenLeaseFallbackTest(SameFamilyFallbackTest):
 
     def test_a_codex_code_review_with_a_same_family_security_review(self):
         self.roles = {"judge": "host", "code review": "codex", "security review": "claude"}
-        data = pr(comments=[comment(marker("code", "APPROVE") + "\nreport by codex"),
+        data = pr(comments=[comment(marker("code", "APPROVE") + "\nReviewer: codex model=x"),
                             comment(marker("security", "APPROVE") + "\n" + self.LINE)], body=ROUTED)
         ok, lines = self.evaluate(data)
         self.assertTrue(ok, lines)
-        self.assertIn("ok    same-family review: open lease: code by the configured codex role; security same family",
-                      lines)
+        self.assertIn("ok    same-family review: open lease: code by codex; security same family", lines)
+        # The role alone no longer names the family, and the named family needs its posting record.
+        data["comments"][0] = comment(marker("code", "APPROVE") + "\nreport by codex")
+        self.assertFalse(self.evaluate(data)[0])
+        data["comments"][0] = comment(marker("code", "APPROVE") + "\nReviewer: codex model=x")
+        ok, lines = self.evaluate(data, families=fam("claude"))
+        self.assertFalse(ok)
+        self.assertIn("BLOCK same-family review: code marker has no accepted codex review dispatch at this head", lines)
         # The security kind's role is the author's own family: its marker without the line refuses.
         data["comments"][1] = comment(marker("security", "APPROVE") + "\nreport")
         self.assertFalse(self.evaluate(data)[0])
@@ -1387,6 +1429,12 @@ class OpenLeaseFallbackTest(SameFamilyFallbackTest):
     def test_one_spent_window_is_evidence_as_it_is_for_routing(self):
         pass
 
+    def test_fallback_evidence_holds_at_every_level(self):
+        pass
+
+    def test_unconfigured_installs_and_a_broken_config(self):
+        pass
+
     def test_the_fallback_runs_whatever_routing_picks(self):
         ok, lines = self.evaluate(families=fam("claude", posted={"codex"}))
         self.assertTrue(ok, lines)
@@ -1438,6 +1486,24 @@ class IndependentMergeTest(unittest.TestCase):
                        "Reviewer: codex, relayed", "Reviewer: codex (relayed)"):
             with self.subTest(second=second):
                 self.assertEqual(mc.reviewer_family(second), "codex")
+
+    def test_a_required_ui_review_needs_an_independent_reviewer(self):
+        # Security review of PR 418: every required kind, ui included, is checked for independence.
+        ui = lambda second: comment(marker("ui", "APPROVE") + "\n" + second)
+        def run_ui(second, families):
+            return mc.evaluate(pr(comments=reviewed("codex") + [ui(second)]), lambda who: who in WRITERS,
+                               adopted=False, independent=True, families=families,
+                               required={"code", "security", "ui"})
+        ok, lines = run_ui("Reviewer: antigravity model=x", fam("claude", posted={"codex", "antigravity"}))
+        self.assertTrue(ok, lines)
+        self.assertIn("ok    independent ui review: different family (antigravity)", lines)
+        for second, families in (("report", fam("claude", posted={"codex"})),
+                                 ("Reviewer: antigravity model=x", fam("claude", posted={"codex"})),
+                                 ("Reviewer: claude model=x", fam("claude", posted={"codex", "claude"}))):
+            with self.subTest(second=second):
+                ok, lines = run_ui(second, families)
+                self.assertFalse(ok)
+                self.assertTrue(any(line.startswith("BLOCK independent ui review") for line in lines), lines)
 
     def test_unknown_family_refuses_and_normal_gate_is_unchanged(self):
         for families in (None, {}, fam(), {"authors": ("unknown",), "posted": set()}, {"authors": ("codex",)},
