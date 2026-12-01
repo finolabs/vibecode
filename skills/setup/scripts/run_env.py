@@ -16,9 +16,15 @@ DENIED = re.compile(r'^(?:LD_|DYLD_|PYTHON|PERL5|RUBY|GIT_)|^(?:BASH_ENV|ENV|NOD
 
 
 def validate_name(name):
-    if not isinstance(name, str) or not NAME.fullmatch(name) or DENIED.search(name):
+    # FNL_STATE_DIR is never forwarded: a child gets FNL_METRICS=off instead (see environment).
+    if not isinstance(name, str) or not NAME.fullmatch(name) or DENIED.search(name) or name == 'FNL_STATE_DIR':
         raise ValueError('refused environment name')
     return name
+
+
+def _metrics_off(source):
+    """fnl_metrics.command_writes_off for this folder: FNL_METRICS off in any case, or FNL_STATE_DIR present at all."""
+    return source.get('FNL_METRICS', '').lower() == 'off' or 'FNL_STATE_DIR' in source
 
 
 def checked_config_dir(value):
@@ -56,7 +62,10 @@ def environment(source=None, names=(), explicit=None):
         raise ValueError('duplicate environment name')
     for name in names:
         validate_name(name)
-    result = {name: source[name] for name in (*BASE_NAMES, *names) if name in source}
+    # FNL_METRICS is reserved for the derived literal `off` below; a named copy never carries the raw value.
+    result = {name: source[name] for name in (*BASE_NAMES, *names) if name in source and name != 'FNL_METRICS'}
+    if _metrics_off(source):
+        result['FNL_METRICS'] = 'off'  # the caller's metrics off switch reaches the child; the override path never does
     for name, value in (explicit or {}).items():
         if name in HOOK_SWITCHES and value == 'off':
             result[name] = 'off'  # A switch may only turn a plugin hook off in the child, never on.

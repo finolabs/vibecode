@@ -69,11 +69,18 @@ class GateTest(unittest.TestCase):
 
     def run_hook(self, payload, raw=None):
         data = raw if raw is not None else json.dumps(payload).encode()
-        written = []
+        written, real_write = [], os.write
         stdin = types.SimpleNamespace(buffer=io.BytesIO(data))
+
+        def write(fd, b):  # capture stdout only; the metrics writer's own file writes pass through
+            if fd != 1:
+                return real_write(fd, b)
+            written.append((fd, b))
+            return len(b)
         with mock.patch.object(sys, 'stdin', stdin), \
-                mock.patch.object(hook.os, 'write', side_effect=lambda fd, b: written.append((fd, b))), \
-                mock.patch.object(hook.signal, 'alarm'), mock.patch.object(hook.signal, 'signal'):
+                mock.patch.object(hook.os, 'write', side_effect=write), \
+                mock.patch.object(hook.signal, 'alarm'), mock.patch.object(hook.signal, 'signal'), \
+                mock.patch.object(hook.signal, 'setitimer') as self.timer:
             code = hook.main()
         self.assertEqual(code, 0)
         return b''.join(b for _, b in written)
@@ -157,6 +164,99 @@ class GateTest(unittest.TestCase):
         self.bash('docker compose up')
         self.bash('ls')
         self.assertEqual(sorted(p for p in self.home.rglob('*')), before)
+
+    # Metric 4 (docs/specs/dashboard-metrics.md, "Gate denials"): one fixed event per denial, with consent only.
+
+    def metrics(self):
+        if str(ROOT / 'scripts') not in sys.path:
+            sys.path.insert(0, str(ROOT / 'scripts'))
+        import fnl_metrics
+        return fnl_metrics
+
+    def snapshot(self):
+        return {p: (p.read_bytes() if p.is_file() else None) for p in self.home.rglob('*')}
+
+    def events(self):
+        return [json.loads(line) for path in sorted((self.root / 'state').glob('events-*.jsonl'))
+                for line in path.read_text().splitlines() if line]
+
+    def test_writes_no_file_with_consent_and_metrics_off(self):
+        self.host('## Heavy jobs\n- Heavy-job gate: on\n')
+        self.metrics().write_consent(90)
+        before = self.snapshot()
+        for value in ('off', 'OFF', 'Off'):
+            with self.subTest(value=value), mock.patch.dict(os.environ, {'FNL_METRICS': value}):
+                self.assertEqual(self.bash('docker compose up'), hook.MESSAGE)
+                self.assertEqual(self.bash('ls'), b'')
+        self.assertEqual(self.snapshot(), before)
+
+    def test_with_consent_a_denial_writes_one_fixed_line_and_nothing_else(self):
+        self.host('## Heavy jobs\n- Heavy-job gate: on\n')
+        self.metrics().write_consent(90)
+        before = self.snapshot()
+        self.assertEqual(self.bash('ls zzmarkerzz'), b'')
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.bash('docker compose up zzmarkerzz'), hook.MESSAGE)
+        after = self.snapshot()
+        changed = {p for p in after if before.get(p, b'') != after[p]}
+        self.assertEqual(len(changed), 1)
+        month = changed.pop()
+        self.assertRegex(month.name, r'^events-\d{4}-\d{2}\.jsonl$')
+        self.assertNotIn(b'zzmarkerzz', month.read_bytes())
+        [event] = self.events()
+        self.assertEqual({k: v for k, v in event.items() if k != 'ts'},
+                         {'event': 'heavy_job', 'sid': 'cli', 'repo': '00000000', 'outcome': 'denied',
+                          'result': 'gate', 'last_wait': 'none', 'wait_s': 0, 'run_s': None, 'queue': None})
+        bound = self.timer.call_args.args
+        self.assertEqual(bound[0], hook.signal.ITIMER_REAL)
+        self.assertTrue(0 < bound[1] <= 0.3)
+
+    def test_a_recording_that_raises_keeps_the_denial(self):
+        self.host('## Heavy jobs\n- Heavy-job gate: on\n')
+        self.metrics().write_consent(90)
+        with mock.patch.object(self.metrics(), 'record_gate_denial', side_effect=RuntimeError('boom')):
+            self.assertEqual(self.bash('docker compose up'), hook.MESSAGE)
+        self.assertEqual(self.events(), [])
+
+    def test_a_recording_that_stalls_past_the_bound_keeps_the_denial(self):
+        self.host('## Heavy jobs\n- Heavy-job gate: on\n')
+        self.metrics().write_consent(90)
+        code = ('import importlib.util, sys, time, unittest; sys.path.insert(0, %r); '
+                'from tests.data_root_fixture import account; account(unittest.TestCase(), %r); '
+                'sys.path.insert(0, %r); import fnl_metrics; '
+                'fnl_metrics.record_gate_denial = lambda: time.sleep(5); '
+                'spec = importlib.util.spec_from_file_location("gate", %r); '
+                'gate = importlib.util.module_from_spec(spec); spec.loader.exec_module(gate); '
+                'raise SystemExit(gate.main())'
+                % (str(ROOT), str(self.home), str(ROOT / 'scripts'), str(ROOT / 'scripts/heavy_gate_hook.py')))
+        payload = json.dumps({'tool_name': 'Bash', 'tool_input': {'command': 'docker compose up'}}).encode()
+        import subprocess
+        import time
+        started = time.monotonic()
+        done = subprocess.run([sys.executable, '-c', code], input=payload, capture_output=True, timeout=30,
+                              env={'PATH': os.environ.get('PATH', '')}, cwd=str(ROOT))
+        self.assertLess(time.monotonic() - started, 4.5)
+        self.assertEqual((done.returncode, done.stdout), (0, hook.MESSAGE))
+        self.assertEqual(self.events(), [])
+
+    def test_no_time_left_in_the_budget_records_nothing(self):
+        self.host('## Heavy jobs\n- Heavy-job gate: on\n')
+        self.metrics().write_consent(90)
+        ticks = iter([0.0])
+        with mock.patch.object(hook.time, 'monotonic', side_effect=lambda: next(ticks, 2.5)), \
+                mock.patch.object(self.metrics(), 'record_gate_denial', side_effect=AssertionError('recorded')):
+            self.assertEqual(self.bash('docker compose up'), hook.MESSAGE)
+        self.timer.assert_not_called()
+        self.assertEqual(self.events(), [])
+
+    def test_a_classification_failure_allows_and_records_nothing(self):
+        self.host('## Heavy jobs\n- Heavy-job gate: on\n')
+        self.metrics().write_consent(90)
+        before = self.snapshot()
+        self.assertEqual(self.bash('env docker compose up'), b'')
+        with mock.patch.object(hook, 'decide', side_effect=RuntimeError('boom')):
+            self.assertEqual(self.bash('docker compose up'), b'')
+        self.assertEqual(self.snapshot(), before)
 
 
 def setup_hook_message():

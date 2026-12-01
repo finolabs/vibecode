@@ -464,14 +464,141 @@ def record(fd, data):
 
 def resource_wait(config, watch=None):
     """None when a start is allowed, else the reason to keep waiting. The memory watch is read at every call."""
+    return resource_wait_kind(config, watch)[0]
+
+
+def resource_wait_kind(config, watch=None):
+    """(reason, kind) to keep waiting, kind `load` or `memory`; (None, None) when the resources allow a start."""
     memory = watch.reason(config) if watch is not None else None
     load = read_load()
     if load is not None and load >= config['load']:
-        return 'load %.1f is at or above %.1f' % (load, config['load'])
+        return 'load %.1f is at or above %.1f' % (load, config['load']), 'load'
     free = read_free_gb()
     if free is not None and free < config['memory_gb']:
-        return 'free memory %.1f GB is below %.1f GB' % (free, config['memory_gb'])
-    return memory
+        return 'free memory %.1f GB is below %.1f GB' % (free, config['memory_gb']), 'memory'
+    return (memory, 'memory') if memory is not None else (None, None)
+
+
+TICKETS = 'heavy-waiting'
+TICKET = re.compile(r'[1-9][0-9]{0,6}', re.ASCII)
+TICKET_MAX_PID = 4194304
+TICKET_SCAN = 200
+QUEUE_CAP = 99
+
+
+def metrics_module():
+    import fnl_metrics
+    return fnl_metrics
+
+
+def enqueue():
+    """(queue, ticket): other live waiters (capped) and this wrapper's ticket, only with metrics consent.
+
+    (None, None) without consent, under the off rule, or when the ticket folder is refused; (None, ticket) when the
+    count is unknown. The ticket is an empty file named by this pid in one owner-checked folder of the anchor."""
+    try:
+        metrics = metrics_module()
+        if metrics.command_writes_off() or not metrics.enabled():
+            return None, None
+    except Exception:
+        return None, None
+    folder = None
+    try:
+        with data_root.anchor_folder(create=True) as anchor:
+            try:
+                os.mkdir(TICKETS, 0o700, dir_fd=anchor)
+            except FileExistsError:
+                pass
+            folder = os.open(TICKETS, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=anchor)
+        info = os.fstat(folder)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise ValueError('ticket folder refused')
+        name = str(os.getpid())
+        handle = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+        try:
+            made = os.fstat(handle)
+        finally:
+            os.close(handle)
+        ticket = (folder, name, made.st_dev, made.st_ino)
+    except Exception:
+        if folder is not None:
+            os.close(folder)
+        return None, None
+    try:
+        return queue_count(folder, name), ticket
+    except Exception:
+        return None, ticket
+
+
+def queue_count(folder, own):
+    """Live tickets of other wrappers, pruning dead ones; None past TICKET_SCAN entries."""
+    count, examined = 0, 0
+    copy = os.dup(folder)
+    try:
+        with os.scandir(copy) as entries:
+            for entry in entries:
+                examined += 1
+                if examined > TICKET_SCAN:
+                    return None
+                name = entry.name
+                if TICKET.fullmatch(name) is None:  # the whole name, ASCII digits only
+                    continue
+                pid = int(name)
+                if pid > TICKET_MAX_PID or name == own:
+                    continue
+                try:
+                    first = os.stat(name, dir_fd=folder, follow_symlinks=False)
+                except FileNotFoundError:  # its wrapper removed it meanwhile
+                    continue
+                if (not stat.S_ISREG(first.st_mode) or first.st_uid != os.getuid()
+                        or stat.S_IMODE(first.st_mode) != 0o600 or first.st_size != 0):
+                    continue
+                try:
+                    os.kill(pid, 0)
+                except PermissionError:
+                    count += 1
+                except ProcessLookupError:
+                    try:
+                        again = os.stat(name, dir_fd=folder, follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    if (again.st_dev, again.st_ino) == (first.st_dev, first.st_ino):
+                        os.unlink(name, dir_fd=folder)
+                else:
+                    count += 1
+    finally:
+        os.close(copy)
+    return min(count, QUEUE_CAP)
+
+
+def dequeue(ticket):
+    """Remove this wrapper's own ticket, only while it is still the file enqueue created, then close the folder."""
+    if ticket is None:
+        return
+    folder, name, device, inode = ticket
+    try:
+        info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+        if (info.st_dev, info.st_ino) == (device, inode):
+            os.unlink(name, dir_fd=folder)
+    except Exception:
+        pass
+    finally:
+        try:
+            os.close(folder)
+        except OSError:
+            pass
+
+
+def record_job(outcome, result, last_wait, wait_s, run_s, queue):
+    """One `heavy_job` usage event through the checked command writer; prints nothing, never raises."""
+    try:
+        def seconds(value):
+            return None if value is None else max(0, min(86400, int(value)))
+
+        metrics_module().record_command('heavy_job', os.getcwd(), outcome=outcome, result=result, last_wait=last_wait,
+                                        wait_s=seconds(wait_s), run_s=seconds(run_s), queue=queue)
+    except Exception:
+        pass
 
 
 # Option arities of the supported CLIs: (long options taking a value, short letters taking a value, boolean options).
@@ -617,10 +744,13 @@ def run(args):
         if number is not None and not (0 < number < 10 ** 7):
             print('heavy_run: times must be positive finite numbers', file=sys.stderr)
             return 2
+    entry = time.monotonic()
     if detached(args.command):
         print('heavy_run: detached launches are refused; wrap a foreground script that starts, tests and tears down', file=sys.stderr)
+        record_job('denied', 'detached', 'none', 0, None, None)
         return 64
     if pause_active():
+        record_job('denied', 'paused', 'none', 0, None, None)
         return refuse_paused()
     config = limits()
     wait = args.wait_seconds if args.wait_seconds is not None else config['wait_minutes'] * 60
@@ -630,49 +760,62 @@ def run(args):
         fd = open_lock()
     except Refused as error:
         print('heavy_run: %s' % error, file=sys.stderr)
+        record_job('denied', 'unsafe-lock', 'none', 0, None, None)
         return 78
-    deadline = time.monotonic() + wait
-    reason = None
-    watch = MemoryWatch()
-    while True:
-        reason = resource_wait(config, watch)
-        if reason is None:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                reason = 'another heavy job holds the lock'
-            else:
-                if previous_group_running(fd):
-                    fcntl.flock(fd, fcntl.LOCK_UN)
-                    reason = 'a heavy job started by a stopped wrapper is still running'
-                elif time.monotonic() > deadline:
-                    fcntl.flock(fd, fcntl.LOCK_UN)
-                    reason = 'the wait cap ended before the start'
+    queue, ticket = enqueue()
+    try:
+        deadline = time.monotonic() + wait
+        reason = None
+        last_wait = 'none'
+        watch = MemoryWatch()
+        while True:
+            reason, wait_kind = resource_wait_kind(config, watch)
+            if reason is None:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    reason, wait_kind = 'another heavy job holds the lock', 'lock'
                 else:
-                    os.ftruncate(fd, 0)
-                    break
-        remaining = deadline - time.monotonic()
-        if remaining > 0:
-            time.sleep(min(args.poll, remaining))
-        if remaining <= 0 or time.monotonic() >= deadline:
-            who = holder()
-            tail = ' (holder: %s, repo %s, %d s running)' % (who['label'], who.get('repo_name') or who.get('repo') or 'unknown',
-                                                           max(0, int(time.time()) - who['started'])) if who else ''
-            print('heavy_run: gave up waiting: %s%s' % (reason, tail), file=sys.stderr)
+                    if previous_group_running(fd):
+                        fcntl.flock(fd, fcntl.LOCK_UN)
+                        reason, wait_kind = 'a heavy job started by a stopped wrapper is still running', 'orphan'
+                    elif time.monotonic() > deadline:
+                        fcntl.flock(fd, fcntl.LOCK_UN)
+                        reason, wait_kind = 'the wait cap ended before the start', 'cap'
+                    else:
+                        os.ftruncate(fd, 0)
+                        break
+            last_wait = wait_kind
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                time.sleep(min(args.poll, remaining))
+            if remaining <= 0 or time.monotonic() >= deadline:
+                who = holder()
+                tail = ' (holder: %s, repo %s, %d s running)' % (who['label'], who.get('repo_name') or who.get('repo') or 'unknown',
+                                                               max(0, int(time.time()) - who['started'])) if who else ''
+                print('heavy_run: gave up waiting: %s%s' % (reason, tail), file=sys.stderr)
+                os.close(fd)
+                record_job('gave-up-memory' if last_wait == 'memory' else 'gave-up-timeout', 'none', last_wait,
+                           time.monotonic() - entry, None, queue)
+                return 75
+        # Second pause check, with the lock held, for a pause that began while this wrapper waited. The spec accepts the
+        # window between this check and the start below (docs/specs/pause.md, "Ordering"): a command that has started is
+        # never touched.
+        if pause_active():
+            fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
-            return 75
-    # Second pause check, with the lock held, for a pause that began while this wrapper waited. The spec accepts the
-    # window between this check and the start below (docs/specs/pause.md, "Ordering"): a command that has started is
-    # never touched.
-    if pause_active():
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
-        return refuse_paused()
+            record_job('denied', 'paused', last_wait, time.monotonic() - entry, None, queue)
+            return refuse_paused()
+    finally:
+        dequeue(ticket)
+    started = time.monotonic()
+    waited = started - entry
     try:
         child = subprocess.Popen(args.command, env=run_env.environment(names=extra), pass_fds=(fd,), start_new_session=True)
     except OSError:
         os.close(fd)
         print('heavy_run: could not start the command', file=sys.stderr)
+        record_job('ran', 'start-failed', last_wait, waited, 0, queue)
         return 127
     record(fd, source(args.label, args.command, max_seconds, child.pid))
 
@@ -710,9 +853,12 @@ def run(args):
                 pass
     finally:
         os.close(fd)
+    ran = time.monotonic() - started
     if timed_out:
         print('heavy_run: stopped after the maximum run time', file=sys.stderr)
+        record_job('ran', 'stopped', last_wait, waited, ran, queue)
         return 124
+    record_job('ran', 'ok' if status == 0 else 'failed', last_wait, waited, ran, queue)
     return status if status >= 0 else 128 - status
 
 

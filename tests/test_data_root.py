@@ -419,6 +419,16 @@ class DataRootCopiesTest(unittest.TestCase):
                         allowed.update(range(node.lineno, node.end_lineno + 1))
                     if isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names):
                         allowed.add(node.lineno)
+            if path.name == "run_env.py":
+                # The off rule's copy and the refusal to forward the override name it (dashboard-metrics.md).
+                for node in ast.parse(source).body:
+                    if isinstance(node, ast.FunctionDef) and node.name in {"_metrics_off", "validate_name"}:
+                        allowed.update(range(node.lineno, node.end_lineno + 1))
+            if path.name == "delegate_env.py":
+                # A legacy saved row naming the override is skipped, never forwarded (dashboard-metrics.md, P3).
+                for node in ast.parse(source).body:
+                    if isinstance(node, ast.FunctionDef) and node.name == "parse_section":
+                        allowed.update(range(node.lineno, node.end_lineno + 1))
             for line, text in enumerate(source.splitlines(), 1):
                 if re.search(r"\.finolabs/vibecode|FNL_STATE_DIR|\btempfile\b", text) and line not in allowed:
                     bad.append((str(path.relative_to(ROOT)), line))
