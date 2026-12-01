@@ -141,7 +141,7 @@ class LedgerTest(unittest.TestCase):
                 self.assertEqual(result.stdout, "")
 
     def records(self):
-        return [json.loads(line) for line in self.path.read_text().splitlines()]
+        return [json.loads(line) for line in self.path.read_text().split("\n") if line]
 
     def set_mode(self, mode):
         (self.path.parent / "host.md").write_text(f"## Delegation mode\n\n{mode}\n")
@@ -310,6 +310,14 @@ class LedgerTest(unittest.TestCase):
 
     def start_kind(self, kind):
         return self.run_ledger(*[kind if a == "implement" else a for a in START]).stdout.strip()
+
+    def test_a_task_label_with_unicode_line_separators_still_finishes(self):
+        # Round 17 of PR 418: a raw U+2028, U+2029 or U+0085 in a label stays inside its one record.
+        args = list(START)
+        args[args.index("--task") + 1] = "label\u2028with\u2029separators\u0085"
+        dispatch = self.run_ledger(*args).stdout.strip()
+        self.run_ledger("finish", dispatch, "--outcome", "rejected", "--reason", "Synthetic fixture")
+        self.assertEqual([(r["event"], r["id"]) for r in self.records()][-2:], [("start", dispatch), ("finish", dispatch)])
 
     def test_review_accept_needs_no_receipt_and_records_a_given_url_as_a_flag(self):
         plain = self.start_kind("review")

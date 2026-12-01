@@ -114,10 +114,12 @@ def finish_lock():
 
 
 def read_lines():
+    # Records are written with ensure_ascii=False, so a label may hold U+2028 or U+0085: split on "\n" only.
     try:
-        return dr.read_data("ledger.jsonl", 16 * 1024 * 1024).decode("utf-8").splitlines()
+        text = dr.read_data("ledger.jsonl", 16 * 1024 * 1024).decode("utf-8")
     except FileNotFoundError:
         return []
+    return [line for line in text.split("\n") if line]
 
 
 def load_away():
