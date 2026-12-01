@@ -61,22 +61,25 @@ def ids(family, text):
 
 
 def parse(text):
-    """{family: {tier: [ids]}} from the table headed `| Tier | ...`; {} unless it is exactly one header naming only
+    """{family: {tier: [ids]}} from the one table headed `| Tier | ...`; {} unless there is exactly one, with one header naming only
     known families, a separator row and the frontier, strong and fast rows in that order, each as wide as the header."""
     if not text:
         return {}
-    rows = None
+    tables, rows = [], None
     for line in text.splitlines():
         stripped = line.strip()
         is_row = stripped.startswith('|') and stripped.endswith('|') and len(stripped) > 1
         cells = [c.strip() for c in stripped[1:-1].split('|')] if is_row else None
-        if rows is None:
-            if cells and cells[0] == 'Tier':
-                rows = [cells]
-            continue
         if cells is None:
-            break
-        rows.append(cells)
+            rows = None
+        elif rows is None:
+            if cells[0] == 'Tier':
+                rows = [cells]
+                tables.append(rows)
+        else:
+            rows.append(cells)
+    # More than one tier table is ambiguous: read none.
+    rows = tables[0] if len(tables) == 1 else None
     if rows is None or len(rows) != 2 + len(TIERS):
         return {}
     header, separator, body = rows[0], rows[1], rows[2:]

@@ -237,6 +237,7 @@ class AgentScanTest(unittest.TestCase):
             "wrong order": lines[:2] + [lines[3], lines[2], lines[4]],
             "unknown column": ["| Tier | Claude Code | Other |"] + lines[1:],
             "extra row": lines[:5] + ["| ultra | x | `d-1` |"],
+            "second table": lines[:5] + [""] + lines[:5],
         }
         for name, rows in broken.items():
             self.assertEqual(scan.mt.load(self.write_table("\n".join(rows) + "\n")), {}, name)
