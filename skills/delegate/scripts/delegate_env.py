@@ -65,6 +65,8 @@ def names_from_host(text, family):
         if not match:
             raise ValueError('invalid environment section')
         agent, name, approval = match.groups()
+        if agent == 'codex' and name == 'CODEX_HOME':
+            continue  # legacy pass-through row: `environment` migrates it to the checked folder form
         if name == 'none':
             if agent in empty or names[agent] or approval:
                 raise ValueError('duplicate environment name')
@@ -79,6 +81,9 @@ def names_from_host(text, family):
     return names[family]
 
 
+LEGACY_CODEX_HOME = re.compile(r'^- codex: CODEX_HOME(?:; approved: yes)?[ \t]*$', re.M)
+
+
 def environment(family, source=None, host_text=None, config_dir=None, codex_home=None):
     if host_text is None:
         try:
@@ -86,6 +91,12 @@ def environment(family, source=None, host_text=None, config_dir=None, codex_home
         except FileNotFoundError:
             host_text = ''
     names = names_from_host(host_text, family)
+    if family == 'codex' and codex_home is None and LEGACY_CODEX_HOME.search(host_text):
+        # Migration (review of PR 420): a `- codex: CODEX_HOME` row once passed the variable through unchecked. It now
+        # selects the inherited folder through the checked folder form, as `--codex-home` does; other families ignore it.
+        inherited = (os.environ if source is None else source).get('CODEX_HOME')
+        if inherited:
+            codex_home = inherited
     if config_dir is not None and family != 'claude':
         raise ValueError('refused config directory')
     if codex_home is not None and family != 'codex':

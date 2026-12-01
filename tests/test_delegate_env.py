@@ -170,9 +170,22 @@ class CodexHomeTest(unittest.TestCase):
         sys.path.insert(0, str(ROOT / 'scripts'))
         import delegate_env
         self.de = delegate_env
-        self.home = Path(tempfile.mkdtemp())
+        self.home = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(__import__('shutil').rmtree, self.home)
         self.home.chmod(0o700)
+        # Trusted scratch (as in test_run_env): the system temporary ancestors may be shared-writable.
+        ancestors = {(p.stat().st_dev, p.stat().st_ino) for p in self.home.parents}
+        original = os.fstat
+        def trusted_scratch(fd):
+            info = original(fd)
+            if (info.st_dev, info.st_ino) in ancestors:
+                fields = list(info)
+                fields[0] &= ~0o022
+                return os.stat_result(fields)
+            return info
+        patch = mock.patch.object(os, 'fstat', side_effect=trusted_scratch)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def test_codex_home_is_set_only_for_the_codex_family(self):
         with mock.patch.dict(os.environ, {'PATH': '/usr/bin:/bin', 'CODEX_HOME': '/elsewhere'}, clear=True):
@@ -196,4 +209,19 @@ class CodexHomeTest(unittest.TestCase):
 
     def test_codex_home_cannot_be_an_approved_pass_through_name(self):
         with self.assertRaises(ValueError):
-            self.de.names_from_host('## Delegate environment\n- codex: CODEX_HOME\n', 'codex')
+            self.de.names_from_host('## Delegate environment\n- claude: CODEX_HOME\n', 'claude')
+
+    def test_a_legacy_codex_home_row_migrates_and_spares_other_families(self):
+        host = '## Delegate environment\n- codex: CODEX_HOME; approved: yes\n- claude: none\n'
+        for family in ('claude', 'codex', 'antigravity'):
+            self.assertEqual(self.de.names_from_host(host, family), [])
+        shared = self.home / 'shared'
+        shared.mkdir(mode=0o777)
+        shared.chmod(0o777)
+        with mock.patch.dict(os.environ, {'PATH': '/usr/bin:/bin', 'CODEX_HOME': str(self.home)}, clear=True):
+            self.assertEqual(self.de.environment('codex', host_text=host)['CODEX_HOME'], str(self.home))
+            self.assertNotIn('CODEX_HOME', self.de.environment('claude', host_text=host))
+            self.assertNotIn('CODEX_HOME', self.de.environment('codex', host_text=''))
+            os.environ['CODEX_HOME'] = str(shared)
+            with self.assertRaises(ValueError):
+                self.de.environment('codex', host_text=host)
