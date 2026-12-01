@@ -1763,6 +1763,20 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         self.assertIsNone(snapshot("claude", "claudeother", "m"))  # no label for that account
         self.assertIsNone(snapshot("nobody", None, "m"))
 
+    def test_codex_named_install_reads_only_its_own_label(self):
+        snapshot = self.ledger.quota_snapshot
+        default = self.entry("codex-rate-limits", [("codex", "5h", 0.3, "2026-11-10T04:00:00Z")])
+        eggs = self.entry("codex-rate-limits", [("codex", "5h", 0.7, "2026-11-10T04:30:00Z")])
+        self.cache({"codex": {"default": default, "eggs": eggs}})
+        self.assertEqual(snapshot("codex", None, "m")["pools"]["codex/5h"]["remaining"], 0.3)
+        self.assertEqual(snapshot("codex", "codex", "m")["pools"]["codex/5h"]["remaining"], 0.3)
+        self.assertEqual(snapshot("codex", "codexeggs", "m")["pools"]["codex/5h"],
+                         {"remaining": 0.7, "reset": "2026-11-10T04:30:00Z"})
+        self.cache({"codex": {"default": default}})
+        self.assertIsNone(snapshot("codex", "codexeggs", "m"))  # never the default login's reading
+        self.assertEqual(self.ledger.quota_labels("codex", "codexdefault"), ())
+        self.assertNotEqual(self.ledger.quota_account("codex", "codexeggs"), self.ledger.quota_account("codex", None))
+
     def test_quota_snapshot_is_none_for_an_unsafe_or_corrupt_cache(self):
         self.cache({"claude": {"default": self.claude_entry()}})
         cache = self.root / "state/quota/quota.json"

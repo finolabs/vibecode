@@ -1258,14 +1258,24 @@ def scorecard_rows(since=None, project=None, model_key=None, runner_key=None):
 
 def quota_account(family, install):
     """The install a dispatch spent: `claude` for the default Claude account, the install name for a labelled one,
-    `default` for Codex and Antigravity."""
+    `default` for the default Codex install and Antigravity, the install name for a named Codex install."""
+    if family == "codex":
+        return "default" if install is None or install == "codex" else install
     if family != "claude":
         return "default"
     return "claude" if install is None or install == "claude" else install
 
 
 def quota_labels(family, account):
-    """The quota cache labels one account may be stored under, in lookup order."""
+    """The quota cache labels one account may be stored under, in lookup order. A named Codex install reads only its
+    own key, never the default login's (`review_route.install_labels`, codex-installs.md)."""
+    if family == "codex":
+        if account == "default":
+            return ("default",)
+        if (isinstance(account, str) and account.startswith("codex") and len(account) > len("codex")
+                and account != "codexdefault"):
+            return (account[len("codex"):],)
+        return ()
     if family != "claude":
         return ("default",)
     if account == "claude":
