@@ -1496,6 +1496,24 @@ class SameFamilyFallbackTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("BLOCK independent code review: a same-family fallback marker needs --fallback-family", lines)
 
+    def test_an_unmeasured_matrix_codex_install_refuses_the_fallback(self):
+        # Codex review of PR 420: a depleted default never stands in for a matrix-listed extra Codex install.
+        from datetime import timedelta
+        import review_config
+        matrix = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n- claude: levels 1-5\n"
+                  "- codex: levels 1-5; roles code-review, security-review\n- codexfinos: levels 1-5\n"
+                  "- antigravity: levels 1-5\n")
+        with patch.object(review_config, "host_text", return_value=RECORDED_FALLBACK + matrix):
+            ok, lines = self.evaluate()  # only the default is recorded and measured
+            self.assertFalse(ok)
+            self.assertIn("BLOCK same-family review: no evidence that codex is out", lines)
+            self.installs["codex"] = {"configs": {"default": None, "finos": "/synthetic/finos"}}
+            self.assertFalse(self.evaluate()[0])  # recorded, but no reading of finos
+            self.out.append(f"Quota codex/finos: measured {self.iso(timedelta(minutes=-5))}; week 7d: 3% remaining, "
+                            f"resets {self.iso(timedelta(days=1))}")
+            ok, lines = self.evaluate()  # both installs depleted
+            self.assertTrue(ok, lines)
+
     def test_partial_or_unknown_evidence_refuses(self):
         from datetime import timedelta
         iso = self.iso
@@ -1779,6 +1797,9 @@ class OpenLeaseFallbackTest(SameFamilyFallbackTest):
         pass
 
     def test_partial_or_unknown_evidence_refuses(self):
+        pass
+
+    def test_an_unmeasured_matrix_codex_install_refuses_the_fallback(self):
         pass
 
 

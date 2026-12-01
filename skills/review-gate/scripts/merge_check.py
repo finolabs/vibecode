@@ -651,13 +651,21 @@ def out_families(evidence, text=None, kinds=("code", "security")):
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import quota_probe
+    import review_config
     import review_route
+    # Every install the matrix can route to must itself be shown out: a depleted default never stands in for an
+    # extra install (`codex<suffix>`, `claude<suffix>`) that has no live reading.
+    matrix = review_config.am.parse(text or "")
+    agents = matrix.agents if review_config.usable(matrix) else {}
+    installs = {family: [labels for agent in agents if review_config.family_of(agent) == family
+                         for labels in [review_route.install_labels(agent)] if labels]
+                for family in review_route.ORDER}
     out = None
     for kind in kinds:
         routes = (kind, "code") if kind in ("ui", "docs") else (kind,)
         for level in (None, 1, 2, 3, 4, 5):
             found = {family for family in review_route.ORDER
-                     if all(quota_probe.live_out(evidence, family, pool) for route in routes
+                     if all(quota_probe.live_out(evidence, family, pool, installs[family]) for route in routes
                             for pool in review_route.review_pools(text or "", family, route, level))}
             out = found if out is None else out & found
     return out or set()

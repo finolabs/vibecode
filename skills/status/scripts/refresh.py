@@ -21,6 +21,7 @@ except ImportError:
     raise ImportError("finolabs-vibecode needs POSIX file APIs (pwd, fcntl) and supports macOS and Linux; on Windows run it under WSL.") from None
 import importlib.util
 import json
+import math
 import os
 import re
 import shlex
@@ -52,6 +53,21 @@ NO_EVENTS = "no events recorded yet"
 ROUTER_SKILL = "coding-router"
 HOOK_GROUP = "finolabs-vibecode"
 AGY_TOOLS = "run_command|write_to_file|replace_file_content|multi_replace_file_content"
+NO_DELEGATE = "the delegate skill is not installed"
+LEDGER_UNREADABLE = "ledger could not be read"
+NO_FINISHED = "no finished runs in this period"
+METRICS_OFF = "metrics are off (FNL_METRICS=off)"
+# Events written by commands, not hooks: kept out of every session-based number.
+SESSIONLESS = ("merge_gate", "merge", "heavy_job")
+SCORECARD_ROWS, QUOTA_ROWS, HEAVY_DAYS = 80, 40, 14
+SCORECARD_KEYS = ("kind", "level", "runner", "model", "effort", "runs", "first_pass", "rework", "escalations", "small")
+QUOTA_KEYS = ("family", "pool", "model", "effort", "pairs", "median_pp", "small")
+QUOTA_REASONS = ("no_snapshot", "stale", "no_later_reading", "window_reset", "overlap")
+# The closed sets of fnl_metrics.py, read from it when it has them.
+BLOCK_REASONS = getattr(fm, "BLOCK_REASONS", ("no-review", "rework-verdict", "independence", "fallback", "router-marker",
+                                              "checks", "write-access", "merge-state", "unknown"))
+HEAVY_OUTCOMES = getattr(fm, "HEAVY_OUTCOMES", ("ran", "gave-up-memory", "gave-up-timeout", "denied"))
+HEAVY_RAN_RESULTS = ("ok", "failed", "stopped", "start-failed")
 
 
 def local_date(ts):
@@ -146,6 +162,134 @@ def judge_metrics(events, route_rows, has_judge_route, ledger_note):
             "followed": {"yes": followed, "validated": len(validated), "share": ratio(followed, len(validated))},
         })
     return block
+
+
+def nearest_rank(values, q):
+    """Nearest-rank percentile on the ascending list: values[ceil(q * n) - 1]; None for no values."""
+    values = sorted(values)
+    if not values:
+        return None
+    return values[min(len(values), max(1, math.ceil(round(q * len(values), 9)))) - 1]
+
+
+def ledger_gap(ledger_note):
+    """The missing reason for a ledger view: the ledger's own failure, else no finished runs."""
+    return ledger_note if ledger_note in (NO_DELEGATE, LEDGER_UNREADABLE) else NO_FINISHED
+
+
+def scorecard_metrics(ledger, start):
+    """Model x effort rows from the ledger's own reader, at most SCORECARD_ROWS in its order; None without rows
+    or with an older ledger that lacks the reader or either display mapping (never a raw model or install)."""
+    if ledger is None or not all(hasattr(ledger, name) for name in ("scorecard_rows", "display_model", "display_runner")):
+        return None
+    rows = ledger.scorecard_rows(since=start.isoformat(), model_key=ledger.display_model, runner_key=ledger.display_runner)
+    if not rows:
+        return None
+    return {"rows": [{key: row[key] for key in SCORECARD_KEYS} for row in rows[:SCORECARD_ROWS]],
+            "effort_unset": sum(row["runs"] for row in rows if row["effort"] == "unset"),
+            "truncated": max(0, len(rows) - SCORECARD_ROWS)}
+
+
+def quota_spend_metrics(ledger, start):
+    """Median pool drop per dispatch from the ledger's own reader, at most QUOTA_ROWS rows; None when no finished
+    run was judged measured or unmeasured, or with an older ledger that lacks the reader or the model mapping.
+    Quota rows carry the closed family word and no runner, so the reader gets no runner_key."""
+    if ledger is None or not all(hasattr(ledger, name) for name in ("quota_rows", "display_model")):
+        return None
+    block = ledger.quota_rows(since=start.isoformat(), model_key=ledger.display_model)
+    unmeasured = {reason: int(block["unmeasured"].get(reason, 0)) for reason in QUOTA_REASONS}
+    measured = int(block["measured"])
+    if measured + sum(unmeasured.values()) == 0:
+        return None
+    rows = block["rows"]
+    return {"rows": [{key: row[key] for key in QUOTA_KEYS} for row in rows[:QUOTA_ROWS]],
+            "measured": measured, "unmeasured": unmeasured, "unreadable": int(block.get("unreadable", 0)),
+            "truncated": max(0, len(rows) - QUOTA_ROWS)}
+
+
+def merge_gate_metrics(events, start):
+    """Merge-check runs, block reasons, approve-to-merge minutes and merges with derived overrides, from every
+    retained event; None when none is a merge_gate or merge event. Merges count once per (repo, pr), the earliest;
+    deduplication and the joins run over all retained events before the period filter. Joins only by repository
+    code and pull request number."""
+    def at(e):
+        return datetime.fromisoformat(e["ts"])
+    all_gates = sorted((e for e in events if e["event"] == "merge_gate"), key=at)
+    counted = {}
+    for m in sorted((e for e in events if e["event"] == "merge"), key=at):
+        counted.setdefault((m["repo"], m["pr"]), m)
+    if not all_gates and not counted:
+        return None
+    gates = [e for e in all_gates if local_date(e["ts"]) >= start]
+    merges = [m for m in counted.values() if local_date(m["ts"]) >= start]
+    weeks = [{"runs": 0, "passed": 0} for _ in range(WEEKS)]
+    reasons = dict.fromkeys(BLOCK_REASONS, 0)
+    for e in gates:
+        w = week_of(local_date(e["ts"]), start)
+        if w is not None:
+            weeks[w]["runs"] += 1
+            weeks[w]["passed"] += e["passed"] is True
+        for reason in set(e["reasons"]):
+            if reason in reasons:
+                reasons[reason] += 1
+    approvals = defaultdict(list)
+    for e in events:
+        if e["event"] == "review" and e["verdict"] == "APPROVE":
+            approvals[(e["repo"], e["pr"])].append(at(e))
+    waits, counts = [], dict(auto=0, owner=0, override=0, unchecked=0)
+    for m in merges:
+        key, when = (m["repo"], m["pr"]), at(m)
+        if m["via"] in ("auto", "owner"):
+            counts[m["via"]] += 1
+        earlier = [g for g in all_gates if (g["repo"], g["pr"]) == key and at(g) < when]
+        if not earlier:
+            counts["unchecked"] += 1
+        elif earlier[-1]["passed"] is False:
+            counts["override"] += 1
+        approved = [a for a in approvals[key] if a < when]
+        if approved:
+            waits.append(int((when - max(approved)).total_seconds() // 60))
+    return {"runs": len(gates), "passed": sum(e["passed"] is True for e in gates),
+            "prs": len({(e["repo"], e["pr"]) for e in gates}), "weeks": weeks, "reasons": reasons,
+            "approve_to_merge": {"n": len(waits), "p50_min": nearest_rank(waits, .5), "p90_min": nearest_rank(waits, .9)},
+            "merges": counts}
+
+
+def heavy_job_metrics(events, today):
+    """Heavy-job outcomes, waits, run times and queue length over the last HEAVY_DAYS local days, oldest day first;
+    None when the window holds no heavy_job event."""
+    first = today - timedelta(days=HEAVY_DAYS - 1)
+    jobs = [e for e in events if e["event"] == "heavy_job" and first <= local_date(e["ts"]) <= today]
+    if not jobs:
+        return None
+    days = [{"date": (first + timedelta(days=i)).isoformat(), "ran": 0, "gave_up": 0, "denied": 0, "peak_queue": None}
+            for i in range(HEAVY_DAYS)]
+    outcomes = dict.fromkeys(HEAVY_OUTCOMES, 0)
+    results = dict.fromkeys(HEAVY_RAN_RESULTS, 0)
+    waits, runs, queues = [], [], []
+    for e in jobs:
+        day = days[(local_date(e["ts"]) - first).days]
+        outcome, queue = e["outcome"], e["queue"]
+        if outcome in outcomes:
+            outcomes[outcome] += 1
+        if outcome == "ran":
+            day["ran"] += 1
+            waits.append(e["wait_s"])
+            if e["run_s"] is not None:
+                runs.append(e["run_s"])
+            if e["result"] in results:
+                results[e["result"]] += 1
+        elif outcome in ("gave-up-memory", "gave-up-timeout"):
+            day["gave_up"] += 1
+        elif outcome == "denied":
+            day["denied"] += 1
+        if type(queue) is int:
+            queues.append(queue)
+            day["peak_queue"] = queue if day["peak_queue"] is None else max(day["peak_queue"], queue)
+    return {"days": days, "outcomes": outcomes, "results": results,
+            "wait_s": {"n": len(waits), "p50": nearest_rank(waits, .5), "p90": nearest_rank(waits, .9)},
+            "run_s": {"n": len(runs), "p50": nearest_rank(runs, .5), "p90": nearest_rank(runs, .9)},
+            "peak_queue": max(queues) if queues else None}
 
 
 def newer_ledger(target):
@@ -457,7 +601,8 @@ def running_metrics(generated, events=(), cwd=None):
     families = {'antigravity': 'agy', 'claude': 'claude', 'codex': 'codex'}
     for process in processes:
         process['not_started_by_coordinator'] = not any(families.get(row['agent']) == process['family'] for row in rows) if not note else False
-    return {'open': rows, 'processes': processes, 'snapshot': snapshot, 'ledger_note': note, 'quota': quota_meters(), 'live': live_sessions(events, generated), **slot_metrics(cwd)}
+    return {'open': rows, 'processes': processes, 'snapshot': snapshot, 'ledger_note': note, 'quota': quota_meters(),
+            'live': live_sessions([e for e in events if e['event'] not in SESSIONLESS], generated),**slot_metrics(cwd)}
 
 
 def progress_metrics(events, running, cwd=None):
@@ -517,10 +662,11 @@ def build(days=WEEKS * 7, cwd=None):
     start = today - timedelta(days=days - 1)
     consent = fm.read_consent()
     recorded_events = fm.read_events()[0]
+    # Command-written events stay out of every session-based number; only their own views read them.
     # A skill or agent line stored under its older `fnl-` name counts under the current name.
     events = [{**e, "name": fm.skill_name(e["name"])} if e["event"] == "skill" and fm.skill_name(e["name"]) else
               {**e, "name": fm.agent_name(e["name"])} if e["event"] == "agent" and fm.agent_name(e["name"]) else e
-              for e in recorded_events if local_date(e["ts"]) >= start]
+              for e in recorded_events if e["event"] not in SESSIONLESS and local_date(e["ts"]) >= start]
     by_sid = defaultdict(list)
     for e in events:
         by_sid[e["sid"]].append(e)
@@ -598,7 +744,7 @@ def build(days=WEEKS * 7, cwd=None):
 
     delegation, first_pass, fp_week, runs, handed_off = None, None, [None] * WEEKS, 0, None
     ledger_note = "the delegate skill is not installed"
-    route_rows, has_judge_route, away = [], False, None
+    route_rows, has_judge_route, away, ledger = [], False, None, None
     if LEDGER.exists():
         try:
             usage_start = min((local_date(e["ts"]) for e in events), default=None)
@@ -612,9 +758,35 @@ def build(days=WEEKS * 7, cwd=None):
                           if r["route_by"] in ("judge", "table")]
             # The away view: counts per lease only; the ledger holds no question or option text.
             away = ledger.away_rows(since=start.isoformat()) if hasattr(ledger, "away_rows") else None
-            ledger_note = "%d runs" % runs if runs else "no finished runs in this period"
+            ledger_note = "%d runs" % runs if runs else NO_FINISHED
         except Exception:
-            delegation, ledger_note = None, "ledger could not be read"
+            delegation, ledger_note = None, LEDGER_UNREADABLE
+    # The four dashboard-metrics blocks are published only with metrics consent and FNL_METRICS not off, checked
+    # once here before any of them is built: without it no builder and no ledger reader runs, whatever is retained.
+    # A failure in one builder leaves only that view empty.
+    scorecard = quota_spend = merge_gate = heavy_jobs = None
+    metrics_on = fm.enabled()
+    off_reason = None if metrics_on else (METRICS_OFF if os.environ.get("FNL_METRICS", "").lower() == "off" else NO_CONSENT)
+    if metrics_on:
+        # The P1 readers go through the tolerant reader, so both blocks still publish when load() or
+        # summary_rows() raised above on a malformed line (quota_spend then counts it as unreadable).
+        if ledger is not None:
+            try:
+                scorecard = scorecard_metrics(ledger, start)
+            except Exception:
+                scorecard = None
+            try:
+                quota_spend = quota_spend_metrics(ledger, start)
+            except Exception:
+                quota_spend = None
+        try:
+            merge_gate = merge_gate_metrics(recorded_events, start)
+        except Exception:
+            merge_gate = None
+        try:
+            heavy_jobs = heavy_job_metrics(recorded_events, today)
+        except Exception:
+            heavy_jobs = None
 
     missing = {}
     for key in ("activity", "router", "use", "load"):
@@ -632,6 +804,14 @@ def build(days=WEEKS * 7, cwd=None):
         missing["reviews"] = why or "no review comment recorded yet"
     if not delegation:
         missing["delegation"] = ledger_note
+    if scorecard is None:
+        missing["scorecard"] = off_reason or ledger_gap(ledger_note)
+    if quota_spend is None:
+        missing["quota_spend"] = off_reason or ledger_gap(ledger_note)
+    if merge_gate is None:
+        missing["merge_gate"] = off_reason or why or "no merge check recorded yet"
+    if heavy_jobs is None:
+        missing["heavy_jobs"] = off_reason or why or "no heavy job recorded in 14 days"
 
     unverified = Counter()
     for row in delegation or []:
@@ -656,6 +836,7 @@ def build(days=WEEKS * 7, cwd=None):
         "relays": relay_metrics(events),
         "accepted_unverified": [{"agent": agent, "count": count} for agent, count in sorted(unverified.items())],
         "judge": judge_metrics(events, route_rows, has_judge_route, ledger_note),
+        "scorecard": scorecard, "quota_spend": quota_spend, "merge_gate": merge_gate, "heavy_jobs": heavy_jobs,
         "reviews": reviews or None, "review_stats": review_stats if groups else None, "activity": activity if events else None,
         "sources": [
             {"name": "hooks", "ok": bool(events), "note": "%d events" % len(events) if events else (why or "")},
