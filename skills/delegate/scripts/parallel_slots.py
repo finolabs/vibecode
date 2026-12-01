@@ -195,7 +195,8 @@ def open_counts(raw, now=None, stale=None, scope=None, other=None):
     """Counts of open dispatches per family; `stale` (a dict) receives the per-family counts of stale ones left out."""
     now = now or datetime.now(timezone.utc)
     starts, finishes, records = {}, set(), {}
-    for line in raw.decode('utf-8').splitlines():
+    # ledger.py writes ensure_ascii=False, so split on "\n" only: a label may hold U+2028 or U+0085.
+    for line in raw.decode('utf-8').split('\n'):
         if not line.strip():
             continue
         record = json.loads(line)

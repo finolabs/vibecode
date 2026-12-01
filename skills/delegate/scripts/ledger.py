@@ -337,9 +337,10 @@ def cmd_bind_head(args):
         import review_route
         root, git_dir, common = git_metadata.checkout_dirs(args.checkout)
         head = review_route.resolve_ref(git_dir, common, "HEAD")
-        kind, _ = review_route.git_object(common, head)
+        kind, body = review_route.git_object(common, head)
         if kind != "commit":
             raise ValueError("not a commit")
+        review_route.commit_parents(body)  # a malformed commit header is never bound (round 18 of PR 418)
         checkout_id = hashlib.sha256(os.fsencode(Path(root).resolve())).hexdigest()
     except Exception:
         sys.exit("ledger: bind-head refused: --checkout must be a git checkout whose HEAD is a commit")

@@ -754,14 +754,25 @@ class LocalEvidenceTest(unittest.TestCase):
             route.author_families(self.checkout, bound(tip, "codex"), base=self.second)
         self.git("reset", "-q", "--hard", self.second)
         parent = f"parent {self.first}\n".encode()
-        commit = b"tree " + b"0" * 40 + b"\n" + parent + parent + b"author a\n\nMerge"
+        tree, people = b"tree " + b"0" * 40 + b"\n", b"author a <a@x> 0 +0000\ncommitter a <a@x> 0 +0000\n"
+        commit = tree + parent + parent + people + b"\nMerge"
         with self.assertRaisesRegex(ValueError, "parents"):
             route.commit_parents(commit)
-        for bad in (b"tree x\nparent nothex\n\nm", b"tree x\nparentx " + b"a" * 40 + b"\n\nm",
-                    b"tree x\n" + b"".join(b"parent %040x\n" % i for i in range(route.MAX_PARENTS + 1)) + b"\nm"):
-            with self.subTest(bad=bad[:30]), self.assertRaisesRegex(ValueError, "parents"):
+        other = b"parent " + b"b" * 40 + b"\n"
+        # Round 18: a parent outside its place after the tree, a missing tree, author or committer, an extra tree
+        # or no message separator refuses too.
+        for bad in (tree + b"parent nothex\n" + people + b"\nm", tree + b"parentx " + b"a" * 40 + b"\n" + people + b"\nm",
+                    tree + b"".join(b"parent %040x\n" % i for i in range(route.MAX_PARENTS + 1)) + people + b"\nm",
+                    tree + parent + people + other + b"\nm", tree + parent + b"author a <a@x> 0 +0000\n" + other
+                    + b"committer a <a@x> 0 +0000\n\nm", parent + tree + people + b"\nm", parent + people + b"\nm",
+                    tree + parent + b"committer a <a@x> 0 +0000\n\nm", tree + parent + people + tree + b"\nm",
+                    tree + parent + people, b"tree x\n" + parent + people + b"\nm"):
+            with self.subTest(bad=bad[-60:]), self.assertRaisesRegex(ValueError, "parents"):
                 route.commit_parents(bad)
-        self.assertEqual(route.commit_parents(b"tree x\n" + parent + b"\nm"), [self.first])
+        self.assertEqual(route.commit_parents(tree + parent + people + b"\nm"), [self.first])
+        self.assertEqual(route.commit_parents(tree + parent + other + people + b"gpgsig x\n y\n\nm"),
+                         [self.first, "b" * 40])
+        self.assertEqual(route.commit_parents(tree + people + b"\n"), [])
 
     def test_delta_reconstruction_counts_toward_the_budget(self):
         # Round-4 review of PR 418: the bytes a delta rebuilds are charged, not only the inflated ones.

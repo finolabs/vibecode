@@ -428,12 +428,18 @@ def trailer_block(message):
 
 
 def commit_parents(commit):
-    """A commit's parents, read once from its header block: at most MAX_PARENTS, each listed once, every `parent` line
-    well formed; anything else refuses, so a malformed commit never passes as a merge."""
-    parents = []
-    for line in commit.split(b"\n\n", 1)[0].split(b"\n"):
-        if not line.startswith(b"parent"):
-            continue
+    """A commit's parents, read from a header block in git's order: one `tree` line first, then every `parent` line,
+    then `author` and `committer`, then a blank line before the message. At most MAX_PARENTS, each listed once and well
+    formed; a misplaced or extra `tree` or `parent` line, a missing tree, author or committer, or no message separator
+    refuses, so a malformed commit never passes as a merge (round 18 of PR 418)."""
+    if b"\n\n" not in commit:
+        raise ValueError("malformed commit parents")
+    lines = commit.split(b"\n\n", 1)[0].split(b"\n")
+    if not re.fullmatch(rb"tree [0-9a-f]{40}", lines[0]):
+        raise ValueError("malformed commit parents")
+    parents, position = [], 1
+    while position < len(lines) and lines[position].startswith(b"parent"):
+        line = lines[position]
         # Checked as each line is read, so the cap holds before any list grows past it.
         if not re.fullmatch(rb"parent [0-9a-f]{40}", line) or len(parents) >= MAX_PARENTS:
             raise ValueError("malformed commit parents")
@@ -441,6 +447,11 @@ def commit_parents(commit):
         if parent in parents:
             raise ValueError("malformed commit parents")
         parents.append(parent)
+        position += 1
+    rest = lines[position:]
+    if (len(rest) < 2 or not rest[0].startswith(b"author ") or not rest[1].startswith(b"committer ")
+            or any(line.startswith((b"tree", b"parent")) for line in rest)):
+        raise ValueError("malformed commit parents")
     return parents
 
 
