@@ -1305,7 +1305,7 @@ class DashboardScriptTest(unittest.TestCase):
         self.assertEqual(len(shaded), 6)
         self.assertTrue(all(m['text'].strip().endswith('%') for m in shaded))
         self.assertEqual(len([m for m in cells if 'none' in m['cls'].split()]), 32)
-        bars = [m for m in out['picture'] if m['tag'] == 'i' and m['cls'] == 'open' and m['disclosure'] is None]
+        bars = [m for m in out['picture'] if m['tag'] == 'i' and 'open' in m['cls'].split() and m['disclosure'] is None]
         self.assertEqual(len(bars), 2)
         self.assertEqual([m['style'].get('background') for m in bars], [None, None])
         self.assertEqual(out['panels'][0]['text'].split('show the data as tables')[0].count('n<5'), 4)
@@ -1351,6 +1351,21 @@ class DashboardScriptTest(unittest.TestCase):
         for line in lines:
             self.assertEqual(line['attrs']['role'], 'group')
             self.assertTrue(line['attrs']['aria-label'].startswith(line['text'].strip() + '. '))
+
+    def test_quota_bars_use_a_signed_scale_and_mark_a_negative_median(self):
+        data = self.sample()
+        base = data['quota_spend']['rows'][0]
+        data['quota_spend']['rows'] = [dict(base, model='up', effort='high', median_pp=7.2, pairs=6, small=False),
+                                       dict(base, model='down', effort='high', median_pp=-7.2, pairs=5, small=False),
+                                       dict(base, model='half', effort='low', median_pp=-3.6, pairs=8, small=False)]
+        out = self.render_freshness(data)
+        rows = [m for m in self.marks(out, 'r') if isinstance(m.get('spec'), dict) and m['spec'].get('title', '').startswith('pool ')]
+        self.assertEqual([r['attrs']['aria-label'].split('. ')[0] for r in rows],
+                         ['up · high, 7.2 pp', 'down · high, -7.2 pp', 'half · low, -3.6 pp'])
+        bars = [next(m for m in out['picture'][out['picture'].index(r):] if m['tag'] == 'i') for r in rows]
+        self.assertEqual([b['style']['width'] for b in bars], ['100%', '100%', '50%'])
+        self.assertEqual([b['style']['background'] for b in bars], ['var(--p)', 'var(--p2)', 'var(--p2)'])
+        self.assertEqual(['neg' in b['cls'].split() for b in bars], [False, True, True])
 
     def test_metrics_grids_let_a_wide_heatmap_scroll_inside_its_own_container(self):
         css = PAGE.read_text()

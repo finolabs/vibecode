@@ -850,12 +850,13 @@
     if (!q || !Array.isArray(q.rows)) return null;
     var un = q.unmeasured || {}, unmeasured = UNMEASURED.reduce(function (sum, key) { return sum + count(un[key]); }, 0);
     var rows = q.rows.slice(0, 8);
-    var mx = Math.max.apply(null, rows.map(function (r) { return Math.max(0, Number(r.median_pp) || 0); }).concat([0])) || 1;
+    /* A signed scale: each bar is sized by its absolute median against the largest one; a negative median (quota rose) gets the second colour. */
+    var mx = Math.max.apply(null, rows.map(function (r) { return Math.abs(Number(r.median_pp) || 0); }).concat([0])) || 1;
     var bars = rows.length ? h("div", "hb", rows.map(function (r) {
-      var value = Number(r.median_pp) || 0, bar = h("i", r.small ? "open" : "");
+      var value = Number(r.median_pp) || 0, bar = h("i", [r.small ? "open" : "", value < 0 ? "neg" : ""].join(" ").trim());
       var name = r.model + " · " + r.effort, shown = r.small ? "n<5" : value.toFixed(1) + " pp";
-      bar.style.width = (Math.max(0, value) / mx * 100) + "%";
-      if (!r.small) bar.style.background = "var(--p)";
+      bar.style.width = (Math.abs(value) / mx * 100) + "%";
+      if (!r.small) bar.style.background = value < 0 ? "var(--p2)" : "var(--p)";
       return named(tipOn(h("div", "r", [t("span", "n", name), h("span", "trk", [bar, t("span", "v", shown)])]),
         {title: "pool " + String(r.pool).slice(0, 60), rows: [["pairs", count(r.pairs)], ["median drop", value.toFixed(1) + " pp"]],
           items: ["includes any interactive use of that install"]}), "group", name + ", " + shown);
