@@ -530,10 +530,25 @@ def choices():
 REVIEW_ROLES = ('code-review', 'security-review', 'navigator', 'advisor', 'ui-review', 'docs-review')
 
 
-def recommend(table=None):
-    """Read-only: matrix lines for the present families (never an extra install), the review roles to the strongest
-    family other than the coordinator's and plan to the strongest planner, by the plugin's tier table."""
+def parse_works(entries, helpers):
+    """{helper: [types]} from repeated `<helper>=<type>,<type>` answers; only a present helper the matrix accepts."""
+    works = {}
+    names = {h['name'] for h in helpers if h['present'] is True}
+    for entry in entries or ():
+        name, _, types = entry.partition('=')
+        items = [t.strip() for t in types.split(',') if t.strip()]
+        if name not in names or name in works or not items or any(t not in am.TYPES for t in items):
+            raise ValueError('works')
+        works[name] = items
+    return works
+
+
+def recommend(table=None, works_entries=()):
+    """Read-only: matrix lines for the present families (never an extra install unless the user gave it work types),
+    the review roles to the strongest family other than the coordinator's and plan to the strongest planner, by the
+    plugin's tier table, and the work types the user named (none by default)."""
     picked = choices()
+    works = parse_works(works_entries, picked['helpers'])
     table = mt.load() if table is None else table
     present = [h['family'] for h in picked['helpers'] if h['name'] == h['family'] and h['present'] is True]
     coordinator = picked['coordinator']
@@ -554,7 +569,9 @@ def recommend(table=None):
         roles = {f: [] for f in present}
         roles[reviewers[0]].extend(REVIEW_ROLES)
         roles[planner].append('plan')
-        lines = [f'{f}: levels 1-5' + (f"; roles {', '.join(roles[f])}" if roles[f] else '') for f in present]
+        names = present + [name for name in works if name not in present]
+        lines = [f'{f}: levels 1-5' + (f"; works on {', '.join(works[f])}" if f in works else '') +
+                 (f"; roles {', '.join(roles[f])}" if roles.get(f) else '') for f in names]
         build_values(lines, 'host', 'yes')
         result.update(recommend=True, judge='host', lines=lines,
                       reasons={'review': f'{reviewers[0]} is the strongest family other than the coordinator\'s',
@@ -579,7 +596,8 @@ def main(argv=None):
         commands.add_parser('show')
         commands.add_parser('candidates')
         commands.add_parser('choices')
-        commands.add_parser('recommend')
+        recommend_parser = commands.add_parser('recommend')
+        recommend_parser.add_argument('--works', action='append', default=[], metavar='HELPER=TYPES')
         args = parser.parse_args(argv)
         if args.action == 'show':
             return show()
@@ -590,7 +608,7 @@ def main(argv=None):
             print(json.dumps(choices(), separators=(',', ':')))
             return 0
         if args.action == 'recommend':
-            print(json.dumps(recommend(), separators=(',', ':')))
+            print(json.dumps(recommend(works_entries=args.works), separators=(',', ':')))
             return 0
         if args.action == 'validate':
             print(am.render(build_values(args.line, args.judge, args.consent)), end='')

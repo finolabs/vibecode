@@ -643,6 +643,23 @@ class MatrixSetupTest(unittest.TestCase):
         code, out, err = self.cli('preview', '--judge', 'host', '--consent', 'yes', *args)
         self.assertEqual(code, 0, err)
 
+    def test_recommend_adds_named_work_types_and_an_extra_install(self):
+        self.inventory([('Claude Code', 'yes'), ('Codex', 'yes'), ('Antigravity', 'no')])
+        (self.home / '.claude-work').mkdir()
+        with mock.patch('subprocess.run', side_effect=AssertionError('command run')):
+            code, out, err = self.cli('recommend', '--works', 'claudework=frontend,design,video,three-d',
+                                      '--works', 'codex=transcription')
+        self.assertEqual(code, 0, err)
+        lines = json.loads(out)['lines']
+        self.assertEqual(lines[0], 'claude: levels 1-5; roles plan')
+        self.assertTrue(lines[1].startswith('codex: levels 1-5; works on transcription; roles code-review'))
+        self.assertEqual(lines[2], 'claudework: levels 1-5; works on frontend, design, video, three-d')
+        args = [a for line in lines for a in ('--line', line)]
+        self.assertEqual(self.cli('validate', '--judge', 'host', '--consent', 'yes', *args)[0], 0)
+        for bad in ('antigravity=video', 'claudeother=video', 'claude=painting', 'claude=', 'claude=a,b,c,d,e'):
+            code, out, _ = self.cli('recommend', '--works', bad)
+            self.assertEqual((code, out), (1, ''), bad)
+
     def test_recommend_has_nothing_for_a_single_family_or_no_table(self):
         self.inventory([('Claude Code', 'yes'), ('Codex', 'no'), ('Antigravity', 'unverified')])
         (self.home / '.claude-work').mkdir()
