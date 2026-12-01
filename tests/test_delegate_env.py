@@ -225,3 +225,16 @@ class CodexHomeTest(unittest.TestCase):
             os.environ['CODEX_HOME'] = str(shared)
             with self.assertRaises(ValueError):
                 self.de.environment('codex', host_text=host)
+
+    def test_an_inactive_or_conflicting_legacy_row_selects_nothing(self):
+        inactive = ('<!-- ## Delegate environment\n- codex: CODEX_HOME -->\n'
+                    '## Delegate environment\n- claude: none\n\n## Other\n- codex: CODEX_HOME\n')
+        with mock.patch.dict(os.environ, {'PATH': '/usr/bin:/bin', 'CODEX_HOME': str(self.home)}, clear=True):
+            self.assertNotIn('CODEX_HOME', self.de.environment('codex', host_text=inactive))
+            self.assertNotIn('CODEX_HOME', self.de.environment('codex', host_text='- codex: CODEX_HOME\n'))
+            crlf = '## Delegate environment\r\n- codex: CODEX_HOME\r\n'
+            self.assertEqual(self.de.environment('codex', host_text=crlf)['CODEX_HOME'], str(self.home))
+        for conflict in ('- codex: CODEX_HOME\n- codex: CODEX_HOME\n', '- codex: none\n- codex: CODEX_HOME\n',
+                         '- codex: CODEX_HOME\n- codex: none\n'):
+            with self.subTest(conflict=conflict), self.assertRaises(ValueError):
+                self.de.parse_section('## Delegate environment\n' + conflict, 'claude')

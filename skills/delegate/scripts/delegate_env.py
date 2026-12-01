@@ -31,6 +31,11 @@ class Parser(argparse.ArgumentParser):
 
 
 def names_from_host(text, family):
+    return parse_section(text, family)[0]
+
+
+def parse_section(text, family):
+    """(approved names for `family`, whether the active section holds the legacy `- codex: CODEX_HOME` row)."""
     if family not in FAMILIES:
         raise ValueError('refused family')
     # Documentation is never an opt-in; unterminated comments fail closed.
@@ -51,13 +56,13 @@ def names_from_host(text, family):
     lines = text.splitlines()
     headings = [i for i, line in enumerate(lines) if line.rstrip() == '## Delegate environment']
     if not headings:
-        return []
+        return [], False
     if len(headings) != 1:
         raise ValueError('duplicate section')
     begin = headings[0] + 1
     end = next((i for i in range(begin, len(lines)) if lines[i].startswith('## ')), len(lines))
     names = {f: [] for f in FAMILIES}
-    empty = set()
+    empty, legacy = set(), False
     for line in lines[begin:end]:
         if not line.strip():
             continue
@@ -66,7 +71,10 @@ def names_from_host(text, family):
             raise ValueError('invalid environment section')
         agent, name, approval = match.groups()
         if agent == 'codex' and name == 'CODEX_HOME':
-            continue  # legacy pass-through row: `environment` migrates it to the checked folder form
+            if legacy or 'codex' in empty:
+                raise ValueError('duplicate environment name')
+            legacy = True  # legacy pass-through row: `environment` migrates it to the checked folder form
+            continue
         if name == 'none':
             if agent in empty or names[agent] or approval:
                 raise ValueError('duplicate environment name')
@@ -78,10 +86,9 @@ def names_from_host(text, family):
         if run_env.SENSITIVE.search(name) and not approval:
             raise ValueError('missing individual approval')
         names[agent].append(name)
-    return names[family]
-
-
-LEGACY_CODEX_HOME = re.compile(r'^- codex: CODEX_HOME(?:; approved: yes)?[ \t]*$', re.M)
+    if legacy and 'codex' in empty:
+        raise ValueError('duplicate environment name')
+    return names[family], legacy
 
 
 def environment(family, source=None, host_text=None, config_dir=None, codex_home=None):
@@ -90,8 +97,8 @@ def environment(family, source=None, host_text=None, config_dir=None, codex_home
             host_text = dr.read_data('host.md').decode('utf-8')
         except FileNotFoundError:
             host_text = ''
-    names = names_from_host(host_text, family)
-    if family == 'codex' and codex_home is None and LEGACY_CODEX_HOME.search(host_text):
+    names, legacy = parse_section(host_text, family)
+    if family == 'codex' and codex_home is None and legacy:
         # Migration (review of PR 420): a `- codex: CODEX_HOME` row once passed the variable through unchecked. It now
         # selects the inherited folder through the checked folder form, as `--codex-home` does; other families ignore it.
         inherited = (os.environ if source is None else source).get('CODEX_HOME')
