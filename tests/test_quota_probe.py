@@ -154,6 +154,24 @@ class ParsersTest(unittest.TestCase):
         bad["command"]["data"]["groups"][0]["name"] = "arbitrary provider text"
         self.assertEqual(qp.parse_agy(bad)[0]["name"], "other")
 
+    def test_a_disabled_bucket_is_skipped(self):
+        # agy /usage reports a window that does not apply now as `"disabled": true` with no reset (seen since
+        # 28/11/2026): the other buckets still parse, and the disabled one records no pool.
+        data = self.fixture("agy")
+        buckets = data["command"]["data"]["groups"][0]["buckets"]
+        kept = len([b for g in data["command"]["data"]["groups"] for b in g["buckets"]])
+        buckets.append({"id": "3p-5h", "window": "5h", "disabled": True, "remaining_fraction": 1})
+        groups = qp.parse("agy", json.dumps(data), MEASURED)
+        self.assertEqual(len(groups), kept)
+        buckets[-1]["disabled"] = False
+        with self.assertRaises(qp.ShapeError):
+            qp.parse("agy", json.dumps(data), MEASURED)
+        only = self.fixture("agy")
+        only["command"]["data"]["groups"] = [{"name": "Gemini Models", "buckets": [
+            {"id": "3p-5h", "window": "5h", "disabled": True, "remaining_fraction": 1}]}]
+        with self.assertRaises(qp.ShapeError):
+            qp.parse("agy", json.dumps(only), MEASURED)
+
     def test_unresolvable_zone_is_unverified(self):
         bad = self.fixture("claude")
         bad["result"] = bad["result"].replace("Asia/Saigon", "Invalid/Zone")

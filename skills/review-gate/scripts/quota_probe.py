@@ -9,6 +9,7 @@ except ImportError:
 import hashlib
 import json
 import math
+from decimal import Decimal, ROUND_FLOOR
 import os
 try:
     import pwd
@@ -81,6 +82,12 @@ def number(value, maximum=1):
     return value
 
 
+def remaining(used):
+    """The remaining fraction for a used percent, computed in decimal so 90% used is stored as exactly 0.1, not as
+    the 0.09999999999999998 that float subtraction gives; every threshold then compares the raw stored fraction."""
+    return float((100 - Decimal(repr(number(used, 100)))) / 100)
+
+
 def group(name, window, fraction, reset):
     if window not in {"5h", "weekly", "unknown"}:
         raise ShapeError("window")
@@ -112,8 +119,16 @@ def parse_agy(data, measured=None):
         for bucket in pool["buckets"]:
             if bucket["window"] not in {"5h", "weekly"}:
                 raise ShapeError("window")
+            if "disabled" in bucket:
+                # A window that does not apply now (the 5-hour limit while the weekly one is spent) comes as
+                # `"disabled": true` with no reset: skip it, record no pool, never evidence either way.
+                if bucket["disabled"] is not True:
+                    raise ShapeError("disabled")
+                continue
             result.append(group(names.get(pool["name"], "other"), bucket["window"],
                                 bucket["remaining_fraction"], bucket["reset_time"]))
+    if not result:
+        raise ShapeError("groups")
     return bounded_resets(result, measured)
 
 
@@ -159,7 +174,7 @@ def parse_claude(data, measured=None):
             raise ShapeError("date")
         name = "session" if period == "session" else "week-all" if family == "all models" else "week-model"
         result.append(group(name, "5h" if name == "session" else "weekly",
-                            1 - number(float(used), 100) / 100, stamp(min(dates))))
+                            remaining(float(used)), stamp(min(dates))))
     if not result:
         raise NoLimitsError("no-limits")
     names = [item["name"] for item in result]
@@ -181,7 +196,7 @@ def parse_codex(data, measured=None):
             raise ShapeError("window")
         epoch = number(bucket["resetsAt"], 253402300799)
         result.append(group("codex", {300: "5h", 10080: "weekly"}.get(minutes, "unknown"),
-                            1 - number(bucket["usedPercent"], 100) / 100,
+                            remaining(bucket["usedPercent"]),
                             stamp(datetime.fromtimestamp(epoch, timezone.utc))))
     return bounded_resets(result, measured)
 
@@ -226,10 +241,17 @@ def config():
     return canonical_config()
 
 
-def canonical_config():
-    """Read recorded installs for display; this alone never authorizes execution."""
+def canonical_config(*, inventory=False, strict=False):
+    """Read recorded installs for display; this alone never authorizes execution.
+
+    With `inventory`, every agent the config lists appears with its installs, even one whose executable still needs a
+    confirmation (the installs routing and the merge check expect; routing-resolver.md decision 4), so an incomplete
+    enabled config is never taken for an absent family. With `strict`, a config that cannot be read raises
+    ValueError instead of reading as none; a missing file is still no config."""
     try:
         text = dr.read_data("host.md").decode()
+        if strict and len(re.findall(r"^## Quota probe\s*$", text, re.M)) > 1:
+            raise ValueError("duplicate quota section")
         # Preserve non-CR/LF separators while locating the section so they
         # cannot disappear before configuration values are validated.
         guarded = text.translate(str.maketrans({char: "\0" for char in "\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"}))
@@ -268,6 +290,9 @@ def canonical_config():
             parse_floors(values["Weekly floor"], agents, folders)
         result = {}
         for agent in agents:
+            if inventory:
+                result[agent] = {"configs": folders if agent == "claude" else {"default": None}}
+                continue
             if "Resolved " + agent not in values:
                 continue  # Legacy records need a new preview and confirmation.
             resolved = values["Resolved " + agent]
@@ -283,7 +308,11 @@ def canonical_config():
                              "configs": folders if agent == "claude" else {"default": None}}
             result[agent]["resolved"] = values["Resolved " + agent]
         return result
-    except (OSError, ValueError, KeyError, UnicodeError):
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, KeyError, UnicodeError) as error:
+        if strict:
+            raise ValueError("quota config invalid") from error
         return {}
 
 
@@ -515,6 +544,16 @@ def state_folder(*, create=False, writer=False, read_only=False):
         yield folder
 
 
+def unique_keys(pairs):
+    """`object_pairs_hook` that refuses a JSON object repeating a key, so an ambiguous cache is never read."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate key")
+        result[key] = value
+    return result
+
+
 def read_json(folder, name):
     # Check privacy on the descriptor actually read, never on a separate stat.
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
@@ -527,7 +566,7 @@ def read_json(folder, name):
         while len(data) <= LIMIT:
             chunk = os.read(fd, min(4096, LIMIT + 1 - len(data)))
             if not chunk:
-                return json.loads(data)
+                return json.loads(data, object_pairs_hook=unique_keys)
             data.extend(chunk)
         raise ValueError("file too large")
     finally:
@@ -538,10 +577,11 @@ def write_json(folder, name, value):
     dr.atomic_write(folder, name, json.dumps(value, allow_nan=False, separators=(",", ":")).encode())
 
 
-def read_cache(folder, repair=False):
+def read_cache(folder, repair=False, strict=False):
     # Status reads raise on an unsafe, capped or unparsable file. On-demand readings
     # pass repair=True: nothing here trusts the content, cadence comes from backoff.json,
-    # and the reading's atomic write replaces the file.
+    # and the reading's atomic write replaces the file. A strict read (the merge check's
+    # fallback evidence) also raises on content of the wrong shape instead of reading none.
     try:
         data = read_json(folder, "quota.json")
     except FileNotFoundError:
@@ -568,8 +608,18 @@ def read_cache(folder, repair=False):
                     if set(item) != {"name", "window", "remaining_fraction", "reset_time"} or item["name"] not in NAMES[agent]:
                         raise ValueError("group")
                     group(item["name"], item["window"], item["remaining_fraction"], item["reset_time"])
+                # What each parser guarantees, so a cache that breaks it is contradictory evidence: Claude has one
+                # `session` and one `week-all` pool (`week-model` may repeat); Codex has one pool per window.
+                # Antigravity repeats a pool name across its buckets by design.
+                names = [item["name"] for item in entry["groups"]]
+                windows = [item["window"] for item in entry["groups"]]
+                if (agent == "claude" and (names.count("session") > 1 or names.count("week-all") > 1)) \
+                        or (agent == "codex" and len(windows) != len(set(windows))):
+                    raise ValueError("repeated group")
         return data
-    except (ValueError, TypeError, KeyError, AttributeError):
+    except (ValueError, TypeError, KeyError, AttributeError) as error:
+        if strict:
+            raise ValueError("cache shape") from error
         return {}  # content that fails validation counts as no reading; the next reading replaces it
 
 
@@ -884,10 +934,8 @@ def limited_until(agent, marked, cache, current):
     if any(timestamp(e["measured"]) > started for e in entries):
         return None
     # Only depleted pools supply a reset; unrelated weekly pools cannot extend it.
-    # Ignore percent-to-fraction round-off at exactly 10% without changing parsers.
-    resets = [timestamp(g["reset_time"]) for e in entries for g in e["groups"]
-              if g["remaining_fraction"] < .1
-              and not math.isclose(g["remaining_fraction"], .1, rel_tol=0, abs_tol=1e-15)]
+    # The parsers store a used percent's remainder exactly (`remaining`), so the raw fraction is compared as is.
+    resets = [timestamp(g["reset_time"]) for e in entries for g in e["groups"] if g["remaining_fraction"] < .1]
     reset = min(resets) if resets else None
     end = reset if reset and current < reset <= started + timedelta(hours=5) else started + timedelta(hours=1)
     return end if current < end <= started + timedelta(hours=5) else None
@@ -919,10 +967,223 @@ def no_limits(folder):
         return set()
 
 
-def status_lines():
+# The one quota decision every consumer asks (docs/specs/routing-resolver.md): review and implementation routing,
+# the startup summary and the merge check's same-family fallback evidence. It reads `status_lines` output only.
+OUT_PERCENT = 10  # a pool below this whole percent remaining is spent: the install is out, for routing and evidence
+CLAUDE_POOLS = {"week-all"}  # the pools a Claude install's runs are judged on; `session` and `week-model` never exclude
+STATES = ("ok", "unknown", "reserve", "out")
+READING = re.compile(r"Quota (claude|codex|agy)/([^:]+): measured ([^;]+); (.+)")
+POOL = re.compile(r"([a-zA-Z0-9_-]+) ([^:;]+): (\d+(?:\.\d)?)% remaining, resets ([^ ;]+)")
+MARKED = re.compile(r"Quota (claude|codex|agy): rate-limit marker ([^;]+); out of quota until ([^ ]+) \(advisory\)")
+UNLIMITED = re.compile(r"Quota claude/([^:]+): no plan limits \(no reading\)")
+
+
+def _agent(family):
+    return "agy" if family == "antigravity" else family
+
+
+def install_state(body, measured, family, pool=None, current=None):
+    """One install's state from the text after `measured <time>; ` of its status line.
+
+    `unknown`: the reading is stale, from the future or unparsable. `out`: a pool the run spends is below
+    `OUT_PERCENT`; for Antigravity with no known model pool (`pool` None: the `app`, unset or default model) only when
+    every bucket of every pool is (several buckets can share a pool name), and `unknown` when some are. `reserve`: not out, and a weekly pool it spends is below the user's
+    weekly floor (a routing preference, never evidence). `ok` otherwise."""
+    current = current or now()
+    if "unverified" in body or "reset passed at" in body:
+        return "unknown"
+    floor = re.search(r"; weekly floor (\d+)%(?= \(|$)", body)
+    body = re.sub(r"; weekly floor \d+%(?= \(|$)", "", body)
+    pools = [POOL.fullmatch(part) for part in body.split("; ")]
+    try:
+        if not pools or not all(pools) or not fresh({"measured": measured, "groups": [
+                {"window": p[2], "reset_time": p[4]} for p in pools]}, current):
+            return "unknown"
+    except (ValueError, TypeError):
+        return "unknown"
+    if family == "claude":
+        spent = [p for p in pools if p[1] in CLAUDE_POOLS]
+    elif family == "antigravity" and pool is not None:
+        spent = [p for p in pools if p[1] == pool]
+    else:
+        spent = pools
+    if not spent:
+        return "unknown" if family == "antigravity" and pool is not None else "ok"
+    low = [p for p in spent if float(p[3]) < OUT_PERCENT]
+    if family == "antigravity" and pool is None:
+        if low and len(low) == len(spent):
+            return "out"
+        if low:
+            return "unknown"
+    elif low:
+        return "out"
+    weekly = max(OUT_PERCENT, int(floor[1])) if floor else OUT_PERCENT
+    if any(p[2] == "weekly" and float(p[3]) < weekly for p in spent):
+        return "reserve"
+    return "ok"
+
+
+def quota_state(lines, family, *, pool=None, labels=None, configured=None, current=None):
+    """`ok`, `unknown`, `reserve` or `out` for one family (or the one install `labels` names) from status lines.
+
+    Out: a live rate-limit marker, or every expected install out. Expected installs: `configured` when it names any
+    (the canonical quota config's labels of the family, which `configured_labels` reads), else the installs that have
+    a status line. A missing reading is `unknown`. The family's state is the best of its installs: `ok`, then
+    `unknown`, then `reserve`, then `out`."""
+    current = current or now()
+    agent = _agent(family)
+    if agent not in SOURCES:
+        return "unknown"
+    readings, unlimited_labels = {}, set()
+    for line in lines:
+        marker = MARKED.fullmatch(line)
+        if marker:
+            try:
+                if marker[1] == agent and timestamp(marker[2]) <= current < timestamp(marker[3]):
+                    return "out"
+            except ValueError:
+                pass
+            continue
+        unlimited = UNLIMITED.fullmatch(line)
+        if unlimited and agent == "claude":
+            # A live "no plan limits" record wins over a cached reading of the same install, which it supersedes.
+            readings[unlimited[1]] = "ok"
+            unlimited_labels.add(unlimited[1])
+            continue
+        match = READING.fullmatch(line)
+        if match and match[1] == agent and match[2] not in unlimited_labels:
+            state = install_state(match[4], match[3], family, pool, current)
+            readings[match[2]] = state if match[2] not in readings else max(
+                readings[match[2]], state, key=STATES.index)
+    if labels is not None:
+        # One install known under several labels (`route_pick`: `default` or `claude`): the labels that have a line.
+        expected = {label for label in labels if label in readings} or set(labels)
+    elif configured:
+        expected = set(configured)
+    else:
+        expected = set(readings)
+    if not expected:
+        return "unknown"
+    states = [readings.get(label, "unknown") for label in expected]
+    return min(states, key=STATES.index)
+
+
+# The merge check's same-family fallback evidence (docs/specs/routing-resolver.md decision 12, owner decision
+# 01/12/2026): a live reading the coordinator took right before routing the review, never an inference from cache
+# state. Every state this cannot read as plainly successful leaves the family not out.
+FRESH_EVIDENCE = timedelta(minutes=15)
+BACKOFF_ERRORS = {"", "unfinished", "unverified", "no-limits", "prompt", "timeout", "output-limit", "execution"}
+
+
+def live_evidence(current=None):
+    """A strict snapshot for `live_out`: the canonical config's installs (every recorded agent), the cache, the
+    backoff records, the rate-limit markers and the time `host.md` last changed. An unreadable or malformed file
+    raises ValueError or OSError; a missing state folder raises FileNotFoundError (no evidence)."""
+    current = current or now()
+    configs = canonical_config(inventory=True, strict=True)
+    # Agents whose live read this request would refuse: the probe is off, the install's executable is not
+    # confirmed, or the program changed since setup. Their cached readings are never evidence.
+    confirmed = config()
+    refused = set()
+    for agent in configs:
+        entry = confirmed.get(agent)
+        if entry is None or program_change(entry) is not None:
+            refused.add(agent)
+    with state_folder(read_only=True) as folder:
+        cache = read_cache(folder, strict=True)
+        try:
+            backoffs = read_json(folder, "backoff.json")
+        except FileNotFoundError:
+            backoffs = {}
+        if not isinstance(backoffs, dict) or backoffs.keys() - SOURCES.keys():
+            raise ValueError("backoff")
+        for labels in backoffs.values():
+            if not isinstance(labels, dict):
+                raise ValueError("backoff")
+            for label, entry in labels.items():
+                if (not LABEL.fullmatch(label) or not isinstance(entry, dict)
+                        or set(entry) != {"retry_after", "error"} or entry["error"] not in BACKOFF_ERRORS):
+                    raise ValueError("backoff")
+                timestamp(entry["retry_after"])
+        markers = limit_markers(folder)
+    try:
+        with dr.data_folder(".") as root:
+            changed = datetime.fromtimestamp(os.stat("host.md", dir_fd=root, follow_symlinks=False).st_mtime,
+                                             timezone.utc)
+    except FileNotFoundError:
+        changed = None
+    return {"current": current, "configs": configs, "cache": cache, "backoffs": backoffs, "markers": markers,
+            "config_changed": changed, "refused": refused}
+
+
+def live_out(evidence, family, pool=None):
+    """Whether `family` is shown out for a run that spends `pool` (Antigravity's model pool; None: every bucket must
+    be spent): a live rate-limit marker, or every install the config records for it has a successful reading (its
+    backoff record says no error) measured within FRESH_EVIDENCE, not in the future and after the config last
+    changed, with a pool the run spends below OUT_PERCENT of its raw remaining fraction. Anything else is not out."""
+    agent, current = _agent(family), evidence["current"]
+    marked = evidence["markers"].get(agent)
+    if marked and limited_until(agent, marked, evidence["cache"], current):
+        return True
+    labels = (evidence["configs"].get(agent) or {}).get("configs") or {}
+    changed = evidence["config_changed"]
+    if not labels or changed is None or agent in evidence.get("refused", ()):
+        # no recorded install, no proof of when the config last changed, or a live read this request refuses
+        return False
+    for label in labels:
+        entry = evidence["cache"].get(agent, {}).get(label)
+        record = evidence["backoffs"].get(agent, {}).get(label)
+        if entry is None or record is None or record["error"] != "":
+            return False
+        measured = timestamp(entry["measured"])
+        if (not current - FRESH_EVIDENCE <= measured <= current or not fresh(entry, current)
+                or measured <= changed):  # strictly after the config's last change
+            return False
+        groups = entry["groups"]
+        if agent == "claude":
+            spent = [g for g in groups if g["name"] in CLAUDE_POOLS]
+        elif agent == "agy" and pool is not None:
+            spent = [g for g in groups if g["name"] == pool]
+        else:
+            spent = groups
+        low = [g for g in spent if exact_percent(g["remaining_fraction"]) < OUT_PERCENT]
+        if not spent or not low or (agent != "codex" and agent != "claude" and pool is None and len(low) != len(spent)):
+            return False
+    return True
+
+
+def configured_labels(strict=False):
+    """{family: labels} of the installs the canonical quota config records, for `quota_state`'s `configured`.
+
+    One snapshot lists every agent the config records, confirmed or not, for routing and the merge check alike; a
+    family the config does not record reads its installs from the status lines. With `strict` (the merge check's
+    fallback evidence) a config that cannot be read raises ValueError, so a broken config is never taken for a
+    missing one."""
+    return {("antigravity" if agent == "agy" else agent): set(entry["configs"])
+            for agent, entry in canonical_config(inventory=True, strict=strict).items()}
+
+
+def exact_percent(fraction):
+    """A stored remaining fraction as an exact decimal percent, with no rounding: the parsers store a used percent's
+    remainder exactly (`remaining`), so every threshold comparison, display and evidence alike, sees the raw value
+    (0.1 is 10, 0.0999999999999 is below 10)."""
+    return Decimal(repr(float(fraction))) * 100
+
+
+def percent_text(fraction):
+    """A remaining fraction as the percent a status line prints: the validated reading's own decimal value
+    (`repr`, exact, no float multiplication), rounded down to one decimal. Every threshold (`OUT_PERCENT`, a weekly
+    floor) is a whole percent, so the printed value is below a threshold exactly when the reading is."""
+    tenths = int((exact_percent(fraction) * 10).to_integral_value(rounding=ROUND_FLOOR))
+    return f"{tenths // 10}%" if tenths % 10 == 0 else f"{tenths // 10}.{tenths % 10}%"
+
+
+def status_lines(strict=False):
+    """The status lines every quota consumer reads. `strict` (the merge check's fallback evidence) raises ValueError
+    on unreadable or malformed state, so it never reads as no reading; a missing state folder is still no reading."""
     try:
         with state_folder(read_only=True) as folder:
-            cache = read_cache(folder)
+            cache = read_cache(folder, strict=strict)
             limits = limit_markers(folder)
             unlimited = no_limits(folder)
         lines = [f"Quota claude/{label}: no plan limits (no reading)" for label in sorted(unlimited)]
@@ -936,14 +1197,18 @@ def status_lines():
                 current = now()
                 pools = "; ".join(f"{g['name']} {g['window']}: " +
                                   (f"reset passed at {g['reset_time']}" if timestamp(g['reset_time']) <= current else
-                                   f"{g['remaining_fraction']:.0%} remaining, resets {g['reset_time']}")
+                                   f"{percent_text(g['remaining_fraction'])} remaining, resets {g['reset_time']}")
                                   for g in entry["groups"])
                 floor = floors.get(f"{agent}/{label}")
                 lines.append(f"Quota {agent}/{label}: measured {entry['measured']}; {pools}" +
                              (f"; weekly floor {floor}%" if floor else "") +
                              (" (unverified: reset passed or future measurement)" if not fresh(entry, current) else ""))
         return lines or ["Quota: unverified (no reading)."]
-    except (OSError, ValueError, TypeError, KeyError):
+    except FileNotFoundError:
+        return ["Quota: unverified (no reading)."]
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        if strict:
+            raise ValueError("quota state unreadable") from error
         return ["Quota: unverified (no reading)."]
 
 

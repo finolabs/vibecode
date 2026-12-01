@@ -47,22 +47,26 @@ With --independent during a live away lease, MERGE OK also writes a receipt
 0.3.3 afk has one mode and `afk.py check` no longer reads it
 (docs/specs/afk-one-mode.md).
 
-With --independent, independent_families uses review_route.author_family's
-head-bound local ledger and consistent base..head commit trailers, and the
-canonical review_config roles for both reviewing families. No family is inferred
-from a GitHub login (agents may share a login), a PR body or a comment's prose.
-Missing/conflicting authorship or an unassigned reviewing role refuses; evaluate
-requires each reviewing family to differ from the author. Configured roles are
-route evidence, not proof that the assigned agent actually posted: following the
-route and associating each posted marker with that run remain agent judgment,
-advisory. This flag does not establish trusted authors, local test results or
-Tier 3 path eligibility; those are the afk caller's separate gates.
+With --independent (docs/specs/routing-resolver.md), independent_families reads the
+pull request's author families from review_route.author_families: every family the
+local ledger binds to a commit in base..head (an implementation finish with --head or
+`ledger.py bind-head`), the head bound, each commit's trailers inside that set. Each
+counted marker's second line must name its reviewing family (`Reviewer: <family>`),
+the local ledger must hold an accepted review dispatch of that family whose
+`reviewed_head` is the head and whose finish recorded `review_posted`, on every
+required kind (ui included), and that family must be none of the author families.
+No family is inferred from a GitHub login (agents may share a login), a PR body, a
+comment's prose or the family routing would pick now, so quota recovery or a role
+change never flips the verdict for an unchanged comment. Missing or conflicting
+authorship, a marker that names no family and a review with no posting record
+refuse. This flag does not establish trusted authors, local test results or Tier 3
+path eligibility; those are the afk caller's separate gates.
 
 With --fallback-family <family> as well, under a live away lease the fallback
-needs only the lease, <family> as the author's family, and for each kind either a
-counted marker whose second line starts with the exact fallback reviewer line or,
-inside this branch only, a marker without any fallback line whose kind's
-configured review role names a family other than <family>; no quota evidence,
+needs only the lease, <family> as one of the author families, and for each kind either a
+counted marker whose second line starts with the exact fallback reviewer line or a
+marker naming another family (`Reviewer: <family>`) that has a posted, accepted
+review dispatch at the head and is none of the author families; no quota evidence,
 router trigger or two-model condition applies (docs/specs/afk-autonomy.md D; afk
 has one mode since 0.3.3, docs/specs/afk-one-mode.md).
 
@@ -70,10 +74,12 @@ Outside a lease, current-head markers from the author's own family count only
 when the canonical host config's `## Reviews` section records
 `- Same-family security fallback: yes (YYYY-MM-DD)` (set in setup; owner decision
 17/11/2026, `review-gate` "Who reviews") and all of these hold
-(docs/specs/afk-per-project.md D): <family> is the author's family; every other present family
-has positive evidence of being out (a fresh reading for every configured install (measured no later than now,
-with every group reset still ahead), with every pool below the routing floor, or a live rate-limit
-marker; no reading or a partial one is no evidence); and each counted
+(docs/specs/afk-per-project.md D): <family> is one of the author families; every other present
+family has positive evidence of being out by the shared quota decision routing uses
+(quota_probe.quota_state through review_route.review_states: a live rate-limit marker, or a
+fresh reading for every configured install (measured no later than now, with every group reset
+still ahead) with a pool its review of that kind would spend below 10%; no reading or a partial
+one is no evidence, and a family held back only by its weekly floor is a reserve, not out); and each counted
 marker's second line starts with the exact fallback reviewer line. When an
 enforcer script or instruction file changed, each kind also needs approvals at
 the head from two different models, each named as ` model=<name>` right after
@@ -107,7 +113,6 @@ import re
 import subprocess
 import sys
 import time
-import unicodedata
 from datetime import datetime, timezone
 
 MARKER = re.compile(
@@ -145,8 +150,6 @@ ENFORCERS = {'afk.py', 'data_root.py', 'parallel_slots.py', 'secret_patterns.py'
              'auto_gate.py', 'mode.py', 'judge.py', 'log_scan.py', 'route_task.py', 'brief_check.py', 'assignments.py',
              'away_lease.py', 'away_gate_hook.py', 'afk_stop_hook.py', 'afk_permit_hook.py',
              'project_store.py', 'project_progress.py', 'afk_overlay.py'}
-INSTRUCTION_FILES = {'claude.md', 'agents.md', 'skill.md'}
-FLOOR = 10  # percent remaining below which a pool is out, as review_route.blocked_families reads it
 
 
 def fallback_line(family):
@@ -166,9 +169,56 @@ def fallback_model(second, family):
     return match[1].casefold() if match else None
 
 
+# A marker comment's own number, from the comment URL GitHub returns; it ties the marker to its dispatch.
+COMMENT_URL = re.compile(r"https://github\.com/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/pull/[1-9][0-9]{0,9}"
+                         r"#issuecomment-([1-9][0-9]{0,19})")
+# The model a marker's second line names: one ` model=<name>` field on it.
+MARKER_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}")
+# A `model=` field after any boundary (start, whitespace or punctuation), so no spelling hides one.
+MODEL_FIELD = re.compile(r"(?<![A-Za-z0-9_.:-])model=([^\s;,()]*)")
+
+
+def marker_model(second):
+    """(model in lower case or None, refusal or None): no ` model=` field is a valid omission; a malformed value or
+    more than one field is ambiguous evidence and refuses."""
+    fields = MODEL_FIELD.findall(second) if isinstance(second, str) else []
+    if not fields:
+        return None, None
+    if len(fields) > 1 or not MARKER_MODEL.fullmatch(fields[0]):
+        return None, "its model= field is malformed or repeated"
+    return fields[0].casefold(), None
+
+
+def comment_id(comment):
+    url = comment.get("url")
+    match = COMMENT_URL.fullmatch(url) if isinstance(url, str) else None
+    return int(match[1]) if match else None
+
+
+def tied(families, cid, family, second, model_required=False):
+    """(dispatch id, None) when the counted marker's own comment `cid` was recorded by an accepted, posted review
+    dispatch of `family` at the head (`review_route.posted_reviews`) whose model, when the marker names one and the
+    dispatch recorded one, is the marker's; with `model_required` (the two-model rule) both must name the same model.
+    Else (None, the refusal) (routing-resolver.md decision 9)."""
+    reviews = families.get("reviews") if isinstance(families, dict) else None
+    record = reviews.get((cid, family)) if reviews is not None and cid is not None else None
+    if record is None:
+        return None, f"no accepted {family} review dispatch at this head"
+    named, refusal = marker_model(second)
+    if refusal:
+        return None, refusal
+    recorded = record[0].casefold() if isinstance(record[0], str) and record[0] else None
+    if model_required and (named is None or recorded is None):
+        return None, f"the {family} dispatch or its marker names no model"
+    if named and recorded and recorded != named:
+        return None, f"the {family} dispatch that recorded it ran another model"
+    return record[1], None
+
+
 def head_markers(pr, can_write):
-    """Every counted marker for the head, by kind: [(verdict, createdAt, second line)], read like `verdicts`."""
-    found = {kind: [] for kind in KIND_ORDER}  # ui markers are read but never count for the fallback
+    """Every counted marker for the head, by kind: [(verdict, createdAt, second line, comment id)], read like
+    `verdicts`."""
+    found = {kind: [] for kind in KIND_ORDER}
     for comment in pr["comments"]:
         first = (comment.get("body") or "").split("\n", 1)[0].strip()
         match = MARKER.fullmatch(first)
@@ -178,26 +228,35 @@ def head_markers(pr, can_write):
         if sha != pr["headRefOid"] or not can_write(login(comment)):
             continue
         second = ((comment.get("body") or "").split("\n") + ["", ""])[1].rstrip("\r")
-        found[kind].append((verdict, comment.get("createdAt") or "", second))
+        found[kind].append((verdict, comment.get("createdAt") or "", second, comment_id(comment)))
     return found
 
 
-def two_models(markers, family, kinds=("code", "security")):
+def two_models(markers, family, kinds=("code", "security"), families=None):
     """(granted, detail): each kind has head approvals from two different models, every counted marker of the kind
-    names its model on the fallback line, and the latest marker of each model is APPROVE (on a tie, REWORK wins)."""
+    names its model on the fallback line, and the latest marker of each model is APPROVE (on a tie, REWORK wins) and
+    is tied to its own dispatch of that model (`tied`); the two models' markers never share a dispatch."""
     for kind in kinds:
         latest = {}
-        for verdict, created, second in markers.get(kind, []):
+        for verdict, created, second, cid in markers.get(kind, []):
             model = fallback_model(second, family)
             if model is None:
                 return False, f"a {kind} fallback marker names no model"
             current = latest.get(model)
             if current is None or created > current[1] or (created == current[1] and verdict == "REWORK"):
-                latest[model] = (verdict, created)
-        if any(verdict != "APPROVE" for verdict, _ in latest.values()):
+                latest[model] = (verdict, created, second, cid)
+        if any(item[0] != "APPROVE" for item in latest.values()):
             return False, f"a {kind} model's latest verdict is not APPROVE"
         if len(latest) < 2:
             return False, f"an enforcer script or instruction file changed; {kind} needs approvals from two models"
+        dispatches = set()
+        for verdict, created, second, cid in latest.values():
+            dispatch, refusal = tied(families, cid, family, second, model_required=True)
+            if refusal:
+                return False, f"a {kind} model's marker: {refusal}"
+            dispatches.add(dispatch)
+        if len(dispatches) < len(latest):
+            return False, f"the {kind} models' markers share one dispatch"
     return True, "two models approved each kind"
 
 TIMEOUT = 60  # seconds for each gh call
@@ -228,6 +287,19 @@ REGULAR = "100644"  # the only git mode a docs file may have on each side: no sy
 TEST_FOLDERS = {"tests", "test", "evals"}
 STATUSES = {"added", "modified", "removed", "renamed"}
 FLOOR_CAP = 3  # files named per class on the kinds line
+
+
+def instruction_path(name):
+    """Whether the review floor classes `name` as an instruction, or its file name is an instruction name wherever it
+    sits (a nested `AGENTS.md` under `scripts/` too): the two-model rule's scope (routing-resolver.md 12)."""
+    if not isinstance(name, str) or not name:
+        return False
+    parts = name.casefold().split("/")
+    base, folders = parts[-1], parts[:-1]
+    # Instruction names and folders are checked first, so a code or test folder elsewhere in the path never masks
+    # them (`rules/scripts/review.md`, `scripts/AGENTS.md`).
+    return (base in INSTRUCTION_NAMES or bool(INSTRUCTION_FILE.fullmatch(base)) or "rules" in folders
+            or any(part in INSTRUCTION_FOLDERS for part in folders) or path_class(name)[0] == "instruction")
 
 
 def path_class(name):
@@ -336,7 +408,7 @@ def login(node):
 
 
 def verdicts(pr, can_write):
-    """Latest counted verdict per kind for the head: {kind: (verdict, createdAt, lane, second line)}."""
+    """Latest counted verdict per kind for the head: {kind: (verdict, createdAt, lane, second line, comment id)}."""
     head = pr["headRefOid"]
     latest = {}
     for comment in pr["comments"]:
@@ -352,7 +424,7 @@ def verdicts(pr, can_write):
         # On a tie the REWORK wins, so the check never passes on ordering luck.
         if current is None or created > current[1] or (created == current[1] and verdict == "REWORK"):
             second = ((comment.get("body") or "").split("\n") + ["", ""])[1].rstrip("\r")
-            latest[kind] = (verdict, created, bool(lane), second)
+            latest[kind] = (verdict, created, bool(lane), second, comment_id(comment))
     return latest
 
 
@@ -531,7 +603,9 @@ def added_kinds(body):
 
 
 def independent_families(pr, kinds=("code", "security")):
-    """Reuse canonical role/route evidence; unknown fails closed, never guess a family."""
+    """{"authors": the pull request's verified author families, "posted": families with an accepted review dispatch at
+    the head}, from the local ledger and the commits (docs/specs/routing-resolver.md decisions 8 and 9); None when
+    either cannot be read. Never a routing pick: who would review now is not who reviewed."""
     from pathlib import Path
     # Standard-library modules load first, so a new sibling file can never shadow them inside this gate.
     import struct
@@ -540,57 +614,53 @@ def independent_families(pr, kinds=("code", "security")):
     try:
         import review_route
         import review_config
-        author = review_route.author_family(Path.cwd(), base=pr.get("baseRefOid"), head=pr["headRefOid"])
-        # The families routing would pick for this author from the same inputs `review_route` uses (assigned role, else
-        # the capability fallback, with cached quota readings); a same-family pick means no other family is present. Who posted a marker stays a caller duty.
-        import quota_probe
-        # A weekly floor is a routing preference, not absence: a family between 10% and its floor can still review, so
-        # strip the floor suffix as `out_families` does, or a posted independent review would block with no way through.
-        lines = [re.sub(r"; weekly floor \d+%(?= \(|$)", "", line) for line in quota_probe.status_lines()]
-        rows = review_route.route(author, review_config.host_text(), lines, kinds=tuple(kinds))
-        result = {"author": author, **{kind: row[0] for kind, row in zip(kinds, rows)}}
-        if any(value not in review_config.FAMILIES for value in result.values()):
+        # One ledger snapshot for both checks, so a line appended between them cannot pair an older author set with a
+        # newer review (round 15 of PR 418).
+        ledger_text = review_route.read_ledger()
+        authors = review_route.author_families(Path.cwd(), ledger_text, base=pr.get("baseRefOid"), head=pr["headRefOid"])
+        reviews = review_route.posted_reviews(pr["headRefOid"], ledger_text)
+        posted = {family for _, family in reviews}
+        if not authors or any(f not in review_config.FAMILIES for f in (*authors, *posted)):
             raise ValueError("unknown family")
-        return result
+        return {"authors": tuple(authors), "posted": posted, "reviews": reviews}
     except (ImportError, OSError, ValueError, KeyError, TypeError, IndexError, struct.error, zlib.error):
         return None
 
 
-def out_families(lines, current=None, configured=None):
-    """Families with positive evidence of being out: a live rate-limit marker, or a fresh reading for every
-    configured install (`configured`: {agent: labels}, from the canonical quota config) with every pool below the
-    floor and a reset ahead. A missing, stale, partial or unreadable reading is no evidence."""
+# The reviewing family a counted marker names on its second line: the first word after `Reviewer: `, exactly one of
+# the known families in lower case and ASCII, followed by the end, a space or punctuation (routing-resolver.md 9).
+RECORDED_REVIEWER = re.compile(r"Reviewer: (claude|codex|antigravity|zcode)(?=$|[ ;,(])")
+
+
+def reviewer_family(second):
+    """The family a marker's second line names as its reviewer, or None."""
+    if not isinstance(second, str) or not second.isascii():
+        return None
+    match = RECORDED_REVIEWER.match(second)
+    return match[1] if match else None
+
+
+def out_families(evidence, text=None, kinds=("code", "security")):
+    """Families shown out for every review kind in `kinds` at every level by live evidence (`quota_probe.live_out`
+    over a `quota_probe.live_evidence` snapshot; routing-resolver.md decision 12): a live rate-limit marker, or a
+    successful reading of every install the config records, taken within 15 minutes, with a pool the review would
+    spend below 10%. The merge check does not know the reviewed work's level, so a family counts as out only when it
+    is out at every level and with no level, for every model the matrix could run (`review_route.review_pools`). A
+    docs or ui review can route as a code review, so it needs the family out on both routes. Anything else is not
+    out; this never infers a state from cache leftovers."""
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import quota_probe
-    current = current or datetime.now(timezone.utc)
-    if configured is None:
-        configured = {agent: set(entry["configs"]) for agent, entry in quota_probe.canonical_config().items()}
-    out, installs = set(), {}
-    for line in lines:
-        marker = re.fullmatch(r"Quota (claude|codex|agy): rate-limit marker ([^;]+); out of quota until ([^ ]+) \(advisory\)", line)
-        if marker:
-            if quota_probe.timestamp(marker[2]) <= current < quota_probe.timestamp(marker[3]):
-                out.add("antigravity" if marker[1] == "agy" else marker[1])
-            continue
-        match = re.fullmatch(r"Quota (claude|codex|agy)/([^:]+): measured ([^;]+); (.+)", line)
-        if not match:
-            continue
-        age = (current - quota_probe.timestamp(match[3])).total_seconds()
-        # A user's weekly floor is a routing preference, not evidence of being out: drop its suffix, keep the floor here.
-        body = re.sub(r"; weekly floor \d+%(?= \(|$)", "", match[4])
-        pools = [re.fullmatch(r"([a-zA-Z0-9_-]+) ([^:;]+): (\d+)% remaining, resets ([^ ;]+)", part)
-                 for part in body.split("; ")]
-        depleted = (age >= 0 and bool(pools) and all(pools)
-                    and quota_probe.fresh({"measured": match[3], "groups": [
-                        {"window": p[2], "reset_time": p[4]} for p in pools]}, current)
-                    and all(int(p[3]) < FLOOR and quota_probe.timestamp(p[4]) > current for p in pools))
-        installs.setdefault(match[1], {})[match[2]] = installs.get(match[1], {}).get(match[2], True) and depleted
-    for agent, labels in installs.items():
-        expected = configured.get(agent)
-        if expected and set(labels) >= set(expected) and all(labels[label] for label in expected):
-            out.add("antigravity" if agent == "agy" else agent)
-    return out
+    import review_route
+    out = None
+    for kind in kinds:
+        routes = (kind, "code") if kind in ("ui", "docs") else (kind,)
+        for level in (None, 1, 2, 3, 4, 5):
+            found = {family for family in review_route.ORDER
+                     if all(quota_probe.live_out(evidence, family, pool) for route in routes
+                            for pool in review_route.review_pools(text or "", family, route, level))}
+            out = found if out is None else out & found
+    return out or set()
 
 
 def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("code", "security")):
@@ -608,16 +678,17 @@ def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("
         # Outside a lease only the recorded `## Reviews` choice opens the fallback (owner decision 17/11/2026).
         if not leased and not review_config.security_fallback(review_config.host_text()):
             return False, "no live away lease"
-        if not isinstance(families, dict) or families.get("author") != family:
-            return False, f"{family} is not the pull request author's family"
+        if not isinstance(families, dict) or family not in (families.get("authors") or ()):
+            return False, f"{family} is not one of the pull request author's families"
         if leased:
-            return open_fallback(family, verdicts_found, kinds)
+            return open_fallback(family, verdicts_found, kinds, families)
         # Only a family routing could pick for review counts (`review_config.review_families`, as `review_route` uses).
         present = set(review_config.review_families(review_config.host_text()))
         if family not in present:
             return False, f"{family} is not a present family"
-        others = present - {family}
-        reachable = sorted(others - out_families(quota_probe.status_lines()))
+        others = present - set(families["authors"])
+        out = out_families(quota_probe.live_evidence(), text=review_config.host_text(), kinds=tuple(kinds))
+        reachable = sorted(others - out)
         if reachable:
             return False, f"no evidence that {', '.join(reachable)} is out"
         listed = files()
@@ -626,15 +697,22 @@ def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("
                 for entry in listed):
             return False, "changed files could not be read"
         names = [entry["filename"] for entry in listed] + [str(entry.get("previous_filename") or "") for entry in listed]
-        # The per-family dispatch contracts left `agents.md` for `references/agents/` (PR 333) and stay as sensitive.
-        sensitive = any(name.rsplit("/", 1)[-1].casefold() in ENFORCERS | INSTRUCTION_FILES
-                        or name.casefold().startswith("skills/delegate/references/agents/") for name in names)
+        # An enforcer script, or any path the review floor classes as an instruction (`path_class`, rename sources
+        # included: `rules/`, agent definitions, skill text), needs two models.
+        sensitive = any(name and (name.rsplit("/", 1)[-1].casefold() in ENFORCERS or instruction_path(name))
+                        for name in names)
         expected = fallback_line(family)
         for kind in kinds:
             found = verdicts_found.get(kind)
             second = found[3] if found and len(found) > 3 else ""
             if not (second == expected or second.startswith(expected + " ")):
                 return False, f"{kind} marker lacks the fallback reviewer line"
+        # Every counted fallback marker needs its own posting record at the head (routing-resolver.md 9-10).
+        for kind in kinds:
+            found = verdicts_found.get(kind)
+            _, refusal = tied(families, found[4] if len(found) > 4 else None, family, found[3])
+            if refusal:
+                return False, f"{kind} marker has {refusal}" if refusal.startswith("no ") else f"{kind} marker: {refusal}"
         reachable = ("outside a lease, by the recorded same-family security fallback: "
                      f"no other family reachable ({', '.join(sorted(others)) or 'none present'})")
         if sensitive:
@@ -642,51 +720,46 @@ def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("
             # kind at the head (owner decision 15/11/2026, docs/specs/afk-per-project.md D).
             if markers is None:
                 return False, "an enforcer script or instruction file changed"
-            granted, detail = two_models(markers, family, kinds)
+            granted, detail = two_models(markers, family, kinds, families)
             return (True, f"{reachable}; {detail}") if granted else (False, detail)
         return True, reachable
     except (ImportError, OSError, ValueError, KeyError, TypeError, AttributeError, Unknown):
         return False, "fallback evidence cannot be read"
 
 
-# The whole name word after `Reviewer:`, so a look-alike letter from another script (`Сlaude`) is caught, not skipped.
-REVIEWER_WORD = re.compile(r"Reviewer:\s*([^\s,;:()]+)")
-
-
-def open_fallback(family, verdicts_found, kinds=("code", "security")):
-    """(granted, detail) under an `open` lease (docs/specs/afk-autonomy.md D): each kind's counted head marker either
-    starts its second line with the exact fallback reviewer line of `family`, or carries no fallback reviewer line
-    and the configured review role for its kind (`review_config.read_roles`) names a family other than `family`, so
-    it counts as that family's. No quota evidence, router trigger or two-model condition applies."""
+def open_fallback(family, verdicts_found, kinds=("code", "security"), families=None):
+    """(granted, detail) under a live lease (docs/specs/afk-autonomy.md D): each kind's counted head marker either
+    starts its second line with the exact fallback reviewer line of `family`, or names another family on its second
+    line (`Reviewer: <family>`) that is none of the author families, as the Independence rule requires everywhere
+    (routing-resolver.md decision 9; the role no longer supplies a family). Either way the family the marker names
+    needs its posting record at the head (decision 10).
+    No quota evidence, router trigger or two-model condition applies."""
     import review_config
-    roles = review_config.read_roles(review_config.host_text())
+    authors = set((families or {}).get("authors") or ())
     expected, parts = fallback_line(family), []
     for kind in kinds:
         found = verdicts_found.get(kind)
         second = found[3] if found and len(found) > 3 else ""
         if not isinstance(second, str):
             return False, f"{kind} marker cannot be read"
+        cid = found[4] if found and len(found) > 4 else None
         if second == expected or second.startswith(expected + " "):
+            _, refusal = tied(families, cid, family, second)
+            if refusal:
+                return False, f"{kind} marker has {refusal}" if refusal.startswith("no ") else f"{kind} marker: {refusal}"
             parts.append(f"{kind} same family")
             continue
         if any(second.startswith(fallback_line(other)) for other in review_config.FAMILIES):
             return False, f"{kind} marker has a malformed or another family's fallback line"
-        # A docs review with no docs-review owner is the code-review owner's (docs/specs/review-kinds.md 5).
-        role = roles.get(f"{kind} review") or (roles.get("code review") if kind == "docs" else None)
-        # Fold case, spacing and compatibility forms first, so `Reviewer:  Claude` cannot slip past as another name.
-        folded = unicodedata.normalize("NFKC", second).strip()
-        word = REVIEWER_WORD.match(folded)
-        if word and not word.group(1).isascii():
-            return False, f"{kind} marker names a reviewer with letters outside ASCII"
-        # A family name the word starts with counts, so an ASCII disguise (`ClaudeCode`, `Cl-aude`) is that family.
-        letters = "".join(c for c in word.group(1) if c.isalpha()).casefold() if word else ""
-        name = next((f for f in review_config.FAMILIES if letters.startswith(f)), None)
-        if name in review_config.FAMILIES and name != role:
-            return False, f"{kind} marker names the {name} reviewer, not the configured role"
-        if role in review_config.FAMILIES and role != family:
-            parts.append(f"{kind} by the configured {role} role")
-            continue
-        return False, f"{kind} marker lacks the fallback reviewer line"
+        reviewer = reviewer_family(second)
+        if reviewer is None:
+            return False, f"{kind} marker names no reviewing family"
+        if reviewer in authors:
+            return False, f"{kind} marker names an author family without the fallback reviewer line"
+        _, refusal = tied(families, cid, reviewer, second)
+        if refusal:
+            return False, f"{kind} marker has {refusal}" if refusal.startswith("no ") else f"{kind} marker: {refusal}"
+        parts.append(f"{kind} by {reviewer}")
     return True, "open lease: " + "; ".join(parts)
 
 
@@ -794,42 +867,54 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
             lines.append(f"BLOCK {kind} review: took the low-risk lane, which no longer applies; post a full {kind} review")
         else:
             lines.append(f"ok    {kind} review: APPROVE ({verdict[1]})")
-    reviewed = [kind for kind in ("code", "security", "docs") if kind in kinds]
+    # Every required kind, ui included, needs an independent reviewer (routing-resolver.md decision 9).
+    reviewed = [kind for kind in ("code", "security", "docs", "ui") if kind in kinds]
     if independent:
         known = {"claude", "codex", "antigravity", "zcode"}
-        if (not isinstance(families, dict)
-                or any(families.get(key) not in known for key in ("author", *reviewed))):
+        authors = families.get("authors") if isinstance(families, dict) else None
+        if (not isinstance(authors, (tuple, list)) or not authors or any(f not in known for f in authors)
+                or not isinstance(families.get("posted"), (set, frozenset))
+                or not isinstance(families.get("reviews"), dict)):
             ok = False
-            lines.append("BLOCK independent reviews: author or reviewing family cannot be determined")
-        else:
-            granted = False
-            if fallback_family is not None:
-                # A fallback request treats every review as same-family, whatever routing would pick now.
-                same = reviewed
-                granted, detail = fallback(pr, fallback_family, families, changed_files or (lambda: []),
-                                           {**found, **({"docs": docs_verdict(found)} if "docs" in reviewed else {})},
-                                           head_markers(pr, can_write), tuple(reviewed))
-                lines.append(f"{'ok   ' if granted else 'BLOCK'} same-family review: {detail}")
-                ok = ok and granted
-            else:
-                same = [kind for kind in reviewed if families[kind] == families["author"]]
-                from pathlib import Path
-                sys.path.insert(0, str(Path(__file__).resolve().parent))
-                import review_config
-                for kind in reviewed:
-                    second = ((docs_verdict(found) if kind == "docs" else found.get(kind)) or ("", "", None, ""))[3]
-                    if any(second == fallback_line(f) or second.startswith(fallback_line(f) + " ")
-                           for f in review_config.FAMILIES):
-                        ok = False
-                        lines.append(f"BLOCK independent {kind} review: a same-family fallback marker needs --fallback-family")
+            lines.append("BLOCK independent reviews: the author families or the posting records cannot be determined")
+        elif fallback_family is not None:
+            # A fallback request treats every review as same-family, whatever family a marker names.
+            granted, detail = fallback(pr, fallback_family, families, changed_files or (lambda: []),
+                                       {**found, **({"docs": docs_verdict(found)} if "docs" in reviewed else {})},
+                                       head_markers(pr, can_write), tuple(reviewed))
+            lines.append(f"{'ok   ' if granted else 'BLOCK'} same-family review: {detail}")
+            ok = ok and granted
             for kind in reviewed:
-                if kind in same and granted:
+                if granted:
                     lines.append(f"ok    independent {kind} review: same family, allowed by the fallback")
-                elif kind in same:
+                else:
+                    lines.append(f"BLOCK independent {kind} review: same family as the pull request author")
+        else:
+            from pathlib import Path
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import review_config
+            for kind in reviewed:
+                counted = (docs_verdict(found) if kind == "docs" else found.get(kind)) or ("", "", None, "", None)
+                second, cid = counted[3], counted[4] if len(counted) > 4 else None
+                reviewer = reviewer_family(second)
+                _, refusal = tied(families, cid, reviewer, second) if reviewer else (None, None)
+                if any(second == fallback_line(f) or second.startswith(fallback_line(f) + " ")
+                       for f in review_config.FAMILIES):
+                    ok = False
+                    lines.append(f"BLOCK independent {kind} review: a same-family fallback marker needs --fallback-family")
+                elif reviewer is None:
+                    ok = False
+                    lines.append(f"BLOCK independent {kind} review: the marker's second line names no reviewing family "
+                                 "(Reviewer: <family>)")
+                elif refusal:
+                    ok = False
+                    lines.append(f"BLOCK independent {kind} review: {refusal}"
+                                 + (" in the local ledger for this marker" if refusal.startswith("no ") else ""))
+                elif reviewer in authors:
                     ok = False
                     lines.append(f"BLOCK independent {kind} review: same family as the pull request author")
                 else:
-                    lines.append(f"ok    independent {kind} review: different family")
+                    lines.append(f"ok    independent {kind} review: different family ({reviewer})")
     if adopted:
         marked, detail = router_marker(pr.get("body"))
         ok = ok and marked

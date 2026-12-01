@@ -224,9 +224,11 @@ class OnDemandTest(unittest.TestCase):
         self.assertEqual(qp.limited_until("claude", marked, cache, current), reset)
         cache["claude"]["default"]["groups"].append(qp.group("week-all", "weekly", .02, qp.stamp(reset + qp.timedelta(hours=1))))
         self.assertEqual(qp.limited_until("claude", marked, cache, current), reset)
-        for hours, remaining in ((6, .05), (2, .5), (-1, .05), (2, .1), (2, 1 - .9)):
+        for hours, remaining in ((6, .05), (2, .5), (-1, .05), (2, .1), (2, qp.remaining(90))):
             self.assertEqual(qp.limited_until("claude", marked, self.cache(MEASURED + qp.timedelta(hours=hours), remaining), current), MEASURED + qp.timedelta(hours=1))
         self.assertEqual(qp.limited_until("claude", marked, self.cache(MEASURED + qp.timedelta(hours=5)), current), MEASURED + qp.timedelta(hours=5))
+        # Round-10 review of PR 418: a raw fraction just below 10% is depleted and keeps the marker to its reset.
+        self.assertEqual(qp.limited_until("claude", marked, self.cache(reset, 0.0999999999999), current), reset)
         self.assertIsNone(qp.limited_until("claude", marked, cache, MEASURED + qp.timedelta(hours=5, seconds=1)))
         self.assertEqual(qp.limited_until("claude", marked, self.cache(reset, measured=MEASURED), current), reset)
         self.assertIsNone(qp.limited_until("claude", marked, self.cache(reset, measured=current), current))
