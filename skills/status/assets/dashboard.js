@@ -754,9 +754,10 @@
     ["checks", "the required checks had not passed"],
     ["write-access", "the author lacks write access to the repository"],
     ["merge-state", "GitHub's merge state blocked it: conflicts or behind"],
-    ["unknown", "a block line the gate could not classify", "unclassified"]];
+    ["unknown", "the gate printed UNKNOWN or a block line it could not classify", "unclassified"]];
   function blockLabel(b) { return b[2] || b[0]; }
   var UNMEASURED = ["no_snapshot", "stale", "no_later_reading", "window_reset", "overlap"];
+  var HEAVY_OUTCOMES = ["ran", "gave-up-memory", "gave-up-timeout", "denied"], HEAVY_RESULTS = ["ok", "failed", "stopped", "start-failed"];
   function count(v) { return Number.isInteger(v) && v >= 0 ? v : 0; }
   function minutesText(v) {
     if (!Number.isFinite(v)) return "—";
@@ -791,9 +792,14 @@
   function figure(value, label) { return h("div", "stat2", [t("strong", "", value), t("span", "", label)]); }
   function scorecardSeries(r) { return r.runner + " · " + r.model + " · " + r.effort; }
   function scorecardTip(r) {
-    return {title: count(r.runs) + " runs · level " + r.level, rows: [["first pass", pct(r.first_pass)],
-      ["mean rework rounds", Number(r.rework).toFixed(1)], ["escalations", count(r.escalations)]],
-      items: ["escalation: same task label rerun, higher effort or other model, 7 days"]};
+    return {title: "runs " + count(r.runs), rows: [["first pass", pct(r.first_pass)],
+      ["rework rounds", Number(r.rework).toFixed(1) + " (mean)"], ["escalations", count(r.escalations)]],
+      items: ["escalation: later run, same task, more effort or new model"]};
+  }
+  /* A disclosure table whose block dropped rows says so in its caption. */
+  function truncatedTable(table, dropped) {
+    if (dropped > 0) table.appendChild(t("p", "meta", dropped + " more rows in the ledger summary"));
+    return table;
   }
   function scorecardPanel() {
     var block = D.scorecard;
@@ -833,19 +839,20 @@
     var q = D.quota_spend;
     if (!q || !Array.isArray(q.rows)) return null;
     var un = q.unmeasured || {}, unmeasured = UNMEASURED.reduce(function (sum, key) { return sum + count(un[key]); }, 0);
-    var rows = q.rows.slice().sort(function (a, b) { return count(b.pairs) - count(a.pairs); }).slice(0, 8);
+    var rows = q.rows.slice(0, 8);
     var mx = Math.max.apply(null, rows.map(function (r) { return Math.max(0, Number(r.median_pp) || 0); }).concat([0])) || 1;
     var bars = rows.length ? h("div", "hb", rows.map(function (r) {
       var value = Number(r.median_pp) || 0, bar = h("i", r.small ? "open" : "");
       bar.style.width = (Math.max(0, value) / mx * 100) + "%";
       if (!r.small) bar.style.background = "var(--p)";
       return tipOn(h("div", "r", [t("span", "n", r.model + " · " + r.effort),
-        h("span", "trk", [bar, t("span", "v", r.small ? "n<5" : value.toFixed(1) + " pts")])]),
-        {title: "pool " + String(r.pool).slice(0, 60), rows: [["pairs", count(r.pairs)], ["median drop", value.toFixed(1) + " pts"]],
-          items: ["drops overlap any interactive use of the same install"]});
+        h("span", "trk", [bar, t("span", "v", r.small ? "n<5" : value.toFixed(1) + " pp")])]),
+        {title: "pool " + String(r.pool).slice(0, 60), rows: [["pairs", count(r.pairs)], ["median drop", value.toFixed(1) + " pp"]],
+          items: ["includes any interactive use of that install"]});
     })) : t("div", "meta", "no measured pair in this period");
     var caption = tipOn(t("div", "meta", "measured " + count(q.measured) + " of " + (count(q.measured) + unmeasured) + " finished runs"),
-      {title: "unmeasured runs", rows: UNMEASURED.map(function (key) { return [key.replace(/_/g, " "), count(un[key])]; })});
+      {title: "unmeasured runs", rows: UNMEASURED.map(function (key) { return [key.replace(/_/g, " "), count(un[key])]; }),
+        items: count(q.unreadable) ? [count(q.unreadable) + " unreadable ledger lines: no run measured"] : []});
     return stack([bars, caption]);
   }
   function mergeGatePanel() {
@@ -860,8 +867,8 @@
       return {n: blockLabel(b), v: count(reasons[b[0]]), tip: {title: blockLabel(b) + ": " + count(reasons[b[0]]) + " runs", items: [b[1]]}};
     });
     var line = tipOn(t("div", "meta", "approve -> merge p50 " + minutesText(a.p50_min) + " · p90 " + minutesText(a.p90_min) +
-      " · overrides " + count(m.override)), {title: "approve -> merge", rows: [["merges joined", count(a.n)], ["unchecked merges", count(m.unchecked)]],
-      items: ["joins best-effort review events by repository code and pull request number"]});
+      " · overrides " + count(m.override)), {title: "n " + count(a.n), rows: [["unchecked", count(m.unchecked)]],
+      items: ["joins best-effort review events by PR number", "owner merges as reported; counted within retention"]});
     return stack([stackColumns(weeks, "merge checks per week: " + count(g.runs) + " runs, " + count(g.passed) + " passed"),
       legend([["passed", "var(--p)"], ["blocked", "var(--p2)"]]),
       blocked.length ? hbars(blocked, "var(--p)") : t("div", "meta", "no blocked run in this period"), line]);
@@ -878,9 +885,13 @@
     var figures = tipOn(h("div", "figs", [figure(secondsText(w.p50) + " / " + secondsText(w.p90), "wait p50 / p90"),
       figure(count(o["gave-up-memory"]) + count(o["gave-up-timeout"]), "give-ups"), figure(peak(j.peak_queue), "peak queue")]),
       {title: "heavy jobs", items: ["wait counts jobs that ran", "queue counts other waiting wrappers when a job joined"]});
+    var r = j.results || {};
     TABS.get("now").tableRows.push(tableOf("heavy jobs", ["date", "ran", "gave up", "denied", "peak queue"], days.map(function (d) {
       return [d.date, count(d.ran), count(d.gave_up), count(d.denied), peak(d.peak_queue)];
     })));
+    TABS.get("now").tableRows.push(tableOf("heavy job outcomes", ["outcome or result", "count"],
+      HEAVY_OUTCOMES.map(function (k) { return ["outcome: " + k, count(o[k])]; }).concat(
+      HEAVY_RESULTS.map(function (k) { return ["result: " + k, count(r[k])]; }))));
     return stack([cols, legend([["ran", "var(--p)"], ["gave up", "var(--p2)"]]), figures]);
   }
 
@@ -1216,7 +1227,7 @@
   overview.appendChild(pane("model x effort", "first pass by level", "wide", scorecardPanel(), missing("scorecard") || "no finished runs in this period", "hm"));
   var band3 = h("div", "g2");
   band3.appendChild(pane("merge gate", "runs, 12 weeks", "", mergeGatePanel(), missing("merge_gate") || "no merge check recorded yet", "cols"));
-  band3.appendChild(pane("quota per dispatch", "median drop, pts", "", quotaSpendPanel(), missing("quota_spend") || "no finished runs in this period", "bars4"));
+  band3.appendChild(pane("quota per dispatch", "median drop, pp", "", quotaSpendPanel(), missing("quota_spend") || "no finished runs in this period", "bars4"));
   overview.appendChild(band3);
 
   var unverified = D.accepted_unverified || [];
@@ -1231,24 +1242,27 @@
   if (D.use) tabs.push(tableOf("use", ["name", "calls"], D.use.map(function (u) { return [u.name, u.count]; })));
   if (D.load && D.load.top) tabs.push(tableOf("load (estimate)", ["skill", "tokens", "loads"], D.load.top.map(function (x) { return [x.name, x.tokens, x.loads]; })));
   if (D.depth) tabs.push(tableOf("depth", ["depth", "receipts", "reworked"], D.depth.map(function (x) { return [x.depth, x.receipts, x.reworked]; })));
-  if (D.scorecard && Array.isArray(D.scorecard.rows)) tabs.push(tableOf("model x effort", ["kind / level / runner / model / effort", "runs", "first pass", "rework", "escalations"],
+  if (D.scorecard && Array.isArray(D.scorecard.rows)) tabs.push(truncatedTable(tableOf("model x effort", ["kind / level / runner / model / effort", "runs", "first pass", "rework", "escalations"],
     D.scorecard.rows.map(function (x) {
       return [x.kind + " / L" + x.level + " / " + scorecardSeries(x).replace(/ · /g, " / "), count(x.runs), x.small ? "n<5" : pct(x.first_pass), Number(x.rework).toFixed(1), count(x.escalations)];
-    }).concat(count(D.scorecard.truncated) ? [["rows not shown", count(D.scorecard.truncated), "", "", ""]] : [])));
+    })), count(D.scorecard.truncated)));
   if (D.merge_gate) {
     var mg = D.merge_gate, mga = mg.approve_to_merge || {}, mgm = mg.merges || {}, mgr = mg.reasons || {};
     tabs.push(tableOf("merge gate", ["measure", "count"], [["runs", count(mg.runs)], ["passed", count(mg.passed)],
       ["blocked", count(mg.runs) - Math.min(count(mg.runs), count(mg.passed))], ["pull requests", count(mg.prs)]].concat(
+      (Array.isArray(mg.weeks) ? mg.weeks : []).slice(0, 12).map(function (w, i) {
+        return ["week of " + weekStart(i) + ": runs / passed", count(w.runs) + " / " + Math.min(count(w.runs), count(w.passed))];
+      }),
       BLOCKS.map(function (b) { return ["blocked: " + blockLabel(b), count(mgr[b[0]])]; }),
       [["approve -> merge joined", count(mga.n)], ["approve -> merge p50", minutesText(mga.p50_min)], ["approve -> merge p90", minutesText(mga.p90_min)],
         ["merges auto", count(mgm.auto)], ["merges on the owner's go", count(mgm.owner)], ["overrides", count(mgm.override)], ["unchecked", count(mgm.unchecked)]])));
   }
-  if (D.quota_spend && Array.isArray(D.quota_spend.rows)) tabs.push(tableOf("quota per dispatch", ["family / pool / model / effort", "pairs", "median drop (pts)"],
+  if (D.quota_spend && Array.isArray(D.quota_spend.rows)) tabs.push(truncatedTable(tableOf("quota per dispatch", ["family / pool / model / effort", "pairs", "median drop (pp)"],
     D.quota_spend.rows.map(function (x) {
       return [[x.family, x.pool, x.model, x.effort].join(" / "), count(x.pairs), (Number(x.median_pp) || 0).toFixed(1) + (x.small ? " (n<5)" : "")];
     }).concat([["measured", count(D.quota_spend.measured), ""]], UNMEASURED.map(function (key) {
       return ["unmeasured: " + key.replace(/_/g, " "), count((D.quota_spend.unmeasured || {})[key]), ""];
-    }))));
+    }), [["unreadable ledger lines", count(D.quota_spend.unreadable), ""]])), count(D.quota_spend.truncated)));
   if (D.delegation) delegationTables.push(tableOf("delegation", ["agent / model / grade", "runs", "first pass", "quota", "error", "median min", "rework"], D.delegation.map(function (x) { return [x.agent + " / " + x.model + " / " + x.grade, x.runs, pct(x.first_pass), x.quota, x.error, x.median_min, x.rework]; })));
   if (!D.delegation) delegationTables.push(tableOf("delegation", ["status"], [["no data: " + (missing("delegation") || "ledger is empty")]]));
   if (D.away) delegationTables.push(tableOf("away decisions per lease", ["lease start (UTC)", "decisions", "no precedent", "by rung", "advisor / model", "table top p n / min / median / max", "parked", "denied questions", "reversed / reviewed"], D.away.map(function (x) {

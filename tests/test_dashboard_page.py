@@ -1322,7 +1322,7 @@ class DashboardScriptTest(unittest.TestCase):
                 limits.append((spec, 5))
             elif 'col' in cls:
                 limits.append((spec, 4 if m['panel'] == 'panel-overview' else 5))
-            elif 'figs' in cls or spec.get('title', '').startswith(('pool ', 'approve -> merge')) or \
+            elif 'figs' in cls or spec.get('title', '').startswith(('pool ', 'n ')) or \
                     spec.get('title', '').endswith(' runs') and 'r' in cls:
                 limits.append((spec, 4))
         self.assertGreaterEqual(len(limits), 6 + 12 + 14 + 1 + 4 + 5 + 1)
@@ -1362,11 +1362,44 @@ class DashboardScriptTest(unittest.TestCase):
         self.assertIn('heavy jobs', titles('panel-now'))
         tables = {m['text'].split(' ')[0] + m['panel']: m['text'] for m in self.marks(out, 'tbl', 'show the data as tables')}
         text = ' '.join(tables.values())
-        for row in ('implement / L3 / claudework / claude-opus-5-5 / medium 7 71% 0.4 1', 'review / L3 / claude / claude-opus-5-5 / high 3 n<5',
+        for row in ('implement / L3 / claude / claude-opus-5-5 / medium 7 71% 0.4 1', 'review / L3 / claude / claude-opus-5-5 / high 3 n<5',
                     'blocked: no-review 9', 'blocked: unclassified 1', 'approve -> merge p90 6h50m', 'overrides 2',
-                    'agy / gemini/5h / gemini-4-pro / unset 1 -0.5 (n<5)', 'unmeasured: no later reading 9',
-                    '2026-10-27 5 2 0 3', '2026-10-20 0 0 0 —'):
+                    'week of 4 Oct 2026: runs / passed 6 / 3', 'agy / gemini/5h / gemini-4-pro / unset 1 -0.5 (n<5)',
+                    'unmeasured: no later reading 9', 'unreadable ledger lines 0',
+                    '2026-10-27 5 2 0 3', '2026-10-20 0 0 0 —', 'outcome: gave-up-timeout 3', 'result: start-failed 1'):
             self.assertIn(row, text)
+        # One table row per week of the merge gate, all twelve, and every reason.
+        self.assertEqual(text.count('week of '), 12)
+        self.assertEqual(text.count('blocked: '), 9)
+        self.assertNotIn('more rows in the ledger summary', text)
+
+    def test_dashboard_metrics_tooltips_carry_the_fixed_lines(self):
+        out = self.render(FIXTURE)
+        specs = [m['spec'] for m in out['picture'] if isinstance(m.get('spec'), dict) and m['disclosure'] is None]
+        cell = next(s for s in specs if s.get('title') == 'runs 7')
+        self.assertEqual(self.tip_lines(cell), ['runs 7', 'first pass: 71%', 'rework rounds: 0.4 (mean)', 'escalations: 1',
+                                                'escalation: later run, same task, more effort or new model'])
+        bar = next(s for s in specs if s.get('title') == 'pool session/5h')
+        self.assertEqual(self.tip_lines(bar), ['pool session/5h', 'pairs: 6', 'median drop: 3.5 pp',
+                                               'includes any interactive use of that install'])
+        line = next(s for s in specs if s.get('title') == 'n 12')
+        self.assertEqual(self.tip_lines(line), ['n 12', 'unchecked: 3', 'joins best-effort review events by PR number',
+                                                'owner merges as reported; counted within retention'])
+        caption = next(s for s in specs if s.get('title') == 'unmeasured runs')
+        self.assertEqual(len(self.tip_lines(caption)), 6)
+
+    def test_dashboard_metrics_truncation_and_unreadable_lines_are_stated(self):
+        data = self.sample()
+        data['scorecard']['truncated'] = 3
+        data['quota_spend']['truncated'] = 2
+        data['quota_spend']['unreadable'] = 4
+        out = self.render_freshness(data)
+        tables = ' '.join(m['text'] for m in self.marks(out, 'tbl', 'show the data as tables'))
+        self.assertIn('3 more rows in the ledger summary', tables)
+        self.assertIn('2 more rows in the ledger summary', tables)
+        caption = next(m['spec'] for m in out['picture'] if isinstance(m.get('spec'), dict)
+                       and m['spec'].get('title') == 'unmeasured runs')
+        self.assertEqual(self.tip_lines(caption)[-1], '4 unreadable ledger lines: no run measured')
 
     def test_dashboard_metrics_add_no_fragment_storage_key_and_values_stay_text(self):
         self.assertEqual(sorted(set(re.findall(r'localStorage\.setItem\(([^,]+),', DashboardPageTest.text))), ['"fnl-tab"', 'KEY'])

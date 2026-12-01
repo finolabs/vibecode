@@ -55,6 +55,7 @@ AGY_TOOLS = "run_command|write_to_file|replace_file_content|multi_replace_file_c
 NO_DELEGATE = "the delegate skill is not installed"
 LEDGER_UNREADABLE = "ledger could not be read"
 NO_FINISHED = "no finished runs in this period"
+METRICS_OFF = "metrics are off (FNL_METRICS=off)"
 # Events written by commands, not hooks: kept out of every session-based number.
 SESSIONLESS = ("merge_gate", "merge", "heavy_job")
 SCORECARD_ROWS, QUOTA_ROWS, HEAVY_DAYS = 80, 40, 14
@@ -177,10 +178,10 @@ def ledger_gap(ledger_note):
 
 def scorecard_metrics(ledger, start):
     """Model x effort rows from the ledger's own reader, at most SCORECARD_ROWS in its order; None without rows
-    or with an older ledger that has no reader."""
-    if ledger is None or not hasattr(ledger, "scorecard_rows"):
+    or with an older ledger that lacks the reader or either display mapping (never a raw model or install)."""
+    if ledger is None or not all(hasattr(ledger, name) for name in ("scorecard_rows", "display_model", "display_runner")):
         return None
-    rows = ledger.scorecard_rows(since=start.isoformat())
+    rows = ledger.scorecard_rows(since=start.isoformat(), model_key=ledger.display_model, runner_key=ledger.display_runner)
     if not rows:
         return None
     return {"rows": [{key: row[key] for key in SCORECARD_KEYS} for row in rows[:SCORECARD_ROWS]],
@@ -190,27 +191,36 @@ def scorecard_metrics(ledger, start):
 
 def quota_spend_metrics(ledger, start):
     """Median pool drop per dispatch from the ledger's own reader, at most QUOTA_ROWS rows; None when no finished
-    run was judged measured or unmeasured, or with an older ledger that has no reader."""
-    if ledger is None or not hasattr(ledger, "quota_rows"):
+    run was judged measured or unmeasured, or with an older ledger that lacks the reader or the model mapping.
+    Quota rows carry the closed family word and no runner, so the reader gets no runner_key."""
+    if ledger is None or not all(hasattr(ledger, name) for name in ("quota_rows", "display_model")):
         return None
-    block = ledger.quota_rows(since=start.isoformat())
+    block = ledger.quota_rows(since=start.isoformat(), model_key=ledger.display_model)
     unmeasured = {reason: int(block["unmeasured"].get(reason, 0)) for reason in QUOTA_REASONS}
     measured = int(block["measured"])
     if measured + sum(unmeasured.values()) == 0:
         return None
-    return {"rows": [{key: row[key] for key in QUOTA_KEYS} for row in block["rows"][:QUOTA_ROWS]],
-            "measured": measured, "unmeasured": unmeasured}
+    rows = block["rows"]
+    return {"rows": [{key: row[key] for key in QUOTA_KEYS} for row in rows[:QUOTA_ROWS]],
+            "measured": measured, "unmeasured": unmeasured, "unreadable": int(block.get("unreadable", 0)),
+            "truncated": max(0, len(rows) - QUOTA_ROWS)}
 
 
 def merge_gate_metrics(events, start):
-    """Merge-check runs, block reasons, approve-to-merge minutes and merges with derived overrides; None when the
-    period holds no merge_gate and no merge event. Joins only by repository code and pull request number."""
+    """Merge-check runs, block reasons, approve-to-merge minutes and merges with derived overrides, from every
+    retained event; None when none is a merge_gate or merge event. Merges count once per (repo, pr), the earliest;
+    deduplication and the joins run over all retained events before the period filter. Joins only by repository
+    code and pull request number."""
     def at(e):
         return datetime.fromisoformat(e["ts"])
-    gates = sorted((e for e in events if e["event"] == "merge_gate"), key=at)
-    merges = sorted((e for e in events if e["event"] == "merge"), key=at)
-    if not gates and not merges:
+    all_gates = sorted((e for e in events if e["event"] == "merge_gate"), key=at)
+    counted = {}
+    for m in sorted((e for e in events if e["event"] == "merge"), key=at):
+        counted.setdefault((m["repo"], m["pr"]), m)
+    if not all_gates and not counted:
         return None
+    gates = [e for e in all_gates if local_date(e["ts"]) >= start]
+    merges = [m for m in counted.values() if local_date(m["ts"]) >= start]
     weeks = [{"runs": 0, "passed": 0} for _ in range(WEEKS)]
     reasons = dict.fromkeys(BLOCK_REASONS, 0)
     for e in gates:
@@ -230,7 +240,7 @@ def merge_gate_metrics(events, start):
         key, when = (m["repo"], m["pr"]), at(m)
         if m["via"] in ("auto", "owner"):
             counts[m["via"]] += 1
-        earlier = [g for g in gates if (g["repo"], g["pr"]) == key and at(g) < when]
+        earlier = [g for g in all_gates if (g["repo"], g["pr"]) == key and at(g) < when]
         if not earlier:
             counts["unchecked"] += 1
         elif earlier[-1]["passed"] is False:
@@ -652,7 +662,6 @@ def build(days=WEEKS * 7, cwd=None):
     consent = fm.read_consent()
     recorded_events = fm.read_events()[0]
     # Command-written events stay out of every session-based number; only their own views read them.
-    sessionless = [e for e in recorded_events if e["event"] in SESSIONLESS]
     # A skill or agent line stored under its older `fnl-` name counts under the current name.
     events = [{**e, "name": fm.skill_name(e["name"])} if e["event"] == "skill" and fm.skill_name(e["name"]) else
               {**e, "name": fm.agent_name(e["name"])} if e["event"] == "agent" and fm.agent_name(e["name"]) else e
@@ -751,26 +760,30 @@ def build(days=WEEKS * 7, cwd=None):
             ledger_note = "%d runs" % runs if runs else NO_FINISHED
         except Exception:
             delegation, ledger_note = None, LEDGER_UNREADABLE
-    # The model x effort and quota views: a failure in either leaves only that view empty.
-    scorecard = quota_spend = None
-    if ledger is not None and ledger_note != LEDGER_UNREADABLE:
+    # The four dashboard-metrics blocks are published only with metrics consent and FNL_METRICS not off, checked
+    # once here before any of them is built: without it no builder and no ledger reader runs, whatever is retained.
+    # A failure in one builder leaves only that view empty.
+    scorecard = quota_spend = merge_gate = heavy_jobs = None
+    metrics_on = fm.enabled()
+    off_reason = None if metrics_on else (METRICS_OFF if os.environ.get("FNL_METRICS", "").lower() == "off" else NO_CONSENT)
+    if metrics_on:
+        if ledger is not None and ledger_note != LEDGER_UNREADABLE:
+            try:
+                scorecard = scorecard_metrics(ledger, start)
+            except Exception:
+                scorecard = None
+            try:
+                quota_spend = quota_spend_metrics(ledger, start)
+            except Exception:
+                quota_spend = None
         try:
-            scorecard = scorecard_metrics(ledger, start)
+            merge_gate = merge_gate_metrics(recorded_events, start)
         except Exception:
-            scorecard = None
+            merge_gate = None
         try:
-            quota_spend = quota_spend_metrics(ledger, start)
+            heavy_jobs = heavy_job_metrics(recorded_events, today)
         except Exception:
-            quota_spend = None
-    period_sessionless = [e for e in sessionless if local_date(e["ts"]) >= start]
-    try:
-        merge_gate = merge_gate_metrics(events + period_sessionless, start)
-    except Exception:
-        merge_gate = None
-    try:
-        heavy_jobs = heavy_job_metrics(sessionless, today)
-    except Exception:
-        heavy_jobs = None
+            heavy_jobs = None
 
     missing = {}
     for key in ("activity", "router", "use", "load"):
@@ -789,13 +802,13 @@ def build(days=WEEKS * 7, cwd=None):
     if not delegation:
         missing["delegation"] = ledger_note
     if scorecard is None:
-        missing["scorecard"] = ledger_gap(ledger_note)
+        missing["scorecard"] = off_reason or ledger_gap(ledger_note)
     if quota_spend is None:
-        missing["quota_spend"] = ledger_gap(ledger_note)
+        missing["quota_spend"] = off_reason or ledger_gap(ledger_note)
     if merge_gate is None:
-        missing["merge_gate"] = why or "no merge check recorded yet"
+        missing["merge_gate"] = off_reason or why or "no merge check recorded yet"
     if heavy_jobs is None:
-        missing["heavy_jobs"] = why or "no heavy job recorded in 14 days"
+        missing["heavy_jobs"] = off_reason or why or "no heavy job recorded in 14 days"
 
     unverified = Counter()
     for row in delegation or []:

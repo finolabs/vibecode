@@ -1382,41 +1382,72 @@ class DashboardMetricsTest(unittest.TestCase):
         self.assertEqual(rank([1, 2, 3, 4], .5), 2)
         self.assertEqual(rank(list(range(1, 31)), .9), 27)
 
+    @staticmethod
+    def stub_ledger(names=("scorecard_rows", "quota_rows", "display_model", "display_runner"), **attrs):
+        """A ledger module stand-in with only the named functions (P1 lands separately)."""
+        defaults = dict(display_model=lambda model: "other", display_runner=lambda start: start.get("agent"))
+        return mock.Mock(spec=list(names), **{k: v for k, v in {**defaults, **attrs}.items() if k in names})
+
+    def consent(self):
+        self.m.cmd_consent(mock.Mock(revoke=False, retention=90, yes=False))
+
+    def revoke(self):
+        self.m.cmd_consent(mock.Mock(revoke=True, yes=True))
+
     def test_scorecard_keeps_80_rows_in_reader_order_and_sums_unset_effort(self):
         calls = []
         rows = [dict(kind="implement", level=3, runner="claude", model="m%d" % i, effort="unset" if i in (0, 81) else "medium",
                      runs=i + 1, first_pass=.5, rework=.4, escalations=0, small=i < 4, extra="dropped") for i in range(82)]
-        def reader(since=None, project=None):
-            calls.append((since, project))
+        ledger = self.stub_ledger()
+        def reader(since=None, project=None, model_key=None, runner_key=None):
+            calls.append((since, project, model_key, runner_key))
             return rows
-        block = self.m.scorecard_metrics(mock.Mock(spec=["scorecard_rows"], scorecard_rows=reader), self.start)
-        self.assertEqual(calls, [(self.start.isoformat(), None)])
+        ledger.scorecard_rows = reader
+        block = self.m.scorecard_metrics(ledger, self.start)
+        self.assertEqual(calls, [(self.start.isoformat(), None, ledger.display_model, ledger.display_runner)])
         self.assertEqual(len(block["rows"]), 80)
         self.assertEqual([r["model"] for r in block["rows"]][:2], ["m0", "m1"])
         self.assertEqual(block["truncated"], 2)
         self.assertEqual(block["effort_unset"], 1 + 82)
         self.assertNotIn("extra", block["rows"][0])
         self.assertEqual(set(block["rows"][0]), set(self.m.SCORECARD_KEYS))
-        self.assertIsNone(self.m.scorecard_metrics(mock.Mock(spec=["scorecard_rows"], scorecard_rows=lambda **k: []), self.start))
+        self.assertIsNone(self.m.scorecard_metrics(self.stub_ledger(scorecard_rows=lambda **k: []), self.start))
         self.assertIsNone(self.m.scorecard_metrics(mock.Mock(spec=["summary_rows"]), self.start))
         self.assertIsNone(self.m.scorecard_metrics(None, self.start))
+        # An older ledger without either display mapping never exports raw models or installs.
+        for lacking in ("display_model", "display_runner"):
+            names = [n for n in ("scorecard_rows", "quota_rows", "display_model", "display_runner") if n != lacking]
+            older = self.stub_ledger(names, scorecard_rows=mock.Mock(side_effect=AssertionError("not called")))
+            self.assertIsNone(self.m.scorecard_metrics(older, self.start), lacking)
 
-    def test_quota_spend_keeps_40_rows_and_is_null_without_judged_runs(self):
+    def test_quota_spend_keeps_40_rows_takes_no_runner_key_and_is_null_without_judged_runs(self):
         row = dict(family="claude", pool="session/5h", model="claude-opus-5-5", effort="medium", pairs=6, median_pp=-1.5, small=False)
         block = dict(rows=[row] * 41, measured=6, unmeasured=dict(no_snapshot=20, stale=3, no_later_reading=9, window_reset=1,
-                                                                   overlap=4, other=7))
-        ledger = mock.Mock(spec=["quota_rows"], quota_rows=lambda since=None, project=None: block)
+                                                                   overlap=4, other=7), unreadable=2)
+        calls = []
+        def reader(**kwargs):
+            calls.append(kwargs)
+            return block
+        ledger = self.stub_ledger(quota_rows=reader)
         spend = self.m.quota_spend_metrics(ledger, self.start)
+        self.assertEqual(calls, [dict(since=self.start.isoformat(), model_key=ledger.display_model)])
         self.assertEqual(len(spend["rows"]), 40)
+        self.assertEqual(spend["truncated"], 1)
+        self.assertEqual(spend["unreadable"], 2)
         self.assertEqual(spend["rows"][0]["median_pp"], -1.5)
         self.assertEqual(spend["measured"], 6)
         self.assertEqual(spend["unmeasured"], dict(no_snapshot=20, stale=3, no_later_reading=9, window_reset=1, overlap=4))
-        empty = dict(rows=[], measured=0, unmeasured=dict.fromkeys(self.m.QUOTA_REASONS, 0))
-        self.assertIsNone(self.m.quota_spend_metrics(mock.Mock(spec=["quota_rows"], quota_rows=lambda **k: empty), self.start))
-        unmeasured_only = dict(rows=[], measured=0, unmeasured=dict(no_snapshot=2))
-        self.assertEqual(self.m.quota_spend_metrics(mock.Mock(spec=["quota_rows"], quota_rows=lambda **k: unmeasured_only),
-                                                    self.start)["unmeasured"]["no_snapshot"], 2)
+        empty = dict(rows=[], measured=0, unmeasured=dict.fromkeys(self.m.QUOTA_REASONS, 0), unreadable=0)
+        self.assertIsNone(self.m.quota_spend_metrics(self.stub_ledger(quota_rows=lambda **k: empty), self.start))
+        unmeasured_only = dict(rows=[], measured=0, unmeasured=dict(no_snapshot=2), unreadable=0)
+        only = self.m.quota_spend_metrics(self.stub_ledger(quota_rows=lambda **k: unmeasured_only), self.start)
+        self.assertEqual((only["unmeasured"]["no_snapshot"], only["truncated"]), (2, 0))
         self.assertIsNone(self.m.quota_spend_metrics(mock.Mock(spec=["summary_rows"]), self.start))
+        no_model = self.stub_ledger(("quota_rows", "display_runner"), quota_rows=mock.Mock(side_effect=AssertionError("not called")))
+        self.assertIsNone(self.m.quota_spend_metrics(no_model, self.start))
+        # The quota block does not depend on display_runner.
+        no_runner = self.stub_ledger(("quota_rows", "display_model"), quota_rows=lambda **k: block)
+        self.assertEqual(self.m.quota_spend_metrics(no_runner, self.start)["measured"], 6)
 
     def test_merge_gate_weeks_reasons_overrides_and_approve_to_merge(self):
         s = self.start
@@ -1455,6 +1486,29 @@ class DashboardMetricsTest(unittest.TestCase):
         only_merge = self.m.merge_gate_metrics([self.merge(s, 5, "owner")], s)
         self.assertEqual((only_merge["runs"], only_merge["merges"]["unchecked"], only_merge["approve_to_merge"]),
                          (0, 1, dict(n=0, p50_min=None, p90_min=None)))
+
+    def test_merges_count_once_per_pull_request_and_joins_reach_before_the_period(self):
+        s, before = self.start, self.start - timedelta(days=3)
+        events = [
+            # pr 1: blocked and approved before the period, merged inside it: an override with a 60-minute wait
+            self.gate(before, 1, False, ["checks"]), self.review(before + timedelta(days=2), 1, "APPROVE", hour=23, minute=30),
+            self.merge(s, 1, "owner", hour=0, minute=30),
+            # pr 1 again: a retry of record, then merged: ignored by every number
+            self.merge(s, 1, "auto", hour=1), self.merge(s + timedelta(days=1), 1, "owner"),
+            # pr 2: merged before the period; its retry inside the period counts nowhere
+            self.merge(before, 2, "auto"), self.merge(s + timedelta(days=2), 2, "owner"),
+            # pr 3 in another repository: counted once, unchecked
+            self.merge(self.today, 3, "auto", repo=Y), self.merge(self.today, 3, "auto", repo=Y, hour=14),
+        ]
+        block = self.m.merge_gate_metrics(events, s)
+        self.assertEqual(block["merges"], dict(auto=1, owner=1, override=1, unchecked=1))
+        self.assertEqual(block["approve_to_merge"], dict(n=1, p50_min=60, p90_min=60))
+        # The gate run before the period joins but is not a run of the period.
+        self.assertEqual((block["runs"], block["prs"], sum(w["runs"] for w in block["weeks"])), (0, 0, 0))
+        self.assertEqual(block["reasons"]["checks"], 0)
+        # Retained merge events only before the period still give a block, with zero counts.
+        old = self.m.merge_gate_metrics([self.merge(before, 2, "auto")], s)
+        self.assertEqual(old["merges"], dict(auto=0, owner=0, override=0, unchecked=0))
 
     def test_heavy_jobs_fourteen_days_oldest_first(self):
         t = self.today
@@ -1495,18 +1549,31 @@ class DashboardMetricsTest(unittest.TestCase):
         with mock.patch.object(self.m.fm, "read_events", return_value=(events, 0)):
             return self.m.build()
 
+    def sessionless_extra(self):
+        recent = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
+        return [dict(self.gate(self.today, 1, True), ts=recent), dict(self.merge(self.today, 1, "auto"), ts=recent),
+                dict(self.job(self.today, "ran", "ok", wait=5, run=60, queue=1), ts=recent),
+                dict(self.gate(self.today, 2, False, ["checks"]), ts=recent),
+                # the gate's denials carry the neutral repository code
+                dict(self.job(self.today, "denied", "gate"), repo="00000000", ts=recent),
+                dict(self.job(self.today - timedelta(days=40), "ran", "ok", wait=5, run=60))]
+
     def test_sessionless_events_leave_session_numbers_unchanged(self):
-        base = self.session_events()
-        now = datetime.now(timezone.utc)
-        recent = (now - timedelta(minutes=2)).isoformat()
-        extra = [dict(self.gate(self.today, 1, True), ts=recent), dict(self.merge(self.today, 1, "auto"), ts=recent),
-                 dict(self.job(self.today, "ran", "ok", wait=5, run=60, queue=1), ts=recent),
-                 # a command run inside a session carries that session's id
-                 dict(self.gate(self.today, 2, False, ["checks"]), sid="s1", ts=recent),
-                 dict(self.job(self.today - timedelta(days=40), "ran", "ok", wait=5, run=60), sid="s2")]
-        before, after = self.build(base), self.build(base + extra)
-        for key in ("sessions", "kpi", "router", "activity", "use"):
+        self.consent()
+        base, extra = self.session_events(), self.sessionless_extra()
+        seen = []
+        def collect(cwd, _, events=(), **kwargs):
+            seen.append(list(events))
+            return {"reason": "progress off"}
+        with mock.patch.object(self.m.pp, "collect", side_effect=collect), \
+                mock.patch.object(self.m.pp, "register_here", side_effect=AssertionError("no registration")):
+            before, after = self.build(base), self.build(base + extra)
+        for key in ("sessions", "kpi", "router", "activity", "use", "progress"):
             self.assertEqual(before[key], after[key], key)
+        # The repositories pane and project registration see the same events, and never the neutral code.
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[0], seen[1])
+        self.assertFalse(any(e["event"] in self.m.SESSIONLESS or e["repo"] == "00000000" for e in seen[1]))
         self.assertEqual(before["freshness"]["latest_event"], after["freshness"]["latest_event"])
         self.assertEqual(before["running"]["live"], after["running"]["live"])
         self.assertEqual(after["running"]["live"]["claude"], 1)
@@ -1515,7 +1582,7 @@ class DashboardMetricsTest(unittest.TestCase):
         self.assertEqual(before["missing"]["merge_gate"], "no merge check recorded yet")
         self.assertEqual(before["missing"]["heavy_jobs"], "no heavy job recorded in 14 days")
         self.assertEqual((after["merge_gate"]["runs"], after["merge_gate"]["merges"]["auto"]), (2, 1))
-        self.assertEqual(after["heavy_jobs"]["outcomes"]["ran"], 1)
+        self.assertEqual(after["heavy_jobs"]["outcomes"], {"ran": 1, "gave-up-memory": 0, "gave-up-timeout": 0, "denied": 1})
         self.assertNotIn("merge_gate", after["missing"])
         self.assertNotIn("heavy_jobs", after["missing"])
 
@@ -1523,8 +1590,9 @@ class DashboardMetricsTest(unittest.TestCase):
         data = self.build([])
         for key in ("scorecard", "quota_spend", "merge_gate", "heavy_jobs"):
             self.assertIsNone(data[key])
-        self.assertEqual(data["missing"]["merge_gate"], self.m.NO_CONSENT)
-        self.assertEqual(data["missing"]["heavy_jobs"], self.m.NO_CONSENT)
+            self.assertEqual(data["missing"][key], self.m.NO_CONSENT)
+        self.consent()
+        data = self.build([])
         # The ledger in this checkout predates the readers, or has no runs: no finished runs.
         self.assertEqual(data["missing"]["scorecard"], "no finished runs in this period")
         self.assertEqual(data["missing"]["quota_spend"], "no finished runs in this period")
@@ -1533,14 +1601,22 @@ class DashboardMetricsTest(unittest.TestCase):
         self.assertEqual(data["missing"]["scorecard"], "the delegate skill is not installed")
         self.assertEqual(data["missing"]["merge_gate"], "no merge check recorded yet")
 
-    def test_build_wires_the_ledger_readers_and_a_failing_reader_leaves_only_its_view_empty(self):
+    def wired_ledger(self, scorecard_rows, quota_rows):
+        """The checkout's ledger with the P1 readers stubbed in, removed again when the test ends."""
         real = self.m.load_ledger()
+        patch = mock.patch.multiple(real, create=True, scorecard_rows=scorecard_rows, quota_rows=quota_rows,
+                                    display_model=lambda model: "other", display_runner=lambda start: start.get("agent"))
+        patch.start()
+        self.addCleanup(patch.stop)
+        return real
+
+    def test_build_wires_the_ledger_readers_and_a_failing_reader_leaves_only_its_view_empty(self):
+        self.consent()
         row = dict(kind="review", level=2, runner="codex", model="gpt-6-astra", effort="none", runs=5, first_pass=1.0,
                    rework=0.0, escalations=0, small=False)
-        real.scorecard_rows = lambda since=None, project=None: [row]
-        def broken(since=None, project=None):
+        def broken(**kwargs):
             raise ValueError("corrupt")
-        real.quota_rows = broken
+        real = self.wired_ledger(lambda **kwargs: [row], broken)
         with mock.patch.object(self.m, "load_ledger", return_value=real):
             data = self.build(self.session_events())
         self.assertEqual(data["scorecard"], dict(rows=[row], effort_unset=0, truncated=0))
@@ -1548,6 +1624,86 @@ class DashboardMetricsTest(unittest.TestCase):
         self.assertEqual(data["missing"]["quota_spend"], "no finished runs in this period")
         self.assertNotIn("scorecard", data["missing"])
         self.assertEqual(self.m.js_text(data).count("\n"), 1)
+
+    def test_runners_reach_the_page_only_as_agent_words(self):
+        self.consent()
+        start = dict(kind="implement", level=3, agent="claude", install="claudeacmeproject", model="acme-roadmap", effort="high")
+        def scorecard_rows(since=None, model_key=None, runner_key=None):
+            return [dict(kind=start["kind"], level=3, runner=runner_key(start), model=model_key(start["model"]), effort="high",
+                         runs=5, first_pass=.8, rework=.2, escalations=0, small=False)]
+        real = self.wired_ledger(scorecard_rows, lambda **kwargs: dict(rows=[], measured=0, unmeasured={}, unreadable=0))
+        with mock.patch.object(self.m, "load_ledger", return_value=real):
+            text = self.m.js_text(self.build(self.session_events()))
+        self.assertIn('"runner":"claude"', text)
+        self.assertNotIn("acme", text)
+
+    def run_args(self):
+        return mock.Mock(open=False, throttle=None, cwd=None, register_here=False)
+
+    def publish_with_events(self, events):
+        """A fresh publish through cmd_run over a store retaining the events; returns data.js and the store's bytes."""
+        self.dir.mkdir(parents=True, exist_ok=True)
+        store = self.dir / ("events-%s.jsonl" % self.today.strftime("%Y-%m"))
+        store.write_text("".join(json.dumps(e) + "\n" for e in events))
+        before = store.read_bytes()
+        with mock.patch.object(self.m.fm, "read_events", return_value=(events, 0)), \
+                mock.patch.object(self.m.pp, "collect", return_value={"reason": "progress off"}):
+            self.m.cmd_run(self.run_args())
+        self.assertEqual(store.read_bytes(), before, "the publish leaves the retained events unchanged")
+        return (self.dir / "data.js").read_text()
+
+    def assert_no_block_data(self, text, reason):
+        data = json.loads(text[len("window.FNL_DATA = "):-2])
+        for key in ("scorecard", "quota_spend", "merge_gate", "heavy_jobs"):
+            self.assertIsNone(data[key], key)
+            self.assertEqual(data["missing"][key], reason, key)
+        for key in ('"reasons"', '"merges"', '"outcomes"', '"peak_queue"', '"effort_unset"', '"median_pp"'):
+            self.assertNotIn(key, text)
+
+    def guarded_builders(self):
+        never = AssertionError("not called without consent")
+        real = self.wired_ledger(mock.Mock(side_effect=never), mock.Mock(side_effect=never))
+        return [mock.patch.object(self.m, "load_ledger", return_value=real),
+                mock.patch.object(self.m, "merge_gate_metrics", side_effect=never),
+                mock.patch.object(self.m, "heavy_job_metrics", side_effect=never),
+                mock.patch.object(self.m, "scorecard_metrics", side_effect=never),
+                mock.patch.object(self.m, "quota_spend_metrics", side_effect=never)]
+
+    def test_no_block_is_published_after_revoke_or_with_metrics_off(self):
+        events = self.session_events() + self.sessionless_extra()
+        self.consent()
+        self.revoke()
+        patches = self.guarded_builders()
+        for p in patches:
+            p.start()
+        try:
+            # Revoke first, then a fresh refresh: none of the four blocks, events left on disk.
+            self.assert_no_block_data(self.publish_with_events(events), self.m.NO_CONSENT)
+            self.consent()
+            for value in ("off", "OFF", "Off"):
+                with mock.patch.dict(os.environ, {"FNL_METRICS": value}):
+                    self.assert_no_block_data(self.publish_with_events(events), self.m.METRICS_OFF)
+        finally:
+            for p in patches:
+                p.stop()
+        text = self.publish_with_events(events)
+        data = json.loads(text[len("window.FNL_DATA = "):-2])
+        self.assertEqual(data["merge_gate"]["runs"], 2)
+        self.assertEqual(data["heavy_jobs"]["outcomes"]["denied"], 1)
+
+    def test_the_four_blocks_round_trip_through_js_text_escaped(self):
+        hostile = "</script><b>& "
+        data = {"scorecard": {"rows": [dict(kind="implement", level=1, runner="claude", model=hostile, effort="low", runs=1,
+                                            first_pass=1.0, rework=0.0, escalations=0, small=True)], "effort_unset": 0, "truncated": 0},
+                "quota_spend": {"rows": [], "measured": 0, "unmeasured": {"no_snapshot": 1}, "unreadable": 0, "truncated": 0},
+                "merge_gate": {"runs": 0, "passed": 0, "prs": 0, "weeks": [], "reasons": {hostile: 1},
+                               "approve_to_merge": {"n": 0, "p50_min": None, "p90_min": None}, "merges": {}},
+                "heavy_jobs": {"days": [{"date": hostile}], "outcomes": {}, "results": {}, "wait_s": {}, "run_s": {}, "peak_queue": None}}
+        text = self.m.js_text(data)
+        self.assertNotIn("</script>", text)
+        self.assertNotIn("<", text)
+        self.assertNotIn("&", text)
+        self.assertEqual(json.loads(text[len("window.FNL_DATA = "):-2]), data)
 
 
 class RefreshOverlapTest(unittest.TestCase):
