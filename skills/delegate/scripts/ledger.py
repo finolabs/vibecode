@@ -43,7 +43,7 @@ OUTCOMES = [
 TESTS = ["passed", "failed", "not-run"]
 # Same closed lists as the assignment matrix (assignments.py); local ledger only.
 WORK_TYPES = ["frontend", "design", "video", "three-d", "image-generation", "transcription"]
-INSTALL = re.compile(r"claude|codex|antigravity|zcode|claude[a-z0-9]{1,24}|codex[a-z0-9]{1,24}|zcode[a-z0-9]{1,24}")
+INSTALL = re.compile(r"claude|codex|antigravity|zcode|claude[a-z0-9]{1,24}|codex[a-z0-9]{1,20}|zcode[a-z0-9]{1,24}")
 # Keys open and summary read from each kind of line.
 REQUIRED = {
     "start": {"id", "ts", "project", "task", "kind", "grade", "agent", "model", "reason"},

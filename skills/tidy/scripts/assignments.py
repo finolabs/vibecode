@@ -15,7 +15,7 @@ TYPES = ('frontend', 'design', 'video', 'three-d', 'image-generation', 'transcri
 ROLES = ('code-review', 'security-review', 'navigator', 'advisor', 'ui-review', 'docs-review', 'plan')
 # Kinds of work a `models` rule can name: the role names plus `implement` (docs/specs/matrix-models.md).
 KINDS = ('implement',) + ROLES
-NAME = re.compile(r'claude|codex|antigravity|zcode|claude[a-z0-9]{1,24}|codex[a-z0-9]{1,24}|zcode[a-z0-9]{1,24}')
+NAME = re.compile(r'claude|codex|antigravity|zcode|claude[a-z0-9]{1,24}|codex[a-z0-9]{1,20}|zcode[a-z0-9]{1,24}')
 MODEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9.-]{0,63}')
 DATE = re.compile(r'\d{4}-\d{2}-\d{2}')
 CONSENT = re.compile(r'yes \((\d{4}-\d{2}-\d{2})\)|no')
