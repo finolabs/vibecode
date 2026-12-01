@@ -10,12 +10,15 @@ never stored, logged, printed or sent. Anything it cannot classify with certaint
 import os
 import signal
 import sys
+import time
 
 MESSAGE = (b'{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny",'
            b'"permissionDecisionReason":"Heavy-job gate: this command is listed as heavy. Run it through heavy_run.py '
            b'(python3 -I <delegate skill folder>/scripts/heavy_run.py run --label <label> -- <command>) so heavy jobs '
            b'run one at a time on this machine."}}\n')
 INPUT_LIMIT = 64 * 1024
+BUDGET = 2.0
+RECORD_BOUND = 0.3
 ASSIGNMENT = r'[A-Za-z_][A-Za-z0-9_]*='
 PYTHON = {'python', 'python3'}
 INTERPRETER_FLAGS = {'-I', '-B', '-E', '-s', '-S', '-u', '-IB', '-BI'}
@@ -194,6 +197,7 @@ def decide(command, patterns):
 
 
 def main():
+    begun = time.monotonic()
     try:
         signal.signal(signal.SIGALRM, lambda *_: os._exit(0))
         signal.alarm(2)
@@ -215,7 +219,17 @@ def main():
         on, patterns = gate_on()
         if on and decide(command, patterns):
             # Claude Code's documented PreToolUse JSON decision, with exit 0.
-            os.write(1, MESSAGE)
+            if os.write(1, MESSAGE) == len(MESSAGE):
+                # The denial is delivered; record it within its own bound inside the two-second budget. When the
+                # bound ends the alarm handler exits 0, losing only the event. Nothing from the command is recorded.
+                bound = min(RECORD_BOUND, BUDGET - (time.monotonic() - begun))
+                if bound > 0:
+                    signal.setitimer(signal.ITIMER_REAL, bound)
+                    try:
+                        import fnl_metrics
+                        fnl_metrics.record_gate_denial()
+                    except Exception:
+                        pass
     except Exception:
         pass
     finally:
