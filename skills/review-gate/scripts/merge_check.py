@@ -568,7 +568,7 @@ def reviewer_family(second):
     return match[1] if match else None
 
 
-def out_families(lines, current=None, configured=None, text=None, kinds=("code", "security")):
+def out_families(lines, current=None, configured=None, text=None, kinds=("code", "security"), authors=()):
     """Families with positive evidence of being out for every review kind in `kinds` at every level, by the shared
     quota decision routing uses (`quota_probe.quota_state` through `review_route.review_states`): a live rate-limit
     marker, or a fresh reading of every expected install with a pool the family's review would spend below 10%.
@@ -576,7 +576,9 @@ def out_families(lines, current=None, configured=None, text=None, kinds=("code",
     read strictly so a broken config raises instead of passing for a missing one), and for a family it does not record,
     the installs that have a status line. The merge check does not know the reviewed work's level, so a family counts
     as out only when it is out at every level and with no level (routing-resolver.md decision 6). A missing, stale or
-    partial reading is no evidence, and a family held back only by its weekly floor is a reserve, never out."""
+    partial reading is no evidence, and a family held back only by its weekly floor is a reserve, never out. Each
+    kind is judged on the route it takes at that level (`review_route.effective_kind`): a ui or docs review whose role
+    owner is missing, an author, out or reserve routes as a code review, so the code review's pools decide."""
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import quota_probe
@@ -589,7 +591,8 @@ def out_families(lines, current=None, configured=None, text=None, kinds=("code",
     out = None
     for kind in kinds:
         for level in (None, 1, 2, 3, 4, 5):
-            states = review_route.review_states(text or "", lines, kind + "-review", level, current=current,
+            route_kind = review_route.effective_kind(text or "", lines, kind, set(authors), level, current, by_family)
+            states = review_route.review_states(text or "", lines, route_kind + "-review", level, current=current,
                                                 configured=by_family)
             found = {family for family, state in states.items() if state == "out"}
             out = found if out is None else out & found
@@ -620,7 +623,8 @@ def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("
         if family not in present:
             return False, f"{family} is not a present family"
         others = present - set(families["authors"])
-        out = out_families(quota_probe.status_lines(), text=review_config.host_text(), kinds=tuple(kinds))
+        out = out_families(quota_probe.status_lines(strict=True), text=review_config.host_text(), kinds=tuple(kinds),
+                           authors=families["authors"])
         reachable = sorted(others - out)
         if reachable:
             return False, f"no evidence that {', '.join(reachable)} is out"
@@ -639,6 +643,9 @@ def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("
             second = found[3] if found and len(found) > 3 else ""
             if not (second == expected or second.startswith(expected + " ")):
                 return False, f"{kind} marker lacks the fallback reviewer line"
+        # Every counted fallback marker needs its family's posting record at the head (routing-resolver.md 10).
+        if family not in (families.get("posted") or set()):
+            return False, f"fallback markers have no accepted {family} review dispatch at this head"
         reachable = ("outside a lease, by the recorded same-family security fallback: "
                      f"no other family reachable ({', '.join(sorted(others)) or 'none present'})")
         if sensitive:
@@ -656,8 +663,9 @@ def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("
 def open_fallback(family, verdicts_found, kinds=("code", "security"), families=None):
     """(granted, detail) under a live lease (docs/specs/afk-autonomy.md D): each kind's counted head marker either
     starts its second line with the exact fallback reviewer line of `family`, or names another family on its second
-    line (`Reviewer: <family>`) that has a posting record at the head and is none of the author families, as the
-    Independence rule requires everywhere (routing-resolver.md decision 9; the role no longer supplies a family).
+    line (`Reviewer: <family>`) that is none of the author families, as the Independence rule requires everywhere
+    (routing-resolver.md decision 9; the role no longer supplies a family). Either way the family the marker names
+    needs its posting record at the head (decision 10).
     No quota evidence, router trigger or two-model condition applies."""
     import review_config
     authors = set((families or {}).get("authors") or ())
@@ -669,6 +677,8 @@ def open_fallback(family, verdicts_found, kinds=("code", "security"), families=N
         if not isinstance(second, str):
             return False, f"{kind} marker cannot be read"
         if second == expected or second.startswith(expected + " "):
+            if family not in posted:
+                return False, f"{kind} marker has no accepted {family} review dispatch at this head"
             parts.append(f"{kind} same family")
             continue
         if any(second.startswith(fallback_line(other)) for other in review_config.FAMILIES):

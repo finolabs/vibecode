@@ -739,6 +739,13 @@ class LedgerTest(unittest.TestCase):
             args.func(args)
         self.assertEqual(output.getvalue(), f"bound {head[:12]} to codex\n")
         self.assertEqual(self.records()[-1]["checkout_id"], rec["checkout_id"])
+        # Round-2 review of PR 418: past the readers' cumulative budget the bind refuses and writes nothing.
+        count = len(self.records())
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(review_route, "MAX_LOOKUP_BYTES", 0), \
+                mock.patch.dict(review_route.spent, {"bytes": 0}), self.assertRaises(SystemExit) as refusal:
+            args.func(args)
+        self.assertIn("bind-head refused", str(refusal.exception))
+        self.assertEqual(len(self.records()), count)
         refused = self.run_ledger("bind-head", "--agent", "claude", "--checkout", self.dir.name, check=False)
         self.assertNotEqual(refused.returncode, 0)
         self.assertNotEqual(self.run_ledger("bind-head", "--agent", "human", "--checkout", str(repo),

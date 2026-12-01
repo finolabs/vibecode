@@ -226,10 +226,17 @@ def config():
     return canonical_config()
 
 
-def canonical_config():
-    """Read recorded installs for display; this alone never authorizes execution."""
+def canonical_config(*, inventory=False, strict=False):
+    """Read recorded installs for display; this alone never authorizes execution.
+
+    With `inventory`, every agent the config lists appears with its installs, even one whose executable still needs a
+    confirmation (the installs routing and the merge check expect; routing-resolver.md decision 4), so an incomplete
+    enabled config is never taken for an absent family. With `strict`, a config that cannot be read raises
+    ValueError instead of reading as none; a missing file is still no config."""
     try:
         text = dr.read_data("host.md").decode()
+        if strict and len(re.findall(r"^## Quota probe\s*$", text, re.M)) > 1:
+            raise ValueError("duplicate quota section")
         # Preserve non-CR/LF separators while locating the section so they
         # cannot disappear before configuration values are validated.
         guarded = text.translate(str.maketrans({char: "\0" for char in "\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"}))
@@ -268,6 +275,9 @@ def canonical_config():
             parse_floors(values["Weekly floor"], agents, folders)
         result = {}
         for agent in agents:
+            if inventory:
+                result[agent] = {"configs": folders if agent == "claude" else {"default": None}}
+                continue
             if "Resolved " + agent not in values:
                 continue  # Legacy records need a new preview and confirmation.
             resolved = values["Resolved " + agent]
@@ -283,7 +293,11 @@ def canonical_config():
                              "configs": folders if agent == "claude" else {"default": None}}
             result[agent]["resolved"] = values["Resolved " + agent]
         return result
-    except (OSError, ValueError, KeyError, UnicodeError):
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, KeyError, UnicodeError) as error:
+        if strict:
+            raise ValueError("quota config invalid") from error
         return {}
 
 
@@ -548,10 +562,11 @@ def write_json(folder, name, value):
     dr.atomic_write(folder, name, json.dumps(value, allow_nan=False, separators=(",", ":")).encode())
 
 
-def read_cache(folder, repair=False):
+def read_cache(folder, repair=False, strict=False):
     # Status reads raise on an unsafe, capped or unparsable file. On-demand readings
     # pass repair=True: nothing here trusts the content, cadence comes from backoff.json,
-    # and the reading's atomic write replaces the file.
+    # and the reading's atomic write replaces the file. A strict read (the merge check's
+    # fallback evidence) also raises on content of the wrong shape instead of reading none.
     try:
         data = read_json(folder, "quota.json")
     except FileNotFoundError:
@@ -579,7 +594,9 @@ def read_cache(folder, repair=False):
                         raise ValueError("group")
                     group(item["name"], item["window"], item["remaining_fraction"], item["reset_time"])
         return data
-    except (ValueError, TypeError, KeyError, AttributeError):
+    except (ValueError, TypeError, KeyError, AttributeError) as error:
+        if strict:
+            raise ValueError("cache shape") from error
         return {}  # content that fails validation counts as no reading; the next reading replaces it
 
 
@@ -935,7 +952,7 @@ OUT_PERCENT = 10  # a pool below this whole percent remaining is spent: the inst
 CLAUDE_POOLS = {"week-all"}  # the pools a Claude install's runs are judged on; `session` and `week-model` never exclude
 STATES = ("ok", "unknown", "reserve", "out")
 READING = re.compile(r"Quota (claude|codex|agy)/([^:]+): measured ([^;]+); (.+)")
-POOL = re.compile(r"([a-zA-Z0-9_-]+) ([^:;]+): (\d+)% remaining, resets ([^ ;]+)")
+POOL = re.compile(r"([a-zA-Z0-9_-]+) ([^:;]+): (\d+(?:\.\d)?)% remaining, resets ([^ ;]+)")
 MARKED = re.compile(r"Quota (claude|codex|agy): rate-limit marker ([^;]+); out of quota until ([^ ]+) \(advisory\)")
 UNLIMITED = re.compile(r"Quota claude/([^:]+): no plan limits \(no reading\)")
 
@@ -971,7 +988,7 @@ def install_state(body, measured, family, pool=None, current=None):
         spent = pools
     if not spent:
         return "unknown" if family == "antigravity" and pool is not None else "ok"
-    low = [p for p in spent if int(p[3]) < OUT_PERCENT]
+    low = [p for p in spent if float(p[3]) < OUT_PERCENT]
     if family == "antigravity" and pool is None:
         if low and len(low) == len(spent):
             return "out"
@@ -980,7 +997,7 @@ def install_state(body, measured, family, pool=None, current=None):
     elif low:
         return "out"
     weekly = max(OUT_PERCENT, int(floor[1])) if floor else OUT_PERCENT
-    if any(p[2] == "weekly" and int(p[3]) < weekly for p in spent):
+    if any(p[2] == "weekly" and float(p[3]) < weekly for p in spent):
         return "reserve"
     return "ok"
 
@@ -1032,28 +1049,27 @@ def configured_labels(strict=False):
     """{family: labels} of the installs the canonical quota config records, for `quota_state`'s `configured`.
 
     A family the config does not record reads its installs from the status lines, as routing does. With `strict`
-    (the merge check's fallback evidence), a config that turns the probe on but cannot be read raises ValueError, so
-    a broken config is never taken for a missing one."""
-    result = {("antigravity" if agent == "agy" else agent): set(entry["configs"])
-              for agent, entry in canonical_config().items()}
-    if strict and not result:
-        try:
-            text = dr.read_data("host.md").decode()
-        except FileNotFoundError:
-            return result
-        except (OSError, ValueError, UnicodeError) as error:
-            raise ValueError("quota config unreadable") from error
-        body = section(text)
-        if (re.search(r"^- Quota probe: on\s*$", body, re.M)
-                or len(re.findall(r"^## Quota probe\s*$", text, re.M)) > 1):
-            raise ValueError("quota config invalid")
-    return result
+    (the merge check's fallback evidence), one snapshot of the config lists every agent it records, confirmed or not,
+    and a config that cannot be read raises ValueError, so a broken or incomplete config is never taken for a missing
+    one."""
+    return {("antigravity" if agent == "agy" else agent): set(entry["configs"])
+            for agent, entry in canonical_config(inventory=strict, strict=strict).items()}
 
 
-def status_lines():
+def percent_text(fraction):
+    """A remaining fraction as the percent a status line prints: rounded down to one decimal, so a pool below a whole
+    percent threshold (`OUT_PERCENT`, a weekly floor) never prints at or above it (9.96% prints 9.9%, not 10%), and
+    float noise is cleared first (0.29 prints 29%)."""
+    tenths = math.floor(round(fraction * 1000, 6))
+    return f"{tenths // 10}%" if tenths % 10 == 0 else f"{tenths / 10:.1f}%"
+
+
+def status_lines(strict=False):
+    """The status lines every quota consumer reads. `strict` (the merge check's fallback evidence) reads a cache of
+    the wrong shape as a failure, so no line comes from the other files beside it."""
     try:
         with state_folder(read_only=True) as folder:
-            cache = read_cache(folder)
+            cache = read_cache(folder, strict=strict)
             limits = limit_markers(folder)
             unlimited = no_limits(folder)
         lines = [f"Quota claude/{label}: no plan limits (no reading)" for label in sorted(unlimited)]
@@ -1067,7 +1083,7 @@ def status_lines():
                 current = now()
                 pools = "; ".join(f"{g['name']} {g['window']}: " +
                                   (f"reset passed at {g['reset_time']}" if timestamp(g['reset_time']) <= current else
-                                   f"{g['remaining_fraction']:.0%} remaining, resets {g['reset_time']}")
+                                   f"{percent_text(g['remaining_fraction'])} remaining, resets {g['reset_time']}")
                                   for g in entry["groups"])
                 floor = floors.get(f"{agent}/{label}")
                 lines.append(f"Quota {agent}/{label}: measured {entry['measured']}; {pools}" +

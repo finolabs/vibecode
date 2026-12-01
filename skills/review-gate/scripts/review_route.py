@@ -37,10 +37,24 @@ FORMS = {"claude": "agent", "codex": "headless", "antigravity": "desktop", "zcod
 ORDER = tuple(f for f in config.FAMILIES if f in FORMS)
 OID = re.compile(r"[0-9a-f]{40}")
 MAX_OBJECT = 16 * 1024 * 1024
+# Cumulative work of every object lookup in one process (the bind and independence paths walk up to 10,000 commits):
+# bytes read from loose objects, pack indexes and packs, and pack indexes listed per lookup. Past it a lookup refuses.
+MAX_LOOKUP_BYTES = 1024 * 1024 * 1024
+MAX_INDEXES = 256
+spent = {"bytes": 0}
+indexes_read = {}  # pack index path: its bytes, read once per process (an index's name is its content's hash)
+
+
+def charge(count):
+    spent["bytes"] += count
+    if spent["bytes"] > MAX_LOOKUP_BYTES:
+        raise ValueError("object lookup budget")
 
 
 def bounded(path, cap=MAX_OBJECT):
-    return metadata.bounded(path, cap)
+    data = metadata.bounded(path, cap)
+    charge(len(data))
+    return data
 
 
 git_dirs = metadata.git_dirs
@@ -147,8 +161,12 @@ def packed_object(common, pack, offset, depth):
         base_offset = base_oid = None
         if kind == 6:
             byte = stream.read(1)[0]
-            distance = byte & 127
+            distance, length = byte & 127, 1
             while byte & 128:
+                # Git encodes at most a 64-bit offset: ten bytes.
+                length += 1
+                if length > 10:
+                    raise ValueError("pack offset header")
                 byte = stream.read(1)[0]
                 distance = ((distance + 1) << 7) | (byte & 127)
             base_offset = offset - distance
@@ -156,7 +174,18 @@ def packed_object(common, pack, offset, depth):
                 raise ValueError("pack offset")
         elif kind == 7:
             base_oid = stream.read(20).hex()
-        data = inflate(stream.read(MAX_OBJECT + 65536))
+        # Inflate in chunks, so a small object reads a little of the pack, not the object cap.
+        unpacker, data, read = zlib.decompressobj(), bytearray(), 0
+        while not unpacker.eof:
+            chunk = stream.read(65536)
+            if not chunk:
+                raise ValueError("incomplete object")
+            charge(len(chunk))
+            read += len(chunk)
+            data += unpacker.decompress(chunk, MAX_OBJECT + 1 - len(data))
+            if len(data) > MAX_OBJECT or unpacker.unconsumed_tail or read > MAX_OBJECT + 65536:
+                raise ValueError("oversized object")
+        data = bytes(data)
     if len(data) != size:
         raise ValueError("pack size")
     if kind in {6, 7}:
@@ -186,9 +215,14 @@ def git_object(common, oid, depth=0):
             indexes = sorted(name for name in os.listdir(fd) if name.endswith(".idx"))
     except FileNotFoundError:
         indexes = []
+    if len(indexes) > MAX_INDEXES:
+        raise ValueError("too many pack indexes")
+    charge(len(indexes) * 64)
     for name in indexes:
         index = common / "objects/pack" / name
-        raw = bounded(index, 64 * 1024 * 1024)
+        raw = indexes_read.get(index)
+        if raw is None:
+            raw = indexes_read[index] = bounded(index, 64 * 1024 * 1024)
         if raw[:8] != b"\xfftOc\0\0\0\2" or len(raw) < 1032:
             raise ValueError("unsupported pack index")
         count = struct.unpack_from(">I", raw, 1028)[0]
@@ -267,23 +301,51 @@ def ledger_index(records):
     return starts
 
 
+def ledger_pairs(records):
+    """{position of a finish: its start record} for every finish that is the only finish of its dispatch and comes
+    after its start in file order, as `ledger.py` writes them; a finish without an entry is doubtful evidence."""
+    starts, counts, pairs = {}, {}, {}
+    for position, record in enumerate(records):
+        if record.get("event") == "start":
+            starts[record.get("id")] = (position, record)
+        elif record.get("event") == "finish":
+            ident = record.get("id")
+            if isinstance(ident, str):
+                counts[ident] = counts.get(ident, 0) + 1
+    for position, record in enumerate(records):
+        found = starts.get(record.get("id")) if record.get("event") == "finish" else None
+        if found and found[0] < position and counts.get(record["id"]) == 1:
+            pairs[position] = found[1]
+    return pairs
+
+
+def aware_time(value):
+    """Whether `value` is an ISO 8601 time with a UTC offset, as `ledger.py` writes `ts`."""
+    try:
+        return isinstance(value, str) and datetime.fromisoformat(value).tzinfo is not None
+    except ValueError:
+        return False
+
+
 def bound_heads(records):
     """({head: {family}}, {heads whose binding record is malformed}) from the ledger (routing-resolver.md 7-8).
 
-    A head is bound by a `bind` line (`ts`, `head`, a known `agent`) or by the `finish` of an `implement` dispatch
-    whose start names the same agent. Any other record carrying a head is doubtful: a range that holds a doubtful head
-    refuses, because its authorship cannot be told."""
-    starts = ledger_index(records)
+    A head is bound by a `bind` line (an ISO `ts` with its offset, `head`, a known `agent`) or by the `finish` of an
+    `implement` dispatch whose start comes before it and names the same agent, when it is that dispatch's only finish.
+    Any other record carrying a head is doubtful: a range that holds a doubtful head refuses, because its authorship
+    cannot be told."""
+    ledger_index(records)
+    pairs = ledger_pairs(records)
     bound, doubtful = {}, set()
-    for record in records:
+    for position, record in enumerate(records):
         oid = record.get("head")
         if oid is None:
             continue
         if not isinstance(oid, str) or not OID.fullmatch(oid):
             raise ValueError("corrupt ledger")
         event, family = record.get("event"), ledger_family(record.get("agent"))
-        start = starts.get(record.get("id")) if event == "finish" else None
-        valid = (event == "bind" and isinstance(record.get("ts"), str) and family is not None) or (
+        start = pairs.get(position) if event == "finish" else None
+        valid = (event == "bind" and aware_time(record.get("ts")) and family is not None) or (
             event == "finish" and start is not None and start.get("kind") == "implement"
             and start.get("agent") == record.get("agent") and family is not None)
         if valid:
@@ -294,8 +356,26 @@ def bound_heads(records):
 
 
 TRAILER = re.compile(r"Co-Authored-By: (Codex|Claude(?: [A-Za-z0-9.-]+)*|Antigravity) <[^<>\s]+>", re.I)
-# Any line that looks like a co-author trailer, whatever its spelling: each must be a TRAILER of a bound family.
+# Any line that looks like a co-author trailer, whatever its spelling: each in the trailer block must be a TRAILER of
+# a bound family.
 COAUTHOR = re.compile(r"\s*co[-_ ]?authored[-_ ]?by\s*:", re.I)
+# A line of a trailer block: `Token: value` (any separator spacing) or a continuation line.
+TRAILER_LINE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*\s*:|[ \t]+\S")
+
+
+def trailer_block(message):
+    """The lines of a commit message's trailer block, as git reads it: the last paragraph after the subject, when
+    every line is a trailer or a continuation; [] when there is none. A co-author line elsewhere is prose and never
+    counts. A last paragraph that mixes a co-author line with other text is ambiguous and raises."""
+    paragraphs = [part for part in re.split(r"\n[ \t]*\n", message.strip("\n")) if part.strip()]
+    if len(paragraphs) < 2:
+        return []
+    lines = paragraphs[-1].split("\n")
+    if all(TRAILER_LINE.match(line) for line in lines):
+        return lines
+    if any(COAUTHOR.match(line) for line in lines):
+        raise ValueError("unverified or conflicting trailers")
+    return []
 
 
 def author_families(checkout, ledger_text=None, *, base=None, head="HEAD"):
@@ -303,9 +383,9 @@ def author_families(checkout, ledger_text=None, *, base=None, head="HEAD"):
 
 A family counts only when the local ledger binds it to a commit inside the range: an implementation finish with
 `--head` or a `ledger.py bind-head` line. The head itself must be bound, and a malformed binding record of a commit in
-the range refuses. Every commit in the range except a merge commit needs at least one `Co-Authored-By` trailer; every
-co-author line of every commit, merges included, must be a recognized trailer of a bound family. Trailers are
-corroboration only: repository authors cannot choose their family.
+the range refuses. Every commit in the range except a merge commit needs at least one `Co-Authored-By` trailer in its
+trailer block (`trailer_block`); every co-author line of that block, merges included, must be a recognized trailer of a
+bound family. Trailers are corroboration only: repository authors cannot choose their family.
 """
     git, common = git_dirs(checkout)
     head = resolve_ref(git, common, head)
@@ -346,7 +426,7 @@ corroboration only: repository authors cannot choose their family.
         headers, body = commit.split(b"\n\n", 1)
         message = body.decode("utf-8", "replace").replace("\r\n", "\n").rstrip()
         found = set()
-        for line in message.splitlines():
+        for line in trailer_block(message):
             if not COAUTHOR.match(line):
                 continue
             match = TRAILER.fullmatch(line)
@@ -375,13 +455,15 @@ def posted_reviewers(head, ledger_text=None):
 
     It counts a `finish` with `outcome: accepted`, `reviewed_head` == head and `review_posted: true` (recorded by
     `--review-url`) whose start is a `review` dispatch of a known agent. A finish at that head that does not pair with
-    a review start is corrupt and raises; one without the posting flag counts for no family."""
+    one earlier review start, or that repeats its dispatch's finish, is corrupt and raises; one without the posting
+    flag counts for no family."""
     records = ledger_records(ledger_text)
-    starts, families = ledger_index(records), set()
-    for record in records:
+    ledger_index(records)
+    pairs, families = ledger_pairs(records), set()
+    for position, record in enumerate(records):
         if record.get("event") != "finish" or record.get("reviewed_head") != head:
             continue
-        start = starts.get(record.get("id"))
+        start = pairs.get(position)
         family = ledger_family(start.get("agent")) if start else None
         if start is None or start.get("kind") != "review" or family is None:
             raise ValueError("corrupt ledger")
@@ -468,6 +550,20 @@ def review_states(text, lines, kind, level=None, current=None, configured=None):
     return states
 
 
+def effective_kind(text, lines, kind, authors, level=None, current=None, configured=None):
+    """The kind whose route a review of `kind` takes (routing-resolver.md decision 6): a ui or docs review goes to its
+    role's owner when that family is present, none of `authors` and neither out nor reserve for that kind, else it is
+    routed as a code review. Routing and the merge check's fallback evidence both read this."""
+    if kind not in ("ui", "docs"):
+        return kind
+    owner = config.read_roles(text).get(kind + " review")
+    if owner is None or owner in authors or owner not in config.review_families(text):
+        return "code"
+    if review_states(text, lines, kind + "-review", level, current, configured).get(owner) in ("out", "reserve"):
+        return "code"
+    return kind
+
+
 def review_blocked(text, lines, kind, level=None, current=None):
     """Families out of quota for one review kind (`code-review` or `security-review`)."""
     return {f for f, state in review_states(text, lines, kind, level, current).items() if state == "out"}
@@ -491,13 +587,9 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
         # routed as a code review (owner decision, 28/11/2026).
         # A docs review (docs/specs/review-kinds.md decision 5) works the same way with the docs-review role.
         if kind in ("ui", "docs"):
-            owner = roles.get(kind + " review")
-            if owner is None or owner in authors or owner not in present:
+            if effective_kind(text, quota_lines, kind, authors, level, configured=configured) == "code":
                 return choose("code")
-            if review_states(text, quota_lines, kind + "-review", level, configured=configured).get(owner) in (
-                    "out", "reserve"):
-                return choose("code")
-            return owner, "assigned"
+            return roles[kind + " review"], "assigned"
         states = review_states(text, quota_lines, kind + "-review", level, configured=configured)
         other = [f for f in ORDER if f in present and f not in authors and states[f] != "out"]
         # Posting is only a tie-break between otherwise valid independent fallbacks.

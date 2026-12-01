@@ -418,6 +418,16 @@ class SharedQuotaTest(unittest.TestCase):
         self.assertEqual([r[0] for r in rows], ["claude", "claude"])
         self.assertTrue(all(r[2].startswith("same-family") for r in rows))
 
+    def test_the_decision_keeps_the_cached_precision(self):
+        # Round-2 review of PR 418: a fresh 9.6% is below 10%, so the line keeps a decimal instead of rounding to 10%.
+        for fraction, text, state in ((.096, "9.6%", "out"), (.0996, "9.9%", "out"), (.1, "10%", "ok"),
+                                      (.104, "10.4%", "ok"), (.29, "29%", "ok"), (1, "100%", "ok")):
+            with self.subTest(fraction=fraction):
+                self.assertEqual(qp.percent_text(fraction), text)
+                self.assertEqual(qp.quota_state(self.codex(80, text[:-1]), "codex"), state)
+        self.assertEqual(qp.quota_state(self.codex(80, "19.9", floor=20), "codex"), "reserve")
+        self.assertEqual(qp.quota_state(self.codex(80, "20", floor=20), "codex"), "ok")
+
     def test_weekly_floor_is_a_reserve_used_before_same_family(self):
         # AC2: weekly 12% under a 20% floor: reserve, picked before the author's own family, never out.
         lines = self.codex(80, 12, floor=20)
@@ -677,6 +687,67 @@ class LocalEvidenceTest(unittest.TestCase):
                 tip = self.git("rev-parse", "HEAD").strip()
                 with self.assertRaisesRegex(ValueError, "trailers"):
                     route.author_families(self.checkout, bound(tip, "codex"), base=self.second)
+                self.git("reset", "-q", "--hard", self.second)
+
+    def test_bindings_need_a_valid_time_and_one_ordered_finish(self):
+        # Round-2 review of PR 418: a bind's time must be an ISO time with its offset, and a finish binds or posts only
+        # when it is its dispatch's only finish and follows its start.
+        head = self.second
+        start = lambda kind, agent: json.dumps({"event": "start", "id": "d1", "ts": "2026-12-01T00:00:00+00:00",
+                                                "kind": kind, "agent": agent})
+        finish = lambda **extra: json.dumps({"event": "finish", "id": "d1", "ts": "2026-12-01T01:00:00+00:00",
+                                             "outcome": "accepted", **extra})
+        for ts in ("t", "2026-12-01", "2026-12-01T00:00:00", "", 5):
+            ledger = json.dumps({"event": "bind", "ts": ts, "head": head, "agent": "codex"})
+            with self.subTest(ts=ts), self.assertRaisesRegex(ValueError, "ledger author"):
+                route.author_families(self.checkout, ledger, base=self.first)
+        implement = finish(head=head, agent="codex")
+        for ledger in ("\n".join((implement, start("implement", "codex"))),
+                       "\n".join((start("implement", "codex"), implement, implement)),
+                       "\n".join((start("implement", "codex"), implement, finish(head=head, agent="claude")))):
+            with self.subTest(ledger=ledger[-60:]), self.assertRaisesRegex(ValueError, "ledger author"):
+                route.author_families(self.checkout, ledger, base=self.first)
+        # Legitimate records: a bind line as `ledger.py bind-head` writes it, and a paired implementation finish.
+        self.assertEqual(route.author_families(self.checkout, bound(head, "codex"), base=self.first), ("codex",))
+        self.assertEqual(route.author_families(self.checkout, "\n".join((start("implement", "codex"), implement)),
+                                               base=self.first), ("codex",))
+        review = finish(reviewed_head=HEAD, review_posted=True)
+        self.assertEqual(route.posted_reviewers(HEAD, "\n".join((start("review", "codex"), review))), {"codex"})
+        for ledger in ("\n".join((review, start("review", "codex"))),
+                       "\n".join((start("review", "codex"), review, review))):
+            with self.subTest(ledger=ledger[-60:]), self.assertRaises(ValueError):
+                route.posted_reviewers(HEAD, ledger)
+
+    def test_git_readers_bound_the_offset_header_and_the_lookup_work(self):
+        # Round-2 review of PR 418: an offset-delta header longer than a 64-bit offset refuses, and past the cumulative
+        # lookup budget the independence path refuses instead of reading on.
+        pack = self.base / "bad.pack"
+        pack.write_bytes(b"PACK\0\0\0\2\0\0\0\1" + bytes([0x60]) + b"\xff" * 20 + b"\0")
+        pack.chmod(0o600)
+        with self.assertRaisesRegex(ValueError, "pack offset header"):
+            route.packed_object(self.base, pack, 12, 0)
+        with mock.patch.object(route, "MAX_LOOKUP_BYTES", 0), mock.patch.dict(route.spent, {"bytes": 0}):
+            with self.assertRaisesRegex(ValueError, "budget"):
+                route.author_families(self.checkout, bound(self.second, "codex"), base=self.first)
+        self.assertEqual(route.author_families(self.checkout, bound(self.second, "codex"), base=self.first), ("codex",))
+
+    def test_only_the_trailer_block_counts(self):
+        # Round-2 review of PR 418: a co-author line in the body's prose neither supplies nor spoils a trailer; only
+        # the last paragraph, when it is a trailer block, is read, and a mixed last paragraph refuses.
+        prose = "Fixture\n\nWe paired as\nCo-Authored-By: Codex <noreply@example.com>\nduring the spike.\n\nCloses nothing."
+        quoted = ("Fixture\n\nThe old commit said\nCo-Authored-By: Gemini <noreply@example.com>\nwhich we drop.\n\n"
+                  "Co-Authored-By: Codex <noreply@example.com>")
+        mixed = "Fixture\n\nPaired with\nCo-Authored-By: Codex <noreply@example.com>"
+        for message, expected in ((prose, None), (quoted, ("codex",)), (mixed, None)):
+            with self.subTest(message=message[-40:]):
+                self.git("commit", "--allow-empty", "-qm", message)
+                tip = self.git("rev-parse", "HEAD").strip()
+                if expected is None:
+                    with self.assertRaisesRegex(ValueError, "trailers"):
+                        route.author_families(self.checkout, bound(tip, "codex"), base=self.second)
+                else:
+                    self.assertEqual(route.author_families(self.checkout, bound(tip, "codex"), base=self.second),
+                                     expected)
                 self.git("reset", "-q", "--hard", self.second)
 
     def test_spoofed_trailer_cannot_override_ledger(self):

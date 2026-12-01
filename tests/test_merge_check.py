@@ -910,7 +910,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
     """docs/specs/afk-per-project.md D: outside a lease, with the recorded same-family security fallback, same-family
     markers count only with every condition (the strict lease that also ran them was removed in 0.3.3,
     docs/specs/afk-one-mode.md)."""
-    FAMILIES = fam("claude")
+    FAMILIES = fam("claude", posted={"claude"})
     LINE = "Reviewer: claude (same family as the author; no other family reachable)"
 
     def setUp(self):
@@ -929,9 +929,10 @@ class SameFamilyFallbackTest(unittest.TestCase):
         self.present = patch.object(review_config, "present_families", return_value={"claude", "codex", "antigravity"})
         self.host = patch.object(review_config, "host_text", return_value=RECORDED_FALLBACK)
         self.real_status_lines = quota_probe.status_lines
-        self.status = patch.object(quota_probe, "status_lines", side_effect=lambda: self.out)
+        self.status = patch.object(quota_probe, "status_lines", side_effect=lambda strict=False: self.out)
         self.installs = {agent: {"configs": {"default": None}} for agent in ("agy", "claude", "codex")}
-        self.config = patch.object(quota_probe, "canonical_config", side_effect=lambda: self.installs)
+        self.real_config = quota_probe.canonical_config
+        self.config = patch.object(quota_probe, "canonical_config", side_effect=lambda **kw: self.installs)
         for p in (self.lease, self.present, self.host, self.status, self.config):
             p.start()
             self.addCleanup(p.stop)
@@ -1102,6 +1103,42 @@ class SameFamilyFallbackTest(unittest.TestCase):
         self.assertIn("ok    same-family review: outside a lease, by the recorded same-family security fallback: "
                       "no other family reachable (antigravity, codex)", lines)
 
+    def test_fallback_markers_need_their_posting_record(self):
+        # Round-2 review of PR 418: a same-family marker counts only with an accepted, posted review dispatch of that
+        # family at the head, outside a lease and under one. `posted_reviewers` reads the head, so a record at another
+        # head leaves the family out of the set (tests/test_review_route.py covers that reader).
+        for families in (fam("claude"), fam("claude", posted={"codex"})):
+            with self.subTest(families=families):
+                ok, lines = self.evaluate(families=families)
+                self.assertFalse(ok)
+                self.assertTrue(any("no accepted claude review dispatch at this head" in line for line in lines), lines)
+
+    def test_docs_and_ui_evidence_follows_the_effective_route(self):
+        # Round-2 review of PR 418: a docs or ui review whose role owner cannot take it routes as a code review, so
+        # the code review's pools decide whether that family is out; a usable owner keeps its own pool.
+        from datetime import datetime, timezone, timedelta
+        current = datetime.now(timezone.utc)
+        reset = (current + timedelta(hours=1)).isoformat()
+        def agy(gemini, other):
+            return [f"Quota agy/default: measured {current.isoformat()}; gemini 5h: {gemini}% remaining, resets {reset}; "
+                    f"claude-gpt 5h: {other}% remaining, resets {reset}"]
+        rules = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n- codex: levels 1-5\n"
+                 "- antigravity: levels 1-5; models gemini-4-neon for docs-review, ui-review; "
+                 "models claude-opus-5-5-high for code-review%s\n")
+        owned, unowned = rules % "; roles docs-review, ui-review", rules % ""
+        installs = {"agy": {"default"}}
+        out = lambda lines, text, authors=("claude",): mc.out_families(lines, current, installs, text=text,
+                                                                       kinds=("docs", "ui"), authors=authors)
+        # Owner out on its own model: the review routes as code, whose model has quota, so Antigravity is reachable.
+        self.assertNotIn("antigravity", out(agy(3, 60), owned))
+        # No owner: the code route's model is spent, so Antigravity is out even though the docs model has quota.
+        self.assertIn("antigravity", out(agy(60, 3), unowned))
+        # The owner is an author: the code route decides too.
+        self.assertIn("antigravity", out(agy(60, 3), owned, authors=("claude", "antigravity")))
+        # A usable owner keeps its own pool.
+        self.assertNotIn("antigravity", out(agy(60, 3), owned))
+        self.assertIn("antigravity", out(agy(3, 3), owned))
+
     def test_fallback_evidence_holds_at_every_level(self):
         # Code review of PR 418: merge does not know the level, so a level-bound rule that reads another pool keeps
         # Antigravity reachable for the fallback, as routing at that level would.
@@ -1127,14 +1164,32 @@ class SameFamilyFallbackTest(unittest.TestCase):
         self.assertEqual(mc.out_families([line], current, {}), {"codex"})
         import quota_probe
         self.installs = {}
-        with patch.object(quota_probe.dr, "read_data", return_value=b"## Quota probe\n\n- Quota probe: on\n"):
+        with patch.object(quota_probe.dr, "read_data", return_value=b"## Quota probe\n\n- Quota probe: on\n"), \
+                patch.object(quota_probe, "canonical_config", self.real_config):
             with self.assertRaises(ValueError):
                 quota_probe.configured_labels(strict=True)
             ok, lines = self.evaluate()
         self.assertFalse(ok)
         self.assertIn("BLOCK same-family review: fallback evidence cannot be read", lines)
-        with patch.object(quota_probe.dr, "read_data", side_effect=FileNotFoundError):
+        with patch.object(quota_probe.dr, "read_data", side_effect=FileNotFoundError), \
+                patch.object(quota_probe, "canonical_config", self.real_config):
             self.assertEqual(quota_probe.configured_labels(strict=True), {})
+        # Round-2 review of PR 418: one snapshot lists every recorded agent, so an enabled agent still awaiting its
+        # confirmation is expected (no reading for it is no evidence), never read as an absent family.
+        import hashlib
+        digest = hashlib.sha256(b"/opt/x/codex").hexdigest()
+        text = ("## Quota probe\n\n- Quota probe: on\n- Date: 2026-11-14\n- Agents: codex, agy\n"
+                f"- Executable codex: /opt/x/codex\n- Resolved codex: /opt/x/codex\n- Resolved digest codex: {digest}\n")
+        with patch.object(quota_probe.dr, "read_data", return_value=text.encode()), \
+                patch.object(quota_probe, "canonical_config", self.real_config):
+            self.assertEqual(set(quota_probe.canonical_config()), {"codex"})
+            self.assertEqual(quota_probe.configured_labels(strict=True),
+                             {"codex": {"default"}, "antigravity": {"default"}})
+        # A strict read takes a cache of the wrong shape as a failure; a status read still takes it as no reading.
+        with patch.object(quota_probe, "read_json", return_value={"codex": []}):
+            self.assertEqual(quota_probe.read_cache(None), {})
+            with self.assertRaises(ValueError):
+                quota_probe.read_cache(None, strict=True)
 
     def test_a_weekly_floor_suffix_neither_hides_nor_creates_evidence(self):
         iso = self.iso
@@ -1320,7 +1375,7 @@ class OpenLeaseFallbackTest(SameFamilyFallbackTest):
     docs/specs/afk-one-mode.md) the fallback needs only the lease, an author family and, on each kind, the fallback
     line or a marker naming another family with its posting record (routing-resolver.md decision 9: the role no
     longer supplies the family)."""
-    FAMILIES = fam("claude", posted={"codex"})
+    FAMILIES = fam("claude", posted={"codex", "claude"})
 
     def setUp(self):
         super().setUp()
@@ -1436,8 +1491,11 @@ class OpenLeaseFallbackTest(SameFamilyFallbackTest):
         pass
 
     def test_the_fallback_runs_whatever_routing_picks(self):
-        ok, lines = self.evaluate(families=fam("claude", posted={"codex"}))
+        ok, lines = self.evaluate(families=fam("claude", posted={"codex", "claude"}))
         self.assertTrue(ok, lines)
+
+    def test_docs_and_ui_evidence_follows_the_effective_route(self):
+        pass
 
     def test_partial_or_unknown_evidence_refuses(self):
         pass
