@@ -65,6 +65,26 @@ class ConstantsTest(unittest.TestCase):
         self.assertIn('- claude: levels 1-5; roles advisor\n', A.render(values))
 
 
+class CodexInstallTest(unittest.TestCase):
+    """An extra Codex install, `codex<suffix>`, is accepted like `claude<suffix>` (docs/specs/codex-installs.md AC1, AC2)."""
+
+    def test_codex_suffix_is_a_valid_agent_of_the_codex_family(self):
+        m = A.parse(HEAD + '- claude: levels 1-5\n- codexfinos: levels 2-4; roles code-review\n')
+        self.assertEqual((m.state, m.problems, m.roles), ('valid', [], {'code-review': 'codexfinos'}))
+        import sys
+        sys.path.insert(0, str(PATH.parent))
+        import review_config
+        self.assertEqual(review_config.family_of('codexfinos'), 'codex')
+        self.assertEqual(review_config.read_roles('# Host\n' + HEAD + '- claude: levels 1-5\n'
+                                                  '- codexfinos: levels 2-4; roles code-review\n')['code review'], 'codex')
+
+    def test_an_invalid_codex_suffix_still_makes_the_matrix_invalid(self):
+        for name in ('codex-finos', 'codexFinos', 'codex' + 'a' * 25, 'codexfinos!'):
+            with self.subTest(name=name):
+                m = A.parse(HEAD + f'- claude: levels 1-5\n- {name}: levels 1-5\n')
+                self.assertEqual(m.state, 'invalid')
+
+
 class ParseValidTest(unittest.TestCase):
     def test_full_example(self):
         m = A.parse('# Host\n\n' + FULL + '\n## Other\nkeep\n')

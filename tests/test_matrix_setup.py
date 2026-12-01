@@ -528,16 +528,19 @@ class MatrixSetupTest(unittest.TestCase):
     def test_candidates_lists_names_only_and_runs_nothing(self):
         bin_dir = self.home / 'bin'
         bin_dir.mkdir()
-        for name, mode in (('claudework', 0o755), ('claudeomni', 0o755), ('claudenox', 0o644), ('claude', 0o755), ('other', 0o755)):
+        for name, mode in (('claudework', 0o755), ('claudeomni', 0o755), ('claudenox', 0o644), ('claude', 0o755),
+                           ('codexfinos', 0o755), ('codex', 0o755), ('other', 0o755)):
             (bin_dir / name).write_text('#!/bin/sh\n')
             (bin_dir / name).chmod(mode)
         (self.home / '.claude-work').mkdir()
+        (self.home / '.codex-finos').mkdir()
         with mock.patch.dict(os.environ, {'PATH': f'{bin_dir}:relative/bin'}), \
                 mock.patch('subprocess.run', side_effect=AssertionError('command run')), \
                 mock.patch('subprocess.Popen', side_effect=AssertionError('command run')):
             code, out, _ = self.cli('candidates')
         self.assertEqual(code, 0)
-        self.assertEqual(json.loads(out), {'commands': ['claudeomni', 'claudework'], 'folders': ['work']})
+        self.assertEqual(json.loads(out), {'commands': ['claudeomni', 'claudework', 'codexfinos'], 'folders': ['work'],
+                                            'codex_folders': ['finos']})
         self.assertNotIn(str(self.home), out)
 
     def inventory(self, rows, coordinator='Claude Code', checked='2026-11-01'):
@@ -585,6 +588,15 @@ class MatrixSetupTest(unittest.TestCase):
         writer = load('matrix_setup_names', SCRIPT)
         for helper in result['helpers']:
             self.assertRegex(helper['name'], writer.am.NAME)
+
+    def test_choices_adds_codex_home_folders_as_codex_helpers(self):
+        self.inventory([('Claude Code', 'yes'), ('Codex', 'no'), ('Antigravity', 'no'), ('ZCode', 'no')])
+        for name in ('.codex-finos', '.codex-Bad', '.codex-'):
+            (self.home / name).mkdir()
+        (self.home / '.codex-link').symlink_to(self.home / '.codex-finos')
+        result = self.choices()
+        self.assertEqual(result['helpers'][4:], [
+            {'name': 'codexfinos', 'family': 'codex', 'present': False, 'coordinator': False}])
 
     def test_choices_reports_a_missing_unreadable_or_stale_inventory(self):
         result = self.choices()

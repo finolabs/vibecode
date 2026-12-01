@@ -124,6 +124,20 @@ class PickTest(unittest.TestCase):
         self.assertEqual([a for a, _ in result.survivors], ["claude", "codex"])
         self.assertEqual(result.drops, [("claudework", "out of quota")])
 
+    def test_a_codex_install_reads_only_its_own_label(self):
+        matrix = MATRIX.replace("- antigravity:", "- codexfinos: levels 1-4; works on frontend\n- antigravity:")
+        current = datetime.now(timezone.utc)
+        low = [f"Quota codex/finos: measured {stamp(current - timedelta(minutes=5))}; "
+               f"5h 5h: 3% remaining, resets {stamp(current + timedelta(hours=2))}"]
+        result = self.pick(text=host(matrix=matrix), quota=low)
+        self.assertEqual(self.rp.family("codexfinos"), "codex")
+        self.assertEqual([a for a, _ in result.survivors], ["claude", "claudework", "codex"])
+        self.assertEqual(result.drops, [("codexfinos", "out of quota")])
+        result = self.pick(text=host(matrix=matrix), quota=depleted("codex"))
+        self.assertEqual([a for a, _ in result.survivors], ["claude", "claudework", "codexfinos"])
+        result = self.pick(text=host(matrix=matrix), author="codex")
+        self.assertEqual(result.drops, [("codex", "author family"), ("codexfinos", "author family")])
+
     def test_a_rate_limit_marker_covers_every_claude_install(self):
         now = datetime.now(timezone.utc)
         marked = (now - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")

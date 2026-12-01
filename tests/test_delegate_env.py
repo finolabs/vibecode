@@ -159,3 +159,41 @@ class AfkHooksOffInChildrenTest(unittest.TestCase):
             codex = delegate_env.environment('codex', host_text='')
         self.assertEqual((claude['FNL_AFK_STOP'], claude['FNL_AFK_PERMIT'], claude['FNL_PROOF_NUDGE']), ('off', 'off', 'off'))
         self.assertNotIn('FNL_AFK_PERMIT', codex)
+
+
+class CodexHomeTest(unittest.TestCase):
+    """`--codex-home` selects an extra Codex install, as `--claude-config-dir` does for Claude (codex-installs.md AC3)."""
+
+    def setUp(self):
+        import sys
+        import tempfile
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        import delegate_env
+        self.de = delegate_env
+        self.home = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__('shutil').rmtree, self.home)
+        self.home.chmod(0o700)
+
+    def test_codex_home_is_set_only_for_the_codex_family(self):
+        with mock.patch.dict(os.environ, {'PATH': '/usr/bin:/bin', 'CODEX_HOME': '/elsewhere'}, clear=True):
+            env = self.de.environment('codex', host_text='', codex_home=str(self.home))
+            plain = self.de.environment('codex', host_text='')
+            with self.assertRaises(ValueError):
+                self.de.environment('claude', host_text='', codex_home=str(self.home))
+            with self.assertRaises(ValueError):
+                self.de.environment('codex', host_text='', config_dir=str(self.home))
+        self.assertEqual(env['CODEX_HOME'], str(self.home))
+        self.assertNotIn('CODEX_HOME', plain)
+
+    def test_a_relative_or_shared_codex_home_is_refused(self):
+        shared = self.home / 'shared'
+        shared.mkdir(mode=0o777)
+        shared.chmod(0o777)
+        with mock.patch.dict(os.environ, {'PATH': '/usr/bin:/bin'}, clear=True):
+            for value in ('relative/home', str(shared)):
+                with self.subTest(value=value), self.assertRaises(ValueError):
+                    self.de.environment('codex', host_text='', codex_home=value)
+
+    def test_codex_home_cannot_be_an_approved_pass_through_name(self):
+        with self.assertRaises(ValueError):
+            self.de.names_from_host('## Delegate environment\n- codex: CODEX_HOME\n', 'codex')

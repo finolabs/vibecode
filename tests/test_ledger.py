@@ -614,6 +614,14 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(other.stderr.splitlines()[0], "off the preferred set: model not listed for claudework")
         self.assertEqual(self.records()[-1]["pick_rank"], 0)
 
+    def test_a_codex_install_is_recorded(self):
+        result = self.start_picked("codex", "gpt-5.5", "--install", "codexfinos")
+        self.assertEqual(result.returncode, 0)
+        rec = self.records()[-1]
+        self.assertEqual((rec["agent"], rec["install"]), ("codex", "codexfinos"))
+        bad = self.run_ledger(*START, "--install", "codex-finos", check=False)
+        self.assertEqual(bad.returncode, 2)
+
     def test_pick_rank_uses_the_dispatching_coordinator(self):
         from tests.test_route_pick import host
         (self.path.parent / "host.md").write_text(host(agy="no"))

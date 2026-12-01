@@ -38,8 +38,8 @@ class Pick:
 
 
 def family(agent):
-    """An extra Claude Code command (`claude<suffix>`) belongs to the claude family."""
-    return agent if agent in config.FAMILIES else "claude"
+    """An extra command (`claude<suffix>`, `codex<suffix>`, `zcode<suffix>`) belongs to its prefix's family."""
+    return config.family_of(agent)
 
 
 def coordinator(text):
@@ -75,12 +75,13 @@ def unreachable(text, own=None):
 
 
 def install_lines(lines, agent):
-    """The status lines that speak for one install: a Claude install reads only its own label, plus markers."""
-    if family(agent) != "claude":
+    """The status lines that speak for one install: a Claude or Codex install reads only its own label, plus markers."""
+    name = family(agent)
+    if name not in ("claude", "codex"):
         return list(lines)
-    labels = ("default", "claude") if agent == "claude" else (agent[len("claude"):], agent)
+    labels = ("default", name) if agent == name else (agent[len(name):], agent)
     return [line for line in lines if "rate-limit marker" in line
-            or any(line.startswith(f"Quota claude/{label}:") for label in labels)]
+            or any(line.startswith(f"Quota {name}/{label}:") for label in labels)]
 
 
 def chosen_model(lines, agent, entry, kind, work_type, level):
@@ -95,8 +96,8 @@ def chosen_model(lines, agent, entry, kind, work_type, level):
 def out_of_quota(lines, agent):
     """Reuse review routing's reading of the cached status; an unreadable status excludes nothing.
 
-    Each Claude install has its own quota: `claude` reads the label `default` or `claude`, and `claude<suffix>` the
-    label `<suffix>` or the full name. A family-wide rate-limit marker covers all of them; an install with no
+    Each Claude or Codex install has its own quota: `claude` reads the label `default` or `claude`, and
+    `claude<suffix>` the label `<suffix>` or the full name; `codex` and `codex<suffix>` likewise. A family-wide rate-limit marker covers all of them; an install with no
     reading is unverified, never excluded by another install's quota."""
     import review_route
     try:

@@ -71,7 +71,7 @@ def names_from_host(text, family):
             empty.add(agent)
             continue
         run_env.validate_name(name)
-        if agent in empty or name in names[agent] or name in (*run_env.BASE_NAMES, 'CLAUDE_CONFIG_DIR'):
+        if agent in empty or name in names[agent] or name in (*run_env.BASE_NAMES, 'CLAUDE_CONFIG_DIR', 'CODEX_HOME'):
             raise ValueError('duplicate environment name')
         if run_env.SENSITIVE.search(name) and not approval:
             raise ValueError('missing individual approval')
@@ -79,7 +79,7 @@ def names_from_host(text, family):
     return names[family]
 
 
-def environment(family, source=None, host_text=None, config_dir=None):
+def environment(family, source=None, host_text=None, config_dir=None, codex_home=None):
     if host_text is None:
         try:
             host_text = dr.read_data('host.md').decode('utf-8')
@@ -88,7 +88,11 @@ def environment(family, source=None, host_text=None, config_dir=None):
     names = names_from_host(host_text, family)
     if config_dir is not None and family != 'claude':
         raise ValueError('refused config directory')
+    if codex_home is not None and family != 'codex':
+        raise ValueError('refused config directory')
     explicit = {'CLAUDE_CONFIG_DIR': config_dir} if config_dir is not None else {}
+    if codex_home is not None:
+        explicit['CODEX_HOME'] = codex_home
     if family == 'claude':
         # A headless child is not a lease session: its coordinator keeps the lease and checks its work, so the afk stop
         # and permission hooks and the proof nudge stay off in it (owner decision, 19/11/2026); a Stop hook that fires
@@ -128,13 +132,14 @@ def main():
     parser = Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--family', required=True, choices=FAMILIES)
     parser.add_argument('--claude-config-dir')
+    parser.add_argument('--codex-home')
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     argv = args.command[1:] if args.command[:1] == ['--'] else args.command
     try:
         if not argv:
             raise ValueError('missing command')
-        env = environment(args.family, config_dir=args.claude_config_dir)
+        env = environment(args.family, config_dir=args.claude_config_dir, codex_home=args.codex_home)
         prepare_logs()
         # The brief travels in argv; a piped stdin that never closes makes `codex exec` wait for EOF forever.
         code = subprocess.call(argv, env=env, stdin=subprocess.DEVNULL)
