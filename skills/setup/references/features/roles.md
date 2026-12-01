@@ -30,7 +30,7 @@ Yes: Carry the shown roles into the assignment matrix preview; the matrix's save
 No: Leave assignments unchanged; ask later.
 Undo: Restore or change these role lines through setup.
 Choices: "Yes, save these assignments" / "No, keep current assignments".
-Ask the roles as matrix.md's per-role multiple-choice questions among the chosen helpers plus "None" (`code-review`, `security-review`, `navigator`, `advisor`, then `ui-review`, `docs-review` and `plan` in a second call; one helper per role), recommending a family other than the coordinator's from `matrix_setup.py choices` (for `plan`, the strongest planning model, any family); then show one matrix line per helper with its roles, preview, ask and apply as [../matrix.md](../matrix.md) says. The family that codes and the family that reviews should differ (highly recommended, not forced).
+When no matrix is set, offer the recommended assignment first (`matrix_setup.py recommend`, as matrix.md says); on No, or when it has nothing to recommend, ask the roles as matrix.md's per-role multiple-choice questions among the chosen helpers plus "None" (`code-review`, `security-review`, `navigator`, `advisor`, then `ui-review`, `docs-review` and `plan` in a second call; one helper per role), recommending a family other than the coordinator's from `matrix_setup.py choices` (for `plan`, the strongest planning model, any family); then show one matrix line per helper with its roles, preview, ask and apply as [../matrix.md](../matrix.md) says. The family that codes and the family that reviews should differ (highly recommended, not forced).
 
 ## Review posting
 

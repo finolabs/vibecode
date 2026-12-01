@@ -614,6 +614,52 @@ class MatrixSetupTest(unittest.TestCase):
         writer = load('matrix_setup_families', SCRIPT)
         self.assertEqual(writer.FAMILIES, {name: key for key, name in scan.AGENTS.items()})
 
+    def recommend(self):
+        with mock.patch('subprocess.run', side_effect=AssertionError('command run')), \
+                mock.patch('subprocess.Popen', side_effect=AssertionError('command run')), \
+                mock.patch('socket.socket', side_effect=AssertionError('network')):
+            code, out, err = self.cli('recommend')
+        self.assertEqual(code, 0, err)
+        self.assertNotIn(str(self.home), out)
+        return json.loads(out)
+
+    def test_recommend_gives_reviews_to_another_family_and_skips_extra_installs(self):
+        self.inventory([('Claude Code', 'yes'), ('Codex', 'yes'), ('Antigravity', 'yes'), ('ZCode', 'no')])
+        (self.home / '.claude-work').mkdir()
+        before = self.host.read_bytes()
+        result = self.recommend()
+        self.assertTrue(result['recommend'])
+        self.assertEqual(result['judge'], 'host')
+        reviews = 'code-review, security-review, navigator, advisor, ui-review, docs-review'
+        self.assertEqual(result['lines'], ['claude: levels 1-5; roles plan', f'codex: levels 1-5; roles {reviews}',
+                                           'antigravity: levels 1-5'])
+        self.assertFalse(any(line.startswith(('claudework', 'zcode')) for line in result['lines']))
+        self.assertEqual(self.host.read_bytes(), before)
+        self.assertFalse(self.plan.exists())
+        self.inventory([('Claude Code', 'yes'), ('Codex', 'yes'), ('Antigravity', 'yes')], coordinator='Codex')
+        self.assertEqual(self.recommend()['lines'], [f'claude: levels 1-5; roles {reviews}, plan', 'codex: levels 1-5',
+                                                     'antigravity: levels 1-5'])
+        args = [a for line in self.recommend()['lines'] for a in ('--line', line)]
+        code, out, err = self.cli('preview', '--judge', 'host', '--consent', 'yes', *args)
+        self.assertEqual(code, 0, err)
+
+    def test_recommend_has_nothing_for_a_single_family_or_no_table(self):
+        self.inventory([('Claude Code', 'yes'), ('Codex', 'no'), ('Antigravity', 'unverified')])
+        (self.home / '.claude-work').mkdir()
+        result = self.recommend()
+        self.assertFalse(result['recommend'])
+        self.assertNotIn('lines', result)
+        self.assertIn('nothing to recommend', result['reason'])
+        self.inventory([('Claude Code', 'yes'), ('Codex', 'yes')])
+        writer = load('matrix_setup_no_table', SCRIPT)
+        result = writer.recommend({})
+        self.assertFalse(result['recommend'])
+        self.assertIn('tier table is not available', result['reason'])
+        self.host.unlink()
+        result = self.recommend()
+        self.assertFalse(result['recommend'])
+        self.assertIn('/setup scan', result['advice'])
+
     def test_matrix_reference_asks_native_multiple_choice_first(self):
         text = (ROOT / 'skills/setup/references/matrix.md').read_text()
         for words in ('matrix_setup.py choices', '"Which AI helpers should vibecode use?"', '`multiSelect: true`',

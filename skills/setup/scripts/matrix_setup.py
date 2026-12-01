@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import assignments as am
 import data_root as dr
 import compact_setup as cs
+import model_table as mt
 import setup_features as sf
 
 CAP = sf.CAP
@@ -526,6 +527,41 @@ def choices():
     return result
 
 
+REVIEW_ROLES = ('code-review', 'security-review', 'navigator', 'advisor', 'ui-review', 'docs-review')
+
+
+def recommend(table=None):
+    """Read-only: matrix lines for the present families (never an extra install), the review roles to the strongest
+    family other than the coordinator's and plan to the strongest planner, by the plugin's tier table."""
+    picked = choices()
+    table = mt.load() if table is None else table
+    present = [h['family'] for h in picked['helpers'] if h['name'] == h['family'] and h['present'] is True]
+    coordinator = picked['coordinator']
+    result = {'inventory': picked['inventory'], 'coordinator': coordinator, 'recommend': False}
+    if 'advice' in picked:
+        result['advice'] = picked['advice']
+    ranked = sorted((mt.rank(table, f), f) for f in present if mt.rank(table, f) is not None)
+    reviewers = [f for _, f in ranked if f != coordinator]
+    if not table:
+        result['reason'] = 'The plugin tier table is not available; ask one question per role.'
+    elif coordinator is None:
+        result['reason'] = 'The list of AI helpers names no coordinator, so there is nothing to recommend.'
+    elif not reviewers:
+        result['reason'] = ('Only the coordinator\'s family is present (or no other present family is in the tier table), '
+                            'so there is nothing to recommend.')
+    else:
+        planner = ranked[0][1]
+        roles = {f: [] for f in present}
+        roles[reviewers[0]].extend(REVIEW_ROLES)
+        roles[planner].append('plan')
+        lines = [f'{f}: levels 1-5' + (f"; roles {', '.join(roles[f])}" if roles[f] else '') for f in present]
+        build_values(lines, 'host', 'yes')
+        result.update(recommend=True, judge='host', lines=lines,
+                      reasons={'review': f'{reviewers[0]} is the strongest family other than the coordinator\'s',
+                               'plan': f'{planner} has the strongest planning model'})
+    return result
+
+
 def main(argv=None):
     try:
         parser = cs.Parser(description=__doc__)
@@ -543,6 +579,7 @@ def main(argv=None):
         commands.add_parser('show')
         commands.add_parser('candidates')
         commands.add_parser('choices')
+        commands.add_parser('recommend')
         args = parser.parse_args(argv)
         if args.action == 'show':
             return show()
@@ -551,6 +588,9 @@ def main(argv=None):
             return 0
         if args.action == 'choices':
             print(json.dumps(choices(), separators=(',', ':')))
+            return 0
+        if args.action == 'recommend':
+            print(json.dumps(recommend(), separators=(',', ':')))
             return 0
         if args.action == 'validate':
             print(am.render(build_values(args.line, args.judge, args.consent)), end='')
