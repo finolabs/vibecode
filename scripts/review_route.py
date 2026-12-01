@@ -304,16 +304,18 @@ def ledger_family(agent):
 
 
 def ledger_index(records):
-    """The `start` records by dispatch id; a repeated or malformed start id is corrupt."""
-    starts = {}
+    """`records` without any dispatch whose start id repeats: every start and finish of that id is dropped, so it
+    neither binds a head nor backs a review, while the rest of the ledger still counts (one old repeated id must not
+    block every pull request). A malformed start id is corrupt."""
+    seen, repeated = set(), set()
     for record in records:
         if record.get("event") != "start":
             continue
         ident = record.get("id")
-        if not isinstance(ident, str) or not ident or ident in starts:
+        if not isinstance(ident, str) or not ident:
             raise ValueError("corrupt ledger")
-        starts[ident] = record
-    return starts
+        (repeated if ident in seen else seen).add(ident)
+    return [record for record in records if record.get("id") not in repeated]
 
 
 def ledger_pairs(records):
@@ -368,7 +370,7 @@ def bound_heads(records):
     `implement` dispatch whose start comes before it and names the same agent, when it is that dispatch's only finish.
     Any other record carrying a head is doubtful: a range that holds a doubtful head refuses, because its authorship
     cannot be told."""
-    ledger_index(records)
+    records = ledger_index(records)
     pairs = ledger_pairs(records)
     bound, doubtful = {}, set()
     for position, record in enumerate(records):
@@ -517,7 +519,7 @@ def posted_reviews(head, ledger_text=None):
     `merge_check.py` ties each counted marker to (routing-resolver.md decision 9). A comment two dispatches claim is
     corrupt and raises; a finish with no recorded comment backs no marker."""
     records = ledger_records(ledger_text)
-    ledger_index(records)
+    records = ledger_index(records)
     pairs, reviews = ledger_pairs(records), {}
     for position, record in enumerate(records):
         if record.get("event") != "finish" or record.get("reviewed_head") != head:
@@ -551,7 +553,7 @@ def posted_reviewers(head, ledger_text=None):
     one earlier review start, or that repeats its dispatch's finish, is corrupt and raises; one without the posting
     flag counts for no family."""
     records = ledger_records(ledger_text)
-    ledger_index(records)
+    records = ledger_index(records)
     pairs, families = ledger_pairs(records), set()
     for position, record in enumerate(records):
         if record.get("event") != "finish" or record.get("reviewed_head") != head:

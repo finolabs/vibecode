@@ -656,11 +656,18 @@ class LocalEvidenceTest(unittest.TestCase):
                 records({"event": "finish", "id": "r8", "outcome": "accepted", "reviewed_head": HEAD, "review_posted": True}),
                 ledger + '\n{"event": "finish", "event": "start"}',
                 ledger + "\nnot json",
-                ledger + "\n[1]",
-                records({"event": "start", "id": "r1", "kind": "review", "agent": "codex"},
-                        {"event": "start", "id": "r1", "kind": "review", "agent": "claude"})):
+                ledger + "\n[1]"):
             with self.subTest(corrupt=corrupt[-40:]), self.assertRaises(ValueError):
                 route.posted_reviewers(HEAD, corrupt)
+        # Merge check of PR 418: a repeated start id drops that dispatch only (it backs no review and binds no head);
+        # an unrelated old repeat elsewhere in the ledger no longer blocks every pull request.
+        repeat = records({"event": "start", "id": "old", "kind": "review", "agent": "codex"},
+                         {"event": "start", "id": "old", "kind": "review", "agent": "claude"},
+                         {"event": "finish", "id": "old", "outcome": "accepted", "reviewed_head": HEAD,
+                          "review_posted": True})
+        self.assertEqual(route.posted_reviewers(HEAD, repeat), set())
+        self.assertEqual(route.posted_reviewers(HEAD, repeat + "\n" + ledger), {"codex"})
+        self.assertEqual(route.posted_reviews(HEAD, repeat), {})
 
     def test_posted_reviews_tie_each_recorded_comment_to_its_dispatch(self):
         # Round-3 review of PR 418: the comments a dispatch recorded back markers, each to one dispatch only.
