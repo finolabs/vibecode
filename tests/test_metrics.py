@@ -16,8 +16,10 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 CORE = ROOT / "scripts/fnl_metrics.py"
-COPIES = [ROOT / "skills/coding-router/scripts/fnl_metrics.py", ROOT / "skills/status/scripts/fnl_metrics.py",
-          ROOT / "skills/update/scripts/fnl_metrics.py", ROOT / "skills/review-gate/scripts/fnl_metrics.py"]
+CI_COPIES = [ROOT / "skills/coding-router/scripts/fnl_metrics.py", ROOT / "skills/status/scripts/fnl_metrics.py",
+             ROOT / "skills/update/scripts/fnl_metrics.py", ROOT / "skills/review-gate/scripts/fnl_metrics.py"]
+# The two command copies are checked by this test module in CI's test shards.
+COPIES = [*CI_COPIES, ROOT / "skills/checks/scripts/fnl_metrics.py", ROOT / "skills/delegate/scripts/fnl_metrics.py"]
 
 spec = importlib.util.spec_from_file_location("fnl_metrics", CORE)
 m = importlib.util.module_from_spec(spec)
@@ -198,6 +200,82 @@ class MetricsTest(unittest.TestCase):
         self.assertEqual(m.HOSTS, ("claude", "codex", "antigravity", "other"))
         self.assertFalse(m.record("session_start", SID, self.repo, host="zcode", dispatch=None, source="startup"))
         self.assertEqual(self.events(), [])
+
+    def assert_event_validation(self, event, fields, valid):
+        raw = dict(ts="2026-12-01T00:00:00.000+00:00", sid=SID, repo="12345678", event=event, **fields)
+        with self.subTest(event=event, valid=valid, **fields):
+            if valid:
+                self.assertTrue(m.valid_event(m.build_event(event, SID, "12345678", fields)))
+            else:
+                with self.assertRaises(ValueError):
+                    m.build_event(event, SID, "12345678", fields)
+            self.assertEqual(m.valid_event(raw), valid)
+
+    def test_merge_gate_checks_closed_ordered_lists_and_verdict(self):
+        reasons = ["no-review", "rework-verdict", "independence", "fallback", "router-marker",
+                   "checks", "write-access", "merge-state", "unknown"]
+        kinds = ["code", "security", "docs", "ui"]
+        blocked = dict(pr=31, passed=False, reasons=reasons, kinds=kinds, mode="plain")
+        for mode in ("plain", "independent", "auto-merge"):
+            self.assert_event_validation("merge_gate", {**blocked, "mode": mode}, True)
+        self.assert_event_validation("merge_gate", {**blocked, "reasons": ["unknown"], "kinds": []}, True)
+        self.assert_event_validation("merge_gate", {**blocked, "passed": True, "reasons": [], "kinds": []}, True)
+        for field, values in (("reasons", reasons), ("kinds", kinds)):
+            for invalid in ([values[0], values[0]], values[::-1], tuple(values), values[0],
+                            values + [values[0]], ["foreign"], [["nested"]]):
+                self.assert_event_validation("merge_gate", {**blocked, field: invalid}, False)
+        for changes in ({"passed": True}, {"reasons": []}, {"passed": 0}, {"mode": "foreign"},
+                        {"title": "free text"}):
+            self.assert_event_validation("merge_gate", {**blocked, **changes}, False)
+
+    def test_merge_checks_via_and_pr(self):
+        for via in ("auto", "owner", "foreign"):
+            self.assert_event_validation("merge", dict(pr=31, via=via), via != "foreign")
+        self.assert_event_validation("merge", dict(pr=True, via="auto"), False)
+
+    def test_heavy_job_checks_outcome_result_and_wait_pairs(self):
+        cases = (
+            ("ran", ("ok", "failed", "stopped", "start-failed"), "memory", 1, 0),
+            ("denied", ("detached", "paused", "unsafe-lock", "gate"), "none", 0, None),
+            ("gave-up-memory", ("none",), "memory", 1, None),
+            ("gave-up-timeout", ("none",), "load", 1, None),
+        )
+        results = ("ok", "failed", "stopped", "start-failed", "detached", "paused", "unsafe-lock",
+                   "gate", "none", "foreign")
+        for outcome, valid_results, last_wait, wait_s, run_s in cases:
+            fields = dict(outcome=outcome, result=valid_results[0], last_wait=last_wait,
+                          wait_s=wait_s, run_s=run_s, queue=None)
+            for result in results:
+                self.assert_event_validation("heavy_job", {**fields, "result": result}, result in valid_results)
+            self.assert_event_validation("heavy_job", {**fields, "run_s": 0 if run_s is None else None}, False)
+            for wait in ("none", "lock", "load", "memory", "orphan", "cap", "foreign"):
+                self.assert_event_validation("heavy_job", {**fields, "last_wait": wait},
+                                             wait != "foreign" and (
+                                                 outcome == "ran" or outcome == "denied" and wait == "none"
+                                                 or outcome == "gave-up-memory" and wait == "memory"
+                                                 or outcome == "gave-up-timeout" and wait != "memory"))
+        denied = dict(outcome="denied", result="paused", last_wait="none", wait_s=0, run_s=None, queue=0)
+        self.assert_event_validation("heavy_job", {**denied, "wait_s": 1}, False)
+        self.assert_event_validation("heavy_job", {**denied, "outcome": "foreign"}, False)
+        self.assert_event_validation("heavy_job", {**denied, "command": "free text"}, False)
+
+    def test_heavy_job_counts_are_bounded_integers(self):
+        ran = dict(outcome="ran", result="ok", last_wait="lock", wait_s=0, run_s=0, queue=0)
+        for field, high in (("wait_s", 86400), ("run_s", 86400), ("queue", 99)):
+            for value in (0, high):
+                self.assert_event_validation("heavy_job", {**ran, field: value}, True)
+            for value in (-1, high + 1, True, False, 1.0, "1"):
+                self.assert_event_validation("heavy_job", {**ran, field: value}, False)
+        self.assert_event_validation("heavy_job", {**ran, "wait_s": None}, False)
+
+    def test_command_sid_uses_only_a_valid_session_id(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+            self.assertEqual(m.command_sid(), "cli")
+            for value, expected in (("sess-1", "sess-1"), ("../private", "cli")):
+                with self.subTest(value=value):
+                    os.environ["CLAUDE_CODE_SESSION_ID"] = value
+                    self.assertEqual(m.command_sid(), expected)
 
     def test_an_unwritable_state_dir_never_raises(self):
         self.consent()
@@ -462,7 +540,7 @@ class MetricsTest(unittest.TestCase):
     def test_metrics_copy_list_covers_all_copies_and_ci(self):
         self.assertEqual(set(COPIES), set(ROOT.glob("skills/*/scripts/fnl_metrics.py")))
         ci = (ROOT / ".github/workflows/validate.yml").read_text()
-        for path in [CORE, *COPIES]:
+        for path in [CORE, *CI_COPIES]:
             self.assertIn(str(path.relative_to(ROOT)), ci)
 
     def test_shared_copies_equal_their_source(self):

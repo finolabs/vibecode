@@ -4,8 +4,7 @@ Metadata only. An event carries a time, a session id, a short repository code an
 enum or name fields; no prompt, code, command text, file path or review text. Nothing is
 written until the user has consented (consent.json) and FNL_METRICS is not "off".
 
-This file is copied byte for byte into the skills that import it (coding-router,
-status, update); a test keeps the copies equal.
+This file is copied byte for byte into the skills that use it. A test keeps the copies equal.
 """
 
 import hashlib
@@ -29,6 +28,14 @@ TRIGGERS = ("none", "contract", "security", "privacy", "permission", "migration"
             "uncertainty", "consumers", "irreversible", "calculation", "prediction", "input")
 KINDS = ("code", "security")
 VERDICTS = ("APPROVE", "REWORK")
+BLOCK_REASONS = ("no-review", "rework-verdict", "independence", "fallback", "router-marker",
+                 "checks", "write-access", "merge-state", "unknown")
+MERGE_KINDS = ("code", "security", "docs", "ui")
+GATE_MODES = ("plain", "independent", "auto-merge")
+MERGE_VIA = ("auto", "owner")
+HEAVY_OUTCOMES = ("ran", "gave-up-memory", "gave-up-timeout", "denied")
+HEAVY_RESULTS = ("ok", "failed", "stopped", "start-failed", "detached", "paused", "unsafe-lock", "gate", "none")
+HEAVY_WAITS = ("none", "lock", "load", "memory", "orphan", "cap")
 KEPT_REASONS = ("needs-context", "brief-costs-more", "hard-grade", "no-delegate", "never-delegated", "user-choice")
 ROUTE_BY = ("table", "judge", "user")
 JUDGE_SITES = ("route", "depth", "activity", "instruction")
@@ -64,6 +71,11 @@ EVENT_FILE = re.compile(r"^events-(\d{4})-(\d{2})\.jsonl\Z")
 
 def valid_id(v):
     return isinstance(v, str) and ID.match(v) is not None
+
+
+def command_sid():
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    return sid if valid_id(sid) else "cli"
 
 
 def _name(v):
@@ -105,6 +117,20 @@ def _pr(v):
     return isinstance(v, int) and not isinstance(v, bool) and 0 < v < 10**8
 
 
+def _bool(v):
+    return v is True or v is False
+
+
+def _count(v, high):
+    return isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= high
+
+
+def _ordered_subset(values, allowed, high):
+    return (isinstance(values, list) and len(values) <= high
+            and all(isinstance(value, str) for value in values)
+            and values == [value for value in allowed if value in values])
+
+
 # Field name -> check, per event. An event holds exactly these fields beside the common ones.
 SCHEMA = {
     "session_start": {"host": lambda v: v in HOSTS, "dispatch": lambda v: v is None or valid_id(v),
@@ -114,6 +140,15 @@ SCHEMA = {
     "first_edit": {},
     "commit": {},
     "review": {"kind": lambda v: v in KINDS, "verdict": lambda v: v in VERDICTS, "pr": _pr},
+    "merge_gate": {"pr": _pr, "passed": _bool,
+                   "reasons": lambda v: _ordered_subset(v, BLOCK_REASONS, 9),
+                   "kinds": lambda v: _ordered_subset(v, MERGE_KINDS, 4),
+                   "mode": lambda v: v in GATE_MODES},
+    "merge": {"pr": _pr, "via": lambda v: v in MERGE_VIA},
+    "heavy_job": {"outcome": lambda v: v in HEAVY_OUTCOMES, "result": lambda v: v in HEAVY_RESULTS,
+                  "last_wait": lambda v: v in HEAVY_WAITS, "wait_s": lambda v: _count(v, 86400),
+                  "run_s": lambda v: v is None or _count(v, 86400),
+                  "queue": lambda v: v is None or _count(v, 99)},
     "task": {"id": lambda v: isinstance(v, str) and TASK_ID.fullmatch(v) is not None},
     "router": {"depth": lambda v: v in DEPTHS, "trigger": lambda v: v in TRIGGERS},
     "judge": {"site": lambda v: v in JUDGE_SITES, "grader": lambda v: v in JUDGE_GRADERS,
@@ -136,6 +171,23 @@ def valid_relay_pairs(fields):
     return (fields["reviewer"] != fields["by"]
             and (fields["authority"] != "standing-code" or fields["kind"] == "code")
             and (fields["authority"] != "lease-security" or fields["kind"] == "security"))
+
+
+def valid_gate_pairs(fields):
+    return fields["passed"] == (not fields["reasons"])
+
+
+def valid_heavy_pairs(fields):
+    outcome = fields["outcome"]
+    result = fields["result"]
+    last_wait = fields["last_wait"]
+    if outcome == "ran":
+        return result in ("ok", "failed", "stopped", "start-failed") and fields["run_s"] is not None
+    if fields["run_s"] is not None:
+        return False
+    if outcome == "denied":
+        return result in ("detached", "paused", "unsafe-lock", "gate") and fields["wait_s"] == 0 and last_wait == "none"
+    return result == "none" and (outcome == "gave-up-memory") == (last_wait == "memory")
 
 
 def state_dir():
@@ -290,6 +342,10 @@ def build_event(event, sid, repo, fields):
         raise ValueError("invalid judge field pair")
     if event == "relay" and not valid_relay_pairs(fields):
         raise ValueError("invalid relay field pair")
+    if event == "merge_gate" and not valid_gate_pairs(fields):
+        raise ValueError("invalid merge gate field pair")
+    if event == "heavy_job" and not valid_heavy_pairs(fields):
+        raise ValueError("invalid heavy job field pair")
     return {"ts": now().isoformat(timespec="milliseconds"), "sid": sid, "repo": repo, "event": event, **fields}
 
 
@@ -307,7 +363,9 @@ def valid_event(item):
         return False
     return (all(check(item[key]) for key, check in schema.items())
             and (item["event"] != "judge" or valid_judge_pairs(item))
-            and (item["event"] != "relay" or valid_relay_pairs(item)))
+            and (item["event"] != "relay" or valid_relay_pairs(item))
+            and (item["event"] != "merge_gate" or valid_gate_pairs(item))
+            and (item["event"] != "heavy_job" or valid_heavy_pairs(item)))
 
 
 def bump_errors(error=None):
