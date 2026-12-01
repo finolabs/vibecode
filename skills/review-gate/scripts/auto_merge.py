@@ -4,7 +4,8 @@
 The setting is off unless setup recorded it: at user scope one line `- Auto-merge: on (YYYY-MM-DD)` under
 `## Reviews` of the canonical host config, at project scope the key `"auto-merge": "on"` or `"off"` in this
 repository's approved project settings file, which overrides user scope only for pull requests of the repository
-its `origin` fetches from and pushes to, the one its approval bound at setup. Any doubt reads as off. The setting
+its `origin` fetches from and pushes to, the one its approval bound at setup. The check must run from a checkout
+of that repository, so its project value can be read; anywhere else, and on any doubt, it reads as off. The setting
 is advisory: `merge_check.py --auto-merge` prints whether the host may merge without asking, and nothing here blocks
 or runs a merge.
 
@@ -58,30 +59,28 @@ def target(repo):
 
 
 def project_value(github, cwd):
-    """(value, 'project') for an approved, bound project key whose origin is `github`; None when project scope does not
-    decide; ('off', <reason>) when the project settings cannot be trusted.
+    """(value, 'project') for an approved, bound project key; None when the checkout is `github` and sets no key, so
+    user scope decides; ('off', <reason>) otherwise.
 
-    The key counts only while origin fetches from and pushes to the GitHub repository its approval bound at setup. An
-    unreadable, ambiguous or changed origin is off, never user scope; a pull request of another repository, from a
-    checkout that still matches its binding, is left to user scope."""
+    Project scope overrides user scope, so it must be readable: the working folder must be a checkout whose origin
+    fetches from and pushes to `github`. Anywhere else (no checkout, another repository, an unreadable or split
+    origin) is off, never user scope. A set key also needs origin to be the repository its approval bound."""
+    elsewhere = "off", "run it from a checkout of that repository"
     found, ident = store.identity(cwd)
     if found == "absent":
-        return None
+        return elsewhere
     if found != "found":
         return "off", "unknown"
     state, values, _, record = store.autopilot_binding(ident)
-    if state == "unset":
-        return None
-    if state != "approved" or not store.bound(record, ident):
+    if state != "unset" and (state != "approved" or not store.bound(record, ident)):
         return "off", "project settings need setup again"
-    if "auto-merge" not in values:
-        return None
     fetch = store.origin_target(ident)
-    if fetch is None or store.push_target(ident) != fetch or record.get("target") != fetch:
+    split = fetch is None or store.push_target(ident) != fetch
+    if "auto-merge" in values and (split or record.get("target") != fetch):
         return "off", "auto-merge needs setup again for this origin"
-    if fetch != github:
-        return None
-    return values["auto-merge"], "project"
+    if split or fetch != github:
+        return elsewhere
+    return (values["auto-merge"], "project") if "auto-merge" in values else None
 
 
 def effective(repo, cwd=None):

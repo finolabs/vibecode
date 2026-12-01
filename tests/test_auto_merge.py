@@ -98,9 +98,12 @@ class EffectiveTest(unittest.TestCase):
         self.assertEqual(self.effective(), ("off", "user"))
 
     def test_project_value_counts_only_for_the_origin_repository(self):
-        self.assertTrue(self.pp.set_setting(self.repo, "auto-merge", "on"))
-        self.assertEqual(self.effective("acme/other"), ("off", "user"))
-        self.assertEqual(self.effective("ACME/Demo"), ("on", "project"))
+        elsewhere = ("off", "run it from a checkout of that repository")
+        self.user = "## Reviews\n- Auto-merge: on (2026-11-30)\n"
+        self.assertEqual(self.effective("acme/other"), elsewhere)  # its project value cannot be read from here
+        self.assertTrue(self.pp.set_setting(self.repo, "auto-merge", "off"))
+        self.assertEqual(self.effective("acme/other"), elsewhere)
+        self.assertEqual(self.effective("ACME/Demo"), ("off", "project"))
 
     def test_project_grant_is_bound_to_the_consented_repository(self):
         self.user = "## Reviews\n- Auto-merge: on (2026-11-30)\n"
@@ -168,12 +171,16 @@ class EffectiveTest(unittest.TestCase):
         self.user = "## Reviews\n- Auto-merge: on (2026-11-30)\n"
         self.assertEqual(self.effective(), ("off", "project settings need setup again"))
 
-    def test_outside_a_repository_user_scope_decides_and_errors_are_off(self):
+    def test_outside_its_checkout_it_is_off_even_with_user_scope_on(self):
         outside = Path(self.tmp.name).resolve() / "plain"
         outside.mkdir()
         self.user = "## Reviews\n- Auto-merge: on (2026-11-30)\n"
         with mock.patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": str(outside.parent)}):
-            self.assertEqual(self.effective(cwd=outside), ("on", "user"))
+            self.assertEqual(self.effective(cwd=outside), ("off", "run it from a checkout of that repository"))
+        self.origin("https://github.com/acme/demo.git", push="https://github.com/acme/fork.git")
+        self.assertEqual(self.effective(), ("off", "run it from a checkout of that repository"))
+        self.origin("https://github.com/acme/demo.git")
+        self.assertEqual(self.effective(), ("on", "user"))
         with mock.patch.object(self.am.store, "identity", side_effect=RuntimeError("boom")):
             self.assertEqual(self.effective(), ("off", "unknown"))
         for repo in ("", "acme", "acme/demo/x", "../x"):
