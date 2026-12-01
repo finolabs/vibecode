@@ -63,7 +63,7 @@ Example (the owner's rules):
 
 ## Setup
 
-`/setup add delegation` asks, per agent, after the model question: "Should <agent> use different models for different kinds of work?" With yes, it asks for each rule in plain words (which model, for which kinds, types or levels, and a fallback when out of quota), reads them back as the line above and writes them with the existing digest-bound yes. It never fills in rules the user did not give.
+`/setup delegation` asks, per agent, after the model question: "Should <agent> use different models for different kinds of work?" With yes, it asks for each rule in plain words (which model, for which kinds, types or levels, and a fallback when out of quota), reads them back as the line above and writes them with the existing digest-bound yes. It never fills in rules the user did not give.
 
 ## Acceptance
 
@@ -72,7 +72,7 @@ Example (the owner's rules):
 3. `--kind implement --level 4` gives Argon; `--kind advisor --level 3` on a line with only kindless rules gives the line's `model` or `default`, never a rule's model; `--kind code-review --level 3` prints a family that holds no review role; `--type design --level 4` gives Hydrogen; `--kind code-review --level 2` gives Flash; `--level 2` with no type and no matching rule gives the line's `model` or `default`; `pick` without `--type` runs (tests).
 4. A bad kind, type, level range or model id, a rule without `for`, an empty rule or selector, a second `models` field, a ninth rule or a second `then` makes the matrix invalid with that reason, and `route_pick.py` and `review_route.py` then do not route (tests).
 5. With the owner's example line: a depleted `argon` pool alone leaves Antigravity routable for code review (Flash) and for security review (its `then`, Flash); a depleted `gemini` pool alone moves code review to another family and leaves security review on Argon; both depleted, or a live rate-limit marker, drops it; a `default` choice with any depleted pool drops it; without rules, behavior is unchanged (tests).
-6. `/setup add delegation` asks the new question and its read-back matches the written line (test of the reference text).
+6. `/setup delegation` asks the new question and its read-back matches the written line (test of the reference text).
 7. `docs/specs/assignment-matrix.md` points here; `help`'s map and `CHANGELOG.md` describe the field.
 
 ## Open

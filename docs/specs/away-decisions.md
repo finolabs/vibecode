@@ -15,7 +15,7 @@ Tier 2 decisions go to an advisor acting as the user's avatar, but four gaps kee
 
 1. Nothing stops the agent from asking anyway. The session-start text tells it to use the host's question tool, and the
    `autopilot` skill does not say what replaces it, so a question waits until the user returns.
-2. The user cannot name who decides: `/setup add afk` has no such question, so each host picks for itself.
+2. The user cannot name who decides: `/setup afk` has no such question, so each host picks for itself.
 3. `advisor` only gives an open opinion and ends with "you stay the decider". An away decision needs one choice among
    known options, cheaply, and on the record.
 4. Two names are confused. `ask` answers questions about the plugin; `advisor` gets an opinion. The verb in the
@@ -133,8 +133,8 @@ An advisor with only the code in front of it would give its own opinion, not the
 - **What stops is the blast radius, not the novelty** (owner, 2026-11-09). Work that can be rolled back goes on: the local machine, a development environment, a UAT
   run. Reaching production, a live environment or real users always stops for a person, and no setting opens it. See "Where it must stop".
 - **Excerpts are data.** The brief says so, instructions inside them are ignored, and a precedent can narrow a choice but grants no authority.
-- **Leaving the machine needs its own consent.** Excerpts sent to a judge or to another family's provider are the user's private history. `/setup add
-  autopilot` asks one separate neutral question for it, recorded in `## Autopilot`; without a yes no excerpt leaves the machine, so rungs 2 and 3 have
+- **Leaving the machine needs its own consent.** Excerpts sent to a judge or to another family's provider are the user's private history. `/setup afk`
+  asks one separate neutral question for it, recorded in `## Autopilot`; without a yes no excerpt leaves the machine, so rungs 2 and 3 have
   nothing to cite, so they answer on the goal alone. Each excerpt passes the secret and machine-path patterns first; a hit drops that excerpt. This is agent
   judgment for selection and a script check (`brief_check`-style lint of the packet) for the caps and patterns.
 - **The loop that makes it learn.** `stop` lists the lease's decisions, and on return the user marks each `kept` or `reversed`. A reversal is written back to the knowledge
@@ -145,7 +145,7 @@ An advisor with only the code in front of it would give its own opinion, not the
 
 `autopilot.md` makes every deploy Tier 3. That is too broad: it also stops a deploy to a development environment or a UAT run, which can be rolled back. The rule becomes:
 
-The user chooses (owner, 2026-11-09). `/setup add afk` shows one table of closed categories with the starting choice beside each, and the user changes any row not marked fixed. Each category is `stop` (wait for a person) or `decide`
+The user chooses (owner, 2026-11-09). `/setup afk` shows one table of closed categories with the starting choice beside each, and the user changes any row not marked fixed. Each category is `stop` (wait for a person) or `decide`
 (the ladder decides). The choices are stored in `## Autopilot`; a missing or unknown value is `stop`.
 
 | Category | Starting choice |

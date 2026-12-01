@@ -6,11 +6,11 @@ Typed by the user, or proposed by the agent, which waits for your yes.
 
 **When to use it.** Before a risky design or fix that cannot be undone or changes a contract, when you want to know what another model thinks, or when work is stuck or looping on failed fixes.
 
-**Type:** Claude Code `/finolabs-vibecode:advisor` or `/advisor`; Codex `$advisor`; Antigravity `/advisor`. Arguments: `[--agent claude|codex|antigravity|zcode] <question>`.
+**Type:** Claude Code `/finolabs-vibecode:advisor` or `/advisor`; Codex `$advisor`; Antigravity `/advisor`. Arguments: `<question>`; name an agent in it ("ask codex …") to pick the advisor.
 
 ## Tips
 
 - Each run spends quota, so the agent proposes one and waits; asking for it yourself needs no proposal.
-- `--agent` picks the advisor; otherwise the helper you gave the `advisor` role in the assignment matrix (`/setup add delegation`) when it is of another family than the one you run on, then the matrix's ranked candidates from another family, then any family other than the one you run on.
+- An agent you name in the question picks the advisor; otherwise the helper you gave the `advisor` role in the assignment matrix (`/setup delegation`) when it is of another family than the one you run on, then the matrix's ranked candidates from another family, then any family other than the one you run on.
 - You get the advisor's verdict and the agent's own recommendation, with where they agree and differ.
 - It needs `delegate` installed beside it; when that is missing it tells you how to add it and stops.

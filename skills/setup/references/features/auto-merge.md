@@ -1,6 +1,6 @@
 # Feature: auto-merge (user and project scope)
 
-Needs: nothing. Optional; off at both scopes until a yes here. Asked only through `/setup add auto-merge`, never offered from the menu (advisory, agent judgment). Run it from inside the repository for the project question.
+Needs: nothing. Optional; off at both scopes until a yes here. Asked only through `/setup auto-merge`, never offered from the menu (advisory, agent judgment). Run it from inside the repository for the project question.
 
 Every question follows [interview.md](../interview.md): native question tool, neutral Yes and No with none preselected or marked recommended, explicit yes; fallback only as stated there (advisory, agent judgment). A default, timeout or auto-selected option never counts as the yes, and a yes at one scope grants nothing at the other.
 
@@ -12,7 +12,7 @@ There is no exception by content: a pull request that changes the merge check or
 Show the exact line the answer writes in `## Reviews` of local host.md, with today's date: `- Auto-merge: on (YYYY-MM-DD)` or `- Auto-merge: off (YYYY-MM-DD)`. Ask: "Merge your pull requests without asking you, whenever every review and check the merge check reads has passed, in every repository that has no setting of its own?"
 Yes: Save the on line. Every repository without a project setting merges without asking once its merge check passes. Nothing is sent.
 No: Save the off line; merges keep waiting for your go.
-Undo: Change the line to `off` through `/setup add auto-merge`, or delete it.
+Undo: Change the line to `off` through `/setup auto-merge`, or delete it.
 Choices: "Yes, merge without asking" / "No, ask me each time".
 Only `review_config.auto_merge` reads the line, strictly: one exact line, a real date not in the future; anything else is off. Writing it is advisory (agent judgment).
 

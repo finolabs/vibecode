@@ -19,6 +19,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
     import data_root as dr
+    import model_table as mt
 except ImportError as error:  # native Windows: one plain line, no traceback (issue 193)
     sys.exit(str(error))
 
@@ -82,7 +83,9 @@ def cell(value):
     return " ".join("".join(c if c.isprintable() and c not in "|`<>" else " " for c in value).split())[:200] or "unverified"
 
 
-def inventory(host, previous, confirmed):
+def inventory(host, previous, confirmed, table=None, refresh=False, proposals=None):
+    """The section text; a present family with no confirmed models (or every one on refresh) gets the table's ids,
+    recorded in `proposals` so the preview can mark them."""
     models = {}
     stored = {}
     for line in previous.splitlines():
@@ -143,6 +146,13 @@ def inventory(host, previous, confirmed):
             except (OSError, subprocess.TimeoutExpired):
                 pass
         allowed = cell(confirmed.get(key, models.get(name, "unverified")))
+        if executable and key not in confirmed and table and (refresh or allowed == "unverified"):
+            seeded = ", ".join(mt.proposed(table, key))
+            # A list the cell cap would cut is not proposed, so no id is ever written half.
+            if seeded and cell(seeded) == seeded:
+                allowed = seeded
+                if proposals is not None:
+                    proposals[name] = allowed
         checked = today
         old_row = stored.get(name)
         if old_row and old_row[:4] == [name, "yes" if executable else "no", version, allowed]:
@@ -239,6 +249,8 @@ def main():
     parser.add_argument("--host", choices=AGENTS, required=True)
     parser.add_argument("--models", action="append", default=[], metavar="AGENT=MODELS",
                         help="models explicitly confirmed by the user; repeat for each agent")
+    parser.add_argument("--refresh-models", action="store_true",
+                        help="propose the plugin tier table's ids for every present agent, confirmed lists too")
     parser.add_argument("--yes", action="store_true", help="write only after a clear yes to the preview")
     parser.add_argument("--digest", help="SHA-256 prefix printed by the preview")
     try:
@@ -261,11 +273,19 @@ def main():
         except FileNotFoundError:
             text = ""
         old = section(text)
-        new = inventory(args.host, old, confirmed)
+        table = mt.load()
+        proposals = {}
+        new = inventory(args.host, old, confirmed, table, args.refresh_models, proposals)
         digest = hashlib.sha256(new.encode()).hexdigest()
         print("Digest: " + digest)
         normalized = old.replace("\r\n", "\n")
         print("Version output is untrusted text. Models/effort are not probed.")
+        for name, seeded in proposals.items():
+            print(f"Proposed from the plugin tier table for {name}: {seeded}")
+        if proposals:
+            print("Proposed ids are not verified against your account; saving confirms them, or pass --models to edit.")
+        elif not table:
+            print("Plugin tier table unavailable; type ids for any present family still unverified.")
         if normalized == new:
             print("No difference.")
         else:

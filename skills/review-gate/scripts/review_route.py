@@ -336,16 +336,32 @@ def model_blocked(lines, family, model, current=None):
     return bool(readings) and all(am.pool(model) in depleted for depleted in readings)
 
 
-def model_for(lines, family, entry, kind, work_type=None, level=None, current=None):
-    """(model, fell_back) the matrix line chooses for one dispatch, or None when that model is out of quota.
+# Models never routed (`delegate` references/models.md "Exclusions"); `route_pick.py` prints the matrix cell in their
+# place. Every Antigravity review cell is a Gemini model, so an unset or excluded Antigravity review model reads the
+# gemini pool.
+EXCLUDED_MODEL = re.compile(r"^(?:gemini-4-argon(?:-|$)|gemini-3\.8-flash(?:-|$)|gpt-oss(?:-|$)"
+                            r"|gemini-pro-orchestrator-argon$|codex-auto-review$|gpt-reserve$|gpt-6-sol$|gpt-5\.|gpt-6-astra$)")
+REVIEW_CELL = "gemini-4-neon"
 
-    A line without `models` rules keeps today's whole-family check; `then` applies to Antigravity only."""
-    if not entry.get("models"):
-        return None if family in blocked_families(lines, current) else (entry["model"], False)
-    first, fallback, _ = am.choose_model(entry, kind, work_type, level)
-    if not model_blocked(lines, family, first, current):
+
+def printed_model(family, model):
+    """The model whose quota a review dispatch spends: the matrix cell in place of an unset or excluded model."""
+    if family != "antigravity" or model == "app":
+        return model
+    return REVIEW_CELL if model is None or EXCLUDED_MODEL.search(model) else model
+
+
+def model_for(lines, family, entry, kind, work_type=None, level=None, current=None):
+    """(model, fell_back) the matrix line chooses for one review, or None when the model it prints is out of quota.
+
+    Quota is judged on the printed model (`printed_model`); `then` applies to Antigravity only."""
+    if entry.get("models"):
+        first, fallback, _ = am.choose_model(entry, kind, work_type, level)
+    else:
+        first, fallback = entry.get("model"), None
+    if not model_blocked(lines, family, printed_model(family, first), current):
         return first, False
-    if fallback and family == "antigravity" and not model_blocked(lines, family, fallback, current):
+    if fallback and family == "antigravity" and not model_blocked(lines, family, printed_model(family, fallback), current):
         return fallback, True
     return None
 
@@ -353,13 +369,13 @@ def model_for(lines, family, entry, kind, work_type=None, level=None, current=No
 def review_blocked(text, lines, kind, level=None, current=None):
     """Families out of quota for one review kind (`code-review` or `security-review`).
 
-    Antigravity with `models` rules on a usable matrix is judged on the model its line chooses for that kind at
-    `level`, after `then`; every other case is the whole-family reading."""
+    Antigravity on a usable matrix is judged on the model its review would print for that kind at `level` (its line's
+    rule, after `then`, else the matrix cell); every other case is the whole-family reading."""
     blocked = blocked_families(lines, current)
     matrix = am.parse(text)
     if not config.usable(matrix):
         return blocked
-    lines_for = [entry for agent, entry in matrix.agents.items() if agent == "antigravity" and entry.get("models")]
+    lines_for = [entry for agent, entry in matrix.agents.items() if agent == "antigravity"]
     if lines_for:
         blocked.discard("antigravity")
         if model_for(lines, "antigravity", lines_for[0], kind, level=level, current=current) is None:

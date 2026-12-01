@@ -124,7 +124,7 @@ Under a live away lease the afk merge gate applies instead and needs no auto-mer
 | Rule | the "Reviews" section of `CLAUDE.md` (the draft below, after the owner's yes) |
 | Reader and record | `skills/review-gate/scripts/auto_merge.py`; `merge_check.py --auto-merge`; `review_config.auto_merge` (copies in `delegate` kept equal) |
 | Project key | `project_store.py` `SETTING_KEYS` and `valid_setting` (all copies), `project_progress.py` `--set`/`--clear` (all copies) |
-| Setup | `skills/setup/references/features/auto-merge.md`, asked only through `/setup add auto-merge` (never offered from the menu, which keeps the beginner step inside its size budget and makes the grant an explicit request); `setup_features.py`; `delegate/references/host-template.md` |
+| Setup | `skills/setup/references/features/auto-merge.md`, asked only through `/setup auto-merge` (never offered from the menu, which keeps the beginner step inside its size budget and makes the grant an explicit request); `setup_features.py`; `delegate/references/host-template.md` |
 | Gates | `review-gate` `SKILL.md` (the merge-authority sentence) and the "Auto-merge" section of its `references/merge-check.md`; `relay-and-posting-setup.md`; `afk/references/merge-gate.md` (one line: the lease needs no setting) |
 | Docs | `README.md`, `PRIVACY.md`, help (`skills/review-gate.md`, `setup.md`, `map.md`), `CHANGELOG.md`, `update/references/upgrades.json` |
 | Tests | `tests/test_merge_check.py` (flag), a new `tests/test_auto_merge.py` (reader, record), project settings tests for the key |

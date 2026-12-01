@@ -146,7 +146,9 @@ class SizeLimitTests(unittest.TestCase):
         total = sum(len(p.read_bytes()) for p in loaded)
         # 15050: the beginner path and Quick also ask the compaction threshold (owner decision, 17/11/2026).
         # +50 bytes in 0.3.3 for the UI review option of the Agent skills block.
-        self.assertLessEqual(total, 15100, {str(p.relative_to(SKILL)): p.stat().st_size for p in loaded})
+        # +200 bytes in 0.3.5: every feature named in argument-hint and the one-line answer to a stray `add`
+        # (owner decision, 28/11/2026).
+        self.assertLessEqual(total, 15300, {str(p.relative_to(SKILL)): p.stat().st_size for p in loaded})
 
 
     def test_beginner_threshold_step_budget(self):
@@ -196,7 +198,7 @@ class ConsentInventoryTests(unittest.TestCase):
             self.assertNotIn("add autopilot", text, path.name)
             self.assertNotIn("autopilot_setup.py", text, path.name)
         feature = (REFS / "features" / "afk.md").read_text()
-        self.assertIn("/setup add afk", feature)
+        self.assertIn("/setup afk", feature)
         self.assertIn("Only the `## afk` section changes", feature)
 
     def test_afk_settings_are_separate_and_ask_no_mode(self):
@@ -324,7 +326,7 @@ class PrerequisiteTests(unittest.TestCase):
     def test_declined_is_recorded_distinctly_and_add_asks_again(self):
         skill = (REFS / "menu.md").read_text()
         for words in ("setup_features.py decline <feature> --yes", "a bare run does not offer it again",
-                      "that record is not a consent", "`add <feature>` always asks again"):
+                      "that record is not a consent", "`/setup <feature>` always asks again"):
             self.assertIn(words, skill)
 
     def test_judge_defaults_to_host_when_roles_is_never_run(self):
@@ -338,9 +340,14 @@ class EntryAndVocabularyTests(unittest.TestCase):
         description = meta["description"].lower()
         for group in ("host configuration", "instruction files"):
             self.assertIn(group, description)
-        self.assertNotIn("(", meta["argument-hint"].replace('"', "")[:0])
-        for word in ("add <feature>", "instructions", "check", "scan", "mode"):
-            self.assertIn(word, meta["argument-hint"])
+        hint = meta["argument-hint"].strip('"')[1:-1]
+        words = [part.strip() for part in hint.split("|")]
+        self.assertEqual(words, ["afk", "auto-merge", "checks", "companions", "compaction", "delegation", "metrics",
+                                 "project", "quota", "roles", "instructions", "doctor", "scan", "mode [args]"])
+        self.assertEqual(sorted(words[:10]), sorted(path.stem for path in FEATURES))
+        self.assertNotIn("add", hint.split())
+        self.assertNotRegex(meta["description"], r"\badd\b|\bcheck\b")
+        self.assertIn("doctor", meta["description"])
         policy = (SKILL / "agents/openai.yaml").read_text()
         self.assertEqual(policy, "policy:\n  allow_implicit_invocation: false\n")
 
@@ -348,8 +355,57 @@ class EntryAndVocabularyTests(unittest.TestCase):
         skill = (SKILL / "SKILL.md").read_text()
         for words in ("Codex: `$setup <word>`", "| none |", "A plain sentence", "never answers a consent question",
                       "one clarifying question", "never several features at once", "is unverified",
-                      "`add <feature>`", "`instructions`", "`check`", "`scan` / `mode [args]`"):
+                      "`<feature>`", "`instructions`", "`doctor`", "`scan` / `mode [args]`"):
             self.assertIn(words, skill)
+        for old in ("`add <feature>`", "| `check` |", "`/setup check`"):
+            self.assertNotIn(old, skill)
+
+    def test_stray_add_gets_one_line_and_stops(self):
+        skill = (SKILL / "SKILL.md").read_text()
+        other = next(line for line in skill.splitlines() if line.startswith("| `<feature>`"))
+        self.assertIn("another word: list these words, stop", other)
+        row = next(line for line in skill.splitlines() if line.startswith("| `add <x>`"))
+        self.assertIn("say: \"The syntax is now `/setup <x>`.\"", row)
+        self.assertIn("; stop", row)
+        self.assertIn("`check`: `/setup doctor`", row)
+        self.assertIn("no alias", row)
+
+    def test_no_live_surface_names_the_retired_commands(self):
+        roots = [ROOT / "skills", ROOT / "scripts", ROOT / "agents", ROOT / "README.md", ROOT / "PRIVACY.md",
+                 ROOT / "docs/how-it-compares.md", ROOT / "docs/diagrams"]
+        files = [f for r in roots for f in ([r] if r.is_file() else r.rglob("*")) if f.is_file()
+                 and f.suffix in {".md", ".py", ".js", ".json", ".yaml", ".html", ".svg", ".mmd"}]
+        retired = re.compile(r"setup`? add\b|setup`? check\b|\$setup add\b|\$setup check\b|`add <feature>`")
+        # Only these lines, which say the old forms are gone with no alias, may still name them.
+        allowed = {"skills/help/references/skills/setup.md": "were removed in 0.3.5 with no alias",
+                   "skills/update/references/upgrades.json": "Setup commands renamed, no alias"}
+        for path in files:
+            name = str(path.relative_to(ROOT))
+            stale = [n for n, line in enumerate(path.read_text(errors="ignore").splitlines(), 1)
+                     if retired.search(line) and not (name in allowed and allowed[name] in line)]
+            self.assertEqual(stale, [], name)
+        for name, phrase in allowed.items():
+            self.assertIn(phrase, (ROOT / name).read_text(), name)
+
+    def test_live_specs_name_the_new_commands(self):
+        # Release records keep the names of their time; a design spec that still shows an old
+        # form must say so in a historical note, and every other spec uses the new commands.
+        retired = re.compile(r"setup`?\s+add\b|setup`? check\b|\$setup add\b|\$setup check\b")
+        historical = {"setup-restructure.md": "Historical command names", "agent-levels.md": "command names of its time"}
+        for path in sorted((ROOT / "docs/specs").glob("*.md")):
+            if path.name.startswith("release-"):
+                continue
+            text = path.read_text()
+            if path.name in historical:
+                self.assertIn(historical[path.name], text, path.name)
+                self.assertIn("/setup doctor", text, path.name)
+            else:
+                stale = [n for n, line in enumerate(text.splitlines(), 1) if retired.search(line)]
+                self.assertEqual(stale, [], path.name)
+
+    def test_dashboard_hint_names_the_setup_command(self):
+        text = (ROOT / "skills/status/assets/dashboard.js").read_text()
+        self.assertIn("project settings need setup again (/setup delegation).", text)
 
     def test_removed_skills_are_gone_and_scripts_moved(self):
         for name in ("fnl-setup-instructions", "fnl-scan-agents", "fnl-set-mode"):

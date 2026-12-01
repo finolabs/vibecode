@@ -53,7 +53,7 @@ BREAKS = [
      '`delegate` has no section "Nope"'),
     ("skills/delegate/references/ledger.md", 'python3 -I "$L" open', "python3 -I $L open --outcom accepted",
      "ledger.py has no option --outcom"),
-    ("skills/delegate/references/models.md", "Review by 2026-12-01.", "Review by 01/12/2026.",
+    ("skills/delegate/references/models.md", "Review by 2026-12-31.", "Review by 31/12/2026.",
      "needs a line"),
 ]
 

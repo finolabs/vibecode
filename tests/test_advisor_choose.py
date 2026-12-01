@@ -57,7 +57,7 @@ class ChooseModeTests(unittest.TestCase):
         self.assertIn("afk.py check --coordinator <your own family> --argv-json", CHOOSE.read_text())
 
     def test_tier_and_family_rule(self):
-        for rule in ("frontier tier", "else its strong tier", "Nothing below strong", "is not yours",
+        for rule in ("frontier or strong tier", "the one the decision's difficulty needs", "at `medium` effort", "Nothing below strong", "is not yours",
                      "Never a subagent of your own host", "a Claude model served through another host counts as Claude",
                      "matrix role `advisor`", "lease's recorded Hosts", "An agent the user named"):
             self.assertIn(rule, self.text)
@@ -66,7 +66,7 @@ class ChooseModeTests(unittest.TestCase):
 
     def test_the_run_count_the_program_record_and_the_judge_copy_are_stated(self):
         self.assertIn("check that `ledger.py start` argv with `afk.py check` too", self.text)
-        self.assertIn("`/setup add quota` again", self.text)
+        self.assertIn("`/setup quota` again", self.text)
         decide = (ROOT / "skills/afk/references/decide.md").read_text()
         self.assertIn("`<judge.py>` is `judge.py` from the same `delegate` scripts folder", decide)
         self.assertTrue((ROOT / "skills/delegate/scripts/judge.py").is_file())

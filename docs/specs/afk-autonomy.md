@@ -81,7 +81,7 @@ Enforcer: `merge_check.py` (script).
 
 ## E. Setup and one rule table
 
-- `/setup add afk` asks the mode first, `open` recommended, with one plain paragraph: agents may do anything under a lease (push, merge without review, deploy to production, publish, delete, send messages and data, edit the plugin and the lease) except touch credentials, and the user carries that risk. For `open` it then asks the two guards of C, each defaulting to `guard`. `strict` keeps today's questions. `afk_setup.py preview` writes `Mode`, `Third-party instructions` and `Default branch`.
+- `/setup afk` asks the mode first, `open` recommended, with one plain paragraph: agents may do anything under a lease (push, merge without review, deploy to production, publish, delete, send messages and data, edit the plugin and the lease) except touch credentials, and the user carries that risk. For `open` it then asks the two guards of C, each defaulting to `guard`. `strict` keeps today's questions. `afk_setup.py preview` writes `Mode`, `Third-party instructions` and `Default branch`.
 - `afk.py rules` prints the rule table generated from the data `check` reads; `skills/afk/references/rules.md` is that output, kept equal by `tests/test_afk_rules.py`. `SKILL.md`, `references/lease-rules.md`, `decide.md`, `merge-gate.md` and the setup afk references point to it instead of restating rules; `SKILL.md` plus `lease-rules.md` (16,342 bytes today) ends at most 8.5 KB.
 
 Enforcer: `afk_setup.py` and the sync test (script).
