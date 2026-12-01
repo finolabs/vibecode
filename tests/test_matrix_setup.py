@@ -677,6 +677,14 @@ class MatrixSetupTest(unittest.TestCase):
         self.assertFalse(result['recommend'])
         self.assertIn('/setup scan', result['advice'])
 
+    def test_recommend_needs_a_current_scan(self):
+        self.inventory([('Claude Code', 'yes'), ('Codex', 'yes')], checked='2026-09-01')
+        result = self.recommend()
+        self.assertEqual(result['inventory'], 'stale')
+        self.assertFalse(result['recommend'])
+        self.assertNotIn('lines', result)
+        self.assertIn('/setup scan', result['reason'])
+
     def test_matrix_reference_asks_native_multiple_choice_first(self):
         text = (ROOT / 'skills/setup/references/matrix.md').read_text()
         for words in ('matrix_setup.py choices', '"Which AI helpers should vibecode use?"', '`multiSelect: true`',

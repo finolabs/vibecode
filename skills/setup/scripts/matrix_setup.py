@@ -557,7 +557,9 @@ def recommend(table=None, works_entries=()):
         result['advice'] = picked['advice']
     ranked = sorted((mt.rank(table, f), f) for f in present if mt.rank(table, f) is not None)
     reviewers = [f for _, f in ranked if f != coordinator]
-    if not table:
+    if picked['inventory'] != 'current':
+        result['reason'] = 'The list of AI helpers is missing, stale or unreadable; run /setup scan before a recommendation.'
+    elif not table:
         result['reason'] = 'The plugin tier table is not available; ask one question per role.'
     elif coordinator is None:
         result['reason'] = 'The list of AI helpers names no coordinator, so there is nothing to recommend.'

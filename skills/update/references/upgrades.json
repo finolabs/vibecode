@@ -631,7 +631,7 @@
         {
           "id": "0.3.5/setup-defaults",
           "kind": "info",
-          "text": "Setup is shorter: /setup scan proposes the plugin's model ids for you to confirm, and /setup roles offers a recommended assignment you accept with one yes.",
+          "text": "Setup is shorter: /setup scan proposes the plugin's model ids for you to confirm, and /setup roles offers a recommended assignment to preview and save instead of one question per role.",
           "setup": "/setup roles"
         },
         {
