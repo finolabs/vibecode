@@ -53,7 +53,20 @@ def parse_section(text, family):
     text = ''.join(parts)
     if '-->' in text:
         raise ValueError('invalid environment section')
-    lines = text.splitlines()
+    # A fenced example is documentation too: its lines are neither headings nor rows (an unclosed fence runs to the
+    # end, so nothing after it is read as a setting).
+    lines, fence = [], None
+    for line in text.splitlines():
+        marker = re.match(r' {0,3}(`{3,}|~{3,})', line)
+        if fence is None and marker:
+            fence = marker[1]
+        elif fence is not None and marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) \
+                and not line.strip()[len(marker[1]):].strip():
+            fence = None
+        elif fence is None:
+            lines.append(line)
+            continue
+        lines.append('')
     headings = [i for i, line in enumerate(lines) if line.rstrip() == '## Delegate environment']
     if not headings:
         return [], False

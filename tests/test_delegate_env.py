@@ -234,6 +234,13 @@ class CodexHomeTest(unittest.TestCase):
             self.assertNotIn('CODEX_HOME', self.de.environment('codex', host_text='- codex: CODEX_HOME\n'))
             crlf = '## Delegate environment\r\n- codex: CODEX_HOME\r\n'
             self.assertEqual(self.de.environment('codex', host_text=crlf)['CODEX_HOME'], str(self.home))
+        fenced = ('# Host\n\n```markdown\n## Delegate environment\n- codex: CODEX_HOME; approved: yes\n```\n\n'
+                  '## Other\nkeep\n')
+        with mock.patch.dict(os.environ, {'PATH': '/usr/bin:/bin', 'CODEX_HOME': str(self.home)}, clear=True):
+            self.assertNotIn('CODEX_HOME', self.de.environment('codex', host_text=fenced))
+            self.assertEqual(self.de.parse_section(fenced, 'codex'), ([], False))
+            real = fenced + '\n## Delegate environment\n- codex: CODEX_HOME\n'
+            self.assertEqual(self.de.parse_section(real, 'codex'), ([], True))
         for conflict in ('- codex: CODEX_HOME\n- codex: CODEX_HOME\n', '- codex: none\n- codex: CODEX_HOME\n',
                          '- codex: CODEX_HOME\n- codex: none\n'):
             with self.subTest(conflict=conflict), self.assertRaises(ValueError):
