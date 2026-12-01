@@ -697,7 +697,18 @@ class LocalEvidenceTest(unittest.TestCase):
              "review_comments": [12]})
         no_model = ledger.replace(', "model": "gemini-4-neon"', '')
         self.assertNotEqual(no_model, ledger)
-        for corrupt in (claimed, no_model, ledger.replace("[13]", '["13"]'), ledger.replace("[13]", "13")):
+        # Round 14 of PR 418: a dispatch at an older head, or one whose start repeats, that claims a comment counted
+        # here makes it doubtful too; an older dispatch with its own comments does not.
+        older = records({"event": "start", "id": "r5", "kind": "review", "agent": "claude"},
+                        {"event": "finish", "id": "r5", "outcome": "accepted", "reviewed_head": "b" * 40,
+                         "review_posted": True, "review_comments": [12]})
+        repeated = records({"event": "start", "id": "r6", "kind": "review", "agent": "claude"},
+                           {"event": "start", "id": "r6", "kind": "review", "agent": "claude"},
+                           {"event": "finish", "id": "r6", "outcome": "accepted", "reviewed_head": "b" * 40,
+                            "review_posted": True, "review_comments": [13]})
+        self.assertEqual(len(route.posted_reviews(HEAD, older.replace("[12]", "[99]") + "\n" + ledger)), 3)
+        for corrupt in (claimed, older + "\n" + ledger, ledger + "\n" + older, repeated + "\n" + ledger, no_model,
+                        ledger.replace("[13]", '["13"]'), ledger.replace("[13]", "13")):
             with self.subTest(corrupt=corrupt[-50:]), self.assertRaises(ValueError):
                 route.posted_reviews(HEAD, corrupt)
 

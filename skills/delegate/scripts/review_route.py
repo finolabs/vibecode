@@ -520,6 +520,15 @@ def posted_reviews(head, ledger_text=None):
     records = ledger_records(ledger_text)
     records = ledger_index(records)
     pairs, reviews = ledger_pairs(records), {}
+    # Every finish at any head that records a comment claims it, paired or not, so a comment another dispatch also
+    # claims (at this head or an older one) backs no marker: the check below refuses it as corrupt.
+    claims = {}
+    for position, record in enumerate(records):
+        comments = record.get("review_comments") if record.get("event") == "finish" else None
+        if isinstance(comments, list):
+            for comment in comments:
+                if type(comment) is int:
+                    claims.setdefault(comment, set()).add(position)
     for position, record in enumerate(records):
         if record.get("event") != "finish" or record.get("reviewed_head") != head:
             continue
@@ -537,7 +546,7 @@ def posted_reviews(head, ledger_text=None):
             raise ValueError("corrupt ledger")  # `ledger.py start` always writes the model, possibly empty
         model = model or None
         for comment in comments:
-            if any(key[0] == comment for key in reviews):
+            if any(key[0] == comment for key in reviews) or claims.get(comment, set()) != {position}:
                 raise ValueError("corrupt ledger")
             reviews[(comment, family)] = (model, record["id"])
     return reviews
