@@ -686,14 +686,17 @@ class LedgerTest(unittest.TestCase):
         self.assertFalse({"pick_rank", "pick_query", "pick_result"} & self.records()[-1].keys())  # no guessed kind
         self.run_ledger(*argv, "--pick-kind", "code-review", "--author", "claude")
         rec = self.records()[-1]
+        # No --coordinator: the record says claude, and the query uses route_pick.py's own default, as the
+        # coordinator's own `route_pick.py pick` without the option does (code review of PR 418).
+        self.assertEqual(rec["coordinator"], "claude")
         self.assertEqual(rec["pick_query"], {"kind": "code-review", "work_type": None, "level": 3, "author": "claude",
-                                             "coordinator": "claude", "retry": False})
+                                             "coordinator": None, "retry": False})
         self.assertNotIn("claude", rec["pick_result"])
         self.assertIn("codex", rec["pick_result"])
         import route_pick
         with mock.patch.dict(os.environ, self.env):
             expected = route_pick.rank(route_pick.pick((self.path.parent / "host.md").read_text(), None, 3,
-                                                       author="claude", dispatcher="claude", kind="code-review"),
+                                                       author="claude", dispatcher=None, kind="code-review"),
                                        "codex", "default")
         self.assertEqual(rec["pick_rank"], expected[0])
         self.run_ledger("start", "--project", "demo", "--task", "plan", "--kind", "advise", "--grade", "easy",
@@ -725,6 +728,17 @@ class LedgerTest(unittest.TestCase):
         import review_route
         ledger = self.path.read_text()
         self.assertEqual(review_route.author_families(repo, ledger, base=base), ("claude",))
+        # The head is read without starting git (security review of PR 418).
+        spec = importlib.util.spec_from_file_location("bind_ledger", LEDGER)
+        ledger_module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ledger_module)
+        args = ledger_module.build_parser().parse_args(["bind-head", "--agent", "codex", "--checkout", str(repo)])
+        with mock.patch.dict(os.environ, self.env), contextlib.redirect_stdout(io.StringIO()) as output, \
+                mock.patch.object(subprocess, "run", side_effect=AssertionError("git forbidden")), \
+                mock.patch.object(subprocess, "Popen", side_effect=AssertionError("git forbidden")):
+            args.func(args)
+        self.assertEqual(output.getvalue(), f"bound {head[:12]} to codex\n")
+        self.assertEqual(self.records()[-1]["checkout_id"], rec["checkout_id"])
         refused = self.run_ledger("bind-head", "--agent", "claude", "--checkout", self.dir.name, check=False)
         self.assertNotEqual(refused.returncode, 0)
         self.assertNotEqual(self.run_ledger("bind-head", "--agent", "human", "--checkout", str(repo),

@@ -266,7 +266,7 @@ def cmd_start(args):
     except Exception:
         manual = False
     family = "claude" if args.agent in ("claude", "claude-session", "subagent") else args.agent
-    if manual and family != args.coordinator and args.route_by != "user":
+    if manual and family != (args.coordinator or "claude") and args.route_by != "user":
         sys.exit("Delegation mode is manual: another agent family needs --route-by user")
     picked, notice = pick_fields(args)
     warnings = label_warnings(args)
@@ -297,7 +297,7 @@ def cmd_start(args):
             "coord_session": coord_session,
             "event": "start", "id": dispatch_id, "ts": now(),
             "project": args.project, "task": args.task, "kind": args.kind,
-            "grade": args.grade, "coordinator": args.coordinator, "agent": args.agent,
+            "grade": args.grade, "coordinator": args.coordinator or "claude", "agent": args.agent,
             "model": args.model, "reason": args.reason, "route_by": args.route_by,
             "budget_min": args.budget, **picked,
         })
@@ -323,18 +323,24 @@ def cmd_start(args):
 
 
 def cmd_bind_head(args):
-    """Bind the checkout's current head to the agent's family, for review routing and the merge check."""
+    """Bind the checkout's current head to the agent's family, for review routing and the merge check.
+
+    The head and the checkout root are read with the bounded Git metadata and object readers review routing uses;
+    no git process is started."""
     session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     coord_session = (hashlib.sha256(session.encode("utf-8")).hexdigest()[:12]
                      if re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session) else None)
     try:
-        from record import checkout_identity, current_head
-        head = current_head(args.checkout)
-        checkout_id = checkout_identity(args.checkout)
-    except (ImportError, OSError, ValueError, subprocess.SubprocessError):
-        sys.exit("ledger: bind-head refused: --checkout must be a git checkout with a commit")
-    if not re.fullmatch(r"[0-9a-f]{40}", head or ""):
-        sys.exit("ledger: bind-head refused: the head is not a SHA-1 commit id")
+        import git_metadata
+        import review_route
+        root, git_dir, common = git_metadata.checkout_dirs(args.checkout)
+        head = review_route.resolve_ref(git_dir, common, "HEAD")
+        kind, _ = review_route.git_object(common, head)
+        if kind != "commit":
+            raise ValueError("not a commit")
+        checkout_id = hashlib.sha256(os.fsencode(Path(root).resolve())).hexdigest()
+    except Exception:
+        sys.exit("ledger: bind-head refused: --checkout must be a git checkout whose HEAD is a commit")
     with finish_lock():
         append({"event": "bind", "ts": now(), "head": head, "agent": args.agent, "checkout_id": checkout_id,
                 "coord_session": coord_session})
@@ -1602,7 +1608,9 @@ def build_parser():
     s.add_argument("--task", required=True, help="short label, no task data or secrets")
     s.add_argument("--kind", required=True, choices=KINDS)
     s.add_argument("--grade", required=True, choices=GRADES)
-    s.add_argument("--coordinator", default="claude", choices=COORDINATORS)
+    s.add_argument("--coordinator", choices=COORDINATORS,
+                   help="the dispatching agent, as passed to route_pick.py; recorded as claude when omitted, while the "
+                        "rank query then uses route_pick.py's own default (the one recorded on this machine)")
     s.add_argument("--agent", required=True, choices=AGENTS)
     s.add_argument("--model", default="default")
     s.add_argument("--reason", default="routing", choices=REASONS)
