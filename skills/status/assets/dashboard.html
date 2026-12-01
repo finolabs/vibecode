@@ -12,7 +12,7 @@ html, body { margin: 0; }
 :root {
   --bg: #07040d; --field-top: #14081f; --surface: #0f0a19; --raised: #181029; --line: #2a1d40; --lane-track: var(--line); --status-fresh: var(--h2);
   --fg: #f7f2fc; --muted: #b9a6cf; --faint: #8f7ba8;
-  --p: #7fe2ce; --brand: #7fe2ce; --violet: #b88cf0; --prompt: #7fe2ce; --glow: rgba(127, 226, 206, .4); --grid: rgba(247, 242, 252, .035);
+  --p: #7fe2ce; --brand: #7fe2ce; --violet: #b88cf0; --p2: #b88cf0; --prompt: #7fe2ce; --glow: rgba(127, 226, 206, .4); --grid: rgba(247, 242, 252, .035);
   --good: #7fe2ce; --warn: #e3b341; --crit: #ff7b72;
   --h0: #181029; --h1: #1e5a55; --h2: #2b8c7d; --h3: #4fc0a8; --h4: #7fe2ce;
   --on1: #f7f2fc; --on2: #07040d; --on3: #07040d; --on4: #07040d;
@@ -24,7 +24,7 @@ html, body { margin: 0; }
   :root:not([data-theme="dark"]) {
     --bg: #f7f2fc; --field-top: #eadff6; --surface: #ffffff; --raised: #eadff6; --line: #d6c5e8; --lane-track: #eeebf0; --status-fresh: var(--good);
     --fg: #22123a; --muted: #5f4a7a; --faint: #7e6a99;
-    --p: #7a3fa6; --brand: #9750c4; --violet: #7a3fa6; --prompt: #7a3fa6; --glow: rgba(122, 63, 166, 0); --grid: rgba(34, 18, 58, .05);
+    --p: #7a3fa6; --brand: #9750c4; --violet: #7a3fa6; --p2: #1b7a66; --prompt: #7a3fa6; --glow: rgba(122, 63, 166, 0); --grid: rgba(34, 18, 58, .05);
     --good: #1b7a66; --warn: #d19a00; --warn-text: #8a6400; --crit: #cf222e;
     --h0: #eadff6; --h1: #d6bdee; --h2: #b88fdc; --h3: #9455c4; --h4: #7a3fa6;
     --on1: #22123a; --on2: #22123a; --on3: #ffffff; --on4: #ffffff;
@@ -34,7 +34,7 @@ html, body { margin: 0; }
 :root[data-theme="light"] {
   --bg: #f7f2fc; --field-top: #eadff6; --surface: #ffffff; --raised: #eadff6; --line: #d6c5e8; --lane-track: #eeebf0; --status-fresh: var(--good);
   --fg: #22123a; --muted: #5f4a7a; --faint: #7e6a99;
-  --p: #7a3fa6; --brand: #9750c4; --violet: #7a3fa6; --prompt: #7a3fa6; --glow: rgba(122, 63, 166, 0); --grid: rgba(34, 18, 58, .05);
+  --p: #7a3fa6; --brand: #9750c4; --violet: #7a3fa6; --p2: #1b7a66; --prompt: #7a3fa6; --glow: rgba(122, 63, 166, 0); --grid: rgba(34, 18, 58, .05);
   --good: #1b7a66; --warn: #d19a00; --warn-text: #8a6400; --crit: #cf222e;
   --h0: #eadff6; --h1: #d6bdee; --h2: #b88fdc; --h3: #9455c4; --h4: #7a3fa6;
     --on1: #22123a; --on2: #22123a; --on3: #ffffff; --on4: #ffffff;
@@ -90,7 +90,7 @@ button:focus-visible, summary:focus-visible, .heat i:focus-visible, svg:focus-vi
 .pane > h2 { margin: 0; padding: 9px 14px; font-size: var(--t-sm); font-weight: 600; color: var(--fg); border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; }
 .pane > h2 span:first-child::before { content: "▍"; color: var(--prompt); margin-right: 6px; }
 .pane > h2 span + span { color: var(--faint); font-weight: 400; }
-.pane .body { padding: 14px; display: grid; gap: 14px; align-content: start; flex: 1; }
+.pane .body { padding: 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; flex: 1; }
 .pane.wide { grid-column: 1 / -1; }
 .nodata { color: var(--faint); }
 .nodata::before { content: "// "; }
@@ -144,6 +144,26 @@ button:focus-visible, summary:focus-visible, .heat i:focus-visible, svg:focus-vi
 .rv .more-rounds { color: var(--muted); font-size: var(--t-xs); margin-left: 6px; white-space: nowrap; }
 .rv .seq svg { width: 12px; height: 12px; flex: none; }
 .rv .seq .ln { flex: none; width: 6px; height: 2px; background: var(--line); }
+
+/* Dashboard metrics: stacked day or week columns, a first-pass heatmap per kind, outlined small groups. */
+.cols { display: flex; align-items: stretch; gap: 3px; height: 72px; }
+.cols .col { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; }
+.cols .col > i { display: block; min-height: 2px; border-radius: 0; }
+.cols .col > i:first-child { border-radius: 3px 3px 0 0; }
+.cols .a { background: var(--p); } .cols .b { background: var(--p2); } .cols .z { min-height: 1px; background: var(--line); }
+.hm { overflow-x: auto; max-width: 100%; }
+.hm-grid { display: grid; grid-template-columns: minmax(12em, 1fr) repeat(5, 52px); gap: 3px; align-items: center; min-width: 30em; font-size: var(--t-xs); }
+.hm-n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.hm-h { color: var(--faint); text-align: center; }
+.hm-c { display: block; height: 22px; line-height: 22px; border-radius: 4px; background: var(--h0); font-style: normal; text-align: center; font-variant-numeric: tabular-nums; }
+.hm-c[data-l="1"] { background: var(--h1); color: var(--on1); } .hm-c[data-l="2"] { background: var(--h2); color: var(--on2); }
+.hm-c[data-l="3"] { background: var(--h3); color: var(--on3); } .hm-c[data-l="4"] { background: var(--h4); color: var(--on4); }
+.hm-c.open { background: transparent; box-shadow: inset 0 0 0 1px var(--faint); color: var(--faint); }
+.hm-c.none { background: transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 50%, transparent); }
+.hb .trk > i.open { background: transparent; box-shadow: inset 0 0 0 1px var(--p); min-width: 10px; }
+.hb .trk > i.open.neg { box-shadow: inset 0 0 0 1px var(--p2); }
+.figs { display: flex; flex-wrap: wrap; gap: 10px 24px; }
+.hm-c:focus-visible, .cols .col:focus-visible, .hb .r:focus-visible, .figs:focus-visible, .meta[data-tip]:focus-visible { outline: 2px solid var(--p); outline-offset: 2px; }
 
 /* Activity as a compact month calendar: Monday first, a small date in each cell, shade by count (the count is in the tooltip and the aria label). A side column carries the month's numbers. */
 .calwrap { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px 28px; align-items: start; }

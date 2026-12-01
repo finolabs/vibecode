@@ -4,8 +4,7 @@ Metadata only. An event carries a time, a session id, a short repository code an
 enum or name fields; no prompt, code, command text, file path or review text. Nothing is
 written until the user has consented (consent.json) and FNL_METRICS is not "off".
 
-This file is copied byte for byte into the skills that import it (coding-router,
-status, update); a test keeps the copies equal.
+This file is copied byte for byte into the skills that use it. A test keeps the copies equal.
 """
 
 import hashlib
@@ -29,6 +28,24 @@ TRIGGERS = ("none", "contract", "security", "privacy", "permission", "migration"
             "uncertainty", "consumers", "irreversible", "calculation", "prediction", "input")
 KINDS = ("code", "security")
 VERDICTS = ("APPROVE", "REWORK")
+BLOCK_REASONS = ("no-review", "rework-verdict", "independence", "fallback", "router-marker",
+                 "checks", "write-access", "merge-state", "unknown")
+MERGE_KINDS = ("code", "security", "docs", "ui")
+GATE_MODES = ("plain", "independent", "auto-merge")
+MERGE_VIA = ("auto", "owner")
+HEAVY_OUTCOMES = ("ran", "gave-up-memory", "gave-up-timeout", "denied")
+HEAVY_RESULTS = ("ok", "failed", "stopped", "start-failed", "detached", "paused", "unsafe-lock", "gate", "none")
+HEAVY_WAITS = ("none", "lock", "load", "memory", "orphan", "cap")
+# Events that scripts write through record_command, never the metrics hook: no session, one fixed session id.
+COMMAND_EVENTS = ("merge_gate", "merge", "heavy_job")
+COMMAND_SID = "cli"
+NEUTRAL_REPO = "00000000"  # the repository code of a heavy-job gate denial; names no repository
+TICKET = re.compile(r"[1-9][0-9]{0,6}", re.ASCII)
+MAX_PID = 4194304
+TICKET_PURGE_BOUND = 10000
+CANONICAL_PURGE_BOUND = 10000
+PRUNE_READ_LIMIT = 64 * 1024 * 1024  # a larger canonical month file is left for the next prune
+CANONICAL_FILES = ("errors.count", "errors.last", "data.js", "dashboard.html", "dashboard.js")
 KEPT_REASONS = ("needs-context", "brief-costs-more", "hard-grade", "no-delegate", "never-delegated", "user-choice")
 ROUTE_BY = ("table", "judge", "user")
 JUDGE_SITES = ("route", "depth", "activity", "instruction")
@@ -105,6 +122,20 @@ def _pr(v):
     return isinstance(v, int) and not isinstance(v, bool) and 0 < v < 10**8
 
 
+def _bool(v):
+    return v is True or v is False
+
+
+def _count(v, high):
+    return isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= high
+
+
+def _ordered_subset(values, allowed, high):
+    return (isinstance(values, list) and len(values) <= high
+            and all(isinstance(value, str) for value in values)
+            and values == [value for value in allowed if value in values])
+
+
 # Field name -> check, per event. An event holds exactly these fields beside the common ones.
 SCHEMA = {
     "session_start": {"host": lambda v: v in HOSTS, "dispatch": lambda v: v is None or valid_id(v),
@@ -114,6 +145,15 @@ SCHEMA = {
     "first_edit": {},
     "commit": {},
     "review": {"kind": lambda v: v in KINDS, "verdict": lambda v: v in VERDICTS, "pr": _pr},
+    "merge_gate": {"pr": _pr, "passed": _bool,
+                   "reasons": lambda v: _ordered_subset(v, BLOCK_REASONS, 9),
+                   "kinds": lambda v: _ordered_subset(v, MERGE_KINDS, 4),
+                   "mode": lambda v: v in GATE_MODES},
+    "merge": {"pr": _pr, "via": lambda v: v in MERGE_VIA},
+    "heavy_job": {"outcome": lambda v: v in HEAVY_OUTCOMES, "result": lambda v: v in HEAVY_RESULTS,
+                  "last_wait": lambda v: v in HEAVY_WAITS, "wait_s": lambda v: _count(v, 86400),
+                  "run_s": lambda v: v is None or _count(v, 86400),
+                  "queue": lambda v: v is None or _count(v, 99)},
     "task": {"id": lambda v: isinstance(v, str) and TASK_ID.fullmatch(v) is not None},
     "router": {"depth": lambda v: v in DEPTHS, "trigger": lambda v: v in TRIGGERS},
     "judge": {"site": lambda v: v in JUDGE_SITES, "grader": lambda v: v in JUDGE_GRADERS,
@@ -136,6 +176,46 @@ def valid_relay_pairs(fields):
     return (fields["reviewer"] != fields["by"]
             and (fields["authority"] != "standing-code" or fields["kind"] == "code")
             and (fields["authority"] != "lease-security" or fields["kind"] == "security"))
+
+
+def valid_gate_pairs(fields):
+    return fields["passed"] == (not fields["reasons"])
+
+
+def valid_heavy_pairs(fields):
+    outcome = fields["outcome"]
+    result = fields["result"]
+    last_wait = fields["last_wait"]
+    run_s = fields["run_s"]
+    if outcome == "ran":
+        return (result in ("ok", "failed", "stopped", "start-failed") and run_s is not None
+                and (result != "start-failed" or run_s == 0))
+    if run_s is not None:
+        return False
+    if outcome == "denied":
+        return (result == "paused" or
+                result in ("detached", "unsafe-lock", "gate") and fields["wait_s"] == 0 and last_wait == "none")
+    return (result == "none" and last_wait != "none"
+            and (outcome == "gave-up-memory") == (last_wait == "memory"))
+
+
+def valid_command_binding(event, sid, repo, fields):
+    """Command events carry the session id COMMAND_SID; a gate denial, and only it, the neutral code and no queue."""
+    if event not in COMMAND_EVENTS:
+        return True
+    if sid != COMMAND_SID:
+        return False
+    if event != "heavy_job":
+        return True
+    if fields["result"] == "gate":
+        return repo == NEUTRAL_REPO and fields["queue"] is None
+    return repo != NEUTRAL_REPO
+
+
+def command_writes_off(env=None):
+    """The one off rule for command writes: FNL_METRICS is off (any case), or FNL_STATE_DIR is present at all."""
+    env = os.environ if env is None else env
+    return env.get("FNL_METRICS", "").lower() == "off" or "FNL_STATE_DIR" in env
 
 
 def state_dir():
@@ -245,8 +325,7 @@ def repo_root(cwd):
             return folder
         if git.is_file():
             try:
-                with open(git, "rb") as handle:
-                    text = handle.read(4096).decode("utf-8", "replace").strip()
+                text = read_small(git).strip()  # never a symlink's target, never a pipe
                 if text.startswith("gitdir:"):
                     gitdir = (folder / text[len("gitdir:"):].strip()).resolve()
                     common = (gitdir / read_small(gitdir / "commondir").strip()).resolve()
@@ -290,6 +369,12 @@ def build_event(event, sid, repo, fields):
         raise ValueError("invalid judge field pair")
     if event == "relay" and not valid_relay_pairs(fields):
         raise ValueError("invalid relay field pair")
+    if event == "merge_gate" and not valid_gate_pairs(fields):
+        raise ValueError("invalid merge gate field pair")
+    if event == "heavy_job" and not valid_heavy_pairs(fields):
+        raise ValueError("invalid heavy job field pair")
+    if not valid_command_binding(event, sid, repo, fields):
+        raise ValueError("invalid command event session id or repository code")
     return {"ts": now().isoformat(timespec="milliseconds"), "sid": sid, "repo": repo, "event": event, **fields}
 
 
@@ -307,7 +392,10 @@ def valid_event(item):
         return False
     return (all(check(item[key]) for key, check in schema.items())
             and (item["event"] != "judge" or valid_judge_pairs(item))
-            and (item["event"] != "relay" or valid_relay_pairs(item)))
+            and (item["event"] != "relay" or valid_relay_pairs(item))
+            and (item["event"] != "merge_gate" or valid_gate_pairs(item))
+            and (item["event"] != "heavy_job" or valid_heavy_pairs(item))
+            and valid_command_binding(item["event"], item["sid"], item["repo"], item))
 
 
 def bump_errors(error=None):
@@ -358,7 +446,12 @@ def append(event_dict):
 
 
 def record(event, sid, cwd, **fields):
-    """Write one event. True when written. Never raises: a failure is counted and swallowed."""
+    """Write one event. True when written. Never raises: a failure is counted and swallowed.
+
+    Command events and the command session id are refused here: record_command is their only writer.
+    """
+    if event in COMMAND_EVENTS or sid == COMMAND_SID:
+        return False
     try:
         if not enabled():
             return False
@@ -367,6 +460,46 @@ def record(event, sid, cwd, **fields):
     except Exception as error:
         bump_errors(error)
         return False
+
+
+def record_command(event, cwd, **fields):
+    """Append one command event to the existing canonical state folder. True when written; never raises.
+
+    Follows no state override and writes no error file. The month's file must be a regular file of
+    the user's, with one link and mode 0600, opened no-follow and nonblocking; anything else is left
+    unwritten. cwd None (the heavy-job gate) gives the neutral repository code and reads no checkout.
+    """
+    try:
+        if event not in COMMAND_EVENTS or command_writes_off():
+            return False
+        if read_consent() is None:
+            return False
+        repo = NEUTRAL_REPO if cwd is None else repo_code(cwd)
+        line = build_event(event, COMMAND_SID, repo, fields)
+        data = (json.dumps(line, separators=(",", ":")) + "\n").encode("utf-8")
+        flags = (os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+                 | getattr(os, "O_CLOEXEC", 0))
+        with dr.data_folder("state") as folder:
+            fd = os.open("events-%s.jsonl" % line["ts"][:7], flags, 0o600, dir_fd=folder)
+            try:
+                info = os.fstat(fd)
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                        or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+                    return False
+                return os.write(fd, data) == len(data)
+            finally:
+                os.close(fd)
+    except Exception:
+        return False
+
+
+def record_gate_denial():
+    """The heavy-job gate's one fixed denial event, through record_command. Returns nothing, raises nothing."""
+    try:
+        record_command("heavy_job", None, outcome="denied", result="gate", last_wait="none",
+                       wait_s=0, run_s=None, queue=None)
+    except Exception:
+        pass
 
 
 def first_edit(sid):
@@ -397,33 +530,83 @@ def _regular_files(folder):
         return [Path(e.path) for e in entries if e.is_file(follow_symlinks=False)]
 
 
-def prune(retention_days, at=None):
-    """Drop events older than the retention: whole files past it, and old lines in the file it cuts through. Drop old marker files."""
-    at = at or now()
-    cutoff = at - timedelta(days=retention_days)
-    keep_from = cutoff.isoformat(timespec="milliseconds")
-    folder = state_dir()
-    for path in _regular_files(folder):
-        found = EVENT_FILE.match(path.name)
-        if not found:
-            continue
-        try:  # one damaged or oddly named file must not stop the rest
+def _prune_event_files(folder, cutoff, keep_from):
+    """The event-file pass of prune over the opened canonical folder (a descriptor): every name is taken
+    relative to it, files are read no-follow, and only regular files are removed or rewritten."""
+    with os.scandir(folder) as entries:
+        names = [entry.name for entry in entries if EVENT_FILE.match(entry.name)]
+    for name in names:
+        found = EVENT_FILE.match(name)
+        try:
             year, month = int(found.group(1)), int(found.group(2))
             start = datetime(year, month, 1, tzinfo=timezone.utc)
             end = datetime(year + month // 12, month % 12 + 1, 1, tzinfo=timezone.utc)
             if end <= cutoff:
-                path.unlink(missing_ok=True)
+                if stat.S_ISREG(os.stat(name, dir_fd=folder, follow_symlinks=False).st_mode):
+                    os.unlink(name, dir_fd=folder)
             elif start < cutoff:
-                lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+                lines = dr.read_file(folder, name, PRUNE_READ_LIMIT).decode("utf-8", "replace").splitlines()
                 kept = [line for line in lines if (_line_ts(line) or keep_from) >= keep_from]
                 if len(kept) != len(lines):
-                    atomic_write(path, "".join(line + "\n" for line in kept))
+                    dr.atomic_write(folder, name, "".join(line + "\n" for line in kept).encode("utf-8"))
         except (ValueError, OSError):
             continue
+
+
+def prune(retention_days, at=None):
+    """Drop events older than the retention: whole files past it, and old lines in the file it cuts through. Drop old marker files.
+
+    When FNL_STATE_DIR points elsewhere, the canonical state folder (where command events live) goes
+    first, in its own try, so an error there changes nothing the override pass does. When state_dir()
+    is the canonical folder (by any spelling), both passes run only through its checked descriptor.
+    """
+    at = at or now()
+    cutoff = at - timedelta(days=retention_days)
+    keep_from = cutoff.isoformat(timespec="milliseconds")
     stale = at.timestamp() - MARKER_DAYS * 86400
-    for path in _regular_files(folder / "markers"):
-        if path.lstat().st_mtime < stale:
-            path.unlink(missing_ok=True)
+    try:
+        if canonical_extra() is not None:
+            with dr.data_folder("state") as canonical:
+                _prune_event_files(canonical, cutoff, keep_from)
+    except Exception:
+        pass
+    try:
+        same = _store_state() == "same"
+    except Exception:
+        return  # which folder state_dir() names is unknown: touch nothing more
+    if same:  # the canonical folder is the active store: only through its checked descriptor
+        try:
+            with dr.data_folder("state") as canonical:
+                _prune_event_files(canonical, cutoff, keep_from)
+                _marker_pass(canonical, lambda info: info.st_mtime < stale, CANONICAL_PURGE_BOUND, [0])
+        except Exception:
+            pass
+        return
+    folder = _open_store()  # the override store, also only through its own checked descriptor; a refusal raises
+    if folder is None:
+        return
+    try:
+        _prune_event_files(folder, cutoff, keep_from)
+        _marker_pass(folder, lambda info: info.st_mtime < stale, CANONICAL_PURGE_BOUND, [0])
+    finally:
+        os.close(folder)
+
+
+def _open_store():
+    """A descriptor of state_dir() opened no-follow and owner-checked, or None when it is absent.
+    A symlinked or unsafe folder raises ValueError. The caller closes it."""
+    try:
+        fd = os.open(state_dir(), os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    except OSError as error:  # a link gives ELOOP or ENOTDIR by platform: refused, never followed
+        raise ValueError("store folder refused") from error
+    try:
+        dr._directory(fd)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
 
 def read_events():
@@ -449,10 +632,189 @@ def read_events():
     return events, skipped
 
 
+def _store_state():
+    """Whether state_dir() names the canonical <data root>/state: "same" (equal paths, or the same device
+    and inode by a no-follow stat of each), "other", or "absent" (no canonical folder, or no data root).
+    Raises on any other error. Creates nothing. The one test of which store is active, for every pass."""
+    try:
+        canonical = dr.data_root()[0] / "state"
+    except Exception:
+        return "absent"
+    try:
+        mine = os.stat(canonical, follow_symlinks=False)
+    except FileNotFoundError:
+        return "absent"
+    current = state_dir()
+    if current == canonical:
+        return "same"
+    try:
+        theirs = os.stat(current, follow_symlinks=False)
+    except FileNotFoundError:
+        return "other"
+    return "same" if (theirs.st_dev, theirs.st_ino) == (mine.st_dev, mine.st_ino) else "other"
+
+
 def purge_store():
-    """Delete the recorded events, the marker files and the error record. Keeps consent.json. Returns files removed."""
-    folder, removed = state_dir(), 0
-    for path in [p for p in _regular_files(folder) if EVENT_FILE.match(p.name) or p.name in ("errors.count", "errors.last")] + _regular_files(folder / "markers"):
-        path.unlink()
-        removed += 1
-    return removed
+    """Delete the recorded events, the marker files, the error record and the dashboard files. Keeps
+    consent.json. Returns files removed.
+
+    When state_dir() names the canonical folder by any spelling, everything is removed relative to its
+    checked descriptor; a symlinked or unsafe canonical folder, or the entry bound reached, raises
+    ValueError so the purge reports itself incomplete.
+    """
+    counter = [0]
+    if _store_state() == "same":
+        try:
+            with dr.data_folder("state") as folder:  # opened once, owner-checked; a link or unsafe folder raises
+                complete = _purge_folder(folder, counter)
+        except OSError as error:  # a link gives ELOOP or ENOTDIR by platform: refused, never followed
+            raise ValueError("canonical folder refused") from error
+        if not complete:
+            raise ValueError("canonical purge incomplete")
+        return counter[0]
+    folder = _open_store()  # the override store: opened no-follow and owner-checked; a link or unsafe folder raises
+    if folder is None:
+        return 0
+    try:
+        complete = _purge_folder(folder, counter)
+    finally:
+        os.close(folder)
+    if not complete:
+        raise ValueError("store purge incomplete")
+    return counter[0]
+
+
+def canonical_extra():
+    """The canonical <data root>/state when state_dir() is another folder, else None. Creates nothing.
+
+    None when both name one folder (equal paths, or the same device and inode by a no-follow stat)
+    or the canonical folder is absent. Any other error gives the canonical path (fail closed).
+    """
+    try:
+        canonical = dr.data_root()[0] / "state"
+    except Exception:
+        return None
+    try:
+        return canonical if _store_state() == "other" else None
+    except Exception:
+        return canonical
+
+
+def _unlink_regular(folder, wanted, bound, counter, when=None):
+    """Unlink, relative to folder, each regular file whose name wanted() accepts (and whose lstat when()
+    accepts, if given). False once bound entries were examined."""
+    examined = 0
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            if examined >= bound:
+                return False
+            examined += 1
+            if not wanted(entry.name):
+                continue
+            info = os.stat(entry.name, dir_fd=folder, follow_symlinks=False)
+            if stat.S_ISREG(info.st_mode) and (when is None or when(info)):
+                os.unlink(entry.name, dir_fd=folder)
+                counter[0] += 1
+    return True
+
+
+def _marker_pass(folder, when, bound, counter):
+    """Unlink the regular files of folder's markers folder that when() accepts (all when None). The
+    markers folder is opened no-follow and owner-checked: a link or an unsafe folder raises. True when complete."""
+    try:
+        markers = os.open("markers", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+    except FileNotFoundError:
+        return True
+    except OSError as error:  # a link gives ELOOP or ENOTDIR by platform: refused, never followed
+        raise ValueError("markers folder refused") from error
+    try:
+        dr._directory(markers)
+        return _unlink_regular(markers, lambda name: True, bound, counter, when)
+    finally:
+        os.close(markers)
+
+
+def _purge_folder(folder, counter):
+    """Remove the purge set relative to the opened state folder: event files, CANONICAL_FILES and the
+    marker files; never consent.json, projects.json or another name. True when complete."""
+    complete = _unlink_regular(folder, lambda name: EVENT_FILE.match(name) is not None
+                               or name in CANONICAL_FILES, CANONICAL_PURGE_BOUND, counter)
+    return _marker_pass(folder, None, CANONICAL_PURGE_BOUND, counter) and complete
+
+
+def purge_canonical():
+    """Also purge the canonical state folder when state_dir() is another folder. Returns (removed, complete).
+
+    Removes what purge_store removes from state_dir(): event files, the error record, the dashboard
+    files and the marker files; never consent.json, projects.json or another name.
+    """
+    counter = [0]
+    try:
+        if canonical_extra() is None:
+            return 0, True
+        with dr.data_folder("state") as folder:
+            complete = _purge_folder(folder, counter)
+        return counter[0], complete
+    except Exception:
+        return counter[0], False
+
+
+def _ticket_name(name):
+    return TICKET.fullmatch(name) is not None and int(name) <= MAX_PID
+
+
+def _ticket_file(info):
+    return (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+            and stat.S_IMODE(info.st_mode) == 0o600 and info.st_size == 0)
+
+
+def purge_tickets():
+    """Remove every heavy-job queue ticket, live or dead, then the folder when empty. Returns (removed, complete).
+
+    Walks the folder to its end within TICKET_PURGE_BOUND entries; touches only full pid names that
+    are empty 0600 regular files of the user's, each after a device and inode recheck.
+    """
+    removed = 0
+    try:
+        with dr.anchor_folder() as anchor:
+            try:
+                folder = os.open("heavy-waiting", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=anchor)
+            except FileNotFoundError:
+                return 0, True
+            try:
+                info = os.fstat(folder)
+                if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+                        or stat.S_IMODE(info.st_mode) != 0o700):
+                    return 0, False
+                complete, examined = True, 0
+                with os.scandir(folder) as entries:
+                    for entry in entries:
+                        if examined >= TICKET_PURGE_BOUND:
+                            complete = False
+                            break
+                        examined += 1
+                        if not _ticket_name(entry.name):
+                            continue
+                        try:
+                            first = os.stat(entry.name, dir_fd=folder, follow_symlinks=False)
+                            if not _ticket_file(first):
+                                continue
+                            again = os.stat(entry.name, dir_fd=folder, follow_symlinks=False)
+                            if (again.st_dev, again.st_ino) == (first.st_dev, first.st_ino):
+                                os.unlink(entry.name, dir_fd=folder)
+                                removed += 1
+                            else:  # replaced meanwhile: left in place, so the purge is not complete
+                                complete = False
+                        except FileNotFoundError:  # its wrapper removed it meanwhile
+                            continue
+            finally:
+                os.close(folder)
+            try:
+                os.rmdir("heavy-waiting", dir_fd=anchor)  # only an empty folder goes
+            except OSError:
+                pass
+            return removed, complete
+    except FileNotFoundError:
+        return removed, True
+    except Exception:
+        return removed, False
