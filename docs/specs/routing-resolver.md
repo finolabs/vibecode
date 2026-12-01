@@ -1,6 +1,6 @@
 # Routing resolver: one answer for quota, authorship and reviewer family
 
-Status: draft; scope decided by the owner on 01/12/2026 (fix routing audit HIGH 2, 3 and 4 and the two items PR 415 deferred before tagging 0.3.5); the `CLAUDE.md` text below waits for the owner's yes, and no code that depends on it merges before that.
+Status: draft; scope decided by the owner on 01/12/2026 (fix routing audit HIGH 2, 3 and 4 and the two items PR 415 deferred before tagging 0.3.5); the owner approved the `CLAUDE.md` text below on 01/12/2026 ("Duyệt cả A và B"), recorded in `CLAUDE.md` `## Reviews`.
 
 ## Why
 
@@ -11,7 +11,7 @@ A read-only audit of the setup → matrix → delegate → review → merge chai
 - **Merge independence (HIGH 4).** `merge_check.py --independent` pairs each posted verdict with the family routing *would pick now*. Quota recovery or a role change flips the verdict for an unchanged comment, and nothing ties the counted comment to the family that wrote it.
 - **Deferred from PR 415.** Antigravity's desktop `app` model reads quota differently in `review_route.py` (pool `other`, never out) and `route_pick.py` (the whole family, out when any pool is out). `ledger.py start` ranks the dispatch with the default `implement` query and no author, not the query the coordinator ran.
 
-## Decisions (proposed; the rule text needs the owner's yes)
+## Decisions (owner-approved 01/12/2026)
 
 | # | Decision | Recommendation |
 | --- | --- | --- |
@@ -27,7 +27,7 @@ A read-only audit of the setup → matrix → delegate → review → merge chai
 | 10 | Same-family fallback and away lease | Unchanged in what they require, except decision 6's evidence and that `<family>` must be one of the author families. A fallback marker (`Reviewer: <family> (same family as the author; ...)`) still needs `--fallback-family`. The lease's `open_fallback` keeps its rules. |
 | 11 | Ledger rank | `ledger.py start` takes the query the coordinator ran: `--pick-kind <route kind>` (default `implement` for `--kind implement`, `advisor` for `advise` and `committee`; a `review` start needs it or records no rank), `--author <family>`, `--work-type`, `--level`, `--retry`. It records `pick_query` (those inputs) and `pick_result` (the survivors' agent names, at most five), beside `pick_rank`. |
 
-## Rule text for `CLAUDE.md` (needs the owner's yes)
+## Rule text for `CLAUDE.md` (owner-approved 01/12/2026)
 
 In `## Reviews`, the "Same-family security fallback" paragraph's evidence clause changes from
 
