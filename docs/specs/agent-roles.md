@@ -59,7 +59,7 @@ removals described in part H.
 Retired (owner decision, 13/11/2026): no reader takes roles or the judge from `## Agent roles` any more. The
 `## Assignment matrix` section (`assignment-matrix.md`) is the only source; without a valid, consented matrix no role is
 set (reviews follow the capability order) and the judge is the host model. `matrix_setup.py migrate` converts the old
-section, and `/setup check` reports one left behind. The original design follows for the record.
+section, and `/setup doctor` reports one left behind. The original design follows for the record.
 
 A new section in the canonical `host.md`, one line per role, strict and fail closed like `## Project settings`:
 

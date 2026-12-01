@@ -802,6 +802,7 @@ class DeciderTest(AfkBase):
         status, output = self.invoke('start')
         self.assertEqual(status, 0, output)
         self.assertIn('Warning: Claude Code has no deny rule for the credential floor', output)
+        self.assertIn('Run /setup afk to add the native deny rules.', output)
         self.invoke('stop', '--all')
         settings = self.home / '.claude/settings.json'
         settings.parent.mkdir()
