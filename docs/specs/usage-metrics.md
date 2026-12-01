@@ -111,7 +111,7 @@ Plugin-level, not inside a skill: they only exist when the whole plugin is insta
 
 A new event containing only counts or values from a closed set needs no fresh consent if it stays local under the existing retention, purge and revoke controls and is listed in `PRIVACY.md`, `setup` section F and `status`; adding free text, paths, command text or anything sent off the machine requires fresh consent with a consent version.
 
-Retention: on each `session_start` the writer deletes event files that end before the retention window, drops the older lines from the file the window cuts through, and deletes marker files older than seven days. `status purge` deletes the whole store, `data.js` and `dashboard.html` after one confirmation, and from 0.3.5 the heavy-job queue tickets in the anchor folder's `heavy-waiting/` (see [dashboard metrics](dashboard-metrics.md)).
+Retention: on each `session_start` the writer deletes event files that end before the retention window, drops the older lines from the file the window cuts through, and deletes marker files older than seven days. `status purge` deletes the whole store, `data.js` and `dashboard.html` after one confirmation, and from 0.3.5 the heavy-job queue tickets in the anchor folder's `heavy-waiting/` and, when `FNL_STATE_DIR` points elsewhere, the event, error, marker and dashboard files of the default `<data root>/state` too, where the command events are written; retention from 0.3.5 also prunes that default folder's event files under an override (see [dashboard metrics](dashboard-metrics.md)).
 
 ## Dashboard
 
