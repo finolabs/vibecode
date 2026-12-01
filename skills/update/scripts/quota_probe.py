@@ -608,6 +608,14 @@ def read_cache(folder, repair=False, strict=False):
                     if set(item) != {"name", "window", "remaining_fraction", "reset_time"} or item["name"] not in NAMES[agent]:
                         raise ValueError("group")
                     group(item["name"], item["window"], item["remaining_fraction"], item["reset_time"])
+                # What each parser guarantees, so a cache that breaks it is contradictory evidence: Claude has one
+                # `session` and one `week-all` pool (`week-model` may repeat); Codex has one pool per window.
+                # Antigravity repeats a pool name across its buckets by design.
+                names = [item["name"] for item in entry["groups"]]
+                windows = [item["window"] for item in entry["groups"]]
+                if (agent == "claude" and (names.count("session") > 1 or names.count("week-all") > 1)) \
+                        or (agent == "codex" and len(windows) != len(set(windows))):
+                    raise ValueError("repeated group")
         return data
     except (ValueError, TypeError, KeyError, AttributeError) as error:
         if strict:
@@ -926,10 +934,8 @@ def limited_until(agent, marked, cache, current):
     if any(timestamp(e["measured"]) > started for e in entries):
         return None
     # Only depleted pools supply a reset; unrelated weekly pools cannot extend it.
-    # Ignore percent-to-fraction round-off at exactly 10% without changing parsers.
-    resets = [timestamp(g["reset_time"]) for e in entries for g in e["groups"]
-              if g["remaining_fraction"] < .1
-              and not math.isclose(g["remaining_fraction"], .1, rel_tol=0, abs_tol=1e-15)]
+    # The parsers store a used percent's remainder exactly (`remaining`), so the raw fraction is compared as is.
+    resets = [timestamp(g["reset_time"]) for e in entries for g in e["groups"] if g["remaining_fraction"] < .1]
     reset = min(resets) if resets else None
     end = reset if reset and current < reset <= started + timedelta(hours=5) else started + timedelta(hours=1)
     return end if current < end <= started + timedelta(hours=5) else None

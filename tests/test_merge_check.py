@@ -1438,6 +1438,27 @@ class SameFamilyFallbackTest(unittest.TestCase):
             self.assertEqual(quota_probe.read_cache(None), {})
             with self.assertRaises(ValueError):
                 quota_probe.read_cache(None, strict=True)
+        # Round-10 review of PR 418: a cache that breaks what the parser guarantees (Claude: one `session` and one
+        # `week-all`; Codex: one pool per window) is contradictory, so a strict read refuses it; legitimate repeats
+        # (Claude `week-model`, Codex's 5h and weekly pools, Antigravity buckets) stay valid.
+        later = "2999-01-01T00:00:00Z"
+        def entry(agent, groups):
+            return {agent: {"default": {"measured": "2026-01-01T00:00:00Z", "source": quota_probe.SOURCES[agent],
+                                        "groups": [{"name": n, "window": w, "remaining_fraction": f, "reset_time": later}
+                                                   for n, w, f in groups]}}}
+        for bad in (entry("claude", [("week-all", "weekly", .05), ("week-all", "weekly", .9)]),
+                    entry("claude", [("session", "5h", .05), ("session", "5h", .9)]),
+                    entry("codex", [("codex", "weekly", .05), ("codex", "weekly", .9)])):
+            with self.subTest(bad=bad), patch.object(quota_probe, "read_json", return_value=bad):
+                self.assertEqual(quota_probe.read_cache(None), {})
+                with self.assertRaises(ValueError):
+                    quota_probe.read_cache(None, strict=True)
+        for good in (entry("claude", [("session", "5h", .5), ("week-all", "weekly", .5),
+                                      ("week-model", "weekly", .5), ("week-model", "weekly", .4)]),
+                     entry("codex", [("codex", "5h", .05), ("codex", "weekly", .9)]),
+                     entry("agy", [("gemini", "weekly", .05), ("gemini", "weekly", .9)])):
+            with self.subTest(good=good), patch.object(quota_probe, "read_json", return_value=good):
+                self.assertEqual(quota_probe.read_cache(None, strict=True), good)
 
     def test_a_weekly_floor_suffix_neither_hides_nor_creates_evidence(self):
         iso = self.iso
