@@ -315,7 +315,7 @@ def ledger_index(records):
         if not isinstance(ident, str) or not ident:
             raise ValueError("corrupt ledger")
         (repeated if ident in seen else seen).add(ident)
-    return [record for record in records if record.get("id") not in repeated]
+    return [record for record in records if not (isinstance(record.get("id"), str) and record["id"] in repeated)]
 
 
 def ledger_pairs(records):
