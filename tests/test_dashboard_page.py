@@ -1342,6 +1342,13 @@ class DashboardScriptTest(unittest.TestCase):
             label = bar['attrs']['aria-label']
             self.assertRegex(label, r'^[^,]+ · [^,]+, (n<5|-?\d+\.\d pp)\. pool ')
             self.assertTrue(bar['text'].startswith(label.split(', ')[0]))
+        reasons = [m for m in self.marks(out, 'r') if isinstance(m.get('spec'), dict) and m['spec'].get('title', '').endswith(' runs')]
+        self.assertGreaterEqual(len(reasons), 3)  # no-review, merge-state, unclassified at least
+        for row in reasons:
+            self.assertEqual((row['attrs']['role'], row['attrs']['tabindex']), ('group', '0'))
+            reason, runs = row['spec']['title'][:-len(' runs')].split(': ')
+            self.assertTrue(row['attrs']['aria-label'].startswith('%s, %s. %s: %s runs; ' %(reason, runs, reason, runs)))
+            self.assertIn(row['spec']['items'][0], row['attrs']['aria-label'])
         figs = self.marks(out, 'figs')
         self.assertEqual(len(figs), 1)
         self.assertEqual(figs[0]['attrs']['role'], 'group')

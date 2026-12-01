@@ -876,7 +876,7 @@
     });
     var reasons = g.reasons || {}, a = g.approve_to_merge || {}, m = g.merges || {};
     var blocked = BLOCKS.filter(function (b) { return count(reasons[b[0]]) > 0; }).map(function (b) {
-      return {n: blockLabel(b), v: count(reasons[b[0]]), tip: {title: blockLabel(b) + ": " + count(reasons[b[0]]) + " runs", items: [b[1]]}};
+      return {n: blockLabel(b), v: count(reasons[b[0]]), role: "group", tip: {title: blockLabel(b) + ": " + count(reasons[b[0]]) + " runs", items: [b[1]]}};
     });
     var approve = "approve -> merge p50 " + minutesText(a.p50_min) + " · p90 " + minutesText(a.p90_min) + " · overrides " + count(m.override);
     var line = named(tipOn(t("div", "meta", approve), {title: "n " + count(a.n), rows: [["unchecked", count(m.unchecked)]],
@@ -927,7 +927,8 @@
     var mx = Math.max.apply(null, rows.map(function (r) { return r.v; })) || 1;
     return h("div", "hb", rows.map(function (r) {
       var f = h("i"); f.style.width = (r.v / mx * 100) + "%"; f.style.background = color;
-      return tipOn(h("div", "r", [t("span", "n", r.n), h("span", "trk", [f, t("span", "v", r.label || r.v)])]), r.tip || (r.n + ": " + r.v));
+      var row = tipOn(h("div", "r", [t("span", "n", r.n), h("span", "trk", [f, t("span", "v", r.label || r.v)])]), r.tip || (r.n + ": " + r.v));
+      return r.role ? named(row, r.role, r.n + ", " + (r.label || r.v)) : row;
     }));
   }
   /* The plugin icon (assets/icon.svg): a winking robot face between code brackets. */
