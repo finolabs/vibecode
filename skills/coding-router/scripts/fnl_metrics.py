@@ -660,9 +660,13 @@ def purge_store():
     """
     if _store_state() == "same":
         counter = [0]
-        with dr.data_folder("state") as folder:  # opened once, owner-checked; a link or unsafe folder raises
-            if not _purge_folder(folder, counter):
-                raise ValueError("canonical purge incomplete")
+        try:
+            with dr.data_folder("state") as folder:  # opened once, owner-checked; a link or unsafe folder raises
+                complete = _purge_folder(folder, counter)
+        except OSError as error:  # a link gives ELOOP or ENOTDIR by platform: refused, never followed
+            raise ValueError("canonical folder refused") from error
+        if not complete:
+            raise ValueError("canonical purge incomplete")
         return counter[0]
     folder, removed = state_dir(), 0
     for path in [p for p in _regular_files(folder) if EVENT_FILE.match(p.name) or p.name in CANONICAL_FILES] + _regular_files(folder / "markers"):
@@ -712,6 +716,8 @@ def _marker_pass(folder, when, bound, counter):
         markers = os.open("markers", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
     except FileNotFoundError:
         return True
+    except OSError as error:  # a link gives ELOOP or ENOTDIR by platform: refused, never followed
+        raise ValueError("markers folder refused") from error
     try:
         dr._directory(markers)
         return _unlink_regular(markers, lambda name: True, bound, counter, when)

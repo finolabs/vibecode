@@ -888,7 +888,8 @@ class MetricsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             m.first_edit(SID)
         m.prune(30)
-        self.assertEqual(m.purge_store(), 0)
+        with self.assertRaises(ValueError):  # refused, so the purge reports itself incomplete
+            m.purge_store()
         self.assertTrue(old.exists())
         self.assertEqual(sorted(p.name for p in victim.iterdir()), ["old.txt"])
 
