@@ -215,8 +215,68 @@ class AgentScanTest(unittest.TestCase):
         self.run_scan("--host", "codex", "--refresh-models", "--yes", "--digest", digest)
         self.assertIn(f"| Codex | yes | fake 1.0 | {seeded} |", self.config.read_text())
 
+    def write_table(self, text, base=None):
+        base = base or self.home / "skills"
+        folder = base / "delegate" / "references"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "models.md").write_text(text)
+        return base
+
+    GOOD = ("| Tier | Claude Code | Codex |\n| --- | --- | --- |\n| frontier | Opus 5.5 | `a-1` |\n"
+            "| strong | Sonnet 5.5 | `b-1` |\n| fast | Haiku 5.5 | `c-1` |\n\nAfter.\n")
+
+    def test_table_is_accepted_only_whole(self):
+        self.assertEqual(scan.mt.load(self.write_table(self.GOOD)),
+                         {"claude": {"frontier": ["claude-opus-5-5"], "strong": ["claude-sonnet-5-5"], "fast": ["claude-haiku-5-5"]},
+                          "codex": {"frontier": ["a-1"], "strong": ["b-1"], "fast": ["c-1"]}})
+        lines = self.GOOD.splitlines()
+        broken = {
+            "no separator": [lines[0]] + lines[2:],
+            "one tier row": lines[:3],
+            "short row": lines[:2] + ["| frontier | Opus 5.5 |"] + lines[3:],
+            "wrong order": lines[:2] + [lines[3], lines[2], lines[4]],
+            "unknown column": ["| Tier | Claude Code | Other |"] + lines[1:],
+            "extra row": lines[:5] + ["| ultra | x | `d-1` |"],
+        }
+        for name, rows in broken.items():
+            self.assertEqual(scan.mt.load(self.write_table("\n".join(rows) + "\n")), {}, name)
+
+    def test_table_read_refuses_symlinks_and_oversize(self):
+        real = self.write_table(self.GOOD, self.home / "real")
+        base = self.home / "linked"
+        (base / "delegate").mkdir(parents=True)
+        (base / "delegate" / "references").symlink_to(real / "delegate" / "references")
+        self.assertIsNone(scan.mt.read_text(base))
+        base = self.home / "linked2"
+        base.mkdir()
+        (base / "delegate").symlink_to(real / "delegate")
+        self.assertIsNone(scan.mt.read_text(base))
+        base = self.home / "linked3"
+        (base / "delegate" / "references").mkdir(parents=True)
+        (base / "delegate" / "references" / "models.md").symlink_to(real / "delegate" / "references" / "models.md")
+        self.assertIsNone(scan.mt.read_text(base))
+        big = self.write_table("x" * (scan.mt.MAX_BYTES + 1), self.home / "big")
+        self.assertIsNone(scan.mt.read_text(big))
+        edge = self.write_table("x" * scan.mt.MAX_BYTES, self.home / "edge")
+        self.assertEqual(len(scan.mt.read_text(edge)), scan.mt.MAX_BYTES)
+
+    def test_a_list_past_the_cell_cap_is_not_proposed(self):
+        def table(first):
+            ids = [f"m{i:02d}-" + "x" * ((first if i == 0 else 48) - 4) for i in range(4)]
+            return {"codex": {"frontier": ids}}
+        fits, over = table(50), table(51)
+        self.assertEqual(len(", ".join(scan.mt.proposed(fits, "codex"))), 200)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            proposals = {}
+            text = scan.inventory("codex", "", {}, fits, False, proposals)
+            self.assertIn(", ".join(scan.mt.proposed(fits, "codex")), text)
+            proposals = {}
+            text = scan.inventory("codex", "", {}, over, False, proposals)
+        self.assertEqual(proposals, {})
+        self.assertIn("| Codex | yes | fake 1.0 | unverified |", text)
+
     def test_missing_table_asks_as_before(self):
-        self.assertEqual(scan.mt.load(self.home / "absent.md"), {})
+        self.assertEqual(scan.mt.load(self.home / "absent"), {})
         with mock.patch.dict(os.environ, self.env, clear=True):
             proposals = {}
             text = scan.inventory("codex", "", {}, {}, False, proposals)

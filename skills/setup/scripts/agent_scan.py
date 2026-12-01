@@ -147,9 +147,10 @@ def inventory(host, previous, confirmed, table=None, refresh=False, proposals=No
                 pass
         allowed = cell(confirmed.get(key, models.get(name, "unverified")))
         if executable and key not in confirmed and table and (refresh or allowed == "unverified"):
-            seeded = mt.proposed(table, key)
-            if seeded:
-                allowed = cell(", ".join(seeded))
+            seeded = ", ".join(mt.proposed(table, key))
+            # A list the cell cap would cut is not proposed, so no id is ever written half.
+            if seeded and cell(seeded) == seeded:
+                allowed = seeded
                 if proposals is not None:
                     proposals[name] = allowed
         checked = today
