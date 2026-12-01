@@ -17,7 +17,7 @@ Four questions the dashboard cannot answer today, each tied to an action:
 
 ## Constraints (owner rules this spec keeps)
 
-- Metadata only: no prompt, code, command text, label text, path, pull request title, body, author or repository name. A new event field goes through `SCHEMA` in `scripts/fnl_metrics.py`, `docs/specs/usage-metrics.md` and `PRIVACY.md` (`CLAUDE.md` "Conventions").
+- Metadata only: no prompt, code, command text, label text, path, pull request title, body, author or repository name. A new event field goes through `SCHEMA` in `scripts/fnl_metrics.py`, `docs/specs/usage-metrics.md` and `PRIVACY.md` (the Conventions section of `CLAUDE.md`).
 - Usage events are written only with recorded metrics consent and `FNL_METRICS` not `off` (`fnl_metrics.record` already checks both). No new consent question: every new event holds only counts, times and values from closed sets, stays local and is covered by the existing retention, purge and revoke controls (`usage-metrics.md` "Setup, consent and retention").
 - Ledger fields are not usage events: they live in `<data root>/ledger.jsonl`, which is written whatever the metrics consent, like `install`, `level` and `pick_rank` today.
 - No new hook, no new network call, no process snapshot, no new probe reading. The ledger reads the quota cache only; it never runs `quota_probe.py read` or any program.
@@ -60,7 +60,7 @@ Each row: the five keys, then `runs` (int), `first_pass` (float 0 to 1: accepted
 
 Rows sort by `kind` in `KINDS` order, then `level`, then `runs` descending, then `runner`, `model`, `effort`.
 
-`ledger.py summary --scorecard [--since D] [--project P] [--json]` prints these rows (a text table, or the JSON list). `summary` without the flag is unchanged.
+The ledger's `summary` command prints these rows under a new `--scorecard` flag, which takes `--since`, `--project` and `--json` (a text table, or the JSON list). `summary` without the flag is unchanged.
 
 ### Data (P4)
 
@@ -121,7 +121,7 @@ A measured dispatch's drop is `round((start remaining - finish remaining) * 100,
  "unmeasured": {"no_snapshot": 20, "stale": 3, "no_later_reading": 9, "window_reset": 1, "overlap": 4}}
 ```
 
-Rows sort by `pairs` descending, then the keys. `ledger.py summary --quota [--since D] [--project P] [--json]` prints it.
+Rows sort by `pairs` descending, then the keys. The ledger's `summary` command prints it under a new `--quota` flag with the same options.
 
 Most dispatches will be unmeasured: a later reading exists only when something read the pool during the run (a coordinator routing another dispatch, or the user running `quota_probe.py read`), and the ledger never starts one. Interactive use of the same install during the run, which the ledger cannot see, also lands in the drop. The overlap rule removes only what the ledger knows about. The page says both.
 
@@ -179,7 +179,7 @@ Two new functions and one call site:
 ### Writer in `auto_merge.py` (P2)
 
 - `record`: after the merges log is written and before the chat line is returned, call the new `record_merge(number, "auto")`, which wraps `fnl_metrics.record("merge", command_sid(), os.getcwd(), pr=number, via=via)` in `try`/`except Exception: pass`.
-- New command `merged --repo owner/name --pr <n> --head <sha>`: checks with the same `gh pr view --json state,headRefOid,mergeCommit` call that `record` uses (refactor that check into a new function `merged_at(repo, number, head)` that both call, raising `LookupError`), then calls `record_merge(number, "owner")` and prints `Recorded the merge of #<n>.` It writes nothing to `merges.jsonl` (that log is for auto-merges only). Exit 1 with `not recorded: GitHub does not show pull request #<n> merged at that head` when the check fails; exit 2 on bad arguments, like `record`. The session that merged on the owner's go runs it right after the merge (advisory, agent judgment; `skills/review-gate/SKILL.md` "Pull requests" says so).
+- New command `merged --repo owner/name --pr <n> --head <sha>`: checks with the same `gh pr view --json state,headRefOid,mergeCommit` call that `record` uses (refactor that check into a new function `merged_at(repo, number, head)` that both call, raising `LookupError`), then calls `record_merge(number, "owner")` and prints `Recorded the merge of #<n>.` It writes nothing to `merges.jsonl` (that log is for auto-merges only). Exit 1 with `not recorded: GitHub does not show pull request #<n> merged at that head` when the check fails; exit 2 on bad arguments, like `record`. The session that merged on the owner's go runs it right after the merge (advisory, agent judgment; the Pull requests section of `skills/review-gate/SKILL.md` says so).
 
 **Override** is derived, not stored: in `refresh.py`, a `merge` event is an override when the latest `merge_gate` event with the same `repo` code and `pr` and an earlier `ts` has `passed: false`, and unchecked when there is none. A merge on the owner's go after a `MERGE OK` is neither.
 
@@ -284,7 +284,7 @@ Now, a pane `heavy jobs, last 14 days` between `running now` and `repositories, 
 | P4 | `tests/test_refresh.py` | each builder against a fixture store and ledger stub (hand-computed numbers); `nearest_rank`; override and unchecked inference; approve-to-merge join; the 12-week and 14-day alignment; `SESSIONLESS` events leave sessions, router coverage, activity and live counts unchanged; `null` and `missing` reasons; an older ledger without the new functions yields `null` |
 | P4 | `tests/test_dashboard_page.py` | the four panes render from the sample fixture; small groups show `n<5` and no shade; empty states keep pane size; tooltips stay within their line limits; tables in both disclosures; the Now pane order; no new fragment or storage key; the unsafe-DOM grep still passes |
 
-Run them as `CLAUDE.md` "Checks before committing" says: `scripts/select_tests.py`, at most two modules per command.
+Run them as the Checks before committing section of `CLAUDE.md` says: `scripts/select_tests.py`, at most two modules per command.
 
 ## Docs that describe the product
 
@@ -294,7 +294,7 @@ Run them as `CLAUDE.md` "Checks before committing" says: `scripts/select_tests.p
 | `docs/specs/usage-metrics.md` | event table rows for `merge_gate`, `merge`, `heavy_job` | this pull request |
 | `skills/delegate/references/route.md`, `loop.md` | pass `--effort` from the pick line; `app` and `none` omit it | P1 |
 | `skills/help/references/skills/delegate.md` | `summary --scorecard`, `summary --quota` | P1 |
-| `skills/review-gate/SKILL.md` "Pull requests", `skills/help/references/skills/review-gate.md` | run `auto_merge.py merged` after a merge on the owner's go; the gate records its outcome with consent | P2 |
+| `skills/review-gate/SKILL.md` (its Pull requests section), `skills/help/references/skills/review-gate.md` | run `auto_merge.py merged` after a merge on the owner's go; the gate records its outcome with consent | P2 |
 | `skills/help/references/skills/checks.md` | `heavy_run.py` records wait, outcome and queue with consent | P3 |
 | `skills/status/references/dashboard.md`, `skills/help/references/skills/status.md`, `skills/help/references/map.md` | the four panes and tables | P4 |
 | `skills/help/references/troubleshooting.md` | "quota per dispatch shows mostly unmeasured" and why | P4 |
