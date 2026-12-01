@@ -1800,6 +1800,19 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         self.cache({"claude": {"work": self.claude_entry(), "claudework": self.claude_entry()}})
         self.assertIsNone(snapshot("claude", "claudework", "m"))
 
+    def test_a_label_two_installs_can_own_gives_neither_a_snapshot(self):
+        # `claudework` is install claudework's full name and install claudeclaudework's short alias.
+        snapshot = self.ledger.quota_snapshot
+        configured = {"claude": {"claudework", "claudeclaudework"}}
+        self.cache({"claude": {"claudework": self.claude_entry(0.3)}})  # only the other install has a reading
+        with mock.patch.object(self.qp, "configured_labels", return_value=configured):
+            self.assertIsNone(snapshot("claude", "claudeclaudework", "m"))
+            self.assertIsNone(snapshot("claude", "claudework", "m"))
+        with mock.patch.object(self.qp, "configured_labels", return_value={"claude": {"claudework"}}):
+            self.assertEqual(snapshot("claude", "claudework", "m")["pools"]["session/5h"]["remaining"], 0.3)
+        with mock.patch.object(self.qp, "configured_labels", side_effect=ValueError):
+            self.assertIsNone(snapshot("claude", "claudework", "m"))  # an unreadable config never binds a label
+
     def test_repeated_pool_keys_unknown_windows_and_the_eight_pool_bound(self):
         groups = [("other", "weekly", 0.5, "2026-11-14T00:00:00Z"), ("other", "weekly", 0.2, "2026-11-15T00:00:00Z"),
                   ("gemini", "weekly", 0.4, "2026-11-15T00:00:00Z"), ("gemini", "weekly", 0.4, "2026-11-14T00:00:00Z"),

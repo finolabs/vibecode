@@ -1285,6 +1285,31 @@ def quota_labels(family, account):
     return ()
 
 
+def claude_label_owners(label):
+    """Every Claude install whose lookup labels include `label` (the inverse of `quota_labels`)."""
+    owners = {"claude" + label}
+    if label in ("default", "claude"):
+        owners.add("claude")
+    if label.startswith("claude") and len(label) > len("claude"):
+        owners.add(label)
+    return owners
+
+
+def claude_label_owned(account, labels, entries, qp):
+    """True when the one label a Claude account found binds to that account alone. A label can be two installs'
+    alias (`claudework` is install `claudework`'s full name and install `claudeclaudework`'s short one): it is
+    ambiguous when this account's other label, or another owner's other label, is recorded in the quota config or
+    the cache. A config that cannot be read raises, so the caller omits the snapshot."""
+    known = set(entries) | set(qp.configured_labels(strict=True).get("claude", ()))
+    label = next(item for item in labels if item in entries)
+    if any(other in known for other in labels if other != label):
+        return False
+    for owner in claude_label_owners(label) - {account}:
+        if any(other in known for other in quota_labels("claude", quota_account("claude", owner)) if other != label):
+            return False
+    return True
+
+
 def quota_snapshot(agent, install, model):
     """The cached quota reading of the install a dispatch spends: `{"measured", "pools"}` with each `5h` or `weekly`
     pool's remaining fraction and reset time, re-serialized. Reads the cache only, runs nothing; None when there is
@@ -1294,13 +1319,16 @@ def quota_snapshot(agent, install, model):
         if family is None:
             return None
         import quota_probe as qp
-        labels = quota_labels(family, quota_account(family, install))
+        account = quota_account(family, install)
+        labels = quota_labels(family, account)
         with qp.state_folder(read_only=True) as folder:
             cache = qp.read_cache(folder)
         entries = cache.get(family) or {}
         found = [entries[label] for label in labels if label in entries]
         if len(found) != 1:
             return None  # none, or two labels of one account with no way to tell which is current
+        if family == "claude" and not claude_label_owned(account, labels, entries, qp):
+            return None
         entry = found[0]
         best = {}
         for item in entry["groups"]:
