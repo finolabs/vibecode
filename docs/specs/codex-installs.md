@@ -12,7 +12,7 @@ Treat `codex<suffix>` exactly as `claude<suffix>` is treated, nothing more.
 
 ## Acceptance
 
-- AC1: `## Assignment matrix` accepts an agent named `codex` plus 1 to 24 lowercase letters or digits (`codexfinos`), in every copy of `assignments.py`; `codex-x`, `codexFinos` and a 25-character suffix still make the matrix invalid.
+- AC1: `## Assignment matrix` accepts an agent named `codex` plus 1 to 20 lowercase letters or digits (`codexfinos`; 20 is the length of a quota label, so every Codex helper has its own quota key), in every copy of `assignments.py`; `codex-x`, `codexFinos` and a 21-character suffix still make the matrix invalid.
 - AC2: `review_config.family_of('codexfinos')` is `codex`, so roles, review routing, parallel slots and merge independence count it as the Codex family.
 - AC3: `ledger.py start --install codexfinos` is accepted and recorded, and `--install codex-finos` refused, as for Claude installs; `delegate_env.py --family codex --codex-home <folder>` sets `CODEX_HOME` explicitly to that folder under the same directory checks as `--claude-config-dir`, refuses it for another family, and never passes `CODEX_HOME` through as an approved name. A shell function such as `codexfinos` sets `CODEX_HOME` itself and runs through the user's zsh, as `claudework` does.
 - AC6a: `matrix_setup.py choices` offers one `codex<name>` helper per `~/.codex-<name>` folder, and `candidates` lists `codex<suffix>` programs on `PATH`.
@@ -48,3 +48,15 @@ The Codex code and security reviews of PR 420 asked for these, now part of the a
 - Evidence for every install: `status` lists a recorded Claude or Codex install with no reading as `unverified (no reading)`, and `review_route.py` counts a family as out only when every recorded install has a fresh depleted reading (`merge_check.py` already did).
 - A reading checks only its own folder: one broken extra folder no longer fails the other installs; the count and labels of the whole map are still checked when the section is read.
 - Legacy rows: a `## Delegate environment` row `- codex: CODEX_HOME` (which once passed the variable through unchecked) no longer makes the section invalid for every family; for Codex it now selects the inherited folder through the checked `--codex-home` form, and other families ignore it. A `## Quota probe` section with no `Codex home` lines still reads as the default home alone.
+
+## Review round 2 (01/12/2026)
+
+- Review routing with a matrix in force: a Claude or Codex family reviews only through its own matrix lines that fit the level, and is available when one of them has quota on its own install; a healthy default home with no matrix line never makes Codex available (`review_route.review_blocked`, which now holds the per-install key mapping `route_pick` uses).
+- Setup and readings: `apply` drops the readings of removed or rebound labels before it publishes the new section, under the state lock every cache writer takes, and a failed invalidation leaves the section unchanged; a reading in flight keeps its reservation until its child exits and stores nothing for an install that changed.
+- One coherent view: `quota_probe.status_snapshot()` reads the recorded installs before and after the cache and returns nothing as evidence when they differ; `merge_check.py`'s same-family fallback takes its lines and recorded installs from that one snapshot.
+- A missing default folder no longer fails the listed extras; the same folder under two spellings is one install (a later label naming an earlier one's folder is refused); a symlink at `~/.codex` itself is refused.
+- Names: a Codex suffix is 1 to 20 characters, the length of a quota label, so every Codex helper has its own quota key.
+- The session-start quota word is per recorded install: the family is `out` only when every recorded install is out.
+- Legacy rows: the `- codex: CODEX_HOME` migration acts only on an active row of the parsed `## Delegate environment` section (never a comment or another section), and a repeated or conflicting Codex row makes the section invalid.
+- `CLAUDE.md` already states the default-install exception ("left unset for the default install, whose folder and login the program resolves itself"); `PRIVACY.md` now spells out that a section with no `Codex home` lines checks no folder, and how setup withdrawal differs from `FNL_QUOTA_PROBE=off`.
+
