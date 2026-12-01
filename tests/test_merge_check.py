@@ -1955,6 +1955,10 @@ class IndependentMergeTest(unittest.TestCase):
         sys.path.insert(0, str(SCRIPT.parent))
         import review_route
         data = dict(pr(), baseRefOid=BASE)
+        # Round 15 of PR 418: both checks read one ledger snapshot.
+        snapshot = patch.object(review_route, "read_ledger", return_value="SNAPSHOT")
+        snapshot.start()
+        self.addCleanup(snapshot.stop)
         with patch.object(review_route, "author_families", return_value=("codex",)) as authors, \
              patch.object(review_route, "posted_reviews", return_value={(5, "claude"): (None, "r1")}) as posted, \
              patch.object(review_route, "route", side_effect=AssertionError("routing is not evidence")), \
@@ -1962,7 +1966,8 @@ class IndependentMergeTest(unittest.TestCase):
             self.assertEqual(mc.independent_families(data), {"authors": ("codex",), "posted": {"claude"},
                                                              "reviews": {(5, "claude"): (None, "r1")}})
             self.assertEqual(authors.call_args.kwargs, dict(base=BASE, head=HEAD))
-            posted.assert_called_once_with(HEAD)
+            self.assertEqual(authors.call_args.args[1], "SNAPSHOT")
+            posted.assert_called_once_with(HEAD, "SNAPSHOT")
         with patch.object(review_route, "author_families", side_effect=ValueError("unverified ledger author")):
             self.assertIsNone(mc.independent_families(data))
         for answer in ((), ("gemini",)):

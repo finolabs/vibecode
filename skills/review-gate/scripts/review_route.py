@@ -274,14 +274,19 @@ def unique_keys(pairs):
     return result
 
 
+def read_ledger():
+    """The local ledger's text, read once, so every check of one decision sees the same snapshot."""
+    try:
+        return dr.read_data("ledger.jsonl", MAX_OBJECT).decode()
+    except FileNotFoundError:
+        return ""
+
+
 def ledger_records(ledger_text=None):
     """The local ledger's JSON objects, in file order. A line that does not parse, repeats a key or is not an object
     makes the ledger corrupt: authorship and posting evidence are then uncertain, so this raises."""
     if ledger_text is None:
-        try:
-            ledger_text = dr.read_data("ledger.jsonl", MAX_OBJECT).decode()
-        except FileNotFoundError:
-            ledger_text = ""
+        ledger_text = read_ledger()
     records = []
     for line in ledger_text.splitlines():
         if not line.strip():
@@ -539,14 +544,16 @@ def posted_reviews(head, ledger_text=None):
         if record.get("outcome") != "accepted" or record.get("review_posted") is not True:
             continue
         comments = record.get("review_comments", [])
-        if not isinstance(comments, list) or any(type(c) is not int or c < 1 for c in comments):
+        # `ledger.py` writes at most eight distinct comment numbers (its `--review-url` limit).
+        if (not isinstance(comments, list) or len(comments) > 8 or len(set(map(repr, comments))) != len(comments)
+                or any(type(c) is not int or c < 1 for c in comments)):
             raise ValueError("corrupt ledger")
         model = start.get("model")
         if not isinstance(model, str):
             raise ValueError("corrupt ledger")  # `ledger.py start` always writes the model, possibly empty
         model = model or None
         for comment in comments:
-            if any(key[0] == comment for key in reviews) or claims.get(comment, set()) != {position}:
+            if claims.get(comment, set()) != {position}:
                 raise ValueError("corrupt ledger")
             reviews[(comment, family)] = (model, record["id"])
     return reviews

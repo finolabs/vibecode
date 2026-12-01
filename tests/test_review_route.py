@@ -707,7 +707,9 @@ class LocalEvidenceTest(unittest.TestCase):
                            {"event": "finish", "id": "r6", "outcome": "accepted", "reviewed_head": "b" * 40,
                             "review_posted": True, "review_comments": [13]})
         self.assertEqual(len(route.posted_reviews(HEAD, older.replace("[12]", "[99]") + "\n" + ledger)), 3)
-        for corrupt in (claimed, older + "\n" + ledger, ledger + "\n" + older, repeated + "\n" + ledger, no_model,
+        nine = ledger.replace("[11, 12]", str(list(range(11, 20))))
+        twice = ledger.replace("[13]", "[13, 13]")
+        for corrupt in (nine, twice, claimed, older + "\n" + ledger, ledger + "\n" + older, repeated + "\n" + ledger, no_model,
                         ledger.replace("[13]", '["13"]'), ledger.replace("[13]", "13")):
             with self.subTest(corrupt=corrupt[-50:]), self.assertRaises(ValueError):
                 route.posted_reviews(HEAD, corrupt)

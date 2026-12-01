@@ -614,8 +614,11 @@ def independent_families(pr, kinds=("code", "security")):
     try:
         import review_route
         import review_config
-        authors = review_route.author_families(Path.cwd(), base=pr.get("baseRefOid"), head=pr["headRefOid"])
-        reviews = review_route.posted_reviews(pr["headRefOid"])
+        # One ledger snapshot for both checks, so a line appended between them cannot pair an older author set with a
+        # newer review (round 15 of PR 418).
+        ledger_text = review_route.read_ledger()
+        authors = review_route.author_families(Path.cwd(), ledger_text, base=pr.get("baseRefOid"), head=pr["headRefOid"])
+        reviews = review_route.posted_reviews(pr["headRefOid"], ledger_text)
         posted = {family for _, family in reviews}
         if not authors or any(f not in review_config.FAMILIES for f in (*authors, *posted)):
             raise ValueError("unknown family")
