@@ -656,6 +656,18 @@ def model_for(lines, family, entry, kind, work_type=None, level=None, current=No
     return None
 
 
+def install_labels(agent):
+    """The quota labels that speak for one install, or None for the whole family. A Claude install reads only its own
+    label (`claude`: `default` or `claude`; `claude<suffix>`: `<suffix>` or the full name). A Codex install has one
+    key (codex-installs.md): `codex` reads `default`, `codex<suffix>` reads `<suffix>` (`codexdefault` is reserved)."""
+    name = config.family_of(agent)
+    if name == "codex":
+        return ("default",) if agent == "codex" else (agent[len("codex"):],)
+    if name != "claude":
+        return None
+    return ("default", "claude") if agent == "claude" else (agent[len("claude"):], agent)
+
+
 def review_states(text, lines, kind, level=None, current=None, configured=None):
     """{family: state} for one review kind (`code-review`, `security-review`, ...): routing and the merge check's
     fallback evidence both read this (routing-resolver.md decisions 5 and 6).
@@ -672,6 +684,15 @@ def review_states(text, lines, kind, level=None, current=None, configured=None):
                                  configured=configured.get(family))
                      for model, _ in review_options(family, entries["antigravity"], kind, level=level)]
             states[family] = min(found, key=quota_probe.STATES.index)
+        elif family in ("claude", "codex") and any(config.family_of(a) == family for a in entries):
+            # With a matrix in force a Claude or Codex family reviews only through its own matrix lines that fit the
+            # level: none fits, it is out; else it is the best state of those installs (an unassigned default install
+            # never makes the family available). Codex-installs review round 3.
+            fit = [agent for agent, entry in entries.items() if config.family_of(agent) == family
+                   and (level is None or entry["levels"][0] <= level <= entry["levels"][1])]
+            found = [model_state(lines, family, None, current, labels=install_labels(agent),
+                                 configured=configured.get(family)) for agent in fit]
+            states[family] = min(found, key=quota_probe.STATES.index) if found else "out"
         else:
             states[family] = model_state(lines, family, None, current, configured=configured.get(family))
     return states

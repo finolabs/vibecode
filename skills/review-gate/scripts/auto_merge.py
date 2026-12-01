@@ -14,11 +14,19 @@ Usage:
   auto_merge.py record --repo owner/name --pr <n> --head <sha> --kinds <kinds>
                                               after a merge: check it with gh, keep one metadata record, print the
                                               chat line
+  auto_merge.py merged --repo owner/name --pr <n>
+                                              after a merge on the owner's go: with metrics consent, from a
+                                              checkout of that repository, record one `merge` usage event
   auto_merge.py log [--repo owner/name]       the records, oldest first
 
 The record (state/auto-merge/merges.jsonl in the data root's private state, at most 500) keeps the time, a
 16-hex hash of the repository, the pull request number, the head, the merge commit GitHub reports and the review
 kinds counted, nothing else. It is never sent anywhere.
+
+With metrics consent, `record` (via auto) and `merged` (via owner) also append one `merge` usage event (the pull
+request number and how it merged, under the checkout's repository code) through `fnl_metrics.record_command`, only
+when the working folder is a checkout whose origin is `--repo` (`merge_binding`, docs/specs/dashboard-metrics.md
+metric 3). `merged` makes no network call; nothing verifies the merge it reports.
 """
 
 import argparse
@@ -30,6 +38,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -50,6 +59,14 @@ LIMIT = 500
 LOG_CAP = 256 * 1024
 TIMEOUT = 60
 FIELDS = ("time", "repo", "pr", "head", "merge", "kinds")
+PR_NUMBER = re.compile(r"[0-9]{1,9}")
+# The merge binding (docs/specs/dashboard-metrics.md, "Repository binding").
+GIT_DARWIN = "/Library/Developer/CommandLineTools/usr/bin/git"  # never /usr/bin/git there: an xcrun launcher
+GIT_OTHER = "/usr/bin/git"
+TRUSTED_OWNERS = frozenset((0,))
+BINDING_PATH = "/usr/bin:/bin"
+BINDING_TIMEOUT = 10
+SCOPE_VARIABLES = ("XDG_CONFIG_HOME", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")
 
 
 def target(repo):
@@ -128,6 +145,101 @@ def repo_hash(repo):
     return hashlib.sha256(repo.casefold().encode()).hexdigest()[:16]
 
 
+def git_candidate():
+    """The one fixed Git executable of this platform; never found through PATH, the environment or the checkout."""
+    return GIT_DARWIN if sys.platform == "darwin" else GIT_OTHER
+
+
+def trusted_git():
+    """The platform's fixed Git executable when it and every folder above it are owned by root, not symlinks and not
+    group- or world-writable, and it is a regular executable file; None otherwise. There is no fallback."""
+    try:
+        path = Path(git_candidate())
+        if not path.is_absolute():
+            return None
+        chain = [*reversed(path.parents), path]
+        for index, item in enumerate(chain):
+            info = os.lstat(item)
+            if stat.S_ISLNK(info.st_mode) or info.st_uid not in TRUSTED_OWNERS or info.st_mode & 0o022:
+                return None
+            if index < len(chain) - 1 and not stat.S_ISDIR(info.st_mode):
+                return None
+        if not stat.S_ISREG(info.st_mode) or not info.st_mode & 0o111:
+            return None
+        return str(path)
+    except Exception:  # noqa: BLE001 - any doubt runs no Git
+        return None
+
+
+def binding_origin(root, git):
+    """(owner, name) in lower case of the checkout's effective `origin` for a fetch and for a push, read by the fixed
+    Git with only PATH, HOME and Trace2 switched off in its environment; None on any failure or disagreement."""
+    try:
+        import merge_check
+        home = os.environ.get("HOME")
+        if not home or not os.path.isabs(home):
+            return None
+        env = {"PATH": BINDING_PATH, "HOME": home, "GIT_TRACE2": "0", "GIT_TRACE2_EVENT": "0", "GIT_TRACE2_PERF": "0"}
+        found = set()
+        for mode in ([], ["--push"]):
+            done = subprocess.run([git, '-c', 'core.fsmonitor=false', '-C', str(root), 'remote', 'get-url', *mode,
+                                   '--all', 'origin'], capture_output=True, text=True, encoding="utf-8",
+                                  timeout=BINDING_TIMEOUT, check=False, env=env, stdin=subprocess.DEVNULL)
+            urls = done.stdout.splitlines()
+            if done.returncode != 0 or len(urls) != 1:
+                return None
+            parsed = merge_check.origin_repository(urls[0].strip())
+            if parsed is None:
+                return None
+            found.add(parsed)
+        return found.pop() if len(found) == 1 else None
+    except Exception:  # noqa: BLE001 - any failure is no binding
+        return None
+
+
+def merge_binding(repo, cwd):
+    """True only when `cwd` is a checkout whose origin is `repo` (owner/name) for both the local-config reader and
+    the effective `git remote get-url`; false on any doubt (docs/specs/dashboard-metrics.md, "Repository binding")."""
+    try:
+        if any(name.startswith("GIT_CONFIG") or name in SCOPE_VARIABLES for name in os.environ):
+            return False
+        github = target(repo)
+        if github is None:
+            return False
+        found, ident = store.identity(cwd)
+        if found != "found":
+            return False
+        fetch = store.origin_target(ident)
+        if fetch is None or fetch != store.push_target(ident) or fetch != github:
+            return False
+        git = trusted_git()
+        if git is None:
+            return False
+        import project_progress
+        root = project_progress.find_root(cwd)
+        if root is None:
+            return False
+        origin = binding_origin(root, git)
+        return origin is not None and "/".join(("github.com", *origin)).casefold() == github
+    except Exception:  # noqa: BLE001 - any doubt records nothing
+        return False
+
+
+def record_merge(repo, number, via):
+    """With metrics consent, from a checkout of `repo`, append one `merge` usage event; True when written. Never
+    raises and prints nothing."""
+    try:
+        import fnl_metrics
+        if not fnl_metrics.enabled() or fnl_metrics.command_writes_off():
+            return False
+        cwd = os.getcwd()
+        if not merge_binding(repo, cwd):
+            return False
+        return fnl_metrics.record_command("merge", cwd, pr=number, via=via) is True
+    except Exception:  # noqa: BLE001 - a recording failure changes nothing
+        return False
+
+
 def record(repo, number, head, kinds):
     """Check the merge with gh, append one record and return the chat line; raises when it cannot be shown."""
     answer = json.loads(gh("pr", "view", str(number), "--repo", repo, "--json", "state,headRefOid,mergeCommit"))
@@ -141,6 +253,7 @@ def record(repo, number, head, kinds):
         fcntl.flock(folder, fcntl.LOCK_EX)
         entries = (read_entries(folder) + [entry])[-LIMIT:]
         dr.atomic_write(folder, LOG, "".join(json.dumps(e, separators=(",", ":")) + "\n" for e in entries).encode())
+    record_merge(repo, number, "auto")
     return "Auto-merged #%d at %s as %s (reviews: %s)." % (number, head[:12], merge[:12], ", ".join(kinds))
 
 
@@ -153,7 +266,7 @@ def parse_kinds(text):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=("state", "record", "log"))
+    parser.add_argument("command", choices=("state", "record", "merged", "log"))
     parser.add_argument("--repo")
     parser.add_argument("--pr")
     parser.add_argument("--head")
@@ -180,6 +293,16 @@ def main(argv=None):
             if wanted is None or e["repo"] == wanted:
                 print("%s #%d at %s as %s (reviews: %s)" % (e["time"], e["pr"], e["head"][:12], e["merge"][:12],
                                                             ", ".join(e["kinds"])))
+        return 0
+    if args.command == "merged":
+        if (target(args.repo) is None or not PR_NUMBER.fullmatch(args.pr or "") or int(args.pr) < 1
+                or args.head is not None or args.kinds is not None):
+            print("expected --repo owner/name --pr <number>")
+            return 2
+        if record_merge(args.repo, int(args.pr), "owner"):
+            print("Recorded the merge of #%d." % int(args.pr))
+        else:
+            print("Not recorded: metrics are off or this checkout is not %s." % args.repo)
         return 0
     kinds = parse_kinds(args.kinds)
     if (target(args.repo) is None or not (args.pr or "").isdigit() or int(args.pr) < 1

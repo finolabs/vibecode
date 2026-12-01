@@ -651,13 +651,21 @@ def out_families(evidence, text=None, kinds=("code", "security")):
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import quota_probe
+    import review_config
     import review_route
+    # Every install the matrix can route to must itself be shown out: a depleted default never stands in for an
+    # extra install (`codex<suffix>`, `claude<suffix>`) that has no live reading.
+    matrix = review_config.am.parse(text or "")
+    agents = matrix.agents if review_config.usable(matrix) else {}
+    installs = {family: [labels for agent in agents if review_config.family_of(agent) == family
+                         for labels in [review_route.install_labels(agent)] if labels]
+                for family in review_route.ORDER}
     out = None
     for kind in kinds:
         routes = (kind, "code") if kind in ("ui", "docs") else (kind,)
         for level in (None, 1, 2, 3, 4, 5):
             found = {family for family in review_route.ORDER
-                     if all(quota_probe.live_out(evidence, family, pool) for route in routes
+                     if all(quota_probe.live_out(evidence, family, pool, installs[family]) for route in routes
                             for pool in review_route.review_pools(text or "", family, route, level))}
             out = found if out is None else out & found
     return out or set()
@@ -1084,6 +1092,7 @@ def main(argv=None):
         print("UNKNOWN expected a pull request number and --repo owner/name")
         return 2
     print(f"repo {args.repo} pull request #{args.number}")
+    gate_mode = "auto-merge" if args.auto_merge else "independent" if args.independent else "plain"
     try:
         pr = json.loads(gh("pr", "view", args.number, "--repo", args.repo, "--json", FIELDS + ",baseRefOid"))
         if args.ci_context is not None and isinstance(pr.get("statusCheckRollup"), list):
@@ -1147,12 +1156,18 @@ def main(argv=None):
                              blocked_ok=args.ci_context is not None, need_success=args.auto_merge)
     except (Unknown, ValueError, KeyError, TypeError, AttributeError) as error:
         print(f"UNKNOWN {error}")
+        if not (args.lane or args.kinds) and args.ci_context is None:
+            record_gate(args.repo, args.number, False, ["unknown"], [], gate_mode)
         return 2
     print("\n".join(lines))
     if not ok and args.ci_context is not None and checks_pending(pr):
         print("MERGE PENDING: hosted checks are still running")
         return 3
     print("MERGE OK: merge pinned to the head above" if ok else "MERGE BLOCKED")
+    if args.ci_context is None:
+        record_gate(args.repo, args.number, ok, [] if ok else gate_reasons(lines) or ["unknown"],
+                    [kind for kind in KIND_ORDER if kind in kinds and not (kind == "docs" and "code" in kinds)],
+                    gate_mode)
     if ok and explicit_independent and away_receipt(args.repo, args.number, pr["headRefOid"]):
         print("receipt: recorded for the away lease (afk.py allows this merge for 15 minutes)")
     if ok and args.auto_merge:
@@ -1163,6 +1178,58 @@ def main(argv=None):
             return 1
         print("AUTO-MERGE OK: merge pinned to the head above without asking")
     return 0 if ok else 1
+
+
+# The block reasons of a `merge_gate` usage event, in `fnl_metrics.BLOCK_REASONS` order, and the line prefixes that
+# map to them (docs/specs/dashboard-metrics.md, metric 3); any other BLOCK line is `unknown`.
+GATE_REASONS = ("no-review", "rework-verdict", "independence", "fallback", "router-marker", "checks", "write-access",
+                "merge-state", "unknown")
+GATE_PREFIXES = (
+    (re.compile(r"BLOCK [a-z]+ review: no counted verdict"), "no-review"),
+    (re.compile(r"BLOCK [a-z]+ review: took the low-risk lane"), "no-review"),
+    (re.compile(r"BLOCK [a-z]+ review: latest verdict is"), "rework-verdict"),
+    (re.compile(r"BLOCK independent"), "independence"),
+    (re.compile(r"BLOCK same-family review"), "fallback"),
+    (re.compile(r"BLOCK router marker"), "router-marker"),
+    (re.compile(r"BLOCK author lacks write access"), "write-access"),
+    (re.compile(r"BLOCK checks"), "checks"),
+    (re.compile(r"BLOCK merge state"), "merge-state"),
+)
+
+
+def gate_reasons(lines):
+    """The distinct block reasons of the gate's output lines, in `GATE_REASONS` order; never raises."""
+    try:
+        found = set()
+        for line in lines:
+            if not isinstance(line, str) or not line.startswith("BLOCK"):
+                continue
+            found.add(next((reason for pattern, reason in GATE_PREFIXES if pattern.match(line)), "unknown"))
+        return [reason for reason in GATE_REASONS if reason in found]
+    except Exception:  # noqa: BLE001 - an unreadable output is an unknown block
+        return ["unknown"]
+
+
+def record_gate(repo, number, passed, reasons, kinds, mode):
+    """With metrics consent, from a checkout of `repo`, append one `merge_gate` usage event. Prints nothing, never
+    raises and never changes the gate's output or exit code."""
+    import os
+    from pathlib import Path
+    try:
+        # No bytecode cache beside the scripts before consent is known (round-1 review of PR 423).
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import fnl_metrics
+        if not fnl_metrics.enabled() or fnl_metrics.command_writes_off():
+            return
+        import auto_merge
+        cwd = os.getcwd()
+        if not auto_merge.merge_binding(repo, cwd):
+            return
+        fnl_metrics.record_command("merge_gate", cwd, pr=int(number), passed=passed, reasons=list(reasons),
+                                   kinds=list(kinds), mode=mode)
+    except Exception:  # noqa: BLE001 - a recording failure changes nothing
+        pass
 
 
 def auto_merge_setting(repo):

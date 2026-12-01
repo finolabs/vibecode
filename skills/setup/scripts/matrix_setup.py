@@ -426,13 +426,16 @@ def show():
     return 0
 
 
-CANDIDATE = re.compile(r'claude[a-z0-9]{1,24}')
+# A Codex suffix is at most 20 characters, the length of a quota label, so every helper has its own quota key, and
+# `codexdefault` is reserved: the quota label `default` belongs to the default install.
+CANDIDATE = re.compile(r'claude[a-z0-9]{1,24}|codex(?!default$)[a-z0-9]{1,20}')
 FOLDER = re.compile(r'\.claude-([a-z0-9]{1,24})')
+CODEX_FOLDER = re.compile(r'\.codex-((?!default$)[a-z0-9]{1,20})')
 LISTED = 20
 
 
 def candidates():
-    """Names only: claude* programs on an absolute PATH and ~/.claude-* folders; runs nothing."""
+    """Names only: claude* and codex* programs on an absolute PATH and ~/.claude-* and ~/.codex-* folders; runs nothing."""
     commands = []
     for entry in os.get_exec_path():
         if not os.path.isabs(entry) or len(commands) >= LISTED:
@@ -440,21 +443,22 @@ def candidates():
         try:
             with os.scandir(entry) as items:
                 for item in items:
-                    if (item.name != 'claude' and CANDIDATE.fullmatch(item.name) and item.name not in commands
+                    if (CANDIDATE.fullmatch(item.name) and item.name not in commands
                             and item.is_file() and os.access(item.path, os.X_OK)):
                         commands.append(item.name)
         except OSError:
             continue
-    return {'commands': sorted(commands)[:LISTED], 'folders': config_folders()}
+    return {'commands': sorted(commands)[:LISTED], 'folders': config_folders(),
+            'codex_folders': config_folders(CODEX_FOLDER)}
 
 
-def config_folders():
-    """Suffixes of ~/.claude-* folders (names only, never a path)."""
+def config_folders(pattern=FOLDER):
+    """Suffixes of ~/.claude-* folders, or ~/.codex-* with CODEX_FOLDER (names only, never a path)."""
     folders = []
     try:
         with os.scandir(dr.account_home()) as items:
             for item in items:
-                match = FOLDER.fullmatch(item.name)
+                match = pattern.fullmatch(item.name)
                 if match and item.is_dir(follow_symlinks=False) and match[1] not in folders:
                     folders.append(match[1])
     except OSError:
@@ -521,6 +525,10 @@ def choices():
     for folder in config_folders():
         helpers.append({'name': 'claude' + folder, 'family': 'claude', 'present': claude,
                         'coordinator': coordinator == 'claude'})
+    codex = helpers[1]['present']
+    for folder in config_folders(CODEX_FOLDER):
+        helpers.append({'name': 'codex' + folder, 'family': 'codex', 'present': codex,
+                        'coordinator': coordinator == 'codex'})
     result = {'inventory': state, 'coordinator': coordinator, 'roles': list(am.ROLES), 'helpers': helpers}
     if state != 'current':
         result['advice'] = SCAN_ADVICE
