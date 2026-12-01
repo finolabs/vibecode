@@ -1022,7 +1022,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
         shared = {key: ("opus-5", "r1") for key in own}
         shared.update({(ids[2], "claude"): (None, "r1"), (ids[3], "claude"): (None, "r1")})
         cases = {"one dispatch for both models": (shared, "share one dispatch"),
-                 "another model's dispatch": (dict(own, **{(ids[2], "claude"): ("opus-5", "r2")}), "another model"),
+                 "another model's dispatch": ({**own, (ids[2], "claude"): ("opus-5", "r2")}, "another model"),
                  "an unrecorded marker": ({k: v for k, v in own.items() if k[0] != ids[3]}, "no accepted claude")}
         for case, (reviews, text) in cases.items():
             with self.subTest(case=case):

@@ -649,7 +649,7 @@
         {
           "id": "0.3.5/review-independence",
           "kind": "info",
-          "text": "A review counts as independent by the family its marker names (Reviewer: <family>) and the accepted dispatch at that head that recorded the marker's own comment: finish review dispatches with one --review-url per posted comment. Sessions bind their commits with ledger.py bind-head."
+          "text": "A review counts only with the dispatch of its named family that recorded its comment: finish reviews with one --review-url per posted comment; bind commits with ledger.py bind-head."
         }
       ]
     }
