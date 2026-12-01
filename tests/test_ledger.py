@@ -1634,5 +1634,449 @@ class LedgerReviewFixesTest(unittest.TestCase):
         self.assertIn("retroactive records, left out of the medians: 1", self.run_ledger("summary").stdout)
 
 
+def at(hm, day=10):
+    return f"2026-11-{day:02d}T{hm}:00+00:00"
+
+
+def z(hm, day=10):
+    return f"2026-11-{day:02d}T{hm}:00Z"
+
+
+def snap(measured, pools):
+    return {"measured": measured, "pools": {k: {"remaining": r, "reset": t} for k, (r, t) in pools.items()}}
+
+
+def mstart(ident, hm="01:00", day=10, **fields):
+    rec = {"event": "start", "id": ident, "ts": at(hm, day), "project": "demo", "task": "t-" + ident,
+           "kind": "implement", "grade": "medium", "agent": "claude", "model": "claude-sonnet-5-5",
+           "reason": "routing", "route_by": "table", "budget_min": 30}
+    rec.update(fields)
+    return rec
+
+
+def mfinish(ident, hm="01:30", day=10, **fields):
+    rec = {"event": "finish", "id": ident, "ts": at(hm, day), "outcome": "accepted", "rework_rounds": 0,
+           "tests": "passed", "note": "", "log_scan": "not_scanned"}
+    rec.update(fields)
+    return rec
+
+
+def measured_pair(ident, day=10, first=0.62, last=0.58, start_measured="00:59", finish_measured="01:20",
+                  start_reset="05:00", finish_reset="05:00", finish_at="01:30", pool="session/5h", **fields):
+    s = mstart(ident, day=day, quota_start=snap(z(start_measured, day), {pool: (first, z(start_reset, day))}), **fields)
+    f = mfinish(ident, finish_at, day=day,
+                quota_finish=snap(z(finish_measured, day), {pool: (last, z(finish_reset, day))}))
+    return [s, f]
+
+
+class DashboardMetricsLedgerTest(unittest.TestCase):
+    """P1 of docs/specs/dashboard-metrics.md: effort, quota snapshots, display names and the two readers."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.home = account(self, Path(self.dir.name).resolve() / "home")
+        self.root = self.home / ".finolabs/vibecode"
+        self.path = self.root / "ledger.jsonl"
+        self.root.mkdir(parents=True)
+        self.env = {"HOME": str(self.home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    "FNL_WORKTREE_CLEAN": "manual"}
+        spec = importlib.util.spec_from_file_location("metrics_ledger", LEDGER)
+        self.ledger = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.ledger)
+        spec = importlib.util.spec_from_file_location("quota_probe", LEDGER.parent / "quota_probe.py")
+        self.qp = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.qp)
+        modules = mock.patch.dict(sys.modules, {"quota_probe": self.qp})
+        modules.start()
+        self.addCleanup(modules.stop)
+        patch = mock.patch.dict(os.environ, self.env)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def run_ledger(self, *args, check=True):
+        result = subprocess.run([sys.executable, "-I", str(LEDGER), *args], capture_output=True, text=True,
+                                env=self.env)
+        if check:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        return result
+
+    def write(self, records, extra_lines=()):
+        lines = [json.dumps(r) for r in records] + list(extra_lines)
+        self.path.write_text("".join(line + "\n" for line in lines))
+        self.path.chmod(0o600)
+
+    def records(self):
+        return [json.loads(line) for line in self.path.read_text().splitlines()]
+
+    def cache(self, data):
+        with self.qp.state_folder(create=True) as folder:
+            self.qp.write_json(folder, "quota.json", data)
+
+    @staticmethod
+    def entry(source, groups, measured="2026-11-10T00:59:00Z"):
+        return {"measured": measured, "source": source,
+                "groups": [{"name": n, "window": w, "remaining_fraction": r, "reset_time": t} for n, w, r, t in groups]}
+
+    def claude_entry(self, fraction=0.62, measured="2026-11-10T00:59:00Z"):
+        return self.entry("claude-usage", [("session", "5h", fraction, "2026-11-10T05:00:00Z"),
+                                           ("week-all", "weekly", 0.8, "2026-11-14T00:00:00Z")], measured)
+
+    # Effort flag.
+    def test_effort_is_stored_for_every_value_refused_outside_and_absent_without_flag(self):
+        for value in self.ledger.EFFORTS:
+            self.run_ledger(*START, "--effort", value)
+            self.assertEqual(self.records()[-1]["effort"], value)
+        refused = self.run_ledger(*START, "--effort", "turbo", check=False)
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("invalid choice", refused.stderr)
+        self.run_ledger(*START)
+        self.assertNotIn("effort", self.records()[-1])
+        self.assertEqual(len(self.records()), len(self.ledger.EFFORTS) + 1)
+
+    # Quota snapshots.
+    def test_quota_snapshot_per_family_and_none_where_no_single_reading(self):
+        agy = self.entry("agy-usage", [("gemini", "5h", 0.5, "2026-11-10T05:00:00Z"),
+                                       ("claude-gpt", "weekly", 0.9, "2026-11-14T00:00:00Z")])
+        codex = self.entry("codex-rate-limits", [("codex", "5h", 0.3, "2026-11-10T04:00:00Z")])
+        self.cache({"claude": {"default": self.claude_entry(), "work": self.claude_entry(0.1)},
+                    "codex": {"default": codex}, "agy": {"default": agy}})
+        snapshot = self.ledger.quota_snapshot
+        self.assertEqual(snapshot("claude", None, "m"), {
+            "measured": "2026-11-10T00:59:00Z",
+            "pools": {"session/5h": {"remaining": 0.62, "reset": "2026-11-10T05:00:00Z"},
+                      "week-all/weekly": {"remaining": 0.8, "reset": "2026-11-14T00:00:00Z"}}})
+        self.assertEqual(snapshot("subagent", "claudework", "m")["pools"]["session/5h"]["remaining"], 0.1)
+        self.assertEqual(snapshot("codex", None, "m")["pools"], {"codex/5h": {"remaining": 0.3,
+                                                                              "reset": "2026-11-10T04:00:00Z"}})
+        self.assertEqual(set(snapshot("antigravity", None, "gemini-4-hydrogen")["pools"]),
+                         {"gemini/5h", "claude-gpt/weekly"})
+        self.assertIsNone(snapshot("zcode", None, "m"))
+        self.assertIsNone(snapshot("claude", "claudeother", "m"))  # no label for that account
+        self.assertIsNone(snapshot("nobody", None, "m"))
+
+    def test_quota_snapshot_is_none_for_an_unsafe_or_corrupt_cache(self):
+        self.cache({"claude": {"default": self.claude_entry()}})
+        cache = self.root / "state/quota/quota.json"
+        cache.chmod(0o644)
+        self.assertIsNone(self.ledger.quota_snapshot("claude", None, "m"))
+        cache.chmod(0o600)
+        cache.write_text("{not json")
+        self.assertIsNone(self.ledger.quota_snapshot("claude", None, "m"))
+
+    def test_claude_label_aliases_are_each_read_alone_and_both_present_is_none(self):
+        snapshot = self.ledger.quota_snapshot
+        for label in ("default", "claude"):
+            self.cache({"claude": {label: self.claude_entry(0.4)}})
+            self.assertEqual(snapshot("claude", None, "m")["pools"]["session/5h"]["remaining"], 0.4, label)
+            self.assertEqual(snapshot("claude", "claude", "m")["pools"]["session/5h"]["remaining"], 0.4, label)
+        for label in ("work", "claudework"):
+            self.cache({"claude": {label: self.claude_entry(0.3)}})
+            self.assertEqual(snapshot("claude-session", "claudework", "m")["pools"]["session/5h"]["remaining"], 0.3)
+        self.cache({"claude": {"default": self.claude_entry(), "claude": self.claude_entry()}})
+        self.assertIsNone(snapshot("claude", None, "m"))
+        self.cache({"claude": {"work": self.claude_entry(), "claudework": self.claude_entry()}})
+        self.assertIsNone(snapshot("claude", "claudework", "m"))
+
+    def test_repeated_pool_keys_unknown_windows_and_the_eight_pool_bound(self):
+        groups = [("other", "weekly", 0.5, "2026-11-14T00:00:00Z"), ("other", "weekly", 0.2, "2026-11-15T00:00:00Z"),
+                  ("gemini", "weekly", 0.4, "2026-11-15T00:00:00Z"), ("gemini", "weekly", 0.4, "2026-11-14T00:00:00Z"),
+                  ("argon", "unknown", 0.1, "2026-11-14T00:00:00Z")]
+        self.cache({"agy": {"default": self.entry("agy-usage", groups)}})
+        pools = self.ledger.quota_snapshot("antigravity", None, "gemini-4-hydrogen")["pools"]
+        self.assertEqual(pools, {"other/weekly": {"remaining": 0.2, "reset": "2026-11-15T00:00:00Z"},
+                                 "gemini/weekly": {"remaining": 0.4, "reset": "2026-11-14T00:00:00Z"}})
+        many = [(name, window, 0.5, "2026-11-10T05:00:00Z") for name in ("gemini", "argon", "claude-gpt", "other")
+                for window in ("5h", "weekly", "unknown")] * 6
+        self.cache({"agy": {"default": self.entry("agy-usage", many[:64])}})
+        pools = self.ledger.quota_snapshot("antigravity", None, "gemini-4-hydrogen")["pools"]
+        self.assertEqual(len(pools), 8)
+        self.assertTrue(self.ledger.valid_snapshot({"measured": "2026-11-10T00:59:00Z", "pools": pools}, "agy"))
+
+    def test_stored_times_are_reserialized_not_copied(self):
+        entry = self.entry("claude-usage", [("session", "5h", 0.5, "2026-11-10T05:00:00.000+00:00")],
+                           measured="2026-11-10T00:59:00+00:00")
+        self.cache({"claude": {"default": entry}})
+        result = self.ledger.quota_snapshot("claude", None, "m")
+        self.assertEqual(result["measured"], "2026-11-10T00:59:00Z")
+        self.assertEqual(result["pools"]["session/5h"]["reset"], "2026-11-10T05:00:00Z")
+
+    def test_valid_snapshot_refuses_every_shape_it_does_not_write(self):
+        good = snap("2026-11-10T00:59:00Z", {"session/5h": (0.5, "2026-11-10T05:00:00Z")})
+        valid = self.ledger.valid_snapshot
+        self.assertTrue(valid(good, "claude"))
+        pool = good["pools"]["session/5h"]
+        bad = [
+            {**good, "extra": 1}, {"measured": good["measured"]}, {"pools": good["pools"]},
+            {**good, "pools": {"session/5h": {**pool, "extra": 1}}},
+            {**good, "pools": {"session/5h": {"remaining": 0.5}}},
+            {**good, "pools": {"gemini/5h": pool}}, {**good, "pools": {"session/daily": pool}},
+            {**good, "pools": {"session": pool}}, {**good, "pools": {}},
+            {**good, "pools": {"session/5h": {**pool, "remaining": True}}},
+            {**good, "pools": {"session/5h": {**pool, "remaining": float("nan")}}},
+            {**good, "pools": {"session/5h": {**pool, "remaining": 1.5}}},
+            {**good, "pools": {"session/5h": {**pool, "remaining": -0.1}}},
+            {**good, "pools": {"session/5h": {**pool, "reset": "2026-11-10T05:00:00+01:00"}}},
+            {**good, "pools": {"session/5h": {**pool, "reset": "2026-11-10T05:00:00+00:00"}}},
+            {**good, "measured": "yesterday"}, {**good, "measured": 5}, "text", None,
+            {**good, "pools": {f"{n}/{w}": pool for n in ("gemini", "argon", "claude-gpt", "other")
+                               for w in ("5h", "weekly")} | {"x/5h": pool}},
+        ]
+        for value in bad:
+            self.assertFalse(valid(value, "claude"), value)
+        nine = {"measured": good["measured"], "pools": {f"other/{w}{i}": pool for i in range(9) for w in ("5h",)}}
+        self.assertFalse(valid(nine, "agy"))
+
+    def test_the_ledger_never_runs_a_reading(self):
+        self.cache({"claude": {"default": self.claude_entry()}})
+        self.write(measured_pair("d1"))
+        with mock.patch.object(self.qp, "read_family", side_effect=AssertionError) as family, \
+                mock.patch.object(self.qp, "command", side_effect=AssertionError) as command:
+            self.assertIsNotNone(self.ledger.quota_snapshot("claude", None, "m"))
+            self.ledger.quota_rows()
+        family.assert_not_called()
+        command.assert_not_called()
+
+    def test_quota_finish_is_written_at_finish_and_never_for_retro(self):
+        self.cache({"claude": {"default": self.claude_entry()}})
+        start = ["start", "--project", "demo", "--task", "t", "--kind", "review", "--grade", "easy",
+                 "--agent", "claude", "--budget", "10"]
+        first = self.run_ledger(*start).stdout.strip()
+        self.assertEqual(self.records()[-1]["quota_start"]["pools"]["session/5h"]["remaining"], 0.62)
+        self.run_ledger("finish", first, "--outcome", "rejected")
+        self.assertIn("quota_finish", self.records()[-1])
+        second = self.run_ledger(*start).stdout.strip()
+        self.run_ledger("finish", second, "--outcome", "rejected", "--retro")
+        self.assertNotIn("quota_finish", self.records()[-1])
+        third = self.run_ledger(*START).stdout.strip()  # codex has no cached reading here
+        self.assertNotIn("quota_start", self.records()[-1])
+        self.run_ledger("finish", third, "--outcome", "rejected")
+        self.assertNotIn("quota_finish", self.records()[-1])
+
+    def test_old_lines_load_and_summary_rows_is_unchanged_by_the_new_keys(self):
+        new = measured_pair("d1", effort="medium") + measured_pair("d2", day=11)
+        old = [{k: v for k, v in r.items() if k not in ("effort", "quota_start", "quota_finish")} for r in new]
+        self.write(old)
+        before = (self.ledger.load(), self.ledger.summary_rows())
+        self.write(new)
+        starts, finishes = self.ledger.load()
+        self.assertEqual((set(starts), set(finishes)), (set(before[0][0]), set(before[0][1])))
+        self.assertEqual(self.ledger.summary_rows(), before[1])
+
+    # Display names.
+    def test_display_model_shows_routing_table_ids_only(self):
+        show = self.ledger.display_model
+        (self.root / "host.md").write_text("## Assignment matrix\n- claude: model acme-roadmap\n")
+        import route_pick
+        import review_config
+        with mock.patch.object(route_pick, "host_text") as host, mock.patch.object(review_config, "host_text") as cfg:
+            for model, shown in (("claude-sonnet-5-5", "claude-sonnet-5-5"),
+                                 ("gemini-4-hydrogen-medium", "gemini-4-hydrogen"),
+                                 ("gpt-6.2-sol-high", "gpt-6.2-sol"),
+                                 ("gemini-pro-orchestrator-neon", "gemini-pro-orchestrator-neon"),
+                                 ("gemini-pro-orchestrator", "gemini-pro-orchestrator"),
+                                 ("app", "app"), ("default", "default"), ("acme-roadmap", "other"),
+                                 ("customer-x-q4", "other"), ("anything goes", "other"), ("a" * 65, "other"),
+                                 ("<b>claude</b>", "other"), ("/tmp/claude-opus-5-5", "other"), (5, "other"),
+                                 (None, "other"), ("claude-sonnet-5-5\n", "other")):
+                self.assertEqual(show(model), shown, model)
+        host.assert_not_called()
+        cfg.assert_not_called()
+        with mock.patch.dict(sys.modules, {"route_pick": None}):
+            self.assertEqual(show("claude-sonnet-5-5"), "other")
+
+    def test_display_runner_is_the_agent_word_never_the_install(self):
+        runner = self.ledger.display_runner
+        self.assertEqual(runner({"agent": "claude", "install": "claudeacmeproject"}), "claude")
+        self.assertEqual(runner({"agent": "zcode", "install": "zcodeclient"}), "zcode")
+        self.assertEqual(runner({"agent": "codex"}), "codex")
+
+    # Reader boundary and reader input.
+    def test_invalid_records_are_left_out_and_invalid_starts_still_overlap(self):
+        bad_starts = [mstart("b1", install="/tmp/acme"), mstart("b2", agent="acme"), mstart("b3", kind="deploy"),
+                      mstart("b4", ts=5), mstart("b5", ts="nope"), mstart("b6", ts="2026-11-10T01:00:00+01:00"),
+                      mstart("b7", model=5)]
+        bad_finishes = [("f1", {"ts": "nope"}), ("f2", {"ts": at("00:10")}), ("f3", {"outcome": "won"}),
+                        ("f4", {"rework_rounds": "2"}), ("f5", {"rework_rounds": 1.5}), ("f6", {"rework_rounds": True}),
+                        ("f7", {"rework_rounds": -1}), ("f8", {"rework_rounds": 1000})]
+        records = []
+        for i, s in enumerate(bad_starts):
+            s["ts"] = s["ts"] if s["ts"] != at("01:00") else at("01:00", 20 + i)
+            records += [s, mfinish(s["id"], day=20 + i)]
+        for i, (ident, fields) in enumerate(bad_finishes):
+            records += [mstart(ident, day=1 + i), mfinish(ident, day=1 + i, **fields)]
+        self.write(records + measured_pair("ok", day=15))
+        cards = self.ledger.scorecard_rows()
+        self.assertEqual(sum(r["runs"] for r in cards), 1)
+        quota = self.ledger.quota_rows()
+        self.assertEqual(quota["measured"] + sum(quota["unmeasured"].values()), 1)
+        self.assertEqual(quota["unmeasured"]["overlap"], 1)  # b4 and b5 have no time: they overlap every dispatch
+        for neighbour in (mstart("n", "01:10", day=15, agent="acme"), mstart("n", "01:10", day=15, install="/x"),
+                          mstart("n", day=15, ts="nope")):
+            self.write(measured_pair("ok", day=15) + [neighbour])
+            self.assertEqual(self.ledger.quota_rows()["unmeasured"]["overlap"], 1, neighbour)
+        self.write(measured_pair("ok", day=15) + [mstart("n", "01:10", day=15, kind="deploy")])
+        self.assertEqual(self.ledger.quota_rows()["unmeasured"]["overlap"], 1)
+        self.write(measured_pair("ok", day=15))
+        self.assertEqual(self.ledger.quota_rows()["measured"], 1)
+
+    def test_unreadable_lines_never_raise_and_block_every_measurement(self):
+        lines = []
+        for ident in ([1], {"a": 1}, 7, None):
+            lines += [json.dumps(mstart("x", day=20) | {"id": ident}), json.dumps(mfinish("x", day=20) | {"id": ident})]
+        for event in (["start"], {"e": 1}, 3, None):
+            lines.append(json.dumps(mstart("y", day=21) | {"event": event}))
+        lines.append(json.dumps({k: v for k, v in mstart("y", day=21).items() if k != "event"}))
+        lines += [json.dumps([mstart("z", day=22)]), "{not json"]
+        harmless = [json.dumps({"event": "ended", "id": "e", "ts": at("01:00"), "exit": 0}),
+                    json.dumps({"event": "question_denied", "ts": at("01:00"), "lease_start": 1}),
+                    json.dumps({"event": "bind", "ts": at("01:00"), "head": "a" * 40, "agent": "codex"})]
+        with mock.patch.object(self.ledger, "load", side_effect=AssertionError("load")) as load:
+            self.write(measured_pair("ok"), harmless)
+            self.assertEqual(self.ledger.quota_rows()["unreadable"], 0)
+            self.assertEqual(self.ledger.quota_rows()["measured"], 1)
+            self.write(measured_pair("ok"), lines + harmless)
+            quota = self.ledger.quota_rows()
+            self.assertEqual(quota["unreadable"], len(lines))
+            self.assertEqual((quota["measured"], quota["unmeasured"]["overlap"]), (0, 1))
+            self.assertEqual(sum(r["runs"] for r in self.ledger.scorecard_rows()), 1)
+            for line in lines:
+                self.write(measured_pair("ok"), [line])
+                quota = self.ledger.quota_rows()
+                self.assertEqual((quota["unreadable"], quota["unmeasured"]["overlap"]), (1, 1), line)
+                self.assertEqual(sum(r["runs"] for r in self.ledger.scorecard_rows()), 1, line)
+        load.assert_not_called()
+
+    # Scorecard.
+    def test_scorecard_groups_levels_efforts_and_small(self):
+        records = []
+        for i in range(5):
+            records += [mstart(f"a{i}", day=1 + i, effort="medium", level=2, task="same"),
+                        mfinish(f"a{i}", day=1 + i, rework_rounds=i % 2)]
+        records += [mstart("g", grade="hard"), mfinish("g"),
+                    mstart("u", day=11), mfinish("u", day=11),
+                    mstart("p", day=12, effort="app"), mfinish("p", day=12),
+                    mstart("n", day=13, effort="none"), mfinish("n", day=13),
+                    mstart("w", day=14, effort="warp"), mfinish("w", day=14, outcome="rejected"),
+                    mstart("late", day=15), mfinish("late", day=15, outcome="cancelled", note="closed late by ledger stale"),
+                    mstart("def", day=16), mfinish("def", day=16, outcome="deferred"),
+                    mstart("open", day=17)]
+        self.write(records)
+        rows = self.ledger.scorecard_rows()
+        top = rows[0]
+        self.assertEqual({k: top[k] for k in ("kind", "level", "runner", "model", "effort", "runs", "small")},
+                         {"kind": "implement", "level": 2, "runner": "claude", "model": "claude-sonnet-5-5",
+                          "effort": "medium", "runs": 5, "small": False})
+        self.assertEqual((top["first_pass"], top["rework"]), (0.6, 0.4))
+        by_effort = {(r["level"], r["effort"]): r["runs"] for r in rows}
+        # `g` falls back to its grade (hard, level 3); `u` has no effort and `w` one outside the enum: both `unset`.
+        self.assertEqual(by_effort, {(2, "medium"): 5, (3, "unset"): 1, (2, "unset"): 2, (2, "app"): 1,
+                                     (2, "none"): 1})
+        self.assertTrue(all(r["small"] for r in rows[1:]))
+
+    def test_escalation_by_effort_and_model_within_seven_days_and_one_task(self):
+        records = [mstart("d1", effort="low", task="x"), mfinish("d1"),
+                   mstart("e1", day=11, effort="high", task="x"),  # more effort, unfinished: counts
+                   mstart("d2", day=1, effort="high", task="y"), mfinish("d2", day=1),
+                   mstart("e2", day=2, effort="high", task="y", model="claude-opus-5-5"),  # another model
+                   mstart("d3", day=1, effort="low", task="z"), mfinish("d3", day=1),
+                   mstart("e3", day=9, effort="max", task="z"),  # 8 days later
+                   mstart("d4", day=20, effort="low", task="v"), mfinish("d4", day=20),
+                   mstart("e4", day=21, effort="max", task="other"),  # another task
+                   mstart("d5", day=22, effort="low", task="w"), mfinish("d5", day=22),
+                   mstart("e5", day=23, effort="low", task="w")]  # same effort and model
+        self.write(records)
+        rows = self.ledger.scorecard_rows()
+        self.assertEqual(sum(r["escalations"] for r in rows), 2)
+        low = next(r for r in rows if r["effort"] == "low")
+        self.assertEqual((low["runs"], low["escalations"]), (4, 1))
+
+    def test_model_and_runner_keys_merge_rows(self):
+        self.write([mstart("a", model="gpt-6.2-sol-high", agent="codex", install="codexacme"), mfinish("a"),
+                    mstart("b", day=11, model="gpt-6.2-sol", agent="codex"), mfinish("b", day=11)])
+        self.assertEqual(len(self.ledger.scorecard_rows()), 2)
+        rows = self.ledger.scorecard_rows(model_key=self.ledger.display_model, runner_key=self.ledger.display_runner)
+        self.assertEqual([(r["runner"], r["model"], r["runs"]) for r in rows], [("codex", "gpt-6.2-sol", 2)])
+
+    # Quota rows.
+    def reasons(self, records):
+        self.write(records)
+        result = self.ledger.quota_rows()
+        return result["measured"], {k: v for k, v in result["unmeasured"].items() if v}
+
+    def test_each_unmeasured_reason_and_a_measured_pair(self):
+        self.assertEqual(self.reasons(measured_pair("m")), (1, {}))
+        self.assertEqual(self.reasons([mstart("x"), mfinish("x")]), (0, {"no_snapshot": 1}))
+        self.assertEqual(self.reasons(measured_pair("x", agent="zcode")), (0, {"no_snapshot": 1}))
+        self.assertEqual(self.reasons(measured_pair("x", finish_measured="00:59")), (0, {"no_later_reading": 1}))
+        self.assertEqual(self.reasons(measured_pair("x", finish_measured="01:40")), (0, {"no_later_reading": 1}))
+        self.assertEqual(self.reasons(measured_pair("x", start_measured="00:20")), (0, {"stale": 1}))
+        self.assertEqual(self.reasons(measured_pair("x", start_measured="01:05")), (0, {"stale": 1}))
+        self.assertEqual(self.reasons(measured_pair("x", finish_reset="05:03")), (0, {"window_reset": 1}))
+        self.assertEqual(self.reasons(measured_pair("x", finish_reset="05:02")), (1, {}))
+        self.assertEqual(self.reasons(measured_pair("x") + [mstart("o", "01:10")]), (0, {"overlap": 1}))
+
+    def test_expired_readings_are_stale(self):
+        late = measured_pair("x", finish_measured="05:10", finish_at="05:20")
+        self.assertEqual(self.reasons(late), (0, {"stale": 1}))
+        self.assertEqual(self.reasons(measured_pair("x", start_reset="06:30", finish_reset="06:30")), (0, {"stale": 1}))
+
+    def test_antigravity_pool_by_model_and_no_weekly_for_five_hours(self):
+        agy = dict(agent="antigravity", model="gemini-4-hydrogen-medium")
+        self.assertEqual(self.reasons(measured_pair("x", pool="gemini/5h", **agy)), (1, {}))
+        pair = measured_pair("x", pool="gemini/5h", **agy)
+        pair[1]["quota_finish"] = snap(z("01:20"), {"gemini/weekly": (0.5, "2026-11-14T00:00:00Z")})
+        self.assertEqual(self.reasons(pair), (0, {"no_snapshot": 1}))
+        self.write(measured_pair("x", pool="gemini/5h", **agy))
+        self.assertEqual(self.ledger.quota_rows()["rows"][0]["pool"], "gemini/5h")
+
+    def test_overlap_by_account_and_with_finished_neighbours(self):
+        mine = measured_pair("m", install="claudework")
+        self.assertEqual(self.reasons(mine + [mstart("o", "01:10", install="claudework")]), (0, {"overlap": 1}))
+        self.assertEqual(self.reasons(mine + [mstart("o", "01:10")]), (1, {}))
+        self.assertEqual(self.reasons(mine + [mstart("o", "01:10", agent="codex")]), (1, {}))
+        base = measured_pair("m")
+        self.assertEqual(self.reasons(base + [mstart("o", "00:30"), mfinish("o", "01:10")]), (0, {"overlap": 1}))
+        self.assertEqual(self.reasons(base + [mstart("o", "00:10"), mfinish("o", "00:50")]), (1, {}))
+        self.assertEqual(self.reasons(base + [mstart("o", "01:25"), mfinish("o", "01:28")]), (1, {}))
+
+    def test_claude_aliases_overlap_by_account_not_label(self):
+        # Two claudework starts whose readings came from the `work` and the `claudework` label are one account.
+        self.cache({"claude": {"work": self.claude_entry()}})
+        first = self.ledger.quota_snapshot("claude", "claudework", "m")
+        self.cache({"claude": {"claudework": self.claude_entry(0.5, "2026-11-10T01:20:00Z")}})
+        last = self.ledger.quota_snapshot("claude", "claudework", "m")
+        pair = [mstart("m", install="claudework", quota_start=first), mfinish("m", quota_finish=last)]
+        self.assertEqual(self.reasons(pair), (1, {}))
+        self.assertEqual(self.reasons(pair + [mstart("o", "01:10", install="claudework")]), (0, {"overlap": 1}))
+        self.assertEqual(self.reasons(pair + [mstart("o", "01:10", install="claude")]), (1, {}))
+
+    def test_drops_negative_kept_and_even_median(self):
+        records = []
+        for day, (first, last) in enumerate(((0.62, 0.58), (0.5, 0.48), (0.4, 0.45), (0.9, 0.8)), 1):
+            records += measured_pair(f"d{day}", day=day, first=first, last=last, effort="medium")
+        self.write(records)
+        result = self.ledger.quota_rows()
+        row = result["rows"][0]
+        # Drops 4.0, 2.0, -5.0, 10.0: the median of an even count is the mean of the middle two.
+        self.assertEqual((row["pairs"], row["median_pp"], row["small"], row["effort"]), (4, 3.0, True, "medium"))
+        self.write(measured_pair("neg", first=0.4, last=0.45))
+        self.assertEqual(self.ledger.quota_rows()["rows"][0]["median_pp"], -5.0)
+
+    def test_summary_scorecard_and_quota_json_shapes(self):
+        self.write(measured_pair("m", effort="medium"))
+        cards = json.loads(self.run_ledger("summary", "--scorecard", "--json").stdout)
+        self.assertEqual(list(cards[0]), ["kind", "level", "runner", "model", "effort", "runs", "first_pass", "rework",
+                                          "escalations", "small"])
+        quota = json.loads(self.run_ledger("summary", "--quota", "--json").stdout)
+        self.assertEqual(set(quota), {"rows", "measured", "unmeasured", "unreadable"})
+        self.assertEqual(list(quota["rows"][0]), ["family", "pool", "model", "effort", "pairs", "median_pp", "small"])
+        self.assertEqual(set(quota["unmeasured"]),
+                         {"no_snapshot", "no_later_reading", "stale", "window_reset", "overlap"})
+        self.assertIn("measured 1 of 1 finished runs", self.run_ledger("summary", "--quota").stdout)
+        self.assertIn("implement", self.run_ledger("summary", "--scorecard").stdout)
+        self.assertEqual(self.run_ledger("summary", "--scorecard", "--quota", check=False).returncode, 2)
+
+
 if __name__ == "__main__":
     unittest.main()
