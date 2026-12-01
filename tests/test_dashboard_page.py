@@ -1336,7 +1336,7 @@ class DashboardScriptTest(unittest.TestCase):
             self.assertRegex(label, r'^(implement|review|advise|[a-z]+), .+ · .+ · .+, L[1-5], first pass ' + re.escape(shown) + r'\. runs ')
         self.assertTrue(any('n<5' in c['attrs'].get('aria-label', '') for c in cells))
         bars = [m for m in self.marks(out, 'r') if isinstance(m.get('spec'), dict) and m['spec'].get('title', '').startswith('pool ')]
-        self.assertEqual(len(bars), 2)
+        self.assertEqual(len(bars), 4)  # the fixture's four quota pairs, two of them n<5
         for bar in bars:
             self.assertEqual(bar['attrs']['role'], 'group')
             label = bar['attrs']['aria-label']
