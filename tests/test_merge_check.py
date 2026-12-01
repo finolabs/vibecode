@@ -1254,6 +1254,18 @@ class SameFamilyFallbackTest(unittest.TestCase):
         # Round-6 review of PR 418: a family whose live read this request refuses (probe off, unconfirmed or changed
         # program) is not out, whatever earlier success the cache holds; a live marker still is.
         self.assertFalse(qp.live_out({**evidence, "refused": {"codex"}}, "codex"))
+        # Round-7 review of PR 418: 90% used parses to 0.09999999999999998 remaining, which is exactly 10%, not out;
+        # 90.1% used is out. Codex and Claude shapes.
+        for agent, family, pool in (("codex", "codex", "codex"), ("claude", "claude", "week-all")):
+            for used, expected in ((90, False), (90.1, True)):
+                with self.subTest(family=family, used=used):
+                    shaped = {**evidence, "configs": {agent: {"configs": {"default": None}}},
+                              "backoffs": {agent: {"default": {"retry_after": "x", "error": ""}}},
+                              "cache": {agent: {"default": {**evidence["cache"]["codex"]["default"], "groups": [
+                                  {**evidence["cache"]["codex"]["default"]["groups"][0], "name": pool,
+                                   "remaining_fraction": 1 - used / 100}]}}}}
+                    self.assertIs(qp.live_out(shaped, family), expected)
+                    self.assertEqual(qp.percent_text(1 - used / 100), "10%" if used == 90 else "9.9%")
         from contextlib import contextmanager
         @contextmanager
         def no_folder(**kw):

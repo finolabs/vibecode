@@ -1134,7 +1134,7 @@ def live_out(evidence, family, pool=None):
             spent = [g for g in groups if g["name"] == pool]
         else:
             spent = groups
-        low = [g for g in spent if g["remaining_fraction"] < OUT_PERCENT / 100]
+        low = [g for g in spent if exact_percent(g["remaining_fraction"]) < OUT_PERCENT]
         if not spent or not low or (agent != "codex" and agent != "claude" and pool is None and len(low) != len(spent)):
             return False
     return True
@@ -1151,11 +1151,18 @@ def configured_labels(strict=False):
             for agent, entry in canonical_config(inventory=True, strict=strict).items()}
 
 
+def exact_percent(fraction):
+    """A remaining fraction as an exact decimal percent. Providers report whole or tenth percents, which a fraction
+    cannot hold exactly (90% used parses to 0.09999999999999998), so it is first rounded to eight places: every
+    threshold comparison, display and evidence alike, then sees 10, never 9.99999."""
+    return Decimal(repr(round(float(fraction), 8))) * 100
+
+
 def percent_text(fraction):
     """A remaining fraction as the percent a status line prints: the validated reading's own decimal value
     (`repr`, exact, no float multiplication), rounded down to one decimal. Every threshold (`OUT_PERCENT`, a weekly
     floor) is a whole percent, so the printed value is below a threshold exactly when the reading is."""
-    tenths = int((Decimal(repr(float(fraction))) * 1000).to_integral_value(rounding=ROUND_FLOOR))
+    tenths = int((exact_percent(fraction) * 10).to_integral_value(rounding=ROUND_FLOOR))
     return f"{tenths // 10}%" if tenths % 10 == 0 else f"{tenths // 10}.{tenths % 10}%"
 
 
