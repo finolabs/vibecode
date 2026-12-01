@@ -370,6 +370,23 @@ def model_for(lines, family, entry, kind, work_type=None, level=None, current=No
     return None
 
 
+def install_lines(lines, agent):
+    """The status lines that speak for one install: a Claude or Codex install reads only its own label, plus markers.
+
+    Codex has one key per install: `codex` reads `default`, `codex<suffix>` reads `<suffix>`, and `codexdefault`
+    reads nothing, because `default` belongs to the default install alone."""
+    name = config.family_of(agent)
+    if name == "codex":
+        suffix = agent[len(name):]
+        labels = ("default",) if agent == name else () if suffix == "default" else (suffix,)
+    elif name == "claude":
+        labels = ("default", name) if agent == name else (agent[len(name):], agent)
+    else:
+        return list(lines)
+    return [line for line in lines if "rate-limit marker" in line
+            or any(line.startswith(f"Quota {name}/{label}:") for label in labels)]
+
+
 def review_blocked(text, lines, kind, level=None, current=None):
     """Families out of quota for one review kind (`code-review` or `security-review`).
 
@@ -379,6 +396,17 @@ def review_blocked(text, lines, kind, level=None, current=None):
     matrix = am.parse(text)
     if not config.usable(matrix):
         return blocked
+    # With a matrix in force, a Claude or Codex family can review only through its own matrix lines: it is available
+    # when one of them that fits the level has quota on its own install (an unassigned default install never counts).
+    for name in ("claude", "codex"):
+        agents = [agent for agent, entry in matrix.agents.items() if config.family_of(agent) == name
+                  and (level is None or entry["levels"][0] <= level <= entry["levels"][1])]
+        if not agents:
+            continue
+        if all(name in blocked_families(install_lines(lines, agent), current) for agent in agents):
+            blocked.add(name)
+        else:
+            blocked.discard(name)
     lines_for = [entry for agent, entry in matrix.agents.items() if agent == "antigravity"]
     if lines_for:
         blocked.discard("antigravity")

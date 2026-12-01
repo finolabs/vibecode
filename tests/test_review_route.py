@@ -302,6 +302,23 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(route.blocked_families([low, "Quota codex/finos: unverified (no reading)"], now), set())
         self.assertEqual(route.blocked_families([low, stale], now), set())
 
+    def test_codex_review_availability_follows_its_matrix_installs(self):
+        now = qp.now()
+        def line(label, remaining):
+            return (f"Quota codex/{label}: measured {qp.stamp(now)}; codex weekly: {remaining}% remaining, "
+                    f"resets {qp.stamp(now + timedelta(days=1))}")
+        only_extra = ("## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: host\n"
+                      "- claude: levels 1-5\n- codexfinos: levels 1-5; roles code-review\n")
+        both = only_extra.replace("- codexfinos:", "- codex: levels 1-5\n- codexfinos:")
+        # The only Codex matrix line is depleted; a healthy, unassigned default home does not make Codex available.
+        self.assertIn("codex", route.review_blocked(host() + only_extra, [line("default", 80), line("finos", 2)],
+                                                    "code-review", current=now))
+        # A healthy eligible extra keeps Codex available while the default home is depleted.
+        self.assertNotIn("codex", route.review_blocked(host() + both, [line("default", 2), line("finos", 80)],
+                                                       "code-review", current=now))
+        self.assertIn("codex", route.review_blocked(host() + both, [line("default", 2), line("finos", 2)],
+                                                    "code-review", current=now))
+
     def test_multiple_claude_installs_week_all_and_threshold(self):
         now = qp.now()
         def line(label, remaining, group="week-all"):

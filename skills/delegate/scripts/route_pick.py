@@ -163,19 +163,9 @@ def unreachable(text, own=None):
 
 
 def install_lines(lines, agent):
-    """The status lines that speak for one install: a Claude or Codex install reads only its own label, plus markers."""
-    name = family(agent)
-    if name not in ("claude", "codex"):
-        return list(lines)
-    if name == "codex":
-        # One key per Codex install: `codex` reads `default` only, `codex<suffix>` reads `<suffix>` only, and
-        # `codexdefault` reads nothing, because `default` belongs to the default install alone.
-        suffix = agent[len(name):]
-        labels = ("default",) if agent == name else () if suffix == "default" else (suffix,)
-    else:
-        labels = ("default", name) if agent == name else (agent[len(name):], agent)
-    return [line for line in lines if "rate-limit marker" in line
-            or any(line.startswith(f"Quota {name}/{label}:") for label in labels)]
+    """The status lines that speak for one install (`review_route.install_lines`, one key per Codex install)."""
+    import review_route
+    return review_route.install_lines(lines, agent)
 
 
 def chosen_model(lines, agent, entry, kind, work_type, level, retry=False):

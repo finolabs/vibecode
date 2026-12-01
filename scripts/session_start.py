@@ -133,14 +133,23 @@ def assignments_line():
     return ""
 
 
-def family_quota(probe, agent, labels, marked, current):
-    """One fixed word and, when measured, the lowest remaining percent (0 to 100)."""
+def family_quota(probe, agent, labels, marked, current, recorded=None):
+    """One fixed word and, when measured, the lowest remaining percent (0 to 100).
+
+    `recorded` (the installs the quota section lists now) limits the readings to those installs; the family is `out`
+    only when every recorded install is out, as routing judges it, and an install with no fresh reading leaves it
+    `unverified` unless another install is ok."""
+    if recorded is not None:
+        labels = {label: entry for label, entry in labels.items() if label in recorded}
     if marked is not None and probe.limited_until(agent, marked, {agent: labels}, current):
         return "limited", None
-    fractions, out = [], False
-    for entry in labels.values():
-        if not probe.fresh(entry, current):
-            return "unverified", None
+    fractions, states = [], []
+    for label in (sorted(recorded) if recorded is not None else list(labels)):
+        entry = labels.get(label)
+        if entry is None or not probe.fresh(entry, current):
+            states.append(None)
+            continue
+        out = False
         for group in entry["groups"]:
             fraction = group["remaining_fraction"]
             if not isinstance(fraction, (int, float)) or isinstance(fraction, bool) or not math.isfinite(fraction):
@@ -149,9 +158,14 @@ def family_quota(probe, agent, labels, marked, current):
             if (fraction < .1 and not math.isclose(fraction, .1, rel_tol=0, abs_tol=1e-15)
                     and probe.timestamp(group["reset_time"]) > current):
                 out = True
-    if not fractions:
+        states.append(out)
+    if False in states:
+        word = "ok"
+    elif not states or None in states:
         return "unverified", None
-    return ("out" if out else "ok"), min(100, max(0, int(min(fractions) * 100)))
+    else:
+        word = "out"
+    return word, min(100, max(0, int(min(fractions) * 100)))
 
 
 def quota_words(families=ALL_FAMILIES):
@@ -164,13 +178,15 @@ def quota_words(families=ALL_FAMILIES):
         if not isinstance(cache, dict) or not isinstance(limits, dict):
             return "unknown"
         current = probe.now()
+        recorded = {agent: set(entry["configs"]) for agent, entry in probe.canonical_config().items()}
         parts = []
         for agent, name in FAMILIES:
             labels = cache.get(agent)
             no_plan = agent == "claude" and bool(unlimited)
             if QUOTA_FAMILY[agent] not in families or (not labels and agent not in limits and not no_plan):
                 continue
-            word, percent = family_quota(probe, agent, labels or {}, limits.get(agent), current)
+            word, percent = family_quota(probe, agent, labels or {}, limits.get(agent), current,
+                                         recorded.get(agent))
             if no_plan and word == "out":
                 word, percent = "unverified", None
             parts.append(f"{name} {word}" + (f" {percent}%" if percent is not None else ""))

@@ -538,6 +538,19 @@ class StateBlockTest(SyntheticStateTest):
                 self.qp.group("week-all", "weekly", .02, self.qp.stamp(current + self.qp.timedelta(days=1)))])
             self.assertEqual(hook.family_quota(self.qp, "claude", {"default": entry}, None, current), expected)
 
+    def test_one_depleted_codex_install_does_not_mark_the_family_out(self):
+        current = self.qp.now()
+        def reading(fraction):
+            return dict(measured=self.qp.stamp(current), groups=[
+                self.qp.group("codex", "weekly", fraction, self.qp.stamp(current + self.qp.timedelta(days=1)))])
+        recorded = {"default", "finos"}
+        self.assertEqual(hook.family_quota(self.qp, "codex", {"default": reading(.02), "finos": reading(.6)}, None,
+                                           current, recorded), ("ok", 2))
+        self.assertEqual(hook.family_quota(self.qp, "codex", {"finos": reading(.02), "gone": reading(.6)}, None,
+                                           current, recorded), ("unverified", None))
+        self.assertEqual(hook.family_quota(self.qp, "codex", {"default": reading(.02), "finos": reading(.05)}, None,
+                                           current, recorded), ("out", 2))
+
     def test_no_limits_install_preserves_other_quota_readings(self):
         current = self.qp.now()
         with mock.patch.object(self.qp, "canonical_config", return_value={
