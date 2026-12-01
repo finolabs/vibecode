@@ -12,6 +12,8 @@ A core skill that carries `disable-model-invocation: true` (Spec Kit 1.4 writes 
 
 Spec Kit's installed `speckit-*` skills own the development workflow: specify, clarify, plan, tasks, implement, converge. Resume from accepted artifacts and the current phase; never restart a completed phase to satisfy a generic skill trigger. Use clarify, checklist and analyze for real ambiguity or where the installed workflow or repository requires them; use convergence only where the installed version supports it, after implementation on the tasks path. When clarify runs, run that skill's interview, but put its questions through the host's native question tool (advisory, agent judgment). Evidence of a requirement or design change can send work back to its owning phase; a generic skill trigger cannot.
 
+**Who runs a planning phase** (advisory, agent judgment): before handing specify, clarify, plan, tasks, analyze or checklist to another agent, run `delegate`'s `route_pick.py pick --kind plan --level <n>`: the helper holding the matrix `plan` role comes first, and its `models` rules `for plan` choose the model. Run the phase yourself when the first line is your own install, or on `no preference`. Clarify's questions still reach the user through the coordinator, and the coordinator accepts every artifact.
+
 ## Spec Kit depth gate
 
 Tasks and implement only. Specify, clarify and plan are never skipped. After a plan or user story is accepted and before `speckit-tasks`, implement the story directly when all of these hold:

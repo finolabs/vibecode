@@ -610,6 +610,12 @@
           "kind": "setup",
           "text": "Antigravity can work and review again through the agybird 0.4.8 desktop app (macOS). To use it, add it back to your helpers in setup; agy -p is only the fallback.",
           "setup": "/setup add roles"
+        },
+        {
+          "id": "0.3.5/plan-role",
+          "kind": "setup",
+          "text": "A new plan role sends Spec Kit planning (specify, clarify, plan, tasks) to a helper you choose. Give it to a helper in setup; nothing changes until you do.",
+          "setup": "/setup add roles"
         }
       ]
     }
