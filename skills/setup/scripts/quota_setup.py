@@ -141,7 +141,23 @@ def validate_folders(folders):
 
 def listed(folders, default, family):
     """Distinct folders of one family with the default install's folder first under `default` when not listed;
-    at most four in all, counted apart from the other family (owner decision, 01/12/2026)."""
+    at most four in all, counted apart from the other family (owner decision, 01/12/2026).
+
+    Codex keys are strict (review of PR 420): `default` names exactly the default folder, and that folder takes no
+    other label, so each install has one key and only the default can use `default`."""
+    if family == "Codex":
+        for label, path in folders.items():
+            exact = path == default
+            try:
+                same = os.path.samefile(path, default)
+            except FileNotFoundError as error:
+                raise ValueError("config folder missing") from error
+            if label == "default" and not exact:
+                raise ValueError(f"label default is the default Codex home {default} only")
+            if same and label != "default":
+                raise ValueError(f"the default Codex home is listed as default only")
+            if same and not exact:
+                raise ValueError(f"list the default Codex home as {default}")
     unique = {}
     for label, path in folders.items():
         try:
@@ -252,7 +268,7 @@ def validate_plan(plan):
         if "codex" not in agents:
             raise ValueError("Codex not selected")
         validate_folders(homes)
-        if not any(os.path.samefile(path, dr.account_home() / ".codex") for path in homes.values()):
+        if homes.get("default") != str(dr.account_home() / ".codex"):
             raise ValueError("default install missing")
     if floors:
         value = ", ".join(f"{name}={percent}" for name, percent in sorted(floors.items()))
@@ -285,7 +301,51 @@ def apply(plan, supplied_digest, yes=False):
             if len(result) > 262144:
                 raise ValueError("host too large")
             dr.atomic_write(folder, "host.md", result)
+        invalidate(state, qp.section(text), plan)
         os.unlink("preview.json", dir_fd=state)
+
+
+BINDING = re.compile(r"- (Claude config|Codex home): ([a-z0-9-]{1,20}): (.+)")
+
+
+def invalidate(state, old_section, plan):
+    """Drop readings and backoff of every install whose label is removed or now names another folder, and any
+    in-flight reading, so an old reading never speaks for a rebound label. Runs under the state folder's lock."""
+    home = str(dr.account_home() / ".codex")
+    old = {"claude": {}, "codex": {}}
+    for line in old_section.splitlines():
+        match = BINDING.fullmatch(line)
+        if match:
+            old["claude" if match[1] == "Claude config" else "codex"][match[2]] = match[3]
+    # A section with no Codex home lines reads as the default home alone.
+    old["codex"] = old["codex"] or {"default": home}
+    new = {"claude": plan["configs"], "codex": plan["homes"] or {"default": home}}
+    agents = set(plan["agents"])
+    for name in ("quota.json", "backoff.json"):
+        try:
+            data = qp.read_json(state, name)
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            data = None
+        if not isinstance(data, dict):
+            os.unlink(name, dir_fd=state)
+            continue
+        for agent in list(data):
+            labels = data[agent] if isinstance(data[agent], dict) else {}
+            if agent not in agents:
+                del data[agent]
+                continue
+            if agent in ("claude", "codex"):
+                data[agent] = {label: value for label, value in labels.items()
+                               if label in new[agent] and label in old[agent] and old[agent][label] == new[agent][label]}
+                if not data[agent]:
+                    del data[agent]
+        qp.write_json(state, name, data)
+    try:
+        os.unlink("inflight.json", dir_fd=state)
+    except FileNotFoundError:
+        pass
 
 
 def main():

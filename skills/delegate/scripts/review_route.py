@@ -283,14 +283,16 @@ Legacy ledger records without an exact head never establish authorship.
 
 
 def quota_view(lines, current=None):
-    """(families under a live rate-limit marker, {family: [depleted pool names per fresh install]}).
+    """(families under a live rate-limit marker, {family: [depleted pool names per install]}).
 
-    Consumes status output only; a stale or future reading is unverified and counts as no install."""
+    Consumes status output only. A stale, future or missing reading of a recorded install (`unverified`) counts as an
+    install with nothing depleted, so a family is out only when every recorded install has fresh depletion evidence."""
     current = current or datetime.now(timezone.utc)
     marked, installs = set(), {}
     for line in lines:
-        if re.fullmatch(r"Quota claude/[^:]+: no plan limits \(no reading\)", line):
-            installs.setdefault("claude", []).append(set())
+        unread = re.fullmatch(r"Quota (claude|codex)/[^:]+: (?:no plan limits|unverified) \(no reading\)", line)
+        if unread:
+            installs.setdefault(unread[1], []).append(set())
             continue
         marker = re.fullmatch(r"Quota (claude|codex|agy): rate-limit marker ([^;]+); out of quota until ([^ ]+) \(advisory\)", line)
         if marker:
@@ -303,9 +305,11 @@ def quota_view(lines, current=None):
         family = "antigravity" if match[1] == "agy" else match[1]
         age = (current - quota_probe.timestamp(match[3])).total_seconds()
         if age < 0 or "unverified" in match[4] or "reset passed at" in match[4]:
+            installs.setdefault(family, []).append(set())
             continue
         pools = re.findall(r"(?:^|; )([a-zA-Z0-9_-]+) ([^:;]+): (\d+)% remaining, resets ([^ ;]+)", match[4])
         if not pools or any(quota_probe.timestamp(p[3]) <= current for p in pools):
+            installs.setdefault(family, []).append(set())
             continue
         relevant = [pool for pool in pools if family != "claude" or pool[0] == "week-all"]
         # A weekly floor the user recorded for this install raises the 10% line for its weekly pools only.

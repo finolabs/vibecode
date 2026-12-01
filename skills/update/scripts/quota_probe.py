@@ -266,6 +266,9 @@ def canonical_config():
             raise ValueError("config")
         if len(set(folders.values())) != len(folders) or len(set(homes.values())) != len(homes):
             raise ValueError("duplicate folder")
+        # One key per Codex install: `default` names exactly `~/.codex`, and only it (review of PR 420).
+        if homes and homes.get("default") != str(dr.account_home() / ".codex"):
+            raise ValueError("codex default home")
         if "Weekly floor" in values:
             parse_floors(values["Weekly floor"], agents, folders, homes)
         result = {}
@@ -634,6 +637,16 @@ def claim_marker(folder, current):
     return value["token"]
 
 
+def prune(data, family, labels):
+    """Drop a family's labels that are no longer recorded, so a removed or renamed install never fills the cap."""
+    kept = {label: value for label, value in data.get(family, {}).items() if label in labels}
+    if kept:
+        data[family] = kept
+    else:
+        data.pop(family, None)
+    return data
+
+
 def due(configs, cache, delays, current, max_age=MIN_AGE):
     result = []
     for agent, entry in configs.items():
@@ -678,10 +691,20 @@ def command(agent, entry, label):
     folder = None
     # Each listed Claude config folder or Codex home runs with its variable set explicitly; the default install's
     # folder (`~/.claude`, `~/.codex`) leaves it unset, so the program resolves its own folder and login.
+    # Only the selected folder is checked here: the recorded map's count and labels were checked when it was read,
+    # so one broken extra folder never fails the other installs.
     if agent in ("claude", "codex") and entry["configs"].get(label) is not None:
-        validate_configs(entry["configs"])
         folder = entry["configs"][label]
-        if os.path.samefile(folder, dr.account_home() / (".claude" if agent == "claude" else ".codex")):
+        if has_line_break(label) or has_line_break(folder) or not LABEL.fullmatch(label):
+            raise ValueError("label")
+        checked_path(folder, directory=True)  # no-follow walk: a symlinked folder is refused
+        if agent == "codex":
+            # `default` is exactly `~/.codex`; any other label naming that folder is refused.
+            if label == "default":
+                folder = None
+            elif os.path.samefile(folder, dr.account_home() / ".codex"):
+                raise ValueError("default home under another label")
+        elif os.path.samefile(folder, dr.account_home() / ".claude"):
             folder = None
     argv += ["app-server"] if agent == "codex" else ["-p", "/usage", "--output-format", "json"]
     with working_folder() as cwd:
@@ -768,11 +791,11 @@ def read_family(family, max_age_minutes=15):
     try:
         with state_folder(create=True) as folder:
             current = now()
-            cache = read_cache(folder, repair=True)
+            cache = prune(read_cache(folder, repair=True), family, labels)
             if marker(folder, current):
                 states = {label: "busy" for label in labels}
             else:
-                delays = backoff(folder, configs, current)
+                delays = prune(backoff(folder, configs, current), family, labels)
                 jobs = due(configs, cache, delays, current, max(15, max_age_minutes) * 60)
                 for label in labels:
                     saved = cache.get(family, {}).get(label)
@@ -823,16 +846,19 @@ def read_family(family, max_age_minutes=15):
                     if not saved or saved["token"] != token:
                         states[label] = "busy"
                         continue
-                    delays = backoff(folder, configs, now())
+                    if config().get(agent) != entry:
+                        states[label] = "off"  # setup changed the installs during the reading: discard it
+                        continue
+                    delays = prune(backoff(folder, configs, now()), family, labels)
                     if error == "no-limits":
-                        cache = read_cache(folder, repair=True)
+                        cache = prune(read_cache(folder, repair=True), family, labels)
                         cache.get(agent, {}).pop(label, None)
                         if agent in cache and not cache[agent]:
                             del cache[agent]
                         write_json(folder, "quota.json", cache)
                     if groups is not None:
                         try:
-                            cache = read_cache(folder, repair=True)
+                            cache = prune(read_cache(folder, repair=True), family, labels)
                             cache.setdefault(agent, {})[label] = {
                                 "measured": stamp(measured), "source": SOURCES[agent], "groups": groups}
                             write_json(folder, "quota.json", cache)
@@ -938,8 +964,17 @@ def status_lines():
             if end:
                 lines.append(f"Quota {agent}: rate-limit marker {marked}; out of quota until {stamp(end)} (advisory)")
         floors = weekly_floors()
+        # Only installs recorded now speak: a removed or rebound label's old reading is never evidence, and a recorded
+        # Claude or Codex install with no reading is listed as unverified, so one depleted install cannot stand for all.
+        recorded = {agent: set(entry["configs"]) for agent, entry in canonical_config().items()}
+        for agent in ("claude", "codex"):
+            for label in sorted(recorded.get(agent, ())):
+                if label not in cache.get(agent, {}) and not (agent == "claude" and label in unlimited):
+                    lines.append(f"Quota {agent}/{label}: unverified (no reading)")
         for agent, labels in cache.items():
             for label, entry in labels.items():
+                if label not in recorded.get(agent, ()):
+                    continue
                 current = now()
                 pools = "; ".join(f"{g['name']} {g['window']}: " +
                                   (f"reset passed at {g['reset_time']}" if timestamp(g['reset_time']) <= current else

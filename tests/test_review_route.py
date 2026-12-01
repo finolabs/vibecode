@@ -294,6 +294,14 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(route.blocked_families(lines, now), set())
         self.assertEqual(route.blocked_families(lines[1:], now), set())
 
+    def test_every_recorded_codex_install_needs_fresh_depletion(self):
+        now = qp.now()
+        low = f"Quota codex/default: measured {qp.stamp(now)}; primary 5h: 1% remaining, resets {qp.stamp(now + timedelta(hours=1))}"
+        stale = f"Quota codex/finos: measured {qp.stamp(now + timedelta(hours=1))}; primary 5h: 1% remaining, resets {qp.stamp(now + timedelta(hours=2))}"
+        self.assertEqual(route.blocked_families([low], now), {"codex"})
+        self.assertEqual(route.blocked_families([low, "Quota codex/finos: unverified (no reading)"], now), set())
+        self.assertEqual(route.blocked_families([low, stale], now), set())
+
     def test_multiple_claude_installs_week_all_and_threshold(self):
         now = qp.now()
         def line(label, remaining, group="week-all"):
