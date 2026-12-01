@@ -867,6 +867,7 @@ class QuotaTest(unittest.TestCase):
         # Model case-insensitive lookup on hosts whose temporary volume is case-sensitive.
         with mock.patch.object(os.path, "samefile", side_effect=samefile), \
              mock.patch.object(qp, "validate_configs"), mock.patch.object(setup, "excluded"), \
+             mock.patch.object(qp, "checked_path"), \
              mock.patch.dict(os.environ, {"PATH": str(self.bin)}, clear=True):
             plan, _ = setup.preview(["claude"], entry["configs"])
             self.assertEqual(plan["configs"], entry["configs"])
@@ -1433,6 +1434,16 @@ class QuotaTest(unittest.TestCase):
         self.configure({"codex": entry})
         self.assertEqual(qp.config(), {})
 
+    def test_setup_records_an_extra_home_while_the_default_does_not_exist(self):
+        setup = self.setup_module()
+        self.fake("codex")
+        homes = self.homes(1)
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+            plan, digest = setup.preview(["codex"], homes=homes)
+            self.assertEqual(plan["homes"], {"default": str(self.home / ".codex"), **homes})
+            setup.apply(plan, digest, True)
+        self.assertEqual(qp.config()["codex"]["configs"], {"default": str(self.home / ".codex"), **homes})
+
     def test_apply_drops_readings_of_removed_or_rebound_labels(self):
         setup = self.setup_module()
         entry = self.fake("codex")
@@ -1454,8 +1465,8 @@ class QuotaTest(unittest.TestCase):
         with qp.state_folder(read_only=True) as folder:
             self.assertEqual(set(qp.read_cache(folder)["codex"]), {"default"})
             self.assertEqual(set(qp.read_json(folder, "backoff.json")["codex"]), {"default"})
-            with self.assertRaises(FileNotFoundError):
-                qp.read_json(folder, "inflight.json")
+            # A reading in flight keeps its reservation until its child exits; it publishes nothing for finos0.
+            self.assertEqual(set(qp.read_json(folder, "inflight.json")), {"token", "started"})
         self.assertIsNotNone(entry)
 
     def test_setup_fenced_example_is_preserved(self):
@@ -1525,6 +1536,7 @@ class QuotaTest(unittest.TestCase):
         self.assertFalse(sentinel.exists())
 
     def test_reset_freshness_and_passed_pool_display(self):
+        self.configure({"agy": self.fake("agy")})  # status speaks only for recorded installs
         self.ready()
         for hours, reset_hours, fresh in ((2, -1, False), (2, 0, False), (3, 1, True), (4, 1, True), (-1, 1, False)):
             entry = dict(measured=qp.stamp(MEASURED - qp.timedelta(hours=hours)), source="agy-usage",

@@ -137,27 +137,15 @@ def validate_folders(folders):
         qp.validate_configs(folders)
     except FileNotFoundError as error:
         raise ValueError("config folder missing") from error
+    except OSError as error:  # a symlink or unreadable component under the no-follow walk
+        raise ValueError("unsafe config folder") from error
 
 
 def listed(folders, default, family):
     """Distinct folders of one family with the default install's folder first under `default` when not listed;
-    at most four in all, counted apart from the other family (owner decision, 01/12/2026).
-
-    Codex keys are strict (review of PR 420): `default` names exactly the default folder, and that folder takes no
-    other label, so each install has one key and only the default can use `default`."""
+    at most four in all, counted apart from the other family (owner decision, 01/12/2026)."""
     if family == "Codex":
-        for label, path in folders.items():
-            exact = path == default
-            try:
-                same = os.path.samefile(path, default)
-            except FileNotFoundError as error:
-                raise ValueError("config folder missing") from error
-            if label == "default" and not exact:
-                raise ValueError(f"label default is the default Codex home {default} only")
-            if same and label != "default":
-                raise ValueError(f"the default Codex home is listed as default only")
-            if same and not exact:
-                raise ValueError(f"list the default Codex home as {default}")
+        return codex_homes(folders, default)
     unique = {}
     for label, path in folders.items():
         try:
@@ -175,6 +163,39 @@ def listed(folders, default, family):
         raise ValueError(f"more than {qp.MAX_INSTALLS} {family} installs")
     validate_folders(unique)
     return unique
+
+
+def codex_homes(homes, default):
+    """Checked Codex homes with `default` first, one key per folder (review of PR 420).
+
+    `default` names exactly the default folder and that folder takes no other label. Every listed folder passes the
+    no-follow checks before its identity is compared, so a symlink is never followed. A default folder that does not
+    exist yet is still recorded and left unchecked: its own reading fails later without touching the others."""
+    checked, identities = {}, {}
+    if os.path.lexists(default):
+        validate_folders({"default": default})
+        info = os.stat(default)
+        identities[(info.st_dev, info.st_ino)] = "default"
+    for label, path in homes.items():
+        if label == "default":
+            if path != default:
+                raise ValueError(f"label default is the default Codex home {default} only")
+            continue
+        if path == default:
+            raise ValueError("the default Codex home is listed as default only")
+        validate_folders({label: path})
+        info = os.stat(path)
+        owner = identities.get((info.st_dev, info.st_ino))
+        if owner == "default":
+            raise ValueError("the default Codex home is listed as default only")
+        if owner:
+            continue  # the same folder under two labels is one install
+        identities[(info.st_dev, info.st_ino)] = label
+        checked[label] = path
+    result = {"default": default, **checked}
+    if len(result) > qp.MAX_INSTALLS:
+        raise ValueError(f"more than {qp.MAX_INSTALLS} Codex installs")
+    return result
 
 
 def preview(agents, configs=None, off=False, floors=None, homes=None):
@@ -267,8 +288,8 @@ def validate_plan(plan):
     if homes:
         if "codex" not in agents:
             raise ValueError("Codex not selected")
-        validate_folders(homes)
-        if homes.get("default") != str(dr.account_home() / ".codex"):
+        default = str(dr.account_home() / ".codex")
+        if homes.get("default") != default or codex_homes(homes, default) != homes:
             raise ValueError("default install missing")
     if floors:
         value = ", ".join(f"{name}={percent}" for name, percent in sorted(floors.items()))
