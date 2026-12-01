@@ -288,7 +288,9 @@ def ledger_records(ledger_text=None):
     if ledger_text is None:
         ledger_text = read_ledger()
     records = []
-    for line in ledger_text.splitlines():
+    # `ledger.py` writes one JSON object per "\n" line with ensure_ascii=False, so a label may hold U+2028 or other
+    # characters `splitlines` would also break on: split on "\n" only (round 16 of PR 418).
+    for line in ledger_text.split("\n"):
         if not line.strip():
             continue
         record = json.loads(line, object_pairs_hook=unique_keys)

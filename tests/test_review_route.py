@@ -650,6 +650,13 @@ class LocalEvidenceTest(unittest.TestCase):
             {"event": "finish", "id": "r4", "outcome": "accepted", "reviewed_head": "b" * 40, "review_posted": True})
         self.assertEqual(route.posted_reviewers(HEAD, ledger), {"codex"})
         self.assertEqual(route.posted_reviewers("b" * 40, ledger), {"claude"})
+        # Round 16: a task label with a Unicode line separator, written raw by ledger.py, stays one record.
+        labelled = "\n".join(json.dumps(r, ensure_ascii=False) for r in (
+            {"event": "start", "ts": T0, "id": "u1", "kind": "review", "agent": "antigravity",
+             "task": "label\u2028with\u0085separators\u2029"},
+            {"event": "finish", "ts": T1, "id": "u1", "outcome": "accepted", "reviewed_head": HEAD,
+             "review_posted": True}))
+        self.assertEqual(route.posted_reviewers(HEAD, ledger + "\n" + labelled), {"codex", "antigravity"})
         for corrupt in (
                 records({"event": "start", "id": "r9", "kind": "implement", "agent": "codex"},
                         {"event": "finish", "id": "r9", "outcome": "accepted", "reviewed_head": HEAD, "review_posted": True}),
