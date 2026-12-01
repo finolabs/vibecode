@@ -1264,7 +1264,7 @@ class RefreshTest(unittest.TestCase):
 
     def test_purge_with_an_override_also_purges_the_default_state_folder(self):
         override = self.split_store()
-        outside = sorted(p for p in Path(self.tmp.name).rglob("*")
+        outside = sorted(p for p in Path(self.tmp.name).resolve().rglob("*")  # home is resolved (macOS /private)
                          if self.home not in p.parents and override not in p.parents and p != override)
         result = self.refresh("purge", "--yes")
         self.assertEqual(result.stdout, "purge: removed 11 files\n")  # 5 per folder and projects.json
@@ -1272,7 +1272,7 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in override.iterdir()), ["markers"])
         for folder in (self.dir, override):
             self.assertEqual(list((folder / "markers").iterdir()), [])
-        self.assertEqual(sorted(p for p in Path(self.tmp.name).rglob("*")
+        self.assertEqual(sorted(p for p in Path(self.tmp.name).resolve().rglob("*")
                                 if self.home not in p.parents and override not in p.parents and p != override),
                          outside)
 
@@ -1303,6 +1303,21 @@ class RefreshTest(unittest.TestCase):
         result = self.refresh("purge", "--yes")
         self.assertIn(self.CANONICAL_LINE, result.stdout.splitlines())
         self.assertTrue((real / "events-2026-11.jsonl").exists())
+
+    def test_a_symlinked_state_folder_with_no_override_is_reported_and_never_followed(self):
+        self.consent()
+        real = Path(self.tmp.name).resolve() / "real-state"
+        self.dir.rename(real)
+        self.dir.symlink_to(real)
+        (real / "markers").mkdir(mode=0o700)
+        kept = ("events-2026-11.jsonl", "errors.count", "data.js", "dashboard.html", "markers/sess-1")
+        for name in kept:
+            (real / name).write_text("x")
+        del self.env["FNL_STATE_DIR"]
+        result = self.refresh("purge", "--yes")
+        self.assertIn(self.STATE_LINE, result.stdout.splitlines())
+        for name in kept:
+            self.assertTrue((real / name).exists(), name)
 
     def agy_hook(self, config, *args):
         return self.refresh("antigravity-hook", "--config", str(config), *args, check=False)
