@@ -6,8 +6,10 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -200,14 +202,42 @@ class MetricsTest(unittest.TestCase):
         self.assertEqual(self.events(), [])
 
     def assert_event_validation(self, event, fields, valid):
-        raw = dict(ts="2026-12-01T00:00:00.000+00:00", sid=SID, repo="12345678", event=event, **fields)
+        repo = m.NEUTRAL_REPO if fields.get("result") == "gate" else "12345678"
+        raw = dict(ts="2026-12-01T00:00:00.000+00:00", sid="cli", repo=repo, event=event, **fields)
         with self.subTest(event=event, valid=valid, **fields):
             if valid:
-                self.assertTrue(m.valid_event(m.build_event(event, SID, "12345678", fields)))
+                self.assertTrue(m.valid_event(m.build_event(event, "cli", repo, fields)))
             else:
                 with self.assertRaises(ValueError):
-                    m.build_event(event, SID, "12345678", fields)
+                    m.build_event(event, "cli", repo, fields)
             self.assertEqual(m.valid_event(raw), valid)
+
+    def assert_both_paths_refuse(self, event, sid, repo, fields):
+        raw = dict(ts="2026-12-01T00:00:00.000+00:00", sid=sid, repo=repo, event=event, **fields)
+        with self.subTest(event=event, sid=sid, repo=repo, **fields):
+            with self.assertRaises(ValueError):
+                m.build_event(event, sid, repo, fields)
+            self.assertFalse(m.valid_event(raw))
+
+    GATE = dict(outcome="denied", result="gate", last_wait="none", wait_s=0, run_s=None, queue=None)
+    COMMAND_CASES = (("merge_gate", dict(pr=31, passed=True, reasons=[], kinds=["code"], mode="plain")),
+                     ("merge", dict(pr=31, via="owner")),
+                     ("heavy_job", dict(outcome="ran", result="ok", last_wait="none", wait_s=1, run_s=2, queue=0)))
+
+    def test_command_events_refuse_any_session_id_but_cli(self):
+        for event, fields in self.COMMAND_CASES:
+            self.assertTrue(m.valid_event(m.build_event(event, "cli", "12345678", fields)))
+            for sid in ("abc-123", SID, "CLI"):
+                self.assert_both_paths_refuse(event, sid, "12345678", fields)
+
+    def test_the_neutral_code_binds_to_gate_denials_both_ways(self):
+        self.assertEqual(m.NEUTRAL_REPO, "00000000")
+        self.assertTrue(m.valid_event(m.build_event("heavy_job", "cli", m.NEUTRAL_REPO, self.GATE)))
+        self.assert_both_paths_refuse("heavy_job", "cli", "12345678", self.GATE)
+        self.assert_both_paths_refuse("heavy_job", "cli", m.NEUTRAL_REPO, {**self.GATE, "queue": 0})
+        ran = self.COMMAND_CASES[2][1]
+        self.assert_both_paths_refuse("heavy_job", "cli", m.NEUTRAL_REPO, ran)
+        self.assert_both_paths_refuse("heavy_job", "cli", m.NEUTRAL_REPO, {**self.GATE, "result": "detached"})
 
     def test_merge_gate_checks_closed_ordered_lists_and_verdict(self):
         reasons = ["no-review", "rework-verdict", "independence", "fallback", "router-marker",
@@ -347,6 +377,299 @@ class MetricsTest(unittest.TestCase):
         write.assert_called_once()
         self.assertEqual(path.read_bytes(), b"")
         self.assertEqual({p.name for p in self.dir.iterdir()}, {"consent.json", path.name})
+
+    AT = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    LATER = datetime(2026, 12, 15, tzinfo=timezone.utc)  # 30-day cutoff on 15/11: January goes, November is cut
+
+    def canonical_store(self):
+        """Consent in the canonical <data root>/state with no override, as record_command needs."""
+        os.environ.pop("FNL_STATE_DIR")
+        self.consent()
+        return self.dir / "events-2026-12.jsonl"
+
+    def command(self, event, cwd, fields):
+        with mock.patch.object(m, "now", return_value=self.AT):
+            return m.record_command(event, cwd, **fields)
+
+    def gate(self):
+        with mock.patch.object(m, "now", return_value=self.AT):
+            m.record_gate_denial()
+
+    def test_record_command_writes_each_command_event_under_consent(self):
+        path = self.canonical_store()
+        for event, fields in self.COMMAND_CASES:
+            self.assertTrue(self.command(event, self.repo, fields))
+        self.assertTrue(self.command("heavy_job", None, self.GATE))
+        lines = [json.loads(line) for line in path.read_text().splitlines()]
+        self.assertEqual([e["event"] for e in lines], ["merge_gate", "merge", "heavy_job", "heavy_job"])
+        self.assertTrue(all(m.valid_event(e) and e["sid"] == "cli" for e in lines))
+        self.assertEqual([e["repo"] for e in lines], [m.repo_code(self.repo)] * 3 + ["00000000"])
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
+    def test_record_command_refuses_other_events_and_bad_fields(self):
+        path = self.canonical_store()
+        self.assertFalse(self.command("skill", self.repo, {"name": "coding-router"}))
+        self.assertFalse(self.command("merge", self.repo, {"pr": 31, "via": "owner", "title": "x"}))
+        self.assertFalse(self.command("heavy_job", self.repo, self.GATE))  # a gate denial names no repository
+        self.assertFalse(path.exists())
+
+    def test_record_command_and_the_gate_write_nothing_when_off_or_without_consent(self):
+        path = self.canonical_store()
+        override = Path(self.tmp.name) / "override"
+        for env in ({"FNL_METRICS": "off"}, {"FNL_METRICS": "OFF"}, {"FNL_METRICS": "Off"},
+                    {"FNL_STATE_DIR": ""}, {"FNL_STATE_DIR": "relative"}, {"FNL_STATE_DIR": str(override)}):
+            with self.subTest(env=env), mock.patch.dict(os.environ, env):
+                self.assertFalse(self.command("merge", self.repo, {"pr": 31, "via": "owner"}))
+                self.gate()
+        (self.dir / "consent.json").unlink()
+        self.assertFalse(self.command("merge", self.repo, {"pr": 31, "via": "owner"}))
+        self.gate()
+        self.assertFalse(path.exists())
+        self.assertFalse(override.exists())
+
+    def test_command_writes_off_is_the_one_rule(self):
+        for env, off in (({}, False), ({"FNL_METRICS": "on"}, False), ({"FNL_METRICS": ""}, False),
+                         ({"FNL_METRICS": "off"}, True), ({"FNL_METRICS": "OFF"}, True), ({"FNL_METRICS": "Off"}, True),
+                         ({"FNL_STATE_DIR": ""}, True), ({"FNL_STATE_DIR": "/x"}, True),
+                         ({"FNL_METRICS": "on", "FNL_STATE_DIR": ""}, True)):
+            with self.subTest(env=env):
+                self.assertEqual(m.command_writes_off(env), off)
+
+    def unsafe_targets(self, path):
+        """Yield (name, make) for each month file record_command must leave unwritten."""
+        outside = Path(self.tmp.name) / "outside"
+
+        def symlink():
+            outside.write_bytes(b"")
+            path.symlink_to(outside)
+
+        def fifo():
+            os.mkfifo(path, 0o600)
+
+        def hard_link():
+            outside.write_bytes(b"")
+            outside.chmod(0o600)
+            os.link(outside, path)
+
+        def mode(bits):
+            def make():
+                path.write_bytes(b"")
+                path.chmod(bits)
+            return make
+
+        return (("symlink", symlink), ("fifo", fifo), ("hard link", hard_link),
+                ("0644", mode(0o644)), ("0400", mode(0o400)))
+
+    def clear(self, path):
+        outside = Path(self.tmp.name) / "outside"
+        for item in (path, outside):
+            if item.is_symlink() or item.exists():
+                item.chmod(0o600) if item.is_file() and not item.is_symlink() else None
+                item.unlink()
+
+    def test_an_unsafe_month_file_is_left_unwritten_promptly(self):
+        path = self.canonical_store()
+        for name, make in self.unsafe_targets(path):
+            with self.subTest(target=name):
+                make()
+                started = time.monotonic()
+                self.assertFalse(self.command("merge", self.repo, {"pr": 31, "via": "owner"}))
+                self.gate()
+                self.assertLess(time.monotonic() - started, 2)
+                if not stat.S_ISFIFO(path.lstat().st_mode):
+                    self.assertEqual(path.read_bytes() if not path.is_symlink() else
+                                     (Path(self.tmp.name) / "outside").read_bytes(), b"")
+                self.assertFalse((self.dir / "errors.count").exists())
+                self.assertFalse((self.dir / "errors.last").exists())
+                self.clear(path)
+
+    def test_a_month_file_of_another_owner_is_left_unwritten(self):
+        if os.geteuid() != 0:
+            self.skipTest("needs root to create a file of another owner")
+        path = self.canonical_store()
+        path.write_bytes(b"")
+        path.chmod(0o600)
+        os.chown(path, 1, 1)
+        self.assertFalse(self.command("merge", self.repo, {"pr": 31, "via": "owner"}))
+        self.assertEqual(path.read_bytes(), b"")
+
+    def test_an_unsafe_target_never_changes_a_commands_output_or_exit(self):
+        path = self.canonical_store()
+        stub = Path(self.tmp.name) / "stub.py"
+        stub.write_text("import sys\nsys.path.insert(0, %r)\nimport fnl_metrics\n"
+                        "fnl_metrics.record_command('merge', %r, pr=31, via='owner')\n"
+                        "print('stub done')\nsys.exit(3)\n" % (str(ROOT / "scripts"), str(self.repo)))
+        env = {k: v for k, v in os.environ.items() if k not in ("FNL_STATE_DIR", "FNL_METRICS")}
+        for name, make in (("safe", lambda: None), *self.unsafe_targets(path)):
+            with self.subTest(target=name):
+                make()
+                result = subprocess.run([sys.executable, "-I", str(stub)], capture_output=True, text=True,
+                                        env=env, timeout=20)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (3, "stub done\n", ""))
+                self.clear(path)
+
+    def ticket_folder(self, mode=0o700):
+        folder = self.home / ".finolabs/vibecode/heavy-waiting"
+        folder.mkdir(parents=True)
+        folder.chmod(mode)
+        return folder
+
+    def ticket(self, folder, name, data=b"", mode=0o600):
+        path = folder / name
+        path.write_bytes(data)
+        path.chmod(mode)
+        return path
+
+    def test_purge_tickets_removes_tickets_and_leaves_everything_else(self):
+        folder = self.ticket_folder()
+        self.ticket(folder, str(os.getpid()))
+        self.ticket(folder, "4194304")
+        kept = [self.ticket(folder, "notes"), self.ticket(folder, "123\n"), self.ticket(folder, "222", b"x"),
+                self.ticket(folder, "333", mode=0o644), self.ticket(folder, "4194305"), self.ticket(folder, "0123")]
+        (folder / "444").symlink_to(self.ticket(Path(self.tmp.name), "target"))
+        kept.append(folder / "444")
+        self.assertEqual(m.purge_tickets(), (2, True))
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), sorted(p.name for p in kept))
+        self.assertTrue((Path(self.tmp.name) / "target").exists())
+        for path in kept:
+            path.unlink()
+        self.ticket(folder, "77")
+        self.assertEqual(m.purge_tickets(), (1, True))
+        self.assertFalse(folder.exists())
+
+    def test_purge_tickets_with_no_folder_is_complete_and_creates_nothing(self):
+        self.assertEqual(m.purge_tickets(), (0, True))
+        self.assertFalse((self.home / ".finolabs/vibecode/heavy-waiting").exists())
+
+    def test_purge_tickets_refuses_a_symlinked_or_unsafe_folder(self):
+        real = Path(self.tmp.name) / "real"
+        real.mkdir(mode=0o700)
+        self.ticket(real, "77")
+        (self.home / ".finolabs/vibecode").mkdir(parents=True)
+        (self.home / ".finolabs/vibecode/heavy-waiting").symlink_to(real)
+        self.assertEqual(m.purge_tickets(), (0, False))
+        self.assertTrue((real / "77").exists())
+        (self.home / ".finolabs/vibecode/heavy-waiting").unlink()
+        folder = self.ticket_folder(0o755)
+        self.ticket(folder, "77")
+        self.assertEqual(m.purge_tickets(), (0, False))
+        self.assertTrue((folder / "77").exists())
+
+    def test_purge_tickets_walks_past_ineligible_entries_within_its_bound(self):
+        folder = self.ticket_folder()
+        for index in range(250):
+            self.ticket(folder, "x%d" % index)
+        self.ticket(folder, "77")
+        self.assertEqual(m.purge_tickets(), (1, True))
+        self.assertFalse((folder / "77").exists())
+
+    def test_purge_tickets_reports_an_incomplete_walk_and_a_rerun_finishes(self):
+        folder = self.ticket_folder()
+        self.ticket(folder, "notes")
+        self.ticket(folder, "77")
+        self.ticket(folder, "78")
+        with mock.patch.object(m, "TICKET_PURGE_BOUND", 2):
+            removed, complete = m.purge_tickets()
+            self.assertFalse(complete)
+            self.assertGreaterEqual(removed, 1)
+            self.assertTrue(set(p.name for p in folder.iterdir()) & {"77", "78"})
+            self.assertEqual(m.purge_tickets()[1], True)
+        self.assertEqual([p.name for p in folder.iterdir()], ["notes"])
+
+    def test_purge_store_still_deletes_events_when_the_ticket_folder_is_refused(self):
+        self.consent()
+        self.record()
+        self.ticket(self.ticket_folder(0o755), "77")
+        self.assertEqual(m.purge_tickets(), (0, False))
+        self.assertEqual(m.purge_store(), 1)
+        self.assertEqual(m.read_events(), ([], 0))
+
+    def split_store(self):
+        """Events in the canonical folder and in an override folder; returns the override."""
+        path = self.canonical_store()
+        path.write_text("{}\n")
+        path.chmod(0o600)
+        override = Path(self.tmp.name) / "override"
+        override.mkdir(mode=0o700)
+        os.environ["FNL_STATE_DIR"] = str(override)
+        return override
+
+    def test_canonical_extra_names_the_canonical_folder_only_when_the_store_is_split(self):
+        os.environ.pop("FNL_STATE_DIR")
+        self.assertIsNone(m.canonical_extra())
+        self.assertFalse(self.dir.exists())  # creates nothing
+        self.consent()
+        self.assertIsNone(m.canonical_extra())
+        os.environ["FNL_STATE_DIR"] = str(self.dir)
+        self.assertIsNone(m.canonical_extra())
+        link = Path(self.tmp.name) / "link"
+        link.symlink_to(self.dir.parent)
+        os.environ["FNL_STATE_DIR"] = str(link / "state")
+        self.assertIsNone(m.canonical_extra())
+        self.split_store()
+        self.assertEqual(m.canonical_extra(), self.dir)
+
+    def old_months(self, folder):
+        old = folder / "events-2026-01.jsonl"
+        old.write_text("{}\n")
+        cut = folder / "events-2026-11.jsonl"
+        cut.write_text('{"ts": "2026-11-01T00:00:00.000+00:00"}\n{"ts": "2026-11-30T00:00:00.000+00:00"}\n')
+        return old, cut
+
+    def test_prune_with_an_override_also_trims_the_canonical_folder(self):
+        override = self.split_store()
+        for folder in (self.dir, override):
+            old, cut = self.old_months(folder)
+        self.assertIsNone(m.prune(30, at=self.LATER))
+        for folder in (self.dir, override):
+            with self.subTest(folder=folder.name):
+                self.assertFalse((folder / "events-2026-01.jsonl").exists())
+                self.assertEqual(len((folder / "events-2026-11.jsonl").read_text().splitlines()), 1)
+
+    def test_prune_runs_one_pass_for_one_store(self):
+        self.consent()
+        with mock.patch.object(m, "_prune_event_files") as extra:
+            m.prune(30, at=self.AT)
+        extra.assert_not_called()
+
+    def test_a_failing_canonical_pass_leaves_the_override_pass_in_place(self):
+        override = self.split_store()
+        self.old_months(override)
+        with mock.patch.object(m, "_prune_event_files", side_effect=PermissionError):
+            m.prune(30, at=self.LATER)
+        self.assertFalse((override / "events-2026-01.jsonl").exists())
+        self.assertEqual(len((override / "events-2026-11.jsonl").read_text().splitlines()), 1)
+
+    def test_an_unreadable_override_still_lets_the_canonical_pass_run_first(self):
+        self.split_store()
+        self.old_months(self.dir)
+        real = m._regular_files
+
+        def regular(folder):
+            if Path(folder) == Path(os.environ["FNL_STATE_DIR"]):
+                raise PermissionError
+            return real(folder)
+
+        with mock.patch.object(m, "_regular_files", side_effect=regular), self.assertRaises(PermissionError):
+            m.prune(30, at=self.LATER)
+        self.assertFalse((self.dir / "events-2026-01.jsonl").exists())
+
+    def test_purge_canonical_removes_only_the_purge_set_from_a_split_store(self):
+        self.split_store()
+        for name in ("errors.count", "errors.last", "data.js", "dashboard.html", "dashboard.js", "projects.json", "other"):
+            (self.dir / name).write_text("x")
+        (self.dir / "markers").mkdir(mode=0o700)
+        (self.dir / "markers" / "sess-1").write_text("")
+        self.assertEqual(m.purge_canonical(), (7, True))
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()),
+                         ["consent.json", "markers", "other", "projects.json"])
+        self.assertEqual(list((self.dir / "markers").iterdir()), [])
+
+    def test_purge_canonical_does_nothing_for_one_store(self):
+        self.consent()
+        self.record()
+        self.assertEqual(m.purge_canonical(), (0, True))
+        self.assertTrue(list(self.dir.glob("events-*.jsonl")))
 
     def test_an_unwritable_state_dir_never_raises(self):
         self.consent()
