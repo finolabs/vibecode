@@ -570,6 +570,29 @@ class LocalEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "trailers"):
             route.author_families(self.checkout, ledger.splitlines()[1], base=self.second)
 
+    def test_a_merge_of_the_base_branch_needs_no_trailer(self):
+        # Regression (PR 415): syncing main into the branch adds a merge commit without a Co-Authored-By trailer,
+        # which made `merge_check --independent` refuse the whole range.
+        self.git("checkout", "-q", "-b", "upstream", self.first)
+        self.git("commit", "--allow-empty", "-qm", "Upstream work")
+        upstream = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "-")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge upstream into the branch", "upstream")
+        merge = self.git("rev-parse", "HEAD").strip()
+        ledger = json.dumps({"head": merge, "agent": "codex"})
+        self.assertEqual(route.author_families(self.checkout, ledger, base=upstream), ("codex",))
+        self.assertEqual(route.author_family(self.checkout, ledger, base=upstream), "codex")
+        # A non-merge commit without a trailer still refuses, and a merge's own trailer must be a bound family.
+        self.git("commit", "--allow-empty", "-qm", "Untagged fix")
+        tip = self.git("rev-parse", "HEAD").strip()
+        with self.assertRaisesRegex(ValueError, "trailers"):
+            route.author_families(self.checkout, json.dumps({"head": tip, "agent": "codex"}), base=upstream)
+        self.git("reset", "-q", "--hard", merge)
+        self.git("commit", "--amend", "-qm", "Merge upstream\n\nCo-Authored-By: Antigravity <noreply@example.com>")
+        amended = self.git("rev-parse", "HEAD").strip()
+        with self.assertRaisesRegex(ValueError, "trailers"):
+            route.author_families(self.checkout, json.dumps({"head": amended, "agent": "codex"}), base=upstream)
+
     def test_posted_reviewers_need_an_accepted_review_at_the_head(self):
         ledger = "\n".join(json.dumps(r) for r in (
             {"event": "start", "id": "r1", "kind": "review", "agent": "codex"},

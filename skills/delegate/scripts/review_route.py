@@ -245,8 +245,8 @@ def author_families(checkout, ledger_text=None, *, base=None, head="HEAD"):
     """Every verified family that wrote base..head (docs/specs/routing-resolver.md decision 8), in `ORDER`.
 
 A family counts only when the local ledger binds it to a commit inside the range: an implementation finish with
-`--head` or a `ledger.py bind-head` line. The head itself must be bound. Every commit in the range needs at least one
-`Co-Authored-By` trailer, and its trailer families must lie inside the bound set. Trailers are corroboration only:
+`--head` or a `ledger.py bind-head` line. The head itself must be bound. Every commit in the range except a merge commit
+needs at least one `Co-Authored-By` trailer, and every commit's trailer families must lie inside the bound set. Trailers are corroboration only:
 repository authors cannot choose their family, and a trailer for a family with no binding in the range refuses.
 """
     git, common = git_dirs(checkout)
@@ -288,10 +288,14 @@ repository authors cannot choose their family, and a trailer for a family with n
         raise ValueError("unverified ledger author")
     for oid in reviewed:
         _, commit = git_object(common, oid)
-        message = commit.split(b"\n\n", 1)[1].decode("utf-8", "replace").replace("\r\n", "\n").rstrip()
+        headers, body = commit.split(b"\n\n", 1)
+        message = body.decode("utf-8", "replace").replace("\r\n", "\n").rstrip()
         trailers = message.split("\n\n")[-1].splitlines()
         found = {match[1].split()[0].lower() for match in map(TRAILER.fullmatch, trailers) if match}
-        if not found or not found <= families:
+        # A merge commit (two or more parents, such as syncing the base branch into the pull request) needs no
+        # trailer; one it carries must still lie inside the bound set (routing-resolver.md decision 8).
+        merge = len(re.findall(rb"^parent [0-9a-f]{40}$", headers, re.M)) >= 2
+        if (not found and not merge) or not found <= families:
             raise ValueError("unverified or conflicting trailers")
     return tuple(f for f in ORDER if f in families)
 
