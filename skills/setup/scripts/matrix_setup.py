@@ -426,10 +426,11 @@ def show():
     return 0
 
 
-# A Codex suffix is at most 20 characters, the length of a quota label, so every helper has its own quota key.
-CANDIDATE = re.compile(r'claude[a-z0-9]{1,24}|codex[a-z0-9]{1,20}')
+# A Codex suffix is at most 20 characters, the length of a quota label, so every helper has its own quota key, and
+# `codexdefault` is reserved: the quota label `default` belongs to the default install.
+CANDIDATE = re.compile(r'claude[a-z0-9]{1,24}|codex(?!default$)[a-z0-9]{1,20}')
 FOLDER = re.compile(r'\.claude-([a-z0-9]{1,24})')
-CODEX_FOLDER = re.compile(r'\.codex-([a-z0-9]{1,20})')
+CODEX_FOLDER = re.compile(r'\.codex-((?!default$)[a-z0-9]{1,20})')
 LISTED = 20
 
 

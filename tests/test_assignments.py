@@ -81,7 +81,7 @@ class CodexInstallTest(unittest.TestCase):
     def test_an_invalid_codex_suffix_still_makes_the_matrix_invalid(self):
         m = A.parse(HEAD + '- claude: levels 1-5\n- codex' + 'a' * 20 + ': levels 1-5\n')
         self.assertEqual(m.state, 'valid')  # 20 characters: the longest quota label
-        for name in ('codex-finos', 'codexFinos', 'codex' + 'a' * 21, 'codexfinos!'):
+        for name in ('codex-finos', 'codexFinos', 'codex' + 'a' * 21, 'codexfinos!', 'codexdefault'):
             with self.subTest(name=name):
                 m = A.parse(HEAD + f'- claude: levels 1-5\n- {name}: levels 1-5\n')
                 self.assertEqual(m.state, 'invalid')
