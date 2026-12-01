@@ -391,5 +391,50 @@ class ModelsTest(unittest.TestCase):
         self.assertEqual(self.lines("code-review", matrix=broken), ["no preference: use the strength table", "matrix invalid"])
 
 
+PLAN = ("## Assignment matrix\n\n- Consent: yes (2026-11-30)\n- Judge: host\n"
+        "- claude: levels 1-5\n"
+        "- claudework: levels 3-5; model claude-opus-5-5; models claude-opus-5-5 then claude-sonnet-5-5 for plan; "
+        "roles plan\n"
+        "- codex: levels 1-5; roles code-review\n\n")
+
+
+class PlanKindTest(unittest.TestCase):
+    """docs/specs/plan-kind.md: `--kind plan` puts the `plan` role holder first; the rest keep line order."""
+
+    def setUp(self):
+        self.rp = load()
+
+    def lines(self, kind="plan", level=3, quota=(), matrix=PLAN):
+        return picked(self.rp.pick(host(matrix), None, level, quota_lines=list(quota), kind=kind))
+
+    def test_holder_goes_first_with_its_plan_model(self):
+        self.assertEqual(self.lines(), ["claudework claude-opus-5-5", "claude default", "codex default"])
+
+    def test_other_kinds_keep_line_order(self):
+        self.assertEqual(self.lines("implement"), ["claude default", "claudework claude-opus-5-5", "codex default"])
+        self.assertEqual(self.lines("code-review"), ["claude default", "claudework claude-opus-5-5", "codex default"])
+
+    def test_holder_dropped_falls_back_to_line_order(self):
+        self.assertEqual(self.lines(level=2), ["claude default", "codex default", "drop claudework: level 2 outside 3-5"])
+        current = datetime.now(timezone.utc)
+        work = [f"Quota claude/work: measured {stamp(current - timedelta(minutes=5))}; "
+                f"week-all 7d: 3% remaining, resets {stamp(current + timedelta(days=2))}"]
+        self.assertEqual(self.lines(quota=work), ["claude default", "codex default", "drop claudework: out of quota"])
+
+    def test_without_holder_line_order(self):
+        self.assertEqual(self.lines(matrix=PLAN.replace("; roles plan", "")),
+                         ["claude default", "claudework claude-opus-5-5", "codex default"])
+
+    def test_command_line_accepts_plan(self):
+        with mock.patch.object(self.rp, "host_text", return_value=host(PLAN)), \
+                mock.patch.object(self.rp, "quota_lines", return_value=[]):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                code = self.rp.main(["pick", "--kind", "plan", "--level", "4"])
+        self.assertEqual((code, output.getvalue()), (0, "claudework claude-opus-5-5 effort=medium why=matrix-model,level-4 reason-required\n"
+                            "claude claude-sonnet-5-5 effort=medium why=matrix-plan-4,level-4\n"
+                            "codex gpt-6.2-sol effort=medium why=matrix-plan-4,level-4\n"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -612,6 +612,18 @@
           "setup": "/setup add roles"
         },
         {
+          "id": "0.3.5/plan-role",
+          "kind": "setup",
+          "text": "A new plan role sends Spec Kit planning (specify, clarify, plan, tasks) to a helper you choose. Give it to a helper in setup; nothing changes until you do.",
+          "setup": "/setup add roles"
+        },
+        {
+          "id": "0.3.5/auto-merge",
+          "kind": "setup",
+          "text": "Optional: let pull requests merge without asking you once merge_check.py passes, for your account or one repository. It stays off until you turn it on.",
+          "setup": "/setup add auto-merge"
+        },
+        {
           "id": "0.3.5/effort-medium-default",
           "kind": "info",
           "text": "Delegated runs now get a model and effort fitted to the work. An Antigravity model in your assignment matrix ending in -high runs at high; use -medium unless the work is very complex.",

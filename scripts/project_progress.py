@@ -171,10 +171,20 @@ def set_setting(cwd, key, value, expect=None):
         return changed
     if expect is not None:
         raise ValueError('only the away object takes a preview token')
-    if key not in ('ledger', 'tasks', 'parallel', 'parallel-caps') or value is not None and not valid_setting(key, value):
+    if key == 'auto-merge':
+        # Bound to the validated identity and its origin's GitHub repository (docs/specs/auto-merge.md).
+        if value is not None and not valid_setting(key, value):
+            raise ValueError('invalid project setting')
+        found, ident = store.identity(cwd)
+        if found != 'found':
+            raise ValueError('no validated repository')
+        changed = store.write_setting(ident.checkout, key, value, ident=ident)
+        store.ensure_excluded(ident.checkout)
+        return changed
+    if key not in ('ledger', 'tasks', 'parallel', 'parallel-caps', 'auto-merge') or value is not None and not valid_setting(key, value):
         raise ValueError('invalid project setting')
-    # Keep the consent schema shared with metrics, without a cross-skill import. The parallel keys
-    # record no usage data, so they never need that consent.
+    # Keep the consent schema shared with metrics, without a cross-skill import. The parallel and auto-merge
+    # keys record no usage data, so they never need that consent.
     if key in ('ledger', 'tasks'):
         try:
             consent = json.loads(dr.read_data('state/consent.json', 4096))
@@ -1187,7 +1197,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('choice', choices=('on', 'off', 'label', 'settings'))
     parser.add_argument('--set', dest='label')
-    parser.add_argument('--clear', choices=('ledger', 'tasks', 'parallel', 'parallel-caps', 'autopilot'))
+    parser.add_argument('--clear', choices=('ledger', 'tasks', 'parallel', 'parallel-caps', 'autopilot', 'auto-merge'))
     parser.add_argument('--reset', action='store_true')
     parser.add_argument('--yes', action='store_true')
     parser.add_argument('--dry-run', action='store_true')

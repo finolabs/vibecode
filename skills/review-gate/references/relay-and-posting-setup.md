@@ -24,4 +24,4 @@ Before recording `yes`, the coordinator calls `post_review.posting_verified(comm
 
 ## Adoption
 
-Where the repository has not adopted it, ask the user once whether to add that line (`setup` writes it) before posting. It grants no authority to merge, which stays with the owner.
+Where the repository has not adopted it, ask the user once whether to add that line (`setup` writes it) before posting. It grants no authority to merge, which stays with the owner unless auto-merge is on ([merge-check.md](merge-check.md) "Auto-merge").

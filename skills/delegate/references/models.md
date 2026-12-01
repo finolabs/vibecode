@@ -114,7 +114,7 @@ Graphics, frontend, design, video and 3D work on Claude Code takes Opus 5.5 / me
 | 3 | Opus / medium | `gpt-6.1-terra` / high | Neon / high |
 | 4-5 | Opus / high | `gpt-6.2-sol` / high | Carbon / high |
 
-**navigator and advisor**
+**navigator, advisor and plan** (`plan` is not in the owner's table of 01/12/2026; it takes this row until the owner sets one)
 
 | Level | C | X | A |
 | --- | --- | --- | --- |

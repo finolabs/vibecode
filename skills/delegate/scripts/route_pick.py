@@ -3,18 +3,16 @@
 
 `pick [--kind <kind>] [--type <type>] --level <1-5> [--author <family>] [--coordinator <family>]` prints at most five
 lines: each surviving agent as `<agent> <model> effort=<level> why=<reason>[ reason-required][ quota-fallback]` in
-preference order, then one
-`drop <agent>: <reason>` line per dropped agent. `--kind` (default `implement`) never filters candidates: it only
-chooses, through the line's `models` rules, the model each candidate would use; without `--type` every line is a
-candidate.
+preference order, then one `drop <agent>: <reason>` line per dropped agent. `--kind` (default `implement`) never
+filters candidates: it chooses the model and effort each candidate would use, and `--kind plan` puts the agent
+holding the `plan` role first (docs/specs/plan-kind.md); without `--type` every line is a candidate.
 With no survivor, or no usable matrix, the first line is `no preference: use the strength table`.
-Model and effort are chosen per dispatch from the work, never inherited from the coordinator's session (owner decision,
-30/11/2026). The model is the matrix's (a pinned `model` or a `models` rule) when it names one, else the family's model
-for the tier that the kind and level set (`delegate` references/models.md "Tiers"); a family with no model flag prints
-`default`. The effort comes from the level (`medium` for 1-3, `high` for 4-5); a model id that carries its own effort
-suffix (`-low` ... `-xhigh`, as Antigravity's do) runs at that suffix, and Antigravity's app model at `app`. `why=`
-names where both came from; `reason-required` marks an effort above `medium` or a frontier-tier model, whose dispatch
-line and ledger label must say why.
+Model and effort are chosen per dispatch from the work, never inherited from the coordinator's session (owner
+decisions, 30/11/2026 and 01/12/2026): both come from `MATRIX`, the owner's table in `delegate` references/models.md
+"Matrix", by kind, level and family. A model the assignment matrix pins stays unless it is excluded, and its effort
+still comes from the cell; a model id that carries its own effort suffix (`-low` ... `-xhigh`) runs at that suffix,
+and Antigravity's app model at `app`. `why=` names where both came from; `reason-required` marks an effort above
+`medium` or a frontier-tier model, whose dispatch line and ledger label must say why.
 It reads the canonical host config and the cached quota status, runs no program, reads no repository,
 makes no network call and prints no path. A preference never blocks and never grants anything.
 """
@@ -88,6 +86,7 @@ MATRIX = {
     },
 }
 MATRIX["navigator"] = MATRIX["advisor"]
+MATRIX["plan"] = MATRIX["advisor"]  # not in the owner's table: planning takes the advisor row
 # Graphics, frontend, video and 3D work on Claude Code takes Opus at medium from level 3 (the owner's work preference).
 VISUAL_TYPES = ("frontend", "design", "video", "three-d")
 # Models never routed: removed by the provider, not selectable, not a diff reviewer, or dominated (models.md
@@ -209,6 +208,8 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
                 result.fallbacks.add(agent)
             continue
         result.drops.append((agent, reason))
+    holder = matrix.roles.get("plan") if kind == "plan" else None
+    result.survivors.sort(key=lambda survivor: survivor[0] != holder)  # stable: the rest keep line order
     return result
 
 
@@ -298,7 +299,7 @@ def build_parser():
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("pick", help="ordered candidates for one task", allow_abbrev=False)
     p.add_argument("--kind", default="implement", choices=am.KINDS + EXTRA_KINDS,
-                   help="the kind of work; chooses the model through `models` rules, never the candidates")
+                   help="the kind of work; chooses the model and effort, never the candidates; plan lists the plan role holder first")
     p.add_argument("--type", choices=am.TYPES, help="the work type; default: every agent line is a candidate")
     p.add_argument("--level", required=True, type=int, choices=range(1, 6))
     p.add_argument("--author", choices=config.FAMILIES)

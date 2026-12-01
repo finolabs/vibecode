@@ -12,6 +12,7 @@ Typed by the user only.
 
 - `/setup check` is read-only: run it to see what is set up and what happens automatically.
 - `/setup add <feature>` opens one feature, for example `afk`, `checks` or `metrics`.
+- `/setup add auto-merge` lets pull requests merge without asking you once `merge_check.py` passes, for your account or one repository (the repository's answer wins there). Both start off.
 - A plain sentence such as "install everything" never answers a consent question; each grant keeps its own question.
 - `/setup add delegation` asks which helpers to use as one multiple-choice question built from the scan, then one picker per role.
 - On Claude Code, `/setup add delegation` can also turn on the heavy-job gate after a shown preview: heavy commands such as `docker compose up` are then refused unless they run through `heavy_run.py`. Run it again after a plugin update.
