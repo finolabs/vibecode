@@ -137,6 +137,23 @@ class ProgressTest(unittest.TestCase):
                     self.pp.set_setting(self.repo, 'parallel-caps', value)
         self.assertFalse(self.settings_file().exists())
 
+    def test_auto_merge_setting_is_on_or_off_and_needs_no_metrics_consent(self):
+        for value in ('on', 'off'):
+            self.assertTrue(self.pp.valid_setting('auto-merge', value))
+        for value in ('', 'yes', 'On', 'true', ' on', None, 1):
+            self.assertFalse(self.pp.valid_setting('auto-merge', value))
+        with self.assertRaises(ValueError):  # no origin to bind (docs/specs/auto-merge.md)
+            self.pp.set_setting(self.repo, 'auto-merge', 'on')
+        (self.repo / '.git/config').write_text('[remote "origin"]\n\turl = https://github.com/acme/demo.git\n')
+        self.assertTrue(self.pp.set_setting(self.repo, 'auto-merge', 'on'))
+        self.assertEqual(self.stored()['auto-merge'], 'on')
+        import io
+        with mock.patch('os.getcwd', return_value=str(self.repo)), mock.patch('sys.stdout', new_callable=io.StringIO):
+            self.assertEqual(self.pp.main(['settings', '--set', 'auto-merge=off']), 0)
+            self.assertEqual(self.stored()['auto-merge'], 'off')
+            self.assertEqual(self.pp.main(['settings', '--clear', 'auto-merge']), 0)
+        self.assertNotIn('auto-merge', self.stored())
+
     def test_parallel_settings_need_no_metrics_consent_but_ledger_and_tasks_do(self):
         self.assertTrue(self.pp.set_setting(self.repo, 'parallel', '4'))
         self.assertEqual(self.stored()['parallel'], '4')

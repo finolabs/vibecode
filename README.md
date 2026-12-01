@@ -80,7 +80,7 @@ agy plugin install https://github.com/finolabs/vibecode
 
 ## How a change flows
 
-One request, from your words to a merged pull request: the router picks depth and gates, `delegate` hands the work to an agent, `checks` reruns the tests, reviewers of another model family post their verdicts, and the merge waits for your go and `merge_check.py`.
+One request, from your words to a merged pull request: the router picks depth and gates, `delegate` hands the work to an agent, `checks` reruns the tests, reviewers of another model family post their verdicts, and the merge waits for your go and `merge_check.py`, or, with auto-merge on (`/setup auto-merge`), for `merge_check.py` alone.
 
 <p align="center">
   <picture>

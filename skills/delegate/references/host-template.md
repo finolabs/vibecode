@@ -59,6 +59,10 @@ How many rework rounds `review-gate` runs before it hands the remaining findings
 
 Written only by `/setup roles` after its own question and preview. `yes (<YYYY-MM-DD>)` lets `merge_check.py --independent --fallback-family <family>` count same-family reviews outside an away lease when every other present family is positively out of quota, with the exact fallback reviewer line on each marker (`review-gate` "Who reviews"); `no`, a missing or malformed line, or a future date counts as no.
 
+- Auto-merge: off (<YYYY-MM-DD>)
+
+Written only by `/setup auto-merge` after its own question and preview. `on (<YYYY-MM-DD>)` lets the coordinator or the authoring session merge a pull request without asking when `merge_check.py --auto-merge` prints `AUTO-MERGE OK`; a repository's approved `auto-merge` project setting overrides it there. `off`, a missing or malformed line, or a future date counts as off.
+
 ## Quota probe
 
 - Quota probe: off

@@ -6,12 +6,13 @@ Typed by the user only.
 
 **When to use it.** The first time on a machine or in a repository, to turn on one feature, to check what is set up, or to change Delegation mode.
 
-**Type:** Claude Code `/finolabs-vibecode:setup` or `/setup`; Codex `$setup`; Antigravity `/setup`. Arguments: `[afk | checks | companions | compaction | delegation | metrics | project | quota | roles | instructions | doctor | scan | mode [args]]`.
+**Type:** Claude Code `/finolabs-vibecode:setup` or `/setup`; Codex `$setup`; Antigravity `/setup`. Arguments: `[afk | auto-merge | checks | companions | compaction | delegation | metrics | project | quota | roles | instructions | doctor | scan | mode [args]]`.
 
 ## Tips
 
 - `/setup doctor` is read-only: run it to see what is set up and what happens automatically.
 - `/setup <feature>` opens one feature, for example `afk`, `checks` or `metrics`. The older `/setup add <feature>` and `/setup check` were removed in 0.3.5 with no alias: `/setup add <x>` answers in one line that the syntax is now `/setup <x>`, and the read-only check is `/setup doctor`.
+- `/setup auto-merge` lets pull requests merge without asking you once `merge_check.py` passes, for your account or one repository (the repository's answer wins there). Both start off.
 - A plain sentence such as "install everything" never answers a consent question; each grant keeps its own question.
 - `/setup delegation` asks which helpers to use as one multiple-choice question built from the scan, then one picker per role.
 - On Claude Code, `/setup delegation` can also turn on the heavy-job gate after a shown preview: heavy commands such as `docker compose up` are then refused unless they run through `heavy_run.py`. Run it again after a plugin update.
