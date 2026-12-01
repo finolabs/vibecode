@@ -622,6 +622,12 @@
           "kind": "setup",
           "text": "Optional: let pull requests merge without asking you once merge_check.py passes, for your account or one repository. It stays off until you turn it on.",
           "setup": "/setup add auto-merge"
+        },
+        {
+          "id": "0.3.5/codex-installs",
+          "kind": "setup",
+          "text": "A second Codex account (a command such as codexfinos that sets its own CODEX_HOME) can be a helper of its own in the assignment matrix. Add it in setup; nothing changes until you do.",
+          "setup": "/setup add delegation"
         }
       ]
     }
