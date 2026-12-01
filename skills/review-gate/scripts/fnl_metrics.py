@@ -582,27 +582,31 @@ def prune(retention_days, at=None):
         except Exception:
             pass
         return
-    folder = state_dir()
-    for path in _regular_files(folder):
-        found = EVENT_FILE.match(path.name)
-        if not found:
-            continue
-        try:  # one damaged or oddly named file must not stop the rest
-            year, month = int(found.group(1)), int(found.group(2))
-            start = datetime(year, month, 1, tzinfo=timezone.utc)
-            end = datetime(year + month // 12, month % 12 + 1, 1, tzinfo=timezone.utc)
-            if end <= cutoff:
-                path.unlink(missing_ok=True)
-            elif start < cutoff:
-                lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-                kept = [line for line in lines if (_line_ts(line) or keep_from) >= keep_from]
-                if len(kept) != len(lines):
-                    atomic_write(path, "".join(line + "\n" for line in kept))
-        except (ValueError, OSError):
-            continue
-    for path in _regular_files(folder / "markers"):
-        if path.lstat().st_mtime < stale:
-            path.unlink(missing_ok=True)
+    folder = _open_store()  # the override store, also only through its own checked descriptor; a refusal raises
+    if folder is None:
+        return
+    try:
+        _prune_event_files(folder, cutoff, keep_from)
+        _marker_pass(folder, lambda info: info.st_mtime < stale, CANONICAL_PURGE_BOUND, [0])
+    finally:
+        os.close(folder)
+
+
+def _open_store():
+    """A descriptor of state_dir() opened no-follow and owner-checked, or None when it is absent.
+    A symlinked or unsafe folder raises ValueError. The caller closes it."""
+    try:
+        fd = os.open(state_dir(), os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    except OSError as error:  # a link gives ELOOP or ENOTDIR by platform: refused, never followed
+        raise ValueError("store folder refused") from error
+    try:
+        dr._directory(fd)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
 
 def read_events():
@@ -658,8 +662,8 @@ def purge_store():
     checked descriptor; a symlinked or unsafe canonical folder, or the entry bound reached, raises
     ValueError so the purge reports itself incomplete.
     """
+    counter = [0]
     if _store_state() == "same":
-        counter = [0]
         try:
             with dr.data_folder("state") as folder:  # opened once, owner-checked; a link or unsafe folder raises
                 complete = _purge_folder(folder, counter)
@@ -668,11 +672,16 @@ def purge_store():
         if not complete:
             raise ValueError("canonical purge incomplete")
         return counter[0]
-    folder, removed = state_dir(), 0
-    for path in [p for p in _regular_files(folder) if EVENT_FILE.match(p.name) or p.name in CANONICAL_FILES] + _regular_files(folder / "markers"):
-        path.unlink()
-        removed += 1
-    return removed
+    folder = _open_store()  # the override store: opened no-follow and owner-checked; a link or unsafe folder raises
+    if folder is None:
+        return 0
+    try:
+        complete = _purge_folder(folder, counter)
+    finally:
+        os.close(folder)
+    if not complete:
+        raise ValueError("store purge incomplete")
+    return counter[0]
 
 
 def canonical_extra():

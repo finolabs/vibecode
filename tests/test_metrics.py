@@ -722,6 +722,25 @@ class MetricsTest(unittest.TestCase):
                 self.assertEqual(sorted(p.name for p in real.iterdir()), ["errors.count", "events-2026-11.jsonl", "markers"])
                 self.assertTrue((real / "markers/sess-1").exists())
 
+    def test_an_override_link_to_a_refused_canonical_store_touches_nothing(self):
+        real = Path(self.tmp.name) / "real-state"
+        (real / "markers").mkdir(parents=True, mode=0o700)
+        for name in ("events-2026-01.jsonl", "errors.count", "markers/sess-1"):
+            (real / name).write_text("x")
+            os.utime(real / name, (0, 0))
+        self.dir.parent.mkdir(parents=True, exist_ok=True)
+        self.dir.symlink_to(real)  # the canonical store is a link, so it is refused
+        other = Path(self.tmp.name) / "other-link"
+        other.symlink_to(real)  # a distinct link: the no-follow identities differ
+        os.environ["FNL_STATE_DIR"] = str(other)
+        self.assertEqual(m._store_state(), "other")
+        with self.assertRaises(ValueError):  # refused, never followed
+            m.prune(30, at=datetime(2027, 6, 1, tzinfo=timezone.utc))
+        with self.assertRaises(ValueError):  # refused, so the purge reports itself incomplete
+            m.purge_store()
+        self.assertEqual(sorted(p.name for p in real.iterdir()), ["errors.count", "events-2026-01.jsonl", "markers"])
+        self.assertTrue((real / "markers/sess-1").exists())
+
     def test_prune_runs_one_pass_for_one_store(self):
         self.consent()
         with mock.patch.object(m, "_prune_event_files") as extra:
@@ -764,14 +783,7 @@ class MetricsTest(unittest.TestCase):
     def test_an_unreadable_override_still_lets_the_canonical_pass_run_first(self):
         self.split_store()
         self.old_months(self.dir)
-        real = m._regular_files
-
-        def regular(folder):
-            if Path(folder) == Path(os.environ["FNL_STATE_DIR"]):
-                raise PermissionError
-            return real(folder)
-
-        with mock.patch.object(m, "_regular_files", side_effect=regular), self.assertRaises(PermissionError):
+        with mock.patch.object(m, "_open_store", side_effect=PermissionError), self.assertRaises(PermissionError):
             m.prune(30, at=self.LATER)
         self.assertFalse((self.dir / "events-2026-01.jsonl").exists())
 

@@ -1630,28 +1630,14 @@ class PurgeStoresTest(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.canonical.iterdir()), ["consent.json", "markers"])
 
     def test_an_unreadable_override_still_purges_the_default_state_folder(self):
-        real = self.fm._regular_files
-
-        def regular(folder):
-            if Path(folder) == self.override:
-                raise PermissionError
-            return real(folder)
-
-        with mock.patch.object(self.fm, "_regular_files", side_effect=regular):
+        with mock.patch.object(self.fm, "_open_store", side_effect=PermissionError):
             lines = self.purge()
         self.assertEqual(lines, ["purge: removed 4 files", RefreshTest.STATE_LINE])
         self.assertEqual(sorted(p.name for p in self.canonical.iterdir()), ["consent.json", "markers"])
         self.assertEqual(list((self.canonical / "markers").iterdir()), [])
 
     def test_prune_under_the_override_trims_the_default_folder_before_the_error(self):
-        real = self.fm._regular_files
-
-        def regular(folder):
-            if Path(folder) == self.override:
-                raise PermissionError
-            return real(folder)
-
-        with mock.patch.object(self.fm, "_regular_files", side_effect=regular), self.assertRaises(PermissionError):
+        with mock.patch.object(self.fm, "_open_store", side_effect=PermissionError), self.assertRaises(PermissionError):
             self.fm.prune(30, at=datetime(2026, 12, 15, tzinfo=timezone.utc))
         self.assertFalse((self.canonical / "events-2026-01.jsonl").exists())
 
