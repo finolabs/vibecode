@@ -61,6 +61,15 @@ MATRIX = """## Assignment matrix
 """
 
 
+def picked(result):
+    """The pick itself (agent, the matrix's model or default, fallback) without the printed model and effort."""
+    answer = [f"{agent} {model or 'default'}" + (" quota-fallback" if agent in result.fallbacks else "")
+              for agent, model in result.survivors] or ["no preference: use the strength table"]
+    if result.state == "invalid":
+        answer.append("matrix invalid")
+    return (answer + [f"drop {agent}: {reason}" for agent, reason in result.drops])[:5]
+
+
 def host(matrix=MATRIX, agy="yes"):
     return MACHINE + REACH.format(agy=agy) + matrix
 
@@ -85,7 +94,11 @@ class PickTest(unittest.TestCase):
     def test_ordering_follows_matrix_lines_and_models(self):
         result = self.pick()
         self.assertEqual(result.survivors, [("claude", None), ("claudework", "claude-opus-5-5"), ("codex", None)])
-        self.assertEqual(self.rp.lines(result), ["claude default", "claudework claude-opus-5-5", "codex default"])
+        self.assertEqual(picked(result), ["claude default", "claudework claude-opus-5-5", "codex default"])
+        self.assertEqual(self.rp.lines(result), [
+            "claude claude-opus-5-5 effort=medium why=matrix-implement-3,level-3 reason-required",
+            "claudework claude-opus-5-5 effort=medium why=matrix-model,level-3 reason-required",
+            "codex gpt-6.2-sol effort=medium why=matrix-implement-3,level-3"])
 
     def test_only_agents_listing_the_type_are_candidates(self):
         result = self.pick(work_type="image-generation", level=2)
@@ -214,7 +227,10 @@ class PickTest(unittest.TestCase):
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--type", "frontend", "--level", "3"])
         self.assertEqual(code, 0)
-        self.assertEqual(output.getvalue(), "claude default\nclaudework claude-opus-5-5\ncodex default\n")
+        self.assertEqual(output.getvalue(),
+                         "claude claude-opus-5-5 effort=medium why=matrix-implement-3,level-3 reason-required\n"
+                         "claudework claude-opus-5-5 effort=medium why=matrix-model,level-3 reason-required\n"
+                         "codex gpt-6.2-sol effort=medium why=matrix-implement-3,level-3\n")
         self.assertNotIn("subprocess", SCRIPT.read_text())
         self.assertNotIn("socket", SCRIPT.read_text())
 
@@ -244,7 +260,10 @@ class CommandTest(unittest.TestCase):
         (self.root / "host.md").write_text(host())
         result = self.run_pick("--type", "frontend", "--level", "5", "--author", "codex")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "claude default\nclaudework claude-opus-5-5\ndrop codex: level 5 outside 1-4\n")
+        self.assertEqual(result.stdout,
+                         "claude claude-opus-5-5 effort=high why=matrix-implement-5,level-5 reason-required\n"
+                         "claudework claude-opus-5-5 effort=high why=matrix-model,level-5 reason-required\n"
+                         "drop codex: level 5 outside 1-4\n")
         self.assertNotIn(self.dir.name, result.stdout + result.stderr)
 
     def test_without_host_config_no_preference(self):
@@ -254,9 +273,9 @@ class CommandTest(unittest.TestCase):
 
 
 OWNER_LINE = ("- antigravity: levels 1-5; works on design, video, image-generation, transcription; models "
-              "gemini-4-argon-high then gemini-3.8-flash-high for security-review | gemini-4-hydrogen-high for design, "
-              "video, three-d, image-generation, levels 4-5 | gemini-4-argon-high for implement, levels 4-5 | "
-              "gemini-3.8-flash-high for code-review | gemini-3.8-flash-high for levels 3-4; roles security-review, "
+              "claude-opus-5-5-high then gemini-4-neon-high for security-review | gemini-4-hydrogen-high for design, "
+              "video, three-d, image-generation, levels 4-5 | claude-opus-5-5-high for implement, levels 4-5 | "
+              "gemini-4-neon-high for code-review | gemini-4-neon-high for levels 3-4; roles security-review, "
               "navigator")
 OWNER = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n"
          "- codex: levels 1-5; model gpt-codex-9; roles code-review\n" + OWNER_LINE + "\n\n")
@@ -277,16 +296,16 @@ class ModelsTest(unittest.TestCase):
         self.rp = load()
 
     def lines(self, kind="implement", work_type=None, level=3, quota=(), matrix=OWNER):
-        return self.rp.lines(self.rp.pick(host(matrix), work_type, level, quota_lines=list(quota), kind=kind))
+        return picked(self.rp.pick(host(matrix), work_type, level, quota_lines=list(quota), kind=kind))
 
-    def test_security_review_uses_argon_then_flash_when_argon_is_out(self):
-        self.assertEqual(self.lines("security-review"), ["codex gpt-codex-9", "antigravity gemini-4-argon-high"])
-        self.assertEqual(self.lines("security-review", quota=agy(argon=3, gemini=60)),
-                         ["codex gpt-codex-9", "antigravity gemini-3.8-flash-high quota-fallback"])
+    def test_security_review_falls_back_when_its_first_pool_is_out(self):
+        self.assertEqual(self.lines("security-review"), ["codex gpt-codex-9", "antigravity claude-opus-5-5-high"])
+        self.assertEqual(self.lines("security-review", quota=agy(claude_gpt=3, gemini=60)),
+                         ["codex gpt-codex-9", "antigravity gemini-4-neon-high quota-fallback"])
 
     def test_model_chosen_per_kind_type_and_level(self):
-        self.assertIn("antigravity gemini-4-argon-high", self.lines("implement", level=4))
-        self.assertIn("antigravity gemini-3.8-flash-high", self.lines("code-review", level=2))
+        self.assertIn("antigravity claude-opus-5-5-high", self.lines("implement", level=4))
+        self.assertIn("antigravity gemini-4-neon-high", self.lines("code-review", level=2))
         self.assertEqual(self.lines("implement", "design", 4), ["antigravity gemini-4-hydrogen-high"])
         self.assertIn("antigravity default", self.lines("implement", level=2))
 
@@ -298,33 +317,37 @@ class ModelsTest(unittest.TestCase):
 
     def test_kind_never_filters_candidates(self):
         # codex holds code-review, antigravity none: both are printed, in line order.
-        self.assertEqual(self.lines("code-review"), ["codex gpt-codex-9", "antigravity gemini-3.8-flash-high"])
+        self.assertEqual(self.lines("code-review"), ["codex gpt-codex-9", "antigravity gemini-4-neon-high"])
         self.assertEqual(self.lines("advisor"), ["codex gpt-codex-9", "antigravity default"])
 
     def test_pick_without_type_runs_from_the_command_line(self):
         with mock.patch.object(self.rp, "host_text", return_value=host(OWNER)), \
-                mock.patch.object(self.rp, "quota_lines", return_value=agy(argon=3, gemini=60)):
+                mock.patch.object(self.rp, "quota_lines", return_value=agy(claude_gpt=3, gemini=60)):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--kind", "security-review", "--level", "3"])
         self.assertEqual(code, 0)
-        self.assertEqual(output.getvalue(), "codex gpt-codex-9\nantigravity gemini-3.8-flash-high quota-fallback\n")
+        # The pinned -high suffix is held to the level-3 ceiling and printed at medium.
+        self.assertEqual(output.getvalue(), "codex gpt-codex-9 effort=medium why=matrix-model,level-3\n"
+                         "antigravity gemini-4-neon-medium effort=medium why=matrix-model,model-suffix,capped"
+                         " reason-required quota-fallback\n")
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             self.rp.main(["pick", "--kind", "reviewing", "--level", "3"])
 
     def test_final_model_out_of_quota_drops_the_agent(self):
-        self.assertIn("drop antigravity: out of quota", self.lines("security-review", quota=agy(argon=3, gemini=2)))
-        self.assertIn("drop antigravity: out of quota", self.lines("code-review", quota=agy(argon=60, gemini=2)))
-        self.assertIn("antigravity gemini-3.8-flash-high", self.lines("code-review", quota=agy(argon=3, gemini=60)))
-        self.assertIn("antigravity gemini-4-argon-high", self.lines("security-review", quota=agy(argon=60, gemini=2)))
-        # A default choice needs every pool.
-        self.assertIn("drop antigravity: out of quota", self.lines("advisor", quota=agy(argon=60, claude_gpt=2)))
+        self.assertIn("drop antigravity: out of quota", self.lines("security-review", quota=agy(claude_gpt=3, gemini=2)))
+        self.assertIn("drop antigravity: out of quota", self.lines("code-review", quota=agy(claude_gpt=60, gemini=2)))
+        self.assertIn("antigravity gemini-4-neon-high", self.lines("code-review", quota=agy(claude_gpt=3, gemini=60)))
+        self.assertIn("antigravity claude-opus-5-5-high", self.lines("security-review", quota=agy(claude_gpt=60, gemini=2)))
+        # With no rule, quota is judged on the model the line prints (the advisor cell, Neon, in the gemini pool).
+        self.assertIn("drop antigravity: out of quota", self.lines("advisor", quota=agy(claude_gpt=60, gemini=2)))
+        self.assertIn("antigravity default", self.lines("advisor", quota=agy(claude_gpt=2, gemini=60)))
 
     def test_rate_limit_marker_drops_whatever_the_pools_say(self):
         now = datetime.now(timezone.utc)
         marker = (f"Quota agy: rate-limit marker {stamp(now - timedelta(minutes=5))}; "
                   f"out of quota until {stamp(now + timedelta(hours=1))} (advisory)")
-        self.assertIn("drop antigravity: out of quota", self.lines("security-review", quota=[marker] + agy(argon=60, gemini=60)))
+        self.assertIn("drop antigravity: out of quota", self.lines("security-review", quota=[marker] + agy(claude_gpt=60, gemini=60)))
 
     def test_then_never_applies_to_other_families(self):
         matrix = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n"
@@ -334,8 +357,116 @@ class ModelsTest(unittest.TestCase):
                          ["no preference: use the strength table", "drop codex: out of quota"])
 
     def test_without_rules_behavior_is_unchanged(self):
-        self.assertEqual(self.rp.lines(self.rp.pick(host(), "frontend", 3, kind="security-review")),
+        self.assertEqual(picked(self.rp.pick(host(), "frontend", 3, kind="security-review")),
                          ["claude default", "claudework claude-opus-5-5", "codex default"])
+
+    def test_model_and_effort_come_from_the_owner_matrix(self):
+        # Owner decision, 01/12/2026 (models.md "Matrix"): the cell of kind, family and level; a pin keeps its model
+        # and takes the cell's effort; a removed or excluded pin is replaced by the cell.
+        c = self.rp.choice
+        self.assertEqual(c("claude", None, "implement", 1), ("claude-haiku-5-5", "low", "matrix-implement-1,level-1", False))
+        self.assertEqual(c("claude", None, "implement", 2)[:2], ("claude-sonnet-5-5", "medium"))
+        self.assertEqual(c("claude", None, "implement", 3, "frontend")[:2], ("claude-opus-5-5", "medium"))
+        self.assertEqual(c("claudework", "claude-opus-5-5", "implement", 2),
+                         ("claude-opus-5-5", "medium", "matrix-model,level-2", True))
+        self.assertEqual(c("claude", None, "implement", 5)[:2], ("claude-opus-5-5", "high"))
+        self.assertEqual(c("codex", None, "implement", 2), ("gpt-6.2-sol", "low", "matrix-implement-2,level-2", False))
+        self.assertEqual(c("codex", None, "code-review", 4)[:2], ("gpt-6.2-sol", "high"))
+        self.assertEqual(c("codex", None, "implement", 5)[:2], ("gpt-6.2-astra", "high"))
+        self.assertEqual(c("codex", None, "implement", 2, "transcription")[:2], ("gpt-6.1-terra", "low"))
+        self.assertEqual(c("codex", "gpt-6-luna", "code-review", 2)[:3],
+                         ("gpt-6.1-terra", "medium", "excluded-pin,matrix-code-review-2,level-2"))
+        self.assertEqual(c("codex", None, "mechanical", 1)[:2], ("gpt-6-luna", "low"))
+        self.assertEqual(c("antigravity", None, "implement", 3), ("gemini-4-hydrogen-medium", "medium", "matrix-implement-3,level-3", False))
+        self.assertEqual(c("antigravity", None, "implement", 4)[:2], ("gemini-pro-orchestrator-neon", "planner"))
+        self.assertEqual(c("antigravity", None, "security-review", 4)[:2], ("gemini-4-carbon-medium", "medium"))
+        self.assertEqual(c("antigravity", "gemini-4-argon-high", "docs-review", 1)[:2], ("gemini-4-hydrogen-low", "low"))
+        self.assertEqual(c("antigravity", "gemini-4-hydrogen-medium", "implement", 5),
+                         ("gemini-4-hydrogen-medium", "medium", "matrix-model,model-suffix", False))
+        self.assertEqual(c("antigravity", "app", "implement", 3), ("app", "app", "matrix-model,app-effort", False))
+        self.assertEqual(c("zcode", None, "implement", 3), ("default", "none", "no-effort-flag", False))
+        self.assertEqual(c("claude", None, "navigator", 2)[:2], ("claude-sonnet-5-5", "low"))
+
+    def test_first_dispatch_effort_ceiling_and_retry(self):
+        # Owner direction, 01/12/2026: medium up to level 3, high at 4-5, xhigh only on a retry after high.
+        c = self.rp.choice
+        for kind in self.rp.MATRIX:
+            for name in ("claude", "codex", "antigravity"):
+                for level in range(1, 6):
+                    effort = c(name, None, kind, level)[1]
+                    allowed = ("low", "medium", "planner") if level <= 3 else ("low", "medium", "high", "planner")
+                    self.assertIn(effort, allowed, (kind, name, level))
+        self.assertEqual(c("codex", None, "code-review", 4, retry=True)[:3],
+                         ("gpt-6.2-sol", "xhigh", "matrix-code-review-4,level-4,retry"))
+        self.assertEqual(c("codex", None, "code-review", 3, retry=True)[:2], ("gpt-6.2-sol", "high"))
+        self.assertEqual(c("antigravity", None, "code-review", 5, retry=True)[:2], ("gemini-4-carbon-high", "high"))
+        self.assertEqual(c("antigravity", None, "code-review", 4, retry=True)[:2], ("gemini-4-neon-xhigh", "xhigh"))
+        self.assertEqual(c("codex", None, "mechanical", 2, retry=True)[:2], ("gpt-6-luna", "low"))
+        # A pinned suffix above the ceiling is printed at the ceiling.
+        self.assertEqual(c("antigravity", "gemini-4-neon-xhigh", "code-review", 4),
+                         ("gemini-4-neon-high", "high", "matrix-model,model-suffix,capped", True))
+        self.assertEqual(c("antigravity", "gemini-4-neon-max", "code-review", 2)[:2], ("gemini-4-neon-medium", "medium"))
+        # A suffixless pin carries the routed effort in its id, the only place Antigravity reads it.
+        self.assertEqual(c("antigravity", "gemini-4-neon", "code-review", 4),
+                         ("gemini-4-neon-high", "high", "matrix-model,level-4,suffix-added", True))
+        self.assertEqual(c("antigravity", "gemini-4-hydrogen", "implement", 2)[:2], ("gemini-4-hydrogen-medium", "medium"))
+        # Implementation levels 4-5 name an orchestrator; a pinned model there still carries the routed effort.
+        self.assertEqual(c("antigravity", "gemini-4-hydrogen", "implement", 4),
+                         ("gemini-4-hydrogen-high", "high", "matrix-model,level-4,suffix-added", True))
+        self.assertEqual(c("antigravity", "gemini-4-hydrogen", "implement", 5)[:2], ("gemini-4-hydrogen-high", "high"))
+        self.assertEqual(c("antigravity", "gemini-4-neon-xhigh", "implement", 5)[:2], ("gemini-4-neon-high", "high"))
+        self.assertEqual(c("antigravity", "gemini-pro-orchestrator", "implement", 5)[:2], ("gemini-pro-orchestrator", "planner"))
+
+    def test_plan_row_is_the_owner_s(self):
+        # Owner decision, 01/12/2026: Opus from level 3 on Claude Code.
+        c = self.rp.choice
+        self.assertEqual(c("claude", None, "plan", 2)[:2], ("claude-sonnet-5-5", "medium"))
+        self.assertEqual(c("claude", None, "plan", 3)[:2], ("claude-opus-5-5", "medium"))
+        self.assertEqual(c("codex", None, "plan", 2)[:2], ("gpt-6.2-sol", "low"))
+        self.assertEqual(c("codex", None, "plan", 3)[:2], ("gpt-6.2-sol", "medium"))
+        self.assertEqual(c("antigravity", None, "plan", 2)[:2], ("gemini-4-hydrogen-medium", "medium"))
+        self.assertEqual(c("antigravity", None, "plan", 3)[:2], ("gemini-4-neon-medium", "medium"))
+        self.assertEqual(c("antigravity", None, "plan", 5)[:2], ("gemini-4-carbon-high", "high"))
+        lines = self.rp.lines(self.rp.pick(host(PLAN), None, 2, kind="plan"))
+        self.assertEqual(lines, ["claude claude-sonnet-5-5 effort=medium why=matrix-plan-2,level-2",
+                                 "codex gpt-6.2-sol effort=low why=matrix-plan-2,level-2",
+                                 "drop claudework: level 2 outside 3-5"])
+        lines = self.rp.lines(self.rp.pick(host(PLAN), None, 3, kind="plan"))
+        self.assertEqual(lines, ["claudework claude-opus-5-5 effort=medium why=matrix-model,level-3 reason-required",
+                                 "claude claude-opus-5-5 effort=medium why=matrix-plan-3,level-3 reason-required",
+                                 "codex gpt-6.2-sol effort=medium why=matrix-plan-3,level-3"])
+
+    def test_exclusions_cover_every_accepted_alias(self):
+        c = self.rp.choice
+        for pin in ("gemini-4-argon", "gemini-4-argon-low", "gemini-3.8-flash", "gemini-pro-orchestrator-argon",
+                    "gpt-oss-120b-medium"):
+            self.assertTrue(c("antigravity", pin, "implement", 2)[2].startswith("excluded-pin"), pin)
+        self.assertEqual(c("zcode", "gpt-oss-120b-medium", "implement", 3), ("default", "none", "excluded-pin,no-effort-flag", False))
+        self.assertEqual(c("zcode", "glm-5", "implement", 3), ("glm-5", "none", "matrix-model,no-effort-flag", False))
+
+    def test_quota_and_rank_follow_the_printed_model(self):
+        argon = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n"
+                 "- antigravity: levels 1-5; model gemini-4-argon-high\n\n")
+        # The excluded Argon pin prints Neon, so the gemini pool decides, not the legacy argon pool.
+        result = self.rp.pick(host(argon), None, 3, quota_lines=agy(argon=3, gemini=60), kind="security-review")
+        self.assertEqual(self.rp.lines(result),
+                         ["antigravity gemini-4-neon-medium effort=medium why=excluded-pin,matrix-security-review-3,level-3"
+                          " reason-required"])
+        self.assertEqual(self.rp.rank(result, "antigravity", "gemini-4-neon-medium"), (1, None))
+        self.assertEqual(self.rp.rank(result, "antigravity", "gemini-4-argon-high")[0], 0)
+        self.assertIn("drop antigravity: out of quota",
+                      self.rp.lines(self.rp.pick(host(argon), None, 3, quota_lines=agy(argon=60, gemini=3),
+                                                 kind="security-review")))
+
+    def test_mechanical_kind_runs_from_the_command_line(self):
+        with mock.patch.object(self.rp, "host_text", return_value=host(OWNER)), \
+                mock.patch.object(self.rp, "quota_lines", return_value=[]):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                code = self.rp.main(["pick", "--kind", "mechanical", "--level", "1"])
+        self.assertEqual(code, 0)
+        self.assertEqual(output.getvalue(), "codex gpt-codex-9 effort=low why=matrix-model,level-1\n"
+                         "antigravity gemini-4-hydrogen-low effort=low why=matrix-mechanical-1,level-1\n")
 
     def test_invalid_rule_means_no_route(self):
         broken = OWNER.replace("for code-review", "for reviewing")
@@ -356,7 +487,7 @@ class PlanKindTest(unittest.TestCase):
         self.rp = load()
 
     def lines(self, kind="plan", level=3, quota=(), matrix=PLAN):
-        return self.rp.lines(self.rp.pick(host(matrix), None, level, quota_lines=list(quota), kind=kind))
+        return picked(self.rp.pick(host(matrix), None, level, quota_lines=list(quota), kind=kind))
 
     def test_holder_goes_first_with_its_plan_model(self):
         self.assertEqual(self.lines(), ["claudework claude-opus-5-5", "claude default", "codex default"])
@@ -382,7 +513,9 @@ class PlanKindTest(unittest.TestCase):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--kind", "plan", "--level", "4"])
-        self.assertEqual((code, output.getvalue()), (0, "claudework claude-opus-5-5\nclaude default\ncodex default\n"))
+        self.assertEqual((code, output.getvalue()), (0, "claudework claude-opus-5-5 effort=medium why=matrix-model,level-4 reason-required\n"
+                            "claude claude-opus-5-5 effort=medium why=matrix-plan-4,level-4 reason-required\n"
+                            "codex gpt-6.2-sol effort=high why=matrix-plan-4,level-4 reason-required\n"))
 
 
 if __name__ == "__main__":

@@ -435,7 +435,7 @@ class StateBlockTest(SyntheticStateTest):
                   "## Agent roles\n- code review: codex\n- security review: claude\n- judge: jev\n")
         matrix = ("## Assignment matrix\n- Consent: yes (2026-11-09)\n- Judge: host\n"
                   "- codex: levels 1-5; roles security-review\n- claudezz: levels 1-3; roles navigator\n")
-        line = "Assignments: 2 agents set; run route_pick.py before a dispatch\n"
+        line = "Assignments: 2 agents set; dispatch with route_pick.py's model and effort\n"
         # Valid: the matrix alone decides, a role it leaves out stays unassigned, and the fixed line follows the roles.
         self.write("host.md", legacy + matrix)
         state = self.state()

@@ -127,11 +127,35 @@ Models per kind of work (the `models` field, `route_pick.py pick --kind`, and qu
 candidates for a task, at most five lines, from the matrix and local state only: an agent whose levels do not contain the
 level is dropped, an agent the host config marks unreachable from this coordinator is dropped, one whose cached quota
 reading says out of quota is dropped, with `--author` the independent-review rule drops the author's own family, and
-each survivor prints as `<agent> <model or default>` in preference order with the reason for every drop on one short line
-each. No answer (nothing survives or the matrix is missing) prints `no preference: use the strength table`. It runs no
+each survivor prints as `<agent> <model> effort=<level> why=<reason>[ reason-required][ quota-fallback]` in preference
+order with the reason for every drop on one short line each. No answer (nothing survives or the matrix is missing) prints `no preference: use the strength table`. It runs no
 program, reads no repository, makes no network call and prints no path. `route.md` replaces its prose on levels and
 strength overrides with the command, so the coordinator reads the answer instead of the rules (advisory, agent
 judgment, to run it before each dispatch; the script computes the answer exactly).
+
+Model and effort per dispatch (owner decisions, 30/11/2026 and 01/12/2026; Fio approved the model and effort matrix on
+01/12/2026): both are chosen from the work, never inherited from the coordinator's session or left at a high default,
+and every shipped command form and agent definition passes them explicitly. `route_pick.py` holds the owner's matrix
+(`MATRIX`, kept in step with the `delegate` capability map, section "Matrix"): for each kind (`implement`, the review
+kinds, `navigator`, `advisor`, `plan`, and the route_pick-only `mechanical` for re-posts and chores), each family and each level
+1-5, one model and one effort. A survivor prints that cell, with two exceptions: a model the matrix line pins (a
+`model`, or a `models` rule for the kind, type and level) stays, so a pinned Opus for an install's main implementation
+is valid, and only its effort comes from the cell, or from the model's own suffix (Antigravity's `-low` to `-xhigh`);
+and a pinned model the capability map excludes (removed, not selectable, dominated, Luna outside mechanical work) is
+replaced by the cell, marked `excluded-pin`. Claude Code frontend, design, video and 3D implementation at level 3 takes
+Opus at `medium`, and Codex transcription takes Terra at `low` (Sol at `medium` from level 4). A family without a model
+or effort flag (ZCode) prints its matrix model or `default` with `effort=none`, Antigravity's `model app` prints
+`effort=app`, and an orchestrator prints `effort=planner`. `why=` names both sources (`matrix-model`,
+`matrix-<kind>-<level>` or `excluded-pin,...`, then `level-<n>` or `model-suffix`); `reason-required` marks a
+frontier-tier model or an effort of `high` or above, whose dispatch line and ledger label state the reason. `plan` has its
+own row (owner decision, 01/12/2026: Opus from level 3 on Claude Code, because a spec error compounds into every later
+step and planning is mostly input tokens). Effort ceiling (owner direction, 01/12/2026, governing any cell): a first
+dispatch runs at `medium` at most up to level 3 and `high` at most at levels 4-5, for a cell and for a pinned suffix
+alike (`why=` adds `capped`); `pick --retry`, after a run at the printed effort fell short, steps it up once, to `xhigh`
+only after `high` (`why=` adds `retry`), and mechanical work never steps up. Quota is judged on the printed model (an
+excluded pin's replacement or the cell), after a rule's `then` on Antigravity, in `route_pick.py` and in
+`review_route.py`, whose Antigravity review cells all read the gemini pool. The ledger's ranking compares the dispatched
+model with the printed one, so following the second word never puts a dispatch off the preferred set.
 
 ## Compliance and token cost
 
@@ -149,7 +173,7 @@ judgment, to run it before each dispatch; the script computes the answer exactly
 - `ledger.py summary` shows, per agent, the share of dispatches at rank 1, at a lower rank and outside the set, counted only over the dispatches that recorded a `pick_rank` (an older dispatch or one started without a type and level has none and is left out of the denominator, never counted as outside the set), together with how many were left out, so an
   ignored preference is visible; `status` may show it. The enforcer of the choice stays agent judgment (advisory); the
   script enforces the computation and the record.
-- Session start prints one fixed line, `Assignments: <n> agents set; run route_pick.py before a dispatch`, about 20 tokens,
+- Session start prints one fixed line, `Assignments: <n> agents set; dispatch with route_pick.py's model and effort`, about 20 tokens,
   instead of the roles summary only; the roles summary stays.
 - Expected cost: about 100 tokens per decision instead of about 5k of reading, and 20 tokens per session. These are
   estimates from the sizes above; the code pull request measures them with the real files.

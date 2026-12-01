@@ -347,8 +347,12 @@ class ModelQuotaTest(unittest.TestCase):
         self.assertEqual(self.families(self.agy(argon=3, gemini=60)), ("antigravity", "antigravity"))
         self.assertNotIn("antigravity", route.review_blocked(host() + owner(), self.agy(argon=3, gemini=60), "security-review"))
 
-    def test_gemini_alone_depleted_moves_code_review_only(self):
-        self.assertEqual(self.families(self.agy(argon=60, gemini=3)), ("codex", "antigravity"))
+    def test_gemini_depleted_moves_both_reviews(self):
+        # The excluded Argon and Flash pins print a Gemini review cell, so the gemini pool decides both kinds.
+        self.assertEqual(self.families(self.agy(argon=60, gemini=3)), ("codex", "codex"))
+        hydrogen = owner().replace("gemini-4-argon-high then gemini-3.8-flash-high for security-review",
+                                   "claude-opus-5-5-high for security-review")
+        self.assertEqual(self.families(self.agy(claude_gpt=60, gemini=3), hydrogen), ("codex", "antigravity"))
 
     def test_both_depleted_or_a_marker_drops_it(self):
         self.assertEqual(self.families(self.agy(argon=3, gemini=3)), ("codex", "codex"))
@@ -357,23 +361,25 @@ class ModelQuotaTest(unittest.TestCase):
                   f"out of quota until {qp.stamp(now + timedelta(hours=1))} (advisory)")
         self.assertEqual(self.families([marker] + self.agy(argon=60, gemini=60)), ("codex", "codex"))
 
-    def test_default_choice_needs_every_pool(self):
+    def test_default_choice_reads_the_review_cell_pool(self):
         text = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n- codex: levels 1-5; roles navigator\n"
                 "- antigravity: levels 1-5; models gemini-4-argon-high for implement; roles code-review, security-review\n")
-        self.assertEqual(self.families(self.agy(argon=60, gemini=60, other=3), text), ("codex", "codex"))
-        self.assertEqual(self.families(self.agy(argon=60, gemini=60), text), ("antigravity", "antigravity"))
+        self.assertEqual(self.families(self.agy(argon=60, gemini=60, other=3), text), ("antigravity", "antigravity"))
+        self.assertEqual(self.families(self.agy(argon=60, gemini=3), text), ("codex", "codex"))
 
     def test_level_bound_rule_needs_the_level(self):
         text = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n- codex: levels 1-5; roles navigator\n"
                 "- antigravity: levels 1-5; models gemini-3.8-flash-high for code-review, levels 3-4; roles code-review\n")
         lines = self.agy(argon=3, gemini=60)
         self.assertEqual(route.route("claude", host() + text, lines, kinds=("code",), level=3)[0][0], "antigravity")
-        # Without a level the rule cannot match, so the default needs every pool.
-        self.assertEqual(route.route("claude", host() + text, lines, kinds=("code",))[0][0], "codex")
+        # Without a level the rule cannot match, so the review cell's gemini pool decides.
+        self.assertEqual(route.route("claude", host() + text, lines, kinds=("code",))[0][0], "antigravity")
+        self.assertEqual(route.route("claude", host() + text, self.agy(argon=60, gemini=3), kinds=("code",))[0][0], "codex")
 
-    def test_without_rules_behavior_is_unchanged(self):
+    def test_without_rules_the_review_cell_pool_decides(self):
         text = matrix(code="antigravity", security="antigravity", navigator="codex")
-        self.assertEqual(self.families(self.agy(argon=3, gemini=60), text), ("codex", "codex"))
+        self.assertEqual(self.families(self.agy(argon=3, gemini=60), text), ("antigravity", "antigravity"))
+        self.assertEqual(self.families(self.agy(argon=60, gemini=3), text), ("codex", "codex"))
         self.assertEqual(route.blocked_families(self.agy(argon=3, gemini=60)), {"antigravity"})
 
     def test_invalid_rule_routes_nothing(self):

@@ -2,6 +2,7 @@
 name: navigator
 description: Checks whether a project or spec is on course, drifting or abandoned against confirmed anchors, with evidence and up to three steering options and their costs. Use when a user story closes, before a release is cut, when a spec status changes, or on request.
 model: inherit
+effort: medium
 disallowedTools: [Write, Edit, NotebookEdit]
 ---
 
@@ -10,7 +11,8 @@ disallowedTools: [Write, Edit, NotebookEdit]
 Check recent work against stated anchors. Decide nothing and leave files as found.
 The host denies `Write`, `Edit` and `NotebookEdit`; avoiding mutations through other
 tools is advisory (agent judgment). Use the configured `navigator` family and fast
-model tier (advisory, agent judgment); `model: inherit` stays portable across hosts.
+model tier (advisory, agent judgment); `model: inherit` stays portable across hosts,
+and `effort: medium` keeps it off the parent's effort on Claude Code (enforcer: the host).
 Milestone triggering is advisory (agent judgment), with no hook.
 
 ## Inputs
