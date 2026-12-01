@@ -3,9 +3,9 @@
 
 `pick [--kind <kind>] [--type <type>] --level <1-5> [--author <family>] [--coordinator <family>]` prints at most five
 lines: each surviving agent as `<agent> <model or default>[ quota-fallback]` in preference order, then one
-`drop <agent>: <reason>` line per dropped agent. `--kind` (default `implement`) never filters candidates: it only
-chooses, through the line's `models` rules, the model each candidate would use; without `--type` every line is a
-candidate.
+`drop <agent>: <reason>` line per dropped agent. `--kind` (default `implement`) never filters candidates: it
+chooses, through the line's `models` rules, the model each candidate would use, and `--kind plan` puts the agent
+holding the `plan` role first (docs/specs/plan-kind.md); without `--type` every line is a candidate.
 With no survivor, or no usable matrix, the first line is `no preference: use the strength table`.
 It reads the canonical host config and the cached quota status, runs no program, reads no repository,
 makes no network call and prints no path. A preference never blocks and never grants anything.
@@ -133,6 +133,8 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
                 result.fallbacks.add(agent)
             continue
         result.drops.append((agent, reason))
+    holder = matrix.roles.get("plan") if kind == "plan" else None
+    result.survivors.sort(key=lambda survivor: survivor[0] != holder)  # stable: the rest keep line order
     return result
 
 
@@ -179,7 +181,7 @@ def build_parser():
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("pick", help="ordered candidates for one task", allow_abbrev=False)
     p.add_argument("--kind", default="implement", choices=am.KINDS,
-                   help="the kind of work; chooses the model through `models` rules, never the candidates")
+                   help="the kind of work; chooses the model through `models` rules, never the candidates; plan lists the plan role holder first")
     p.add_argument("--type", choices=am.TYPES, help="the work type; default: every agent line is a candidate")
     p.add_argument("--level", required=True, type=int, choices=range(1, 6))
     p.add_argument("--author", choices=config.FAMILIES)
