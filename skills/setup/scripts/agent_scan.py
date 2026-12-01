@@ -285,7 +285,7 @@ def main():
         if proposals:
             print("Proposed ids are not verified against your account; saving confirms them, or pass --models to edit.")
         elif not table:
-            print("Plugin tier table unavailable; type the model ids.")
+            print("Plugin tier table unavailable; type ids for any present family still unverified.")
         if normalized == new:
             print("No difference.")
         else:
