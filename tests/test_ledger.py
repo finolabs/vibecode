@@ -624,6 +624,18 @@ class LedgerTest(unittest.TestCase):
         self.run_ledger(*argv, "--coordinator", "claude")
         self.assertEqual(self.records()[-1]["pick_rank"], 0)
 
+    def test_pick_rank_matches_the_printed_replacement_of_an_excluded_pin(self):
+        from tests.test_route_pick import host
+        (self.path.parent / "host.md").write_text(host(
+            "## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n"
+            "- antigravity: levels 1-5; works on frontend; model gemini-4-argon-high\n\n"))
+        result = self.start_picked("antigravity", "gemini-4-hydrogen-medium")
+        self.assertNotIn("off the preferred", result.stderr)
+        self.assertEqual(self.records()[-1]["pick_rank"], 1)
+        pinned = self.start_picked("antigravity", "gemini-4-argon-high")
+        self.assertIn("off the preferred set", pinned.stderr)
+        self.assertEqual(self.records()[-1]["pick_rank"], 0)
+
     def test_pick_rank_zero_warns_and_never_refuses(self):
         self.write_matrix_host()
         result = self.start_picked("antigravity", "gemini-3-flash")
@@ -1488,7 +1500,7 @@ class LedgerReviewFixesTest(unittest.TestCase):
     def test_a_model_from_a_models_rule_or_its_then_is_listed(self):
         from tests.test_route_pick import OWNER, host
         (self.path.parent / "host.md").write_text(host(OWNER))
-        for model in ("gemini-4-hydrogen-high", "gemini-3.8-flash-high", "gpt-codex-9"):
+        for model in ("gemini-4-hydrogen-high", "gemini-4-neon-high", "gpt-codex-9"):
             with self.subTest(model=model):
                 listed = self.run_ledger(*[a if a != "m1" else model for a in START])
                 self.assertNotIn("warning", listed.stderr)

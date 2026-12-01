@@ -137,7 +137,7 @@ Model and effort per dispatch (owner decisions, 30/11/2026 and 01/12/2026; Fio a
 01/12/2026): both are chosen from the work, never inherited from the coordinator's session or left at a high default,
 and every shipped command form and agent definition passes them explicitly. `route_pick.py` holds the owner's matrix
 (`MATRIX`, kept in step with the `delegate` capability map, section "Matrix"): for each kind (`implement`, the review
-kinds, `navigator`, `advisor`, and the route_pick-only `mechanical` for re-posts and chores), each family and each level
+kinds, `navigator`, `advisor`, `plan`, and the route_pick-only `mechanical` for re-posts and chores), each family and each level
 1-5, one model and one effort. A survivor prints that cell, with two exceptions: a model the matrix line pins (a
 `model`, or a `models` rule for the kind, type and level) stays, so a pinned Opus for an install's main implementation
 is valid, and only its effort comes from the cell, or from the model's own suffix (Antigravity's `-low` to `-xhigh`);
@@ -147,9 +147,15 @@ Opus at `medium`, and Codex transcription takes Terra at `low` (Sol at `medium` 
 or effort flag (ZCode) prints its matrix model or `default` with `effort=none`, Antigravity's `model app` prints
 `effort=app`, and an orchestrator prints `effort=planner`. `why=` names both sources (`matrix-model`,
 `matrix-<kind>-<level>` or `excluded-pin,...`, then `level-<n>` or `model-suffix`); `reason-required` marks a
-frontier-tier model or an effort of `high` or above, whose dispatch line and ledger label state the reason. The ranking
-and the ledger comparison still read the matrix line's model only, so a printed cell model never makes a dispatch off
-the preferred set.
+frontier-tier model or an effort of `high` or above, whose dispatch line and ledger label state the reason. `plan` has its
+own row (owner decision, 01/12/2026: Opus from level 3 on Claude Code, because a spec error compounds into every later
+step and planning is mostly input tokens). Effort ceiling (owner direction, 01/12/2026, governing any cell): a first
+dispatch runs at `medium` at most up to level 3 and `high` at most at levels 4-5, for a cell and for a pinned suffix
+alike (`why=` adds `capped`); `pick --retry`, after a run at the printed effort fell short, steps it up once, to `xhigh`
+only after `high` (`why=` adds `retry`), and mechanical work never steps up. Quota is judged on the printed model (an
+excluded pin's replacement or the cell), after a rule's `then` on Antigravity, in `route_pick.py` and in
+`review_route.py`, whose Antigravity review cells all read the gemini pool. The ledger's ranking compares the dispatched
+model with the printed one, so following the second word never puts a dispatch off the preferred set.
 
 ## Compliance and token cost
 

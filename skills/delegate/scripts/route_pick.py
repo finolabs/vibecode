@@ -45,36 +45,44 @@ MATRIX = {
     "implement": {
         "claude": _row((H, "low"), (S, "medium"), (S, "medium"), (O, "medium"), (O, "high")),
         "codex": _row((TERRA, "low"), (SOL, "low"), (SOL, "medium"), (SOL, "high"), (ASTRA, "high")),
-        "antigravity": _row((HYDROGEN, "low"), (HYDROGEN, "medium"), (HYDROGEN, "high"),
+        "antigravity": _row((HYDROGEN, "low"), (HYDROGEN, "medium"), (HYDROGEN, "medium"),
                             (ORCHESTRATOR_NEON, None), (ORCHESTRATOR_CARBON, None)),
     },
     "code-review": {
         "claude": _row((S, "low"), (S, "low"), (S, "medium"), (O, "medium"), (O, "high")),
-        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (SOL, "high"), (SOL, "xhigh"), (ASTRA, "high")),
-        "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "high"), (NEON, "xhigh"),
+        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (SOL, "medium"), (SOL, "high"), (ASTRA, "high")),
+        "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "medium"), (NEON, "high"),
                             (CARBON, "high")),
     },
     "security-review": {
-        "claude": _row((S, "medium"), (S, "medium"), (S, "high"), (O, "medium"), (O, "high")),
-        "codex": _row((SOL, "medium"), (SOL, "medium"), (SOL, "high"), (SOL, "xhigh"), (ASTRA, "high")),
-        "antigravity": _row((NEON, "medium"), (NEON, "medium"), (NEON, "high"), (CARBON, "medium"), (CARBON, "high")),
+        "claude": _row((S, "medium"), (S, "medium"), (S, "medium"), (O, "medium"), (O, "high")),
+        "codex": _row((SOL, "medium"), (SOL, "medium"), (SOL, "medium"), (SOL, "high"), (ASTRA, "high")),
+        "antigravity": _row((NEON, "medium"), (NEON, "medium"), (NEON, "medium"), (CARBON, "medium"), (CARBON, "high")),
     },
     "docs-review": {
         "claude": _row((H, "low"), (H, "low"), (S, "medium"), (S, "medium"), (S, "high")),
         "codex": _row((TERRA, "low"), (TERRA, "low"), (SOL, "medium"), (SOL, "medium"), (SOL, "high")),
-        "antigravity": _row((HYDROGEN, "low"), (HYDROGEN, "low"), (HYDROGEN, "high"), (HYDROGEN, "high"),
+        "antigravity": _row((HYDROGEN, "low"), (HYDROGEN, "low"), (HYDROGEN, "medium"), (HYDROGEN, "high"),
                             (NEON, "high")),
     },
     "ui-review": {
         "claude": _row((S, "medium"), (S, "medium"), (O, "medium"), (O, "high"), (O, "high")),
-        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (TERRA, "high"), (SOL, "high"), (SOL, "high")),
-        "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "high"), (CARBON, "high"),
+        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (TERRA, "medium"), (SOL, "high"), (SOL, "high")),
+        "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "medium"), (CARBON, "high"),
                             (CARBON, "high")),
     },
     "advisor": {
         "claude": _row((S, "low"), (S, "low"), (S, "medium"), (S, "medium"), (O, "high")),
         "codex": _row((TERRA, "medium"), (TERRA, "medium"), (SOL, "medium"), (SOL, "medium"), (ASTRA, "high")),
-        "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "high"), (NEON, "high"),
+        "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "medium"), (NEON, "high"),
+                            (CARBON, "high")),
+    },
+    # Planning (owner decision, 01/12/2026): Opus from level 3, because a spec error compounds into every later step
+    # and planning is mostly input tokens.
+    "plan": {
+        "claude": _row((S, "medium"), (S, "medium"), (O, "medium"), (O, "medium"), (O, "high")),
+        "codex": _row((SOL, "low"), (SOL, "low"), (SOL, "medium"), (SOL, "high"), (ASTRA, "high")),
+        "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "medium"), (NEON, "high"),
                             (CARBON, "high")),
     },
     # Re-posts and mechanical chores; never escalated past these rows (level 5 reads as 4).
@@ -86,15 +94,18 @@ MATRIX = {
     },
 }
 MATRIX["navigator"] = MATRIX["advisor"]
-MATRIX["plan"] = MATRIX["advisor"]  # not in the owner's table: planning takes the advisor row
 # Graphics, frontend, video and 3D work on Claude Code takes Opus at medium from level 3 (the owner's work preference).
 VISUAL_TYPES = ("frontend", "design", "video", "three-d")
 # Models never routed: removed by the provider, not selectable, not a diff reviewer, or dominated (models.md
 # "Exclusions"); Luna only for mechanical work. A matrix pin of one of these is replaced by the table.
-EXCLUDED = re.compile(r"^(?:gemini-4-argon-|gemini-3\.8-flash-|gpt-oss-|codex-auto-review$|gpt-reserve$|gpt-6-sol$"
-                      r"|gpt-5\.|gpt-6-astra$)")
+EXCLUDED = re.compile(r"^(?:gemini-4-argon(?:-|$)|gemini-3\.8-flash(?:-|$)|gpt-oss(?:-|$)|gemini-pro-orchestrator-argon$"
+                      r"|codex-auto-review$|gpt-reserve$|gpt-6-sol$|gpt-5\.|gpt-6-astra$)")
 FRONTIER = re.compile(r"(?:^|[-_.])(?:opus|fable|astra|neon|carbon|orchestrator)(?:$|[-_.])")
 SUFFIX = re.compile(r"-(low|medium|high|xhigh|max)$")
+# Effort ceiling (owner direction, 01/12/2026): a first dispatch runs at most `medium` up to level 3 and `high` at levels
+# 4-5; `--retry` (the run at the printed effort fell short) steps one level up, and `xhigh` only after `high`.
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+TOP = {"claude": "xhigh", "codex": "xhigh", "antigravity": "xhigh"}
 EXTRA_KINDS = ("mechanical",)
 MAX_LINES = 5
 DISPLAY = {"Claude Code": "claude", "Codex": "codex", "Antigravity": "antigravity", "ZCode": "zcode"}
@@ -110,6 +121,8 @@ class Pick:
         self.survivors = []
         self.fallbacks = set()  # survivors whose model is a rule's `then`, chosen because the first was out of quota
         self.drops = []
+        self.retry = False
+        self.emitted = {}  # agent -> (model, effort, why, reason required), the line each survivor prints
 
 
 def family(agent):
@@ -158,13 +171,28 @@ def install_lines(lines, agent):
             or any(line.startswith(f"Quota claude/{label}:") for label in labels)]
 
 
-def chosen_model(lines, agent, entry, kind, work_type, level):
-    """(model, fell_back) for this dispatch, or None when the model it would use is out of quota."""
+def chosen_model(lines, agent, entry, kind, work_type, level, retry=False):
+    """(listed model, emitted choice, fell_back) for this dispatch, or None when the model it would emit is out of quota.
+
+    Quota is judged on the model the line prints (after an excluded pin is replaced and the cell's default chosen);
+    a rule's `then` is tried on Antigravity only."""
     import review_route
-    try:
-        return review_route.model_for(install_lines(lines, agent), family(agent), entry, kind, work_type, level)
-    except (ValueError, TypeError):
-        return am.choose_model(entry, kind, work_type, level)[0], False
+    name = family(agent)
+    if entry.get("models"):
+        first, fallback, _ = am.choose_model(entry, kind, work_type, level)
+    else:
+        first, fallback = entry.get("model"), None
+    options = [(first, False)] + ([(fallback, True)] if fallback and name == "antigravity" else [])
+    for listed, fell_back in options:
+        emitted = choice(agent, listed, kind, level, work_type, retry)
+        quota_model = None if emitted[0] in ("default", "app") else emitted[0]
+        try:
+            blocked = review_route.model_blocked(install_lines(lines, agent), name, quota_model)
+        except (ValueError, TypeError):
+            blocked = False
+        if not blocked:
+            return listed, emitted, fell_back
+    return None
 
 
 def out_of_quota(lines, agent):
@@ -180,12 +208,13 @@ def out_of_quota(lines, agent):
         return False
 
 
-def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, kind="implement"):
+def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, kind="implement", retry=False):
     if kind not in am.KINDS + EXTRA_KINDS:
         raise ValueError("kind")
     matrix = am.parse(text)
     state = "absent" if matrix.state == "absent" else "valid" if config.usable(matrix) else "invalid"
     result = Pick(state, work_type, level, kind)
+    result.retry = retry
     if state != "valid":
         return result
     own, unreached = unreachable(text, dispatcher)
@@ -198,13 +227,14 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
             reason = f"level {level} outside {low}-{high}"
         elif family(agent) in unreached:
             reason = f"unreachable from {own}"
-        elif (chosen := chosen_model(quota_lines, agent, entry, kind, work_type, level)) is None:
+        elif (chosen := chosen_model(quota_lines, agent, entry, kind, work_type, level, retry)) is None:
             reason = "out of quota"
         elif author is not None and family(agent) == author:
             reason = "author family"
         else:
             result.survivors.append((agent, chosen[0]))
-            if chosen[1]:
+            result.emitted[agent] = chosen[1]
+            if chosen[2]:
                 result.fallbacks.add(agent)
             continue
         result.drops.append((agent, reason))
@@ -226,16 +256,26 @@ def cell(name, kind, work_type, level):
     return model, effort
 
 
-def choice(agent, model, kind, level, work_type=None):
+def capped(effort, level, retry, top):
+    """The effort a dispatch may run at: the first run is held to the ceiling, a retry steps one level up."""
+    first = EFFORTS[min(EFFORTS.index(effort), EFFORTS.index("medium" if level <= 3 else "high"))]
+    if not retry:
+        return first
+    return EFFORTS[min(EFFORTS.index(first) + 1, EFFORTS.index(top))]
+
+
+def choice(agent, model, kind, level, work_type=None, retry=False):
     """(model, effort, why, reason required) for one candidate: a matrix pin keeps its model, the cell gives the effort."""
     name = "zcode" if agent.startswith("zcode") else family(agent)
     if model == "app":
         return "app", "app", "matrix-model,app-effort", False
+    excluded = bool(model) and bool(EXCLUDED.search(model) or (model == LUNA and kind != "mechanical"))
     found = cell(name, kind, work_type, level)
     if found is None:
+        if excluded:
+            return "default", "none", "excluded-pin,no-effort-flag", False
         return model or "default", "none", ("matrix-model," if model else "") + "no-effort-flag", False
     table_model, effort = found
-    excluded = bool(model) and (EXCLUDED.search(model) or (model == LUNA and kind != "mechanical"))
     if model and not excluded:
         suffix = SUFFIX.search(model)
         source = "matrix-model"
@@ -244,18 +284,32 @@ def choice(agent, model, kind, level, work_type=None):
         source = f"excluded-pin,matrix-{kind}-{level}" if excluded else f"matrix-{kind}-{level}"
     if suffix:
         effort = suffix.group(1)
-    elif effort is None:
-        effort = "planner"
-    elif name == "antigravity" and source != "matrix-model":
-        model = f"{model}-{effort}"
-    why = f"{source},{'model-suffix' if suffix else f'level-{level}'}"
+    if effort is None:
+        effort, notes = "planner", f"level-{level}"
+    else:
+        wanted = effort
+        if kind == "mechanical":
+            retry = False  # mechanical work is never escalated
+        top = "high" if CARBON in model else TOP.get(name, "xhigh")
+        effort = capped(effort, level, retry, top)
+        notes = "model-suffix" if suffix else f"level-{level}"
+        if EFFORTS.index(effort) < EFFORTS.index(wanted):
+            notes += ",capped"
+        if retry:
+            notes += ",retry"
+        if suffix:
+            model = model[:suffix.start()] + f"-{effort}"
+        elif name == "antigravity" and source != "matrix-model":
+            model = f"{model}-{effort}"
+    why = f"{source},{notes}"
     return model, effort, why, effort in ("high", "xhigh", "max") or bool(FRONTIER.search(model.lower()))
 
 
 def lines(result):
     answer = []
     for agent, listed in result.survivors:
-        model, effort, why, reason = choice(agent, listed, result.kind, result.level, result.work_type)
+        model, effort, why, reason = result.emitted.get(agent) or choice(
+            agent, listed, result.kind, result.level, result.work_type, result.retry)
         answer.append(f"{agent} {model} effort={effort} why={why}" + (" reason-required" if reason else "")
                       + (" quota-fallback" if agent in result.fallbacks else ""))
     answer = answer or [NO_PREFERENCE]
@@ -271,7 +325,9 @@ def rank(result, name, model):
         return None
     for position, (agent, listed) in enumerate(result.survivors, 1):
         if agent == name:
-            if listed is None or listed == model:
+            emitted = result.emitted.get(agent) or choice(agent, listed, result.kind, result.level, result.work_type,
+                                                          result.retry)
+            if listed is None or model == emitted[0]:
                 return position, None
             return 0, f"model not listed for {name}"
     for agent, reason in result.drops:
@@ -289,9 +345,9 @@ def quota_lines():
     return quota_probe.status_lines()
 
 
-def answer(work_type, level, author=None, dispatcher=None, kind="implement"):
+def answer(work_type, level, author=None, dispatcher=None, kind="implement", retry=False):
     return pick(host_text(), work_type, level, author=author, quota_lines=quota_lines(), dispatcher=dispatcher,
-                kind=kind)
+                kind=kind, retry=retry)
 
 
 def build_parser():
@@ -304,12 +360,14 @@ def build_parser():
     p.add_argument("--level", required=True, type=int, choices=range(1, 6))
     p.add_argument("--author", choices=config.FAMILIES)
     p.add_argument("--coordinator", choices=config.FAMILIES, help="the agent dispatching; default: the one recorded on this machine")
+    p.add_argument("--retry", action="store_true",
+                   help="the run at the printed effort fell short: one effort step up, xhigh only after high")
     return parser
 
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    for line in lines(answer(args.type, args.level, args.author, args.coordinator, args.kind)):
+    for line in lines(answer(args.type, args.level, args.author, args.coordinator, args.kind, args.retry)):
         print(line)
     return 0
 

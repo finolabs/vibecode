@@ -24,7 +24,7 @@ Route by tier first, then by agent. A tier names what the work needs; the agent 
 
 The tier says what the work needs; the "Matrix" below fixes the model and effort for each kind and level, and `route_pick.py` prints them.
 
-The model places the work in a tier; effort is a separate choice. **Choose the model and the effort per dispatch from the work** (owner decisions, 30/11/2026 and 01/12/2026, narrowing the effort default of 04/11/2026): the "Matrix" below gives both for the kind and level, never the coordinator's own model or effort, with `medium` as the default effort and `low` for trivial work, mechanical edits, re-posts and routine docs reviews. `high` is for levels 4 and 5 (very complex logic, complex UI, the security of a sensitive boundary) and for the few level-3 review cells the matrix raises, with the reason stated; `xhigh` and `max` run only once, after a `high` run fell short. Effort is the cheapest lever: each step above `medium` costs noticeably more output tokens for a few points of quality (a third-party index measured this on 6.2 Sol; the same shape is assumed, unverified, for Claude and Gemini). Every command form passes the effort explicitly (`--effort medium`, `-c model_reasoning_effort=medium`, the `-medium` suffix, `effort: medium` in the agent files), so no run inherits the coordinator's own effort. Enforcer: the agent files' frontmatter on Claude Code (host); `route_pick.py` prints the model, the effort and why, `route_task.py` the tier and effort, and both mark escalations (`reason-required`, `reason=required`); passing them is advisory (agent judgment). A host config's "Effort preference" overrides this default.
+The model places the work in a tier; effort is a separate choice. **Choose the model and the effort per dispatch from the work** (owner decisions, 30/11/2026 and 01/12/2026, narrowing the effort default of 04/11/2026): the "Matrix" below gives both for the kind and level, never the coordinator's own model or effort, with `medium` as the default effort and `low` for trivial work, mechanical edits, re-posts and routine docs reviews. `high` is for levels 4 and 5 (very complex logic, complex UI, the security of a sensitive boundary), with the reason stated, and never a first pick below level 4; `xhigh` and `max` run only on a retry after a `high` run fell short (`route_pick.py pick --retry`). Effort is the cheapest lever: each step above `medium` costs noticeably more output tokens for a few points of quality (a third-party index measured this on 6.2 Sol; the same shape is assumed, unverified, for Claude and Gemini). Every command form passes the effort explicitly (`--effort medium`, `-c model_reasoning_effort=medium`, the `-medium` suffix, `effort: medium` in the agent files), so no run inherits the coordinator's own effort. Enforcer: the agent files' frontmatter on Claude Code (host); `route_pick.py` prints the model, the effort and why, `route_task.py` the tier and effort, and both mark escalations (`reason-required`, `reason=required`); passing them is advisory (agent judgment). A host config's "Effort preference" overrides this default.
 
 Each agent's own scale (checked 04/11/2026 with its CLI): Claude Code `low`, `medium`, `high`, `xhigh`, `max`; Codex the same five plus `ultra` (maximum reasoning with automatic task delegation; `gpt-6-luna` has no `ultra`); Antigravity `low`, `medium`, `high`, and `xhigh` on Neon and Hydrogen (agy 1.5.20), written as the model name's suffix. Use one five-level scale across agents, `low`, `medium`, `high`, `xhigh`, `max`, and map it to the agent in hand: an agent that lacks a level takes the nearest one below it (Antigravity has nothing above `xhigh`, and Carbon nothing above `high`). Routing never picks Codex's `ultra` or Claude Code's `ultracode`: both delegate on their own, and delegation stays with the coordinator.
 
@@ -74,7 +74,7 @@ Owner decision, 01/12/2026: the model and effort for each kind of work, by level
 | --- | --- | --- | --- |
 | 1 | Haiku 5.5 / low | `gpt-6.1-terra` / low | Hydrogen / low |
 | 2 | Sonnet 5.5 / medium | `gpt-6.2-sol` / low | Hydrogen / medium |
-| 3 | Sonnet 5.5 / medium | `gpt-6.2-sol` / medium | Hydrogen / high |
+| 3 | Sonnet 5.5 / medium | `gpt-6.2-sol` / medium | Hydrogen / medium |
 | 4 | Opus 5.5 / medium | `gpt-6.2-sol` / high | orchestrator with a Neon planner |
 | 5 | Opus 5.5 / high | `gpt-6.2-astra` / high | orchestrator with a Carbon planner |
 
@@ -85,8 +85,8 @@ Graphics, frontend, design, video and 3D work on Claude Code takes Opus 5.5 / me
 | Level | C | X | A |
 | --- | --- | --- | --- |
 | 1-2 | Sonnet / low | `gpt-6.1-terra` / medium, then `gpt-6.2-sol` / medium | Hydrogen / medium |
-| 3 | Sonnet / medium | `gpt-6.2-sol` / high | Neon / high |
-| 4 | Opus / medium | `gpt-6.2-sol` / xhigh | Neon / xhigh, or Carbon / medium |
+| 3 | Sonnet / medium | `gpt-6.2-sol` / medium | Neon / medium |
+| 4 | Opus / medium | `gpt-6.2-sol` / high | Neon / high, or Carbon / medium |
 | 5 | Opus / high | `gpt-6.2-astra` / high | Carbon / high |
 
 **security-review**
@@ -94,8 +94,8 @@ Graphics, frontend, design, video and 3D work on Claude Code takes Opus 5.5 / me
 | Level | C | X | A |
 | --- | --- | --- | --- |
 | 1-2 | Sonnet / medium | `gpt-6.2-sol` / medium | Neon / medium |
-| 3 | Sonnet / high | `gpt-6.2-sol` / high | Neon / high |
-| 4 | Opus / medium | `gpt-6.2-sol` / xhigh | Carbon / medium |
+| 3 | Sonnet / medium | `gpt-6.2-sol` / medium | Neon / medium |
+| 4 | Opus / medium | `gpt-6.2-sol` / high | Carbon / medium |
 | 5 | Opus / high | `gpt-6.2-astra` / high | Carbon / high |
 
 **docs-review**
@@ -103,7 +103,8 @@ Graphics, frontend, design, video and 3D work on Claude Code takes Opus 5.5 / me
 | Level | C | X | A |
 | --- | --- | --- | --- |
 | 1-2 | Haiku / low, then Sonnet / low | `gpt-6.1-terra` / low to medium | Hydrogen / low |
-| 3-4 | Sonnet / medium | `gpt-6.2-sol` / medium | Hydrogen / high |
+| 3 | Sonnet / medium | `gpt-6.2-sol` / medium | Hydrogen / medium |
+| 4 | Sonnet / medium | `gpt-6.2-sol` / medium | Hydrogen / high |
 | 5 | Sonnet / high | `gpt-6.2-sol` / high | Neon / high |
 
 **ui-review and design**
@@ -111,16 +112,26 @@ Graphics, frontend, design, video and 3D work on Claude Code takes Opus 5.5 / me
 | Level | C | X | A |
 | --- | --- | --- | --- |
 | 1-2 | Sonnet / medium | `gpt-6.1-terra` / medium | Hydrogen / medium |
-| 3 | Opus / medium | `gpt-6.1-terra` / high | Neon / high |
+| 3 | Opus / medium | `gpt-6.1-terra` / medium | Neon / medium |
 | 4-5 | Opus / high | `gpt-6.2-sol` / high | Carbon / high |
 
-**navigator, advisor and plan** (`plan` is not in the owner's table of 01/12/2026; it takes this row until the owner sets one)
+**navigator and advisor**
 
 | Level | C | X | A |
 | --- | --- | --- | --- |
 | 1-2 | Sonnet / low | `gpt-6.1-terra` / medium | Hydrogen / medium |
-| 3-4 | Sonnet / medium, then Opus / medium | `gpt-6.2-sol` / medium to high | Neon / high |
+| 3 | Sonnet / medium, then Opus / medium | `gpt-6.2-sol` / medium | Neon / medium |
+| 4 | Sonnet / medium, then Opus / medium | `gpt-6.2-sol` / medium to high | Neon / high |
 | 5 | Opus / high | `gpt-6.2-astra` / high | Carbon / high |
+
+**plan** (owner decision, 01/12/2026: Opus from level 3, because a spec error compounds into every later step and planning is mostly input tokens)
+
+| Level | C | X | A |
+| --- | --- | --- | --- |
+| 1-2 | Sonnet 5.5 / medium | `gpt-6.2-sol` / low | Hydrogen / medium |
+| 3 | Opus 5.5 / medium | `gpt-6.2-sol` / medium | Neon / medium |
+| 4 | Opus 5.5 / medium | `gpt-6.2-sol` / high | Neon / high |
+| 5 | Opus 5.5 / high | `gpt-6.2-astra` / high | Carbon / high |
 
 **mechanical** (`route_pick.py pick --kind mechanical`: re-posting a review after a clean merge of main, renames, version bumps, ledger chores)
 
@@ -131,7 +142,9 @@ Graphics, frontend, design, video and 3D work on Claude Code takes Opus 5.5 / me
 
 Mechanical work is never escalated past these rows; a failure goes back to the coordinator. Where a cell names two choices, `route_pick.py` prints the first.
 
-**Escalation.** A run that fell short is retried one effort step up on the same model first, then one model up, up to the family's ceiling; past it, the work goes to another family. Ceilings: Claude Code Opus 5.5 / high (`xhigh` once after a failure); Codex `gpt-6.2-astra` / high (`xhigh` once after a failure); Antigravity Carbon / high or Neon / xhigh.
+**Effort ceiling** (owner direction, 01/12/2026, which governs any cell above): a first dispatch runs at `medium` at most up to level 3 and `high` at most at levels 4 and 5; `xhigh` and `max` are never a first pick. `route_pick.py` holds every cell and a pinned model's effort suffix to that ceiling (`why=` then says `capped`).
+
+**Escalation.** A run that fell short is retried one effort step up on the same model first (`route_pick.py pick --retry`, which steps the printed effort up once, to `xhigh` only after `high`, and marks `why=` with `retry`), then one model up, up to the family's ceiling; past it, the work goes to another family. Ceilings: Claude Code Opus 5.5 / high (`xhigh` once after a failure); Codex `gpt-6.2-astra` / high (`xhigh` once after a failure); Antigravity Carbon / high or Neon / xhigh after a failure.
 
 **Exclusions.** Never routed: Codex `gpt-6-luna` for implementation and reviews (it often fails to disclose a broken tool in OpenAI's own tests); `codex-auto-review` (not a diff reviewer) and `gpt-reserve` (not selectable); `gpt-6-sol`, the `gpt-5.6` models and `gpt-6-astra` (dominated by the 6.2 models); Antigravity Argon, Flash and `gpt-oss-120b-medium` (removed by Google on 30/11/2026); Codex `ultra` and Claude Code `ultracode`. Open: no per-model code-review benchmark exists for any family, and effort-to-quota multipliers are unofficial for Gemini and unpublished for Codex plans.
 
