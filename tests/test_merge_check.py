@@ -1266,6 +1266,13 @@ class SameFamilyFallbackTest(unittest.TestCase):
                                    "remaining_fraction": 1 - used / 100}]}}}}
                     self.assertIs(qp.live_out(shaped, family), expected)
                     self.assertEqual(qp.percent_text(1 - used / 100), "10%" if used == 90 else "9.9%")
+        # Round-8 review of PR 418: a raw fraction just below 10% (an Antigravity reading of 0.099999999) is out;
+        # rounding must not lift it to 10.
+        self.assertLess(qp.exact_percent(0.099999999), 10)
+        self.assertEqual(qp.exact_percent(1 - 90 / 100), 10)
+        near = {**evidence, "cache": {"codex": {"default": {**evidence["cache"]["codex"]["default"], "groups": [
+            {**evidence["cache"]["codex"]["default"]["groups"][0], "remaining_fraction": 0.099999999}]}}}}
+        self.assertTrue(qp.live_out(near, "codex"))
         from contextlib import contextmanager
         @contextmanager
         def no_folder(**kw):

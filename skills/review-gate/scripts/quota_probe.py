@@ -1153,9 +1153,10 @@ def configured_labels(strict=False):
 
 def exact_percent(fraction):
     """A remaining fraction as an exact decimal percent. Providers report whole or tenth percents, which a fraction
-    cannot hold exactly (90% used parses to 0.09999999999999998), so it is first rounded to eight places: every
-    threshold comparison, display and evidence alike, then sees 10, never 9.99999."""
-    return Decimal(repr(round(float(fraction), 8))) * 100
+    cannot hold exactly (90% used parses to 0.09999999999999998), so it is first rounded to twelve places, well
+    above a double's error and below any precision a provider reports: every threshold comparison, display and
+    evidence alike, then sees 10, never 9.99999, while a raw 0.099999999 stays below 10."""
+    return Decimal(repr(round(float(fraction), 12))) * 100
 
 
 def percent_text(fraction):
