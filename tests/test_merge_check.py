@@ -120,7 +120,7 @@ def ev(lines, current=None, configured=None):
 
 def out_from(lines, current=None, configured=None, text=None, kinds=("code", "security"), authors=None):
     """`merge_check.out_families` over the live evidence `ev` builds from status-line fixtures."""
-    return out_from(ev(lines, current, configured), text=text, kinds=kinds)
+    return mc.out_families(ev(lines, current, configured), text=text, kinds=kinds)
 
 
 def recorded(data):
