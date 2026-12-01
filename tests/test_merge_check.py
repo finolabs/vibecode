@@ -2659,5 +2659,25 @@ class GateEventTest(unittest.TestCase):
         self.assertEqual(month.read_text(), "")
 
 
+class RecordGateBytecodeTest(unittest.TestCase):
+    """Round-1 review of PR 423: a fresh process with metrics off writes no bytecode cache beside the scripts."""
+
+    def test_record_gate_writes_no_bytecode_cache_without_consent(self):
+        import shutil
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            scripts = Path(tmp) / "scripts"
+            shutil.copytree(SCRIPT.parent, scripts, ignore=shutil.ignore_patterns("__pycache__"))
+            code = ("import sys; sys.path.insert(0, sys.argv[1]); import merge_check; "
+                    "merge_check.record_gate('acme/demo', 7, True, [], ['code'], 'gate')")
+            env = {"PATH": os.environ.get("PATH", ""), "HOME": tmp, "FNL_METRICS": "off"}
+            result = subprocess.run([sys.executable, "-I", "-c", code, str(scripts)], env=env, cwd=tmp,
+                                    capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(any(p.name == "fnl_metrics" or "fnl_metrics" in p.name
+                                 for p in scripts.rglob("*.pyc")))
+
+
 if __name__ == "__main__":
     unittest.main()

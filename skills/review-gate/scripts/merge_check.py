@@ -1216,6 +1216,8 @@ def record_gate(repo, number, passed, reasons, kinds, mode):
     import os
     from pathlib import Path
     try:
+        # No bytecode cache beside the scripts before consent is known (round-1 review of PR 423).
+        sys.dont_write_bytecode = True
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import fnl_metrics
         if not fnl_metrics.enabled() or fnl_metrics.command_writes_off():
