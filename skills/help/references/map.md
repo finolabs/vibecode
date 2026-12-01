@@ -41,7 +41,7 @@ The skill folders and their purposes match the README.
 | "Is it set up right?" or what happens automatically on this host | `/setup doctor` | |
 | First time in this repository or on this machine | `/setup` | `/setup-matt-pocock-skills` if that pack is installed |
 | Writing or revising your own instructions for every agent and repository | `/setup instructions` | |
-| Adding or removing an agent, or refreshing allowed models | `/setup scan` | |
+| Adding or removing an agent, or refreshing allowed models | `/setup scan` (proposes the tier table's model ids to confirm) | |
 | Saving the working tree before the agent edits, or going back to a saved point | `/restore-point` | |
 | Working while away, or stopping the mandate on return | `/afk start [hours]` or `/afk stop`, with `/brb` kept as an alias; start wakes each repository's coordinator session and each builds a queue whose goal line goes in `/goal`; during the lease a question goes up the decision ladder (`afk` "Decide") instead of to you | Recorded setup required (`/setup afk` first asks account or this repository; for a repository it asks only the guards you want different); `/goal` and `/loop` keep the session taking turns |
 | Cleaning up worktrees after a pull request merges | `commit-messages` "Branches" (`worktree_sweep.py list`; git does the removal); delegated runs' worktrees: `delegate` (`ledger.py` removes them once merged) | |
@@ -186,7 +186,8 @@ Paths below are relative to the full plugin root. There are three agent definiti
 | `skills/setup/scripts/agy_rules_setup.py` | Previews/adds Antigravity reviewer allow-rules from a closed list (read-only git prefixes, this install's `post_review.py`), with a backup; prints no other rule. |
 | `skills/setup/scripts/compact_stop_setup.py` | Previews/installs/removes the separately consented Antigravity size-stop hook. |
 | `skills/setup/scripts/data_location.py` | Previews/copies plugin data into an empty approved folder and publishes the pointer last. |
-| `skills/setup/scripts/matrix_setup.py` | Previews, validates, migrates and applies only the host config's `## Assignment matrix` after a digest-bound yes; `choices` lists the helper names setup offers as one multiple-choice question (family, presence from the scan, the coordinator), read-only; `migrate` is the only reader left of the retired `## Agent levels` and `## Agent roles`; runs no command and makes no network call. |
+| `skills/setup/scripts/model_table.py` | Reads the `delegate` tier table below the installed skills folder (no-follow, 64 KiB cap, whole table only) for the model ids `agent_scan.py` proposes and the family strength `matrix_setup.py recommend` uses; runs no command. |
+| `skills/setup/scripts/matrix_setup.py` | Previews, validates, migrates and applies only the host config's `## Assignment matrix` after a digest-bound yes; `choices` lists the helper names setup offers as one multiple-choice question (family, presence from the scan, the coordinator), read-only; `recommend` prints a recommended assignment from a current scan, read-only; `migrate` is the only reader left of the retired `## Agent levels` and `## Agent roles`; runs no command and makes no network call. |
 | `skills/setup/scripts/quota_setup.py` | Previews exact quota executable paths, and any `--weekly-floor <family>/<label>=<percent>` per recorded install, and applies only the approved digest-bound plan. |
 | `skills/setup/scripts/setup_features.py` | Shows/records/clears declined features; a decline is not a consent. |
 | `skills/status/scripts/refresh.py` | Rebuilds/opens local dashboard data; manages metrics consent/purge and the separately approved Antigravity metrics hook. |
