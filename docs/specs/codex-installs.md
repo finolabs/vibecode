@@ -59,4 +59,3 @@ The Codex code and security reviews of PR 420 asked for these, now part of the a
 - The session-start quota word is per recorded install: the family is `out` only when every recorded install is out.
 - Legacy rows: the `- codex: CODEX_HOME` migration acts only on an active row of the parsed `## Delegate environment` section (never a comment or another section), and a repeated or conflicting Codex row makes the section invalid.
 - `CLAUDE.md` already states the default-install exception ("left unset for the default install, whose folder and login the program resolves itself"); `PRIVACY.md` now spells out that a section with no `Codex home` lines checks no folder, and how setup withdrawal differs from `FNL_QUOTA_PROBE=off`.
-
