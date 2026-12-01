@@ -113,8 +113,16 @@ def parse_agy(data, measured=None):
         for bucket in pool["buckets"]:
             if bucket["window"] not in {"5h", "weekly"}:
                 raise ShapeError("window")
+            if "disabled" in bucket:
+                # A window that does not apply now (the 5-hour limit while the weekly one is spent) comes as
+                # `"disabled": true` with no reset: skip it, record no pool, never evidence either way.
+                if bucket["disabled"] is not True:
+                    raise ShapeError("disabled")
+                continue
             result.append(group(names.get(pool["name"], "other"), bucket["window"],
                                 bucket["remaining_fraction"], bucket["reset_time"]))
+    if not result:
+        raise ShapeError("groups")
     return bounded_resets(result, measured)
 
 
