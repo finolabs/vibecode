@@ -304,30 +304,28 @@ def ledger_family(agent):
 
 
 def ledger_index(records):
-    """`records` without any dispatch whose start id repeats: every start and finish of that id is dropped, so it
-    neither binds a head nor backs a review, while the rest of the ledger still counts (one old repeated id must not
-    block every pull request). A malformed start id is corrupt."""
-    seen, repeated = set(), set()
+    """`records`, unchanged, once every start carries a usable id; a malformed start id is corrupt. A start id that
+    repeats is not corrupt here (one old repeated id must not block every pull request): `ledger_pairs` pairs no finish
+    of it, so that dispatch binds no head and backs no review, while its records stay as doubtful evidence."""
     for record in records:
-        if record.get("event") != "start":
-            continue
         ident = record.get("id")
-        if not isinstance(ident, str) or not ident:
+        if record.get("event") == "start" and (not isinstance(ident, str) or not ident):
             raise ValueError("corrupt ledger")
-        (repeated if ident in seen else seen).add(ident)
-    return [record for record in records if not (isinstance(record.get("id"), str) and record["id"] in repeated)]
+    return records
 
 
 def ledger_pairs(records):
-    """{position of a finish: its start record} for every finish that is the only finish of its dispatch and comes
-    after its start in file order, as `ledger.py` writes them; a finish without an entry is doubtful evidence."""
-    starts, counts, pairs = {}, {}, {}
+    """{position of a finish: its start record} for every finish that is the only finish of a dispatch with one start
+    and comes after that start in file order, as `ledger.py` writes them; a finish without an entry (its start
+    repeats, is missing or comes later, or the dispatch has two finishes) is doubtful evidence."""
+    starts, counts, opened, pairs = {}, {}, {}, {}
     for position, record in enumerate(records):
         ident = record.get("id")
         if not isinstance(ident, str) or not ident:
             continue
         if record.get("event") == "start":
             starts[ident] = (position, record)
+            opened[ident] = opened.get(ident, 0) + 1
         elif record.get("event") == "finish":
             counts[ident] = counts.get(ident, 0) + 1
     for position, record in enumerate(records):
@@ -335,7 +333,8 @@ def ledger_pairs(records):
         if record.get("event") != "finish" or not isinstance(ident, str) or not ident:
             continue
         found = starts.get(ident)
-        if (found and found[0] < position and counts[ident] == 1 and well_formed(found[1], record)):
+        if (found and opened[ident] == 1 and found[0] < position and counts[ident] == 1
+                and well_formed(found[1], record)):
             pairs[position] = found[1]
     return pairs
 

@@ -659,15 +659,22 @@ class LocalEvidenceTest(unittest.TestCase):
                 ledger + "\n[1]"):
             with self.subTest(corrupt=corrupt[-40:]), self.assertRaises(ValueError):
                 route.posted_reviewers(HEAD, corrupt)
-        # Merge check of PR 418: a repeated start id drops that dispatch only (it backs no review and binds no head);
-        # an unrelated old repeat elsewhere in the ledger no longer blocks every pull request.
-        repeat = records({"event": "start", "id": "old", "kind": "review", "agent": "codex"},
-                         {"event": "start", "id": "old", "kind": "review", "agent": "claude"},
-                         {"event": "finish", "id": "old", "outcome": "accepted", "reviewed_head": HEAD,
-                          "review_posted": True})
-        self.assertEqual(route.posted_reviewers(HEAD, repeat), set())
-        self.assertEqual(route.posted_reviewers(HEAD, repeat + "\n" + ledger), {"codex"})
-        self.assertEqual(route.posted_reviews(HEAD, repeat), {})
+        # Merge check of PR 418: a repeated start id pairs no finish, so an old repeat at another head no longer
+        # blocks every pull request, while a repeat at this head is doubtful evidence and refuses (round 13: it is
+        # never dropped, so it still contests a comment and still poisons a head).
+        def repeat(head):
+            return records({"event": "start", "id": "old", "kind": "review", "agent": "codex"},
+                           {"event": "start", "id": "old", "kind": "review", "agent": "claude"},
+                           {"event": "finish", "id": "old", "outcome": "accepted", "reviewed_head": head,
+                            "review_posted": True, "review_comments": [11]})
+        other = repeat("b" * 40)
+        self.assertEqual(route.posted_reviewers(HEAD, other + "\n" + ledger), {"codex"})
+        self.assertEqual(route.posted_reviews(HEAD, other), {})
+        for check in (route.posted_reviewers, route.posted_reviews):
+            for corrupt in (repeat(HEAD), repeat(HEAD) + "\n" + ledger, other + "\n[1]",
+                            other + "\n" + json.dumps({"event": "finish", "id": [1], "reviewed_head": HEAD})):
+                with self.subTest(check=check.__name__, corrupt=corrupt[-40:]), self.assertRaises(ValueError):
+                    check(HEAD, corrupt)
 
     def test_posted_reviews_tie_each_recorded_comment_to_its_dispatch(self):
         # Round-3 review of PR 418: the comments a dispatch recorded back markers, each to one dispatch only.
@@ -769,6 +776,18 @@ class LocalEvidenceTest(unittest.TestCase):
                                   json.dumps({"event": "finish", "id": "d1", "head": head, "agent": "codex"})))):
             with self.subTest(ledger=ledger[:60]), self.assertRaisesRegex(ValueError, "ledger author"):
                 route.author_families(self.checkout, ledger, base=self.first)
+        # Round 13 of PR 418: an implementation finish whose start id repeats binds nothing and stays doubtful, so a
+        # good binding of the same head beside it still refuses; a repeat at a head outside the range does not.
+        repeated = "\n".join(json.dumps(r) for r in (
+            {"event": "start", "ts": T0, "id": "d2", "kind": "implement", "agent": "codex"},
+            {"event": "start", "ts": T0, "id": "d2", "kind": "implement", "agent": "codex"}))
+        with self.assertRaisesRegex(ValueError, "ledger author"):
+            route.author_families(self.checkout, "\n".join((bound(head, "claude-session"), repeated, json.dumps(
+                {"event": "finish", "ts": T1, "id": "d2", "outcome": "accepted", "head": head, "agent": "codex"}))),
+                base=self.first)
+        self.assertEqual(route.author_families(self.checkout, "\n".join((bound(head, "codex"), repeated, json.dumps(
+            {"event": "finish", "ts": T1, "id": "d2", "outcome": "accepted", "head": "c" * 40, "agent": "codex"}))),
+            base=self.first), ("codex",))
         # A good binding beside a doubtful one for the same head still refuses.
         with self.assertRaisesRegex(ValueError, "ledger author"):
             route.author_families(self.checkout, bound(head, "codex") + "\n" + json.dumps({"head": head, "agent": "x"}),
