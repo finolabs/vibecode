@@ -686,6 +686,14 @@ def working_folder():
             shutil.rmtree(name, dir_fd=parent)
 
 
+def same_folder(path, other):
+    """Whether two paths name one folder; a missing one names none (a deleted default never fails an extra)."""
+    try:
+        return os.path.samefile(path, other)
+    except FileNotFoundError:
+        return False
+
+
 def command(agent, entry, label):
     argv = checked_executable(agent, entry)
     folder = None
@@ -698,13 +706,21 @@ def command(agent, entry, label):
         if has_line_break(label) or has_line_break(folder) or not LABEL.fullmatch(label):
             raise ValueError("label")
         checked_path(folder, directory=True)  # no-follow walk: a symlinked folder is refused
+        # One physical folder is one install: a later label naming the same folder as an earlier one is refused, and
+        # an earlier folder that is missing or broken never fails this one.
+        for other_label, other in entry["configs"].items():
+            if other_label == label:
+                break
+            if other is not None and same_folder(folder, other):
+                raise ValueError("folder listed twice")
+        default = dr.account_home() / (".claude" if agent == "claude" else ".codex")
         if agent == "codex":
             # `default` is exactly `~/.codex`; any other label naming that folder is refused.
             if label == "default":
                 folder = None
-            elif os.path.samefile(folder, dr.account_home() / ".codex"):
+            elif same_folder(folder, default):
                 raise ValueError("default home under another label")
-        elif os.path.samefile(folder, dr.account_home() / ".claude"):
+        elif same_folder(folder, default):
             folder = None
     argv += ["app-server"] if agent == "codex" else ["-p", "/usage", "--output-format", "json"]
     with working_folder() as cwd:
@@ -953,11 +969,25 @@ def no_limits(folder):
 
 
 def status_lines():
+    return status_snapshot()[1]
+
+
+def status_snapshot():
+    """({agent: recorded labels}, status lines) from one coherent view of the recorded installs and the cache.
+
+    The recorded installs are read before and after the cache: setup removes a rebound label's reading before it
+    publishes the new section, so a cache read between two equal reads belongs to that section. If the section
+    changed meanwhile, nothing is evidence. A consumer that pairs lines with recorded labels takes both from here."""
+    unverified = ({}, ["Quota: unverified (no reading)."])
     try:
+        before = canonical_config()
         with state_folder(read_only=True) as folder:
             cache = read_cache(folder)
             limits = limit_markers(folder)
             unlimited = no_limits(folder)
+        if canonical_config() != before:
+            return unverified
+        recorded = {agent: set(entry["configs"]) for agent, entry in before.items()}
         lines = [f"Quota claude/{label}: no plan limits (no reading)" for label in sorted(unlimited)]
         for agent, marked in limits.items():
             end = limited_until(agent, marked, cache, now())
@@ -966,7 +996,6 @@ def status_lines():
         floors = weekly_floors()
         # Only installs recorded now speak: a removed or rebound label's old reading is never evidence, and a recorded
         # Claude or Codex install with no reading is listed as unverified, so one depleted install cannot stand for all.
-        recorded = {agent: set(entry["configs"]) for agent, entry in canonical_config().items()}
         for agent in ("claude", "codex"):
             for label in sorted(recorded.get(agent, ())):
                 if label not in cache.get(agent, {}) and not (agent == "claude" and label in unlimited):
@@ -984,9 +1013,9 @@ def status_lines():
                 lines.append(f"Quota {agent}/{label}: measured {entry['measured']}; {pools}" +
                              (f"; weekly floor {floor}%" if floor else "") +
                              (" (unverified: reset passed or future measurement)" if not fresh(entry, current) else ""))
-        return lines or ["Quota: unverified (no reading)."]
+        return recorded, lines or unverified[1]
     except (OSError, ValueError, TypeError, KeyError):
-        return ["Quota: unverified (no reading)."]
+        return unverified
 
 
 def main():

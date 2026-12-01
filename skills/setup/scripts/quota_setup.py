@@ -300,8 +300,11 @@ def apply(plan, supplied_digest, yes=False):
             result = replace_section(text, render(plan, confirmed=True)).encode()
             if len(result) > 262144:
                 raise ValueError("host too large")
+            # Drop the readings of removed or rebound labels before the new section is visible, under the state lock
+            # that every cache writer takes: a reader sees the old section, or the new one with no stale reading. A
+            # failed invalidation raises here and leaves the host config unchanged.
+            invalidate(state, qp.section(text), plan)
             dr.atomic_write(folder, "host.md", result)
-        invalidate(state, qp.section(text), plan)
         os.unlink("preview.json", dir_fd=state)
 
 
@@ -309,8 +312,10 @@ BINDING = re.compile(r"- (Claude config|Codex home): ([a-z0-9-]{1,20}): (.+)")
 
 
 def invalidate(state, old_section, plan):
-    """Drop readings and backoff of every install whose label is removed or now names another folder, and any
-    in-flight reading, so an old reading never speaks for a rebound label. Runs under the state folder's lock."""
+    """Drop readings and backoff of every install whose label is removed or now names another folder, so an old
+    reading never speaks for a rebound label. Runs under the state folder's lock. A reading in flight keeps its
+    reservation until its child exits; it rechecks the recorded installs before it writes, so it publishes nothing
+    for an install this changed."""
     home = str(dr.account_home() / ".codex")
     old = {"claude": {}, "codex": {}}
     for line in old_section.splitlines():
@@ -342,10 +347,6 @@ def invalidate(state, old_section, plan):
                 if not data[agent]:
                     del data[agent]
         qp.write_json(state, name, data)
-    try:
-        os.unlink("inflight.json", dir_fd=state)
-    except FileNotFoundError:
-        pass
 
 
 def main():

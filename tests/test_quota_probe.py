@@ -1242,11 +1242,10 @@ class QuotaTest(unittest.TestCase):
         entry["configs"] = {"default": str(self.home / ".codex"), **self.homes(1)}
         self.configure({"codex": entry})
         body = dr.read_data("host.md").decode()
-        body += "".join(f"- Codex home: {label}: {path}\n" for label, path in entry["configs"].items())
         dr.write_data("host.md", (body + "- Weekly floor: codex/finos0=20\n").encode())
         self.assertEqual(set(qp.config()["codex"]["configs"]), {"default", "finos0"})
         self.assertEqual(qp.weekly_floors(), {"codex/finos0": 20})
-        group = {"name": "codex", "window": "7d", "remaining_fraction": 0.5, "reset_time": qp.stamp(MEASURED + qp.timedelta(days=1))}
+        group = {"name": "codex", "window": "weekly", "remaining_fraction": 0.5, "reset_time": qp.stamp(MEASURED + qp.timedelta(days=1))}
         reading = {"measured": qp.stamp(MEASURED), "source": qp.SOURCES["codex"], "groups": [group]}
         with qp.state_folder(create=True) as folder:
             qp.write_json(folder, "quota.json", {"codex": {"default": reading, "finos0": reading}})
@@ -1255,13 +1254,15 @@ class QuotaTest(unittest.TestCase):
             self.assertEqual(qp.read_cache(folder), {})
 
     def codex_server(self):
-        """A synthetic `codex app-server` that answers the three fixed messages; it records nothing."""
-        reply = json.dumps(json.loads((FIXTURES / "codex-rate-limits.json").read_text()))
-        body = ("import sys,json\n"
+        """A synthetic `codex app-server` that answers the three fixed messages; it records nothing. Its reply tells
+        the homes apart: 90% used under an explicit `CODEX_HOME`, 10% used for the default home (no variable)."""
+        body = ("import sys,json,os,time\n"
                 "a=json.loads(sys.stdin.readline()); assert a['method']=='initialize'\n"
                 "print(json.dumps({'id':1,'result':{}}),flush=True)\n"
                 "sys.stdin.readline(); sys.stdin.readline()\n"
-                "print(" + repr(reply) + ",flush=True)\n")
+                "used=90 if 'CODEX_HOME' in os.environ else 10\n"
+                "print(json.dumps({'id':2,'result':{'rateLimits':{'limitId':'codex','primary':{'usedPercent':used,"
+                "'windowDurationMins':10080,'resetsAt':int(time.time())+86400},'secondary':None}}}),flush=True)\n")
         entry = self.fake("codex", body)
         (self.home / ".codex").mkdir(mode=0o700, exist_ok=True)
         return entry
@@ -1275,7 +1276,9 @@ class QuotaTest(unittest.TestCase):
         self.assertEqual([line.split(":")[0] for line in lines], ["Quota codex/default", "Quota codex/finos0"])
         self.assertTrue(all(": read;" in line for line in lines), lines)
         with qp.state_folder(read_only=True) as folder:
-            self.assertEqual(set(qp.read_cache(folder)["codex"]), {"default", "finos0"})
+            cache = qp.read_cache(folder)["codex"]
+        remaining = {label: round(reading["groups"][0]["remaining_fraction"], 2) for label, reading in cache.items()}
+        self.assertEqual(remaining, {"default": 0.9, "finos0": 0.1})
 
     def test_one_broken_home_does_not_fail_the_others(self):
         entry = self.codex_server()
@@ -1287,12 +1290,100 @@ class QuotaTest(unittest.TestCase):
         states = {line.split(":")[0]: line.split(": ")[1].split(";")[0] for line in qp.read_family("codex")}
         self.assertEqual(states, {"Quota codex/default": "read", "Quota codex/finos0": "read",
                                   "Quota codex/finos1": "unverified"})
+        with qp.state_folder(read_only=True) as folder:
+            delays = qp.read_json(folder, "backoff.json")["codex"]
+            self.assertEqual(set(qp.read_cache(folder)["codex"]), {"default", "finos0"})
+        self.assertEqual({label: value["error"] for label, value in delays.items()},
+                         {"default": "", "finos0": "", "finos1": "execution"})
+        self.assertGreater(qp.timestamp(delays["finos1"]["retry_after"]), qp.now() + qp.timedelta(minutes=25))
+
+    def test_a_missing_default_home_leaves_the_extras_readable(self):
+        entry = self.codex_server()
+        homes = self.homes(1)
+        entry["configs"] = {"default": str(self.home / ".codex"), **homes}
+        self.configure({"codex": entry})
+        self.ready()
+        (self.home / ".codex").rmdir()
+        states = {line.split(":")[0]: line.split(": ")[1].split(";")[0] for line in qp.read_family("codex")}
+        self.assertEqual(states, {"Quota codex/default": "unverified", "Quota codex/finos0": "read"})
+
+    def test_a_symlinked_default_or_a_second_spelling_is_refused(self):
+        entry = self.codex_server()
+        homes = self.homes(1)
+        (self.home / ".codex").rmdir()
+        (self.home / ".codex").symlink_to(homes["finos0"])
+        entry["configs"] = {"default": str(self.home / ".codex"), **homes}
+        with self.assertRaises((OSError, ValueError)):
+            qp.command("codex", entry, "default")  # the no-follow walk refuses the symlink itself
+        with self.assertRaises(ValueError):
+            qp.command("codex", entry, "finos0")  # the same folder as the default home, under another label
+        (self.home / ".codex").unlink()
+        (self.home / ".codex").mkdir(mode=0o700)
+        twice = dict(entry, configs={"default": str(self.home / ".codex"), **homes,
+                                     "again": homes["finos0"] + "/."})
+        with self.assertRaisesRegex(ValueError, "listed twice"):
+            qp.command("codex", twice, "again")
+
+    def test_setup_apply_during_a_reading_keeps_the_reservation_and_drops_the_result(self):
+        setup = self.setup_module()
+        entry = self.codex_server()
+        homes = self.homes(1)
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+            setup.apply(*setup.preview(["codex"], homes=homes), True)
+        self.ready()
+        moved = self.home / "codexmoved"
+        moved.mkdir(mode=0o700)
+        original = qp.command
+        seen = []
+        def command(agent, entry, label):
+            if not seen:
+                # A concurrent setup rebinds finos0 while the first child runs.
+                with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+                    setup.apply(*setup.preview(["codex"], homes={"finos0": str(moved)}), True)
+                with qp.state_folder(read_only=True) as folder:
+                    seen.append(qp.read_json(folder, "inflight.json"))
+            return original(agent, entry, label)
+        with mock.patch.object(qp, "command", side_effect=command):
+            lines = qp.read_family("codex")
+        self.assertEqual(set(seen[0]), {"token", "started"})  # the reservation outlived the apply
+        self.assertTrue(all(": off;" in line for line in lines), lines)
+        with qp.state_folder(read_only=True) as folder:
+            self.assertEqual(qp.read_cache(folder), {})
+        recorded, status = qp.status_snapshot()
+        self.assertEqual(recorded, {"codex": {"default", "finos0"}})
+        self.assertIn("Quota codex/finos0: unverified (no reading)", status)
+
+    def test_a_failed_invalidation_leaves_the_section_unchanged(self):
+        setup = self.setup_module()
+        self.codex_server()
+        homes = self.homes(1)
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+            setup.apply(*setup.preview(["codex"], homes=homes), True)
+            before = dr.read_data("host.md")
+            moved = self.home / "codexmoved"
+            moved.mkdir(mode=0o700)
+            plan = setup.preview(["codex"], homes={"finos0": str(moved)})
+            with mock.patch.object(setup, "invalidate", side_effect=OSError("disk")), self.assertRaises(OSError):
+                setup.apply(*plan, True)
+        self.assertEqual(dr.read_data("host.md"), before)
+
+    def test_status_snapshot_is_unverified_when_the_section_changes_during_the_read(self):
+        entry = self.codex_server()
+        entry["configs"] = {"default": str(self.home / ".codex"), **self.homes(1)}
+        self.configure({"codex": entry})
+        calls = []
+        original = qp.canonical_config
+        def changing():
+            calls.append(1)
+            return original() if len(calls) == 1 else {}
+        with mock.patch.object(qp, "canonical_config", side_effect=changing):
+            self.assertEqual(qp.status_snapshot(), ({}, ["Quota: unverified (no reading)."]))
 
     def test_a_renamed_home_at_the_cap_keeps_the_other_families(self):
         entry = self.codex_server()
         entry["configs"] = {"default": str(self.home / ".codex"), **self.homes(3)}
         self.configure({"codex": entry, "claude": self.fake("claude")})
-        group = {"name": "codex", "window": "7d", "remaining_fraction": 0.5,
+        group = {"name": "codex", "window": "weekly", "remaining_fraction": 0.5,
                  "reset_time": qp.stamp(qp.now() + qp.timedelta(days=1))}
         old = {"measured": qp.stamp(qp.now() - qp.timedelta(hours=1)), "source": qp.SOURCES["codex"], "groups": [group]}
         claude = {"measured": qp.stamp(qp.now()), "source": qp.SOURCES["claude"],
@@ -1316,7 +1407,7 @@ class QuotaTest(unittest.TestCase):
         entry = self.codex_server()
         entry["configs"] = {"default": str(self.home / ".codex"), **self.homes(1)}
         self.configure({"codex": entry})
-        group = {"name": "codex", "window": "7d", "remaining_fraction": 0.01,
+        group = {"name": "codex", "window": "weekly", "remaining_fraction": 0.01,
                  "reset_time": qp.stamp(qp.now() + qp.timedelta(days=1))}
         reading = {"measured": qp.stamp(qp.now()), "source": qp.SOURCES["codex"], "groups": [group]}
         with qp.state_folder(create=True) as folder:
@@ -1349,7 +1440,7 @@ class QuotaTest(unittest.TestCase):
         homes = self.homes(2)
         with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
             setup.apply(*setup.preview(["codex"], homes=homes), True)
-            group = {"name": "codex", "window": "7d", "remaining_fraction": 0.01,
+            group = {"name": "codex", "window": "weekly", "remaining_fraction": 0.01,
                      "reset_time": qp.stamp(qp.now() + qp.timedelta(days=1))}
             reading = {"measured": qp.stamp(qp.now()), "source": qp.SOURCES["codex"], "groups": [group]}
             retry = {"retry_after": qp.stamp(qp.now()), "error": ""}

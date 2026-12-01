@@ -617,7 +617,9 @@ def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("
         if family not in present:
             return False, f"{family} is not a present family"
         others = present - {family}
-        reachable = sorted(others - out_families(quota_probe.status_lines()))
+        # One coherent snapshot: lines and the recorded installs they speak for (a rebound label is never evidence).
+        recorded, lines = quota_probe.status_snapshot()
+        reachable = sorted(others - out_families(lines, configured=recorded))
         if reachable:
             return False, f"no evidence that {', '.join(reachable)} is out"
         listed = files()
