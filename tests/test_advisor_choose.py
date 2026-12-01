@@ -57,7 +57,7 @@ class ChooseModeTests(unittest.TestCase):
         self.assertIn("afk.py check --coordinator <your own family> --argv-json", CHOOSE.read_text())
 
     def test_tier_and_family_rule(self):
-        for rule in ("frontier tier", "else its strong tier", "Nothing below strong", "is not yours",
+        for rule in ("frontier or strong tier", "the one the decision's difficulty needs", "at `medium` effort", "Nothing below strong", "is not yours",
                      "Never a subagent of your own host", "a Claude model served through another host counts as Claude",
                      "matrix role `advisor`", "lease's recorded Hosts", "An agent the user named"):
             self.assertIn(rule, self.text)
