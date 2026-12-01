@@ -144,8 +144,9 @@ class DashboardScriptTest(unittest.TestCase):
     def test_tabs_map_every_pane_and_share_the_header(self):
         out = self.render(FIXTURE)
         self.assertEqual([t['text'] for t in out['tabs']], ['Overview', 'Now 7'])
-        expected = [['activity', 'router coverage', 'review gate', 'skill and agent use', 'depth vs outcome', 'load cost'],
-                    ['running now', 'repositories, last 24 h']]
+        expected = [['activity', 'router coverage', 'review gate', 'skill and agent use', 'depth vs outcome', 'load cost',
+                     'model x effort', 'merge gate', 'quota per dispatch'],
+                    ['running now', 'heavy jobs, last 14 days', 'repositories, last 24 h']]
         for index, (tab, panel, panes) in enumerate(zip(out['tabs'], out['panels'], expected)):
             self.assertEqual(tab['attrs']['role'], 'tab')
             self.assertTrue(tab['inTitleBar'])
@@ -158,7 +159,7 @@ class DashboardScriptTest(unittest.TestCase):
             self.assertEqual(tab['tabIndex'], 0 if index == 0 else -1)
             for pane in panes: self.assertIn(pane, panel['text'])
         headers = [m['text'].split(' ⓘ')[0] for m in out['picture'] if m['tag'] == 'h2' and m['panel'] == 'panel-now']
-        self.assertEqual(headers, ['running now', 'repositories, last 24 h'])
+        self.assertEqual(headers, ['running now', 'heavy jobs, last 14 days ran · gave up', 'repositories, last 24 h'])
         ids = [n['attrs'].get('id') for n in out['dom']]
         for old in ('agents', 'project', 'delegation', 'reviews'):
             self.assertNotIn('panel-' + old, ids)
@@ -364,7 +365,7 @@ class DashboardScriptTest(unittest.TestCase):
                 self.assertIn(text, meter['tooltip'])
             self.assertNotIn(pool['resets'], meter['tooltip'])  # times are shown human-readable, never as raw ISO
             self.assertNotIn(pool['measured'], meter['tooltip'])
-        table = next(m for m in self.marks(out, 'tbl', 'show the data as tables') if m['text'].startswith('quota'))
+        table = next(m for m in self.marks(out, 'tbl', 'show the data as tables') if m['text'].startswith('quota family'))
         self.assertIn('long-pool-name', table['text'])
         self.assertIn('resets', table['text'])
         self.assertEqual(table['text'].count('68%'), 4)
@@ -1258,6 +1259,126 @@ class DashboardScriptTest(unittest.TestCase):
             self.assertIn(reason, self.info_text(out, 'agents'))
             self.assertNotIn('No command-line agent processes found', self.info_text(out, 'agents'))
             self.assertNotIn('processes named claude: 0', self.info_text(out, 'agents'))
+
+    @staticmethod
+    def tip_lines(spec):
+        return ([spec['title']] if spec.get('title') else []) + ([spec['sub']] if spec.get('sub') else []) + \
+            ['%s: %s' % (a, b) for a, b in spec.get('rows', [])] + list(spec.get('items', []))
+
+    def test_dashboard_metrics_panes_render_from_the_sample(self):
+        out = self.render(FIXTURE)
+        overview, now = out['panels'][0]['text'], out['panels'][1]['text']
+        order = [overview.index(name) for name in ('load cost', 'model x effort', 'merge gate', 'quota per dispatch',
+                                                    'accepted without verification')]
+        self.assertEqual(order, sorted(order))
+        for text in ('12 runs recorded no effort', 'implement', 'review', 'advise', 'L1 L2 L3 L4 L5', '71%',
+                     'approve -> merge p50 38m · p90 6h50m · overrides 2', 'measured 15 of 52 finished runs',
+                     'no-review 9', 'merge-state 2', 'unclassified 1'):
+            self.assertIn(text, overview)
+        self.assertNotIn('committee', overview.split('show the data as tables')[0])
+        self.assertNotIn('independence', overview.split('show the data as tables')[0])  # a zero reason has no bar
+        for text in ('12s / 10m wait p50 / p90', '5 give-ups', '3 peak queue'):
+            self.assertIn(text, now)
+        self.assertLess(now.index('running now'), now.index('heavy jobs, last 14 days'))
+        self.assertLess(now.index('heavy jobs, last 14 days'), now.index('repositories, last 24 h'))
+        columns = [m for m in self.marks(out, 'col')]
+        self.assertEqual(len([m for m in columns if m['panel'] == 'panel-overview']), 12)
+        self.assertEqual(len([m for m in columns if m['panel'] == 'panel-now']), 14)
+        week = next(m for m in columns if m['panel'] == 'panel-overview' and m['spec']['rows'][0] == ['runs', 6])
+        self.assertEqual(week['spec']['title'], 'week of 4 Oct 2026')
+        self.assertEqual(week['spec']['rows'], [['runs', 6], ['passed', 3], ['blocked', 3]])
+        day = next(m for m in columns if m['panel'] == 'panel-now' and m['spec']['title'] == '27 Oct 2026')
+        self.assertEqual(day['spec']['rows'], [['ran', 5], ['gave up', 2], ['denied', 0], ['peak queue', 3]])
+        at = out['picture'].index(day)
+        self.assertEqual([m['cls'] for m in out['picture'][at + 1:at + 3]], ['b', 'a'])  # give-ups stacked on runs
+
+    def test_small_groups_are_open_and_unshaded(self):
+        out = self.render(FIXTURE)
+        cells = self.marks(out, 'hm-c')
+        self.assertEqual(len(cells), 40)
+        open_cells = [m for m in cells if 'open' in m['cls'].split()]
+        self.assertEqual(len(open_cells), 2)
+        for cell in open_cells:
+            self.assertEqual(cell['text'].strip(), 'n<5')
+            self.assertNotIn('data-l', cell['attrs'])
+        shaded = [m for m in cells if 'data-l' in m['attrs']]
+        self.assertEqual(len(shaded), 6)
+        self.assertTrue(all(m['text'].strip().endswith('%') for m in shaded))
+        self.assertEqual(len([m for m in cells if 'none' in m['cls'].split()]), 32)
+        bars = [m for m in out['picture'] if m['tag'] == 'i' and m['cls'] == 'open' and m['disclosure'] is None]
+        self.assertEqual(len(bars), 2)
+        self.assertEqual([m['style'].get('background') for m in bars], [None, None])
+        self.assertEqual(out['panels'][0]['text'].split('show the data as tables')[0].count('n<5'), 4)
+
+    def test_dashboard_metrics_tooltips_stay_within_their_line_limits(self):
+        out = self.render(FIXTURE)
+        limits = []
+        for m in out['picture']:
+            spec = m.get('spec')
+            if not isinstance(spec, dict) or m['disclosure'] is not None:
+                continue
+            cls = m['cls'].split()
+            if 'hm-c' in cls:
+                limits.append((spec, 5))
+            elif 'col' in cls:
+                limits.append((spec, 4 if m['panel'] == 'panel-overview' else 5))
+            elif 'figs' in cls or spec.get('title', '').startswith(('pool ', 'approve -> merge')) or \
+                    spec.get('title', '').endswith(' runs') and 'r' in cls:
+                limits.append((spec, 4))
+        self.assertGreaterEqual(len(limits), 6 + 12 + 14 + 1 + 4 + 5 + 1)
+        for spec, limit in limits:
+            lines = self.tip_lines(spec)
+            self.assertLessEqual(len(lines), limit, lines)
+            for line in lines:
+                self.assertLessEqual(len(line), 80, line)
+
+    def test_dashboard_metrics_empty_states_keep_pane_size(self):
+        data = self.sample()
+        reasons = dict(scorecard='no finished runs in this period', quota_spend='ledger could not be read',
+                       merge_gate='no merge check recorded yet', heavy_jobs='no heavy job recorded in 14 days')
+        for key in reasons:
+            data[key] = None
+        data['missing'] = reasons
+        out = self.render_freshness(data)
+        text = ' '.join(p['text'] for p in out['panels'])
+        for reason in reasons.values():
+            self.assertIn('no data: ' + reason, text)
+        sections = [m for m in out['picture'] if m['tag'] == 'section']
+        for title in ('model x effort', 'merge gate', 'quota per dispatch', 'heavy jobs, last 14 days'):
+            section = next(m for m in sections if m['text'].startswith(title))
+            self.assertIn('no data:', section['text'])
+        self.assertGreaterEqual(len([m for m in self.marks(out, 'ghost')]), 40)
+        tables = ' '.join(m['text'] for m in out['picture'] if m['disclosure'] == 'show the data as tables' and m['tag'] == 'h3')
+        for title in ('model x effort', 'merge gate', 'quota per dispatch', 'heavy jobs'):
+            self.assertNotIn(title, tables)
+
+    def test_dashboard_metrics_tables_in_both_disclosures(self):
+        out = self.render(FIXTURE)
+        def titles(panel):
+            return [m['text'] for m in out['picture'] if m['tag'] == 'h3' and m['panel'] == panel
+                    and m['disclosure'] == 'show the data as tables']
+        for title in ('model x effort', 'merge gate', 'quota per dispatch'):
+            self.assertIn(title, titles('panel-overview'))
+        self.assertIn('heavy jobs', titles('panel-now'))
+        tables = {m['text'].split(' ')[0] + m['panel']: m['text'] for m in self.marks(out, 'tbl', 'show the data as tables')}
+        text = ' '.join(tables.values())
+        for row in ('implement / L3 / claudework / claude-opus-5-5 / medium 7 71% 0.4 1', 'review / L3 / claude / claude-opus-5-5 / high 3 n<5',
+                    'blocked: no-review 9', 'blocked: unclassified 1', 'approve -> merge p90 6h50m', 'overrides 2',
+                    'agy / gemini/5h / gemini-4-pro / unset 1 -0.5 (n<5)', 'unmeasured: no later reading 9',
+                    '2026-10-27 5 2 0 3', '2026-10-20 0 0 0 —'):
+            self.assertIn(row, text)
+
+    def test_dashboard_metrics_add_no_fragment_storage_key_and_values_stay_text(self):
+        self.assertEqual(sorted(set(re.findall(r'localStorage\.setItem\(([^,]+),', DashboardPageTest.text))), ['"fnl-tab"', 'KEY'])
+        data = self.sample()
+        hostile = '<img src=x onerror=alert(1)>'
+        data['scorecard']['rows'][0]['model'] = hostile
+        data['quota_spend']['rows'][0]['pool'] = hostile
+        data['heavy_jobs']['days'][0]['date'] = hostile
+        out = self.render_freshness(data)
+        self.assertNotIn('img', out['tags'])
+        self.assertIn(hostile, out['text'])
+        self.assertEqual(sorted(out['stored']), ['fnl-tab'])
 
     def test_the_sample_data_draws_every_chart_without_an_error(self):
         out = self.render(FIXTURE)

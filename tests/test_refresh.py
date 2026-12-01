@@ -992,7 +992,11 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual(len(d["activity"]), 84)
         self.assertEqual(sum(a["count"] for a in d["activity"]), 17)
         self.assertEqual(d["errors"], 0)
-        self.assertEqual(d["missing"], {})
+        # The dashboard-metrics views depend on newer ledger readers and command events this fixture does not hold.
+        views = ("scorecard", "quota_spend", "merge_gate", "heavy_jobs")
+        self.assertEqual({k: v for k, v in d["missing"].items() if k not in views}, {})
+        self.assertEqual((d["missing"]["merge_gate"], d["missing"]["heavy_jobs"]),
+                         ("no merge check recorded yet", "no heavy job recorded in 14 days"))
 
     def test_away_view_counts_decisions_per_lease_without_text(self):
         self.consent()
@@ -1326,6 +1330,224 @@ class RefreshTest(unittest.TestCase):
     def test_consent_rejects_an_unknown_retention(self):
         self.assertNotEqual(self.refresh("consent", "--retention", "7", check=False).returncode, 0)
         self.assertFalse((self.dir / "consent.json").exists())
+
+
+class DashboardMetricsTest(unittest.TestCase):
+    """The four dashboard-metrics builders against hand-computed numbers; the ledger readers are stubs."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = account(self, Path(self.tmp.name) / "home")
+        self.dir = self.home / ".finolabs/vibecode/state"
+        self.ledger = self.home / ".finolabs/vibecode/ledger.jsonl"
+        self.ledger.parent.mkdir(parents=True)
+        patch = mock.patch.dict(os.environ, {"FNL_STATE_DIR": str(self.dir), "ORCHESTRATION_LEDGER": str(self.ledger)})
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("FNL_METRICS", None)
+        spec = importlib.util.spec_from_file_location("refresh_metrics", REFRESH)
+        self.m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.m)
+        self.today = datetime.now().astimezone().date()
+        self.start = self.today - timedelta(days=83)
+
+    def ts(self, day, hour=12, minute=0):
+        """A local-time stamp on the given date."""
+        return datetime(day.year, day.month, day.day, hour, minute).astimezone().isoformat()
+
+    def gate(self, day, pr, passed, reasons=(), repo=X, minute=0):
+        return dict(ts=self.ts(day, minute=minute), sid="cli", repo=repo, event="merge_gate", pr=pr, passed=passed,
+                    reasons=list(reasons), kinds=["code", "security"], mode="plain")
+
+    def merge(self, day, pr, via, repo=X, hour=12, minute=30):
+        return dict(ts=self.ts(day, hour, minute), sid="cli", repo=repo, event="merge", pr=pr, via=via)
+
+    def review(self, day, pr, verdict, repo=X, hour=12, minute=0):
+        return dict(ts=self.ts(day, hour, minute), sid="s1", repo=repo, event="review", pr=pr, kind="code", verdict=verdict)
+
+    def job(self, day, outcome, result, wait=0, run=None, queue=None, last="none"):
+        return dict(ts=self.ts(day), sid="cli", repo=X, event="heavy_job", outcome=outcome, result=result,
+                    last_wait=last, wait_s=wait, run_s=run, queue=queue)
+
+    def test_nearest_rank(self):
+        rank = self.m.nearest_rank
+        self.assertIsNone(rank([], .5))
+        self.assertEqual(rank([7], .5), 7)
+        self.assertEqual(rank([7], .9), 7)
+        self.assertEqual(rank(list(range(10, 0, -1)), .5), 5)
+        self.assertEqual(rank(list(range(1, 11)), .9), 9)
+        self.assertEqual(rank(list(range(1, 21)), .9), 18)
+        self.assertEqual(rank([3, 1, 2], .5), 2)
+        self.assertEqual(rank([1, 2, 3, 4], .5), 2)
+        self.assertEqual(rank(list(range(1, 31)), .9), 27)
+
+    def test_scorecard_keeps_80_rows_in_reader_order_and_sums_unset_effort(self):
+        calls = []
+        rows = [dict(kind="implement", level=3, runner="claude", model="m%d" % i, effort="unset" if i in (0, 81) else "medium",
+                     runs=i + 1, first_pass=.5, rework=.4, escalations=0, small=i < 4, extra="dropped") for i in range(82)]
+        def reader(since=None, project=None):
+            calls.append((since, project))
+            return rows
+        block = self.m.scorecard_metrics(mock.Mock(spec=["scorecard_rows"], scorecard_rows=reader), self.start)
+        self.assertEqual(calls, [(self.start.isoformat(), None)])
+        self.assertEqual(len(block["rows"]), 80)
+        self.assertEqual([r["model"] for r in block["rows"]][:2], ["m0", "m1"])
+        self.assertEqual(block["truncated"], 2)
+        self.assertEqual(block["effort_unset"], 1 + 82)
+        self.assertNotIn("extra", block["rows"][0])
+        self.assertEqual(set(block["rows"][0]), set(self.m.SCORECARD_KEYS))
+        self.assertIsNone(self.m.scorecard_metrics(mock.Mock(spec=["scorecard_rows"], scorecard_rows=lambda **k: []), self.start))
+        self.assertIsNone(self.m.scorecard_metrics(mock.Mock(spec=["summary_rows"]), self.start))
+        self.assertIsNone(self.m.scorecard_metrics(None, self.start))
+
+    def test_quota_spend_keeps_40_rows_and_is_null_without_judged_runs(self):
+        row = dict(family="claude", pool="session/5h", model="claude-opus-5-5", effort="medium", pairs=6, median_pp=-1.5, small=False)
+        block = dict(rows=[row] * 41, measured=6, unmeasured=dict(no_snapshot=20, stale=3, no_later_reading=9, window_reset=1,
+                                                                   overlap=4, other=7))
+        ledger = mock.Mock(spec=["quota_rows"], quota_rows=lambda since=None, project=None: block)
+        spend = self.m.quota_spend_metrics(ledger, self.start)
+        self.assertEqual(len(spend["rows"]), 40)
+        self.assertEqual(spend["rows"][0]["median_pp"], -1.5)
+        self.assertEqual(spend["measured"], 6)
+        self.assertEqual(spend["unmeasured"], dict(no_snapshot=20, stale=3, no_later_reading=9, window_reset=1, overlap=4))
+        empty = dict(rows=[], measured=0, unmeasured=dict.fromkeys(self.m.QUOTA_REASONS, 0))
+        self.assertIsNone(self.m.quota_spend_metrics(mock.Mock(spec=["quota_rows"], quota_rows=lambda **k: empty), self.start))
+        unmeasured_only = dict(rows=[], measured=0, unmeasured=dict(no_snapshot=2))
+        self.assertEqual(self.m.quota_spend_metrics(mock.Mock(spec=["quota_rows"], quota_rows=lambda **k: unmeasured_only),
+                                                    self.start)["unmeasured"]["no_snapshot"], 2)
+        self.assertIsNone(self.m.quota_spend_metrics(mock.Mock(spec=["summary_rows"]), self.start))
+
+    def test_merge_gate_weeks_reasons_overrides_and_approve_to_merge(self):
+        s = self.start
+        events = [
+            self.gate(s, 1, False, ["no-review", "checks"]), self.gate(s + timedelta(days=1), 1, True),
+            self.gate(s + timedelta(days=8), 2, False, ["merge-state"]),
+            self.gate(s + timedelta(days=8), 2, False, ["checks"], repo=Y),
+            self.gate(self.today, 3, True, minute=5),
+            # a reason outside the closed set is not counted
+            self.gate(self.today, 4, False, ["unknown"], minute=6),
+            # pr 1: passed before the merge (owner, neither override nor unchecked), approved 90 minutes before
+            self.review(s + timedelta(days=1), 1, "APPROVE", hour=11), self.review(s + timedelta(days=1), 1, "REWORK", hour=11, minute=30),
+            self.merge(s + timedelta(days=1), 1, "owner", hour=12, minute=30),
+            # pr 2 in X: the latest earlier gate blocked: an override; approval 10 minutes before
+            self.review(s + timedelta(days=8), 2, "APPROVE", hour=12, minute=20), self.merge(s + timedelta(days=8), 2, "owner"),
+            # pr 3: auto after a pass; approval of another repository is not joined
+            self.review(self.today, 3, "APPROVE", repo=Y, hour=11), self.merge(self.today, 3, "auto", hour=13),
+            # pr 9: no gate at all: unchecked; an approval after the merge is not joined
+            self.merge(self.today, 9, "owner", hour=10), self.review(self.today, 9, "APPROVE", hour=11),
+        ]
+        block = self.m.merge_gate_metrics(events, s)
+        self.assertEqual(block["runs"], 6)
+        self.assertEqual(block["passed"], 2)
+        self.assertEqual(block["prs"], 5)
+        self.assertEqual(len(block["weeks"]), 12)
+        self.assertEqual(block["weeks"][0], dict(runs=2, passed=1))
+        self.assertEqual(block["weeks"][1], dict(runs=2, passed=0))
+        self.assertEqual(block["weeks"][11], dict(runs=2, passed=1))
+        self.assertEqual(sum(w["runs"] for w in block["weeks"][2:11]), 0)
+        self.assertEqual(list(block["reasons"]), list(self.m.BLOCK_REASONS))
+        self.assertEqual(block["reasons"], {"no-review": 1, "rework-verdict": 0, "independence": 0, "fallback": 0, "router-marker": 0,
+                                            "checks": 2, "write-access": 0, "merge-state": 1, "unknown": 1})
+        self.assertEqual(block["merges"], dict(auto=1, owner=3, override=1, unchecked=1))
+        self.assertEqual(block["approve_to_merge"], dict(n=2, p50_min=10, p90_min=90))
+        self.assertIsNone(self.m.merge_gate_metrics([self.review(s, 1, "APPROVE")], s))
+        only_merge = self.m.merge_gate_metrics([self.merge(s, 5, "owner")], s)
+        self.assertEqual((only_merge["runs"], only_merge["merges"]["unchecked"], only_merge["approve_to_merge"]),
+                         (0, 1, dict(n=0, p50_min=None, p90_min=None)))
+
+    def test_heavy_jobs_fourteen_days_oldest_first(self):
+        t = self.today
+        events = [
+            self.job(t - timedelta(days=14), "ran", "ok", wait=999, run=999, queue=50),  # outside the window
+            self.job(t - timedelta(days=13), "ran", "ok", wait=10, run=100, queue=1),
+            self.job(t - timedelta(days=13), "ran", "failed", wait=30, run=300, queue=None),
+            self.job(t - timedelta(days=13), "gave-up-memory", "none", wait=1800, last="memory", queue=4),
+            self.job(t, "ran", "stopped", wait=20, run=200, queue=0),
+            self.job(t, "gave-up-timeout", "none", wait=1800, last="load"),
+            self.job(t, "denied", "gate"),
+        ]
+        block = self.m.heavy_job_metrics(events, t)
+        self.assertEqual(len(block["days"]), 14)
+        self.assertEqual(block["days"][0], dict(date=(t - timedelta(days=13)).isoformat(), ran=2, gave_up=1, denied=0, peak_queue=4))
+        self.assertEqual(block["days"][13], dict(date=t.isoformat(), ran=1, gave_up=1, denied=1, peak_queue=0))
+        self.assertTrue(all(d["peak_queue"] is None and d["ran"] == 0 for d in block["days"][1:13]))
+        self.assertEqual(block["outcomes"], {"ran": 3, "gave-up-memory": 1, "gave-up-timeout": 1, "denied": 1})
+        self.assertEqual(block["results"], {"ok": 1, "failed": 1, "stopped": 1, "start-failed": 0})
+        self.assertEqual(block["wait_s"], dict(n=3, p50=20, p90=30))
+        self.assertEqual(block["run_s"], dict(n=3, p50=200, p90=300))
+        self.assertEqual(block["peak_queue"], 4)
+        self.assertIsNone(self.m.heavy_job_metrics(events[:1], t))
+        quiet = self.m.heavy_job_metrics([self.job(t, "denied", "paused")], t)
+        self.assertIsNone(quiet["peak_queue"])
+        self.assertEqual(quiet["wait_s"], dict(n=0, p50=None, p90=None))
+
+    def session_events(self):
+        day = self.today
+        start = dict(host="claude", dispatch=None, source="startup")
+        now = datetime.now(timezone.utc)
+        return [dict(ts=self.ts(day - timedelta(days=3)), sid="s1", repo=X, event="session_start", **start),
+                dict(ts=self.ts(day - timedelta(days=3), minute=1), sid="s1", repo=X, event="router", depth="LITE", trigger="none"),
+                dict(ts=self.ts(day - timedelta(days=3), minute=2), sid="s1", repo=X, event="first_edit"),
+                dict(ts=(now - timedelta(minutes=5)).isoformat(), sid="s2", repo=X, event="session_start", **start)]
+
+    def build(self, events):
+        with mock.patch.object(self.m.fm, "read_events", return_value=(events, 0)):
+            return self.m.build()
+
+    def test_sessionless_events_leave_session_numbers_unchanged(self):
+        base = self.session_events()
+        now = datetime.now(timezone.utc)
+        recent = (now - timedelta(minutes=2)).isoformat()
+        extra = [dict(self.gate(self.today, 1, True), ts=recent), dict(self.merge(self.today, 1, "auto"), ts=recent),
+                 dict(self.job(self.today, "ran", "ok", wait=5, run=60, queue=1), ts=recent),
+                 # a command run inside a session carries that session's id
+                 dict(self.gate(self.today, 2, False, ["checks"]), sid="s1", ts=recent),
+                 dict(self.job(self.today - timedelta(days=40), "ran", "ok", wait=5, run=60), sid="s2")]
+        before, after = self.build(base), self.build(base + extra)
+        for key in ("sessions", "kpi", "router", "activity", "use"):
+            self.assertEqual(before[key], after[key], key)
+        self.assertEqual(before["freshness"]["latest_event"], after["freshness"]["latest_event"])
+        self.assertEqual(before["running"]["live"], after["running"]["live"])
+        self.assertEqual(after["running"]["live"]["claude"], 1)
+        self.assertEqual(before["sources"][0], after["sources"][0])
+        self.assertIsNone(before["merge_gate"])
+        self.assertEqual(before["missing"]["merge_gate"], "no merge check recorded yet")
+        self.assertEqual(before["missing"]["heavy_jobs"], "no heavy job recorded in 14 days")
+        self.assertEqual((after["merge_gate"]["runs"], after["merge_gate"]["merges"]["auto"]), (2, 1))
+        self.assertEqual(after["heavy_jobs"]["outcomes"]["ran"], 1)
+        self.assertNotIn("merge_gate", after["missing"])
+        self.assertNotIn("heavy_jobs", after["missing"])
+
+    def test_null_blocks_name_their_reason_and_an_older_ledger_yields_null(self):
+        data = self.build([])
+        for key in ("scorecard", "quota_spend", "merge_gate", "heavy_jobs"):
+            self.assertIsNone(data[key])
+        self.assertEqual(data["missing"]["merge_gate"], self.m.NO_CONSENT)
+        self.assertEqual(data["missing"]["heavy_jobs"], self.m.NO_CONSENT)
+        # The ledger in this checkout predates the readers, or has no runs: no finished runs.
+        self.assertEqual(data["missing"]["scorecard"], "no finished runs in this period")
+        self.assertEqual(data["missing"]["quota_spend"], "no finished runs in this period")
+        with mock.patch.object(self.m, "LEDGER", Path(self.tmp.name) / "absent.py"):
+            data = self.build(self.session_events())
+        self.assertEqual(data["missing"]["scorecard"], "the delegate skill is not installed")
+        self.assertEqual(data["missing"]["merge_gate"], "no merge check recorded yet")
+
+    def test_build_wires_the_ledger_readers_and_a_failing_reader_leaves_only_its_view_empty(self):
+        real = self.m.load_ledger()
+        row = dict(kind="review", level=2, runner="codex", model="gpt-6-astra", effort="none", runs=5, first_pass=1.0,
+                   rework=0.0, escalations=0, small=False)
+        real.scorecard_rows = lambda since=None, project=None: [row]
+        def broken(since=None, project=None):
+            raise ValueError("corrupt")
+        real.quota_rows = broken
+        with mock.patch.object(self.m, "load_ledger", return_value=real):
+            data = self.build(self.session_events())
+        self.assertEqual(data["scorecard"], dict(rows=[row], effort_unset=0, truncated=0))
+        self.assertIsNone(data["quota_spend"])
+        self.assertEqual(data["missing"]["quota_spend"], "no finished runs in this period")
+        self.assertNotIn("scorecard", data["missing"])
+        self.assertEqual(self.m.js_text(data).count("\n"), 1)
 
 
 class RefreshOverlapTest(unittest.TestCase):
