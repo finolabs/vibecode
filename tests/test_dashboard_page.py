@@ -144,8 +144,9 @@ class DashboardScriptTest(unittest.TestCase):
     def test_tabs_map_every_pane_and_share_the_header(self):
         out = self.render(FIXTURE)
         self.assertEqual([t['text'] for t in out['tabs']], ['Overview', 'Now 7'])
-        expected = [['activity', 'router coverage', 'review gate', 'skill and agent use', 'depth vs outcome', 'load cost'],
-                    ['running now', 'repositories, last 24 h']]
+        expected = [['activity', 'router coverage', 'review gate', 'skill and agent use', 'depth vs outcome', 'load cost',
+                     'model x effort', 'merge gate', 'quota per dispatch'],
+                    ['running now', 'heavy jobs, last 14 days', 'repositories, last 24 h']]
         for index, (tab, panel, panes) in enumerate(zip(out['tabs'], out['panels'], expected)):
             self.assertEqual(tab['attrs']['role'], 'tab')
             self.assertTrue(tab['inTitleBar'])
@@ -158,7 +159,7 @@ class DashboardScriptTest(unittest.TestCase):
             self.assertEqual(tab['tabIndex'], 0 if index == 0 else -1)
             for pane in panes: self.assertIn(pane, panel['text'])
         headers = [m['text'].split(' ⓘ')[0] for m in out['picture'] if m['tag'] == 'h2' and m['panel'] == 'panel-now']
-        self.assertEqual(headers, ['running now', 'repositories, last 24 h'])
+        self.assertEqual(headers, ['running now', 'heavy jobs, last 14 days ran · gave up', 'repositories, last 24 h'])
         ids = [n['attrs'].get('id') for n in out['dom']]
         for old in ('agents', 'project', 'delegation', 'reviews'):
             self.assertNotIn('panel-' + old, ids)
@@ -364,7 +365,7 @@ class DashboardScriptTest(unittest.TestCase):
                 self.assertIn(text, meter['tooltip'])
             self.assertNotIn(pool['resets'], meter['tooltip'])  # times are shown human-readable, never as raw ISO
             self.assertNotIn(pool['measured'], meter['tooltip'])
-        table = next(m for m in self.marks(out, 'tbl', 'show the data as tables') if m['text'].startswith('quota'))
+        table = next(m for m in self.marks(out, 'tbl', 'show the data as tables') if m['text'].startswith('quota family'))
         self.assertIn('long-pool-name', table['text'])
         self.assertIn('resets', table['text'])
         self.assertEqual(table['text'].count('68%'), 4)
@@ -1258,6 +1259,231 @@ class DashboardScriptTest(unittest.TestCase):
             self.assertIn(reason, self.info_text(out, 'agents'))
             self.assertNotIn('No command-line agent processes found', self.info_text(out, 'agents'))
             self.assertNotIn('processes named claude: 0', self.info_text(out, 'agents'))
+
+    @staticmethod
+    def tip_lines(spec):
+        return ([spec['title']] if spec.get('title') else []) + ([spec['sub']] if spec.get('sub') else []) + \
+            ['%s: %s' % (a, b) for a, b in spec.get('rows', [])] + list(spec.get('items', []))
+
+    def test_dashboard_metrics_panes_render_from_the_sample(self):
+        out = self.render(FIXTURE)
+        overview, now = out['panels'][0]['text'], out['panels'][1]['text']
+        order = [overview.index(name) for name in ('load cost', 'model x effort', 'merge gate', 'quota per dispatch',
+                                                    'accepted without verification')]
+        self.assertEqual(order, sorted(order))
+        for text in ('12 runs recorded no effort', 'implement', 'review', 'advise', 'L1 L2 L3 L4 L5', '71%',
+                     'approve -> merge p50 38m · p90 6h50m · overrides 2', 'measured 15 of 52 finished runs',
+                     'no-review 9', 'merge-state 2', 'unclassified 1'):
+            self.assertIn(text, overview)
+        self.assertNotIn('committee', overview.split('show the data as tables')[0])
+        self.assertNotIn('independence', overview.split('show the data as tables')[0])  # a zero reason has no bar
+        for text in ('12s / 10m wait p50 / p90', '5 give-ups', '3 peak queue'):
+            self.assertIn(text, now)
+        self.assertLess(now.index('running now'), now.index('heavy jobs, last 14 days'))
+        self.assertLess(now.index('heavy jobs, last 14 days'), now.index('repositories, last 24 h'))
+        columns = [m for m in self.marks(out, 'col')]
+        self.assertEqual(len([m for m in columns if m['panel'] == 'panel-overview']), 12)
+        self.assertEqual(len([m for m in columns if m['panel'] == 'panel-now']), 14)
+        week = next(m for m in columns if m['panel'] == 'panel-overview' and m['spec']['rows'][0] == ['runs', 6])
+        self.assertEqual(week['spec']['title'], 'week of 4 Oct 2026')
+        self.assertEqual(week['spec']['rows'], [['runs', 6], ['passed', 3], ['blocked', 3]])
+        day = next(m for m in columns if m['panel'] == 'panel-now' and m['spec']['title'] == '27 Oct 2026')
+        self.assertEqual(day['spec']['rows'], [['ran', 5], ['gave up', 2], ['denied', 0], ['peak queue', 3]])
+        at = out['picture'].index(day)
+        self.assertEqual([m['cls'] for m in out['picture'][at + 1:at + 3]], ['b', 'a'])  # give-ups stacked on runs
+
+    def test_small_groups_are_open_and_unshaded(self):
+        out = self.render(FIXTURE)
+        cells = self.marks(out, 'hm-c')
+        self.assertEqual(len(cells), 40)
+        open_cells = [m for m in cells if 'open' in m['cls'].split()]
+        self.assertEqual(len(open_cells), 2)
+        for cell in open_cells:
+            self.assertEqual(cell['text'].strip(), 'n<5')
+            self.assertNotIn('data-l', cell['attrs'])
+        shaded = [m for m in cells if 'data-l' in m['attrs']]
+        self.assertEqual(len(shaded), 6)
+        self.assertTrue(all(m['text'].strip().endswith('%') for m in shaded))
+        self.assertEqual(len([m for m in cells if 'none' in m['cls'].split()]), 32)
+        # Quota bars only: class `open`, perhaps with `neg` (a negative median); heatmap cells carry `hm-c` too.
+        bars = [m for m in out['picture'] if m['tag'] == 'i' and 'open' in m['cls'].split()
+                and set(m['cls'].split()) <= {'open', 'neg'} and m['disclosure'] is None]
+        self.assertEqual(len(bars), 2)
+        self.assertEqual([m['style'].get('background') for m in bars], [None, None])
+        self.assertEqual(out['panels'][0]['text'].split('show the data as tables')[0].count('n<5'), 4)
+
+    def test_dashboard_metrics_columns_are_named_images_in_a_group(self):
+        out = self.render(FIXTURE)
+        charts = self.marks(out, 'cols')
+        self.assertEqual(len(charts), 2)
+        for chart in charts:
+            self.assertEqual(chart['attrs']['role'], 'group')
+            self.assertTrue(chart['attrs']['aria-label'])
+        columns = self.marks(out, 'col')
+        self.assertEqual(len(columns), 26)
+        for col in columns:
+            self.assertEqual((col['attrs']['role'], col['attrs']['tabindex']), ('img', '0'))
+            self.assertTrue(col['attrs']['aria-label'].startswith(col['spec']['title']))
+
+    def test_dashboard_metrics_focusable_marks_name_what_they_are_before_the_tooltip(self):
+        out = self.render(FIXTURE)
+        cells = self.marks(out, 'hm-c')
+        for cell in cells:
+            if 'none' in cell['cls'].split():
+                self.assertEqual(cell['attrs'].get('aria-hidden'), 'true')
+                self.assertNotIn('tabindex', cell['attrs'])
+                continue
+            label, shown = cell['attrs']['aria-label'], cell['text'].strip()
+            self.assertEqual(cell['attrs']['role'], 'img')
+            self.assertRegex(label, r'^(implement|review|advise|[a-z]+), .+ · .+ · .+, L[1-5], first pass ' + re.escape(shown) + r'\. runs ')
+        self.assertTrue(any('n<5' in c['attrs'].get('aria-label', '') for c in cells))
+        bars = [m for m in self.marks(out, 'r') if isinstance(m.get('spec'), dict) and m['spec'].get('title', '').startswith('pool ')]
+        self.assertEqual(len(bars), 4)  # the fixture's four quota pairs, two of them n<5
+        for bar in bars:
+            self.assertEqual(bar['attrs']['role'], 'group')
+            label = bar['attrs']['aria-label']
+            self.assertRegex(label, r'^[^,]+ · [^,]+, (n<5|-?\d+\.\d pp)\. pool ')
+            self.assertTrue(bar['text'].startswith(label.split(', ')[0]))
+        reasons = [m for m in self.marks(out, 'r') if isinstance(m.get('spec'), dict) and m['spec'].get('title', '').endswith(' runs')]
+        self.assertGreaterEqual(len(reasons), 3)  # no-review, merge-state, unclassified at least
+        for row in reasons:
+            self.assertEqual((row['attrs']['role'], row['attrs']['tabindex']), ('group', '0'))
+            reason, runs = row['spec']['title'][:-len(' runs')].split(': ')
+            self.assertTrue(row['attrs']['aria-label'].startswith('%s, %s. %s: %s runs; ' %(reason, runs, reason, runs)))
+            self.assertIn(row['spec']['items'][0], row['attrs']['aria-label'])
+        figs = self.marks(out, 'figs')
+        self.assertEqual(len(figs), 1)
+        self.assertEqual(figs[0]['attrs']['role'], 'group')
+        self.assertTrue(figs[0]['attrs']['aria-label'].startswith('12s / 10m wait p50 / p90, 5 give-ups, 3 peak queue. heavy jobs'))
+        lines = [m for m in self.marks(out, 'meta') if 'data-tip' in m['attrs']]
+        self.assertEqual(len(lines), 2)
+        for line in lines:
+            self.assertEqual(line['attrs']['role'], 'group')
+            self.assertTrue(line['attrs']['aria-label'].startswith(line['text'].strip() + '. '))
+
+    def test_quota_bars_use_a_signed_scale_and_mark_a_negative_median(self):
+        data = self.sample()
+        base = data['quota_spend']['rows'][0]
+        data['quota_spend']['rows'] = [dict(base, model='up', effort='high', median_pp=7.2, pairs=6, small=False),
+                                       dict(base, model='down', effort='high', median_pp=-7.2, pairs=5, small=False),
+                                       dict(base, model='half', effort='low', median_pp=-3.6, pairs=8, small=False)]
+        out = self.render_freshness(data)
+        rows = [m for m in self.marks(out, 'r') if isinstance(m.get('spec'), dict) and m['spec'].get('title', '').startswith('pool ')]
+        self.assertEqual([r['attrs']['aria-label'].split('. ')[0] for r in rows],
+                         ['up · high, 7.2 pp', 'down · high, -7.2 pp', 'half · low, -3.6 pp'])
+        bars = [next(m for m in out['picture'][out['picture'].index(r):] if m['tag'] == 'i') for r in rows]
+        self.assertEqual([b['style']['width'] for b in bars], ['100%', '100%', '50%'])
+        self.assertEqual([b['style']['background'] for b in bars], ['var(--p)', 'var(--p2)', 'var(--p2)'])
+        self.assertEqual(['neg' in b['cls'].split() for b in bars], [False, True, True])
+
+    def test_metrics_grids_let_a_wide_heatmap_scroll_inside_its_own_container(self):
+        css = PAGE.read_text()
+        self.assertRegex(css, r'\.pane \.body \{[^}]*grid-template-columns: minmax\(0, 1fr\)')
+        self.assertRegex(css, r'\.hm \{[^}]*overflow-x: auto')
+        js = (PAGE.parent / 'dashboard.js').read_text()
+        self.assertRegex(js, r'function stack\(kids\) \{[^}]*gridTemplateColumns = "minmax\(0, 1fr\)"')
+
+    def test_dashboard_metrics_tooltips_stay_within_their_line_limits(self):
+        out = self.render(FIXTURE)
+        limits = []
+        for m in out['picture']:
+            spec = m.get('spec')
+            if not isinstance(spec, dict) or m['disclosure'] is not None:
+                continue
+            cls = m['cls'].split()
+            if 'hm-c' in cls:
+                limits.append((spec, 5))
+            elif 'col' in cls:
+                limits.append((spec, 4 if m['panel'] == 'panel-overview' else 5))
+            elif 'figs' in cls or spec.get('title', '').startswith(('pool ', 'n ')) or \
+                    spec.get('title', '').endswith(' runs') and 'r' in cls:
+                limits.append((spec, 4))
+        self.assertGreaterEqual(len(limits), 6 + 12 + 14 + 1 + 4 + 5 + 1)
+        for spec, limit in limits:
+            lines = self.tip_lines(spec)
+            self.assertLessEqual(len(lines), limit, lines)
+            for line in lines:
+                self.assertLessEqual(len(line), 80, line)
+
+    def test_dashboard_metrics_empty_states_keep_pane_size(self):
+        data = self.sample()
+        reasons = dict(scorecard='no finished runs in this period', quota_spend='ledger could not be read',
+                       merge_gate='no merge check recorded yet', heavy_jobs='no heavy job recorded in 14 days')
+        for key in reasons:
+            data[key] = None
+        data['missing'] = reasons
+        out = self.render_freshness(data)
+        text = ' '.join(p['text'] for p in out['panels'])
+        for reason in reasons.values():
+            self.assertIn('no data: ' + reason, text)
+        sections = [m for m in out['picture'] if m['tag'] == 'section']
+        for title in ('model x effort', 'merge gate', 'quota per dispatch', 'heavy jobs, last 14 days'):
+            section = next(m for m in sections if m['text'].startswith(title))
+            self.assertIn('no data:', section['text'])
+        self.assertGreaterEqual(len([m for m in self.marks(out, 'ghost')]), 40)
+        tables = ' '.join(m['text'] for m in out['picture'] if m['disclosure'] == 'show the data as tables' and m['tag'] == 'h3')
+        for title in ('model x effort', 'merge gate', 'quota per dispatch', 'heavy jobs'):
+            self.assertNotIn(title, tables)
+
+    def test_dashboard_metrics_tables_in_both_disclosures(self):
+        out = self.render(FIXTURE)
+        def titles(panel):
+            return [m['text'] for m in out['picture'] if m['tag'] == 'h3' and m['panel'] == panel
+                    and m['disclosure'] == 'show the data as tables']
+        for title in ('model x effort', 'merge gate', 'quota per dispatch'):
+            self.assertIn(title, titles('panel-overview'))
+        self.assertIn('heavy jobs', titles('panel-now'))
+        text = ' '.join(m['text'] for m in self.marks(out, 'tbl', 'show the data as tables'))
+        for row in ('implement / L3 / claude / claude-opus-5-5 / medium 7 71% 0.4 1', 'review / L3 / claude / claude-opus-5-5 / high 3 n<5',
+                    'blocked: no-review 9', 'blocked: unclassified 1', 'approve -> merge p90 6h50m', 'overrides 2',
+                    'week of 4 Oct 2026: runs / passed 6 / 3', 'agy / gemini/5h / gemini-4-pro / unset 1 -0.5 (n<5)',
+                    'unmeasured: no later reading 9', 'unreadable ledger lines 0',
+                    '2026-10-27 5 2 0 3', '2026-10-20 0 0 0 —', 'outcome: gave-up-timeout 3', 'result: start-failed 1'):
+            self.assertIn(row, text)
+        # One table row per week of the merge gate, all twelve, and every reason.
+        self.assertEqual(len(re.findall(r'week of \d{1,2} [A-Z][a-z]{2} \d{4}: runs', text)), 12)
+        self.assertEqual(text.count('blocked: '), 9)
+        self.assertNotIn('more rows in the ledger summary', text)
+
+    def test_dashboard_metrics_tooltips_carry_the_fixed_lines(self):
+        out = self.render(FIXTURE)
+        specs = [m['spec'] for m in out['picture'] if isinstance(m.get('spec'), dict) and m['disclosure'] is None]
+        cell = next(s for s in specs if s.get('title') == 'runs 7')
+        self.assertEqual(self.tip_lines(cell), ['runs 7', 'first pass: 71%', 'rework rounds: 0.4 (mean)', 'escalations: 1',
+                                                'escalation: later run, same task, more effort or new model'])
+        bar = next(s for s in specs if s.get('title') == 'pool session/5h')
+        self.assertEqual(self.tip_lines(bar), ['pool session/5h', 'pairs: 6', 'median drop: 3.5 pp',
+                                               'includes any interactive use of that install'])
+        line = next(s for s in specs if s.get('title') == 'n 12')
+        self.assertEqual(self.tip_lines(line), ['n 12', 'unchecked: 3', 'joins best-effort review events by PR number',
+                                                'owner merges as reported; counted within retention'])
+        caption = next(s for s in specs if s.get('title') == 'unmeasured runs')
+        self.assertEqual(len(self.tip_lines(caption)), 6)
+
+    def test_dashboard_metrics_truncation_and_unreadable_lines_are_stated(self):
+        data = self.sample()
+        data['scorecard']['truncated'] = 3
+        data['quota_spend']['truncated'] = 2
+        data['quota_spend']['unreadable'] = 4
+        out = self.render_freshness(data)
+        tables = ' '.join(m['text'] for m in self.marks(out, 'tbl', 'show the data as tables'))
+        self.assertIn('3 more rows in the ledger summary', tables)
+        self.assertIn('2 more rows in the ledger summary', tables)
+        caption = next(m['spec'] for m in out['picture'] if isinstance(m.get('spec'), dict)
+                       and m['spec'].get('title') == 'unmeasured runs')
+        self.assertEqual(self.tip_lines(caption)[-1], '4 unreadable ledger lines: no run measured')
+
+    def test_dashboard_metrics_add_no_fragment_storage_key_and_values_stay_text(self):
+        self.assertEqual(sorted(set(re.findall(r'localStorage\.setItem\(([^,]+),', DashboardPageTest.text))), ['"fnl-tab"', 'KEY'])
+        data = self.sample()
+        hostile = '<img src=x onerror=alert(1)>'
+        data['scorecard']['rows'][0]['model'] = hostile
+        data['quota_spend']['rows'][0]['pool'] = hostile
+        data['heavy_jobs']['days'][0]['date'] = hostile
+        out = self.render_freshness(data)
+        self.assertNotIn('img', out['tags'])
+        self.assertIn(hostile, out['text'])
+        self.assertEqual(sorted(out['stored']), ['fnl-tab'])
 
     def test_the_sample_data_draws_every_chart_without_an_error(self):
         out = self.render(FIXTURE)

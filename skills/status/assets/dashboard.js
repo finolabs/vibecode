@@ -55,6 +55,12 @@
     }
     return el;
   }
+  /* A role that allows a name, and a name that starts with what the element is or shows, then the tooltip sentence. */
+  function named(el, role, prefix) {
+    el.setAttribute("role", role);
+    el.setAttribute("aria-label", prefix + ". " + tipSentence(tips.get(el)));
+    return el;
+  }
   function renderTip(spec) {
     tip.textContent = "";
     if (typeof spec === "string") { tip.textContent = spec; return; }
@@ -113,7 +119,8 @@
   function num(v) { return v == null ? "—" : String(v); }
   function tok(v) { return v >= 1000 ? (Math.round(v / 100) / 10) + "k" : String(v); }
   function missing(k) { return D.missing && D.missing[k]; }
-  function stack(kids) { var g = h("div", "", kids); g.style.display = "grid"; g.style.gap = "12px"; return g; }
+  /* One shrinkable track, so a wide child (a heatmap) scrolls inside its own container instead of being clipped. */
+  function stack(kids) { var g = h("div", "", kids); g.style.display = "grid"; g.style.gridTemplateColumns = "minmax(0, 1fr)"; g.style.gap = "12px"; return g; }
   function swatch(c) { var b = h("b"); b.style.background = c; return b; }
   function legend(items) { return h("div", "legend", items.map(function (i) { return h("span", "", [swatch(i[1]), i[0]]); })); }
   /* Placeholder shapes keep an empty pane the size of a filled one. */
@@ -142,7 +149,13 @@
     bars4: function () { return ghostBars(4); },
     bars8: function () { return ghostBars(8); },
     rv: function () { return stack([ghost("46%", "28px"), ghostRows(3), ghost("34%", "10px")]); },
-    dl: function () { return stack([ghostRows(3, true), ghost("50%", "10px")]); }
+    dl: function () { return stack([ghostRows(3, true), ghost("50%", "10px")]); },
+    hm: function () { return stack([ghost("30%", "10px"), ghostRows(4, true), ghost("40%", "10px")]); },
+    cols: function () {
+      var c = h("div", "cols");
+      [40, 62, 48, 80, 56, 70, 44, 88, 60, 52, 74, 66].forEach(function (v) { var i = h("i", "ghost"); i.style.height = v + "%"; c.appendChild(h("div", "col", [i])); });
+      return stack([c, ghost("60%", "10px"), ghost("40%", "10px")]);
+    }
   };
   function pane(title, aside, cls, content, why, ghostKind) {
     var p = h("section", "pane" + (cls ? " " + cls : "")), b = h("div", "body");
@@ -738,6 +751,164 @@
   }
   function signed(n) { return (n > 0 ? "+" : n < 0 ? "−" : "") + Math.abs(n); }
 
+  /* Dashboard metrics: every tooltip line is a number or a fixed string of at most 80 characters. */
+  var KINDS = ["implement", "review", "advise", "committee"];
+  var BLOCKS = [["no-review", "a required review kind had no counted verdict"],
+    ["rework-verdict", "the latest verdict of a required review asked for rework"],
+    ["independence", "a review was not independent of the pull request's author"],
+    ["fallback", "a same-family review did not meet the fallback rule"],
+    ["router-marker", "the router marker was missing or invalid"],
+    ["checks", "the required checks had not passed"],
+    ["write-access", "the author lacks write access to the repository"],
+    ["merge-state", "GitHub's merge state blocked it: conflicts or behind"],
+    ["unknown", "the gate printed UNKNOWN or a block line it could not classify", "unclassified"]];
+  function blockLabel(b) { return b[2] || b[0]; }
+  var UNMEASURED = ["no_snapshot", "stale", "no_later_reading", "window_reset", "overlap"];
+  var HEAVY_OUTCOMES = ["ran", "gave-up-memory", "gave-up-timeout", "denied"], HEAVY_RESULTS = ["ok", "failed", "stopped", "start-failed"];
+  function count(v) { return Number.isInteger(v) && v >= 0 ? v : 0; }
+  function minutesText(v) {
+    if (!Number.isFinite(v)) return "—";
+    v = Math.max(0, Math.floor(v));
+    return v < 60 ? v + "m" : Math.floor(v / 60) + "h" + pad2(v % 60) + "m";
+  }
+  function secondsText(v) {
+    if (!Number.isFinite(v)) return "—";
+    v = Math.max(0, Math.floor(v));
+    return v < 60 ? v + "s" : v < 3600 ? Math.floor(v / 60) + "m" : Math.floor(v / 3600) + "h" + pad2(Math.floor(v % 3600 / 60)) + "m";
+  }
+  function weekStart(index) {
+    var from = /^(\d{4})-(\d{2})-(\d{2})$/.exec(D.period && D.period.from || "");
+    if (!from) return "week " + (index + 1);
+    var day = new Date(Date.UTC(+from[1], +from[2] - 1, +from[3] + 7 * index));
+    return day.getUTCDate() + " " + MONTHS[day.getUTCMonth()] + " " + day.getUTCFullYear();
+  }
+  /* Columns of a primary count with a secondary count stacked on top, 2 px apart. */
+  function stackColumns(items, label) {
+    var mx = Math.max.apply(null, items.map(function (x) { return x.a + x.b; }).concat([1]));
+    var chart = h("div", "cols");
+    chart.setAttribute("role", "group"); chart.setAttribute("aria-label", label);
+    items.forEach(function (x) {
+      var col = h("div", "col");
+      if (x.b) { var top = h("i", "b"); top.style.height = (x.b / mx * 100) + "%"; col.appendChild(top); }
+      if (x.a) { var base = h("i", "a"); base.style.height = (x.a / mx * 100) + "%"; col.appendChild(base); }
+      if (!x.a && !x.b) col.appendChild(h("i", "z"));
+      tipOn(col, x.tip).setAttribute("role", "img");
+      chart.appendChild(col);
+    });
+    return chart;
+  }
+  function figure(value, label) { return h("div", "stat2", [t("strong", "", value), t("span", "", label)]); }
+  function scorecardSeries(r) { return r.runner + " · " + r.model + " · " + r.effort; }
+  function scorecardTip(r) {
+    return {title: "runs " + count(r.runs), rows: [["first pass", pct(r.first_pass)],
+      ["rework rounds", Number(r.rework).toFixed(1) + " (mean)"], ["escalations", count(r.escalations)]],
+      items: ["escalation: later run, same task, more effort or new model"]};
+  }
+  /* A disclosure table whose block dropped rows says so in its caption. */
+  function truncatedTable(table, dropped) {
+    if (dropped > 0) table.appendChild(t("p", "meta", dropped + " more rows in the ledger summary"));
+    return table;
+  }
+  function scorecardPanel() {
+    var block = D.scorecard;
+    if (!block || !Array.isArray(block.rows) || !block.rows.length) return null;
+    var parts = [];
+    KINDS.forEach(function (kind) {
+      var rows = block.rows.filter(function (r) { return r.kind === kind; });
+      if (!rows.length) return;
+      var totals = new Map(), cells = new Map();
+      rows.forEach(function (r) {
+        var key = scorecardSeries(r);
+        totals.set(key, (totals.get(key) || 0) + count(r.runs));
+        cells.set(key + "\u0000" + r.level, r);
+      });
+      var series = Array.from(totals.keys()).sort(function (a, b) { return totals.get(b) - totals.get(a); }).slice(0, 12);
+      var grid = h("div", "hm-grid", [t("span", "hm-h", "")]);
+      [1, 2, 3, 4, 5].forEach(function (level) { grid.appendChild(t("span", "hm-h", "L" + level)); });
+      series.forEach(function (key) {
+        grid.appendChild(tipOn(t("span", "hm-n", key), key));
+        [1, 2, 3, 4, 5].forEach(function (level) {
+          var r = cells.get(key + "\u0000" + level), cell;
+          var shown = r && (r.small ? "n<5" : pct(r.first_pass));
+          if (!r) { cell = h("i", "hm-c none"); cell.setAttribute("aria-hidden", "true"); }
+          else if (r.small) cell = tipOn(t("i", "hm-c open", shown), scorecardTip(r));
+          else {
+            cell = tipOn(t("i", "hm-c", shown), scorecardTip(r));
+            cell.setAttribute("data-l", String(1 + Math.floor(Math.max(0, Math.min(1, Number(r.first_pass) || 0)) * 3.999)));
+          }
+          if (r) named(cell, "img", kind + ", " + key + ", L" + level + ", first pass " + shown);
+          grid.appendChild(cell);
+        });
+      });
+      parts.push(h("div", "", [t("div", "cal-title", kind), h("div", "hm", [grid])]));
+    });
+    parts.push(t("div", "meta", count(block.effort_unset) + " runs recorded no effort"));
+    return stack(parts);
+  }
+  function quotaSpendPanel() {
+    var q = D.quota_spend;
+    if (!q || !Array.isArray(q.rows)) return null;
+    var un = q.unmeasured || {}, unmeasured = UNMEASURED.reduce(function (sum, key) { return sum + count(un[key]); }, 0);
+    var rows = q.rows.slice(0, 8);
+    /* A signed scale: each bar is sized by its absolute median against the largest one; a negative median (quota rose) gets the second colour. */
+    var mx = Math.max.apply(null, rows.map(function (r) { return Math.abs(Number(r.median_pp) || 0); }).concat([0])) || 1;
+    var bars = rows.length ? h("div", "hb", rows.map(function (r) {
+      var value = Number(r.median_pp) || 0, bar = h("i", [r.small ? "open" : "", value < 0 ? "neg" : ""].join(" ").trim());
+      var name = r.model + " · " + r.effort, shown = r.small ? "n<5" : value.toFixed(1) + " pp";
+      bar.style.width = (Math.abs(value) / mx * 100) + "%";
+      if (!r.small) bar.style.background = value < 0 ? "var(--p2)" : "var(--p)";
+      return named(tipOn(h("div", "r", [t("span", "n", name), h("span", "trk", [bar, t("span", "v", shown)])]),
+        {title: "pool " + String(r.pool).slice(0, 60), rows: [["pairs", count(r.pairs)], ["median drop", value.toFixed(1) + " pp"]],
+          items: ["includes any interactive use of that install"]}), "group", name + ", " + shown);
+    })) : t("div", "meta", "no measured pair in this period");
+    var measured = "measured " + count(q.measured) + " of " + (count(q.measured) + unmeasured) + " finished runs";
+    var caption = named(tipOn(t("div", "meta", measured),
+      {title: "unmeasured runs", rows: UNMEASURED.map(function (key) { return [key.replace(/_/g, " "), count(un[key])]; }),
+        items: count(q.unreadable) ? [count(q.unreadable) + " unreadable ledger lines: no run measured"] : []}), "group", measured);
+    return stack([bars, caption]);
+  }
+  function mergeGatePanel() {
+    var g = D.merge_gate;
+    if (!g) return null;
+    var weeks = (Array.isArray(g.weeks) ? g.weeks : []).slice(0, 12).map(function (w, i) {
+      var runs = count(w.runs), passed = Math.min(runs, count(w.passed));
+      return {a: passed, b: runs - passed, tip: {title: "week of " + weekStart(i), rows: [["runs", runs], ["passed", passed], ["blocked", runs - passed]]}};
+    });
+    var reasons = g.reasons || {}, a = g.approve_to_merge || {}, m = g.merges || {};
+    var blocked = BLOCKS.filter(function (b) { return count(reasons[b[0]]) > 0; }).map(function (b) {
+      return {n: blockLabel(b), v: count(reasons[b[0]]), role: "group", tip: {title: blockLabel(b) + ": " + count(reasons[b[0]]) + " runs", items: [b[1]]}};
+    });
+    var approve = "approve -> merge p50 " + minutesText(a.p50_min) + " · p90 " + minutesText(a.p90_min) + " · overrides " + count(m.override);
+    var line = named(tipOn(t("div", "meta", approve), {title: "n " + count(a.n), rows: [["unchecked", count(m.unchecked)]],
+      items: ["joins best-effort review events by PR number", "owner merges as reported; counted within retention"]}), "group", approve);
+    return stack([stackColumns(weeks, "merge checks per week: " + count(g.runs) + " runs, " + count(g.passed) + " passed"),
+      legend([["passed", "var(--p)"], ["blocked", "var(--p2)"]]),
+      blocked.length ? hbars(blocked, "var(--p)") : t("div", "meta", "no blocked run in this period"), line]);
+  }
+  function heavyJobsPanel() {
+    var j = D.heavy_jobs;
+    if (!j) return null;
+    var days = (Array.isArray(j.days) ? j.days : []).slice(-14), o = j.outcomes || {}, w = j.wait_s || {};
+    var peak = function (v) { return Number.isInteger(v) && v >= 0 ? v : "—"; };
+    var cols = stackColumns(days.map(function (d) {
+      return {a: count(d.ran), b: count(d.gave_up), tip: {title: when(d.date), rows: [["ran", count(d.ran)], ["gave up", count(d.gave_up)],
+        ["denied", count(d.denied)], ["peak queue", peak(d.peak_queue)]]}};
+    }), "heavy jobs per day, last 14 days");
+    var figs = [[secondsText(w.p50) + " / " + secondsText(w.p90), "wait p50 / p90"],
+      [count(o["gave-up-memory"]) + count(o["gave-up-timeout"]), "give-ups"], [peak(j.peak_queue), "peak queue"]];
+    var figures = named(tipOn(h("div", "figs", figs.map(function (f) { return figure(f[0], f[1]); })),
+      {title: "heavy jobs", items: ["wait counts jobs that ran", "queue counts other waiting wrappers when a job joined"]}),
+      "group", figs.map(function (f) { return f[0] + " " + f[1]; }).join(", "));
+    var r = j.results || {};
+    TABS.get("now").tableRows.push(tableOf("heavy jobs", ["date", "ran", "gave up", "denied", "peak queue"], days.map(function (d) {
+      return [d.date, count(d.ran), count(d.gave_up), count(d.denied), peak(d.peak_queue)];
+    })));
+    TABS.get("now").tableRows.push(tableOf("heavy job outcomes", ["outcome or result", "count"],
+      HEAVY_OUTCOMES.map(function (k) { return ["outcome: " + k, count(o[k])]; }).concat(
+      HEAVY_RESULTS.map(function (k) { return ["result: " + k, count(r[k])]; }))));
+    return stack([cols, legend([["ran", "var(--p)"], ["gave up", "var(--p2)"]]), figures]);
+  }
+
   /* Charts */
   function sparkColumns(arr, label) {
     var mx = Math.max.apply(null, arr.filter(function (v) { return v != null; })) || 1;
@@ -756,7 +927,8 @@
     var mx = Math.max.apply(null, rows.map(function (r) { return r.v; })) || 1;
     return h("div", "hb", rows.map(function (r) {
       var f = h("i"); f.style.width = (r.v / mx * 100) + "%"; f.style.background = color;
-      return tipOn(h("div", "r", [t("span", "n", r.n), h("span", "trk", [f, t("span", "v", r.label || r.v)])]), r.tip || (r.n + ": " + r.v));
+      var row = tipOn(h("div", "r", [t("span", "n", r.n), h("span", "trk", [f, t("span", "v", r.label || r.v)])]), r.tip || (r.n + ": " + r.v));
+      return r.role ? named(row, r.role, r.n + ", " + (r.label || r.v)) : row;
     }));
   }
   /* The plugin icon (assets/icon.svg): a winking robot face between code brackets. */
@@ -906,7 +1078,7 @@
   var emptyNotice = null;
   if (!D) {
     D = { missing: {}, sources: [] };
-    ["activity", "router", "use", "load", "depth", "reviews", "delegation"].forEach(function (key) { D.missing[key] = "no data yet"; });
+    ["activity", "router", "use", "load", "depth", "reviews", "delegation", "scorecard", "quota_spend", "merge_gate", "heavy_jobs"].forEach(function (key) { D.missing[key] = "no data yet"; });
     emptyNotice = h("div", "veil", [h("div", "notice", [h("div", "badge", [brandMark()]), t("strong", "", "No data yet"),
       t("span", "", "Run /finolabs-vibecode:status to build this page from your usage events and dispatch ledger."),
       t("span", "", "Usage events need your consent in /setup and a session started after it.")])]);
@@ -938,6 +1110,7 @@
   drawTabs();
   var overview = TABS.get("overview").panel;
   TABS.get("now").panel.appendChild(pane("running now", infoButton(runningLimits() || "not available yet"), "", runningPanel(), "not available yet"));
+  TABS.get("now").panel.appendChild(pane("heavy jobs, last 14 days", "ran · gave up", "", heavyJobsPanel(), missing("heavy_jobs") || "no heavy job recorded in 14 days", "cols"));
   TABS.get("now").panel.appendChild(pane("repositories, last 24 h", infoButton(projectLimits()), "", projectPanel(), "not available yet"));
 
   /* Overview: activity and router composition beside depth and load cost. */
@@ -1065,6 +1238,13 @@
   band2.appendChild(pane("load cost", D.load ? "tokens, ~" + tok(D.load.avg_tokens_per_session) + " per session" : "", "", ld, missing("load") || "hooks not installed or consent not given", "bars4"));
   overview.appendChild(band2);
 
+  /* Model x effort, then band 3: merge gate beside quota per dispatch. */
+  overview.appendChild(pane("model x effort", "first pass by level", "wide", scorecardPanel(), missing("scorecard") || "no finished runs in this period", "hm"));
+  var band3 = h("div", "g2");
+  band3.appendChild(pane("merge gate", "runs, 12 weeks", "", mergeGatePanel(), missing("merge_gate") || "no merge check recorded yet", "cols"));
+  band3.appendChild(pane("quota per dispatch", "median drop, pp", "", quotaSpendPanel(), missing("quota_spend") || "no finished runs in this period", "bars4"));
+  overview.appendChild(band3);
+
   var unverified = D.accepted_unverified || [];
   overview.appendChild(pane("accepted without verification", "per agent · ledger escape hatch", "",
     unverified.length ? hbars(unverified.map(function (x) {
@@ -1077,6 +1257,27 @@
   if (D.use) tabs.push(tableOf("use", ["name", "calls"], D.use.map(function (u) { return [u.name, u.count]; })));
   if (D.load && D.load.top) tabs.push(tableOf("load (estimate)", ["skill", "tokens", "loads"], D.load.top.map(function (x) { return [x.name, x.tokens, x.loads]; })));
   if (D.depth) tabs.push(tableOf("depth", ["depth", "receipts", "reworked"], D.depth.map(function (x) { return [x.depth, x.receipts, x.reworked]; })));
+  if (D.scorecard && Array.isArray(D.scorecard.rows)) tabs.push(truncatedTable(tableOf("model x effort", ["kind / level / runner / model / effort", "runs", "first pass", "rework", "escalations"],
+    D.scorecard.rows.map(function (x) {
+      return [x.kind + " / L" + x.level + " / " + scorecardSeries(x).replace(/ · /g, " / "), count(x.runs), x.small ? "n<5" : pct(x.first_pass), Number(x.rework).toFixed(1), count(x.escalations)];
+    })), count(D.scorecard.truncated)));
+  if (D.merge_gate) {
+    var mg = D.merge_gate, mga = mg.approve_to_merge || {}, mgm = mg.merges || {}, mgr = mg.reasons || {};
+    tabs.push(tableOf("merge gate", ["measure", "count"], [["runs", count(mg.runs)], ["passed", count(mg.passed)],
+      ["blocked", count(mg.runs) - Math.min(count(mg.runs), count(mg.passed))], ["pull requests", count(mg.prs)]].concat(
+      (Array.isArray(mg.weeks) ? mg.weeks : []).slice(0, 12).map(function (w, i) {
+        return ["week of " + weekStart(i) + ": runs / passed", count(w.runs) + " / " + Math.min(count(w.runs), count(w.passed))];
+      }),
+      BLOCKS.map(function (b) { return ["blocked: " + blockLabel(b), count(mgr[b[0]])]; }),
+      [["approve -> merge joined", count(mga.n)], ["approve -> merge p50", minutesText(mga.p50_min)], ["approve -> merge p90", minutesText(mga.p90_min)],
+        ["merges auto", count(mgm.auto)], ["merges on the owner's go", count(mgm.owner)], ["overrides", count(mgm.override)], ["unchecked", count(mgm.unchecked)]])));
+  }
+  if (D.quota_spend && Array.isArray(D.quota_spend.rows)) tabs.push(truncatedTable(tableOf("quota per dispatch", ["family / pool / model / effort", "pairs", "median drop (pp)"],
+    D.quota_spend.rows.map(function (x) {
+      return [[x.family, x.pool, x.model, x.effort].join(" / "), count(x.pairs), (Number(x.median_pp) || 0).toFixed(1) + (x.small ? " (n<5)" : "")];
+    }).concat([["measured", count(D.quota_spend.measured), ""]], UNMEASURED.map(function (key) {
+      return ["unmeasured: " + key.replace(/_/g, " "), count((D.quota_spend.unmeasured || {})[key]), ""];
+    }), [["unreadable ledger lines", count(D.quota_spend.unreadable), ""]])), count(D.quota_spend.truncated)));
   if (D.delegation) delegationTables.push(tableOf("delegation", ["agent / model / grade", "runs", "first pass", "quota", "error", "median min", "rework"], D.delegation.map(function (x) { return [x.agent + " / " + x.model + " / " + x.grade, x.runs, pct(x.first_pass), x.quota, x.error, x.median_min, x.rework]; })));
   if (!D.delegation) delegationTables.push(tableOf("delegation", ["status"], [["no data: " + (missing("delegation") || "ledger is empty")]]));
   if (D.away) delegationTables.push(tableOf("away decisions per lease", ["lease start (UTC)", "decisions", "no precedent", "by rung", "advisor / model", "table top p n / min / median / max", "parked", "denied questions", "reversed / reviewed"], D.away.map(function (x) {
