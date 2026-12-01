@@ -284,6 +284,9 @@ def choice(agent, model, kind, level, work_type=None, retry=False):
         source = f"excluded-pin,matrix-{kind}-{level}" if excluded else f"matrix-{kind}-{level}"
     if suffix:
         effort = suffix.group(1)
+    if effort is None and "orchestrator" not in model:
+        # A pinned non-orchestrator model in a cell that names an orchestrator runs at the level's ceiling.
+        effort = "medium" if level <= 3 else "high"
     if effort is None:
         effort, notes = "planner", f"level-{level}"
     else:

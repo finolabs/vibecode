@@ -410,6 +410,12 @@ class ModelsTest(unittest.TestCase):
         self.assertEqual(c("antigravity", "gemini-4-neon", "code-review", 4),
                          ("gemini-4-neon-high", "high", "matrix-model,level-4,suffix-added", True))
         self.assertEqual(c("antigravity", "gemini-4-hydrogen", "implement", 2)[:2], ("gemini-4-hydrogen-medium", "medium"))
+        # Implementation levels 4-5 name an orchestrator; a pinned model there still carries the routed effort.
+        self.assertEqual(c("antigravity", "gemini-4-hydrogen", "implement", 4),
+                         ("gemini-4-hydrogen-high", "high", "matrix-model,level-4,suffix-added", True))
+        self.assertEqual(c("antigravity", "gemini-4-hydrogen", "implement", 5)[:2], ("gemini-4-hydrogen-high", "high"))
+        self.assertEqual(c("antigravity", "gemini-4-neon-xhigh", "implement", 5)[:2], ("gemini-4-neon-high", "high"))
+        self.assertEqual(c("antigravity", "gemini-pro-orchestrator", "implement", 5)[:2], ("gemini-pro-orchestrator", "planner"))
 
     def test_plan_row_is_the_owner_s(self):
         # Owner decision, 01/12/2026: Opus from level 3 on Claude Code.
