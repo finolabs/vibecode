@@ -19,7 +19,7 @@ Treat `codex<suffix>` exactly as `claude<suffix>` is treated, nothing more.
 - AC4: `quota_setup.py preview --agents codex --codex-home 'finos:/abs/path'` applies the same checks as `--claude-config` (absolute, owned by the user, not a symlink, not group- or world-writable, outside every git work tree, a label of 1 to 20 lowercase letters, digits or dashes, at most four Codex installs in all, the default `~/.codex` added as `default` when not listed and counted, apart from the four Claude installs) and records one `- Codex home: <label>: <path>` line per home.
 - AC5: `quota_probe.py read --family codex` runs `codex app-server` (same three messages) once per recorded home, with `CODEX_HOME` set to that folder and left unset for the default home, caching each reading under its label; `Quota codex/<label>:` status lines follow, and route picking reads `codex<suffix>`'s own label as it does for `claude<suffix>`.
 - AC6: `/setup` asks about extra Codex commands where it asks about extra Claude Code commands (delegation agents and quota).
-- AC7: the product docs listed in `CLAUDE.md` "Docs that describe the product" describe the above.
+- AC7: the product docs listed under "Docs that describe the product" in [CLAUDE.md](../../CLAUDE.md) "Versions" describe the above.
 
 ## Rule change (gate)
 
@@ -31,7 +31,7 @@ Amended "Commands" bullet, Codex clause (the rest unchanged):
 
 "Execution" and "Data" bullets: unchanged (the same executable, the same limits; the labels are already "the user's own labels").
 
-`PRIVACY.md` "Quota probe", second paragraph, amended:
+[PRIVACY.md](../../PRIVACY.md) "Quota probe", second paragraph, amended:
 
 > That section lists selected agents, confirmed absolute executable and interpreter paths, labelled Claude config folders, labelled Codex home folders and any weekly floor you set per install (a family, your label and a percent). For the default Claude Code install, `CLAUDE_CONFIG_DIR` is left unset so the program resolves its own folder and login; it is set only to config folders the user listed. The same holds for Codex with `CODEX_HOME` and the Codex home folders the user listed: at most four Codex installs in all, the default included, counted apart from the four Claude installs. Each install starts with its usual configuration, including hooks, plugins and servers.
 
