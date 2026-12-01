@@ -1896,7 +1896,7 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         bad_starts = [mstart("b1", install="/tmp/acme"), mstart("b2", agent="acme"), mstart("b3", kind="deploy"),
                       mstart("b4", ts=5), mstart("b5", ts="nope"), mstart("b6", ts="2026-11-10T01:00:00+01:00"),
                       mstart("b7", model=5)]
-        bad_finishes = [("f1", {"ts": "nope"}), ("f2", {"ts": at("00:10")}), ("f3", {"outcome": "won"}),
+        bad_finishes = [("f1", {"ts": "nope"}), ("f2", {"ts": at("00:10", 2)}), ("f3", {"outcome": "won"}),
                         ("f4", {"rework_rounds": "2"}), ("f5", {"rework_rounds": 1.5}), ("f6", {"rework_rounds": True}),
                         ("f7", {"rework_rounds": -1}), ("f8", {"rework_rounds": 1000})]
         records = []
@@ -1992,11 +1992,11 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         self.assertEqual((low["runs"], low["escalations"]), (4, 1))
 
     def test_model_and_runner_keys_merge_rows(self):
-        self.write([mstart("a", model="gpt-6.2-sol-high", agent="codex", install="codexacme"), mfinish("a"),
-                    mstart("b", day=11, model="gpt-6.2-sol", agent="codex"), mfinish("b", day=11)])
+        self.write([mstart("a", model="claude-opus-5-5-high", install="claudeacme"), mfinish("a"),
+                    mstart("b", day=11, model="claude-opus-5-5"), mfinish("b", day=11)])
         self.assertEqual(len(self.ledger.scorecard_rows()), 2)
         rows = self.ledger.scorecard_rows(model_key=self.ledger.display_model, runner_key=self.ledger.display_runner)
-        self.assertEqual([(r["runner"], r["model"], r["runs"]) for r in rows], [("codex", "gpt-6.2-sol", 2)])
+        self.assertEqual([(r["runner"], r["model"], r["runs"]) for r in rows], [("claude", "claude-opus-5-5", 2)])
 
     # Quota rows.
     def reasons(self, records):
@@ -2036,9 +2036,11 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         self.assertEqual(self.reasons(mine + [mstart("o", "01:10")]), (1, {}))
         self.assertEqual(self.reasons(mine + [mstart("o", "01:10", agent="codex")]), (1, {}))
         base = measured_pair("m")
-        self.assertEqual(self.reasons(base + [mstart("o", "00:30"), mfinish("o", "01:10")]), (0, {"overlap": 1}))
-        self.assertEqual(self.reasons(base + [mstart("o", "00:10"), mfinish("o", "00:50")]), (1, {}))
-        self.assertEqual(self.reasons(base + [mstart("o", "01:25"), mfinish("o", "01:28")]), (1, {}))
+        # A finished neighbour is a dispatch too; with no readings of its own it counts as `no_snapshot`.
+        self.assertEqual(self.reasons(base + [mstart("o", "00:30"), mfinish("o", "01:10")]),
+                         (0, {"no_snapshot": 1, "overlap": 1}))
+        self.assertEqual(self.reasons(base + [mstart("o", "00:10"), mfinish("o", "00:50")]), (1, {"no_snapshot": 1}))
+        self.assertEqual(self.reasons(base + [mstart("o", "01:25"), mfinish("o", "01:28")]), (1, {"no_snapshot": 1}))
 
     def test_claude_aliases_overlap_by_account_not_label(self):
         # Two claudework starts whose readings came from the `work` and the `claudework` label are one account.
