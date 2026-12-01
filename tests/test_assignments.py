@@ -28,13 +28,28 @@ class ConstantsTest(unittest.TestCase):
         self.assertEqual(A.HEADING, '## Assignment matrix')
         self.assertEqual(A.TYPES, ('frontend', 'design', 'video', 'three-d', 'image-generation', 'transcription'))
         # ui-review joins the roles for ui-review-gate (owner decision, 28/11/2026).
-        self.assertEqual(A.ROLES, ('code-review', 'security-review', 'navigator', 'advisor', 'ui-review', 'docs-review'))
+        # plan owns the Spec Kit planning phases (owner decision, 30/11/2026; docs/specs/plan-kind.md).
+        self.assertEqual(A.ROLES, ('code-review', 'security-review', 'navigator', 'advisor', 'ui-review', 'docs-review',
+                                   'plan'))
         # docs-review owns docs reviews (docs/specs/review-kinds.md 5).
         self.assertEqual(A.parse(HEAD + '- claude: levels 1-5\n- codex: levels 1-5; roles docs-review\n').roles,
                          {'docs-review': 'codex'})
         self.assertIn('ui-review', A.KINDS)
         m = A.parse(HEAD + '- claude: levels 1-5\n- antigravity: levels 1-5; works on design; roles ui-review\n')
         self.assertEqual((m.state, m.roles), ('valid', {'ui-review': 'antigravity'}))
+
+    def test_plan_role_and_rules(self):
+        self.assertIn('plan', A.KINDS)
+        m = A.parse(HEAD + '- claude: levels 1-5\n- claudework: levels 3-5; model claude-opus-5-5; '
+                    'models claude-opus-5-5 then claude-sonnet-5-5 for plan; roles plan\n')
+        self.assertEqual((m.state, m.roles), ('valid', {'plan': 'claudework'}))
+        entry = m.agents['claudework']
+        self.assertEqual(A.choose_model(entry, 'plan'), ('claude-opus-5-5', 'claude-sonnet-5-5', True))
+        self.assertEqual(A.choose_model(entry, 'implement'), ('claude-opus-5-5', None, False))
+        A.validate(m.to_values())
+        self.assertIn('roles plan', A.render(m.to_values()))
+        m = A.parse(HEAD + '- claude: levels 1-5; roles plan\n- claudework: levels 3-5; roles plan\n')
+        self.assertEqual((m.state, m.problems), ('invalid', ['duplicate role']))
 
     def test_advisor_role_names_one_agent_at_most(self):
         m = A.parse(HEAD + '- claude: levels 1-5\n- codex: levels 1-5; roles security-review, advisor\n')
