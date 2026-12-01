@@ -23,6 +23,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Changed
 
+- `/advisor` takes just the question: the `--agent` option is gone from its argument hint; name the agent in the question ("ask codex …") to pick the advisor, as the skill already read it.
 - `review_route.py` prints `desktop` as Antigravity's review form, so the coordinator starts it through the `agybird` desktop transport instead of `agy -p`.
 - The `agybird` companion pin moves to v0.4.8.
 - `delegate` and `review-gate` dispatch one-shot runs (reviews, advice, navigator runs, small tasks) without a saved session: `codex exec --ephemeral`, `codex exec review --ephemeral` and `claude -p --no-session-persistence`; a rework or re-review after one is a new run whose brief carries the earlier findings and the diff.
