@@ -167,7 +167,13 @@ def install_lines(lines, agent):
     name = family(agent)
     if name not in ("claude", "codex"):
         return list(lines)
-    labels = ("default", name) if agent == name else (agent[len(name):], agent)
+    if name == "codex":
+        # One key per Codex install: `codex` reads `default` only, `codex<suffix>` reads `<suffix>` only, and
+        # `codexdefault` reads nothing, because `default` belongs to the default install alone.
+        suffix = agent[len(name):]
+        labels = ("default",) if agent == name else () if suffix == "default" else (suffix,)
+    else:
+        labels = ("default", name) if agent == name else (agent[len(name):], agent)
     return [line for line in lines if "rate-limit marker" in line
             or any(line.startswith(f"Quota {name}/{label}:") for label in labels)]
 
