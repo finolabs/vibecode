@@ -627,6 +627,12 @@
           "kind": "setup",
           "text": "Optional: let pull requests merge without asking you once merge_check.py passes, for your account or one repository. It stays off until you turn it on.",
           "setup": "/setup auto-merge"
+        },
+        {
+          "id": "0.3.5/setup-defaults",
+          "kind": "info",
+          "text": "Setup is shorter: /setup scan proposes the plugin's model ids for you to confirm, and /setup roles offers a recommended assignment you accept with one yes.",
+          "setup": "/setup roles"
         }
       ]
     }

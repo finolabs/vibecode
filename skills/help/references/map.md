@@ -41,7 +41,7 @@ The skill folders and their purposes match the README.
 | "Is it set up right?" or what happens automatically on this host | `/setup doctor` | |
 | First time in this repository or on this machine | `/setup` | `/setup-matt-pocock-skills` if that pack is installed |
 | Writing or revising your own instructions for every agent and repository | `/setup instructions` | |
-| Adding or removing an agent, or refreshing allowed models | `/setup scan` | |
+| Adding or removing an agent, or refreshing allowed models | `/setup scan` (proposes the tier table's model ids to confirm) | |
 | Saving the working tree before the agent edits, or going back to a saved point | `/restore-point` | |
 | Working while away, or stopping the mandate on return | `/afk start [hours]` or `/afk stop`, with `/brb` kept as an alias; start wakes each repository's coordinator session and each builds a queue whose goal line goes in `/goal`; during the lease a question goes up the decision ladder (`afk` "Decide") instead of to you | Recorded setup required (`/setup afk` first asks account or this repository; for a repository it asks only the guards you want different); `/goal` and `/loop` keep the session taking turns |
 | Cleaning up worktrees after a pull request merges | `commit-messages` "Branches" (`worktree_sweep.py list`; git does the removal); delegated runs' worktrees: `delegate` (`ledger.py` removes them once merged) | |
