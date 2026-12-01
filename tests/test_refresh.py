@@ -1625,6 +1625,22 @@ class DashboardMetricsTest(unittest.TestCase):
         self.assertNotIn("scorecard", data["missing"])
         self.assertEqual(self.m.js_text(data).count("\n"), 1)
 
+    def test_both_reader_blocks_publish_when_load_raises_on_a_malformed_line(self):
+        self.consent()
+        row = dict(kind="review", level=2, runner="codex", model="gpt-6-astra", effort="none", runs=5, first_pass=1.0,
+                   rework=0.0, escalations=0, small=False)
+        spend = dict(rows=[], measured=0, unmeasured=dict(no_snapshot=1), unreadable=1)
+        real = self.wired_ledger(lambda **kwargs: [row], lambda **kwargs: spend)
+        unhashable = TypeError("unhashable type: 'list'")
+        with mock.patch.object(self.m, "load_ledger", return_value=real), \
+                mock.patch.object(real, "load", side_effect=unhashable), \
+                mock.patch.object(real, "summary_rows", side_effect=unhashable):
+            data = self.build(self.session_events())
+        self.assertEqual(data["scorecard"], dict(rows=[row], effort_unset=0, truncated=0))
+        self.assertEqual(data["quota_spend"]["unreadable"], 1)
+        self.assertNotIn("scorecard", data["missing"])
+        self.assertNotIn("quota_spend", data["missing"])
+
     def test_runners_reach_the_page_only_as_agent_words(self):
         self.consent()
         start = dict(kind="implement", level=3, agent="claude", install="claudeacmeproject", model="acme-roadmap", effort="high")

@@ -767,7 +767,9 @@ def build(days=WEEKS * 7, cwd=None):
     metrics_on = fm.enabled()
     off_reason = None if metrics_on else (METRICS_OFF if os.environ.get("FNL_METRICS", "").lower() == "off" else NO_CONSENT)
     if metrics_on:
-        if ledger is not None and ledger_note != LEDGER_UNREADABLE:
+        # The P1 readers go through the tolerant reader, so both blocks still publish when load() or
+        # summary_rows() raised above on a malformed line (quota_spend then counts it as unreadable).
+        if ledger is not None:
             try:
                 scorecard = scorecard_metrics(ledger, start)
             except Exception:
