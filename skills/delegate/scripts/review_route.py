@@ -145,6 +145,7 @@ def delta(base, patch):
             raise ValueError("delta overflow")
     if len(result) != size:
         raise ValueError("delta size")
+    charge(len(result))  # reconstruction work counts toward the lookup budget too
     return bytes(result)
 
 
@@ -421,12 +422,17 @@ def trailer_block(message):
 def commit_parents(commit):
     """A commit's parents, read once from its header block: at most MAX_PARENTS, each listed once, every `parent` line
     well formed; anything else refuses, so a malformed commit never passes as a merge."""
-    headers = commit.split(b"\n\n", 1)[0].split(b"\n")
-    lines = [line for line in headers if line.startswith(b"parent")]
-    parents = [line[7:].decode("ascii", "replace") for line in lines]
-    if (len(parents) > MAX_PARENTS or len(set(parents)) != len(parents)
-            or any(not re.fullmatch(rb"parent [0-9a-f]{40}", line) for line in lines)):
-        raise ValueError("malformed commit parents")
+    parents = []
+    for line in commit.split(b"\n\n", 1)[0].split(b"\n"):
+        if not line.startswith(b"parent"):
+            continue
+        # Checked as each line is read, so the cap holds before any list grows past it.
+        if not re.fullmatch(rb"parent [0-9a-f]{40}", line) or len(parents) >= MAX_PARENTS:
+            raise ValueError("malformed commit parents")
+        parent = line[7:].decode("ascii")
+        if parent in parents:
+            raise ValueError("malformed commit parents")
+        parents.append(parent)
     return parents
 
 
@@ -448,6 +454,8 @@ bound family. Trailers are corroboration only: repository authors cannot choose 
         raise ValueError("review base required")
     base = resolve_ref(git, common, base)
 
+    parents_of = {}
+
     def ancestry(start):
         seen, pending = set(), [start]
         while pending:
@@ -460,7 +468,8 @@ bound family. Trailers are corroboration only: repository authors cannot choose 
             kind, commit = git_object(common, oid)
             if kind != "commit":
                 raise ValueError("not a commit")
-            pending.extend(p for p in commit_parents(commit) if p not in seen)
+            parents_of[oid] = commit_parents(commit)
+            pending.extend(p for p in parents_of[oid] if p not in seen)
             if len(pending) > 10000:
                 raise ValueError("oversized commit range")
         return seen
@@ -488,7 +497,7 @@ bound family. Trailers are corroboration only: repository authors cannot choose 
             found.add(match[1].split()[0].lower())
         # A merge commit (two or more parents, such as syncing the base branch into the pull request) needs no
         # trailer; one it carries must still lie inside the bound set (routing-resolver.md decision 8).
-        merge = len(commit_parents(commit)) >= 2
+        merge = len(parents_of[oid]) >= 2
         if (not found and not merge) or not found <= families:
             raise ValueError("unverified or conflicting trailers")
     return tuple(f for f in ORDER if f in families)
@@ -522,7 +531,10 @@ def posted_reviews(head, ledger_text=None):
         comments = record.get("review_comments", [])
         if not isinstance(comments, list) or any(type(c) is not int or c < 1 for c in comments):
             raise ValueError("corrupt ledger")
-        model = start.get("model") if isinstance(start.get("model"), str) else None
+        model = start.get("model")
+        if not isinstance(model, str):
+            raise ValueError("corrupt ledger")  # `ledger.py start` always writes the model, possibly empty
+        model = model or None
         for comment in comments:
             if any(key[0] == comment for key in reviews):
                 raise ValueError("corrupt ledger")
@@ -643,6 +655,18 @@ def effective_kind(text, lines, kind, authors, level=None, current=None, configu
     if review_states(text, lines, kind + "-review", level, current, configured).get(owner) in ("out", "reserve"):
         return "code"
     return kind
+
+
+def review_pools(text, family, kind, level=None):
+    """The quota pools a review of `kind` by `family` at `level` could spend, one per model the matrix line may run
+    (its rule, else `then`, else the matrix cell); [None] for a family judged as a whole (every family but
+    Antigravity, and Antigravity's `app`, unset or default model). The merge check's live evidence reads these."""
+    matrix = am.parse(text)
+    entries = matrix.agents if config.usable(matrix) else {}
+    if family != "antigravity" or "antigravity" not in entries:
+        return [None]
+    return [quota_pool(family, printed_model(family, model))
+            for model, _ in review_options(family, entries["antigravity"], kind + "-review", level=level)]
 
 
 def review_blocked(text, lines, kind, level=None, current=None):

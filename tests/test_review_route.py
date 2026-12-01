@@ -681,7 +681,9 @@ class LocalEvidenceTest(unittest.TestCase):
             {"event": "start", "id": "r4", "kind": "review", "agent": "claude"},
             {"event": "finish", "id": "r4", "outcome": "accepted", "reviewed_head": HEAD, "review_posted": True,
              "review_comments": [12]})
-        for corrupt in (claimed, ledger.replace("[13]", '["13"]'), ledger.replace("[13]", "13")):
+        no_model = ledger.replace(', "model": "gemini-4-neon"', '')
+        self.assertNotEqual(no_model, ledger)
+        for corrupt in (claimed, no_model, ledger.replace("[13]", '["13"]'), ledger.replace("[13]", "13")):
             with self.subTest(corrupt=corrupt[-50:]), self.assertRaises(ValueError):
                 route.posted_reviews(HEAD, corrupt)
 
@@ -726,6 +728,14 @@ class LocalEvidenceTest(unittest.TestCase):
             with self.subTest(bad=bad[:30]), self.assertRaisesRegex(ValueError, "parents"):
                 route.commit_parents(bad)
         self.assertEqual(route.commit_parents(b"tree x\n" + parent + b"\nm"), [self.first])
+
+    def test_delta_reconstruction_counts_toward_the_budget(self):
+        # Round-4 review of PR 418: the bytes a delta rebuilds are charged, not only the inflated ones.
+        patch = bytes([3, 3, 3]) + b"xyz"  # base size 3, result size 3, insert three bytes
+        self.assertEqual(route.delta(b"abc", patch), b"xyz")
+        with mock.patch.object(route, "MAX_LOOKUP_BYTES", 2), mock.patch.dict(route.spent, {"bytes": 0}):
+            with self.assertRaisesRegex(ValueError, "budget"):
+                route.delta(b"abc", patch)
 
     def test_pack_listing_is_bounded_while_it_is_read(self):
         # Round-3 review of PR 418: the pack folder is read entry by entry and refuses past its cap.

@@ -1048,6 +1048,81 @@ def quota_state(lines, family, *, pool=None, labels=None, configured=None, curre
     return min(states, key=STATES.index)
 
 
+# The merge check's same-family fallback evidence (docs/specs/routing-resolver.md decision 12, owner decision
+# 01/12/2026): a live reading the coordinator took right before routing the review, never an inference from cache
+# state. Every state this cannot read as plainly successful leaves the family not out.
+FRESH_EVIDENCE = timedelta(minutes=15)
+BACKOFF_ERRORS = {"", "unfinished", "unverified", "no-limits", "prompt", "timeout", "output-limit", "execution"}
+
+
+def live_evidence(current=None):
+    """A strict snapshot for `live_out`: the canonical config's installs (every recorded agent), the cache, the
+    backoff records, the rate-limit markers and the time `host.md` last changed. An unreadable or malformed file
+    raises ValueError or OSError; a missing state folder raises FileNotFoundError (no evidence)."""
+    current = current or now()
+    configs = canonical_config(inventory=True, strict=True)
+    with state_folder(read_only=True) as folder:
+        cache = read_cache(folder, strict=True)
+        try:
+            backoffs = read_json(folder, "backoff.json")
+        except FileNotFoundError:
+            backoffs = {}
+        if not isinstance(backoffs, dict) or backoffs.keys() - SOURCES.keys():
+            raise ValueError("backoff")
+        for labels in backoffs.values():
+            if not isinstance(labels, dict):
+                raise ValueError("backoff")
+            for label, entry in labels.items():
+                if (not LABEL.fullmatch(label) or not isinstance(entry, dict)
+                        or set(entry) != {"retry_after", "error"} or entry["error"] not in BACKOFF_ERRORS):
+                    raise ValueError("backoff")
+                timestamp(entry["retry_after"])
+        markers = limit_markers(folder)
+    try:
+        with dr.data_folder(".") as root:
+            changed = datetime.fromtimestamp(os.stat("host.md", dir_fd=root, follow_symlinks=False).st_mtime,
+                                             timezone.utc)
+    except FileNotFoundError:
+        changed = None
+    return {"current": current, "configs": configs, "cache": cache, "backoffs": backoffs, "markers": markers,
+            "config_changed": changed}
+
+
+def live_out(evidence, family, pool=None):
+    """Whether `family` is shown out for a run that spends `pool` (Antigravity's model pool; None: every bucket must
+    be spent): a live rate-limit marker, or every install the config records for it has a successful reading (its
+    backoff record says no error) measured within FRESH_EVIDENCE, not in the future and after the config last
+    changed, with a pool the run spends below OUT_PERCENT of its raw remaining fraction. Anything else is not out."""
+    agent, current = _agent(family), evidence["current"]
+    marked = evidence["markers"].get(agent)
+    if marked and limited_until(agent, marked, evidence["cache"], current):
+        return True
+    labels = (evidence["configs"].get(agent) or {}).get("configs") or {}
+    if not labels:
+        return False
+    for label in labels:
+        entry = evidence["cache"].get(agent, {}).get(label)
+        record = evidence["backoffs"].get(agent, {}).get(label)
+        if entry is None or record is None or record["error"] != "":
+            return False
+        measured = timestamp(entry["measured"])
+        changed = evidence["config_changed"]
+        if (not current - FRESH_EVIDENCE <= measured <= current or not fresh(entry, current)
+                or (changed is not None and changed > measured)):
+            return False
+        groups = entry["groups"]
+        if agent == "claude":
+            spent = [g for g in groups if g["name"] in CLAUDE_POOLS]
+        elif agent == "agy" and pool is not None:
+            spent = [g for g in groups if g["name"] == pool]
+        else:
+            spent = groups
+        low = [g for g in spent if g["remaining_fraction"] < OUT_PERCENT / 100]
+        if not spent or not low or (agent != "codex" and agent != "claude" and pool is None and len(low) != len(spent)):
+            return False
+    return True
+
+
 def configured_labels(strict=False):
     """{family: labels} of the installs the canonical quota config records, for `quota_state`'s `configured`.
 

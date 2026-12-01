@@ -150,7 +150,6 @@ ENFORCERS = {'afk.py', 'data_root.py', 'parallel_slots.py', 'secret_patterns.py'
              'auto_gate.py', 'mode.py', 'judge.py', 'log_scan.py', 'route_task.py', 'brief_check.py', 'assignments.py',
              'away_lease.py', 'away_gate_hook.py', 'afk_stop_hook.py', 'afk_permit_hook.py',
              'project_store.py', 'project_progress.py', 'afk_overlay.py'}
-INSTRUCTION_FILES = {'claude.md', 'agents.md', 'skill.md'}
 
 
 def fallback_line(family):
@@ -173,8 +172,20 @@ def fallback_model(second, family):
 # A marker comment's own number, from the comment URL GitHub returns; it ties the marker to its dispatch.
 COMMENT_URL = re.compile(r"https://github\.com/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/pull/[1-9][0-9]{0,9}"
                          r"#issuecomment-([1-9][0-9]{0,19})")
-# The model a marker's second line names: ` model=<name>` anywhere on it.
-MARKER_MODEL = re.compile(r" model=([A-Za-z0-9][A-Za-z0-9._:-]{0,79})(?=$|[ ;,(])")
+# The model a marker's second line names: one ` model=<name>` field on it.
+MARKER_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}")
+MODEL_FIELD = re.compile(r" model=([^ ;,(]*)")
+
+
+def marker_model(second):
+    """(model in lower case or None, refusal or None): no ` model=` field is a valid omission; a malformed value or
+    more than one field is ambiguous evidence and refuses."""
+    fields = MODEL_FIELD.findall(second) if isinstance(second, str) else []
+    if not fields:
+        return None, None
+    if len(fields) > 1 or not MARKER_MODEL.fullmatch(fields[0]):
+        return None, "its model= field is malformed or repeated"
+    return fields[0].casefold(), None
 
 
 def comment_id(comment):
@@ -183,16 +194,22 @@ def comment_id(comment):
     return int(match[1]) if match else None
 
 
-def tied(families, cid, family, second):
+def tied(families, cid, family, second, model_required=False):
     """(dispatch id, None) when the counted marker's own comment `cid` was recorded by an accepted, posted review
-    dispatch of `family` at the head (`review_route.posted_reviews`) whose model, when the marker names one too, is
-    the marker's; else (None, the refusal) (routing-resolver.md decision 9)."""
+    dispatch of `family` at the head (`review_route.posted_reviews`) whose model, when the marker names one and the
+    dispatch recorded one, is the marker's; with `model_required` (the two-model rule) both must name the same model.
+    Else (None, the refusal) (routing-resolver.md decision 9)."""
     reviews = families.get("reviews") if isinstance(families, dict) else None
     record = reviews.get((cid, family)) if reviews is not None and cid is not None else None
     if record is None:
         return None, f"no accepted {family} review dispatch at this head"
-    named = MARKER_MODEL.search(second) if isinstance(second, str) else None
-    if named and isinstance(record[0], str) and record[0].casefold() != named[1].casefold():
+    named, refusal = marker_model(second)
+    if refusal:
+        return None, refusal
+    recorded = record[0].casefold() if isinstance(record[0], str) and record[0] else None
+    if model_required and (named is None or recorded is None):
+        return None, f"the {family} dispatch or its marker names no model"
+    if named and recorded and recorded != named:
         return None, f"the {family} dispatch that recorded it ran another model"
     return record[1], None
 
@@ -233,7 +250,7 @@ def two_models(markers, family, kinds=("code", "security"), families=None):
             return False, f"an enforcer script or instruction file changed; {kind} needs approvals from two models"
         dispatches = set()
         for verdict, created, second, cid in latest.values():
-            dispatch, refusal = tied(families, cid, family, second)
+            dispatch, refusal = tied(families, cid, family, second, model_required=True)
             if refusal:
                 return False, f"a {kind} model's marker: {refusal}"
             dispatches.add(dispatch)
@@ -606,33 +623,25 @@ def reviewer_family(second):
     return match[1] if match else None
 
 
-def out_families(lines, current=None, configured=None, text=None, kinds=("code", "security"), authors=()):
-    """Families with positive evidence of being out for every review kind in `kinds` at every level, by the shared
-    quota decision routing uses (`quota_probe.quota_state` through `review_route.review_states`): a live rate-limit
-    marker, or a fresh reading of every expected install with a pool the family's review would spend below 10%.
-    Expected installs are the ones routing expects: `configured` ({agent: labels}, else the canonical quota config's,
-    read strictly so a broken config raises instead of passing for a missing one), and for a family it does not record,
-    the installs that have a status line. The merge check does not know the reviewed work's level, so a family counts
-    as out only when it is out at every level and with no level (routing-resolver.md decision 6). A missing, stale or
-    partial reading is no evidence, and a family held back only by its weekly floor is a reserve, never out. Each
-    kind is judged on the route it takes at that level (`review_route.effective_kind`): a ui or docs review whose role
-    owner is missing, an author, out or reserve routes as a code review, so the code review's pools decide."""
+def out_families(evidence, text=None, kinds=("code", "security")):
+    """Families shown out for every review kind in `kinds` at every level by live evidence (`quota_probe.live_out`
+    over a `quota_probe.live_evidence` snapshot; routing-resolver.md decision 12): a live rate-limit marker, or a
+    successful reading of every install the config records, taken within 15 minutes, with a pool the review would
+    spend below 10%. The merge check does not know the reviewed work's level, so a family counts as out only when it
+    is out at every level and with no level, for every model the matrix could run (`review_route.review_pools`). A
+    docs or ui review can route as a code review, so it needs the family out on both routes. Anything else is not
+    out; this never infers a state from cache leftovers."""
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import quota_probe
     import review_route
-    current = current or datetime.now(timezone.utc)
-    if configured is None:
-        by_family = quota_probe.configured_labels(strict=True)
-    else:
-        by_family = {("antigravity" if agent == "agy" else agent): set(labels) for agent, labels in configured.items()}
     out = None
     for kind in kinds:
+        routes = (kind, "code") if kind in ("ui", "docs") else (kind,)
         for level in (None, 1, 2, 3, 4, 5):
-            route_kind = review_route.effective_kind(text or "", lines, kind, set(authors), level, current, by_family)
-            states = review_route.review_states(text or "", lines, route_kind + "-review", level, current=current,
-                                                configured=by_family)
-            found = {family for family, state in states.items() if state == "out"}
+            found = {family for family in review_route.ORDER
+                     if all(quota_probe.live_out(evidence, family, pool) for route in routes
+                            for pool in review_route.review_pools(text or "", family, route, level))}
             out = found if out is None else out & found
     return out or set()
 
@@ -661,8 +670,7 @@ def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("
         if family not in present:
             return False, f"{family} is not a present family"
         others = present - set(families["authors"])
-        out = out_families(quota_probe.status_lines(strict=True), text=review_config.host_text(), kinds=tuple(kinds),
-                           authors=families["authors"])
+        out = out_families(quota_probe.live_evidence(), text=review_config.host_text(), kinds=tuple(kinds))
         reachable = sorted(others - out)
         if reachable:
             return False, f"no evidence that {', '.join(reachable)} is out"
@@ -672,9 +680,10 @@ def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("
                 for entry in listed):
             return False, "changed files could not be read"
         names = [entry["filename"] for entry in listed] + [str(entry.get("previous_filename") or "") for entry in listed]
-        # The per-family dispatch contracts left `agents.md` for `references/agents/` (PR 333) and stay as sensitive.
-        sensitive = any(name.rsplit("/", 1)[-1].casefold() in ENFORCERS | INSTRUCTION_FILES
-                        or name.casefold().startswith("skills/delegate/references/agents/") for name in names)
+        # An enforcer script, or any path the review floor classes as an instruction (`path_class`, rename sources
+        # included: `rules/`, agent definitions, skill text), needs two models.
+        sensitive = any(name and (name.rsplit("/", 1)[-1].casefold() in ENFORCERS
+                                  or path_class(name)[0] == "instruction") for name in names)
         expected = fallback_line(family)
         for kind in kinds:
             found = verdicts_found.get(kind)

@@ -1,6 +1,7 @@
 """Tests for skills/review-gate/scripts/merge_check.py."""
 
 import base64
+import re
 import importlib.util
 import json
 import os
@@ -74,6 +75,64 @@ def fam(*authors, posted=()):
     """`independent_families`' answer: the verified author families, the families with a posting record and the
     posted reviews each counted marker is tied to."""
     return {"authors": tuple(authors), "posted": set(posted), "reviews": Posted(posted)}
+
+
+def ev(lines, current=None, configured=None):
+    """A `quota_probe.live_evidence` snapshot from status-line fixtures: each fresh reading line is a cached entry with
+    a successful backoff record, a marker line a rate-limit marker, a "no plan limits" line a `no-limits` record.
+    `configured`: {agent: labels} the config records; None takes the agents and labels the lines name."""
+    from datetime import datetime, timezone
+    import quota_probe as qp
+    current = current or datetime.now(timezone.utc)
+    cache, backoffs, markers, unlimited = {}, {}, {}, []
+    for line in lines:
+        marked = qp.MARKED.fullmatch(line)
+        if marked:
+            markers[marked[1]] = marked[2]
+            continue
+        free = qp.UNLIMITED.fullmatch(line)
+        if free:
+            unlimited.append(free[1])
+            continue
+        match = qp.READING.fullmatch(line)
+        if not match or "unverified" in line or "reset passed" in line:
+            continue
+        groups = []
+        for part in re.sub(r"; weekly floor \d+%", "", match[4]).split("; "):
+            pool = qp.POOL.fullmatch(part)
+            if not pool:
+                groups = None
+                break
+            groups.append({"name": pool[1], "window": pool[2], "remaining_fraction": float(pool[3]) / 100,
+                           "reset_time": pool[4]})
+        if groups:
+            cache.setdefault(match[1], {})[match[2]] = {"measured": match[3], "groups": groups}
+            backoffs.setdefault(match[1], {})[match[2]] = {"retry_after": match[3], "error": ""}
+    for label in unlimited:
+        backoffs.setdefault("claude", {})[label] = {"retry_after": current.isoformat(), "error": "no-limits"}
+    if configured is None:
+        configured = {agent: set(labels) for agent, labels in cache.items()}
+    configs = {("agy" if agent == "antigravity" else agent): {"configs": dict.fromkeys(labels)}
+               for agent, labels in configured.items()}
+    return {"current": current, "configs": configs, "cache": cache, "backoffs": backoffs, "markers": markers,
+            "config_changed": None}
+
+
+def out_from(lines, current=None, configured=None, text=None, kinds=("code", "security"), authors=None):
+    """`merge_check.out_families` over the live evidence `ev` builds from status-line fixtures."""
+    return out_from(ev(lines, current, configured), text=text, kinds=kinds)
+
+
+def recorded(data):
+    """Every comment of `data` recorded by its own dispatch of the family and model its second line names."""
+    reviews = {}
+    for item in data["comments"]:
+        second = ((item.get("body") or "").split("\n") + [""])[1]
+        family = mc.reviewer_family(second)
+        model, _ = mc.marker_model(second)
+        if family:
+            reviews[(mc.comment_id(item), family)] = (model, f"d{mc.comment_id(item)}")
+    return reviews
 
 
 def run(data):
@@ -941,7 +1000,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
         import review_config
         now = datetime.now(timezone.utc)
         iso = lambda delta: (now + delta).isoformat(timespec="seconds")
-        self.out = [f"Quota codex/default: measured {iso(timedelta(hours=-1))}; week 7d: 2% remaining, resets {iso(timedelta(days=1))}",
+        self.out = [f"Quota codex/default: measured {iso(timedelta(minutes=-5))}; week 7d: 2% remaining, resets {iso(timedelta(days=1))}",
                     f"Quota agy: rate-limit marker {iso(timedelta(minutes=-5))}; out of quota until {iso(timedelta(hours=1))} (advisory)"]
         self.iso = iso
         self.quota = list(self.out)
@@ -953,7 +1012,11 @@ class SameFamilyFallbackTest(unittest.TestCase):
         self.installs = {agent: {"configs": {"default": None}} for agent in ("agy", "claude", "codex")}
         self.real_config = quota_probe.canonical_config
         self.config = patch.object(quota_probe, "canonical_config", side_effect=lambda **kw: self.installs)
-        for p in (self.lease, self.present, self.host, self.status, self.config):
+        self.real_live_evidence = quota_probe.live_evidence
+        self.evidence = patch.object(quota_probe, "live_evidence", side_effect=lambda current=None: ev(
+            self.out, None, {agent: set(entry["configs"]) for agent, entry in
+                             quota_probe.canonical_config(inventory=True, strict=True).items()}))
+        for p in (self.lease, self.present, self.host, self.status, self.config, self.evidence):
             p.start()
             self.addCleanup(p.stop)
         self.files = [{"filename": "docs/notes.md"}]
@@ -965,8 +1028,11 @@ class SameFamilyFallbackTest(unittest.TestCase):
                   body=f"Summary\n<!-- fnl-router depth=NORMAL trigger={trigger} -->\n")
 
     def evaluate(self, data=None, family="claude", families=None):
-        return mc.evaluate(data or self.data(), lambda who: who in WRITERS, adopted=False, independent=True,
-                           families=families or self.FAMILIES, fallback_family=family, changed_files=lambda: self.files)
+        # By default every marker was recorded by its own dispatch of the family and model it names.
+        data = data or self.data()
+        families = families or {**self.FAMILIES, "reviews": recorded(data)}
+        return mc.evaluate(data, lambda who: who in WRITERS, adopted=False, independent=True,
+                           families=families, fallback_family=family, changed_files=lambda: self.files)
 
     def test_all_five_conditions_pass(self):
         ok, lines = self.evaluate()
@@ -1006,6 +1072,19 @@ class SameFamilyFallbackTest(unittest.TestCase):
                 comments.append(comment(marker(kind, verdict) + "\n" + second, at=at))
         return pr(comments=comments, body="Summary\n<!-- fnl-router depth=NORMAL trigger=none -->\n")
 
+    def test_instruction_paths_the_review_floor_classes_need_two_models(self):
+        # Round-4 review of PR 418: the two-model rule reads the review floor's instruction classifier, rename
+        # sources included.
+        first = "2026-11-02T01:00:00Z"
+        one = self.models(("opus-5", "APPROVE", first))
+        two = self.models(("opus-5", "APPROVE", first), ("sonnet-5", "APPROVE", first))
+        for listed in ([{"filename": "rules/review.md"}], [{"filename": "agents/helper.md"}],
+                       [{"filename": "docs/notes.md", "previous_filename": ".claude/agents/helper.md"}]):
+            with self.subTest(listed=listed):
+                self.files = listed
+                self.assertFalse(self.evaluate(one)[0])
+                self.assertTrue(self.evaluate(two)[0])
+
     def test_two_models_need_two_dispatches_of_those_models(self):
         # Round-3 review of PR 418: each model's marker is tied to its own dispatch of that model; one dispatch never
         # backs both models, and a marker its dispatch did not record counts for nothing.
@@ -1019,11 +1098,11 @@ class SameFamilyFallbackTest(unittest.TestCase):
                (ids[2], "claude"): ("sonnet-5", "r2"), (ids[3], "claude"): ("sonnet-5", "r2")}
         ok, lines = run(own)
         self.assertTrue(ok, lines)
-        shared = {key: ("opus-5", "r1") for key in own}
-        shared.update({(ids[2], "claude"): (None, "r1"), (ids[3], "claude"): (None, "r1")})
+        shared = {key: (model, "r1") for key, (model, _) in own.items()}
         cases = {"one dispatch for both models": (shared, "share one dispatch"),
                  "another model's dispatch": ({**own, (ids[2], "claude"): ("opus-5", "r2")}, "another model"),
-                 "an unrecorded marker": ({k: v for k, v in own.items() if k[0] != ids[3]}, "no accepted claude")}
+                 "an unrecorded marker": ({k: v for k, v in own.items() if k[0] != ids[3]}, "no accepted claude"),
+                 "a dispatch with no model": ({**own, (ids[2], "claude"): (None, "r2")}, "names no model")}
         for case, (reviews, text) in cases.items():
             with self.subTest(case=case):
                 ok, lines = run(reviews)
@@ -1076,11 +1155,13 @@ class SameFamilyFallbackTest(unittest.TestCase):
     def test_fallback_evidence_follows_earliest_reset(self):
         from datetime import datetime, timedelta, timezone
         current = datetime.now(timezone.utc)
-        for hours, reset, expected in ((2, -1, set()), (3, 1, {"codex"}), (4, 1, {"codex"}), (-1, 1, set())):
-            line = (f"Quota codex/default: measured {(current - timedelta(hours=hours)).isoformat()}; "
+        # A reading counts only when measured within 15 minutes and not in the future (routing-resolver.md 12).
+        for minutes, reset, expected in ((5, -1, set()), (5, 1, {"codex"}), (14, 1, {"codex"}), (20, 1, set()),
+                                         (-5, 1, set())):
+            line = (f"Quota codex/default: measured {(current - timedelta(minutes=minutes)).isoformat()}; "
                     f"session 5h: 2% remaining, resets {(current + timedelta(hours=reset)).isoformat()}; "
                     f"week weekly: 2% remaining, resets {(current + timedelta(days=1)).isoformat()}")
-            self.assertEqual(mc.out_families([line], current, {"codex": {"default"}}), expected)
+            self.assertEqual(out_from([line], current, {"codex": {"default"}}), expected)
 
     def test_real_status_forms_are_not_out_evidence(self):
         import quota_probe as qp
@@ -1109,7 +1190,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
                     self.assertTrue(any(line.endswith(" (unverified: reset passed or future measurement)") for line in lines))
                 else:
                     self.assertIn("Quota claude/default: no plan limits (no reading)", lines)
-                self.assertEqual(mc.out_families(lines, current, {"claude": {"default", "work"}}), set())
+                self.assertEqual(out_from(lines, current, {"claude": {"default", "work"}}), set())
 
     def test_far_future_resets_are_not_out_evidence(self):
         from datetime import datetime, timedelta, timezone
@@ -1117,7 +1198,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
         line = (f"Quota codex/default: measured {(current - timedelta(days=3)).isoformat()}; "
                 f"codex 5h: 2% remaining, resets {(current + timedelta(days=30)).isoformat()}; "
                 f"codex weekly: 2% remaining, resets {(current + timedelta(days=300)).isoformat()}")
-        self.assertEqual(mc.out_families([line], current, {"codex": {"default"}}), set())
+        self.assertEqual(out_from([line], current, {"codex": {"default"}}), set())
 
     def test_only_positive_evidence_counts_as_out(self):
         iso = self.iso
@@ -1125,7 +1206,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
         for lines in ([],  # no reading
                       [self.out[0]],  # antigravity has no evidence
                       [f"Quota codex/default: measured {iso(timedelta(hours=1))}; week 7d: 2% remaining, resets {iso(timedelta(days=1))}", self.out[1]],
-                      [f"Quota codex/default: measured {iso(timedelta(hours=-1))}; week 7d: 2% remaining, resets {iso(timedelta(hours=-1))}", self.out[1]],
+                      [f"Quota codex/default: measured {iso(timedelta(minutes=-5))}; week 7d: 2% remaining, resets {iso(timedelta(hours=-1))}", self.out[1]],
                       [f"Quota agy: rate-limit marker {iso(timedelta(hours=-3))}; out of quota until {iso(timedelta(hours=-1))} (advisory)", self.out[0]],
                       ["Quota: unverified (no reading)."]):
             with self.subTest(lines=[line[:40] for line in lines]):
@@ -1139,13 +1220,47 @@ class SameFamilyFallbackTest(unittest.TestCase):
         from datetime import timedelta
         sys.path.insert(0, str(SCRIPT.parent))
         import review_route
-        self.out = [f"Quota codex/default: measured {iso(timedelta(hours=-1))}; codex 5h: 79% remaining, resets "
+        self.out = [f"Quota codex/default: measured {iso(timedelta(minutes=-5))}; codex 5h: 79% remaining, resets "
                     f"{iso(timedelta(hours=2))}; codex weekly: 2% remaining, resets {iso(timedelta(days=1))}", self.out[1]]
         self.assertIn("codex", review_route.blocked_families(self.out))
         ok, lines = self.evaluate()
         self.assertTrue(ok, lines)
         self.assertIn("ok    same-family review: outside a lease, by the recorded same-family security fallback: "
                       "no other family reachable (antigravity, codex)", lines)
+
+    def test_live_evidence_refuses_every_state_it_cannot_read_as_a_success(self):
+        # Owner decision 01/12/2026 (routing-resolver.md 12): only a successful reading within 15 minutes, taken after
+        # the config changed, of every recorded install shows a family out; every other state leaves it not out.
+        import quota_probe as qp
+        from datetime import datetime, timezone, timedelta
+        current = datetime.now(timezone.utc)
+        line = (f"Quota codex/default: measured {(current - timedelta(minutes=5)).isoformat()}; codex weekly: "
+                f"2% remaining, resets {(current + timedelta(days=1)).isoformat()}")
+        evidence = ev([line], current, {"codex": {"default"}})
+        self.assertTrue(qp.live_out(evidence, "codex"))
+        for error in ("unfinished", "unverified", "timeout", "execution", "prompt"):
+            with self.subTest(error=error):
+                broken = {**evidence, "backoffs": {"codex": {"default": {"retry_after": "x", "error": error}}}}
+                self.assertFalse(qp.live_out(broken, "codex"))
+        self.assertFalse(qp.live_out({**evidence, "backoffs": {}}, "codex"))  # no record of a successful reading
+        self.assertFalse(qp.live_out({**evidence, "config_changed": current - timedelta(minutes=1)}, "codex"))
+        self.assertTrue(qp.live_out({**evidence, "config_changed": current - timedelta(minutes=10)}, "codex"))
+        self.assertFalse(qp.live_out(ev([line], current, {"codex": {"default", "work"}}), "codex"))  # one of two
+        self.assertFalse(qp.live_out(ev([line], current, {}), "codex"))  # the config records no codex install
+        self.assertFalse(qp.live_out(ev([line.replace("2%", "10%")], current, {"codex": {"default"}}), "codex"))
+        self.assertTrue(qp.live_out(ev([line.replace("2%", "9.9%")], current, {"codex": {"default"}}), "codex"))
+        # The real reader refuses a malformed backoff file instead of reading it as empty.
+        from contextlib import contextmanager
+        @contextmanager
+        def folder(**kw):
+            yield None
+        def files(folder, name):
+            if name == "backoff.json":
+                return {"claude": {"default": {"error": "no-limits"}}}
+            raise FileNotFoundError(name)
+        with patch.object(qp, "state_folder", folder), patch.object(qp, "read_cache", return_value={}), \
+                patch.object(qp, "read_json", side_effect=files), self.assertRaises(ValueError):
+            self.real_live_evidence(current)
 
     def test_strict_quota_failures_and_the_shared_inventory(self):
         # Round-3 review of PR 418: unreadable or malformed quota state refuses the fallback even when no other family
@@ -1158,7 +1273,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
         @contextmanager
         def folder(**kw):
             yield None
-        with patch.object(quota_probe, "status_lines", self.real_status_lines), \
+        with patch.object(quota_probe, "live_evidence", self.real_live_evidence), \
                 patch.object(quota_probe, "state_folder", folder), \
                 patch.object(quota_probe, "read_cache", side_effect=ValueError("cache shape")), \
                 patch.object(review_config, "present_families", return_value={"claude"}):
@@ -1173,7 +1288,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
                       [spent, f"Quota claude/default: no plan limits (no reading)"]):
             with self.subTest(order=lines[0][:30]):
                 self.assertEqual(quota_probe.quota_state(lines, "claude", current=current), "ok")
-                self.assertNotIn("claude", mc.out_families(lines, current, {"claude": {"default"}}))
+                self.assertNotIn("claude", out_from(lines, current, {"claude": {"default"}}))
         # One snapshot for both: an unconfirmed Claude install with two labels and one depleted reading is not out.
         expected = {"claude": {"default", "work"}}
         with patch.object(quota_probe, "canonical_config", side_effect=lambda **kw: {
@@ -1181,7 +1296,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
             self.assertEqual(quota_probe.configured_labels(), expected)
             self.assertEqual(quota_probe.configured_labels(strict=True), expected)
         self.assertNotIn("claude", review_route.blocked_families([spent], current, expected))
-        self.assertNotIn("claude", mc.out_families([spent], current, expected))
+        self.assertNotIn("claude", out_from([spent], current, expected))
 
     def test_fallback_markers_need_their_posting_record(self):
         # Round-2 review of PR 418: a same-family marker counts only with an accepted, posted review dispatch of that
@@ -1209,17 +1324,15 @@ class SameFamilyFallbackTest(unittest.TestCase):
         import assignments, review_config
         self.assertTrue(all(review_config.usable(assignments.parse(text)) for text in (owned, unowned)))
         installs = {"agy": {"default"}}
-        out = lambda lines, text, authors=("claude",): mc.out_families(lines, current, installs, text=text,
+        out = lambda lines, text, authors=("claude",): out_from(lines, current, installs, text=text,
                                                                        kinds=("docs", "ui"), authors=authors)
-        # Owner out on its own model: the review routes as code, whose model has quota, so Antigravity is reachable.
-        self.assertNotIn("antigravity", out(agy(3, 60), owned))
-        # No owner: the code route's model is spent, so Antigravity is out even though the docs model has quota.
-        self.assertIn("antigravity", out(agy(60, 3), unowned))
-        # The owner is an author: the code route decides too.
-        self.assertIn("antigravity", out(agy(60, 3), owned, authors=("claude", "antigravity")))
-        # A usable owner keeps its own pool.
-        self.assertNotIn("antigravity", out(agy(60, 3), owned))
+        # Live evidence (routing-resolver.md 12) fails closed: a docs or ui review may route as a code review, so
+        # the family is out only when the pools of both routes are spent.
+        for gemini, other in ((3, 60), (60, 3)):
+            for text in (owned, unowned):
+                self.assertNotIn("antigravity", out(agy(gemini, other), text))
         self.assertIn("antigravity", out(agy(3, 3), owned))
+        self.assertIn("antigravity", out(agy(3, 3), unowned))
 
     def test_fallback_evidence_holds_at_every_level(self):
         # Code review of PR 418: merge does not know the level, so a level-bound rule that reads another pool keeps
@@ -1232,18 +1345,19 @@ class SameFamilyFallbackTest(unittest.TestCase):
         plain = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n- codex: levels 1-5\n"
                  "- antigravity: levels 1-5; roles code-review, security-review\n")
         ruled = plain.replace("roles code-review", "models claude-opus-5-5-high for code-review, levels 4-5; roles code-review")
-        self.assertIn("antigravity", mc.out_families(agy, current, {"agy": {"default"}}, text=plain, kinds=("code",)))
-        self.assertNotIn("antigravity", mc.out_families(agy, current, {"agy": {"default"}}, text=ruled, kinds=("code",)))
+        self.assertIn("antigravity", out_from(agy, current, {"agy": {"default"}}, text=plain, kinds=("code",)))
+        self.assertNotIn("antigravity", out_from(agy, current, {"agy": {"default"}}, text=ruled, kinds=("code",)))
 
     def test_unconfigured_installs_and_a_broken_config(self):
-        # Code review of PR 418: a family the quota config does not record reads its status lines, as routing does;
-        # a config that turns the probe on but cannot be read refuses instead of passing for a missing one.
+        # An install the quota config does not record is no evidence (routing-resolver.md 12); a config that turns
+        # the probe on but cannot be read refuses instead of passing for a missing one.
         from datetime import datetime, timezone, timedelta
         current = datetime.now(timezone.utc)
         line = (f"Quota codex/default: measured {current.isoformat()}; codex 5h: 79% remaining, resets "
                 f"{(current + timedelta(hours=2)).isoformat()}; codex weekly: 2% remaining, resets "
                 f"{(current + timedelta(days=1)).isoformat()}")
-        self.assertEqual(mc.out_families([line], current, {}), {"codex"})
+        self.assertEqual(out_from([line], current, {}), set())
+        self.assertEqual(out_from([line], current, {"codex": {"default"}}), {"codex"})
         import quota_probe
         self.installs = {}
         with patch.object(quota_probe.dr, "read_data", return_value=b"## Quota probe\n\n- Quota probe: on\n"), \
@@ -1276,7 +1390,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
     def test_a_weekly_floor_suffix_neither_hides_nor_creates_evidence(self):
         iso = self.iso
         from datetime import timedelta
-        line = f"Quota codex/default: measured {iso(timedelta(hours=-1))}; week 7d: %d%% remaining, resets {iso(timedelta(days=1))}; weekly floor 15%%"
+        line = f"Quota codex/default: measured {iso(timedelta(minutes=-5))}; week 7d: %d%% remaining, resets {iso(timedelta(days=1))}; weekly floor 15%%"
         self.out = [line % 2, self.out[1]]
         self.assertTrue(self.evaluate()[0])
         self.out = [line % 12, self.out[1]]  # under the user's floor, but above the evidence line
@@ -1317,7 +1431,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
         self.assertFalse(self.evaluate()[0])
         self.installs["codex"] = {"configs": {"default": None}}
         # A pool segment that does not parse is no evidence.
-        self.out = [f"Quota codex/default: measured {iso(timedelta(hours=-1))}; week 7d: 2% remaining, resets "
+        self.out = [f"Quota codex/default: measured {iso(timedelta(minutes=-5))}; week 7d: 2% remaining, resets "
                     f"{iso(timedelta(days=1))}; garbled", self.out[1]]
         self.assertFalse(self.evaluate()[0])
         import review_config
@@ -1560,6 +1674,12 @@ class OpenLeaseFallbackTest(SameFamilyFallbackTest):
     def test_two_models_need_two_dispatches_of_those_models(self):
         pass
 
+    def test_instruction_paths_the_review_floor_classes_need_two_models(self):
+        pass
+
+    def test_live_evidence_refuses_every_state_it_cannot_read_as_a_success(self):
+        pass
+
     def test_strict_quota_failures_and_the_shared_inventory(self):
         pass
 
@@ -1614,6 +1734,18 @@ class IndependentMergeTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("BLOCK independent code review: same family as the pull request author", lines)
         self.assertTrue(self.evaluate(fam("claude", "antigravity", posted={"codex"}))[0])
+
+    def test_an_ambiguous_model_field_refuses(self):
+        # Round-4 review of PR 418: one valid `model=` field or none; a malformed or repeated one refuses.
+        for second in ("Reviewer: codex model=a model=b", "Reviewer: codex model=", "Reviewer: codex model=-x"):
+            with self.subTest(second=second):
+                data = pr(comments=[comment(marker("code", "APPROVE") + "\n" + second),
+                                    comment(marker("security", "APPROVE") + "\nReviewer: codex")])
+                ok, lines = self.evaluate(fam("claude", posted={"codex"}), data)
+                self.assertFalse(ok)
+                self.assertIn("BLOCK independent code review: its model= field is malformed or repeated", lines)
+        self.assertEqual(mc.marker_model("Reviewer: codex model=GPT-6.2"), ("gpt-6.2", None))
+        self.assertEqual(mc.marker_model("Reviewer: codex"), (None, None))
 
     def test_a_marker_counts_only_with_its_own_recorded_comment(self):
         # Round-3 review of PR 418: a dispatch that recorded the code comment does not back the security comment.
