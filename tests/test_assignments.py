@@ -72,7 +72,7 @@ class CodexInstallTest(unittest.TestCase):
         m = A.parse(HEAD + '- claude: levels 1-5\n- codexfinos: levels 2-4; roles code-review\n')
         self.assertEqual((m.state, m.problems, m.roles), ('valid', [], {'code-review': 'codexfinos'}))
         import sys
-        sys.path.insert(0, str(PATH.parent))
+        sys.path.insert(0, str(ROOT / 'scripts'))  # review_config lives in scripts/, not in setup's folder
         import review_config
         self.assertEqual(review_config.family_of('codexfinos'), 'codex')
         self.assertEqual(review_config.read_roles('# Host\n' + HEAD + '- claude: levels 1-5\n'

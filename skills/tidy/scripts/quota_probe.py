@@ -1202,11 +1202,14 @@ def live_evidence(current=None):
             "config_changed": changed, "refused": refused}
 
 
-def live_out(evidence, family, pool=None):
+def live_out(evidence, family, pool=None, installs=()):
     """Whether `family` is shown out for a run that spends `pool` (Antigravity's model pool; None: every bucket must
     be spent): a live rate-limit marker, or every install the config records for it has a successful reading (its
     backoff record says no error) measured within FRESH_EVIDENCE, not in the future and after the config last
-    changed, with a pool the run spends below OUT_PERCENT of its raw remaining fraction. Anything else is not out."""
+    changed, with a pool the run spends below OUT_PERCENT of its raw remaining fraction. `installs` holds one tuple
+    of alternative quota labels per install the assignment matrix can route to (`review_route.install_labels`);
+    each must be an install the config records, so an unrecorded, unmeasured matrix install is never shown out.
+    Anything else is not out."""
     agent, current = _agent(family), evidence["current"]
     marked = evidence["markers"].get(agent)
     if marked and limited_until(agent, marked, evidence["cache"], current):
@@ -1216,6 +1219,8 @@ def live_out(evidence, family, pool=None):
     if not labels or changed is None or agent in evidence.get("refused", ()):
         # no recorded install, no proof of when the config last changed, or a live read this request refuses
         return False
+    if any(not any(label in labels for label in names) for names in installs):
+        return False  # a matrix install the config does not record has no reading that could show it out
     for label in labels:
         entry = evidence["cache"].get(agent, {}).get(label)
         record = evidence["backoffs"].get(agent, {}).get(label)
