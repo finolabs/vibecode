@@ -93,6 +93,8 @@ def parse_section(text, family):
                 raise ValueError('duplicate environment name')
             empty.add(agent)
             continue
+        if name == 'FNL_STATE_DIR':
+            continue  # legacy row saved before 0.3.5: never forwarded (the child gets FNL_METRICS=off), others still apply
         run_env.validate_name(name)
         if agent in empty or name in names[agent] or name in (*run_env.BASE_NAMES, 'CLAUDE_CONFIG_DIR', 'CODEX_HOME'):
             raise ValueError('duplicate environment name')
