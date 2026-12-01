@@ -1310,6 +1310,48 @@ class DashboardScriptTest(unittest.TestCase):
         self.assertEqual([m['style'].get('background') for m in bars], [None, None])
         self.assertEqual(out['panels'][0]['text'].split('show the data as tables')[0].count('n<5'), 4)
 
+    def test_dashboard_metrics_columns_are_named_images_in_a_group(self):
+        out = self.render(FIXTURE)
+        charts = self.marks(out, 'cols')
+        self.assertEqual(len(charts), 2)
+        for chart in charts:
+            self.assertEqual(chart['attrs']['role'], 'group')
+            self.assertTrue(chart['attrs']['aria-label'])
+        columns = self.marks(out, 'col')
+        self.assertEqual(len(columns), 26)
+        for col in columns:
+            self.assertEqual((col['attrs']['role'], col['attrs']['tabindex']), ('img', '0'))
+            self.assertTrue(col['attrs']['aria-label'].startswith(col['spec']['title']))
+
+    def test_dashboard_metrics_focusable_marks_name_what_they_are_before_the_tooltip(self):
+        out = self.render(FIXTURE)
+        cells = self.marks(out, 'hm-c')
+        for cell in cells:
+            if 'none' in cell['cls'].split():
+                self.assertEqual(cell['attrs'].get('aria-hidden'), 'true')
+                self.assertNotIn('tabindex', cell['attrs'])
+                continue
+            label, shown = cell['attrs']['aria-label'], cell['text'].strip()
+            self.assertEqual(cell['attrs']['role'], 'img')
+            self.assertRegex(label, r'^(implement|review|advise|[a-z]+), .+ · .+ · .+, L[1-5], first pass ' + re.escape(shown) + r'\. runs ')
+        self.assertTrue(any('n<5' in c['attrs'].get('aria-label', '') for c in cells))
+        bars = [m for m in self.marks(out, 'r') if isinstance(m.get('spec'), dict) and m['spec'].get('title', '').startswith('pool ')]
+        self.assertEqual(len(bars), 2)
+        for bar in bars:
+            self.assertEqual(bar['attrs']['role'], 'group')
+            label = bar['attrs']['aria-label']
+            self.assertRegex(label, r'^[^,]+ · [^,]+, (n<5|-?\d+\.\d pp)\. pool ')
+            self.assertTrue(bar['text'].startswith(label.split(', ')[0]))
+        figs = self.marks(out, 'figs')
+        self.assertEqual(len(figs), 1)
+        self.assertEqual(figs[0]['attrs']['role'], 'group')
+        self.assertTrue(figs[0]['attrs']['aria-label'].startswith('12s / 10m wait p50 / p90, 5 give-ups, 3 peak queue. heavy jobs'))
+        lines = [m for m in self.marks(out, 'meta') if 'data-tip' in m['attrs']]
+        self.assertEqual(len(lines), 2)
+        for line in lines:
+            self.assertEqual(line['attrs']['role'], 'group')
+            self.assertTrue(line['attrs']['aria-label'].startswith(line['text'].strip() + '. '))
+
     def test_dashboard_metrics_tooltips_stay_within_their_line_limits(self):
         out = self.render(FIXTURE)
         limits = []

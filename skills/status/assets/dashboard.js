@@ -55,6 +55,12 @@
     }
     return el;
   }
+  /* A role that allows a name, and a name that starts with what the element is or shows, then the tooltip sentence. */
+  function named(el, role, prefix) {
+    el.setAttribute("role", role);
+    el.setAttribute("aria-label", prefix + ". " + tipSentence(tips.get(el)));
+    return el;
+  }
   function renderTip(spec) {
     tip.textContent = "";
     if (typeof spec === "string") { tip.textContent = spec; return; }
@@ -779,13 +785,14 @@
   function stackColumns(items, label) {
     var mx = Math.max.apply(null, items.map(function (x) { return x.a + x.b; }).concat([1]));
     var chart = h("div", "cols");
-    chart.setAttribute("role", "img"); chart.setAttribute("aria-label", label);
+    chart.setAttribute("role", "group"); chart.setAttribute("aria-label", label);
     items.forEach(function (x) {
       var col = h("div", "col");
       if (x.b) { var top = h("i", "b"); top.style.height = (x.b / mx * 100) + "%"; col.appendChild(top); }
       if (x.a) { var base = h("i", "a"); base.style.height = (x.a / mx * 100) + "%"; col.appendChild(base); }
       if (!x.a && !x.b) col.appendChild(h("i", "z"));
-      chart.appendChild(tipOn(col, x.tip));
+      tipOn(col, x.tip).setAttribute("role", "img");
+      chart.appendChild(col);
     });
     return chart;
   }
@@ -821,12 +828,14 @@
         grid.appendChild(tipOn(t("span", "hm-n", key), key));
         [1, 2, 3, 4, 5].forEach(function (level) {
           var r = cells.get(key + "\u0000" + level), cell;
-          if (!r) cell = h("i", "hm-c none");
-          else if (r.small) cell = tipOn(t("i", "hm-c open", "n<5"), scorecardTip(r));
+          var shown = r && (r.small ? "n<5" : pct(r.first_pass));
+          if (!r) { cell = h("i", "hm-c none"); cell.setAttribute("aria-hidden", "true"); }
+          else if (r.small) cell = tipOn(t("i", "hm-c open", shown), scorecardTip(r));
           else {
-            cell = tipOn(t("i", "hm-c", pct(r.first_pass)), scorecardTip(r));
+            cell = tipOn(t("i", "hm-c", shown), scorecardTip(r));
             cell.setAttribute("data-l", String(1 + Math.floor(Math.max(0, Math.min(1, Number(r.first_pass) || 0)) * 3.999)));
           }
+          if (r) named(cell, "img", kind + ", " + key + ", L" + level + ", first pass " + shown);
           grid.appendChild(cell);
         });
       });
@@ -843,16 +852,17 @@
     var mx = Math.max.apply(null, rows.map(function (r) { return Math.max(0, Number(r.median_pp) || 0); }).concat([0])) || 1;
     var bars = rows.length ? h("div", "hb", rows.map(function (r) {
       var value = Number(r.median_pp) || 0, bar = h("i", r.small ? "open" : "");
+      var name = r.model + " · " + r.effort, shown = r.small ? "n<5" : value.toFixed(1) + " pp";
       bar.style.width = (Math.max(0, value) / mx * 100) + "%";
       if (!r.small) bar.style.background = "var(--p)";
-      return tipOn(h("div", "r", [t("span", "n", r.model + " · " + r.effort),
-        h("span", "trk", [bar, t("span", "v", r.small ? "n<5" : value.toFixed(1) + " pp")])]),
+      return named(tipOn(h("div", "r", [t("span", "n", name), h("span", "trk", [bar, t("span", "v", shown)])]),
         {title: "pool " + String(r.pool).slice(0, 60), rows: [["pairs", count(r.pairs)], ["median drop", value.toFixed(1) + " pp"]],
-          items: ["includes any interactive use of that install"]});
+          items: ["includes any interactive use of that install"]}), "group", name + ", " + shown);
     })) : t("div", "meta", "no measured pair in this period");
-    var caption = tipOn(t("div", "meta", "measured " + count(q.measured) + " of " + (count(q.measured) + unmeasured) + " finished runs"),
+    var measured = "measured " + count(q.measured) + " of " + (count(q.measured) + unmeasured) + " finished runs";
+    var caption = named(tipOn(t("div", "meta", measured),
       {title: "unmeasured runs", rows: UNMEASURED.map(function (key) { return [key.replace(/_/g, " "), count(un[key])]; }),
-        items: count(q.unreadable) ? [count(q.unreadable) + " unreadable ledger lines: no run measured"] : []});
+        items: count(q.unreadable) ? [count(q.unreadable) + " unreadable ledger lines: no run measured"] : []}), "group", measured);
     return stack([bars, caption]);
   }
   function mergeGatePanel() {
@@ -866,9 +876,9 @@
     var blocked = BLOCKS.filter(function (b) { return count(reasons[b[0]]) > 0; }).map(function (b) {
       return {n: blockLabel(b), v: count(reasons[b[0]]), tip: {title: blockLabel(b) + ": " + count(reasons[b[0]]) + " runs", items: [b[1]]}};
     });
-    var line = tipOn(t("div", "meta", "approve -> merge p50 " + minutesText(a.p50_min) + " · p90 " + minutesText(a.p90_min) +
-      " · overrides " + count(m.override)), {title: "n " + count(a.n), rows: [["unchecked", count(m.unchecked)]],
-      items: ["joins best-effort review events by PR number", "owner merges as reported; counted within retention"]});
+    var approve = "approve -> merge p50 " + minutesText(a.p50_min) + " · p90 " + minutesText(a.p90_min) + " · overrides " + count(m.override);
+    var line = named(tipOn(t("div", "meta", approve), {title: "n " + count(a.n), rows: [["unchecked", count(m.unchecked)]],
+      items: ["joins best-effort review events by PR number", "owner merges as reported; counted within retention"]}), "group", approve);
     return stack([stackColumns(weeks, "merge checks per week: " + count(g.runs) + " runs, " + count(g.passed) + " passed"),
       legend([["passed", "var(--p)"], ["blocked", "var(--p2)"]]),
       blocked.length ? hbars(blocked, "var(--p)") : t("div", "meta", "no blocked run in this period"), line]);
@@ -882,9 +892,11 @@
       return {a: count(d.ran), b: count(d.gave_up), tip: {title: when(d.date), rows: [["ran", count(d.ran)], ["gave up", count(d.gave_up)],
         ["denied", count(d.denied)], ["peak queue", peak(d.peak_queue)]]}};
     }), "heavy jobs per day, last 14 days");
-    var figures = tipOn(h("div", "figs", [figure(secondsText(w.p50) + " / " + secondsText(w.p90), "wait p50 / p90"),
-      figure(count(o["gave-up-memory"]) + count(o["gave-up-timeout"]), "give-ups"), figure(peak(j.peak_queue), "peak queue")]),
-      {title: "heavy jobs", items: ["wait counts jobs that ran", "queue counts other waiting wrappers when a job joined"]});
+    var figs = [[secondsText(w.p50) + " / " + secondsText(w.p90), "wait p50 / p90"],
+      [count(o["gave-up-memory"]) + count(o["gave-up-timeout"]), "give-ups"], [peak(j.peak_queue), "peak queue"]];
+    var figures = named(tipOn(h("div", "figs", figs.map(function (f) { return figure(f[0], f[1]); })),
+      {title: "heavy jobs", items: ["wait counts jobs that ran", "queue counts other waiting wrappers when a job joined"]}),
+      "group", figs.map(function (f) { return f[0] + " " + f[1]; }).join(", "));
     var r = j.results || {};
     TABS.get("now").tableRows.push(tableOf("heavy jobs", ["date", "ran", "gave up", "denied", "peak queue"], days.map(function (d) {
       return [d.date, count(d.ran), count(d.gave_up), count(d.denied), peak(d.peak_queue)];
