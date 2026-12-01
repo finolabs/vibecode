@@ -498,7 +498,7 @@ class StateBlockTest(SyntheticStateTest):
         self.write("host.md", "## Agents on this machine\n| Claude Code | yes | x | x | x |\n"
                    "| Antigravity | no | x | x | x |\n"
                    "## Assignment matrix\n- Consent: yes (2026-11-09)\n- Judge: host\n"
-                   "- codexzz: levels 1-5\n- zcodework: levels 1-3; roles navigator\n")
+                   "- codexdefault: levels 1-5\n- zcodework: levels 1-3; roles navigator\n")
         current = self.qp.now().replace(microsecond=0)
         def entry(source, name):
             return {"measured": self.qp.stamp(current), "source": source,
@@ -514,7 +514,7 @@ class StateBlockTest(SyntheticStateTest):
                                                "project": repo.name}) + "\n")
         with mock.patch("os.getcwd", return_value=str(repo)):
             state = self.state()
-        # The matrix name `codexzz` is invalid, so the matrix is unusable and only the machine table counts.
+        # The matrix name `codexdefault` is reserved, so the matrix is unusable and only the machine table counts.
         self.assertIn("posting claude unverified\n", state)
         self.assertIn("Quota (cached): claude-code ok 50%\n", state)
         # An absent family with an open dispatch still shows, so nothing counted is hidden.

@@ -329,7 +329,7 @@ class RouteTest(unittest.TestCase):
         self.assertNotIn("codex", route.review_blocked(text, [healthy], "code-review", level=2, current=now))
         self.assertIn("codex", route.review_blocked(text, [healthy], "code-review", level=4, current=now))
         # The family selection and the follow-up picker agree: no Codex row survives at level 4 either.
-        self.assertEqual(route.route("claude", text, [healthy], level=4)[0][0] != "codex", True)
+        self.assertEqual(route.route("claude", text, [healthy], kinds=("code",), level=4)[0][0] != "codex", True)
 
     def test_codex_review_availability_follows_its_matrix_installs(self):
         now = qp.now()

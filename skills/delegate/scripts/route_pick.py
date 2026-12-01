@@ -126,8 +126,8 @@ class Pick:
 
 
 def family(agent):
-    """An extra Claude Code command (`claude<suffix>`) belongs to the claude family."""
-    return agent if agent in config.FAMILIES else "claude"
+    """An extra command (`claude<suffix>`, `codex<suffix>`, `zcode<suffix>`) belongs to its prefix's family."""
+    return config.family_of(agent)
 
 
 def coordinator(text):

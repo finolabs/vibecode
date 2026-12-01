@@ -879,12 +879,17 @@ class QuotaTest(unittest.TestCase):
         alternate = str(self.home / ".CLAUDE")
         checked = qp.checked_path
         real_samefile = os.path.samefile
+        real_identity = qp.identity
+        (self.home / ".claude").mkdir(mode=0o700, exist_ok=True)
         def samefile(a, b):
             return real_samefile(str(a).replace(".CLAUDE", ".claude"),
                                  str(b).replace(".CLAUDE", ".claude"))
+        def identity(path):
+            return real_identity(str(path).replace(".CLAUDE", ".claude"))
         entry["configs"] = {"personal": alternate}
         # Model case-insensitive lookup on hosts whose temporary volume is case-sensitive.
         with mock.patch.object(os.path, "samefile", side_effect=samefile), \
+             mock.patch.object(qp, "identity", side_effect=identity), \
              mock.patch.object(qp, "validate_configs"), mock.patch.object(setup, "excluded"), \
              mock.patch.object(qp, "checked_path", side_effect=lambda value, **kwargs:
                                None if kwargs.get("directory") else checked(value, **kwargs)), \
@@ -1479,8 +1484,13 @@ class QuotaTest(unittest.TestCase):
         with qp.state_folder(create=True) as folder:
             qp.write_json(folder, "quota.json", {"codex": {"default": reading, "gone": reading}})
         lines = qp.status_lines()
-        self.assertIn("Quota codex/finos0: unverified (no reading)", lines)
-        self.assertFalse(any(line.startswith("Quota codex/gone:") for line in lines), lines)
+        configured = qp.configured_labels()
+        self.assertEqual(configured["codex"], {"default", "finos0"})
+        # The resolver counts only recorded installs: the depleted `gone` reading never decides the family, and the
+        # recorded `finos0` with no reading keeps Codex from reading as out.
+        self.assertEqual(qp.quota_state(lines, "codex", configured=configured["codex"]), "unknown")
+        self.assertEqual(qp.quota_state(lines, "codex", labels=("finos0",), configured=configured["codex"]),
+                         "unknown")
         self.assertTrue(any(line.startswith("Quota codex/default: measured") for line in lines), lines)
 
     def test_codex_default_label_names_exactly_the_default_home(self):

@@ -781,7 +781,12 @@ def install_folder(agent, entry, label):
         # `default` is exactly `~/.codex` (checked when the section was read); no other label may name that folder.
         if label == "default":
             return None
-        if identity(dr.account_home() / ".codex") == own:
+        try:
+            # Followed on purpose: a `~/.codex` symlink to this folder makes it the default account too.
+            default = os.stat(dr.account_home() / ".codex")
+        except OSError:
+            default = None
+        if default is not None and (default.st_dev, default.st_ino) == own:
             raise ValueError("default home under another label")
         return folder
     return None if identity(dr.account_home() / ".claude") == own else folder
