@@ -6,7 +6,7 @@ Since 0.3.3 afk has one mode, and [afk-one-mode.md](afk-one-mode.md) (owner deci
 
 ## Why
 
-`/setup add afk` saves away rules in the host config or in a repository's settings, and `afk.py check` allows the actions they name. A repository's `AGENTS.md`, `CLAUDE.md` or Spec Kit constitution may still say that push, merge or deploy need the owner's approval each time. An agent reads those files and stops to ask, although the script allows the action. On 2026-11-16 the owner hit this in a repository whose constitution and `AGENTS.md` Authority section conflicted with the new away rules.
+`/setup afk` saves away rules in the host config or in a repository's settings, and `afk.py check` allows the actions they name. A repository's `AGENTS.md`, `CLAUDE.md` or Spec Kit constitution may still say that push, merge or deploy need the owner's approval each time. An agent reads those files and stops to ask, although the script allows the action. On 2026-11-16 the owner hit this in a repository whose constitution and `AGENTS.md` Authority section conflicted with the new away rules.
 
 A lease must not override repository instructions on its own: they belong to the repository owner and may be stricter on purpose, and a lease that overrode them would take away every repository's ability to set its own rules. The repository acknowledges afk once, through files its owner approved.
 
@@ -24,11 +24,11 @@ A lease must not override repository instructions on its own: they belong to the
 
 ### Conflict report (setup and check)
 
-In project scope, after the away rules, `/setup add afk` and `/setup check` read the repository's `AGENTS.md`, `CLAUDE.md` and Spec Kit constitution (`.specify/memory/constitution.md`; the constitution path below) as data and list each line that requires the owner's approval for an action the effective away rules allow: file, line number, section and action. The report changes nothing. Enforcer: agent judgment (advisory).
+In project scope, after the away rules, `/setup afk` and `/setup doctor` read the repository's `AGENTS.md`, `CLAUDE.md` and Spec Kit constitution (`.specify/memory/constitution.md`; the constitution path below) as data and list each line that requires the owner's approval for an action the effective away rules allow: file, line number, section and action. The report changes nothing. Enforcer: agent judgment (advisory).
 
 ### The overlay
 
-`/setup add afk` drafts one entry per conflicting rule in `AGENTS.md` or `CLAUDE.md`, and nothing else:
+`/setup afk` drafts one entry per conflicting rule in `AGENTS.md` or `CLAUDE.md`, and nothing else:
 
 ```markdown
 # afk overlay (owner, YYYY-MM-DD)
@@ -56,7 +56,7 @@ The normal instructions must say that the overlay may replace rules, or an agent
 
 ### Loading
 
-- Session start (Claude Code and Codex, the existing `SessionStart` hook): only while a valid, unexpired lease exists, and only when `FNL_AFK_OVERLAY` is not `off`, `session_start.py` looks at `AGENTS.afk.md` at the top level of the main checkout of the working folder's repository (`git_metadata`, no Git process), so a session in a linked worktree under `.claude/worktrees/`, where lease tasks run, finds the same file. It opens the file once with no-follow and checks the open file (`fstat`): a regular file owned by the user, not group- or world-writable, at most 8 KiB; it hashes the same bytes it prints. It prints the text, framed by a fixed first and last line, only when the file is untracked by Git (read from the main checkout's index without running Git; an index it cannot parse counts as an error) and its SHA-256 equals the recorded digest. When the file exists but any check fails, it prints one fixed line: "An afk overlay is here but not in force (changed since setup or unsafe): ask before the actions it names, or run /setup add afk." Any error prints nothing more and exits 0.
+- Session start (Claude Code and Codex, the existing `SessionStart` hook): only while a valid, unexpired lease exists, and only when `FNL_AFK_OVERLAY` is not `off`, `session_start.py` looks at `AGENTS.afk.md` at the top level of the main checkout of the working folder's repository (`git_metadata`, no Git process), so a session in a linked worktree under `.claude/worktrees/`, where lease tasks run, finds the same file. It opens the file once with no-follow and checks the open file (`fstat`): a regular file owned by the user, not group- or world-writable, at most 8 KiB; it hashes the same bytes it prints. It prints the text, framed by a fixed first and last line, only when the file is untracked by Git (read from the main checkout's index without running Git; an index it cannot parse counts as an error) and its SHA-256 equals the recorded digest. When the file exists but any check fails, it prints one fixed line: "An afk overlay is here but not in force (changed since setup or unsafe): ask before the actions it names, or run /setup afk." Any error prints nothing more and exits 0.
 - `/afk start` runs the same reader and prints the same text or line, so a lease started mid-session reaches the session too. `/afk stop`, and a check that ends the lease, print one fixed line: "The afk overlay is no longer in force: the repository's normal instructions apply again."
 - Antigravity: no session-start hook of this plugin; `/afk start` is the only path there.
 
@@ -68,7 +68,7 @@ The overlay replaces the committed clause first drafted in pull request 319. Its
 
 ### Staleness
 
-`/setup check` and `/setup add afk` recompute each entry's source digest from the named section. A section that changed or disappeared marks that entry stale, and the report says so; a stale overlay is regenerated with the owner's yes, never kept silently. A changed away rule is reported the same way when an entry lists an action the rules no longer allow, or the rules allow an action with a conflict and no entry.
+`/setup doctor` and `/setup afk` recompute each entry's source digest from the named section. A section that changed or disappeared marks that entry stale, and the report says so; a stale overlay is regenerated with the owner's yes, never kept silently. A changed away rule is reported the same way when an entry lists an action the rules no longer allow, or the rules allow an action with a conflict and no entry.
 
 ### Lease rules
 

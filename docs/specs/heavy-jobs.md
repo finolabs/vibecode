@@ -101,7 +101,7 @@ its words start with those words, the first compared by its base name. Any such 
 
 Default denial fixture: `docker compose up`. Categories a command string cannot show (a real PostgreSQL, large
 builds, a repository's whole-package suite) are left to patterns the owner configures, and otherwise to the advisory
-rule in part C. `setup add delegation` asks for the values, each write after a yes.
+rule in part C. `setup delegation` asks for the values, each write after a yes.
 
 ## C. Rules for agents (advisory, agent judgment)
 
@@ -115,7 +115,7 @@ rule in part C. `setup add delegation` asks for the values, each write after a y
 
 A `PreToolUse` hook on the `Bash` tool, in its own group in the user's Claude Code hook configuration, installed and removed by a script with a dry run and a backup.
 
-- Off unless `Heavy-job gate: on` is recorded under `## Heavy jobs` in the canonical host config after a consent question of its own and a shown preview in `setup add delegation`. Unresolvable config means off. `FNL_HEAVY_GATE=off` disables it.
+- Off unless `Heavy-job gate: on` is recorded under `## Heavy jobs` in the canonical host config after a consent question of its own and a shown preview in `setup delegation`. Unresolvable config means off. `FNL_HEAVY_GATE=off` disables it.
 - Canonical launch form: `python3 -I <path>/heavy_run.py run [--label <text>] [--pass-env NAME]... -- <command...>`, or
   the same script run directly as an executable. The path may be absolute or relative. The script applies the
   allowlisted environment itself, so no outer `run_env.py` is required; an outer `python3 -I <path>/run_env.py --`

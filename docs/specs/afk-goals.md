@@ -74,7 +74,7 @@ Enforcer: agent judgment (advisory) for finding and messaging sessions and for i
 Before the user leaves, and only when the repository's `Merge` setting lets the lease merge, the starting session checks each covered repository's open pull requests for what would park a merge, and reports it with the fix. It fixes nothing in another repository without the user's answer.
 
 - It runs `merge_check.py <n> --repo <owner/name>` for each open pull request the queue names, and `--independent` where the lease merges by independent review. It reports each `BLOCK` line once per cause:
-  - no checks reported and no local receipt mode: "turn on local receipts with `/setup add checks` in that repository";
+  - no checks reported and no local receipt mode: "turn on local receipts with `/setup checks` in that repository";
   - an author family it cannot tell;
   - a missing review marker.
 - It reads the repository's instruction files for a rule that keeps merges for the owner's own session. When it finds one and no afk overlay is in force, it reports it with the fix: "add an override entry with `/setup instructions` in that repository". This reading is agent judgment.

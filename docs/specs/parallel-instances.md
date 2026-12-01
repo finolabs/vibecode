@@ -84,7 +84,7 @@ The limit was machine-wide: the total from `## Limits` was compared with every o
 
 Settled decisions (owner, 2026-11-08):
 
-- A repository without its own setting uses the default of 3. The global `## Limits` lines are no longer read; `check-config` reports `legacy_limits` when they exist and the setup check shows a one-line note that they are ignored.
+- A repository without its own setting uses the default of 3. The global `## Limits` lines are no longer read; `check-config` reports `legacy_limits` when they exist and `/setup doctor` shows a one-line note that they are ignored.
 - Per-family caps also move to the project.
 - There is no machine-wide total.
 
@@ -95,7 +95,7 @@ Contract:
 - `status` keeps `limit`, `open`, `stale`, `free`, `families`, `source` and adds `scope` (`{"code": "<8hex>", "project": "<ledger name>"}`, or `null` outside a repository, where the default applies and nothing is counted). `source` is `project settings` or `default`. `check` and `check-config` keep their exit codes; `check-config` prints `limit`, `caps`, `source` and `legacy_limits`.
 - SessionStart prints `Parallel slots: <free> free of <limit> (<family> <open> open [of cap <cap>], ...; <source>)` for the session's repository; its fixed-word rule and exit 0 on errors are unchanged.
 - Refresh and the dashboard show the numbers for the repository given by the hook's `--cwd` (else the process directory). The tooltip names the project only by its registered name or user label, never by the ledger name, which is a join key; without one it says `unnamed`. Outside a repository they show the default and `unnamed`. A machine-wide view of every project is not part of this amendment.
-- `setup add delegation` asks "How many agent runs may work at the same time in this repository?" and the optional family caps, then writes them through `project_progress.py settings`, with the same neutral Yes and No approval and a preview. The user-scope `## Limits` question is removed.
+- `setup delegation` asks "How many agent runs may work at the same time in this repository?" and the optional family caps, then writes them through `project_progress.py settings`, with the same neutral Yes and No approval and a preview. The user-scope `## Limits` question is removed.
 - Enforcement is unchanged: advisory (agent judgment); `ledger.py start` never blocks.
 
 Amendment acceptance:

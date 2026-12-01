@@ -25,7 +25,7 @@ Facts from agybird 0.4.8 (its README "Desktop transport" and `PRIVACY.md`):
 5. The model is whatever the app has set; the ledger and the brief record it as set by the app, and `--model` is not relied on.
 6. A reviewer posts its own markers by running `python3 scripts/post_review.py` from the checkout under the Turbo or Auto preset, never raw `gh`; pilot it on one real pull request before relying on it. Coordinator relay is the fallback (the standing relay in [CLAUDE.md](../../CLAUDE.md) "Reviews").
 7. Briefs carry the limits the heavy-job gate cannot enforce inside the app: no push, heavy tests only through `heavy_run.py`, edits only inside the given worktree.
-8. Re-adding Antigravity to `## Assignment matrix` in the user's host config happens through `/setup add roles` (or `delegation`) with a preview and the owner's yes; the pull request changes no machine file.
+8. Re-adding Antigravity to `## Assignment matrix` in the user's host config happens through `/setup roles` (or `delegation`) with a preview and the owner's yes; the pull request changes no machine file.
 
 Added by the owner on 28/11/2026, relayed by the coordinator session:
 
