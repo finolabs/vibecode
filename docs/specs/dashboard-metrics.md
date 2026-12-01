@@ -38,9 +38,9 @@ Four questions the dashboard cannot answer today, each tied to an action:
 
 ### Ledger field (P1)
 
-`ledger.py start` gains `--effort {low,medium,high,xhigh,max,planner}` (argparse `choices`, so any other value exits 2 with argparse's message). The start record gets `"effort": "<value>"` only when the flag is given; without it the key is absent, as `install` is today. The coordinator passes the third word of the `route_pick.py pick` line (`effort=<level>`). `route_pick.py` can also print `effort=app` (Antigravity desktop) and `effort=none` (no effort flag); for those the coordinator omits `--effort` until open decision 2 says otherwise. Enforcer: argparse validates the value; passing it is advisory (agent judgment), documented in `skills/delegate/references/route.md` and `loop.md`.
+`ledger.py start` gains `--effort {low,medium,high,xhigh,max,planner,app,none}` (argparse `choices`, so any other value exits 2 with argparse's message). The start record gets `"effort": "<value>"` only when the flag is given; without it the key is absent, as `install` is today. The coordinator passes the third word of the `route_pick.py pick` line (`effort=<level>`). `route_pick.py` can also print `effort=app` (Antigravity desktop) and `effort=none` (no effort flag); the coordinator passes those too, so the scorecard keeps them apart from `unset` (owner decision 2, 01/12/2026). Enforcer: argparse validates the value; passing it is advisory (agent judgment), documented in `skills/delegate/references/route.md` and `loop.md`.
 
-Constants in `ledger.py`: `EFFORTS = ("low", "medium", "high", "xhigh", "max", "planner")` and `EFFORT_RANK = {"low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": 5}` (`planner` has no rank).
+Constants in `ledger.py`: `EFFORTS = ("low", "medium", "high", "xhigh", "max", "planner", "app", "none")` and `EFFORT_RANK = {"low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": 5}` (`planner`, `app` and `none` have no rank).
 
 ### Reader (P1)
 
@@ -93,7 +93,7 @@ New function `quota_snapshot(agent, install, model)` in `ledger.py`. It imports 
            "week-all/weekly": {"remaining": 0.80, "reset": "2026-12-05T00:00:00Z"}}}
 ```
 
-`measured` is the cached entry's `measured`; `pools` holds every group of that entry under its pool key, at most 8, with `remaining` the cached `remaining_fraction` and `reset` the cached `reset_time`. It returns `None` for `zcode`, a missing family or label, a cache that cannot be read, and on any exception. Keeping the reset time is what tells a window reset from spend (open decision 3).
+`measured` is the cached entry's `measured`; `pools` holds every group of that entry under its pool key, at most 8, with `remaining` the cached `remaining_fraction` and `reset` the cached `reset_time`. It returns `None` for `zcode`, a missing family or label, a cache that cannot be read, and on any exception. Keeping the reset time is what tells a window reset from spend (owner decision 3, 01/12/2026).
 
 - `cmd_start` adds `"quota_start": <snapshot>` to the start record when the snapshot is not `None`, computed before `finish_lock()` is taken.
 - `finish_locked` adds `"quota_finish": <snapshot>` to the finish record when the snapshot is not `None`, for the agent, install and model of the start line, except for a `--retro` finish, which never gets one.
@@ -144,7 +144,7 @@ Overview, a pane `quota per dispatch` in a new third band, right column. Horizon
 
 `fnl_metrics.py` gains:
 
-- `BLOCK_REASONS = ("no-review", "rework-verdict", "independence", "fallback", "router-marker", "checks", "write-access", "merge-state", "unknown")`. `merge-state` is beyond the brief's list; see open decision 1.
+- `BLOCK_REASONS = ("no-review", "rework-verdict", "independence", "fallback", "router-marker", "checks", "write-access", "merge-state", "unknown")`. `merge-state` is beyond the brief's list; owner decision 1, 01/12/2026.
 - `MERGE_KINDS = ("code", "security", "docs", "ui")`, `GATE_MODES = ("plain", "independent", "auto-merge")`, `MERGE_VIA = ("auto", "owner")`.
 - `_ordered_subset(values, allowed, high)`: true for a list of at most `high` distinct strings from `allowed`, in `allowed` order. `reasons` uses `(BLOCK_REASONS, 9)`, `kinds` uses `(MERGE_KINDS, 4)`.
 - `_bool(v)`: `v is True or v is False`.
@@ -217,17 +217,17 @@ Overview, third band, left column, pane `merge gate`. A 12-week column chart of 
 | Field | Type and values |
 | --- | --- |
 | `outcome` | `ran`, `gave-up-memory`, `gave-up-timeout`, `denied` |
-| `result` | `ok` (exit 0), `failed` (other exit), `stopped` (exit 124, maximum run time), `start-failed` (exit 127), `detached` (exit 64), `paused` (exit 77), `unsafe-lock` (exit 78), `none` (gave up) |
+| `result` | `ok` (exit 0), `failed` (other exit), `stopped` (exit 124, maximum run time), `start-failed` (exit 127), `detached` (exit 64), `paused` (exit 77), `unsafe-lock` (exit 78), `gate` (denied by the heavy-job gate hook), `none` (gave up) |
 | `last_wait` | the last reason the wrapper waited: `none` (started at once), `lock`, `load`, `memory`, `orphan` (a stopped wrapper's group still ran), `cap` (the cap ended before a late attempt) |
 | `wait_s` | int, 0 to 86400: whole seconds from entry to start or give-up, capped |
 | `run_s` | int 0 to 86400, or `null` unless `outcome` is `ran` |
 | `queue` | int 0 to 99 (capped), or `null` when unknown: other wrappers waiting when this one enqueued |
 
-Pairs that `valid_heavy_pairs(fields)` enforces: `ran` goes with `ok`, `failed`, `stopped` or `start-failed` and a non-null `run_s`; `denied` with `detached`, `paused` or `unsafe-lock`, `wait_s` 0 and `last_wait` `none`; the two give-ups with `none` and a null `run_s`; `gave-up-memory` exactly when `last_wait` is `memory`. `fnl_metrics.py` gains `HEAVY_OUTCOMES`, `HEAVY_RESULTS`, `HEAVY_WAITS` with these values and `_count(v, high)` (an int, not a bool, from 0 to `high`).
+Pairs that `valid_heavy_pairs(fields)` enforces: `ran` goes with `ok`, `failed`, `stopped` or `start-failed` and a non-null `run_s`; `denied` with `detached`, `paused`, `unsafe-lock` or `gate`, `wait_s` 0 and `last_wait` `none`; the two give-ups with `none` and a null `run_s`; `gave-up-memory` exactly when `last_wait` is `memory`. `fnl_metrics.py` gains `HEAVY_OUTCOMES`, `HEAVY_RESULTS`, `HEAVY_WAITS` with these values and `_count(v, high)` (an int, not a bool, from 0 to `high`).
 
 The event never holds the label, the command, the executable name, the dispatch id, a path or the lock record.
 
-`denied` covers only refusals by `heavy_run.py` itself. A denial by the heavy-job gate hook is not recorded: the gate's scoped exception in `CLAUDE.md` says it stores nothing (open decision 4).
+`denied` covers refusals by `heavy_run.py` itself and, with `result` `gate`, denials by the heavy-job gate hook (owner decision 4, 01/12/2026; the gate's scoped exception in `CLAUDE.md` changes in this pull request). The hook records only when metrics consent is recorded, after it has decided to deny: one `heavy_job` event with `outcome` `denied`, `result` `gate`, `last_wait` `none`, `wait_s` 0, `run_s` and `queue` null, through `fnl_metrics.record` from its own folder inside `try`/`except Exception: pass`. Nothing from the command reaches the event; the denial message and the allow paths do not change, and a failed write never changes the answer.
 
 ### Writer in `heavy_run.py` (P3)
 
@@ -316,16 +316,16 @@ P0 lands first (it is small); P1 needs nothing else and can start at once; P2, P
 | **P0 schema** | `scripts/fnl_metrics.py` (constants, `_bool`, `_count`, `_ordered_subset`, the three `SCHEMA` entries, `valid_gate_pairs`, `valid_heavy_pairs`, `command_sid`) and its copies in `skills/{coding-router,status,update,review-gate}/scripts/`; new copies `skills/checks/scripts/fnl_metrics.py` and `skills/delegate/scripts/fnl_metrics.py` (both folders already hold `data_root.py`); `tests/test_metrics.py` (`COPIES`) | everything else | `tests/test_metrics.py` |
 | **P1 ledger** (metrics 1 and 2 data) | `skills/delegate/scripts/ledger.py`: new `EFFORTS`, `EFFORT_RANK`, `quota_snapshot`, `valid_snapshot`, `scorecard_rows`, `quota_rows`, `print_scorecard_rows`, `print_quota_rows`; call sites only in `build_parser` (`--effort`, `--scorecard`, `--quota`), `cmd_start` (two keys), `finish_locked` (one key) and `cmd_summary` (two branches); `skills/delegate/references/route.md`, `loop.md`; `skills/help/references/skills/delegate.md` | `quota_probe.py`, `route_pick.py`, `summary_rows` and every other existing function body (the routing-resolver branch is editing `ledger.py`) | `tests/test_ledger.py` |
 | **P2 merge gate** (metric 3 data) | `skills/review-gate/scripts/merge_check.py`: new `gate_reasons`, `record_gate`, call sites in `main` only; `skills/review-gate/scripts/auto_merge.py`: new `merged_at`, `record_merge`, the `merged` command, the call in `record`; `skills/review-gate/SKILL.md`; `skills/help/references/skills/review-gate.md` | `evaluate` and every other existing function body in `merge_check.py` (the routing-resolver branch is editing it); `fnl_metrics.py` | `tests/test_merge_check.py`, `tests/test_auto_merge.py` |
-| **P3 heavy jobs** (metric 4 data) | `skills/checks/scripts/heavy_run.py` and the identical `skills/delegate/scripts/heavy_run.py`: new `resource_wait_kind`, `enqueue`, `dequeue`, `record_job`, the `wait_kind` assignments and return paths in `run`; `skills/help/references/skills/checks.md` | the gate hook and its installer; `fnl_metrics.py`; `ledger.py` | `tests/test_heavy_run.py` |
+| **P3 heavy jobs** (metric 4 data) | `skills/checks/scripts/heavy_run.py` and the identical `skills/delegate/scripts/heavy_run.py`: new `resource_wait_kind`, `enqueue`, `dequeue`, `record_job`, the `wait_kind` assignments and return paths in `run`; `scripts/heavy_gate_hook.py`: one `record_denial()` called on the deny path only; `skills/help/references/skills/checks.md` | the gate installer; `fnl_metrics.py`; `ledger.py` | `tests/test_heavy_run.py`, `tests/test_heavy_gate_hook.py` |
 | **P4 dashboard** (all four views) | `skills/status/scripts/refresh.py`: `SESSIONLESS`, `nearest_rank`, `scorecard_metrics`, `quota_spend_metrics`, `merge_gate_metrics`, `heavy_job_metrics`, the four keys and `missing` entries in `build`, the `SESSIONLESS` filter at the top of `build` and in `running_metrics`' live count; `skills/status/assets/dashboard.html` and `skills/status/assets/dashboard.js`; `tests/fixtures/status-sample.json`; `skills/status/references/dashboard.md`; `skills/help/references/skills/status.md`, `map.md`, `troubleshooting.md`; `README.md` | `ledger.py`, `merge_check.py`, `auto_merge.py`, `heavy_run.py`, `fnl_metrics.py` (it reads the shapes fixed above and stubs the ledger functions in its tests) | `tests/test_refresh.py`, `tests/test_dashboard_page.py` |
 
 Each package's pull request carries `<!-- fnl-router depth=DEEP trigger=privacy -->` and gets the review kinds `merge_check.py --kinds` prints (code and security for every package; P4 also `ui`).
 
-## Open decisions
+## Settled decisions (owner, 01/12/2026)
 
-| # | Question | Recommended answer | What the spec assumes until then |
-| --- | --- | --- | --- |
-| 1 | Add `merge-state` to the block reasons? The brief lists eight; `merge_check.py` also blocks on GitHub's merge state (conflicts, behind), which would otherwise read `unknown`. | Yes. | Included. Saying no maps that line to `unknown` and drops the value from `BLOCK_REASONS`. |
-| 2 | Accept `app` and `none` as `--effort` values? `route_pick.py` prints both (Antigravity desktop, no effort flag). | Yes, so the scorecard keeps those runs apart from `unset`; neither is ranked. | Not accepted: the coordinator omits `--effort` for them and they show as `unset`. |
-| 3 | Keep each pool's reset time in the quota snapshots? The brief says fraction and measured time only. | Yes: without it a pool that reset during a run reads as negative or understated spend, and the reset time is already in the local cache and on the page. | Kept. Saying no drops `reset`, removes the `window_reset` reason and treats a negative drop as unmeasured. |
-| 4 | Count denials by the heavy-job gate hook as `denied`? | No for 0.3.5: the gate's scoped exception says it writes no file and records no event; changing that needs a rule change. | Not counted. |
+| # | Question | Decision |
+| --- | --- | --- |
+| 1 | Add `merge-state` to the block reasons? | Yes: GitHub's merge state (conflicts, behind) is its own reason. |
+| 2 | Accept `app` and `none` as `--effort` values? | Yes: both are stored and kept apart from `unset`; neither is ranked. |
+| 3 | Keep each pool's reset time in the quota snapshots? | Yes: without it a pool that reset during a run reads as negative or understated spend. |
+| 4 | Count denials by the heavy-job gate hook as `denied`? | Yes, in 0.3.5: the gate's scoped exception in `CLAUDE.md` changes in this pull request so the hook may record one `heavy_job` event per denial under metrics consent, with nothing from the command. |
