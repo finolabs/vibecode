@@ -774,7 +774,7 @@ class ChecksRunTest(unittest.TestCase):
 
         def attempt():
             # Load and memory gates pass, so only the lock decides; the light path never reads them.
-            with mock.patch.object(hr, 'resource_wait', return_value=None), \
+            with mock.patch.object(hr, 'resource_wait_kind', return_value=(None, None)), \
                     mock.patch.object(hr, 'read_pressure', return_value='normal'), \
                     mock.patch.object(hr, 'pause_active', return_value=False), \
                     mock.patch.object(hr.signal, 'signal'), \
@@ -919,6 +919,84 @@ class ChecksRunTest(unittest.TestCase):
         for _, names in seen:
             self.assertNotIn('SYNTHETIC_SECRET_TOKEN', names)
             self.assertNotIn('<inherited>', names)
+
+
+ENV_DUMP = "import json, os, sys\nopen(sys.argv[1], 'w').write(json.dumps(dict(os.environ)))\n"
+
+
+class MetricsOffSwitchTest(unittest.TestCase):
+    """Launchers keep the off switch (docs/specs/dashboard-metrics.md): a heavy_run.py started through checks.py or
+    run_env.py with the caller's metrics off writes no ticket and no heavy_job event, and never sees the override."""
+
+    setUp = ChecksRunTest.setUp
+    git, commit, code, store, store_file, run_cli, module = (
+        ChecksRunTest.git, ChecksRunTest.commit, ChecksRunTest.code, ChecksRunTest.store, ChecksRunTest.store_file,
+        ChecksRunTest.run_cli, ChecksRunTest.module)
+
+    def prepare(self):
+        # Real readings in the child: limits that never hold a start, a short pressure window and a short cap.
+        self.host.write_text('# Host\n\n## Heavy jobs\n- Load limit: 256\n- Memory minimum GB: 0\n'
+                             '- Memory window seconds: 1\n- Swap-out limit MB per second: 10000\n- Wait cap minutes: 1\n')
+        load('fnl_metrics_for_checks', SCRIPTS / 'fnl_metrics.py').write_consent(90)
+        self.state = self.home / '.finolabs/vibecode/state'
+        self.tickets = self.home / '.finolabs/vibecode/heavy-waiting'
+        self.dump = Path(self.temp.name) / 'env.json'
+        (self.repo / 'envdump.py').write_text(ENV_DUMP)
+        self.override = Path(self.temp.name).resolve() / 'override-state'
+
+    def snapshot(self):
+        return {p.name: p.read_bytes() for p in self.state.iterdir() if p.is_file()}
+
+    def heavy_events(self):
+        return [line for path in self.state.glob('events-*.jsonl') for line in path.read_text().splitlines()
+                if '"heavy_job"' in line]
+
+    def through_checks(self, caller):
+        self.store(('e2e', [sys.executable, 'envdump.py', str(self.dump)]))
+        module = self.module()
+        module.HEAVY = SCRIPTS / 'heavy_run.py'
+        real = subprocess.run
+
+        def launch(argv, **kwargs):
+            if argv[:3] == [sys.executable, '-I', str(module.HEAVY)]:
+                argv = [*argv[:3], '--poll', '0.05', *argv[3:]]  # a short poll; the environment is untouched
+            return real(argv, **kwargs)
+        with mock.patch.dict(os.environ, caller), mock.patch.object(module.subprocess, 'run', side_effect=launch):
+            code, out, err = self.run_cli(module, 'run')
+        self.assertEqual(code, 0, out + err)
+
+    def through_run_env(self, caller):
+        done = subprocess.run([sys.executable, '-I', str(SCRIPTS / 'run_env.py'), '--', sys.executable, '-I',
+                               str(SCRIPTS / 'heavy_run.py'), '--poll', '0.05', 'run', '--', sys.executable,
+                               'envdump.py', str(self.dump)],
+                              cwd=self.repo, env={**self.env, **caller}, capture_output=True, text=True, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def assert_child_off(self):
+        seen = json.loads(self.dump.read_text())
+        self.assertEqual(seen.get('FNL_METRICS'), 'off')
+        self.assertNotIn('FNL_STATE_DIR', seen)
+        self.assertFalse(any(str(self.override) in value for value in seen.values()))
+
+    def test_a_consented_launch_without_the_switch_records_the_job(self):
+        self.prepare()
+        self.through_checks({})
+        self.assertEqual(len(self.heavy_events()), 1)
+        self.assertNotIn('FNL_METRICS', json.loads(self.dump.read_text()))
+
+    def test_the_off_switch_reaches_heavy_run_through_both_launchers(self):
+        self.prepare()
+        for launcher in (self.through_checks, self.through_run_env):
+            for caller in ({'FNL_METRICS': 'off'}, {'FNL_STATE_DIR': str(self.override)}, {'FNL_STATE_DIR': ''}):
+                with self.subTest(launcher=launcher.__name__, caller=caller):
+                    before = self.snapshot()
+                    self.dump.unlink(missing_ok=True)
+                    launcher(caller)
+                    self.assert_child_off()
+                    self.assertEqual(self.snapshot(), before)
+                    self.assertEqual(self.heavy_events(), [])
+                    self.assertFalse(self.tickets.exists())
+                    self.assertFalse(self.override.exists())
 
 
 def run_record(identifier, workflow, event, started, updated, **extra):
