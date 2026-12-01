@@ -1106,17 +1106,17 @@ def live_out(evidence, family, pool=None):
     if marked and limited_until(agent, marked, evidence["cache"], current):
         return True
     labels = (evidence["configs"].get(agent) or {}).get("configs") or {}
-    if not labels:
-        return False
+    changed = evidence["config_changed"]
+    if not labels or changed is None:
+        return False  # no recorded install, or no proof of when the config last changed
     for label in labels:
         entry = evidence["cache"].get(agent, {}).get(label)
         record = evidence["backoffs"].get(agent, {}).get(label)
         if entry is None or record is None or record["error"] != "":
             return False
         measured = timestamp(entry["measured"])
-        changed = evidence["config_changed"]
         if (not current - FRESH_EVIDENCE <= measured <= current or not fresh(entry, current)
-                or (changed is not None and changed > measured)):
+                or measured <= changed):  # strictly after the config's last change
             return False
         groups = entry["groups"]
         if agent == "claude":

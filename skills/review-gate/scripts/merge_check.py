@@ -174,7 +174,8 @@ COMMENT_URL = re.compile(r"https://github\.com/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_
                          r"#issuecomment-([1-9][0-9]{0,19})")
 # The model a marker's second line names: one ` model=<name>` field on it.
 MARKER_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}")
-MODEL_FIELD = re.compile(r" model=([^ ;,(]*)")
+# A `model=` field after any boundary (start, whitespace or punctuation), so no spelling hides one.
+MODEL_FIELD = re.compile(r"(?<![A-Za-z0-9_.:-])model=([^\s;,()]*)")
 
 
 def marker_model(second):
@@ -286,6 +287,15 @@ REGULAR = "100644"  # the only git mode a docs file may have on each side: no sy
 TEST_FOLDERS = {"tests", "test", "evals"}
 STATUSES = {"added", "modified", "removed", "renamed"}
 FLOOR_CAP = 3  # files named per class on the kinds line
+
+
+def instruction_path(name):
+    """Whether the review floor classes `name` as an instruction, or its file name is an instruction name wherever it
+    sits (a nested `AGENTS.md` under `scripts/` too): the two-model rule's scope (routing-resolver.md 12)."""
+    if not isinstance(name, str) or not name:
+        return False
+    base = name.rsplit("/", 1)[-1].casefold()
+    return path_class(name)[0] == "instruction" or base in INSTRUCTION_NAMES or bool(INSTRUCTION_FILE.fullmatch(base))
 
 
 def path_class(name):
@@ -682,8 +692,8 @@ def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("
         names = [entry["filename"] for entry in listed] + [str(entry.get("previous_filename") or "") for entry in listed]
         # An enforcer script, or any path the review floor classes as an instruction (`path_class`, rename sources
         # included: `rules/`, agent definitions, skill text), needs two models.
-        sensitive = any(name and (name.rsplit("/", 1)[-1].casefold() in ENFORCERS
-                                  or path_class(name)[0] == "instruction") for name in names)
+        sensitive = any(name and (name.rsplit("/", 1)[-1].casefold() in ENFORCERS or instruction_path(name))
+                        for name in names)
         expected = fallback_line(family)
         for kind in kinds:
             found = verdicts_found.get(kind)

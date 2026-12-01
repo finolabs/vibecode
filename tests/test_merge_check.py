@@ -81,7 +81,7 @@ def ev(lines, current=None, configured=None):
     """A `quota_probe.live_evidence` snapshot from status-line fixtures: each fresh reading line is a cached entry with
     a successful backoff record, a marker line a rate-limit marker, a "no plan limits" line a `no-limits` record.
     `configured`: {agent: labels} the config records; None takes the agents and labels the lines name."""
-    from datetime import datetime, timezone
+    from datetime import datetime, timezone, timedelta
     import quota_probe as qp
     current = current or datetime.now(timezone.utc)
     cache, backoffs, markers, unlimited = {}, {}, {}, []
@@ -115,7 +115,7 @@ def ev(lines, current=None, configured=None):
     configs = {("agy" if agent == "antigravity" else agent): {"configs": dict.fromkeys(labels)}
                for agent, labels in configured.items()}
     return {"current": current, "configs": configs, "cache": cache, "backoffs": backoffs, "markers": markers,
-            "config_changed": None}
+            "config_changed": current - timedelta(hours=1)}
 
 
 def out_from(lines, current=None, configured=None, text=None, kinds=("code", "security"), authors=None):
@@ -1079,6 +1079,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
         one = self.models(("opus-5", "APPROVE", first))
         two = self.models(("opus-5", "APPROVE", first), ("sonnet-5", "APPROVE", first))
         for listed in ([{"filename": "rules/review.md"}], [{"filename": "agents/helper.md"}],
+                       [{"filename": "scripts/AGENTS.md"}], [{"filename": "hooks/sub/CLAUDE.md"}],
                        [{"filename": "docs/notes.md", "previous_filename": ".claude/agents/helper.md"}]):
             with self.subTest(listed=listed):
                 self.files = listed
@@ -1245,6 +1246,10 @@ class SameFamilyFallbackTest(unittest.TestCase):
         self.assertFalse(qp.live_out({**evidence, "backoffs": {}}, "codex"))  # no record of a successful reading
         self.assertFalse(qp.live_out({**evidence, "config_changed": current - timedelta(minutes=1)}, "codex"))
         self.assertTrue(qp.live_out({**evidence, "config_changed": current - timedelta(minutes=10)}, "codex"))
+        # Round-5 review of PR 418: strictly after the change, and a change time must be known.
+        measured = qp.timestamp(evidence["cache"]["codex"]["default"]["measured"])
+        self.assertFalse(qp.live_out({**evidence, "config_changed": measured}, "codex"))
+        self.assertFalse(qp.live_out({**evidence, "config_changed": None}, "codex"))
         self.assertFalse(qp.live_out(ev([line], current, {"codex": {"default", "work"}}), "codex"))  # one of two
         self.assertFalse(qp.live_out(ev([line], current, {}), "codex"))  # the config records no codex install
         self.assertFalse(qp.live_out(ev([line.replace("2%", "10%")], current, {"codex": {"default"}}), "codex"))
@@ -1737,7 +1742,8 @@ class IndependentMergeTest(unittest.TestCase):
 
     def test_an_ambiguous_model_field_refuses(self):
         # Round-4 review of PR 418: one valid `model=` field or none; a malformed or repeated one refuses.
-        for second in ("Reviewer: codex model=a model=b", "Reviewer: codex model=", "Reviewer: codex model=-x"):
+        for second in ("Reviewer: codex model=a model=b", "Reviewer: codex model=", "Reviewer: codex model=-x",
+                       "Reviewer: codex;model=a model=b", "Reviewer: codex \tmodel=a model=b"):
             with self.subTest(second=second):
                 data = pr(comments=[comment(marker("code", "APPROVE") + "\n" + second),
                                     comment(marker("security", "APPROVE") + "\nReviewer: codex")])
@@ -1746,6 +1752,20 @@ class IndependentMergeTest(unittest.TestCase):
                 self.assertIn("BLOCK independent code review: its model= field is malformed or repeated", lines)
         self.assertEqual(mc.marker_model("Reviewer: codex model=GPT-6.2"), ("gpt-6.2", None))
         self.assertEqual(mc.marker_model("Reviewer: codex"), (None, None))
+        # Round-5 review of PR 418: a field after a semicolon or a tab is read, so a differing model blocks.
+        for second in ("Reviewer: codex;model=gpt-z", "Reviewer: codex \tmodel=gpt-z", "Reviewer: codex,model=gpt-z"):
+            with self.subTest(second=second):
+                self.assertEqual(mc.marker_model(second), ("gpt-z", None))
+                data = pr(comments=[comment(marker("code", "APPROVE") + "\n" + second),
+                                    comment(marker("security", "APPROVE") + "\nReviewer: codex")])
+                cid = mc.comment_id(data["comments"][0])
+                families = {"authors": ("claude",), "posted": {"codex"},
+                            "reviews": {(cid, "codex"): ("gpt-x", "r1"),
+                                        (mc.comment_id(data["comments"][1]), "codex"): (None, "r2")}}
+                ok, lines = self.evaluate(families, data)
+                self.assertFalse(ok)
+                self.assertIn("BLOCK independent code review: the codex dispatch that recorded it ran another model",
+                              lines)
 
     def test_a_marker_counts_only_with_its_own_recorded_comment(self):
         # Round-3 review of PR 418: a dispatch that recorded the code comment does not back the security comment.
