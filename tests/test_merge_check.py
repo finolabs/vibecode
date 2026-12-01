@@ -1845,6 +1845,7 @@ class AutoMergeFlagTest(unittest.TestCase):
     """--auto-merge: AUTO-MERGE OK only on MERGE OK with the setting on; blocked keeps its own answer."""
 
     def main(self, data, *extra, setting=("on", "project"), receipt=None,
+             families={"author": "claude", "code": "codex", "security": "codex"},
              compare=lambda repo, base, head: ([{"filename": "x.py", "status": "modified"}], OLD)):
         data = dict(data, baseRefOid=OLD)
         out = __import__("io").StringIO()
@@ -1855,6 +1856,8 @@ class AutoMergeFlagTest(unittest.TestCase):
                 patch.object(mc, "auto_merge_setting", return_value=setting) as effective, \
                 patch.object(mc, "compare", side_effect=compare), \
                 patch.object(mc, "required_kinds", return_value=({"code", "security"}, [])), \
+                patch.object(mc, "independent_families", return_value=families), \
+                patch.object(mc, "away_receipt", return_value=False) as away, \
                 patch("sys.stdout", out):
             code = mc.main(["7", "--repo", "acme/demo", *extra])
         return code, out.getvalue(), effective
@@ -1917,6 +1920,29 @@ class AutoMergeFlagTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("MERGE BLOCKED", out)
         self.assertNotIn("AUTO-MERGE", out)
+        effective.assert_not_called()
+
+    def test_skipped_or_neutral_checks_alone_never_auto_merge(self):
+        for checks in ([{"name": "validate", "conclusion": "SKIPPED"}],
+                       [{"name": "validate", "conclusion": "SKIPPED"}, {"name": "lint", "conclusion": "NEUTRAL"}]):
+            with self.subTest(checks=checks):
+                self.assertEqual(self.main(pr(checks=checks))[0], 0)  # the ordinary check keeps accepting them
+                code, out, effective = self.main(pr(checks=checks), "--auto-merge")
+                self.assertEqual(code, 1, out)
+                self.assertIn("no check succeeded", out)
+                effective.assert_not_called()
+        mixed = [{"name": "validate", "conclusion": "SUCCESS"}, {"name": "docs", "conclusion": "SKIPPED"}]
+        self.assertEqual(self.main(pr(checks=mixed), "--auto-merge")[0], 0)
+
+    def test_auto_merge_checks_independence_without_the_flag(self):
+        same = {"author": "claude", "code": "codex", "security": "claude"}
+        code, out, effective = self.main(pr(), "--auto-merge", families=same)
+        self.assertEqual(code, 1, out)
+        self.assertIn("BLOCK independent security review: same family", out)
+        effective.assert_not_called()
+        self.assertEqual(self.main(pr(), families=same)[0], 0)  # the ordinary check does not ask for it
+        code, out, effective = self.main(pr(), "--auto-merge", families=None)
+        self.assertNotEqual(code, 0, out)  # unknown families never pass
         effective.assert_not_called()
 
     def test_refuses_with_kinds_lane_and_ci_context(self):

@@ -94,8 +94,9 @@ another hosted check is still running it prints MERGE PENDING and exits 3.
 With --auto-merge (docs/specs/auto-merge.md), a MERGE OK is followed by the effective auto-merge setting that
 `auto_merge.py` reads for --repo from the working folder (an approved project key whose origin is --repo, else the
 user line in the canonical host config's `## Reviews`): on prints AUTO-MERGE OK and exits 0, off prints AUTO-MERGE NO
-and exits 1. It consults no local receipt, so checks pass only on positive hosted results, and a changed-file list
-it cannot read in full is UNKNOWN, never code + security. A blocked or unknown check keeps its own lines and exit
+and exits 1. It implies --independent (--fallback-family still applies), consults no local receipt, needs at least
+one check that concluded SUCCESS (skipped or neutral checks alone block), and treats a changed-file list it cannot
+read in full as UNKNOWN, never code + security. A blocked or unknown check keeps its own lines and exit
 code and the setting is not read. The answer is advisory: nothing here runs or blocks a merge.
 """
 
@@ -384,11 +385,15 @@ def owner_review(pr, can_write):
     return approved and not blocked
 
 
-def checks(pr):
-    """(ok, detail) for the status check rollup; no checks at all blocks."""
+def checks(pr, need_success=False):
+    """(ok, detail) for the status check rollup; no checks at all blocks, and with `need_success` (auto-merge) so
+    does a rollup in which no check concluded SUCCESS (every check skipped or neutral)."""
     rollup = pr.get("statusCheckRollup") or []
     if not rollup:
         return False, "none reported"
+    if need_success and not any((check.get("conclusion") or check.get("state") or "").upper() == "SUCCESS"
+                                for check in rollup):
+        return False, "no check succeeded (auto-merge needs at least one SUCCESS)"
     bad = []
     for check in rollup:
         name = check.get("name") or check.get("context") or "?"
@@ -748,7 +753,7 @@ def local_receipt(head, repo):
 
 def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, families=None, local_receipt=None,
              repo=None, fallback_family=None, changed_files=None, blocked_ok=False, ui_adopted=False,
-             required=None, reasons=None):
+             required=None, reasons=None, need_success=False):
     """Return (ok, lines). `can_write(login)` answers write access; `lane_ok` and `ui_adopted` are read no
     more (the low-risk lane and the UI opt-in became review kinds, docs/specs/review-kinds.md).
     `required` is the floor of review kinds from `required_kinds` (code + security when None, the floor
@@ -836,7 +841,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     else:
         ok = False
         lines.append("BLOCK author lacks write access and no owner approved this head")
-    passed, detail = checks(pr)
+    passed, detail = checks(pr, need_success)
     if not passed and local_receipt is not None and checks_pending(pr):
         detail += "; local receipt: not used while hosted checks are still running"
     elif not passed and local_receipt is not None:
@@ -980,6 +985,9 @@ def main(argv=None):
     if args.auto_merge and (args.lane or args.kinds or args.ci_context is not None):
         print("UNKNOWN --auto-merge takes no --kinds, --lane or --ci-context")
         return 2
+    # Auto-merge always checks reviewer independence (docs/specs/auto-merge.md); the away receipt stays explicit.
+    explicit_independent = args.independent
+    args.independent = args.independent or args.auto_merge
     if args.fallback_family and not args.independent:
         print("UNKNOWN --fallback-family needs --independent")
         return 2
@@ -1051,7 +1059,7 @@ def main(argv=None):
                              independent=args.independent, families=families,
                              local_receipt=None if args.ci_context is not None or args.auto_merge else local_receipt,
                              repo=args.repo, fallback_family=args.fallback_family, changed_files=changed_files,
-                             blocked_ok=args.ci_context is not None)
+                             blocked_ok=args.ci_context is not None, need_success=args.auto_merge)
     except (Unknown, ValueError, KeyError, TypeError, AttributeError) as error:
         print(f"UNKNOWN {error}")
         return 2
@@ -1060,7 +1068,7 @@ def main(argv=None):
         print("MERGE PENDING: hosted checks are still running")
         return 3
     print("MERGE OK: merge pinned to the head above" if ok else "MERGE BLOCKED")
-    if ok and args.independent and away_receipt(args.repo, args.number, pr["headRefOid"]):
+    if ok and explicit_independent and away_receipt(args.repo, args.number, pr["headRefOid"]):
         print("receipt: recorded for the away lease (afk.py allows this merge for 15 minutes)")
     if ok and args.auto_merge:
         value, source = auto_merge_setting(args.repo)
