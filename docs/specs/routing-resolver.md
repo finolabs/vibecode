@@ -1,0 +1,78 @@
+# Routing resolver: one answer for quota, authorship and reviewer family
+
+Status: draft; scope decided by the owner on 01/12/2026 (fix routing audit HIGH 2, 3 and 4 and the two items PR 415 deferred before tagging 0.3.5); the `CLAUDE.md` text below waits for the owner's yes, and no code that depends on it merges before that.
+
+## Why
+
+A read-only audit of the setup → matrix → delegate → review → merge chain (01/12/2026, local file `.finolabs/research/routing-audit-2026-12-01.md`) found that `route_pick.py`, `review_route.py`, `merge_check.py`, `session_start.py` and `ledger.py` each decide quota, author family and reviewer family by their own rules. Three of its four HIGH findings remain after PR 416:
+
+- **Quota (HIGH 2).** Review routing skips a family when any pool of every fresh install is below 10% (or below the user's weekly floor). The same-family fallback in `merge_check.py` counts a family as out only when *every* pool of every configured install is below 10%. Codex at 5h 79% / weekly 2% is skipped for dispatch, so the review goes same-family, and the same Codex still blocks that fallback: a dead end.
+- **Authorship (HIGH 3).** `review_route.author_family` accepts only a ledger record whose `head` is the pull request head, from an implementation dispatch finished with `--head`, and one family across the whole range. Desktop and local task sessions write no such record, so the coordinator writes `ledger.py start --agent claude-session --kind implement` plus `finish --outcome deferred --retro --head <sha>` by hand for every pull request; a pull request with commits from two families never routes.
+- **Merge independence (HIGH 4).** `merge_check.py --independent` pairs each posted verdict with the family routing *would pick now*. Quota recovery or a role change flips the verdict for an unchanged comment, and nothing ties the counted comment to the family that wrote it.
+- **Deferred from PR 415.** Antigravity's desktop `app` model reads quota differently in `review_route.py` (pool `other`, never out) and `route_pick.py` (the whole family, out when any pool is out). `ledger.py start` ranks the dispatch with the default `implement` query and no author, not the query the coordinator ran.
+
+## Decisions (proposed; the rule text needs the owner's yes)
+
+| # | Decision | Recommendation |
+| --- | --- | --- |
+| 1 | Where the quota answer lives | `quota_probe.quota_state` (the module all six copies already share and CI keeps identical). Every consumer asks it; none parses pool lines itself. |
+| 2 | When an install is out | A fresh reading (measured no later than now, every reset ahead and inside its window) with **any** pool the run spends below 10% (`OUT_PERCENT`). A window that is spent stops the run whatever the other window says. |
+| 3 | Which pools a run spends | Codex: every pool. Claude: `week-all` (unchanged from routing; `session` and `week-model` never exclude). Antigravity with a known model: that model's pool (`assignments.pool`). Antigravity's `app` model, an unset model or the `default` model: the pool is unknown, so the install is out only when **every** pool is out, and `unknown` when some are. |
+| 4 | When a family is out | A live rate-limit marker, or every expected install out. Expected installs: the canonical quota config's installs of that family when it records them, else the installs that have a status line. A missing or stale reading is `unknown`, never out. |
+| 5 | Weekly floor | Advisory and distinct from evidence: an install between 10% and its recorded floor on a weekly pool it spends is `reserve`. Implementation routing (`route_pick`) drops a reserve candidate as before; review routing uses a reserve family before the author's own family; fallback evidence needs `out`, so a reserve family is never evidence. The dead end of HIGH 2 cannot recur through the floor, because routing reaches same-family only when every other family is `out` by the same function the merge check uses. |
+| 6 | Fallback evidence | `merge_check --independent --fallback-family` asks review routing's `review_states` for each reviewed kind: every present family other than the authors must be `out` for the model its review of that kind would run. |
+| 7 | Binding a head to a family | New `ledger.py bind-head --agent <agent> [--checkout <path>]` writes one `bind` line (time, the checkout's current `HEAD`, the agent, checkout identity digest, coordinator session digest). It is what a desktop or local task session runs after its last commit and before it opens or updates its pull request (`commit-messages` "Pull requests", `delegate` coordinator sessions). An implementation `finish --head` keeps binding as today. |
+| 8 | Author families | Every family bound (decision 7, or an implementation finish with `--head`) to a commit inside `base..head`. The head itself must be bound. Every commit in the range must carry at least one `Co-Authored-By` trailer, and its trailer families must lie inside that set. Trailers alone never establish a family: a trailer for a family with no binding in the range refuses. |
+| 9 | Reviewer family of a counted review | The family named by the marker's second line (`Reviewer: <family>`, the first word, ASCII, one of the known families) **and** a posting record: an accepted `review` dispatch of that family in the local ledger whose `reviewed_head` is the marker's head. Both must agree, per counted marker of each kind. A review is independent when that family is none of the author families. Routing's current pick is never evidence. |
+| 10 | Same-family fallback and away lease | Unchanged in what they require, except decision 6's evidence and that `<family>` must be one of the author families. A fallback marker (`Reviewer: <family> (same family as the author; ...)`) still needs `--fallback-family`. The lease's `open_fallback` keeps its rules. |
+| 11 | Ledger rank | `ledger.py start` takes the query the coordinator ran: `--pick-kind <route kind>` (default `implement` for `--kind implement`, `advisor` for `advise` and `committee`; a `review` start needs it or records no rank), `--author <family>`, `--work-type`, `--level`, `--retry`. It records `pick_query` (those inputs) and `pick_result` (the survivors' agent names, at most five), beside `pick_rank`. |
+
+## Rule text for `CLAUDE.md` (needs the owner's yes)
+
+In `## Reviews`, the "Same-family security fallback" paragraph's evidence clause changes from
+
+> every other present review family is positively out of quota by the evidence `merge_check.py` reads (a fresh reading (measured no later than now, with every group reset still ahead; owner decision, 19/11/2026) with every pool below the routing floor, or a live rate-limit marker; ...)
+
+to
+
+> every other present review family is positively out of quota by the shared quota decision (`quota_probe.quota_state`, the one routing uses; owner decision, 01/12/2026, `docs/specs/routing-resolver.md`): a live rate-limit marker, or a fresh reading (measured no later than now, with every group reset still ahead) of every expected install with a pool the family's review of that kind would spend below 10%; a family held back only by a weekly floor is a reserve, not out (...)
+
+and a new paragraph follows it:
+
+> Independence (owner decision, 01/12/2026; design in `docs/specs/routing-resolver.md`): `merge_check.py --independent` counts a review as independent when its marker's second line names the reviewing family (`Reviewer: <family>`), the local ledger holds an accepted review dispatch of that family at the reviewed head, and that family is none of the pull request's author families: every family bound to a commit in the reviewed range by an implementation finish with `--head` or by `ledger.py bind-head`, with every commit's `Co-Authored-By` trailers inside that set. Commit trailers alone never establish a family, and the family routing would pick now is never evidence (enforcer: `merge_check.py`).
+
+No scoped exception changes: the quota probe's commands, cadence and stored data are untouched, and the ledger stays local.
+
+## Acceptance
+
+- [ ] AC1 Codex reading 5h 79% / weekly 2% (fresh): `quota_state(..., "codex")` is `out`; review routing for a Claude author with Codex as the only other family picks `claude same-family`; `merge_check --fallback-family claude` with the recorded fallback grants the same-family review (fails on current main).
+- [ ] AC2 Codex weekly 12% with a weekly floor of 20%: `reserve`; review routing picks Codex (`weekly-reserve`) before same-family; `route_pick` still drops it; fallback evidence refuses because Codex is not out.
+- [ ] AC3 Antigravity `app`: with argon depleted and gemini fine, `route_pick` and `review_route` agree that it is not out (`unknown`), and with every pool depleted both say out (fails on current main for `review_route`).
+- [ ] AC4 `ledger.py bind-head --agent claude-session` in a checkout writes one `bind` line with the current head; `author_families` returns `{"claude"}` for a range whose head it bound and whose commits carry Claude trailers, with no hand-written implement record (fails on current main).
+- [ ] AC5 A range with Claude commits bound at an inner head and Codex commits bound at the head returns `{"claude", "codex"}`; a trailer of an unbound family refuses; an unbound head refuses.
+- [ ] AC6 `merge_check --independent`: a marker `Reviewer: codex model=...` with an accepted Codex review dispatch at that head and authors `{"claude"}` passes; the same marker without the posting record blocks; a marker naming a family among the authors blocks; changing quota readings or roles between two runs does not change the verdict (fails on current main).
+- [ ] AC7 `ledger.py start --kind review --pick-kind code-review --author claude --level 3` records `pick_query` with those inputs and the rank computed from that query, not `implement`.
+- [ ] AC8 Shared copies stay identical (`validate.yml` copy groups), `check-references.py` and `claude plugin validate .` pass, and the targeted test modules pass.
+
+## Plan
+
+1. `quota_probe.py`: `OUT_PERCENT`, `CLAUDE_POOLS`, `install_state`, `quota_state`; copy to all six folders.
+2. `review_route.py`: `blocked_families`, `model_blocked`, `review_blocked` call `quota_state`; new `review_states`; `app` maps to the unknown pool; `author_families` (decision 8) beside a thin `author_family`; `posted_reviewers(head)`; `route` accepts several authors and the reserve tier.
+3. `route_pick.py`: reserve drops as `below weekly floor`; `app` and `default` already map to the unknown pool.
+4. `merge_check.py`: `independent_families` returns the author families and the posting families at the head; `evaluate` reads the reviewer family from each counted marker; `out_families` and `fallback` use the shared states.
+5. `ledger.py`: `bind-head`; `bind` lines skipped by `load`; `--pick-kind`, `--author`, `--retry`, `pick_query`, `pick_result`.
+6. Docs per `CLAUDE.md` "Docs that describe the product": `ledger.md`, `coordinator-sessions.md`, `commit-messages`, `review-gate` `reviewers.md`, help references, `CHANGELOG.md`, the spec index.
+
+## Tasks
+
+### US1
+- [ ] T1 Shared quota decision and its tests
+- [ ] T2 Review routing on the shared decision, reserve tier, `app` parity
+- [ ] T3 `bind-head` and author families
+- [ ] T4 Recorded reviewer family in `merge_check`
+- [ ] T5 Ledger rank from the real query
+- [ ] T6 Docs and changelog
+
+## Evidence
+
+Pending.
