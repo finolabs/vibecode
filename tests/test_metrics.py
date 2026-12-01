@@ -708,17 +708,50 @@ class MetricsTest(unittest.TestCase):
             (real / name).write_text("x")
         self.dir.parent.mkdir(parents=True, exist_ok=True)
         self.dir.symlink_to(real)
-        self.assertTrue(m.canonical_refused())
-        with self.assertRaises(ValueError):
-            m.purge_store()
-        self.assertEqual(sorted(p.name for p in real.iterdir()), ["errors.count", "events-2026-11.jsonl", "markers"])
-        self.assertTrue((real / "markers/sess-1").exists())
+        alias = Path(self.tmp.name) / "alias"
+        alias.symlink_to(self.dir.parent)
+        for override in (None, str(alias / "state")):  # the canonical path, and the same link spelled another way
+            with self.subTest(override=override):
+                if override:
+                    os.environ["FNL_STATE_DIR"] = override
+                self.assertEqual(m._store_state(), "same")
+                self.assertEqual(m.purge_canonical(), (0, True))
+                with self.assertRaises(ValueError):
+                    m.purge_store()
+                m.prune(30, at=datetime(2027, 6, 1, tzinfo=timezone.utc))
+                self.assertEqual(sorted(p.name for p in real.iterdir()), ["errors.count", "events-2026-11.jsonl", "markers"])
+                self.assertTrue((real / "markers/sess-1").exists())
 
     def test_prune_runs_one_pass_for_one_store(self):
         self.consent()
         with mock.patch.object(m, "_prune_event_files") as extra:
             m.prune(30, at=self.AT)
-        extra.assert_not_called()
+        extra.assert_called_once()  # the active canonical store, through its descriptor
+
+    def test_prune_of_the_active_canonical_store_never_descends_a_linked_markers_folder(self):
+        os.environ.pop("FNL_STATE_DIR")
+        self.consent()
+        old, cut = self.old_months(self.dir)
+        outside = Path(self.tmp.name) / "outside"
+        outside.mkdir()
+        (outside / "sess-1").write_text("")
+        os.utime(outside / "sess-1", (0, 0))
+        (self.dir / "markers").symlink_to(outside)
+        m.prune(30, at=self.LATER)
+        self.assertFalse(old.exists())
+        self.assertEqual(len(cut.read_text().splitlines()), 1)
+        self.assertTrue((outside / "sess-1").exists())
+
+    def test_prune_of_the_active_canonical_store_drops_stale_markers_only(self):
+        os.environ.pop("FNL_STATE_DIR")
+        self.consent()
+        (self.dir / "markers").mkdir(mode=0o700)
+        for name in ("stale", "fresh"):
+            (self.dir / "markers" / name).write_text("")
+        os.utime(self.dir / "markers" / "stale", (0, 0))
+        os.utime(self.dir / "markers" / "fresh", (self.LATER.timestamp(),) * 2)
+        m.prune(30, at=self.LATER)
+        self.assertEqual([p.name for p in (self.dir / "markers").iterdir()], ["fresh"])
 
     def test_a_failing_canonical_pass_leaves_the_override_pass_in_place(self):
         override = self.split_store()

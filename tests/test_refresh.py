@@ -1319,6 +1319,23 @@ class RefreshTest(unittest.TestCase):
         for name in kept:
             self.assertTrue((real / name).exists(), name)
 
+    def test_a_symlinked_state_folder_named_by_another_spelling_is_reported_and_never_followed(self):
+        self.consent()
+        real = Path(self.tmp.name).resolve() / "real-state"
+        self.dir.rename(real)
+        self.dir.symlink_to(real)
+        (real / "markers").mkdir(mode=0o700)
+        kept = ("events-2026-11.jsonl", "errors.count", "data.js", "dashboard.html", "markers/sess-1")
+        for name in kept:
+            (real / name).write_text("x")
+        alias = Path(self.tmp.name).resolve() / "alias"
+        alias.symlink_to(self.dir.parent)
+        self.env["FNL_STATE_DIR"] = str(alias / "state")  # the same canonical link, spelled another way
+        result = self.refresh("purge", "--yes")
+        self.assertIn(self.STATE_LINE, result.stdout.splitlines())
+        for name in kept:
+            self.assertTrue((real / name).exists(), name)
+
     def agy_hook(self, config, *args):
         return self.refresh("antigravity-hook", "--config", str(config), *args, check=False)
 

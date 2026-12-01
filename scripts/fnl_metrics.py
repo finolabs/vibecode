@@ -557,17 +557,31 @@ def prune(retention_days, at=None):
     """Drop events older than the retention: whole files past it, and old lines in the file it cuts through. Drop old marker files.
 
     When FNL_STATE_DIR points elsewhere, the canonical state folder (where command events live) goes
-    first, in its own try, so an error there changes nothing the override pass does.
+    first, in its own try, so an error there changes nothing the override pass does. When state_dir()
+    is the canonical folder (by any spelling), both passes run only through its checked descriptor.
     """
     at = at or now()
     cutoff = at - timedelta(days=retention_days)
     keep_from = cutoff.isoformat(timespec="milliseconds")
+    stale = at.timestamp() - MARKER_DAYS * 86400
     try:
         if canonical_extra() is not None:
             with dr.data_folder("state") as canonical:
                 _prune_event_files(canonical, cutoff, keep_from)
     except Exception:
         pass
+    try:
+        same = _store_state() == "same"
+    except Exception:
+        return  # which folder state_dir() names is unknown: touch nothing more
+    if same:  # the canonical folder is the active store: only through its checked descriptor
+        try:
+            with dr.data_folder("state") as canonical:
+                _prune_event_files(canonical, cutoff, keep_from)
+                _marker_pass(canonical, lambda info: info.st_mtime < stale, CANONICAL_PURGE_BOUND, [0])
+        except Exception:
+            pass
+        return
     folder = state_dir()
     for path in _regular_files(folder):
         found = EVENT_FILE.match(path.name)
@@ -586,7 +600,6 @@ def prune(retention_days, at=None):
                     atomic_write(path, "".join(line + "\n" for line in kept))
         except (ValueError, OSError):
             continue
-    stale = at.timestamp() - MARKER_DAYS * 86400
     for path in _regular_files(folder / "markers"):
         if path.lstat().st_mtime < stale:
             path.unlink(missing_ok=True)
@@ -615,34 +628,44 @@ def read_events():
     return events, skipped
 
 
-def canonical_refused():
-    """True when state_dir() is the canonical <data root>/state path and that folder exists but is not
-    a real, owner-checked folder (a symlink, another owner, group- or world-writable). Creates nothing."""
+def _store_state():
+    """Whether state_dir() names the canonical <data root>/state: "same" (equal paths, or the same device
+    and inode by a no-follow stat of each), "other", or "absent" (no canonical folder, or no data root).
+    Raises on any other error. Creates nothing. The one test of which store is active, for every pass."""
     try:
         canonical = dr.data_root()[0] / "state"
-        if state_dir() != canonical:
-            return False
-        os.stat(canonical, follow_symlinks=False)
-    except FileNotFoundError:
-        return False
     except Exception:
-        return True
+        return "absent"
     try:
-        with dr.data_folder("state"):
-            return False
-    except Exception:
-        return True
+        mine = os.stat(canonical, follow_symlinks=False)
+    except FileNotFoundError:
+        return "absent"
+    current = state_dir()
+    if current == canonical:
+        return "same"
+    try:
+        theirs = os.stat(current, follow_symlinks=False)
+    except FileNotFoundError:
+        return "other"
+    return "same" if (theirs.st_dev, theirs.st_ino) == (mine.st_dev, mine.st_ino) else "other"
 
 
 def purge_store():
-    """Delete the recorded events, the marker files and the error record. Keeps consent.json. Returns files removed.
+    """Delete the recorded events, the marker files, the error record and the dashboard files. Keeps
+    consent.json. Returns files removed.
 
-    Raises ValueError, traversing nothing, when canonical_refused(), so the purge reports itself incomplete.
+    When state_dir() names the canonical folder by any spelling, everything is removed relative to its
+    checked descriptor; a symlinked or unsafe canonical folder, or the entry bound reached, raises
+    ValueError so the purge reports itself incomplete.
     """
-    if canonical_refused():
-        raise ValueError("unsafe state folder")
+    if _store_state() == "same":
+        counter = [0]
+        with dr.data_folder("state") as folder:  # opened once, owner-checked; a link or unsafe folder raises
+            if not _purge_folder(folder, counter):
+                raise ValueError("canonical purge incomplete")
+        return counter[0]
     folder, removed = state_dir(), 0
-    for path in [p for p in _regular_files(folder) if EVENT_FILE.match(p.name) or p.name in ("errors.count", "errors.last")] + _regular_files(folder / "markers"):
+    for path in [p for p in _regular_files(folder) if EVENT_FILE.match(p.name) or p.name in CANONICAL_FILES] + _regular_files(folder / "markers"):
         path.unlink()
         removed += 1
     return removed
@@ -659,21 +682,14 @@ def canonical_extra():
     except Exception:
         return None
     try:
-        try:
-            mine = os.stat(canonical, follow_symlinks=False)
-        except FileNotFoundError:
-            return None
-        current = state_dir()
-        if current == canonical:
-            return None
-        theirs = os.stat(current, follow_symlinks=False)
-        return None if (theirs.st_dev, theirs.st_ino) == (mine.st_dev, mine.st_ino) else canonical
+        return canonical if _store_state() == "other" else None
     except Exception:
         return canonical
 
 
-def _unlink_regular(folder, wanted, bound, counter):
-    """Unlink, relative to folder, each regular file whose name wanted() accepts. False once bound entries were examined."""
+def _unlink_regular(folder, wanted, bound, counter, when=None):
+    """Unlink, relative to folder, each regular file whose name wanted() accepts (and whose lstat when()
+    accepts, if given). False once bound entries were examined."""
     examined = 0
     with os.scandir(folder) as entries:
         for entry in entries:
@@ -682,35 +698,48 @@ def _unlink_regular(folder, wanted, bound, counter):
             examined += 1
             if not wanted(entry.name):
                 continue
-            if stat.S_ISREG(os.stat(entry.name, dir_fd=folder, follow_symlinks=False).st_mode):
+            info = os.stat(entry.name, dir_fd=folder, follow_symlinks=False)
+            if stat.S_ISREG(info.st_mode) and (when is None or when(info)):
                 os.unlink(entry.name, dir_fd=folder)
                 counter[0] += 1
     return True
 
 
+def _marker_pass(folder, when, bound, counter):
+    """Unlink the regular files of folder's markers folder that when() accepts (all when None). The
+    markers folder is opened no-follow and owner-checked: a link or an unsafe folder raises. True when complete."""
+    try:
+        markers = os.open("markers", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+    except FileNotFoundError:
+        return True
+    try:
+        dr._directory(markers)
+        return _unlink_regular(markers, lambda name: True, bound, counter, when)
+    finally:
+        os.close(markers)
+
+
+def _purge_folder(folder, counter):
+    """Remove the purge set relative to the opened state folder: event files, CANONICAL_FILES and the
+    marker files; never consent.json, projects.json or another name. True when complete."""
+    complete = _unlink_regular(folder, lambda name: EVENT_FILE.match(name) is not None
+                               or name in CANONICAL_FILES, CANONICAL_PURGE_BOUND, counter)
+    return _marker_pass(folder, None, CANONICAL_PURGE_BOUND, counter) and complete
+
+
 def purge_canonical():
     """Also purge the canonical state folder when state_dir() is another folder. Returns (removed, complete).
 
-    Removes what purge_store and the purge command remove from state_dir(): event files, the error
-    record, the dashboard files and the marker files; never consent.json, projects.json or another name.
+    Removes what purge_store removes from state_dir(): event files, the error record, the dashboard
+    files and the marker files; never consent.json, projects.json or another name.
     """
     counter = [0]
     try:
         if canonical_extra() is None:
             return 0, True
         with dr.data_folder("state") as folder:
-            complete = _unlink_regular(folder, lambda name: EVENT_FILE.match(name) is not None
-                                       or name in CANONICAL_FILES, CANONICAL_PURGE_BOUND, counter)
-            try:
-                markers = os.open("markers", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
-            except FileNotFoundError:
-                return counter[0], complete
-            try:
-                dr._directory(markers)
-                complete = _unlink_regular(markers, lambda name: True, CANONICAL_PURGE_BOUND, counter) and complete
-            finally:
-                os.close(markers)
-            return counter[0], complete
+            complete = _purge_folder(folder, counter)
+        return counter[0], complete
     except Exception:
         return counter[0], False
 

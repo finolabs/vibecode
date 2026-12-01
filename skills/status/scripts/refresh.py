@@ -776,12 +776,7 @@ def cmd_purge(args):
     # Each store is attempted on its own, so a failure in one never skips another or its warning.
     removed, incomplete = 0, []
     try:
-        removed += fm.purge_store()
-        for name in ("data.js", "dashboard.html", "dashboard.js"):
-            path = fm.state_dir() / name
-            if path.is_file() and not path.is_symlink():
-                path.unlink()
-                removed += 1
+        removed += fm.purge_store()  # events, markers, error and dashboard files
     except Exception:
         incomplete.append("purge: events in the state folder not fully purged; run purge again")
     for purge, line in ((fm.purge_tickets, "purge: ticket folder not fully purged; run purge again"),
