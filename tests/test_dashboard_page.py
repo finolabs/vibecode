@@ -1360,8 +1360,7 @@ class DashboardScriptTest(unittest.TestCase):
         for title in ('model x effort', 'merge gate', 'quota per dispatch'):
             self.assertIn(title, titles('panel-overview'))
         self.assertIn('heavy jobs', titles('panel-now'))
-        tables = {m['text'].split(' ')[0] + m['panel']: m['text'] for m in self.marks(out, 'tbl', 'show the data as tables')}
-        text = ' '.join(tables.values())
+        text = ' '.join(m['text'] for m in self.marks(out, 'tbl', 'show the data as tables'))
         for row in ('implement / L3 / claude / claude-opus-5-5 / medium 7 71% 0.4 1', 'review / L3 / claude / claude-opus-5-5 / high 3 n<5',
                     'blocked: no-review 9', 'blocked: unclassified 1', 'approve -> merge p90 6h50m', 'overrides 2',
                     'week of 4 Oct 2026: runs / passed 6 / 3', 'agy / gemini/5h / gemini-4-pro / unset 1 -0.5 (n<5)',
