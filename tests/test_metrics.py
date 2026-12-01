@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tests.data_root_fixture import account
 from unittest import mock
@@ -413,6 +413,33 @@ class MetricsTest(unittest.TestCase):
         self.assertFalse(self.command("heavy_job", self.repo, self.GATE))  # a gate denial names no repository
         self.assertFalse(path.exists())
 
+    def test_the_legacy_writer_never_writes_a_command_event(self):
+        self.consent()
+        for event, fields in (*self.COMMAND_CASES, ("heavy_job", self.GATE)):
+            for sid in ("cli", SID):
+                with self.subTest(event=event, sid=sid):
+                    self.assertFalse(m.record(event, sid, None if fields is self.GATE else self.repo, **fields))
+        self.assertFalse(m.record("skill", "cli", self.repo, name="coding-router"))
+        self.assertEqual(self.events(), [])
+        self.assertFalse((self.dir / "errors.count").exists())
+
+    def test_a_symlinked_dot_git_file_is_never_read(self):
+        main = Path(self.tmp.name).resolve() / "main"
+        admin = main / ".git/worktrees/w"
+        admin.mkdir(parents=True)
+        (admin / "commondir").write_text("../..\n")
+        pointer = Path(self.tmp.name).resolve() / "pointer"
+        pointer.write_text("gitdir: %s\n" % admin)
+        linked = Path(self.tmp.name).resolve() / "linked"
+        linked.mkdir()
+        (linked / ".git").write_text("gitdir: %s\n" % admin)
+        self.assertEqual(m.repo_root(linked), main)  # a linked worktree keeps its main repository's code
+        self.assertEqual(m.repo_code(linked), m.repo_code(main))
+        redirected = Path(self.tmp.name).resolve() / "redirected"
+        redirected.mkdir()
+        (redirected / ".git").symlink_to(pointer)
+        self.assertEqual(m.repo_root(redirected), redirected)
+
     def test_record_command_and_the_gate_write_nothing_when_off_or_without_consent(self):
         path = self.canonical_store()
         override = Path(self.tmp.name) / "override"
@@ -497,6 +524,8 @@ class MetricsTest(unittest.TestCase):
         path = self.canonical_store()
         stub = Path(self.tmp.name) / "stub.py"
         stub.write_text("import sys\nsys.path.insert(0, %r)\nimport fnl_metrics\n"
+                        "from datetime import datetime, timezone\n"
+                        "fnl_metrics.now = lambda: datetime(2026, 12, 1, tzinfo=timezone.utc)\n"
                         "fnl_metrics.record_command('merge', %r, pr=31, via='owner')\n"
                         "print('stub done')\nsys.exit(3)\n" % (str(ROOT / "scripts"), str(self.repo)))
         env = {k: v for k, v in os.environ.items() if k not in ("FNL_STATE_DIR", "FNL_METRICS")}
@@ -576,6 +605,24 @@ class MetricsTest(unittest.TestCase):
             self.assertEqual(m.purge_tickets()[1], True)
         self.assertEqual([p.name for p in folder.iterdir()], ["notes"])
 
+    def test_a_ticket_replaced_before_unlink_is_left_and_the_purge_is_incomplete(self):
+        folder = self.ticket_folder()
+        self.ticket(folder, "77")
+        real = os.stat
+        calls = []
+
+        def swapped(name, *args, **kwargs):
+            info = real(name, *args, **kwargs)
+            if name == "77" and kwargs.get("dir_fd") is not None:
+                calls.append(1)
+                if len(calls) == 2:  # the recheck sees another inode
+                    return os.stat_result((info.st_mode, info.st_ino + 1, *tuple(info)[2:]))
+            return info
+
+        with mock.patch.object(m.os, "stat", side_effect=swapped):
+            self.assertEqual(m.purge_tickets(), (0, False))
+        self.assertTrue((folder / "77").exists())
+
     def test_purge_store_still_deletes_events_when_the_ticket_folder_is_refused(self):
         self.consent()
         self.record()
@@ -625,6 +672,47 @@ class MetricsTest(unittest.TestCase):
             with self.subTest(folder=folder.name):
                 self.assertFalse((folder / "events-2026-01.jsonl").exists())
                 self.assertEqual(len((folder / "events-2026-11.jsonl").read_text().splitlines()), 1)
+
+    def test_the_canonical_prune_stays_on_the_folder_it_opened(self):
+        self.split_store()
+        self.old_months(self.dir)
+        decoy = Path(self.tmp.name) / "decoy"
+        decoy.mkdir()
+        self.old_months(decoy)
+        with m.dr.data_folder("state") as folder:
+            moved = self.dir.with_name("moved")
+            self.dir.rename(moved)
+            self.dir.symlink_to(decoy)  # the path now names another folder; the descriptor does not
+            m._prune_event_files(folder, self.LATER - timedelta(days=30),
+                                 (self.LATER - timedelta(days=30)).isoformat(timespec="milliseconds"))
+        self.assertFalse((moved / "events-2026-01.jsonl").exists())
+        self.assertEqual(len((moved / "events-2026-11.jsonl").read_text().splitlines()), 1)
+        self.assertTrue((decoy / "events-2026-01.jsonl").exists())
+        self.assertEqual(len((decoy / "events-2026-11.jsonl").read_text().splitlines()), 2)
+
+    def test_the_canonical_prune_never_follows_an_event_named_link(self):
+        self.split_store()
+        outside = Path(self.tmp.name) / "outside"
+        outside.write_text('{"ts": "2026-11-01T00:00:00.000+00:00"}\n')
+        for name in ("events-2026-01.jsonl", "events-2026-11.jsonl"):
+            (self.dir / name).symlink_to(outside)
+        m.prune(30, at=self.LATER)
+        self.assertEqual(outside.read_text(), '{"ts": "2026-11-01T00:00:00.000+00:00"}\n')
+        self.assertTrue((self.dir / "events-2026-01.jsonl").is_symlink())
+
+    def test_purge_store_refuses_a_symlinked_canonical_folder_with_no_override(self):
+        os.environ.pop("FNL_STATE_DIR")
+        real = Path(self.tmp.name) / "real-state"
+        (real / "markers").mkdir(parents=True, mode=0o700)
+        for name in ("events-2026-11.jsonl", "errors.count", "markers/sess-1"):
+            (real / name).write_text("x")
+        self.dir.parent.mkdir(parents=True, exist_ok=True)
+        self.dir.symlink_to(real)
+        self.assertTrue(m.canonical_refused())
+        with self.assertRaises(ValueError):
+            m.purge_store()
+        self.assertEqual(sorted(p.name for p in real.iterdir()), ["errors.count", "events-2026-11.jsonl", "markers"])
+        self.assertTrue((real / "markers/sess-1").exists())
 
     def test_prune_runs_one_pass_for_one_store(self):
         self.consent()

@@ -44,6 +44,7 @@ TICKET = re.compile(r"[1-9][0-9]{0,6}", re.ASCII)
 MAX_PID = 4194304
 TICKET_PURGE_BOUND = 10000
 CANONICAL_PURGE_BOUND = 10000
+PRUNE_READ_LIMIT = 64 * 1024 * 1024  # a larger canonical month file is left for the next prune
 CANONICAL_FILES = ("errors.count", "errors.last", "data.js", "dashboard.html", "dashboard.js")
 KEPT_REASONS = ("needs-context", "brief-costs-more", "hard-grade", "no-delegate", "never-delegated", "user-choice")
 ROUTE_BY = ("table", "judge", "user")
@@ -324,8 +325,7 @@ def repo_root(cwd):
             return folder
         if git.is_file():
             try:
-                with open(git, "rb") as handle:
-                    text = handle.read(4096).decode("utf-8", "replace").strip()
+                text = read_small(git).strip()  # never a symlink's target, never a pipe
                 if text.startswith("gitdir:"):
                     gitdir = (folder / text[len("gitdir:"):].strip()).resolve()
                     common = (gitdir / read_small(gitdir / "commondir").strip()).resolve()
@@ -446,7 +446,12 @@ def append(event_dict):
 
 
 def record(event, sid, cwd, **fields):
-    """Write one event. True when written. Never raises: a failure is counted and swallowed."""
+    """Write one event. True when written. Never raises: a failure is counted and swallowed.
+
+    Command events and the command session id are refused here: record_command is their only writer.
+    """
+    if event in COMMAND_EVENTS or sid == COMMAND_SID:
+        return False
     try:
         if not enabled():
             return False
@@ -526,22 +531,24 @@ def _regular_files(folder):
 
 
 def _prune_event_files(folder, cutoff, keep_from):
-    """The event-file pass of prune over another folder: whole files past the cutoff, old lines in the one it cuts."""
-    for path in _regular_files(folder):
-        found = EVENT_FILE.match(path.name)
-        if not found:
-            continue
+    """The event-file pass of prune over the opened canonical folder (a descriptor): every name is taken
+    relative to it, files are read no-follow, and only regular files are removed or rewritten."""
+    with os.scandir(folder) as entries:
+        names = [entry.name for entry in entries if EVENT_FILE.match(entry.name)]
+    for name in names:
+        found = EVENT_FILE.match(name)
         try:
             year, month = int(found.group(1)), int(found.group(2))
             start = datetime(year, month, 1, tzinfo=timezone.utc)
             end = datetime(year + month // 12, month % 12 + 1, 1, tzinfo=timezone.utc)
             if end <= cutoff:
-                path.unlink(missing_ok=True)
+                if stat.S_ISREG(os.stat(name, dir_fd=folder, follow_symlinks=False).st_mode):
+                    os.unlink(name, dir_fd=folder)
             elif start < cutoff:
-                lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+                lines = dr.read_file(folder, name, PRUNE_READ_LIMIT).decode("utf-8", "replace").splitlines()
                 kept = [line for line in lines if (_line_ts(line) or keep_from) >= keep_from]
                 if len(kept) != len(lines):
-                    atomic_write(path, "".join(line + "\n" for line in kept))
+                    dr.atomic_write(folder, name, "".join(line + "\n" for line in kept).encode("utf-8"))
         except (ValueError, OSError):
             continue
 
@@ -556,9 +563,9 @@ def prune(retention_days, at=None):
     cutoff = at - timedelta(days=retention_days)
     keep_from = cutoff.isoformat(timespec="milliseconds")
     try:
-        extra = canonical_extra()
-        if extra is not None:
-            _prune_event_files(extra, cutoff, keep_from)
+        if canonical_extra() is not None:
+            with dr.data_folder("state") as canonical:
+                _prune_event_files(canonical, cutoff, keep_from)
     except Exception:
         pass
     folder = state_dir()
@@ -608,8 +615,32 @@ def read_events():
     return events, skipped
 
 
+def canonical_refused():
+    """True when state_dir() is the canonical <data root>/state path and that folder exists but is not
+    a real, owner-checked folder (a symlink, another owner, group- or world-writable). Creates nothing."""
+    try:
+        canonical = dr.data_root()[0] / "state"
+        if state_dir() != canonical:
+            return False
+        os.stat(canonical, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    except Exception:
+        return True
+    try:
+        with dr.data_folder("state"):
+            return False
+    except Exception:
+        return True
+
+
 def purge_store():
-    """Delete the recorded events, the marker files and the error record. Keeps consent.json. Returns files removed."""
+    """Delete the recorded events, the marker files and the error record. Keeps consent.json. Returns files removed.
+
+    Raises ValueError, traversing nothing, when canonical_refused(), so the purge reports itself incomplete.
+    """
+    if canonical_refused():
+        raise ValueError("unsafe state folder")
     folder, removed = state_dir(), 0
     for path in [p for p in _regular_files(folder) if EVENT_FILE.match(p.name) or p.name in ("errors.count", "errors.last")] + _regular_files(folder / "markers"):
         path.unlink()
@@ -728,6 +759,8 @@ def purge_tickets():
                             if (again.st_dev, again.st_ino) == (first.st_dev, first.st_ino):
                                 os.unlink(entry.name, dir_fd=folder)
                                 removed += 1
+                            else:  # replaced meanwhile: left in place, so the purge is not complete
+                                complete = False
                         except FileNotFoundError:  # its wrapper removed it meanwhile
                             continue
             finally:
