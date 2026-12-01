@@ -777,7 +777,11 @@ class LocalEvidenceTest(unittest.TestCase):
         self.assertEqual(route.commit_parents(tree + parent + people + b"tree-note x\n\nm"), [self.first])
         for person in (b"author a\ncommitter a <a@x> 0 +0000\n", b"author a <a@x> 0 +0000\ncommitter a <a@x>\n",
                        b"author a <a@x> now +0000\ncommitter a <a@x> 0 +0000\n",
-                       b"author a <a@x> 0 +0000 extra\ncommitter a <a@x> 0 +0000\n"):
+                       b"author a <a@x> 0 +0000 extra\ncommitter a <a@x> 0 +0000\n",
+                       # Round 20: a space must separate the name from the email, and no field holds a NUL byte.
+                       b"author a<a@x> 0 +0000\ncommitter a <a@x> 0 +0000\n",
+                       b"author a\x00b <a@x> 0 +0000\ncommitter a <a@x> 0 +0000\n",
+                       b"author a <a@x> 0 +0000\ncommitter a <a\x00@x> 0 +0000\n"):
             with self.subTest(person=person), self.assertRaisesRegex(ValueError, "parents"):
                 route.commit_parents(tree + parent + person + b"\nm")
 

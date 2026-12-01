@@ -451,7 +451,7 @@ def commit_parents(commit):
     rest = lines[position:]
     # Identity lines as git writes them: `<name> <<email>> <seconds> <+|-hhmm>`. Later headers (optional ones such as
     # gpgsig, mergetag or encoding, and continuation lines) are free, except another `tree` or `parent` header.
-    person = rb" [^<>\n]*<[^<>\n]*> [0-9]{1,19} [+-][0-9]{4}"
+    person = rb" [^<>\n\x00]+ <[^<>\n\x00]*> [0-9]{1,19} [+-][0-9]{4}"
     if (len(rest) < 2 or not re.fullmatch(rb"author" + person, rest[0])
             or not re.fullmatch(rb"committer" + person, rest[1])
             or any(line.split(b" ", 1)[0] in (b"tree", b"parent") for line in rest)):
