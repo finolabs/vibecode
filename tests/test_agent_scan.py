@@ -48,7 +48,7 @@ class AgentScanTest(unittest.TestCase):
         args = ("--host", "codex", "--models", "codex=confirmed-model")
         preview = self.run_scan(*args)
         self.assertEqual(self.config.read_bytes(), before)
-        self.assertIn("| Claude Code | yes | fake 1.0 | unverified |", preview)
+        self.assertIn("| Claude Code | yes | fake 1.0 | " + ", ".join(scan.mt.proposed(scan.mt.load(), "claude")) + " |", preview)
         self.assertIn("| Codex | yes | fake 1.0 | confirmed-model |", preview)
         self.assertIn("| Antigravity | no | unverified | unverified |", preview)
         self.assertIn("Updated Agents", self.run_scan(*args, "--yes", "--digest", re.search(r"Digest: ([0-9a-f]+)", preview)[1]))
@@ -160,7 +160,7 @@ class AgentScanTest(unittest.TestCase):
 
     def test_recent_stored_date_is_kept_and_writes_nothing(self):
         with mock.patch.dict(os.environ, self.env, clear=True):
-            previous = scan.inventory("codex", "", {})
+            previous = scan.inventory("codex", "", {}, scan.mt.load())
         recent = (datetime.date.today() - datetime.timedelta(days=3)).isoformat()
         previous = re.sub(r"\d{4}-\d{2}-\d{2}", recent, previous)
         self.config.write_text(previous)
@@ -171,10 +171,57 @@ class AgentScanTest(unittest.TestCase):
 
     def test_old_stored_date_is_a_date_only_difference(self):
         with mock.patch.dict(os.environ, self.env, clear=True):
-            previous = scan.inventory("codex", "", {})
+            previous = scan.inventory("codex", "", {}, scan.mt.load())
         previous = re.sub(r"\d{4}-\d{2}-\d{2}", "2000-01-01", previous)
         self.config.write_text(previous)
         self.assertNotIn("No difference.", self.run_scan("--host", "codex"))
+
+    def test_seeded_ids_come_from_the_tier_table(self):
+        table = scan.mt.load()
+        self.assertTrue(table, "the delegate tier table is readable")
+        expected = {name: ", ".join(scan.mt.proposed(table, key)) for key, name in scan.AGENTS.items()}
+        text = (ROOT / "skills/delegate/references/models.md").read_text()
+        for key in ("claude", "codex", "antigravity"):
+            self.assertTrue(scan.mt.proposed(table, key), key)
+            for model in scan.mt.proposed(table, key):
+                self.assertIn(f"`{model}`" if key != "claude" else model.split("-")[1].capitalize(), text)
+        preview = self.run_scan("--host", "codex")
+        self.assertFalse(self.config.exists())
+        for name in ("Claude Code", "Codex"):
+            self.assertIn(f"| {name} | yes | fake 1.0 | {expected[name]} |", preview)
+            self.assertIn(f"Proposed from the plugin tier table for {name}: {expected[name]}", preview)
+        self.assertIn("| Antigravity | no | unverified | unverified |", preview)
+        self.assertIn("not verified against your account", preview)
+        digest = re.search(r"Digest: ([0-9a-f]+)", preview)[1]
+        self.assertIn("Updated Agents", self.run_scan("--host", "codex", "--yes", "--digest", digest))
+        self.assertIn(f"| Codex | yes | fake 1.0 | {expected['Codex']} |", self.config.read_text())
+        self.assertNotIn("Proposed from", self.run_scan("--host", "codex"))
+
+    def test_confirmed_list_is_kept_and_refresh_needs_a_yes(self):
+        args = ("--host", "codex", "--models", "codex=my-model")
+        preview = self.run_scan(*args)
+        self.run_scan(*args, "--yes", "--digest", re.search(r"Digest: ([0-9a-f]+)", preview)[1])
+        saved = self.config.read_text()
+        self.assertIn("| Codex | yes | fake 1.0 | my-model |", saved)
+        preview = self.run_scan("--host", "codex")
+        self.assertNotIn("Proposed from the plugin tier table for Codex", preview)
+        self.assertNotIn("Codex | yes | fake 1.0 | gpt", preview)
+        refresh = self.run_scan("--host", "codex", "--refresh-models")
+        seeded = ", ".join(scan.mt.proposed(scan.mt.load(), "codex"))
+        self.assertIn(f"Proposed from the plugin tier table for Codex: {seeded}", refresh)
+        self.run_scan("--host", "codex", "--refresh-models", "--yes")
+        self.assertEqual(self.config.read_text(), saved)
+        digest = re.search(r"Digest: ([0-9a-f]+)", refresh)[1]
+        self.run_scan("--host", "codex", "--refresh-models", "--yes", "--digest", digest)
+        self.assertIn(f"| Codex | yes | fake 1.0 | {seeded} |", self.config.read_text())
+
+    def test_missing_table_asks_as_before(self):
+        self.assertEqual(scan.mt.load(self.home / "absent.md"), {})
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            proposals = {}
+            text = scan.inventory("codex", "", {}, {}, False, proposals)
+        self.assertEqual(proposals, {})
+        self.assertIn("| Codex | yes | fake 1.0 | unverified |", text)
 
     def test_neutral_yes_clause(self):
         clause = "Offer neutral Yes and No choices with none preselected or marked recommended; a default, a timeout or an auto-selected option never counts as the yes."
