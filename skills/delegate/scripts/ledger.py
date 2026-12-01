@@ -94,6 +94,8 @@ def append(record):
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
                 raise ValueError("unsafe ledger")
+            if info.st_mode & 0o077:  # a legacy ledger others can read never receives private quota readings
+                record = {k: v for k, v in record.items() if k not in ("quota_start", "quota_finish")}
             stream.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 

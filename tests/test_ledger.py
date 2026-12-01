@@ -1813,6 +1813,20 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         with mock.patch.object(self.qp, "configured_labels", side_effect=ValueError):
             self.assertIsNone(snapshot("claude", "claudework", "m"))  # an unreadable config never binds a label
 
+    def test_a_legacy_ledger_others_can_read_gets_no_quota_snapshot(self):
+        self.cache({"claude": {"default": self.claude_entry()}})
+        self.write([])
+        self.path.chmod(0o644)
+        start = ["start", "--project", "demo", "--task", "t", "--kind", "review", "--grade", "easy",
+                 "--agent", "claude", "--budget", "10"]
+        first = self.run_ledger(*start).stdout.strip()
+        self.assertEqual(self.records()[-1]["id"], first)
+        self.assertNotIn("quota_start", self.records()[-1])
+        self.run_ledger("finish", first, "--outcome", "rejected")
+        self.assertEqual(self.records()[-1]["event"], "finish")
+        self.assertNotIn("quota_finish", self.records()[-1])
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o644)  # an existing layout is left as it is
+
     def test_repeated_pool_keys_unknown_windows_and_the_eight_pool_bound(self):
         groups = [("other", "weekly", 0.5, "2026-11-14T00:00:00Z"), ("other", "weekly", 0.2, "2026-11-15T00:00:00Z"),
                   ("gemini", "weekly", 0.4, "2026-11-15T00:00:00Z"), ("gemini", "weekly", 0.4, "2026-11-14T00:00:00Z"),
