@@ -162,17 +162,17 @@ def unreachable(text, own=None):
     return own, blocked
 
 
-def install_lines(lines, agent):
-    """The status lines that speak for one install: a Claude install reads only its own label, plus markers."""
+def install_labels(agent):
+    """The quota labels that speak for one install, or None for the whole family: a Claude install reads only its own
+    label (`claude`: `default` or `claude`; `claude<suffix>`: `<suffix>` or the full name)."""
     if family(agent) != "claude":
-        return list(lines)
-    labels = ("default", "claude") if agent == "claude" else (agent[len("claude"):], agent)
-    return [line for line in lines if "rate-limit marker" in line
-            or any(line.startswith(f"Quota claude/{label}:") for label in labels)]
+        return None
+    return ("default", "claude") if agent == "claude" else (agent[len("claude"):], agent)
 
 
 def chosen_model(lines, agent, entry, kind, work_type, level, retry=False):
-    """(listed model, emitted choice, fell_back) for this dispatch, or None when the model it would emit is out of quota.
+    """((listed model, emitted choice, fell_back), None) for this dispatch, or (None, reason) when the model it would
+    emit is out of quota or held back by its weekly floor (`quota_probe.quota_state`, the one quota decision).
 
     Quota is judged on the model the line prints (after an excluded pin is replaced and the cell's default chosen);
     a rule's `then` is tried on Antigravity only."""
@@ -183,27 +183,30 @@ def chosen_model(lines, agent, entry, kind, work_type, level, retry=False):
     else:
         first, fallback = entry.get("model"), None
     options = [(first, False)] + ([(fallback, True)] if fallback and name == "antigravity" else [])
+    reason = None
     for listed, fell_back in options:
         emitted = choice(agent, listed, kind, level, work_type, retry)
-        quota_model = None if emitted[0] in ("default", "app") else emitted[0]
         try:
-            blocked = review_route.model_blocked(install_lines(lines, agent), name, quota_model)
+            state = review_route.model_state(lines, name, emitted[0], labels=install_labels(agent))
         except (ValueError, TypeError):
-            blocked = False
-        if not blocked:
-            return listed, emitted, fell_back
-    return None
+            state = "unknown"
+        if state == "out":
+            reason = "out of quota"
+        elif state == "reserve":
+            reason = reason or "below weekly floor"
+        else:
+            return (listed, emitted, fell_back), None
+    return None, reason
 
 
 def out_of_quota(lines, agent):
-    """Reuse review routing's reading of the cached status; an unreadable status excludes nothing.
+    """Whether the install is out of quota as a whole; an unreadable status excludes nothing.
 
-    Each Claude install has its own quota: `claude` reads the label `default` or `claude`, and `claude<suffix>` the
-    label `<suffix>` or the full name. A family-wide rate-limit marker covers all of them; an install with no
-    reading is unverified, never excluded by another install's quota."""
+    A family-wide rate-limit marker covers every Claude install; an install with no reading is unverified, never
+    excluded by another install's quota."""
     import review_route
     try:
-        return family(agent) in review_route.blocked_families(install_lines(lines, agent))
+        return review_route.model_state(lines, family(agent), None, labels=install_labels(agent)) == "out"
     except (ValueError, TypeError):
         return False
 
@@ -227,11 +230,12 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
             reason = f"level {level} outside {low}-{high}"
         elif family(agent) in unreached:
             reason = f"unreachable from {own}"
-        elif (chosen := chosen_model(quota_lines, agent, entry, kind, work_type, level, retry)) is None:
-            reason = "out of quota"
+        elif (picked := chosen_model(quota_lines, agent, entry, kind, work_type, level, retry))[0] is None:
+            reason = picked[1]
         elif author is not None and family(agent) == author:
             reason = "author family"
         else:
+            chosen = picked[0]
             result.survivors.append((agent, chosen[0]))
             result.emitted[agent] = chosen[1]
             if chosen[2]:

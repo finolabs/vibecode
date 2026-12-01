@@ -919,6 +919,111 @@ def no_limits(folder):
         return set()
 
 
+# The one quota decision every consumer asks (docs/specs/routing-resolver.md): review and implementation routing,
+# the startup summary and the merge check's same-family fallback evidence. It reads `status_lines` output only.
+OUT_PERCENT = 10  # a pool below this whole percent remaining is spent: the install is out, for routing and evidence
+CLAUDE_POOLS = {"week-all"}  # the pools a Claude install's runs are judged on; `session` and `week-model` never exclude
+STATES = ("ok", "unknown", "reserve", "out")
+READING = re.compile(r"Quota (claude|codex|agy)/([^:]+): measured ([^;]+); (.+)")
+POOL = re.compile(r"([a-zA-Z0-9_-]+) ([^:;]+): (\d+)% remaining, resets ([^ ;]+)")
+MARKED = re.compile(r"Quota (claude|codex|agy): rate-limit marker ([^;]+); out of quota until ([^ ]+) \(advisory\)")
+UNLIMITED = re.compile(r"Quota claude/([^:]+): no plan limits \(no reading\)")
+
+
+def _agent(family):
+    return "agy" if family == "antigravity" else family
+
+
+def install_state(body, measured, family, pool=None, current=None):
+    """One install's state from the text after `measured <time>; ` of its status line.
+
+    `unknown`: the reading is stale, from the future or unparsable. `out`: a pool the run spends is below
+    `OUT_PERCENT`; for Antigravity with no known model pool (`pool` None: the `app`, unset or default model) only when
+    every pool is, and `unknown` when some are. `reserve`: not out, and a weekly pool it spends is below the user's
+    weekly floor (a routing preference, never evidence). `ok` otherwise."""
+    current = current or now()
+    if "unverified" in body or "reset passed at" in body:
+        return "unknown"
+    floor = re.search(r"; weekly floor (\d+)%(?= \(|$)", body)
+    body = re.sub(r"; weekly floor \d+%(?= \(|$)", "", body)
+    pools = [POOL.fullmatch(part) for part in body.split("; ")]
+    try:
+        if not pools or not all(pools) or not fresh({"measured": measured, "groups": [
+                {"window": p[2], "reset_time": p[4]} for p in pools]}, current):
+            return "unknown"
+    except (ValueError, TypeError):
+        return "unknown"
+    if family == "claude":
+        spent = [p for p in pools if p[1] in CLAUDE_POOLS]
+    elif family == "antigravity" and pool is not None:
+        spent = [p for p in pools if p[1] == pool]
+    else:
+        spent = pools
+    if not spent:
+        return "unknown" if family == "antigravity" and pool is not None else "ok"
+    low = {p[1] for p in spent if int(p[3]) < OUT_PERCENT}
+    if family == "antigravity" and pool is None:
+        if low and low == {p[1] for p in spent}:
+            return "out"
+        if low:
+            return "unknown"
+    elif low:
+        return "out"
+    weekly = max(OUT_PERCENT, int(floor[1])) if floor else OUT_PERCENT
+    if any(p[2] == "weekly" and int(p[3]) < weekly for p in spent):
+        return "reserve"
+    return "ok"
+
+
+def quota_state(lines, family, *, pool=None, labels=None, configured=None, current=None):
+    """`ok`, `unknown`, `reserve` or `out` for one family (or the one install `labels` names) from status lines.
+
+    Out: a live rate-limit marker, or every expected install out. Expected installs: `configured` when it names any
+    (the canonical quota config's labels of the family, which `configured_labels` reads), else the installs that have
+    a status line. A missing reading is `unknown`. The family's state is the best of its installs: `ok`, then
+    `unknown`, then `reserve`, then `out`."""
+    current = current or now()
+    agent = _agent(family)
+    if agent not in SOURCES:
+        return "unknown"
+    readings = {}
+    for line in lines:
+        marker = MARKED.fullmatch(line)
+        if marker:
+            try:
+                if marker[1] == agent and timestamp(marker[2]) <= current < timestamp(marker[3]):
+                    return "out"
+            except ValueError:
+                pass
+            continue
+        unlimited = UNLIMITED.fullmatch(line)
+        if unlimited and agent == "claude":
+            readings[unlimited[1]] = "ok"
+            continue
+        match = READING.fullmatch(line)
+        if match and match[1] == agent:
+            state = install_state(match[4], match[3], family, pool, current)
+            readings[match[2]] = state if match[2] not in readings else max(
+                readings[match[2]], state, key=STATES.index)
+    if labels is not None:
+        # One install known under several labels (`route_pick`: `default` or `claude`): the labels that have a line.
+        expected = {label for label in labels if label in readings} or set(labels)
+    elif configured:
+        expected = set(configured)
+    else:
+        expected = set(readings)
+    if not expected:
+        return "unknown"
+    states = [readings.get(label, "unknown") for label in expected]
+    return min(states, key=STATES.index)
+
+
+def configured_labels():
+    """{family: labels} of the installs the canonical quota config records, for `quota_state`'s `configured`."""
+    return {("antigravity" if agent == "agy" else agent): set(entry["configs"])
+            for agent, entry in canonical_config().items()}
+
+
 def status_lines():
     try:
         with state_folder(read_only=True) as folder:

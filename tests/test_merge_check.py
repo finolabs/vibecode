@@ -36,14 +36,24 @@ def review(state, who="owner", oid=HEAD, at="2026-11-02T02:00:00Z"):
 
 def pr(comments=None, reviews=None, author="owner", checks=None, merge_state="CLEAN", body=""):
     if comments is None:
-        comments = [comment(marker("code", "APPROVE") + "\nreport"),
-                    comment(marker("security", "APPROVE") + "\nreport")]
+        comments = reviewed("codex")
     return {
         "state": "OPEN", "headRefOid": HEAD, "author": {"login": author},
         "comments": comments, "reviews": reviews or [],
         "statusCheckRollup": checks if checks is not None else [{"name": "validate", "conclusion": "SUCCESS"}],
         "mergeStateStatus": merge_state, "body": body,
     }
+
+
+def reviewed(code, security=None):
+    """Code and security APPROVE markers whose second line names the reviewing family (routing-resolver.md 9)."""
+    return [comment(marker("code", "APPROVE") + f"\nReviewer: {code} model=synthetic\nreport"),
+            comment(marker("security", "APPROVE") + f"\nReviewer: {security or code} model=synthetic\nreport")]
+
+
+def fam(*authors, posted=()):
+    """`independent_families`' answer: the verified author families and the families with a posting record."""
+    return {"authors": tuple(authors), "posted": set(posted)}
 
 
 def run(data):
@@ -900,7 +910,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
     """docs/specs/afk-per-project.md D: outside a lease, with the recorded same-family security fallback, same-family
     markers count only with every condition (the strict lease that also ran them was removed in 0.3.3,
     docs/specs/afk-one-mode.md)."""
-    FAMILIES = dict(author="claude", code="claude", security="claude")
+    FAMILIES = fam("claude")
     LINE = "Reviewer: claude (same family as the author; no other family reachable)"
 
     def setUp(self):
@@ -1070,14 +1080,27 @@ class SameFamilyFallbackTest(unittest.TestCase):
         for lines in ([],  # no reading
                       [self.out[0]],  # antigravity has no evidence
                       [f"Quota codex/default: measured {iso(timedelta(hours=1))}; week 7d: 2% remaining, resets {iso(timedelta(days=1))}", self.out[1]],
-                      [f"Quota codex/default: measured {iso(timedelta(hours=-1))}; week 7d: 2% remaining, resets {iso(timedelta(days=1))}; "
-                       f"5h 5h: 50% remaining, resets {iso(timedelta(hours=2))}", self.out[1]],  # one pool still has room
                       [f"Quota codex/default: measured {iso(timedelta(hours=-1))}; week 7d: 2% remaining, resets {iso(timedelta(hours=-1))}", self.out[1]],
                       [f"Quota agy: rate-limit marker {iso(timedelta(hours=-3))}; out of quota until {iso(timedelta(hours=-1))} (advisory)", self.out[0]],
                       ["Quota: unverified (no reading)."]):
             with self.subTest(lines=[line[:40] for line in lines]):
                 self.out = lines
                 self.assertFalse(self.evaluate()[0])
+
+    def test_one_spent_window_is_evidence_as_it_is_for_routing(self):
+        # AC1 (routing audit HIGH 2): Codex at 5h 79% / weekly 2% is skipped by routing, so the same-family fallback
+        # it forces must accept it as out; before 0.3.5 every pool had to be below 10%, a dead end.
+        iso = self.iso
+        from datetime import timedelta
+        sys.path.insert(0, str(SCRIPT.parent))
+        import review_route
+        self.out = [f"Quota codex/default: measured {iso(timedelta(hours=-1))}; codex 5h: 79% remaining, resets "
+                    f"{iso(timedelta(hours=2))}; codex weekly: 2% remaining, resets {iso(timedelta(days=1))}", self.out[1]]
+        self.assertIn("codex", review_route.blocked_families(self.out))
+        ok, lines = self.evaluate()
+        self.assertTrue(ok, lines)
+        self.assertIn("ok    same-family review: outside a lease, by the recorded same-family security fallback: "
+                      "no other family reachable (antigravity, codex)", lines)
 
     def test_a_weekly_floor_suffix_neither_hides_nor_creates_evidence(self):
         iso = self.iso
@@ -1091,27 +1114,27 @@ class SameFamilyFallbackTest(unittest.TestCase):
     def test_the_fallback_runs_whatever_routing_picks(self):
         # Routing picks codex because codex has no reading: the fallback still runs and refuses.
         self.out = [self.out[1]]
-        ok, lines = self.evaluate(families=dict(author="claude", code="codex", security="codex"))
+        ok, lines = self.evaluate(families=fam("claude", posted={"codex"}))
         self.assertFalse(ok)
         self.assertIn("BLOCK same-family review: no evidence that codex is out", lines)
         self.assertFalse(any("different family" in line for line in lines), lines)
 
     def test_zcode_reviews_of_a_claude_pull_request_count_as_independent(self):
         ok, lines = mc.evaluate(self.data("Reviewer: zcode"), lambda who: who in WRITERS, adopted=False,
-                                independent=True, families=dict(author="claude", code="zcode", security="zcode"))
+                                independent=True, families=fam("claude", posted={"zcode"}))
         self.assertTrue(ok, lines)
-        self.assertNotIn("BLOCK independent reviews: author or reviewing family cannot be determined", lines)
+        self.assertIn("ok    independent code review: different family (zcode)", lines)
 
     def test_a_fallback_marker_without_the_flag_blocks(self):
         ok, lines = mc.evaluate(self.data(), lambda who: who in WRITERS, adopted=False, independent=True,
-                                families=dict(author="claude", code="codex", security="codex"))
+                                families=fam("claude", posted={"codex"}))
         self.assertFalse(ok)
         self.assertIn("BLOCK independent code review: a same-family fallback marker needs --fallback-family", lines)
 
     def test_a_fallback_marker_of_any_family_without_the_flag_blocks(self):
         # The refusal reads the one family list, `zcode` included.
         ok, lines = mc.evaluate(self.data(mc.fallback_line("zcode")), lambda who: who in WRITERS, adopted=False,
-                                independent=True, families=dict(author="claude", code="codex", security="codex"))
+                                independent=True, families=fam("claude", posted={"codex"}))
         self.assertFalse(ok)
         self.assertIn("BLOCK independent code review: a same-family fallback marker needs --fallback-family", lines)
 
@@ -1361,8 +1384,11 @@ class OpenLeaseFallbackTest(SameFamilyFallbackTest):
     def test_a_weekly_floor_suffix_neither_hides_nor_creates_evidence(self):
         pass
 
+    def test_one_spent_window_is_evidence_as_it_is_for_routing(self):
+        pass
+
     def test_the_fallback_runs_whatever_routing_picks(self):
-        ok, lines = self.evaluate(families=dict(author="claude", code="codex", security="codex"))
+        ok, lines = self.evaluate(families=fam("claude", posted={"codex"}))
         self.assertTrue(ok, lines)
 
     def test_partial_or_unknown_evidence_refuses(self):
@@ -1370,6 +1396,8 @@ class OpenLeaseFallbackTest(SameFamilyFallbackTest):
 
 
 class IndependentMergeTest(unittest.TestCase):
+    """docs/specs/routing-resolver.md decision 9: the family a counted marker names, with its posting record."""
+
     def evaluate(self, families, data=None):
         return mc.evaluate(data or pr(), lambda who: who in WRITERS, adopted=False,
                            independent=True, families=families)
@@ -1377,33 +1405,58 @@ class IndependentMergeTest(unittest.TestCase):
     def test_both_other_family_markers_pass_even_with_shared_login(self):
         for author, reviewer in (("claude", "codex"), ("codex", "antigravity"), ("antigravity", "claude")):
             with self.subTest(author=author, reviewer=reviewer):
-                ok, lines = self.evaluate(dict(author=author, code=reviewer, security=reviewer))
+                ok, lines = self.evaluate(fam(author, posted={reviewer}), pr(comments=reviewed(reviewer)))
                 self.assertTrue(ok, lines)
+                self.assertIn(f"ok    independent code review: different family ({reviewer})", lines)
 
     def test_either_same_family_marker_refuses(self):
         for code, security in (("codex", "codex"), ("codex", "claude"), ("claude", "codex")):
-            ok, lines = self.evaluate(dict(author="codex", code=code, security=security))
+            ok, lines = self.evaluate(fam("codex", posted={code, security}), pr(comments=reviewed(code, security)))
             self.assertFalse(ok)
             self.assertTrue(any("same family" in line for line in lines), lines)
 
+    def test_every_author_family_is_excluded(self):
+        ok, lines = self.evaluate(fam("claude", "codex", posted={"codex"}))
+        self.assertFalse(ok)
+        self.assertIn("BLOCK independent code review: same family as the pull request author", lines)
+        self.assertTrue(self.evaluate(fam("claude", "antigravity", posted={"codex"}))[0])
+
+    def test_the_marker_and_the_posting_record_must_agree(self):
+        # AC6: the named family needs an accepted review dispatch of that family at the head.
+        ok, lines = self.evaluate(fam("claude", posted={"antigravity"}))
+        self.assertFalse(ok)
+        self.assertIn("BLOCK independent code review: no accepted codex review dispatch at this head in the local "
+                      "ledger", lines)
+        for second in ("report", "", "Reviewer: Codex", "Reviewer: \u0441odex", "Reviewer: codexx",
+                       "reviewer: codex", " Reviewer: codex"):
+            with self.subTest(second=second):
+                data = pr(comments=[comment(marker(kind, "APPROVE") + "\n" + second) for kind in ("code", "security")])
+                ok, lines = self.evaluate(fam("claude", posted={"codex"}), data)
+                self.assertFalse(ok)
+                self.assertTrue(any("names no reviewing family" in line for line in lines), lines)
+        for second in ("Reviewer: codex", "Reviewer: codex model=x", "Reviewer: codex; relayed by claude",
+                       "Reviewer: codex, relayed", "Reviewer: codex (relayed)"):
+            with self.subTest(second=second):
+                self.assertEqual(mc.reviewer_family(second), "codex")
+
     def test_unknown_family_refuses_and_normal_gate_is_unchanged(self):
-        for families in (None, {}, dict(author="codex", code="claude"),
-                         dict(author="unknown", code="claude", security="claude")):
+        for families in (None, {}, fam(), {"authors": ("unknown",), "posted": set()}, {"authors": ("codex",)},
+                         dict(author="codex", code="claude", security="claude")):
             self.assertFalse(self.evaluate(families)[0])
         self.assertTrue(run(pr())[0])
 
     def test_independence_never_replaces_current_head_reviews_or_checks(self):
-        families = dict(author="codex", code="claude", security="claude")
+        families = fam("claude", posted={"codex"})
+        self.assertTrue(self.evaluate(families)[0])
         self.assertFalse(self.evaluate(families, pr(comments=[]))[0])
         self.assertFalse(self.evaluate(families, pr(checks=[]))[0])
-        self.assertFalse(self.evaluate(families, pr(comments=[comment(marker("code", "APPROVE", OLD)),
-                                                            comment(marker("security", "APPROVE"))]))[0])
+        self.assertFalse(self.evaluate(families, pr(comments=[comment(marker("code", "APPROVE", OLD) + "\nReviewer: codex"),
+                                                            reviewed("codex")[1]]))[0])
 
     def test_cli_flag_prints_no_merge_ok_on_same_or_unknown_family(self):
         import contextlib
         import io
-        for families, status in ((None, 1), (dict(author="codex", code="codex", security="codex"), 1),
-                                 (dict(author="codex", code="claude", security="claude"), 0)):
+        for families, status in ((None, 1), (fam("codex", posted={"codex"}), 1), (fam("claude", posted={"codex"}), 0)):
             output = io.StringIO()
             with patch.object(mc, "gh", return_value=json.dumps(pr())), \
                  patch.object(mc, "adoption_at", return_value=(False, False)), \
@@ -1423,7 +1476,7 @@ class IndependentMergeTest(unittest.TestCase):
     def test_merge_ok_prints_the_receipt_line_only_when_one_was_recorded(self):
         import contextlib
         import io
-        families = dict(author="codex", code="claude", security="claude")
+        families = fam("claude", posted={"codex"})
         for recorded in (True, False):
             output = io.StringIO()
             with patch.object(mc, "gh", return_value=json.dumps(pr())), \
@@ -1446,71 +1499,28 @@ class IndependentMergeTest(unittest.TestCase):
         with patch.object(away_lease, "live_lease", return_value=None):
             self.assertFalse(away_lease.record_merge_ok("github.com/acme/demo", 7, "c" * 40, 1.0))
 
-    def test_resolver_uses_head_bound_author_and_the_families_routing_would_pick(self):
+    def test_resolver_reads_the_ledger_never_a_routing_pick(self):
+        # AC6: the answer comes from the author families and the posting records alone, so a quota reading or a role
+        # change between two runs cannot change the verdict for an unchanged comment.
         sys.path.insert(0, str(SCRIPT.parent))
         import review_route
-        import review_config
-        import quota_probe
-        status = patch.object(quota_probe, "status_lines", return_value=[])  # never the machine's real quota cache
-        status.start()
-        self.addCleanup(status.stop)
-        with patch.object(review_route, "author_family", return_value="codex") as author, \
-             patch.object(review_config, "host_text", return_value="synthetic"), \
-             patch.object(review_config, "present_families", return_value={"claude", "codex", "antigravity"}), \
-             patch.object(review_config, "read_roles", return_value={"code review": "claude", "security review": "antigravity"}), \
-             patch.object(review_config, "read_posting", return_value={}):
-            data = dict(pr(), baseRefOid=BASE)
-            self.assertEqual(mc.independent_families(data), dict(author="codex", code="claude", security="antigravity"))
-            self.assertEqual(author.call_args.kwargs, dict(base=BASE, head=HEAD))
-        with patch.object(review_route, "author_family", return_value="codex"), \
-             patch.object(review_config, "host_text", return_value="synthetic"), \
-             patch.object(review_config, "present_families", return_value={"claude", "codex"}), \
-             patch.object(review_config, "read_roles", return_value={"code review": "codex", "security review": "codex"}), \
-             patch.object(review_config, "read_posting", return_value={}):
-            # Roles that name the author's own family fall back to another present family, as routing does.
-            self.assertEqual(mc.independent_families(data), dict(author="codex", code="claude", security="claude"))
-        with patch.object(review_route, "author_family", return_value="codex"), \
-             patch.object(review_config, "host_text", return_value="synthetic"), \
-             patch.object(review_config, "present_families", return_value={"codex"}), \
-             patch.object(review_config, "read_roles", return_value={}), \
-             patch.object(review_config, "read_posting", return_value={}):
-            # With no other family present the pick is the author's own, so the independent check refuses it.
-            self.assertEqual(mc.independent_families(data), dict(author="codex", code="codex", security="codex"))
-        import quota_probe
-        with patch.object(review_route, "author_family", return_value="claude"), \
-             patch.object(review_config, "host_text", return_value="synthetic"), \
-             patch.object(review_config, "present_families", return_value={"claude", "codex"}), \
-             patch.object(review_config, "read_roles", return_value={"code review": "codex", "security review": "codex"}), \
-             patch.object(review_config, "read_posting", return_value={}), \
-             patch.object(quota_probe, "status_lines", return_value=["synthetic"]), \
-             patch.object(review_route, "blocked_families", return_value={"codex"}):
-            # A rate-limited assigned family changes the route exactly as review_route does: the author's own family.
-            self.assertEqual(mc.independent_families(data), dict(author="claude", code="claude", security="claude"))
-        from datetime import datetime, timedelta, timezone
-        stamp = lambda delta: (datetime.now(timezone.utc) + delta).strftime("%Y-%m-%dT%H:%M:%SZ")
-        floored = (f"Quota codex/default: measured {stamp(timedelta(hours=-1))}; week weekly: 12% remaining, "
-                   f"resets {stamp(timedelta(days=1))}; weekly floor 15%")
-        with patch.object(review_route, "author_family", return_value="claude"), \
-             patch.object(review_config, "host_text", return_value="synthetic"), \
-             patch.object(review_config, "present_families", return_value={"claude", "codex"}), \
-             patch.object(review_config, "read_roles", return_value={"code review": "codex", "security review": "codex"}), \
-             patch.object(review_config, "read_posting", return_value={}), \
-             patch.object(quota_probe, "status_lines", return_value=[floored]):
-            # Under its weekly floor but above 10%, codex can still review: the floor steers routing, not presence.
-            self.assertEqual(mc.independent_families(data), dict(author="claude", code="codex", security="codex"))
-        with patch.object(review_route, "author_family", side_effect=ValueError("unverified ledger author")):
+        data = dict(pr(), baseRefOid=BASE)
+        with patch.object(review_route, "author_families", return_value=("codex",)) as authors, \
+             patch.object(review_route, "posted_reviewers", return_value={"claude"}) as posted, \
+             patch.object(review_route, "route", side_effect=AssertionError("routing is not evidence")), \
+             patch.object(review_route, "review_states", side_effect=AssertionError("quota is not evidence")):
+            self.assertEqual(mc.independent_families(data), fam("codex", posted={"claude"}))
+            self.assertEqual(authors.call_args.kwargs, dict(base=BASE, head=HEAD))
+            posted.assert_called_once_with(HEAD)
+        with patch.object(review_route, "author_families", side_effect=ValueError("unverified ledger author")):
             self.assertIsNone(mc.independent_families(data))
-        with patch.object(review_route, "author_family", return_value="codex"), \
-             patch.object(review_config, "host_text", return_value=""):
-            self.assertIsNone(mc.independent_families(data))
-        for matrix in ("## Assignment matrix\n- Consent: no\n- Judge: host\n- claude: levels 1-5; roles code-review\n",
-                       "## Assignment matrix\n- Consent: yes (2026-11-09)\n- Judge: host\n- gemini: levels 1-5\n",
-                       "## Assignment matrix\n- Consent: yes (2026-11-09)\n- Judge: host\n- claude: levels 1-5; roles code-review\n"):
-            with self.subTest(matrix=matrix[-30:]), patch.object(review_route, "author_family", return_value="codex"), \
-                    patch.object(review_config, "host_text", return_value=matrix), \
-                    patch.object(review_config, "present_families", return_value={"claude", "codex", "antigravity"}), \
-                    patch.object(quota_probe, "status_lines", return_value=[]):
+        for answer in ((), ("gemini",)):
+            with patch.object(review_route, "author_families", return_value=answer), \
+                    patch.object(review_route, "posted_reviewers", return_value=set()):
                 self.assertIsNone(mc.independent_families(data))
+        with patch.object(review_route, "author_families", return_value=("codex",)), \
+                patch.object(review_route, "posted_reviewers", side_effect=OSError("ledger")):
+            self.assertIsNone(mc.independent_families(data))
 
 
 class LocalReceiptTest(unittest.TestCase):
@@ -1845,7 +1855,7 @@ class AutoMergeFlagTest(unittest.TestCase):
     """--auto-merge: AUTO-MERGE OK only on MERGE OK with the setting on; blocked keeps its own answer."""
 
     def main(self, data, *extra, setting=("on", "project"), receipt=None,
-             families={"author": "claude", "code": "codex", "security": "codex"},
+             families=fam("claude", posted={"codex"}),
              compare=lambda repo, base, head: ([{"filename": "x.py", "status": "modified"}], OLD)):
         data = dict(data, baseRefOid=OLD)
         out = __import__("io").StringIO()
@@ -1935,12 +1945,12 @@ class AutoMergeFlagTest(unittest.TestCase):
         self.assertEqual(self.main(pr(checks=mixed), "--auto-merge")[0], 0)
 
     def test_auto_merge_checks_independence_without_the_flag(self):
-        same = {"author": "claude", "code": "codex", "security": "claude"}
-        code, out, effective = self.main(pr(), "--auto-merge", families=same)
+        same = fam("claude", posted={"codex", "claude"})
+        code, out, effective = self.main(pr(comments=reviewed("codex", "claude")), "--auto-merge", families=same)
         self.assertEqual(code, 1, out)
         self.assertIn("BLOCK independent security review: same family", out)
         effective.assert_not_called()
-        self.assertEqual(self.main(pr(), families=same)[0], 0)  # the ordinary check does not ask for it
+        self.assertEqual(self.main(pr(comments=reviewed("codex", "claude")), families=same)[0], 0)  # not asked
         code, out, effective = self.main(pr(), "--auto-merge", families=None)
         self.assertNotEqual(code, 0, out)  # unknown families never pass
         effective.assert_not_called()

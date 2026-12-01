@@ -273,13 +273,16 @@ class RouteTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             route.route("claude", host(("claude",)), depleted)
 
-    def test_quota_view_freshness_follows_earliest_reset(self):
+    def test_quota_freshness_follows_earliest_reset_and_window(self):
+        # One freshness rule for routing and the merge check (quota_probe.fresh): every reset ahead, inside its window,
+        # measured no later than now (docs/specs/routing-resolver.md decision 2).
         now = qp.now()
-        for hours, reset, expected in ((2, -1, {}), (6, 1, {"codex": [{"session", "week"}]}), (9, 1, {"codex": [{"session", "week"}]}), (-1, 1, {})):
+        for hours, reset, expected in ((2, -1, "unknown"), (0.5, 1, "out"), (9, 1, "unknown"), (-1, 1, "unknown")):
             line = (f"Quota codex/default: measured {qp.stamp(now - timedelta(hours=hours))}; "
                     f"session 5h: 2% remaining, resets {qp.stamp(now + timedelta(hours=reset))}; "
                     f"week weekly: 2% remaining, resets {qp.stamp(now + timedelta(days=1))}")
-            self.assertEqual(route.quota_view([line], now), (set(), expected))
+            with self.subTest(hours=hours):
+                self.assertEqual(qp.quota_state([line], "codex", current=now), expected)
 
     def test_stale_and_future_quota_excludes_nothing(self):
         now = qp.now()
@@ -310,7 +313,10 @@ class RouteTest(unittest.TestCase):
         def line(remaining, window="weekly", floor=None):
             return (f"Quota claude/work: measured {qp.stamp(now)}; week-all {window}: {remaining}% remaining, "
                     f"resets {reset}" + (f"; weekly floor {floor}%" if floor else ""))
-        self.assertEqual(route.blocked_families([line(14, floor=15)], now), {"claude"})
+        # The floor is a routing preference: the install is a reserve, never out (routing-resolver.md decision 5).
+        self.assertEqual(route.blocked_families([line(14, floor=15)], now), set())
+        self.assertEqual(qp.quota_state([line(14, floor=15)], "claude", current=now), "reserve")
+        self.assertEqual(qp.quota_state([line(15, floor=15)], "claude", current=now), "ok")
         self.assertEqual(route.blocked_families([line(15, floor=15)], now), set())
         self.assertEqual(route.blocked_families([line(14)], now), set())
         self.assertEqual(route.blocked_families([line(14, window="5h", floor=15)], now), set())
@@ -380,11 +386,73 @@ class ModelQuotaTest(unittest.TestCase):
         text = matrix(code="antigravity", security="antigravity", navigator="codex")
         self.assertEqual(self.families(self.agy(argon=3, gemini=60), text), ("antigravity", "antigravity"))
         self.assertEqual(self.families(self.agy(argon=60, gemini=3), text), ("codex", "codex"))
-        self.assertEqual(route.blocked_families(self.agy(argon=3, gemini=60)), {"antigravity"})
+        # The family as a whole (the app, unset or default model) is out only when every pool is out.
+        self.assertEqual(route.blocked_families(self.agy(argon=3, gemini=60)), set())
+        self.assertEqual(route.blocked_families(self.agy(argon=3, gemini=3, claude_gpt=2)), {"antigravity"})
 
     def test_invalid_rule_routes_nothing(self):
         with self.assertRaises(ValueError):
             route.route("claude", host() + owner().replace("for code-review", "for reviewing"), [])
+
+
+class SharedQuotaTest(unittest.TestCase):
+    """docs/specs/routing-resolver.md: one quota decision for routing and the merge check's fallback evidence."""
+
+    def codex(self, five, weekly, floor=None):
+        now = qp.now()
+        return [f"Quota codex/default: measured {qp.stamp(now)}; codex 5h: {five}% remaining, resets "
+                f"{qp.stamp(now + timedelta(hours=2))}; codex weekly: {weekly}% remaining, resets "
+                f"{qp.stamp(now + timedelta(days=3))}" + (f"; weekly floor {floor}%" if floor else "")]
+
+    def test_one_spent_window_puts_codex_out_and_routing_goes_same_family(self):
+        # AC1: 5h 79% / weekly 2% is out (any pool the run spends), so a Claude author falls back to its own family.
+        lines = self.codex(79, 2)
+        self.assertEqual(qp.quota_state(lines, "codex"), "out")
+        self.assertEqual(route.blocked_families(lines), {"codex"})
+        rows = route.route("claude", host(("claude", "codex")) + matrix(code="codex", security="codex", navigator="claude"), lines)
+        self.assertEqual([r[0] for r in rows], ["claude", "claude"])
+        self.assertTrue(all(r[2].startswith("same-family") for r in rows))
+
+    def test_weekly_floor_is_a_reserve_used_before_same_family(self):
+        # AC2: weekly 12% under a 20% floor: reserve, picked before the author's own family, never out.
+        lines = self.codex(80, 12, floor=20)
+        self.assertEqual(qp.quota_state(lines, "codex"), "reserve")
+        self.assertEqual(route.blocked_families(lines), set())
+        rows = route.route("claude", host(("claude", "codex")) + matrix(code="codex", security="codex", navigator="claude"), lines)
+        self.assertEqual([r[0] for r in rows], ["codex", "codex"])
+        self.assertTrue(all(r[2].startswith("weekly-reserve") for r in rows))
+        # A family that is not held back still goes first.
+        rows = route.route("claude", host() + matrix(code="codex", security="codex", advisor="antigravity"), lines)
+        self.assertEqual([r[:1] + r[2:] for r in rows], [("antigravity", "capability-one-run-two-comments")] * 2)
+
+    def test_app_model_parity_with_route_pick(self):
+        # AC3: the app model's pool is unknown: out only when every pool is out, unknown when some are.
+        now = qp.now()
+        def agy(**pools):
+            body = "; ".join(f"{n.replace('_', '-')} 5h: {v}% remaining, resets {qp.stamp(now + timedelta(hours=1))}"
+                             for n, v in pools.items())
+            return [f"Quota agy/default: measured {qp.stamp(now)}; {body}"]
+        partly = agy(argon=3, gemini=60, claude_gpt=60)
+        self.assertEqual(route.model_state(partly, "antigravity", "app"), "unknown")
+        self.assertFalse(route.model_blocked(partly, "antigravity", "app"))
+        self.assertTrue(route.model_blocked(partly, "antigravity", "gemini-4-argon-high"))
+        spent = agy(argon=3, gemini=2, claude_gpt=1)
+        self.assertTrue(route.model_blocked(spent, "antigravity", "app"))
+        self.assertEqual(route.printed_model("antigravity", "app"), "app")
+        sys.path.insert(0, str(ROOT / "skills/delegate/scripts"))
+        import route_pick
+        self.assertIsNone(route_pick.install_labels("antigravity"))
+
+    def test_expected_installs_need_every_reading(self):
+        now = qp.now()
+        line = self.codex(50, 2)[0]
+        self.assertEqual(qp.quota_state([line], "codex", configured={"default"}), "out")
+        self.assertEqual(qp.quota_state([line], "codex", configured={"default", "other"}), "unknown")
+        self.assertEqual(qp.quota_state([], "codex", configured={"default"}), "unknown")
+        self.assertEqual(qp.quota_state([line], "zcode"), "unknown")
+        marker = (f"Quota codex: rate-limit marker {qp.stamp(now - timedelta(minutes=5))}; "
+                  f"out of quota until {qp.stamp(now + timedelta(hours=1))} (advisory)")
+        self.assertEqual(qp.quota_state([marker], "codex", configured={"default"}), "out")
 
 
 class LocalEvidenceTest(unittest.TestCase):
@@ -478,6 +546,42 @@ class LocalEvidenceTest(unittest.TestCase):
             route.author_family(self.checkout, json.dumps({"agent": "codex", "project": "synthetic"}), base=self.first)
         with self.assertRaisesRegex(ValueError, "trailers"):
             route.author_family(self.checkout, json.dumps({"head": head, "agent": "antigravity"}), base=self.second)
+
+    def test_bound_heads_establish_every_contributing_family(self):
+        # AC4/AC5: a Claude session bound its inner head, Codex bound the tip: both families wrote the range.
+        dr.write_data("ledger.jsonl", (json.dumps({"event": "bind", "ts": "t", "head": self.second, "agent": "claude-session"})
+                                       + "\n").encode())
+        self.git("commit", "--allow-empty", "-qm", "Claude part\n\nCo-Authored-By: Claude Opus 5.5 <noreply@example.com>")
+        inner = self.git("rev-parse", "HEAD").strip()
+        self.git("commit", "--allow-empty", "-qm", "Codex part\n\nCo-Authored-By: Codex <noreply@example.com>")
+        tip = self.git("rev-parse", "HEAD").strip()
+        ledger = "\n".join(json.dumps(r) for r in (
+            {"event": "bind", "ts": "t", "head": inner, "agent": "claude-session"},
+            {"event": "finish", "id": "d1", "ts": "t", "outcome": "deferred", "head": tip, "agent": "codex"}))
+        self.assertEqual(route.author_families(self.checkout, ledger, base=self.second), ("claude", "codex"))
+        with self.assertRaisesRegex(ValueError, "several"):
+            route.author_family(self.checkout, ledger, base=self.second)
+        rows = route.route(route.author_families(self.checkout, ledger, base=self.second),
+                           host() + matrix(code="codex", security="codex", advisor="antigravity"), [])
+        self.assertEqual([r[0] for r in rows], ["antigravity", "antigravity"])
+        # The head itself must be bound; a trailer of a family bound outside the range refuses.
+        with self.assertRaisesRegex(ValueError, "ledger author"):
+            route.author_families(self.checkout, ledger.splitlines()[0], base=self.second)
+        with self.assertRaisesRegex(ValueError, "trailers"):
+            route.author_families(self.checkout, ledger.splitlines()[1], base=self.second)
+
+    def test_posted_reviewers_need_an_accepted_review_at_the_head(self):
+        ledger = "\n".join(json.dumps(r) for r in (
+            {"event": "start", "id": "r1", "kind": "review", "agent": "codex"},
+            {"event": "finish", "id": "r1", "outcome": "accepted", "reviewed_head": HEAD},
+            {"event": "start", "id": "r2", "kind": "review", "agent": "subagent"},
+            {"event": "finish", "id": "r2", "outcome": "rejected", "reviewed_head": HEAD},
+            {"event": "start", "id": "r3", "kind": "implement", "agent": "antigravity"},
+            {"event": "finish", "id": "r3", "outcome": "accepted", "reviewed_head": HEAD},
+            {"event": "start", "id": "r4", "kind": "review", "agent": "claude-session"},
+            {"event": "finish", "id": "r4", "outcome": "accepted", "reviewed_head": "b" * 40}))
+        self.assertEqual(route.posted_reviewers(HEAD, ledger), {"codex"})
+        self.assertEqual(route.posted_reviewers("b" * 40, ledger), {"claude"})
 
     def test_spoofed_trailer_cannot_override_ledger(self):
         ledger = json.dumps({"head": self.second, "agent": "claude"})
