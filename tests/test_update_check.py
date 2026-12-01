@@ -414,7 +414,9 @@ class OnboardTest(unittest.TestCase):
         self.assertEqual(args[0], [sys.executable, '-I', str(self.plugin / 'scripts/check_open.py'), 'state'])
         self.assertEqual(kwargs['timeout'], 10)
         self.assertNotIn('shell', kwargs)
-        self.assertEqual(set(kwargs['env']) - set(u.run_env.BASE_NAMES), set())
+        # setUp turns metrics off (FNL_STATE_DIR set), so the child gets only FNL_METRICS=off beyond the base names.
+        self.assertEqual(set(kwargs['env']) - set(u.run_env.BASE_NAMES), {'FNL_METRICS'})
+        self.assertEqual(kwargs['env']['FNL_METRICS'], 'off')
         for missing in [['scripts/absent.py'], ['skills/fnl-x/scripts/absent.py']]:
             self.assertEqual(u.check_state(missing), 'unknown')
         with mock.patch.object(u, 'CHECK_TIMEOUT', 0.5), mock.patch.object(subprocess, 'Popen', REAL_POPEN):
