@@ -129,13 +129,16 @@ A `PreToolUse` hook on the `Bash` tool, in its own group in the user's Claude Co
 - It denies one Bash call only when the command matches a heavy pattern (the section's list, else the built-in default
   list in part B) and is not wrapped in that form. The denial is one fixed message that names the script. Anything it
   cannot classify with certainty is allowed.
-- Matching is on the command string in memory. The command text is never stored, logged, sent or put in an event. It reads only the canonical host config, ignores a repository file, and allows on every error.
+- Matching is on the command string in memory. The command text is never stored, logged, sent or put in an event. To decide, it reads only the canonical host config, ignores a repository file, and allows on every error.
+- Denial record (from 0.3.5; owner decision 4, 01/12/2026; design in the Gate denials section of `docs/specs/dashboard-metrics.md`): after the deny message is fully written, and only when metrics consent is recorded, `FNL_METRICS` is not `off` and `FNL_STATE_DIR` is unset, it calls `fnl_metrics.record_gate_denial()` under its own 0.3-second bound inside the 2-second limit. That writer reads only the canonical consent record and appends one fixed `heavy_job` line (outcome `denied`, result `gate`, session id `cli`, repository code `00000000`, the time) to the month's event file in the existing `<data root>/state` folder. It reads no repository file or `.git` metadata, creates no folder and writes no other file, including no error counter. A slow or failed write never changes the answer; an allowed call records nothing.
 - It never denies another tool, a prompt, a session start or the user's own stop, and never edits or runs the command.
 - Limits: it cannot see work started by a tool other than Bash, by a script a command calls, or by Codex or Antigravity; those rely on the rules in part C.
 - Acceptance (synthetic payloads, in-process, no real heavy work): denied when on: `docker compose up`. Allowed:
   `python3 -I /abs/skills/delegate/scripts/heavy_run.py run --label t -- docker compose up --abort-on-container-exit`, the same with
   `run_env.py --` in front, the direct-executable form, a non-heavy command, gate off, config unreadable and malformed
-  input. The hook script writes no file and prints nothing else.
+  input. The hook script prints nothing else. Without metrics consent, or with `FNL_METRICS=off` or `FNL_STATE_DIR` set, it writes no
+  file on any call. With consent, a denied call appends exactly one fixed `heavy_job` line with nothing from the command and writes
+  no other file, an allowed call writes nothing, and a recording that raises or stalls past its bound leaves the same deny bytes.
 
 ## Acceptance (behavior; tests use synthetic commands and fake readers, no real heavy work)
 
