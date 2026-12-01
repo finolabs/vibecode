@@ -773,6 +773,13 @@ class LocalEvidenceTest(unittest.TestCase):
         self.assertEqual(route.commit_parents(tree + parent + other + people + b"gpgsig x\n y\n\nm"),
                          [self.first, "b" * 40])
         self.assertEqual(route.commit_parents(tree + people + b"\n"), [])
+        # Round 19: an optional header whose name only starts with "tree" is valid, and an identity line must be whole.
+        self.assertEqual(route.commit_parents(tree + parent + people + b"tree-note x\n\nm"), [self.first])
+        for person in (b"author a\ncommitter a <a@x> 0 +0000\n", b"author a <a@x> 0 +0000\ncommitter a <a@x>\n",
+                       b"author a <a@x> now +0000\ncommitter a <a@x> 0 +0000\n",
+                       b"author a <a@x> 0 +0000 extra\ncommitter a <a@x> 0 +0000\n"):
+            with self.subTest(person=person), self.assertRaisesRegex(ValueError, "parents"):
+                route.commit_parents(tree + parent + person + b"\nm")
 
     def test_delta_reconstruction_counts_toward_the_budget(self):
         # Round-4 review of PR 418: the bytes a delta rebuilds are charged, not only the inflated ones.

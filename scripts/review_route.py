@@ -449,8 +449,12 @@ def commit_parents(commit):
         parents.append(parent)
         position += 1
     rest = lines[position:]
-    if (len(rest) < 2 or not rest[0].startswith(b"author ") or not rest[1].startswith(b"committer ")
-            or any(line.startswith((b"tree", b"parent")) for line in rest)):
+    # Identity lines as git writes them: `<name> <<email>> <seconds> <+|-hhmm>`. Later headers (optional ones such as
+    # gpgsig, mergetag or encoding, and continuation lines) are free, except another `tree` or `parent` header.
+    person = rb" [^<>\n]*<[^<>\n]*> [0-9]{1,19} [+-][0-9]{4}"
+    if (len(rest) < 2 or not re.fullmatch(rb"author" + person, rest[0])
+            or not re.fullmatch(rb"committer" + person, rest[1])
+            or any(line.split(b" ", 1)[0] in (b"tree", b"parent") for line in rest)):
         raise ValueError("malformed commit parents")
     return parents
 
