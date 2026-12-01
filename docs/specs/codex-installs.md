@@ -1,0 +1,40 @@
+# Extra Codex installs
+
+Status: accepted, 01/12/2026. Owner request: ship in 0.3.5. Rule amendment approved by the owner on 01/12/2026 ("Duyệt, 4 mỗi family": four per family).
+
+## Problem
+
+An extra Claude Code install (a command such as `claudework`: a shell function that sets `CLAUDE_CONFIG_DIR`) is first-class: the assignment matrix accepts `claude<suffix>`, the quota probe reads each listed Claude config folder under the user's own label, and `ledger.py start --install` records the install. An extra Codex install (a command such as `codexfinos`: a shell function that sets `CODEX_HOME` to a second folder, logged into another account) has none of this. `codex<suffix>` makes the whole matrix invalid, and the quota probe runs `codex app-server` only for the default install, so routing cannot tell two Codex accounts apart.
+
+## Decision
+
+Treat `codex<suffix>` exactly as `claude<suffix>` is treated, nothing more.
+
+## Acceptance
+
+- AC1: `## Assignment matrix` accepts an agent named `codex` plus 1 to 24 lowercase letters or digits (`codexfinos`), in every copy of `assignments.py`; `codex-x`, `codexFinos` and a 25-character suffix still make the matrix invalid.
+- AC2: `review_config.family_of('codexfinos')` is `codex`, so roles, review routing, parallel slots and merge independence count it as the Codex family.
+- AC3: `ledger.py start --install codexfinos` is accepted and recorded, and `--install codex-finos` refused, as for Claude installs; `delegate_env.py --family codex --codex-home <folder>` sets `CODEX_HOME` explicitly to that folder under the same directory checks as `--claude-config-dir`, refuses it for another family, and never passes `CODEX_HOME` through as an approved name. A shell function such as `codexfinos` sets `CODEX_HOME` itself and runs through the user's zsh, as `claudework` does.
+- AC6a: `matrix_setup.py choices` offers one `codex<name>` helper per `~/.codex-<name>` folder, and `candidates` lists `codex<suffix>` programs on `PATH`.
+- AC4: `quota_setup.py preview --agents codex --codex-home 'finos:/abs/path'` applies the same checks as `--claude-config` (absolute, owned by the user, not a symlink, not group- or world-writable, outside every git work tree, a label of 1 to 20 lowercase letters, digits or dashes, at most four Codex installs in all, the default `~/.codex` added as `default` when not listed and counted, apart from the four Claude installs) and records one `- Codex home: <label>: <path>` line per home.
+- AC5: `quota_probe.py read --family codex` runs `codex app-server` (same three messages) once per recorded home, with `CODEX_HOME` set to that folder and left unset for the default home, caching each reading under its label; `Quota codex/<label>:` status lines follow, and route picking reads `codex<suffix>`'s own label as it does for `claude<suffix>`.
+- AC6: `/setup` asks about extra Codex commands where it asks about extra Claude Code commands (delegation agents and quota).
+- AC7: the product docs listed in `CLAUDE.md` "Docs that describe the product" describe the above.
+
+## Rule change (gate)
+
+The quota probe's scoped exception in `CLAUDE.md` listed `codex app-server` for the default install only. The owner approved the amendment below on 01/12/2026, with four installs per family; it lands in the same pull request as the code.
+
+Amended "Commands" bullet, Codex clause (the rest unchanged):
+
+> and `codex app-server` limited to the `initialize` and `initialized` messages and the `account/rateLimits/read` request, ignoring every request the server sends, once for the default install and once per Codex home folder the user listed (owner decision, 01/12/2026; design in `docs/specs/codex-installs.md`; each absolute, owned by the user, not a symlink, not group- or world-writable and outside every git work tree, at most four Codex installs in all, the default included, counted apart from the Claude ones, cached under the user's own labels; `CODEX_HOME` is set explicitly to each listed folder and left unset for the default install, whose folder and login the program resolves itself).
+
+"Execution" and "Data" bullets: unchanged (the same executable, the same limits; the labels are already "the user's own labels").
+
+`PRIVACY.md` "Quota probe", second paragraph, amended:
+
+> That section lists selected agents, confirmed absolute executable and interpreter paths, labelled Claude config folders, labelled Codex home folders and any weekly floor you set per install (a family, your label and a percent). For the default Claude Code install, `CLAUDE_CONFIG_DIR` is left unset so the program resolves its own folder and login; it is set only to config folders the user listed. The same holds for Codex with `CODEX_HOME` and the Codex home folders the user listed: at most four Codex installs in all, the default included, counted apart from the four Claude installs. Each install starts with its usual configuration, including hooks, plugins and servers.
+
+## Not changed
+
+No new command, network call, stored field or hook. The default install keeps working with no new setup step; an existing `## Quota probe` section without `Codex home` lines reads as the default home alone.

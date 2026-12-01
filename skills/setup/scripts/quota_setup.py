@@ -95,6 +95,8 @@ def render(plan, confirmed=False):
                 lines.append(f"- Interpreter {agent}: {entry['interpreter']}")
         for label, path in plan["configs"].items():
             lines.append(f"- Claude config: {label}: {path}")
+        for label, path in plan["homes"].items():
+            lines.append(f"- Codex home: {label}: {path}")
         if plan["floors"]:
             lines.append("- Weekly floor: " + ", ".join(f"{name}={percent}" for name, percent in sorted(plan["floors"].items())))
     return "\n".join(lines) + "\n\n"
@@ -137,7 +139,29 @@ def validate_folders(folders):
         raise ValueError("config folder missing") from error
 
 
-def preview(agents, configs=None, off=False, floors=None):
+def listed(folders, default, family):
+    """Distinct folders of one family with the default install's folder first under `default` when not listed;
+    at most four in all, counted apart from the other family (owner decision, 01/12/2026)."""
+    unique = {}
+    for label, path in folders.items():
+        try:
+            os.path.samefile(path, path)
+            if any(os.path.samefile(path, previous) for previous in unique.values()):
+                continue
+        except FileNotFoundError as error:
+            raise ValueError("config folder missing") from error
+        unique[label] = path
+    if not any(os.path.samefile(path, default) for path in unique.values() if Path(default).exists()):
+        if "default" in unique:
+            raise ValueError("default label names another folder")
+        unique = {"default": default, **unique}
+    if len(unique) > qp.MAX_INSTALLS:
+        raise ValueError(f"more than {qp.MAX_INSTALLS} {family} installs")
+    validate_folders(unique)
+    return unique
+
+
+def preview(agents, configs=None, off=False, floors=None, homes=None):
     root = dr.consent_root()
     if root is None:
         raise ValueError("invalid data root")
@@ -145,28 +169,17 @@ def preview(agents, configs=None, off=False, floors=None):
         raise ValueError("agents")
     if off and floors:
         raise ValueError("off plan")
-    folders = dict(configs or {})
-    if any(qp.has_line_break(value) for pair in folders.items() for value in pair):
+    folders, codex = dict(configs or {}), dict(homes or {})
+    if any(qp.has_line_break(value) for pair in (*folders.items(), *codex.items()) for value in pair):
         raise ValueError("newline or carriage return in quota label or path")
     if "claude" in agents and not off:
-        unique = {}
-        for label, path in folders.items():
-            try:
-                os.path.samefile(path, path)
-                if any(os.path.samefile(path, previous) for previous in unique.values()):
-                    continue
-            except FileNotFoundError as error:
-                raise ValueError("config folder missing") from error
-            unique[label] = path
-        folders = unique
-        default = str(dr.account_home() / ".claude")
-        if not any(os.path.samefile(path, default) for path in folders.values() if Path(default).exists()):
-            if "default" in folders:
-                raise ValueError("default label names another folder")
-            folders = {"default": default, **folders}
-        validate_folders(folders)
+        folders = listed(folders, str(dr.account_home() / ".claude"), "Claude")
     elif folders:
         raise ValueError("Claude not selected")
+    if codex and ("codex" not in agents or off):
+        raise ValueError("Codex not selected")
+    if codex:
+        codex = listed(codex, str(dr.account_home() / ".codex"), "Codex")
     text = read_host()
     old = qp.section(text).splitlines()
     for agent in agents:
@@ -178,7 +191,7 @@ def preview(agents, configs=None, off=False, floors=None):
     plan = {"choice": "off" if off else "on", "date": qp.now().date().isoformat(),
             "created": qp.stamp(qp.now()), "root": str(root), "host_digest": hashlib.sha256(text.encode()).hexdigest(),
             "agents": {a: resolve_executable(a) for a in agents} if not off else {}, "configs": folders,
-            "floors": {} if off else dict(floors or {})}
+            "homes": codex, "floors": {} if off else dict(floors or {})}
     validate_plan(plan)
     replace_section(text, render(plan))
     value = digest(plan)
@@ -188,7 +201,7 @@ def preview(agents, configs=None, off=False, floors=None):
 
 
 def validate_plan(plan):
-    if not isinstance(plan, dict) or set(plan) != {"choice", "date", "created", "root", "host_digest", "agents", "configs", "floors"}:
+    if not isinstance(plan, dict) or set(plan) != {"choice", "date", "created", "root", "host_digest", "agents", "configs", "homes", "floors"}:
         raise ValueError("plan")
     if plan["choice"] not in {"on", "off"} or plan["root"] != str(dr.consent_root()):
         raise ValueError("choice or root changed")
@@ -197,16 +210,18 @@ def validate_plan(plan):
     qp.datetime.strptime(plan["date"], "%Y-%m-%d")
     if not qp.timedelta(0) <= qp.now() - qp.timestamp(plan["created"]) <= qp.timedelta(minutes=60):
         raise ValueError("preview expired; preview again")
-    agents, folders = plan["agents"], plan["configs"]
-    if isinstance(folders, dict) and any(isinstance(value, str) and qp.has_line_break(value) for pair in folders.items() for value in pair):
-        raise ValueError("newline or carriage return in quota label or path")
-    if not isinstance(agents, dict) or set(agents) - qp.SOURCES.keys() or not isinstance(folders, dict):
+    agents, folders, homes = plan["agents"], plan["configs"], plan["homes"]
+    for mapping in (folders, homes):
+        if isinstance(mapping, dict) and any(isinstance(value, str) and qp.has_line_break(value) for pair in mapping.items() for value in pair):
+            raise ValueError("newline or carriage return in quota label or path")
+    if (not isinstance(agents, dict) or set(agents) - qp.SOURCES.keys() or not isinstance(folders, dict)
+            or not isinstance(homes, dict)):
         raise ValueError("agents")
     floors = plan["floors"]
     if not isinstance(floors, dict) or not all(isinstance(k, str) and type(v) is int for k, v in floors.items()):
         raise ValueError("weekly floor")
     if plan["choice"] == "off":
-        if agents or folders or floors:
+        if agents or folders or homes or floors:
             raise ValueError("off plan")
         return
     if not agents:
@@ -233,9 +248,15 @@ def validate_plan(plan):
             raise ValueError("default install missing")
     elif folders:
         raise ValueError("Claude not selected")
+    if homes:
+        if "codex" not in agents:
+            raise ValueError("Codex not selected")
+        validate_folders(homes)
+        if not any(os.path.samefile(path, dr.account_home() / ".codex") for path in homes.values()):
+            raise ValueError("default install missing")
     if floors:
         value = ", ".join(f"{name}={percent}" for name, percent in sorted(floors.items()))
-        if qp.parse_floors(value, list(agents), folders) != floors:
+        if qp.parse_floors(value, list(agents), folders, homes) != floors:
             raise ValueError("weekly floor")
 
 
@@ -272,6 +293,7 @@ def main():
     parser.add_argument("action", choices=("preview", "apply"))
     parser.add_argument("--agents", nargs="*", choices=tuple(qp.SOURCES), default=[])
     parser.add_argument("--claude-config", action="append", default=[], metavar="LABEL:/ABS/PATH")
+    parser.add_argument("--codex-home", action="append", default=[], metavar="LABEL:/ABS/PATH")
     parser.add_argument("--weekly-floor", action="append", default=[], metavar="FAMILY/LABEL=PERCENT",
                         help="weekly quota left (10-95) below which that install counts as out of quota for routing")
     parser.add_argument("--off", action="store_true")
@@ -281,19 +303,20 @@ def main():
     args = parser.parse_args()
     try:
         if args.action == "preview":
-            folders = {}
-            for value in args.claude_config:
-                label, path = value.split(":", 1)
-                if label in folders:
-                    raise ValueError("duplicate label")
-                folders[label] = path
+            folders, homes = {}, {}
+            for target, values in ((folders, args.claude_config), (homes, args.codex_home)):
+                for value in values:
+                    label, path = value.split(":", 1)
+                    if label in target:
+                        raise ValueError("duplicate label")
+                    target[label] = path
             floors = {}
             for item in args.weekly_floor:
                 name, _, percent = item.partition("=")
                 if name in floors or not re.fullmatch(r"[0-9]{1,2}", percent):
                     raise ValueError("weekly floor")
                 floors[name] = int(percent)
-            plan, value = preview(args.agents, folders, args.off, floors)
+            plan, value = preview(args.agents, folders, args.off, floors, homes)
             if plan["choice"] == "on":
                 print(ON_DEMAND_CONSENT)
             print(render(plan), end="")

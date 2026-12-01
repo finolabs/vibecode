@@ -906,7 +906,7 @@ class QuotaTest(unittest.TestCase):
                 setup.preview(["agy"])
             plan = {"choice": "on", "date": "2026-11-05", "created": qp.stamp(qp.now()), "root": str(self.root),
                     "host_digest": setup.hashlib.sha256(b"").hexdigest(),
-                    "agents": {"agy": entry}, "configs": {}, "floors": {}}
+                    "agents": {"agy": entry}, "configs": {}, "homes": {}, "floors": {}}
             with self.assertRaisesRegex(ValueError, "wrong name"):
                 setup.validate_plan(plan)
 
@@ -1172,6 +1172,85 @@ class QuotaTest(unittest.TestCase):
             self.assertEqual(len(plan["configs"]), 4)
             setup.apply(plan, digest, True)
         self.assertEqual(len(qp.config()["claude"]["configs"]), 4)
+
+    def homes(self, count):
+        homes = {}
+        for i in range(count):
+            path = self.home / ("codexhome" + str(i))
+            path.mkdir(mode=0o700)
+            homes["finos" + str(i)] = str(path)
+        return homes
+
+    def test_setup_codex_homes_count_four_apart_from_claude(self):
+        # Owner decision 01/12/2026: at most four Codex installs in all, the default included, apart from Claude's four.
+        setup = self.setup_module()
+        self.fake("claude")
+        self.fake("codex")
+        (self.home / ".codex").mkdir(mode=0o700)
+        folders = {}
+        for i in range(3):
+            path = self.home / ("install" + str(i))
+            path.mkdir(mode=0o700)
+            folders["install" + str(i)] = str(path)
+        homes = self.homes(4)
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+            with self.assertRaisesRegex(ValueError, "more than 4 Codex installs"):
+                setup.preview(["claude", "codex"], folders, homes=homes)
+            with self.assertRaisesRegex(ValueError, "Codex not selected"):
+                setup.preview(["claude"], folders, homes={"finos0": homes["finos0"]})
+            homes.pop("finos3")
+            plan, digest = setup.preview(["claude", "codex"], folders, homes=homes)
+            self.assertEqual((len(plan["configs"]), len(plan["homes"])), (4, 4))
+            self.assertEqual(plan["homes"]["default"], str(self.home / ".codex"))
+            self.assertIn("- Codex home: finos0: " + homes["finos0"], setup.render(plan))
+            setup.apply(plan, digest, True)
+        recorded = qp.config()
+        self.assertEqual((len(recorded["claude"]["configs"]), len(recorded["codex"]["configs"])), (4, 4))
+        self.assertEqual(recorded["codex"]["configs"]["finos1"], homes["finos1"])
+
+    def test_codex_without_homes_keeps_the_default_install(self):
+        self.configure({"codex": self.fake("codex")})
+        self.assertEqual(qp.config()["codex"]["configs"], {"default": None})
+
+    def test_codex_home_runs_with_codex_home_set_and_default_unset(self):
+        entry = self.fake("codex")
+        (self.home / ".codex").mkdir(mode=0o700)
+        homes = self.homes(1)
+        entry["configs"] = {"default": str(self.home / ".codex"), **homes}
+        seen = []
+        def spawn(argv, **kwargs):
+            seen.append((argv[-1], kwargs["env"]))
+            raise OSError("stop")
+        with mock.patch.object(qp.subprocess, "Popen", side_effect=spawn), \
+                mock.patch.dict(os.environ, {"CODEX_HOME": "decoy"}, clear=True):
+            for label in ("finos0", "default"):
+                with self.assertRaises(OSError):
+                    qp.command("codex", entry, label)
+            with self.assertRaises(OSError):
+                qp.command("codex", dict(entry, configs={"default": None}), "default")
+        self.assertEqual([argv for argv, _ in seen], ["app-server"] * 3)
+        self.assertEqual(seen[0][1]["CODEX_HOME"], homes["finos0"])
+        self.assertNotIn("CODEX_HOME", seen[1][1])
+        self.assertNotIn("CODEX_HOME", seen[2][1])
+        self.assertNotIn("CLAUDE_CONFIG_DIR", seen[0][1])
+
+    def test_cache_and_floors_accept_codex_labels(self):
+        entry = self.fake("codex")
+        (self.home / ".codex").mkdir(mode=0o700)
+        entry["configs"] = {"default": str(self.home / ".codex"), **self.homes(1)}
+        self.configure({"codex": entry})
+        body = dr.read_data("host.md").decode()
+        body += "".join(f"- Codex home: {label}: {path}\n" for label, path in entry["configs"].items())
+        dr.write_data("host.md", (body + "- Weekly floor: codex/finos0=20\n").encode())
+        self.assertEqual(set(qp.config()["codex"]["configs"]), {"default", "finos0"})
+        self.assertEqual(qp.weekly_floors(), {"codex/finos0": 20})
+        group = {"name": "codex", "window": "7d", "remaining_fraction": 0.5, "reset_time": qp.stamp(MEASURED + qp.timedelta(days=1))}
+        reading = {"measured": qp.stamp(MEASURED), "source": qp.SOURCES["codex"], "groups": [group]}
+        with qp.state_folder(create=True) as folder:
+            qp.write_json(folder, "quota.json", {"codex": {"default": reading, "finos0": reading}})
+            self.assertEqual(set(qp.read_cache(folder)["codex"]), {"default", "finos0"})
+            qp.write_json(folder, "quota.json", {"agy": {"other": dict(reading, source=qp.SOURCES["agy"])}})
+            self.assertEqual(qp.read_cache(folder), {})
 
     def test_setup_fenced_example_is_preserved(self):
         setup = self.setup_module()

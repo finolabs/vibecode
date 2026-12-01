@@ -236,7 +236,7 @@ def canonical_config():
         if "\0" in section(guarded):
             raise ValueError("line break in quota config")
         body = section(text)
-        values, folders = {}, {}
+        values, folders, homes = {}, {}, {}
         for line in body.splitlines():
             if not line.strip():
                 continue
@@ -244,11 +244,12 @@ def canonical_config():
             if not match:
                 raise ValueError("config")
             key, value = match.groups()
-            if key == "Claude config":
+            if key in ("Claude config", "Codex home"):
+                target = folders if key == "Claude config" else homes
                 label, path = value.split(": ", 1)
-                if not LABEL.fullmatch(label) or label in folders:
+                if not LABEL.fullmatch(label) or label in target:
                     raise ValueError("label")
-                folders[label] = path
+                target[label] = path
             elif key in values:
                 raise ValueError("duplicate")
             else:
@@ -260,12 +261,13 @@ def canonical_config():
         if not agents or len(set(agents)) != len(agents) or set(agents) - SOURCES.keys():
             raise ValueError("agents")
         allowed = {"Quota probe", "Date", "Agents", "Weekly floor"} | {f"{kind} {a}" for a in agents for kind in ("Executable", "Resolved", "Resolved digest", "Interpreter")}
-        if set(values) - allowed or ("claude" in agents and not 1 <= len(folders) <= 4) or (folders and "claude" not in agents):
+        if (set(values) - allowed or ("claude" in agents and not 1 <= len(folders) <= MAX_INSTALLS)
+                or (folders and "claude" not in agents) or len(homes) > MAX_INSTALLS or (homes and "codex" not in agents)):
             raise ValueError("config")
-        if len(set(folders.values())) != len(folders):
+        if len(set(folders.values())) != len(folders) or len(set(homes.values())) != len(homes):
             raise ValueError("duplicate folder")
         if "Weekly floor" in values:
-            parse_floors(values["Weekly floor"], agents, folders)
+            parse_floors(values["Weekly floor"], agents, folders, homes)
         result = {}
         for agent in agents:
             if "Resolved " + agent not in values:
@@ -279,8 +281,9 @@ def canonical_config():
             for path in [executable, *([interpreter] if interpreter else [])]:
                 if not Path(path).is_absolute():
                     raise ValueError("absolute executable")
-            result[agent] = {"executable": executable, "interpreter": interpreter,
-                             "configs": folders if agent == "claude" else {"default": None}}
+            # Codex homes (owner decision, 01/12/2026): a section without any keeps the default home alone.
+            configs = folders if agent == "claude" else homes if agent == "codex" and homes else {"default": None}
+            result[agent] = {"executable": executable, "interpreter": interpreter, "configs": configs}
             result[agent]["resolved"] = values["Resolved " + agent]
         return result
     except (OSError, ValueError, KeyError, UnicodeError):
@@ -290,10 +293,11 @@ def canonical_config():
 FLOOR = re.compile(r"(claude|codex|agy)/([A-Za-z0-9_-]{1,32})=([0-9]{1,2})")
 
 
-def parse_floors(value, agents, folders):
+def parse_floors(value, agents, folders, homes=None):
     """{"<family>/<label>": percent} from a `Weekly floor` value such as `claude/work=15, codex/default=20`.
 
-    Each install names a recorded agent (a Claude label from `Claude config`, `default` for the others) once, with a
+    Each install names a recorded agent (a Claude label from `Claude config`, a Codex label from `Codex home`, else
+    `default`) once, with a
     whole percent of weekly quota remaining from 10 to 95: below it the install counts as out of quota for routing."""
     floors = {}
     for item in value.split(", "):
@@ -301,7 +305,7 @@ def parse_floors(value, agents, folders):
         if not match:
             raise ValueError("weekly floor")
         family, label, percent = match[1], match[2], int(match[3])
-        known = folders if family == "claude" else {"default": None}
+        known = folders if family == "claude" else homes if family == "codex" and homes else {"default": None}
         if family not in agents or label not in known or not 10 <= percent <= 95 or f"{family}/{label}" in floors:
             raise ValueError("weekly floor")
         floors[f"{family}/{label}"] = percent
@@ -322,7 +326,8 @@ def weekly_floors():
         recorded = canonical_config()
         agents = list(recorded)
         folders = recorded.get("claude", {}).get("configs", {})
-        return parse_floors(values["Weekly floor"], agents, folders)
+        homes = recorded.get("codex", {}).get("configs", {})
+        return parse_floors(values["Weekly floor"], agents, folders, homes)
     except (OSError, ValueError, KeyError, UnicodeError):
         return {}
 
@@ -554,10 +559,10 @@ def read_cache(folder, repair=False):
         if not isinstance(data, dict) or data.keys() - SOURCES.keys():
             raise ValueError("cache")
         for agent, labels in data.items():
-            if not isinstance(labels, dict) or not 1 <= len(labels) <= (4 if agent == "claude" else 1):
+            if not isinstance(labels, dict) or not 1 <= len(labels) <= (MAX_INSTALLS if agent in ("claude", "codex") else 1):
                 raise ValueError("labels")
             for label, entry in labels.items():
-                if not LABEL.fullmatch(label) or (agent != "claude" and label != "default"):
+                if not LABEL.fullmatch(label) or (agent not in ("claude", "codex") and label != "default"):
                     raise ValueError("label")
                 if set(entry) != {"measured", "source", "groups"} or entry["source"] != SOURCES[agent]:
                     raise ValueError("entry")
@@ -643,7 +648,7 @@ def due(configs, cache, delays, current, max_age=MIN_AGE):
     return result
 
 
-def environment(entry, config_path=None):
+def environment(entry, config_path=None, name="CLAUDE_CONFIG_DIR"):
     folders = [str(Path(entry["interpreter"]).parent)] if entry.get("interpreter") else []
     folders.append(str(Path(entry.get("resolved", entry["executable"])).parent))
     env = {"HOME": str(dr.account_home()), "PATH": ":".join(dict.fromkeys([*folders, *SYSTEM_PATH.split(":")])),
@@ -652,7 +657,7 @@ def environment(entry, config_path=None):
            # A probe runs no model turn: the afk stop and permission hooks must never answer in it.
            "FNL_AFK_STOP": "off", "FNL_AFK_PERMIT": "off", "FNL_PROOF_NUDGE": "off"}
     if config_path is not None:
-        env["CLAUDE_CONFIG_DIR"] = config_path
+        env[name] = config_path
     return env
 
 
@@ -671,16 +676,18 @@ def working_folder():
 def command(agent, entry, label):
     argv = checked_executable(agent, entry)
     folder = None
-    if agent == "claude":
+    # Each listed Claude config folder or Codex home runs with its variable set explicitly; the default install's
+    # folder (`~/.claude`, `~/.codex`) leaves it unset, so the program resolves its own folder and login.
+    if agent in ("claude", "codex") and entry["configs"].get(label) is not None:
         validate_configs(entry["configs"])
         folder = entry["configs"][label]
-        if os.path.samefile(folder, dr.account_home() / ".claude"):
+        if os.path.samefile(folder, dr.account_home() / (".claude" if agent == "claude" else ".codex")):
             folder = None
     argv += ["app-server"] if agent == "codex" else ["-p", "/usage", "--output-format", "json"]
     with working_folder() as cwd:
         process = subprocess.Popen(argv, stdin=subprocess.PIPE if agent == "codex" else subprocess.DEVNULL,
                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=cwd,
-                                   env=environment(entry, folder), start_new_session=True, close_fds=True)
+                                   env=environment(entry, folder, "CODEX_HOME" if agent == "codex" else "CLAUDE_CONFIG_DIR"), start_new_session=True, close_fds=True)
         try:
             selector = selectors.DefaultSelector()
             selector.register(process.stdout, selectors.EVENT_READ)
