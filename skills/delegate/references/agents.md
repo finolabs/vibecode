@@ -8,8 +8,9 @@ Common to every headless dispatch: first lint the saved brief with `brief_check.
 
 The wrapper is called only by these dispatch forms, never by a hook. `run_env.py` builds only
 `PATH`, `HOME`, `LANG`, `TMPDIR`, `FNL_DISPATCH_ID` and the canonical host section's approved names.
-For a second Claude install, pass `--claude-config-dir <absolute folder>` before `--`; the form chooses
-that value explicitly, never inherits it. Put the hard-cap wrapper **after** `delegate_env.py --family <family> --`
+For a second Claude install, pass `--claude-config-dir <absolute folder>` before `--`, and for a second
+Codex install `--codex-home <absolute folder>` (sets `CODEX_HOME`); the form chooses that value explicitly,
+never inherits it. Put the hard-cap wrapper **after** `delegate_env.py --family <family> --`
 so the timer and agent both receive the allowlist. `brief_check.py <brief>` must succeed before any form starts.
 Use `log_scan.py show <log>` to read results; never read a raw log first (advisory, agent judgment).
 
@@ -41,7 +42,7 @@ A delegate the coordinator cannot reach is **unavailable** for routing; record i
 
 Every host has its own subagents (Claude Code's Agent tool, Codex agents, Antigravity agents). Use them for advisors, committee members and read-only lookups, whose results come back into the coordinator's turn. They never own an implementation task: their work and state disappear with the turn.
 
-`delegate_env.py --claude-config-dir` accepts only an absolute user-owned directory with no `..` or
+`delegate_env.py --claude-config-dir` and `--codex-home` accept only an absolute user-owned directory with no `..` or
 symlink components, no group/world write permission and no git work tree at it or an ancestor, matching
 the quota probe's directory checks. Refusal (including parsing) exits 125; child exit 2 stays 2.
 Other child codes pass through except 125 and signal termination, which map to 1 to keep refusal distinct.

@@ -31,6 +31,11 @@ class Parser(argparse.ArgumentParser):
 
 
 def names_from_host(text, family):
+    return parse_section(text, family)[0]
+
+
+def parse_section(text, family):
+    """(approved names for `family`, whether the active section holds the legacy `- codex: CODEX_HOME` row)."""
     if family not in FAMILIES:
         raise ValueError('refused family')
     # Documentation is never an opt-in; unterminated comments fail closed.
@@ -48,16 +53,29 @@ def names_from_host(text, family):
     text = ''.join(parts)
     if '-->' in text:
         raise ValueError('invalid environment section')
-    lines = text.splitlines()
+    # A fenced example is documentation too: its lines are neither headings nor rows (an unclosed fence runs to the
+    # end, so nothing after it is read as a setting).
+    lines, fence = [], None
+    for line in text.splitlines():
+        marker = re.match(r' {0,3}(`{3,}|~{3,})', line)
+        if fence is None and marker:
+            fence = marker[1]
+        elif fence is not None and marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) \
+                and not line.strip()[len(marker[1]):].strip():
+            fence = None
+        elif fence is None:
+            lines.append(line)
+            continue
+        lines.append('')
     headings = [i for i, line in enumerate(lines) if line.rstrip() == '## Delegate environment']
     if not headings:
-        return []
+        return [], False
     if len(headings) != 1:
         raise ValueError('duplicate section')
     begin = headings[0] + 1
     end = next((i for i in range(begin, len(lines)) if lines[i].startswith('## ')), len(lines))
     names = {f: [] for f in FAMILIES}
-    empty = set()
+    empty, legacy = set(), False
     for line in lines[begin:end]:
         if not line.strip():
             continue
@@ -65,30 +83,47 @@ def names_from_host(text, family):
         if not match:
             raise ValueError('invalid environment section')
         agent, name, approval = match.groups()
+        if agent == 'codex' and name == 'CODEX_HOME':
+            if legacy or 'codex' in empty:
+                raise ValueError('duplicate environment name')
+            legacy = True  # legacy pass-through row: `environment` migrates it to the checked folder form
+            continue
         if name == 'none':
             if agent in empty or names[agent] or approval:
                 raise ValueError('duplicate environment name')
             empty.add(agent)
             continue
         run_env.validate_name(name)
-        if agent in empty or name in names[agent] or name in (*run_env.BASE_NAMES, 'CLAUDE_CONFIG_DIR'):
+        if agent in empty or name in names[agent] or name in (*run_env.BASE_NAMES, 'CLAUDE_CONFIG_DIR', 'CODEX_HOME'):
             raise ValueError('duplicate environment name')
         if run_env.SENSITIVE.search(name) and not approval:
             raise ValueError('missing individual approval')
         names[agent].append(name)
-    return names[family]
+    if legacy and 'codex' in empty:
+        raise ValueError('duplicate environment name')
+    return names[family], legacy
 
 
-def environment(family, source=None, host_text=None, config_dir=None):
+def environment(family, source=None, host_text=None, config_dir=None, codex_home=None):
     if host_text is None:
         try:
             host_text = dr.read_data('host.md').decode('utf-8')
         except FileNotFoundError:
             host_text = ''
-    names = names_from_host(host_text, family)
+    names, legacy = parse_section(host_text, family)
+    if family == 'codex' and codex_home is None and legacy:
+        # Migration (review of PR 420): a `- codex: CODEX_HOME` row once passed the variable through unchecked. It now
+        # selects the inherited folder through the checked folder form, as `--codex-home` does; other families ignore it.
+        inherited = (os.environ if source is None else source).get('CODEX_HOME')
+        if inherited:
+            codex_home = inherited
     if config_dir is not None and family != 'claude':
         raise ValueError('refused config directory')
+    if codex_home is not None and family != 'codex':
+        raise ValueError('refused config directory')
     explicit = {'CLAUDE_CONFIG_DIR': config_dir} if config_dir is not None else {}
+    if codex_home is not None:
+        explicit['CODEX_HOME'] = codex_home
     if family == 'claude':
         # A headless child is not a lease session: its coordinator keeps the lease and checks its work, so the afk stop
         # and permission hooks and the proof nudge stay off in it (owner decision, 19/11/2026); a Stop hook that fires
@@ -128,13 +163,14 @@ def main():
     parser = Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--family', required=True, choices=FAMILIES)
     parser.add_argument('--claude-config-dir')
+    parser.add_argument('--codex-home')
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     argv = args.command[1:] if args.command[:1] == ['--'] else args.command
     try:
         if not argv:
             raise ValueError('missing command')
-        env = environment(args.family, config_dir=args.claude_config_dir)
+        env = environment(args.family, config_dir=args.claude_config_dir, codex_home=args.codex_home)
         prepare_logs()
         # The brief travels in argv; a piped stdin that never closes makes `codex exec` wait for EOF forever.
         code = subprocess.call(argv, env=env, stdin=subprocess.DEVNULL)

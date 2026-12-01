@@ -69,8 +69,8 @@ def environment(source=None, names=(), explicit=None):
         if name in HOOK_SWITCHES and value == 'off':
             result[name] = 'off'  # A switch may only turn a plugin hook off in the child, never on.
             continue
-        # Only the Claude command form selects a login directory explicitly.
-        if name != 'CLAUDE_CONFIG_DIR':
+        # Only the Claude and Codex command forms select a login directory explicitly.
+        if name not in ('CLAUDE_CONFIG_DIR', 'CODEX_HOME'):
             raise ValueError('refused explicit environment setting')
         checked_config_dir(value)
         result[name] = str(value)

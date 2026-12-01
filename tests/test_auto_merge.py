@@ -7,6 +7,7 @@ import io
 import json
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -272,6 +273,343 @@ class RecordTest(unittest.TestCase):
         code, out, _ = self.record(self.merged())
         self.assertEqual(code, 1, out)
         self.assertEqual(self.log.read_text(), "not json\n")
+
+
+# Shared binding fixtures (docs/specs/dashboard-metrics.md, "Repository binding"); test_merge_check.py stubs the
+# binding and these drive it for real.
+SCOPE = ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0",
+         "GIT_CONFIG_VALUE_0", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG", "XDG_CONFIG_HOME", "GIT_DIR", "GIT_WORK_TREE",
+         "GIT_COMMON_DIR")
+REWRITE = '[url "https://github.com/other/"]\n\tinsteadOf = https://github.com/acme/\n'
+
+
+def make_checkout(root, url="https://github.com/acme/demo.git", push=None, extra=""):
+    for folder in ("info", "objects", "refs/heads"):
+        (root / ".git" / folder).mkdir(parents=True, exist_ok=True)
+    (root / ".git/HEAD").write_text("ref: refs/heads/main\n")
+    (root / ".git/config").write_text('[core]\n\tbare = false\n[remote "origin"]\n\turl = %s\n%s'
+                                      '\tfetch = +refs/heads/*:refs/remotes/origin/*\n%s'
+                                      % (url, '\tpushurl = %s\n' % push if push else '', extra))
+
+
+class BindingCase(unittest.TestCase):
+    """A temporary account, a fixture checkout and an environment with no Git scope variable and the test's HOME."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name).resolve()
+        self.home = account(self, self.base / "home")
+        self.data = self.home / ".finolabs/vibecode"
+        self.data.mkdir(parents=True)
+        self.addCleanup(mock.patch.stopall)
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("GIT_") and k not in ("XDG_CONFIG_HOME", "FNL_METRICS", "FNL_STATE_DIR")}
+        env["HOME"] = str(self.home)
+        mock.patch.dict(os.environ, env, clear=True).start()
+        self.am = module("auto_merge_binding", SCRIPTS / "auto_merge.py")
+        self.repo = self.base / "demo"
+        make_checkout(self.repo)
+        self.git = self.am.trusted_git()
+
+    def need_git(self):
+        if self.git is None:
+            self.skipTest("the platform's fixed git (%s) is absent or not trusted here" % self.am.git_candidate())
+
+    def system_rewrites(self):
+        done = subprocess.run([self.git, "config", "--system", "--get-regexp", "insteadof"], capture_output=True,
+                              text=True, env={"PATH": "/usr/bin:/bin", "HOME": str(self.home)}, check=False)
+        return bool(done.stdout.strip())
+
+    def bound(self, cwd=None):
+        return self.am.merge_binding("acme/demo", str(cwd or self.repo))
+
+
+class MergeBindingTest(BindingCase):
+    def test_fixture_checkouts(self):
+        self.need_git()
+        if self.system_rewrites():
+            self.skipTest("the system git config rewrites URLs (git config --system --get-regexp insteadof)")
+        self.assertTrue(self.bound())
+        self.assertTrue(self.am.merge_binding("ACME/Demo", str(self.repo)))
+        cases = {
+            "local insteadOf": lambda: make_checkout(self.repo, extra=REWRITE),
+            "global insteadOf": lambda: (self.home / ".gitconfig").write_text(REWRITE),
+            "xdg-path insteadOf": lambda: ((self.home / ".config/git").mkdir(parents=True, exist_ok=True),
+                                           (self.home / ".config/git/config").write_text(REWRITE)),
+            "push url elsewhere": lambda: make_checkout(self.repo, push="https://github.com/acme/fork.git"),
+            "another repository": lambda: make_checkout(self.repo, url="https://github.com/acme/other.git"),
+        }
+        for name, prepare in cases.items():
+            with self.subTest(name):
+                make_checkout(self.repo)
+                for path in (self.home / ".gitconfig", self.home / ".config/git/config"):
+                    if path.exists():
+                        path.unlink()
+                prepare()
+                self.assertFalse(self.bound())
+        outside = self.base / "plain"
+        outside.mkdir()
+        self.assertFalse(self.bound(outside))
+
+    def test_scope_variables_refuse_before_any_git(self):
+        for name in SCOPE:
+            with self.subTest(name), mock.patch.dict(os.environ, {name: "x"}), \
+                    mock.patch.object(self.am.subprocess, "run", side_effect=AssertionError("git ran")) as run, \
+                    mock.patch.object(self.am.store, "identity", side_effect=AssertionError("read")) as ident:
+                self.assertFalse(self.bound())
+                run.assert_not_called()
+                ident.assert_not_called()
+
+    def test_a_checkout_local_git_never_runs(self):
+        marker = self.base / "ran"
+        script = "#!/bin/sh\necho x > %s\nexit 0\n" % marker
+        outside = self.base / "outbin"
+        for folder in (self.repo, self.repo / "sub", outside):
+            folder.mkdir(exist_ok=True)
+            (folder / "git").write_text(script)
+            os.chmod(folder / "git", 0o755)
+        (self.repo / "linkbin").symlink_to(outside)
+        here = os.getcwd()
+        os.chdir(self.repo)
+        self.addCleanup(os.chdir, here)
+        rest = "/usr/bin:/bin"
+        for entries in ([str(self.repo / "sub")], ["sub"], ["."], [""], [str(self.repo / "linkbin")]):
+            with self.subTest(entries=entries), mock.patch.dict(os.environ, {"PATH": ":".join(entries + [rest])}):
+                self.assertEqual(self.bound(), self.git is not None and not self.system_rewrites())
+                self.assertFalse(marker.exists())
+                self.assertEqual(self.am.trusted_git(), self.git)
+                self.assertIn(self.am.git_candidate(), (self.am.GIT_DARWIN, self.am.GIT_OTHER))
+
+    def test_binding_origin_environment_is_exact(self):
+        answer = subprocess.CompletedProcess([], 0, stdout="https://github.com/acme/demo.git\n", stderr="")
+        with mock.patch.dict(os.environ, {"GIT_TRACE2_EVENT": "/tmp/x", "SECRET_LIKE": "y"}), \
+                mock.patch.object(self.am.subprocess, "run", return_value=answer) as run:
+            self.assertEqual(self.am.binding_origin(self.repo, "/fixed/git"), ("acme", "demo"))
+        self.assertEqual(run.call_count, 2)
+        for call, mode in zip(run.call_args_list, ([], ["--push"])):
+            self.assertEqual(call.args[0], ["/fixed/git", "-c", "core.fsmonitor=false", "-C", str(self.repo), "remote",
+                                            "get-url", *mode, "--all", "origin"])
+            self.assertEqual(call.kwargs["env"], {"PATH": "/usr/bin:/bin", "HOME": str(self.home), "GIT_TRACE2": "0",
+                                                  "GIT_TRACE2_EVENT": "0", "GIT_TRACE2_PERF": "0"})
+
+    def test_trace2_targets_in_the_global_config_write_nothing(self):
+        self.need_git()
+        if self.system_rewrites():
+            self.skipTest("the system git config rewrites URLs")
+        traces = [self.base / name for name in ("event", "normal", "perf")]
+        (self.home / ".gitconfig").write_text("[trace2]\n\teventTarget = %s\n\tnormalTarget = %s\n\tperfTarget = %s\n"
+                                              % tuple(traces))
+        self.assertEqual(self.am.binding_origin(self.repo, self.git), ("acme", "demo"))
+        self.assertTrue(self.bound())
+        for path in traces:
+            self.assertFalse(path.exists(), path)
+
+    def test_both_writers_agree_on_every_fixture(self):
+        sys.path.insert(0, str(SCRIPTS))
+        import fnl_metrics
+        import merge_check
+        fnl_metrics.write_consent(90)
+        state = self.data / "state"
+
+        def written():
+            lines = []
+            for path in state.glob("events-*.jsonl"):
+                lines += [json.loads(line) for line in path.read_text().splitlines()]
+                path.unlink()
+            return lines
+
+        fixtures = {"plain": lambda: None, "local insteadOf": lambda: make_checkout(self.repo, extra=REWRITE),
+                    "global insteadOf": lambda: (self.home / ".gitconfig").write_text(REWRITE),
+                    "push elsewhere": lambda: make_checkout(self.repo, push="https://github.com/acme/fork.git"),
+                    "another repository": lambda: make_checkout(self.repo, url="https://github.com/acme/other.git")}
+        for name, prepare in fixtures.items():
+            with self.subTest(name):
+                make_checkout(self.repo)
+                if (self.home / ".gitconfig").exists():
+                    (self.home / ".gitconfig").unlink()
+                prepare()
+                with mock.patch("os.getcwd", return_value=str(self.repo)):
+                    merge_check.record_gate("acme/demo", "7", True, [], ["code", "security"], "plain")
+                    self.am.record_merge("acme/demo", 7, "owner")
+                events = written()
+                self.assertIn(len(events), (0, 2), events)
+                if events:
+                    self.assertEqual(sorted(e["event"] for e in events), ["merge", "merge_gate"])
+                    self.assertEqual({e["repo"] for e in events}, {fnl_metrics.repo_code(self.repo)})
+                expected = name == "plain" and self.git is not None and not self.system_rewrites()
+                self.assertEqual(bool(events), expected)
+
+
+class TrustedGitTest(BindingCase):
+    def candidate(self, path):
+        return mock.patch.object(self.am, "git_candidate", return_value=str(path))
+
+    def executable(self, folder, mode=0o755):
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / "git"
+        path.write_text("#!/bin/sh\nexit 0\n")
+        os.chmod(path, mode)
+        return path
+
+    def test_user_owned_candidates_are_never_chosen(self):
+        for path in (self.executable(self.base / "bin"), Path("/opt/homebrew/bin/git")):
+            with self.subTest(path=str(path)), self.candidate(path):
+                self.assertIsNone(self.am.trusted_git())
+        for platform in ("darwin", "linux"):
+            with mock.patch.object(sys, "platform", platform):
+                self.assertNotIn("homebrew", self.am.git_candidate())
+
+    def test_each_unsafe_candidate_is_refused(self):
+        ancestors = [*reversed(self.base.parents), self.base]
+        if any(os.lstat(p).st_mode & 0o022 or stat.S_ISLNK(os.lstat(p).st_mode)
+               or os.lstat(p).st_uid not in (0, os.getuid()) for p in ancestors):
+            self.skipTest("the temporary folder's ancestors are writable by others or not owned by root or this user")
+        good = self.executable(self.base / "good")
+        os.chmod(self.base / "good", 0o755)
+        with mock.patch.object(self.am, "TRUSTED_OWNERS", frozenset((0, os.getuid()))):
+            with self.candidate(good):
+                self.assertEqual(self.am.trusted_git(), str(good))  # the control: only the defect below refuses
+            link = self.base / "good/link-git"
+            link.symlink_to(good)
+            group = self.executable(self.base / "group", 0o775)
+            world = self.executable(self.base / "world", 0o757)
+            plain = self.base / "good/plain"
+            plain.write_text("x")
+            os.chmod(plain, 0o644)
+            writable_dir = self.executable(self.base / "wdir")
+            os.chmod(self.base / "wdir", 0o775)
+            (self.base / "linkdir").symlink_to(self.base / "good")
+            for path in (link, group, world, plain, writable_dir, self.base / "linkdir/git"):
+                with self.subTest(path=str(path)), self.candidate(path):
+                    self.assertIsNone(self.am.trusted_git())
+            if os.geteuid() == 0:
+                other = self.executable(self.base / "other")
+                os.chown(other, 12345, 12345)
+                with self.candidate(other), mock.patch.object(self.am, "TRUSTED_OWNERS", frozenset((0,))):
+                    self.assertIsNone(self.am.trusted_git())
+
+    def test_macos_never_returns_the_usr_bin_launcher(self):
+        def root_owned(path):
+            mode = (stat.S_IFREG | 0o755) if str(path).endswith("/git") else (stat.S_IFDIR | 0o755)
+            return os.stat_result((mode, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+        with mock.patch.object(sys, "platform", "darwin"), mock.patch.object(self.am.os, "lstat", side_effect=root_owned):
+            self.assertEqual(self.am.trusted_git(), self.am.GIT_DARWIN)
+            self.assertNotEqual(self.am.trusted_git(), "/usr/bin/git")
+        with mock.patch.object(sys, "platform", "linux"), mock.patch.object(self.am.os, "lstat", side_effect=root_owned):
+            self.assertEqual(self.am.trusted_git(), "/usr/bin/git")
+
+    def test_a_failing_candidate_runs_no_git(self):
+        with self.candidate(self.executable(self.base / "bin")), \
+                mock.patch.object(self.am.subprocess, "run", side_effect=AssertionError("git ran")) as run:
+            self.assertFalse(self.bound())
+            run.assert_not_called()
+
+
+class MergeEventTest(BindingCase):
+    """`record` (via=auto) and `merged` (via=owner) write one `merge` usage event with consent."""
+
+    def setUp(self):
+        super().setUp()
+        sys.path.insert(0, str(SCRIPTS))
+        import fnl_metrics
+        self.fm = fnl_metrics
+        self.fm.write_consent(90)
+        self.state = self.data / "state"
+        self.log = self.data / "state/auto-merge/merges.jsonl"
+        mock.patch("os.getcwd", return_value=str(self.repo)).start()
+
+    def merges(self):
+        lines = []
+        for path in self.state.glob("events-*.jsonl"):
+            lines += [json.loads(line) for line in path.read_text().splitlines()]
+        return [e for e in lines if e["event"] == "merge"]
+
+    def run_main(self, *argv):
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            code = self.am.main(list(argv))
+        return code, out.getvalue()
+
+    def merged(self, *extra):
+        return self.run_main("merged", "--repo", "acme/demo", "--pr", "7", *extra)
+
+    def test_merged_records_via_owner_with_only_the_two_git_calls(self):
+        self.need_git()
+        if self.system_rewrites():
+            self.skipTest("the system git config rewrites URLs")
+        seen = []
+        original = self.am.subprocess.run
+
+        def spy(argv, *args, **kwargs):
+            seen.append(list(argv))
+            return original(argv, *args, **kwargs)
+        with mock.patch.object(self.am, "gh", side_effect=AssertionError("gh")), \
+                mock.patch.object(self.am.subprocess, "run", side_effect=spy):
+            code, out = self.merged()
+        self.assertEqual((code, out), (0, "Recorded the merge of #7.\n"))
+        self.assertEqual(seen, [[self.git, "-c", "core.fsmonitor=false", "-C", str(self.repo), "remote", "get-url",
+                                 *mode, "--all", "origin"] for mode in ([], ["--push"])])
+        [event] = self.merges()
+        self.assertEqual((event["pr"], event["via"], event["sid"], event["repo"]),
+                         (7, "owner", "cli", self.fm.repo_code(self.repo)))
+        self.assertFalse(self.log.exists())
+
+    def test_merged_refuses_bad_arguments(self):
+        for argv in (["merged", "--repo", "acme/demo"], ["merged", "--repo", "acme/demo", "--pr", "0"],
+                     ["merged", "--repo", "acme/demo", "--pr", "x"], ["merged", "--repo", "acme/demo", "--pr", "²"],
+                     ["merged", "--repo", "acme", "--pr", "7"], ["merged", "--pr", "7"],
+                     ["merged", "--repo", "acme/demo", "--pr", "7", "--head", HEAD]):
+            with self.subTest(argv=argv), mock.patch.object(self.am, "record_merge") as record:
+                self.assertEqual(self.run_main(*argv)[0], 2)
+                record.assert_not_called()
+
+    def test_nothing_without_consent_or_with_an_unsafe_month_file(self):
+        import time
+        refusal = (0, "Not recorded: metrics are off or this checkout is not acme/demo.\n")
+        (self.state / "consent.json").unlink()
+        with mock.patch.object(self.am, "merge_binding", side_effect=AssertionError("binding")):
+            self.assertEqual(self.merged(), refusal)
+        self.fm.write_consent(90)
+        month = self.state / ("events-%s.jsonl" % self.fm.now().strftime("%Y-%m"))
+        other = self.base / "other.jsonl"
+        other.write_text("")
+        os.chmod(other, 0o600)
+        with mock.patch.object(self.am, "merge_binding", return_value=True):
+            os.mkfifo(month, 0o600)
+            started = time.monotonic()
+            self.assertEqual(self.merged(), refusal)
+            self.assertLess(time.monotonic() - started, 5)
+            month.unlink()
+            os.link(other, month)
+            self.assertEqual(self.merged(), refusal)
+            self.assertEqual(other.read_text(), "")
+            month.unlink()
+            with mock.patch.object(self.am, "merge_binding", return_value=False):
+                self.assertEqual(self.merged(), refusal)
+        self.assertEqual(self.merges(), [])
+
+    def test_record_writes_via_auto_and_repeats_are_kept_as_lines(self):
+        answer = {"state": "MERGED", "headRefOid": HEAD, "mergeCommit": {"oid": MERGE}}
+        with mock.patch.object(self.am, "merge_binding", return_value=True), \
+                mock.patch.object(self.am, "gh", return_value=json.dumps(answer)):
+            for _ in range(2):
+                code, out = self.run_main("record", "--repo", "acme/demo", "--pr", "7", "--head", HEAD,
+                                          "--kinds", "code,security")
+                self.assertEqual(code, 0, out)
+                self.assertTrue(out.startswith("Auto-merged #7"), out)
+            self.assertEqual(self.merged()[0], 0)
+        self.assertEqual([(e["pr"], e["via"]) for e in self.merges()], [(7, "auto"), (7, "auto"), (7, "owner")])
+
+    def test_record_output_is_unchanged_when_recording_fails(self):
+        answer = {"state": "MERGED", "headRefOid": HEAD, "mergeCommit": {"oid": MERGE}}
+        with mock.patch.object(self.am, "merge_binding", side_effect=RuntimeError("boom")), \
+                mock.patch.object(self.am, "gh", return_value=json.dumps(answer)):
+            code, out = self.run_main("record", "--repo", "acme/demo", "--pr", "7", "--head", HEAD,
+                                      "--kinds", "code,security")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "Auto-merged #7 at %s as %s (reviews: code, security).\n" % (HEAD[:12], MERGE[:12]))
+        self.assertEqual(self.merges(), [])
 
 
 if __name__ == "__main__":
