@@ -23,7 +23,7 @@ import stat
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -258,7 +258,7 @@ def canonical_config(*, inventory=False, strict=False):
         if "\0" in section(guarded):
             raise ValueError("line break in quota config")
         body = section(text)
-        values, folders = {}, {}
+        values, folders, homes = {}, {}, {}
         for line in body.splitlines():
             if not line.strip():
                 continue
@@ -266,11 +266,12 @@ def canonical_config(*, inventory=False, strict=False):
             if not match:
                 raise ValueError("config")
             key, value = match.groups()
-            if key == "Claude config":
+            if key in ("Claude config", "Codex home"):
+                target = folders if key == "Claude config" else homes
                 label, path = value.split(": ", 1)
-                if not LABEL.fullmatch(label) or label in folders:
+                if not LABEL.fullmatch(label) or label in target:
                     raise ValueError("label")
-                folders[label] = path
+                target[label] = path
             elif key in values:
                 raise ValueError("duplicate")
             else:
@@ -282,16 +283,22 @@ def canonical_config(*, inventory=False, strict=False):
         if not agents or len(set(agents)) != len(agents) or set(agents) - SOURCES.keys():
             raise ValueError("agents")
         allowed = {"Quota probe", "Date", "Agents", "Weekly floor"} | {f"{kind} {a}" for a in agents for kind in ("Executable", "Resolved", "Resolved digest", "Interpreter")}
-        if set(values) - allowed or ("claude" in agents and not 1 <= len(folders) <= 4) or (folders and "claude" not in agents):
+        if (set(values) - allowed or ("claude" in agents and not 1 <= len(folders) <= MAX_INSTALLS)
+                or (folders and "claude" not in agents) or len(homes) > MAX_INSTALLS or (homes and "codex" not in agents)):
             raise ValueError("config")
-        if len(set(folders.values())) != len(folders):
+        if len(set(folders.values())) != len(folders) or len(set(homes.values())) != len(homes):
             raise ValueError("duplicate folder")
+        # One key per Codex install (owner decision, 01/12/2026; codex-installs.md): `default` names exactly
+        # `~/.codex`, and only it. A section without Codex home lines keeps the default home alone.
+        if homes and homes.get("default") != str(dr.account_home() / ".codex"):
+            raise ValueError("codex default home")
         if "Weekly floor" in values:
-            parse_floors(values["Weekly floor"], agents, folders)
+            parse_floors(values["Weekly floor"], agents, folders, homes)
+        installs = {"claude": folders, "codex": homes or {"default": None}}
         result = {}
         for agent in agents:
             if inventory:
-                result[agent] = {"configs": folders if agent == "claude" else {"default": None}}
+                result[agent] = {"configs": installs.get(agent, {"default": None})}
                 continue
             if "Resolved " + agent not in values:
                 continue  # Legacy records need a new preview and confirmation.
@@ -305,7 +312,7 @@ def canonical_config(*, inventory=False, strict=False):
                 if not Path(path).is_absolute():
                     raise ValueError("absolute executable")
             result[agent] = {"executable": executable, "interpreter": interpreter,
-                             "configs": folders if agent == "claude" else {"default": None}}
+                             "configs": installs.get(agent, {"default": None})}
             result[agent]["resolved"] = values["Resolved " + agent]
         return result
     except FileNotFoundError:
@@ -319,7 +326,7 @@ def canonical_config(*, inventory=False, strict=False):
 FLOOR = re.compile(r"(claude|codex|agy)/([A-Za-z0-9_-]{1,32})=([0-9]{1,2})")
 
 
-def parse_floors(value, agents, folders):
+def parse_floors(value, agents, folders, homes=None):
     """{"<family>/<label>": percent} from a `Weekly floor` value such as `claude/work=15, codex/default=20`.
 
     Each install names a recorded agent (a Claude label from `Claude config`, `default` for the others) once, with a
@@ -330,7 +337,7 @@ def parse_floors(value, agents, folders):
         if not match:
             raise ValueError("weekly floor")
         family, label, percent = match[1], match[2], int(match[3])
-        known = folders if family == "claude" else {"default": None}
+        known = folders if family == "claude" else homes if family == "codex" and homes else {"default": None}
         if family not in agents or label not in known or not 10 <= percent <= 95 or f"{family}/{label}" in floors:
             raise ValueError("weekly floor")
         floors[f"{family}/{label}"] = percent
@@ -351,7 +358,8 @@ def weekly_floors():
         recorded = canonical_config()
         agents = list(recorded)
         folders = recorded.get("claude", {}).get("configs", {})
-        return parse_floors(values["Weekly floor"], agents, folders)
+        homes = recorded.get("codex", {}).get("configs", {})
+        return parse_floors(values["Weekly floor"], agents, folders, homes)
     except (OSError, ValueError, KeyError, UnicodeError):
         return {}
 
@@ -525,20 +533,22 @@ def validate_configs(folders):
 
 
 @contextmanager
-def state_folder(*, create=False, writer=False, read_only=False):
+def state_folder(*, create=False, writer=False, read_only=False, shared=False):
     with dr.data_folder("state/quota", create=create, private=True) as folder:
         # Cache files are atomically replaced; status can read a complete old or
         # new snapshot without contending with a hook's exclusive writer lock.
         if read_only:
             yield folder
             return
+        # `shared`: a reader that pairs the recorded installs with the cache holds a shared lock, so no setup apply
+        # or reading (both exclusive) changes either one between its reads. It never waits long: busy raises.
         # Hooks never wait; synchronous readers retry brief publication contention.
-        for attempt in range(3 if writer else 1):
+        for attempt in range(3 if writer or shared else 1):
             try:
-                fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(folder, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
-                if not writer or attempt == 2:
+                if not (writer or shared) or attempt == 2:
                     raise
                 time.sleep(0.05)
         yield folder
@@ -594,10 +604,10 @@ def read_cache(folder, repair=False, strict=False):
         if not isinstance(data, dict) or data.keys() - SOURCES.keys():
             raise ValueError("cache")
         for agent, labels in data.items():
-            if not isinstance(labels, dict) or not 1 <= len(labels) <= (4 if agent == "claude" else 1):
+            if not isinstance(labels, dict) or not 1 <= len(labels) <= (MAX_INSTALLS if agent in ("claude", "codex") else 1):
                 raise ValueError("labels")
             for label, entry in labels.items():
-                if not LABEL.fullmatch(label) or (agent != "claude" and label != "default"):
+                if not LABEL.fullmatch(label) or (agent not in ("claude", "codex") and label != "default"):
                     raise ValueError("label")
                 if set(entry) != {"measured", "source", "groups"} or entry["source"] != SOURCES[agent]:
                     raise ValueError("entry")
@@ -679,6 +689,24 @@ def claim_marker(folder, current):
     return value["token"]
 
 
+class Refused(Exception):
+    """A reading's launch was refused at admission: `state` is `busy` (reservation lost) or `off` (installs changed)."""
+
+    def __init__(self, state):
+        super().__init__(state)
+        self.state = state
+
+
+def prune(data, family, labels):
+    """Drop a family's labels that are no longer recorded, so a removed or renamed install never fills the cap."""
+    kept = {label: value for label, value in data.get(family, {}).items() if label in labels}
+    if kept:
+        data[family] = kept
+    else:
+        data.pop(family, None)
+    return data
+
+
 def due(configs, cache, delays, current, max_age=MIN_AGE):
     result = []
     for agent, entry in configs.items():
@@ -702,7 +730,9 @@ def environment(entry, config_path=None):
            # A probe runs no model turn: the afk stop and permission hooks must never answer in it.
            "FNL_AFK_STOP": "off", "FNL_AFK_PERMIT": "off", "FNL_PROOF_NUDGE": "off"}
     if config_path is not None:
-        env["CLAUDE_CONFIG_DIR"] = config_path
+        # The confirmed executable's name is its agent (setup checks it): Codex takes its home as `CODEX_HOME`.
+        codex = Path(entry["executable"]).name == "codex"
+        env["CODEX_HOME" if codex else "CLAUDE_CONFIG_DIR"] = config_path
     return env
 
 
@@ -718,19 +748,62 @@ def working_folder():
             shutil.rmtree(name, dir_fd=parent)
 
 
-def command(agent, entry, label):
+def identity(path):
+    """(device, inode) of a folder that passes the no-follow checks, else None: an unusable folder (missing,
+    a symlink, unsafe) names no install, so it never stands in for another one."""
+    try:
+        checked_path(path, directory=True)
+        info = os.stat(path, follow_symlinks=False)
+        return info.st_dev, info.st_ino
+    except (OSError, ValueError):
+        return None
+
+
+def install_folder(agent, entry, label):
+    """The folder to set for one Claude or Codex install, or None for the default install (variable unset).
+
+    Only the selected folder must pass the checks: the recorded map's count and labels were checked when it was read,
+    so one broken extra folder never fails the others. Identities come from checked folders only. One physical folder
+    is one install: a later label naming an earlier label's folder is refused."""
+    folder = entry["configs"].get(label)
+    if agent not in ("claude", "codex") or folder is None:
+        return None
+    if has_line_break(label) or has_line_break(folder) or not LABEL.fullmatch(label):
+        raise ValueError("label")
+    checked_path(folder, directory=True)  # no-follow walk: a symlinked folder is refused
+    own = identity(folder)
+    for other_label, other in entry["configs"].items():
+        if other_label == label:
+            break
+        if other is not None and identity(other) == own:
+            raise ValueError("folder listed twice")
+    if agent == "codex":
+        # `default` is exactly `~/.codex` (checked when the section was read); no other label may name that folder.
+        if label == "default":
+            return None
+        try:
+            # Followed on purpose: a `~/.codex` symlink to this folder makes it the default account too.
+            default = os.stat(dr.account_home() / ".codex")
+        except OSError:
+            default = None
+        if default is not None and (default.st_dev, default.st_ino) == own:
+            raise ValueError("default home under another label")
+        return folder
+    return None if identity(dr.account_home() / ".claude") == own else folder
+
+
+def command(agent, entry, label, admit=None):
+    """Run one install's usage reading. `admit`, when given, is a context entered around the launch itself: the
+    reader holds the state lock there and rechecks the recorded installs, so setup cannot change them between the
+    check and the start of the process."""
     argv = checked_executable(agent, entry)
-    folder = None
-    if agent == "claude":
-        validate_configs(entry["configs"])
-        folder = entry["configs"][label]
-        if os.path.samefile(folder, dr.account_home() / ".claude"):
-            folder = None
+    folder = install_folder(agent, entry, label)
     argv += ["app-server"] if agent == "codex" else ["-p", "/usage", "--output-format", "json"]
     with working_folder() as cwd:
-        process = subprocess.Popen(argv, stdin=subprocess.PIPE if agent == "codex" else subprocess.DEVNULL,
-                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=cwd,
-                                   env=environment(entry, folder), start_new_session=True, close_fds=True)
+        with admit() if admit else nullcontext():  # held only while the process starts
+            process = subprocess.Popen(argv, stdin=subprocess.PIPE if agent == "codex" else subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=cwd,
+                                       env=environment(entry, folder), start_new_session=True, close_fds=True)
         try:
             selector = selectors.DefaultSelector()
             selector.register(process.stdout, selectors.EVENT_READ)
@@ -811,11 +884,11 @@ def read_family(family, max_age_minutes=15):
     try:
         with state_folder(create=True) as folder:
             current = now()
-            cache = read_cache(folder, repair=True)
+            cache = prune(read_cache(folder, repair=True), family, labels)
             if marker(folder, current):
                 states = {label: "busy" for label in labels}
             else:
-                delays = backoff(folder, configs, current)
+                delays = prune(backoff(folder, configs, current), family, labels)
                 jobs = due(configs, cache, delays, current, max(15, max_age_minutes) * 60)
                 for label in labels:
                     saved = cache.get(family, {}).get(label)
@@ -830,20 +903,30 @@ def read_family(family, max_age_minutes=15):
                     write_json(folder, "backoff.json", delays)
         if token:
             for agent, label in jobs:
-                # Recheck consent and the reservation before every invocation.
+                # Recheck consent and the reservation before every invocation, and again under the state lock at the
+                # launch itself (`admit`), so a setup change applied before then starts no process for this install.
                 if config().get(agent) != entry:
                     states[label] = "off"
                     continue
-                with state_folder(writer=True) as folder:
-                    saved = marker(folder, now())
-                    if not saved or saved["token"] != token:
-                        states[label] = "busy"
-                        continue
+
+                @contextmanager
+                def admit(agent=agent):
+                    with state_folder(writer=True) as folder:
+                        saved = marker(folder, now())
+                        if not saved or saved["token"] != token:
+                            raise Refused("busy")
+                        if config().get(agent) != entry:
+                            raise Refused("off")
+                        yield
+
                 measured = now()
                 groups, error, seconds = None, "", MIN_AGE
                 retry_after = None
                 try:
-                    groups = parse(agent, command(agent, entry, label), measured)
+                    groups = parse(agent, command(agent, entry, label, admit), measured)
+                except Refused as refused:
+                    states[label] = refused.state
+                    continue
                 except PromptError:
                     error, seconds = "prompt", 7 * 86400
                 except NoLimitsError:
@@ -866,16 +949,19 @@ def read_family(family, max_age_minutes=15):
                     if not saved or saved["token"] != token:
                         states[label] = "busy"
                         continue
-                    delays = backoff(folder, configs, now())
+                    if config().get(agent) != entry:
+                        states[label] = "off"  # setup changed the installs during the reading: discard it
+                        continue
+                    delays = prune(backoff(folder, configs, now()), family, labels)
                     if error == "no-limits":
-                        cache = read_cache(folder, repair=True)
+                        cache = prune(read_cache(folder, repair=True), family, labels)
                         cache.get(agent, {}).pop(label, None)
                         if agent in cache and not cache[agent]:
                             del cache[agent]
                         write_json(folder, "quota.json", cache)
                     if groups is not None:
                         try:
-                            cache = read_cache(folder, repair=True)
+                            cache = prune(read_cache(folder, repair=True), family, labels)
                             cache.setdefault(agent, {})[label] = {
                                 "measured": stamp(measured), "source": SOURCES[agent], "groups": groups}
                             write_json(folder, "quota.json", cache)
@@ -1116,11 +1202,14 @@ def live_evidence(current=None):
             "config_changed": changed, "refused": refused}
 
 
-def live_out(evidence, family, pool=None):
+def live_out(evidence, family, pool=None, installs=()):
     """Whether `family` is shown out for a run that spends `pool` (Antigravity's model pool; None: every bucket must
     be spent): a live rate-limit marker, or every install the config records for it has a successful reading (its
     backoff record says no error) measured within FRESH_EVIDENCE, not in the future and after the config last
-    changed, with a pool the run spends below OUT_PERCENT of its raw remaining fraction. Anything else is not out."""
+    changed, with a pool the run spends below OUT_PERCENT of its raw remaining fraction. `installs` holds one tuple
+    of alternative quota labels per install the assignment matrix can route to (`review_route.install_labels`);
+    each must be an install the config records, so an unrecorded, unmeasured matrix install is never shown out.
+    Anything else is not out."""
     agent, current = _agent(family), evidence["current"]
     marked = evidence["markers"].get(agent)
     if marked and limited_until(agent, marked, evidence["cache"], current):
@@ -1130,6 +1219,8 @@ def live_out(evidence, family, pool=None):
     if not labels or changed is None or agent in evidence.get("refused", ()):
         # no recorded install, no proof of when the config last changed, or a live read this request refuses
         return False
+    if any(not any(label in labels for label in names) for names in installs):
+        return False  # a matrix install the config does not record has no reading that could show it out
     for label in labels:
         entry = evidence["cache"].get(agent, {}).get(label)
         record = evidence["backoffs"].get(agent, {}).get(label)

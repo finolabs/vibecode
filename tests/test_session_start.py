@@ -498,7 +498,7 @@ class StateBlockTest(SyntheticStateTest):
         self.write("host.md", "## Agents on this machine\n| Claude Code | yes | x | x | x |\n"
                    "| Antigravity | no | x | x | x |\n"
                    "## Assignment matrix\n- Consent: yes (2026-11-09)\n- Judge: host\n"
-                   "- codexzz: levels 1-5\n- zcodework: levels 1-3; roles navigator\n")
+                   "- codexdefault: levels 1-5\n- zcodework: levels 1-3; roles navigator\n")
         current = self.qp.now().replace(microsecond=0)
         def entry(source, name):
             return {"measured": self.qp.stamp(current), "source": source,
@@ -514,7 +514,7 @@ class StateBlockTest(SyntheticStateTest):
                                                "project": repo.name}) + "\n")
         with mock.patch("os.getcwd", return_value=str(repo)):
             state = self.state()
-        # The matrix name `codexzz` is invalid, so the matrix is unusable and only the machine table counts.
+        # The matrix name `codexdefault` is reserved, so the matrix is unusable and only the machine table counts.
         self.assertIn("posting claude unverified\n", state)
         self.assertIn("Quota (cached): claude-code ok 50%\n", state)
         # An absent family with an open dispatch still shows, so nothing counted is hidden.
@@ -558,6 +558,19 @@ class StateBlockTest(SyntheticStateTest):
         floored = line("default", f"week-all weekly: 12% remaining, resets {stamp(self.qp.timedelta(days=1))}; "
                                   "weekly floor 20%")
         self.assertEqual(hook.family_quota(self.qp, "claude", {}, [floored], {}, current)[0], "reserve")
+
+    def test_one_depleted_codex_install_does_not_mark_the_family_out(self):
+        current = self.qp.now()
+        def line(label, percent):
+            return (f"Quota codex/{label}: measured {self.qp.stamp(current)}; codex weekly: {percent}% remaining, "
+                    f"resets {self.qp.stamp(current + self.qp.timedelta(days=1))}")
+        configured = {"codex": {"default", "finos"}}
+        self.assertEqual(hook.family_quota(self.qp, "codex", {}, [line("default", 2), line("finos", 60)],
+                                           configured, current)[0], "ok")
+        self.assertNotEqual(hook.family_quota(self.qp, "codex", {}, [line("finos", 2), line("gone", 60)],
+                                              configured, current)[0], "out")
+        self.assertEqual(hook.family_quota(self.qp, "codex", {}, [line("default", 2), line("finos", 5)],
+                                           configured, current)[0], "out")
 
     def test_no_limits_install_preserves_other_quota_readings(self):
         current = self.qp.now()

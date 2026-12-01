@@ -311,6 +311,43 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(route.blocked_families(lines, now), set())
         self.assertEqual(route.blocked_families(lines[1:], now), set())
 
+    def test_every_recorded_codex_install_needs_fresh_depletion(self):
+        now = qp.now()
+        low = f"Quota codex/default: measured {qp.stamp(now)}; primary 5h: 1% remaining, resets {qp.stamp(now + timedelta(hours=1))}"
+        stale = f"Quota codex/finos: measured {qp.stamp(now + timedelta(hours=1))}; primary 5h: 1% remaining, resets {qp.stamp(now + timedelta(hours=2))}"
+        both = {"codex": {"default", "finos"}}
+        self.assertEqual(route.blocked_families([low], now, {"codex": {"default"}}), {"codex"})
+        self.assertEqual(route.blocked_families([low], now, both), set())
+        self.assertEqual(route.blocked_families([low, stale], now, both), set())
+
+    def test_a_level_with_no_eligible_codex_install_blocks_codex(self):
+        now = qp.now()
+        healthy = (f"Quota codex/default: measured {qp.stamp(now)}; codex weekly: 80% remaining, "
+                   f"resets {qp.stamp(now + timedelta(days=1))}")
+        text = host() + ("## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: host\n"
+                         "- claude: levels 1-5\n- codex: levels 1-2; roles code-review\n")
+        self.assertNotIn("codex", route.review_blocked(text, [healthy], "code-review", level=2, current=now))
+        self.assertIn("codex", route.review_blocked(text, [healthy], "code-review", level=4, current=now))
+        # The family selection and the follow-up picker agree: no Codex row survives at level 4 either.
+        self.assertEqual(route.route("claude", text, [healthy], kinds=("code",), level=4)[0][0] != "codex", True)
+
+    def test_codex_review_availability_follows_its_matrix_installs(self):
+        now = qp.now()
+        def line(label, remaining):
+            return (f"Quota codex/{label}: measured {qp.stamp(now)}; codex weekly: {remaining}% remaining, "
+                    f"resets {qp.stamp(now + timedelta(days=1))}")
+        only_extra = ("## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: host\n"
+                      "- claude: levels 1-5\n- codexfinos: levels 1-5; roles code-review\n")
+        both = only_extra.replace("- codexfinos:", "- codex: levels 1-5\n- codexfinos:")
+        # The only Codex matrix line is depleted; a healthy, unassigned default home does not make Codex available.
+        self.assertIn("codex", route.review_blocked(host() + only_extra, [line("default", 80), line("finos", 2)],
+                                                    "code-review", current=now))
+        # A healthy eligible extra keeps Codex available while the default home is depleted.
+        self.assertNotIn("codex", route.review_blocked(host() + both, [line("default", 2), line("finos", 80)],
+                                                       "code-review", current=now))
+        self.assertIn("codex", route.review_blocked(host() + both, [line("default", 2), line("finos", 2)],
+                                                    "code-review", current=now))
+
     def test_multiple_claude_installs_week_all_and_threshold(self):
         now = qp.now()
         def line(label, remaining, group="week-all"):

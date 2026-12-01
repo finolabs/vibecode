@@ -67,7 +67,7 @@ def present_families(text):
 
 def review_families(text):
     """Present families that may review: with a usable matrix, only those with an agent line there (an extra command,
-    `claude<suffix>` or `zcode<suffix>`, is its prefix's family, as in `read_roles`); a present family without a line
+    `claude<suffix>`, `codex<suffix>` or `zcode<suffix>`, is its prefix's family, as in `read_roles`); a present family without a line
     never reviews. Without a usable matrix, every present family."""
     present = present_families(text)
     if matrix_state(text) != "valid":
@@ -93,7 +93,7 @@ def matrix_state(text):
 
 
 def family_of(agent):
-    """The family of one matrix agent name: an extra command (`claude<suffix>`, `zcode<suffix>`) is its prefix's family."""
+    """The family of one matrix agent name: an extra command (`claude<suffix>`, `codex<suffix>`, `zcode<suffix>`) is its prefix's family."""
     return next(f for f in FAMILIES if agent.startswith(f))
 
 

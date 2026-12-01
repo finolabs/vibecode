@@ -163,14 +163,16 @@ def family_quota(probe, agent, labels, lines, configured, current):
 def quota_words(families=ALL_FAMILIES):
     try:
         import quota_probe as probe
-        with probe.state_folder(read_only=True) as folder:
+        # One coherent view (codex-installs.md): the recorded installs and the cache are read under a shared lock,
+        # so a setup change cannot pair a rebound install with its previous home's reading.
+        with probe.state_folder(shared=True) as folder:
+            configured = probe.configured_labels()
             cache = probe.read_cache(folder)
             limits = probe.limit_markers(folder)
             unlimited = probe.no_limits(folder)
+            lines = probe.status_lines()
         if not isinstance(cache, dict) or not isinstance(limits, dict):
             return "unknown"
-        lines = probe.status_lines()
-        configured = probe.configured_labels()
         current = probe.now()
         parts = []
         for agent, name in FAMILIES:

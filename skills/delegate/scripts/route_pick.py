@@ -126,8 +126,8 @@ class Pick:
 
 
 def family(agent):
-    """An extra Claude Code command (`claude<suffix>`) belongs to the claude family."""
-    return agent if agent in config.FAMILIES else "claude"
+    """An extra command (`claude<suffix>`, `codex<suffix>`, `zcode<suffix>`) belongs to its prefix's family."""
+    return config.family_of(agent)
 
 
 def coordinator(text):
@@ -163,11 +163,9 @@ def unreachable(text, own=None):
 
 
 def install_labels(agent):
-    """The quota labels that speak for one install, or None for the whole family: a Claude install reads only its own
-    label (`claude`: `default` or `claude`; `claude<suffix>`: `<suffix>` or the full name)."""
-    if family(agent) != "claude":
-        return None
-    return ("default", "claude") if agent == "claude" else (agent[len("claude"):], agent)
+    """The quota labels that speak for one install (`review_route.install_labels`: one key per Codex install)."""
+    import review_route
+    return review_route.install_labels(agent)
 
 
 def chosen_model(lines, agent, entry, kind, work_type, level, retry=False):
