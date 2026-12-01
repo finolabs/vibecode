@@ -82,6 +82,12 @@ def number(value, maximum=1):
     return value
 
 
+def remaining(used):
+    """The remaining fraction for a used percent, computed in decimal so 90% used is stored as exactly 0.1, not as
+    the 0.09999999999999998 that float subtraction gives; every threshold then compares the raw stored fraction."""
+    return float((100 - Decimal(repr(number(used, 100)))) / 100)
+
+
 def group(name, window, fraction, reset):
     if window not in {"5h", "weekly", "unknown"}:
         raise ShapeError("window")
@@ -168,7 +174,7 @@ def parse_claude(data, measured=None):
             raise ShapeError("date")
         name = "session" if period == "session" else "week-all" if family == "all models" else "week-model"
         result.append(group(name, "5h" if name == "session" else "weekly",
-                            1 - number(float(used), 100) / 100, stamp(min(dates))))
+                            remaining(float(used)), stamp(min(dates))))
     if not result:
         raise NoLimitsError("no-limits")
     names = [item["name"] for item in result]
@@ -190,7 +196,7 @@ def parse_codex(data, measured=None):
             raise ShapeError("window")
         epoch = number(bucket["resetsAt"], 253402300799)
         result.append(group("codex", {300: "5h", 10080: "weekly"}.get(minutes, "unknown"),
-                            1 - number(bucket["usedPercent"], 100) / 100,
+                            remaining(bucket["usedPercent"]),
                             stamp(datetime.fromtimestamp(epoch, timezone.utc))))
     return bounded_resets(result, measured)
 
@@ -1152,11 +1158,10 @@ def configured_labels(strict=False):
 
 
 def exact_percent(fraction):
-    """A remaining fraction as an exact decimal percent. Providers report whole or tenth percents, which a fraction
-    cannot hold exactly (90% used parses to 0.09999999999999998), so it is first rounded to twelve places, well
-    above a double's error and below any precision a provider reports: every threshold comparison, display and
-    evidence alike, then sees 10, never 9.99999, while a raw 0.099999999 stays below 10."""
-    return Decimal(repr(round(float(fraction), 12))) * 100
+    """A stored remaining fraction as an exact decimal percent, with no rounding: the parsers store a used percent's
+    remainder exactly (`remaining`), so every threshold comparison, display and evidence alike, sees the raw value
+    (0.1 is 10, 0.0999999999999 is below 10)."""
+    return Decimal(repr(float(fraction))) * 100
 
 
 def percent_text(fraction):

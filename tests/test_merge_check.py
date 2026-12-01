@@ -1263,13 +1263,19 @@ class SameFamilyFallbackTest(unittest.TestCase):
                               "backoffs": {agent: {"default": {"retry_after": "x", "error": ""}}},
                               "cache": {agent: {"default": {**evidence["cache"]["codex"]["default"], "groups": [
                                   {**evidence["cache"]["codex"]["default"]["groups"][0], "name": pool,
-                                   "remaining_fraction": 1 - used / 100}]}}}}
+                                   "remaining_fraction": qp.remaining(used)}]}}}}
                     self.assertIs(qp.live_out(shaped, family), expected)
-                    self.assertEqual(qp.percent_text(1 - used / 100), "10%" if used == 90 else "9.9%")
+                    self.assertEqual(qp.percent_text(qp.remaining(used)), "10%" if used == 90 else "9.9%")
         # Round-8 review of PR 418: a raw fraction just below 10% (an Antigravity reading of 0.099999999) is out;
         # rounding must not lift it to 10.
         self.assertLess(qp.exact_percent(0.099999999), 10)
-        self.assertEqual(qp.exact_percent(1 - 90 / 100), 10)
+        self.assertEqual(qp.exact_percent(qp.remaining(90)), 10)
+        # Round-9 review of PR 418: no rounding at all; the parsers store 90% used as exactly 0.1, and a raw fraction
+        # just below it, however close, is below 10 and out.
+        self.assertEqual(qp.remaining(90), 0.1)
+        self.assertEqual(qp.remaining(90.1), 0.099)
+        self.assertLess(qp.exact_percent(0.0999999999999), 10)
+        self.assertLess(qp.exact_percent(0.09999999999999998), 10)
         near = {**evidence, "cache": {"codex": {"default": {**evidence["cache"]["codex"]["default"], "groups": [
             {**evidence["cache"]["codex"]["default"]["groups"][0], "remaining_fraction": 0.099999999}]}}}}
         self.assertTrue(qp.live_out(near, "codex"))
