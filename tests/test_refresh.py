@@ -1,6 +1,7 @@
 """Tests for skills/status/scripts/refresh.py: the six metrics from a fixture store and ledger, and the files it writes."""
 
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -1223,6 +1224,123 @@ class RefreshTest(unittest.TestCase):
         self.refresh("purge", "--yes")
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["consent.json", "refresh.lock"])  # the lock file stays on purpose
 
+    STATE_LINE = "purge: events in the state folder not fully purged; run purge again"
+    TICKET_LINE = "purge: ticket folder not fully purged; run purge again"
+    CANONICAL_LINE = "purge: events in the default state folder not fully purged; run purge again"
+
+    def tickets(self, *names, mode=0o700):
+        folder = self.home / ".finolabs/vibecode/heavy-waiting"
+        folder.mkdir()
+        folder.chmod(mode)
+        for name in names:
+            (folder / name).write_bytes(b"")
+            (folder / name).chmod(0o600)
+        return folder
+
+    def test_purge_removes_queue_tickets_and_counts_them(self):
+        self.consent()
+        folder = self.tickets("77", "78")
+        result = self.refresh("purge", "--yes")
+        self.assertEqual(result.stdout, "purge: removed 2 files\n")
+        self.assertFalse(folder.exists())
+
+    def test_an_incomplete_ticket_purge_says_so_and_still_purges_the_rest(self):
+        self.consent()
+        self.fixture_store()
+        self.refresh("run")
+        (self.dir / "projects.json").write_text("{}")
+        folder = self.tickets("77", mode=0o755)
+        result = self.refresh("purge", "--yes")
+        self.assertEqual(result.stdout.splitlines()[1:], [self.TICKET_LINE])
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["consent.json", "refresh.lock"])
+        self.assertTrue((folder / "77").exists())
+
+    def split_store(self):
+        """Events, error, marker and dashboard files in the canonical state and in an override folder."""
+        self.consent()
+        override = Path(self.tmp.name).resolve() / "override"
+        for folder in (self.dir, override):
+            (folder / "markers").mkdir(parents=True, mode=0o700, exist_ok=True)
+            for name in ("events-2026-11.jsonl", "errors.count", "errors.last", "data.js", "markers/sess-1"):
+                (folder / name).write_text("x")
+        (self.dir / "projects.json").write_text("{}")
+        self.env["FNL_STATE_DIR"] = str(override)
+        return override
+
+    def test_purge_with_an_override_also_purges_the_default_state_folder(self):
+        override = self.split_store()
+        outside = sorted(p for p in Path(self.tmp.name).resolve().rglob("*")  # home is resolved (macOS /private)
+                         if self.home not in p.parents and override not in p.parents and p != override)
+        result = self.refresh("purge", "--yes")
+        self.assertEqual(result.stdout, "purge: removed 11 files\n")  # 5 per folder and projects.json
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["consent.json", "markers"])
+        self.assertEqual(sorted(p.name for p in override.iterdir()), ["markers"])
+        for folder in (self.dir, override):
+            self.assertEqual(list((folder / "markers").iterdir()), [])
+        self.assertEqual(sorted(p for p in Path(self.tmp.name).resolve().rglob("*")
+                                if self.home not in p.parents and override not in p.parents and p != override),
+                         outside)
+
+    def test_purge_of_one_store_prints_no_extra_line(self):
+        self.consent()
+        self.fixture_store()
+        result = self.refresh("purge", "--yes")
+        self.assertEqual(len(result.stdout.splitlines()), 1)
+
+    def test_a_refused_default_state_folder_is_reported_and_purge_exits_0(self):
+        override = self.split_store()
+        self.dir.chmod(0o777)
+        self.addCleanup(self.dir.chmod, 0o700)
+        result = self.refresh("purge", "--yes")
+        self.assertEqual(result.stdout.splitlines()[1:], [self.CANONICAL_LINE])
+        self.assertTrue((self.dir / "events-2026-11.jsonl").exists())
+        self.assertEqual(sorted(p.name for p in override.iterdir()), ["markers"])
+
+    def test_a_symlinked_default_state_folder_is_reported_and_never_followed(self):
+        override = Path(self.tmp.name).resolve() / "override"
+        override.mkdir()
+        self.consent()
+        real = Path(self.tmp.name).resolve() / "real-state"
+        self.dir.rename(real)
+        self.dir.symlink_to(real)
+        (real / "events-2026-11.jsonl").write_text("x")
+        self.env["FNL_STATE_DIR"] = str(override)
+        result = self.refresh("purge", "--yes")
+        self.assertIn(self.CANONICAL_LINE, result.stdout.splitlines())
+        self.assertTrue((real / "events-2026-11.jsonl").exists())
+
+    def test_a_symlinked_state_folder_with_no_override_is_reported_and_never_followed(self):
+        self.consent()
+        real = Path(self.tmp.name).resolve() / "real-state"
+        self.dir.rename(real)
+        self.dir.symlink_to(real)
+        (real / "markers").mkdir(mode=0o700)
+        kept = ("events-2026-11.jsonl", "errors.count", "data.js", "dashboard.html", "markers/sess-1")
+        for name in kept:
+            (real / name).write_text("x")
+        del self.env["FNL_STATE_DIR"]
+        result = self.refresh("purge", "--yes")
+        self.assertIn(self.STATE_LINE, result.stdout.splitlines())
+        for name in kept:
+            self.assertTrue((real / name).exists(), name)
+
+    def test_a_symlinked_state_folder_named_by_another_spelling_is_reported_and_never_followed(self):
+        self.consent()
+        real = Path(self.tmp.name).resolve() / "real-state"
+        self.dir.rename(real)
+        self.dir.symlink_to(real)
+        (real / "markers").mkdir(mode=0o700)
+        kept = ("events-2026-11.jsonl", "errors.count", "data.js", "dashboard.html", "markers/sess-1")
+        for name in kept:
+            (real / name).write_text("x")
+        alias = Path(self.tmp.name).resolve() / "alias"
+        alias.symlink_to(self.dir.parent)
+        self.env["FNL_STATE_DIR"] = str(alias / "state")  # the same canonical link, spelled another way
+        result = self.refresh("purge", "--yes")
+        self.assertIn(self.STATE_LINE, result.stdout.splitlines())
+        for name in kept:
+            self.assertTrue((real / name).exists(), name)
+
     def agy_hook(self, config, *args):
         return self.refresh("antigravity-hook", "--config", str(config), *args, check=False)
 
@@ -1866,6 +1984,56 @@ class RefreshOverlapTest(unittest.TestCase):
             self.assertIsNone(self.refresh.take_lock(self.state / "refresh.lock", 0))
         finally:
             os.close(held)
+
+
+class PurgeStoresTest(unittest.TestCase):
+    """cmd_purge in process, with a temporary account home and an override state folder."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = account(self, Path(self.tmp.name) / "home")
+        spec = importlib.util.spec_from_file_location("fnl_refresh_purge", REFRESH)
+        self.refresh = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.refresh)
+        self.fm = self.refresh.fm
+        patcher = mock.patch.dict(os.environ, {})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("FNL_STATE_DIR", None)
+        os.environ.pop("FNL_METRICS", None)
+        self.fm.write_consent(90)
+        self.canonical = self.home / ".finolabs/vibecode/state"
+        (self.canonical / "markers").mkdir(mode=0o700)
+        for name in ("events-2026-01.jsonl", "data.js", "markers/sess-1"):
+            (self.canonical / name).write_text("{}\n")
+        (self.canonical / "projects.json").write_text("{}")
+        self.override = Path(self.tmp.name) / "override"
+        self.override.mkdir(mode=0o700)
+        os.environ["FNL_STATE_DIR"] = str(self.override)
+
+    def purge(self):
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.refresh.cmd_purge(mock.Mock(yes=True))
+        return out.getvalue().splitlines()
+
+    def test_a_ticket_folder_that_raises_counts_as_incomplete(self):
+        with mock.patch.object(self.fm, "purge_tickets", side_effect=OSError):
+            lines = self.purge()
+        self.assertEqual(lines[1:], [RefreshTest.TICKET_LINE])
+        self.assertEqual(sorted(p.name for p in self.canonical.iterdir()), ["consent.json", "markers"])
+
+    def test_an_unreadable_override_still_purges_the_default_state_folder(self):
+        with mock.patch.object(self.fm, "_open_store", side_effect=PermissionError):
+            lines = self.purge()
+        self.assertEqual(lines, ["purge: removed 4 files", RefreshTest.STATE_LINE])
+        self.assertEqual(sorted(p.name for p in self.canonical.iterdir()), ["consent.json", "markers"])
+        self.assertEqual(list((self.canonical / "markers").iterdir()), [])
+
+    def test_prune_under_the_override_trims_the_default_folder_before_the_error(self):
+        with mock.patch.object(self.fm, "_open_store", side_effect=PermissionError), self.assertRaises(PermissionError):
+            self.fm.prune(30, at=datetime(2026, 12, 15, tzinfo=timezone.utc))
+        self.assertFalse((self.canonical / "events-2026-01.jsonl").exists())
 
 
 if __name__ == "__main__":

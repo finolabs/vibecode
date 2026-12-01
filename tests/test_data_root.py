@@ -412,9 +412,10 @@ class DataRootCopiesTest(unittest.TestCase):
             source = path.read_text()
             allowed = set()
             if path.name == "fnl_metrics.py":
-                # Events/dashboard compatibility only; temporary atomic files stay beside their destination.
+                # Events/dashboard compatibility only; temporary atomic files stay beside their destination; the one off rule
+                # and purge name the override (dashboard-metrics.md).
                 for node in ast.parse(source).body:
-                    if isinstance(node, ast.FunctionDef) and node.name in {"state_dir", "atomic_write"}:
+                    if isinstance(node, ast.FunctionDef) and node.name in {"state_dir", "atomic_write", "command_writes_off", "prune"}:
                         allowed.update(range(node.lineno, node.end_lineno + 1))
                     if isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names):
                         allowed.add(node.lineno)

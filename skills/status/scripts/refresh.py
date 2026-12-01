@@ -955,12 +955,22 @@ def cmd_consent(args):
 def cmd_purge(args):
     if not args.yes:
         sys.exit("purge: pass --yes once the user has confirmed")
-    removed = fm.purge_store()
-    for name in ("data.js", "dashboard.html", "dashboard.js"):
-        path = fm.state_dir() / name
-        if path.is_file() and not path.is_symlink():
-            path.unlink()
-            removed += 1
+    # Each store is attempted on its own, so a failure in one never skips another or its warning.
+    removed, incomplete = 0, []
+    try:
+        removed += fm.purge_store()  # events, markers, error and dashboard files
+    except Exception:
+        incomplete.append("purge: events in the state folder not fully purged; run purge again")
+    for purge, line in ((fm.purge_tickets, "purge: ticket folder not fully purged; run purge again"),
+                        (fm.purge_canonical,
+                         "purge: events in the default state folder not fully purged; run purge again")):
+        try:
+            count, complete = purge()
+            removed += count
+        except Exception:
+            complete = False
+        if not complete:
+            incomplete.append(line)
     try:
         with fm.dr.data_folder("state") as folder:
             fcntl.flock(folder, fcntl.LOCK_EX)
@@ -969,6 +979,8 @@ def cmd_purge(args):
     except (OSError, ValueError):
         pass
     print("purge: removed %d files" % removed)
+    for line in incomplete:
+        print(line)
 
 
 def is_plugin_root(folder):
