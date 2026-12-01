@@ -1123,9 +1123,11 @@ class SameFamilyFallbackTest(unittest.TestCase):
             return [f"Quota agy/default: measured {current.isoformat()}; gemini 5h: {gemini}% remaining, resets {reset}; "
                     f"claude-gpt 5h: {other}% remaining, resets {reset}"]
         rules = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n- codex: levels 1-5\n"
-                 "- antigravity: levels 1-5; models gemini-4-neon for docs-review, ui-review; "
-                 "models claude-opus-5-5-high for code-review%s\n")
+                 "- antigravity: levels 1-5; models gemini-4-neon for docs-review, ui-review | "
+                 "claude-opus-5-5-high for code-review%s\n")
         owned, unowned = rules % "; roles docs-review, ui-review", rules % ""
+        import assignments, review_config
+        self.assertTrue(all(review_config.usable(assignments.parse(text)) for text in (owned, unowned)))
         installs = {"agy": {"default"}}
         out = lambda lines, text, authors=("claude",): mc.out_families(lines, current, installs, text=text,
                                                                        kinds=("docs", "ui"), authors=authors)
