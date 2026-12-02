@@ -208,8 +208,8 @@ def quota_spend_metrics(ledger, start):
 
 
 def merge_gate_metrics(events, start):
-    """Merge-check runs, block reasons, approve-to-merge minutes and merges with derived overrides, from every
-    retained event; None when none is a merge_gate or merge event. Merges count once per (repo, pr), the earliest;
+    """Merge-check runs, block reasons, rework rounds, approve-to-merge minutes and merges with derived overrides.
+    Uses every retained event and returns None without a merge_gate or merge event. Merges count once per (repo, pr), the earliest;
     deduplication and the joins run over all retained events before the period filter. Joins only by repository
     code and pull request number."""
     def at(e):
@@ -224,6 +224,7 @@ def merge_gate_metrics(events, start):
     merges = [m for m in counted.values() if local_date(m["ts"]) >= start]
     weeks = [{"runs": 0, "passed": 0} for _ in range(WEEKS)]
     reasons = dict.fromkeys(BLOCK_REASONS, 0)
+    rounds_by_pr = {}
     for e in gates:
         w = week_of(local_date(e["ts"]), start)
         if w is not None:
@@ -232,6 +233,10 @@ def merge_gate_metrics(events, start):
         for reason in set(e["reasons"]):
             if reason in reasons:
                 reasons[reason] += 1
+        # An UNKNOWN run with no review kinds can carry a placeholder for an unavailable count.
+        if "rounds" in e and (e["kinds"] or e["reasons"] != ["unknown"]):
+            rounds_by_pr[(e["repo"], e["pr"])] = e["rounds"]
+    rounds = list(rounds_by_pr.values())
     approvals = defaultdict(list)
     for e in events:
         if e["event"] == "review" and e["verdict"] == "APPROVE":
@@ -251,6 +256,7 @@ def merge_gate_metrics(events, start):
             waits.append(int((when - max(approved)).total_seconds() // 60))
     return {"runs": len(gates), "passed": sum(e["passed"] is True for e in gates),
             "prs": len({(e["repo"], e["pr"]) for e in gates}), "weeks": weeks, "reasons": reasons,
+            "rounds": {"n": len(rounds), "p50": nearest_rank(rounds, .5), "p90": nearest_rank(rounds, .9)},
             "approve_to_merge": {"n": len(waits), "p50_min": nearest_rank(waits, .5), "p90_min": nearest_rank(waits, .9)},
             "merges": counts}
 

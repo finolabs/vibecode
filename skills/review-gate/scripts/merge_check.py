@@ -428,6 +428,25 @@ def verdicts(pr, can_write):
     return latest
 
 
+def metric_rework_rounds(pr, can_write):
+    """Count distinct eligible REWORK heads in the comments, up to the metrics limit."""
+    comments = pr.get("comments") if isinstance(pr, dict) else None
+    if can_write is None or not isinstance(comments, list) or len(comments) >= PAGE:
+        return 0
+    heads = set()
+    for comment in comments:
+        first = (comment.get("body") or "").split("\n", 1)[0].strip()
+        match = MARKER.fullmatch(first)
+        if not match or comment.get("includesCreatedEdit") is not False:
+            continue
+        _, sha, verdict, _ = match.groups()
+        if verdict == "REWORK" and sha not in heads and can_write(login(comment)):
+            heads.add(sha)
+            if len(heads) == 20:
+                break
+    return len(heads)
+
+
 def docs_verdict(found):
     """The docs kind takes the latest of its own and the code markers: a code review covers docs (decision 5)."""
     candidates = [found[kind] for kind in ("docs", "code") if kind in found]
@@ -1093,6 +1112,8 @@ def main(argv=None):
         return 2
     print(f"repo {args.repo} pull request #{args.number}")
     gate_mode = "auto-merge" if args.auto_merge else "independent" if args.independent else "plain"
+    pr = None
+    can_write = None
     try:
         pr = json.loads(gh("pr", "view", args.number, "--repo", args.repo, "--json", FIELDS + ",baseRefOid"))
         if args.ci_context is not None and isinstance(pr.get("statusCheckRollup"), list):
@@ -1157,7 +1178,7 @@ def main(argv=None):
     except (Unknown, ValueError, KeyError, TypeError, AttributeError) as error:
         print(f"UNKNOWN {error}")
         if not (args.lane or args.kinds) and args.ci_context is None:
-            record_gate(args.repo, args.number, False, ["unknown"], [], gate_mode)
+            record_gate(args.repo, args.number, False, ["unknown"], [], gate_mode, pr, can_write)
         return 2
     print("\n".join(lines))
     if not ok and args.ci_context is not None and checks_pending(pr):
@@ -1167,7 +1188,7 @@ def main(argv=None):
     if args.ci_context is None:
         record_gate(args.repo, args.number, ok, [] if ok else gate_reasons(lines) or ["unknown"],
                     [kind for kind in KIND_ORDER if kind in kinds and not (kind == "docs" and "code" in kinds)],
-                    gate_mode)
+                    gate_mode, pr, can_write)
     if ok and explicit_independent and away_receipt(args.repo, args.number, pr["headRefOid"]):
         print("receipt: recorded for the away lease (afk.py allows this merge for 15 minutes)")
     if ok and args.auto_merge:
@@ -1210,7 +1231,7 @@ def gate_reasons(lines):
         return ["unknown"]
 
 
-def record_gate(repo, number, passed, reasons, kinds, mode):
+def record_gate(repo, number, passed, reasons, kinds, mode, pr, can_write):
     """With metrics consent, from a checkout of `repo`, append one `merge_gate` usage event. Prints nothing, never
     raises and never changes the gate's output or exit code."""
     import os
@@ -1226,8 +1247,15 @@ def record_gate(repo, number, passed, reasons, kinds, mode):
         cwd = os.getcwd()
         if not auto_merge.merge_binding(repo, cwd):
             return
+        try:
+            rounds = metric_rework_rounds(pr, can_write)
+        except (Unknown, TypeError, AttributeError):
+            if kinds:
+                raise
+            # An UNKNOWN run can still be recorded when its round count is unavailable.
+            rounds = 0
         fnl_metrics.record_command("merge_gate", cwd, pr=int(number), passed=passed, reasons=list(reasons),
-                                   kinds=list(kinds), mode=mode)
+                                   kinds=list(kinds), mode=mode, rounds=rounds)
     except Exception:  # noqa: BLE001 - a recording failure changes nothing
         pass
 

@@ -430,7 +430,8 @@ class MergeBindingTest(BindingCase):
                     (self.home / ".gitconfig").unlink()
                 prepare()
                 with mock.patch("os.getcwd", return_value=str(self.repo)):
-                    merge_check.record_gate("acme/demo", "7", True, [], ["code", "security"], "plain")
+                    merge_check.record_gate("acme/demo", "7", True, [], ["code", "security"], "plain",
+                                            {"comments": []}, lambda _: True)
                     self.am.record_merge("acme/demo", 7, "owner")
                 events = written()
                 self.assertIn(len(events), (0, 2), events)

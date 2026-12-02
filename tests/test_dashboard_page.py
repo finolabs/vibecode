@@ -1445,6 +1445,21 @@ class DashboardScriptTest(unittest.TestCase):
         self.assertEqual(text.count('blocked: '), 9)
         self.assertNotIn('more rows in the ledger summary', text)
 
+    def test_merge_gate_rounds_summary_is_focusable_and_has_an_empty_state(self):
+        data = self.sample()
+        data['merge_gate']['rounds'] = dict(n=3, p50=0, p90=7)
+        out = self.render_freshness(data)
+        label = 'review rework rounds per pull request'
+        summary = next(m for m in out['picture'] if m['attrs'].get('aria-label', '').startswith(label))
+        self.assertEqual((summary['attrs']['role'], summary['attrs']['tabindex']), ('group', '0'))
+        self.assertIn('median 0 · p90 7', summary['text'])
+        tables = ' '.join(m['text'] for m in self.marks(out, 'tbl', 'show the data as tables'))
+        self.assertIn('review rework rounds median / p90 0 / 7', tables)
+
+        del data['merge_gate']['rounds']
+        out = self.render_freshness(data)
+        self.assertIn('no review rework rounds recorded in this period', ' '.join(p['text'] for p in out['panels']))
+
     def test_dashboard_metrics_tooltips_carry_the_fixed_lines(self):
         out = self.render(FIXTURE)
         specs = [m['spec'] for m in out['picture'] if isinstance(m.get('spec'), dict) and m['disclosure'] is None]

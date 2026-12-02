@@ -136,7 +136,7 @@ def _ordered_subset(values, allowed, high):
             and values == [value for value in allowed if value in values])
 
 
-# Field name -> check, per event. An event holds exactly these fields beside the common ones.
+# Field name -> check, per event. New events hold exactly these fields beside the common ones.
 SCHEMA = {
     "session_start": {"host": lambda v: v in HOSTS, "dispatch": lambda v: v is None or valid_id(v),
                       "source": lambda v: v in SOURCES},
@@ -148,7 +148,7 @@ SCHEMA = {
     "merge_gate": {"pr": _pr, "passed": _bool,
                    "reasons": lambda v: _ordered_subset(v, BLOCK_REASONS, 9),
                    "kinds": lambda v: _ordered_subset(v, MERGE_KINDS, 4),
-                   "mode": lambda v: v in GATE_MODES},
+                   "mode": lambda v: v in GATE_MODES, "rounds": lambda v: _count(v, 20)},
     "merge": {"pr": _pr, "via": lambda v: v in MERGE_VIA},
     "heavy_job": {"outcome": lambda v: v in HEAVY_OUTCOMES, "result": lambda v: v in HEAVY_RESULTS,
                   "last_wait": lambda v: v in HEAVY_WAITS, "wait_s": lambda v: _count(v, 86400),
@@ -379,8 +379,10 @@ def build_event(event, sid, repo, fields):
 
 
 def valid_event(item):
-    """True for a stored line that has exactly the fields its event allows, each with an allowed value."""
+    """True for a stored line with the allowed fields and values, including older merge gates without rounds."""
     schema = SCHEMA.get(item.get("event")) if isinstance(item, dict) else None
+    if schema is not None and item["event"] == "merge_gate" and "rounds" not in item:
+        schema = {key: check for key, check in schema.items() if key != "rounds"}
     if schema is None or set(item) != {"ts", "sid", "repo", "event", *schema}:
         return False
     if not (isinstance(item["ts"], str) and TS.match(item["ts"]) and valid_id(item["sid"])
