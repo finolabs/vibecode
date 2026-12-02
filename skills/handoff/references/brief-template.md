@@ -58,4 +58,6 @@ Base and new commit SHAs, the test output, uncommitted files, open points.
 
 **Secrets and environments.** Run `python3 -I <this skill folder>/scripts/brief_check.py <brief>` before dispatch. This rule-1 lint requires the headings and environment constraint and refuses rule-4 secret patterns; diagnostics name only the rule and line. It is a lint, not the allowlist control.
 
+**Review and rework briefs.** Mark the brief with `review` or `rework` in its first heading or file name and add `## Proportion` to avoid `rule_6_proportion`. For rework, add `## Dispositions` and list each immediate fix under `### Fix now` as a top-level list item. A missing section or more items than `Fix-now cap` under `## Reviews` in the host config (default 5) produces `rule_5_dispositions`.
+
 **Unreadable briefs.** `rule_1_unreadable line=1` means the file could not be read safely: unreadable, invalid UTF-8, over 8 MiB, containing NUL, an unsupported escape, a C1 control or a Unicode format character (category Cf, including a zero-width joiner or BOM). One leading BOM is stripped before linting; any later BOM remains unreadable. These characters make a log `not_scanned`.

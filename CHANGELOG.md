@@ -8,6 +8,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Added
 
+- Brief lint requires `## Proportion` for review and rework briefs and `## Dispositions` for rework briefs, with a configurable `Fix-now cap` of five by default. Review routing with `--pr` and `--repo` stops at the configured rework round limit unless the owner supplies `--owner-scope delta` or `--owner-scope bar`, and a blocked merge at that limit prints `checkpoint due`.
 - `/setup doctor` shows effective limits with their sources and flags approved check scripts that appear to have their own load gate.
 - `heavy_run.py run` refuses recognizable artificial-load commands, and the opt-in Claude Code heavy-job gate includes the same patterns in its built-in list.
 

@@ -17,7 +17,7 @@ Enforcers: `review_route.py` chooses families; `post_review.py` bounds posting; 
 
 ## Instruments
 
-Route before starting a reviewer: run `python3 -I <this skill folder>/scripts/review_route.py --base <base ref>`, which reads only local state ([reviewers.md](references/reviewers.md) "Routing"; interface, output and failures: [routing-and-posting.md](references/routing-and-posting.md)). Call the selected family directly; no reviewer routes for another (both advisory, agent judgment). Engines, companions, delegated runs, a missing engine: [reviewers.md](references/reviewers.md) "Engines per family".
+Route before starting a reviewer. Use `review_route.py` with the arguments in [routing-and-posting.md](references/routing-and-posting.md). Call the selected family directly (advisory, agent judgment). Engines, companions, delegated runs and missing engines are covered in [reviewers.md](references/reviewers.md).
 
 ## Who reviews
 

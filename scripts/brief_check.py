@@ -1,19 +1,58 @@
 #!/usr/bin/env python3
 """Rule 1 brief lint. Diagnostics contain only rule identifiers and line numbers."""
+import re
 import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import secret_patterns as sp
+from review_limits import host_text, review_limit
 
 HEADINGS = ('Task', 'Checkout', 'Context', 'Relevant files', 'Current state', 'What was tried',
             'Acceptance criteria', 'Tests to run', 'Constraints', 'Budget', 'Report')
 ENV_RULE = ('never print, dump, log or assert on the process environment or any credential; '
             'tests build a synthetic environment and compare only variable names')
+HEADING = re.compile(r'^#{1,6}[ \t]+')
+FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
+REVIEW = re.compile(r'(?<![a-z0-9])review(?![a-z0-9])', re.I)
+DISPOSITION = re.compile(r'^(?:#{3,6}[ \t]+)?(?:\*\*)?(fix[ -]now|defer|reject):?(?:\*\*)?:?$', re.I)
+LIST_ITEM = re.compile(r'^( {0,3})(?:[-+*]|[0-9]+[.)])[ \t]+\S')
 
 
-def lint(text):
+def visible_lines(lines):
+    """Keep line numbers while excluding examples in fenced blocks."""
+    fence = None
+    for line in lines:
+        mark = FENCE.match(line)
+        if fence is None and mark is None:
+            yield line
+        else:
+            yield ''
+            if fence is None:
+                fence = mark[1]
+            elif mark and mark[1][0] == fence[0] and len(mark[1]) >= len(fence) and not mark[2].strip():
+                fence = None
+
+
+def fix_now_count(lines):
+    count, fix_now, content_indent = 0, False, None
+    for line in lines:
+        heading = HEADING.match(line)
+        if heading and len(heading[0].rstrip()) <= 2:
+            break
+        group = DISPOSITION.fullmatch(line.rstrip())
+        if group or heading:
+            fix_now = bool(group and group[1].lower() in ('fix now', 'fix-now'))
+            content_indent = None
+        elif fix_now and (item := LIST_ITEM.match(line)):
+            if content_indent is None or len(item[1]) < content_indent:
+                content_indent = item.end() - 1
+                count += 1
+    return count
+
+
+def lint(text, filename=''):
     hits = sp.findings(text)
     text = text.removeprefix('\ufeff')
     lines = text.splitlines()
@@ -22,6 +61,18 @@ def lint(text):
     if ENV_RULE not in ' '.join(constraints.split()):
         errors.append(('rule_1_environment', next((i for i, line in enumerate(lines, 1)
                                                   if line == '## Constraints'), 1)))
+    lines = list(visible_lines(lines))
+    title = next((line for line in lines if HEADING.match(line)), '')
+    rework = 'rework' in title.lower() or 'rework' in filename.lower()
+    if rework:
+        if '## Dispositions' not in lines:
+            errors.append(('rule_5_dispositions', 1))
+        else:
+            index = lines.index('## Dispositions') + 1
+            if fix_now_count(lines[index:]) > review_limit(host_text(), 'Fix-now cap', 5):
+                errors.append(('rule_5_dispositions', index))
+    if (rework or REVIEW.search(title) or REVIEW.search(filename)) and '## Proportion' not in lines:
+        errors.append(('rule_6_proportion', 1))
     errors.extend(('rule_4_secret', hit['line']) for hit in hits)
     return sorted(set(errors), key=lambda e: (e[1], e[0]))
 
@@ -35,7 +86,7 @@ def main():
             raw = stream.read(sp.MAX_BYTES + 1)
         if len(raw) > sp.MAX_BYTES or b'\0' in raw:
             raise ValueError()
-        errors = lint(raw.decode('utf-8'))
+        errors = lint(raw.decode('utf-8'), path.name)
     except (OSError, ValueError, UnicodeError):
         errors = [('rule_1_unreadable', 1)]
     for rule, line in errors:
