@@ -41,14 +41,14 @@ Subagents, Claude Code agent teams, Antigravity `/swarm`, `/loop`, `/goal` and s
 | What it is | Helpers inside one host: split one task among agents, or keep an agent taking turns. | A practice around each task: routing, delegation, proof, review and merge gates, on Claude Code, Codex and Antigravity. |
 | Who picks the agent | The host or your prompt, among that vendor's models. | Your assignment matrix and each family's remaining quota, across vendors (`delegate`). |
 | What proof is required | Whatever the prompt asks for. | Targeted tests rerun and a receipt bound to the checkout's head (`checks`). |
-| Who reviews | Whatever the prompt sets up, within one vendor (`/swarm` includes a verifier). | A fresh-context reviewer from another model family when one is available, posting code and security reviews pinned to the commit. |
+| Who reviews | Whatever the prompt sets up, within one vendor (`/swarm` includes a verifier). | A fresh-context reviewer from another model family when one is available, posting the reviews the changed files need, pinned to the commit. |
 | What may merge | Nothing merge-specific: permissions, hooks and sandboxes bound what an agent may run. | Only what every required review approved at that commit, after `merge_check.py` passes and you say merge. |
 | What survives the session | Little: results return to the caller; an agent team's config ends with the session (its task list stays on disk), and a Claude Code subagent's optional `memory` persists. | A dispatch ledger, verification receipts, review markers on the pull request and a local dashboard. |
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/host-vs-vibecode-dark.png">
-    <img src="assets/host-vs-vibecode-light.png" alt="Two bands. Around the task, finolabs-vibecode takes your request, coding-router routes it by depth and gates, and delegate picks the agent across vendors and sends a brief. Inside the task, the host agent splits the work among subagents, an agent team or /swarm, while /loop, /goal and scheduled runs keep an agent taking turns within the host's permissions. The diff comes back to checks, which rerun the tests and write a receipt; a review gate of another model family posts code and security reviews; the merge waits for your go and merge_check.py." width="920">
+    <img src="assets/host-vs-vibecode-light.png" alt="Two bands. Around the task, finolabs-vibecode takes your request, coding-router routes it by depth and gates, and delegate picks the agent across vendors and sends a brief. Inside the task, the host agent splits the work among subagents, an agent team or /swarm, while /loop, /goal and scheduled runs keep an agent taking turns within the host's permissions. The diff comes back to checks, which rerun the tests and write a receipt; a review gate of another model family posts the reviews the changed files need; the merge requires merge_check.py and your go unless auto-merge is on." width="920">
   </picture>
 </p>
 
@@ -85,7 +85,7 @@ One request, from your words to a merged pull request: the router picks depth an
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/request-to-merge-dark.png">
-    <img src="assets/request-to-merge-light.png" alt="Swimlane of one coding request: you describe it; when the idea is unclear, shape interviews you first; the coding router names the session and picks depth and gates; delegate picks an agent from the assignment matrix and records the dispatch; another agent builds it in one worktree per branch while the main checkout stays on the default branch; checks rerun the tests and write a receipt; reviewers of another model family post code and security markers; the merge waits for your go and merge_check.py; the agent removes the worktree and branch it created, leaves delegated runs' merged worktrees to a background cleanup, and lists the rest; the release waits for you." width="920">
+    <img src="assets/request-to-merge-light.png" alt="Swimlane of one coding request: you describe it; when the idea is unclear, shape interviews you first; the coding router names the session and picks depth and gates; delegate picks an agent from the assignment matrix and records the dispatch; another agent builds it in one worktree per branch while the main checkout stays on the default branch; checks rerun the tests and write a receipt; reviewers of another model family post markers for the reviews the changed files need; the merge requires merge_check.py and your go unless auto-merge is on; the agent removes the worktree and branch it created, leaves delegated runs' merged worktrees to a background cleanup, and lists the rest; the release waits for you." width="920">
   </picture>
 </p>
 
@@ -289,10 +289,11 @@ The features `/setup <feature>` opens:
 
 | Feature | What it sets |
 | --- | --- |
-| `delegation` | Which helpers take work (with no matrix set, first a recommended assignment to preview and save; otherwise one multiple-choice question built from the scan, then one picker each for code review, security review, the navigator, the advisor, the UI reviewer and the planner), the parallel limit per project, and the assignment matrix: levels, types of work, models per kind of work, type or level (`models` rules, an Antigravity quota fallback) and roles per agent, plus a fixed `Judge: host` line, written in one pass to `## Assignment matrix` (an extra Claude Code or Codex command, such as `claudework` or `codexfinos`, is a helper of its own); on Claude Code also the opt-in heavy-job gate, its own question after a shown preview |
+| `delegation` | Which helpers take work (with no matrix set, first a recommended assignment to preview and save; otherwise one multiple-choice question built from the scan, then one picker each for code review, security review, the navigator, the advisor, the UI reviewer, the docs reviewer and the planner), the parallel limit per project, and the assignment matrix: levels, types of work, models per kind of work, type or level, and effort per dispatch (`models` rules, an Antigravity quota fallback) and roles per agent, plus a fixed `Judge: host` line, written in one pass to `## Assignment matrix` (an extra Claude Code or Codex command, such as `claudework` or `codexwork`, is a helper of its own); on Claude Code also the opt-in heavy-job gate, its own question after a shown preview |
 | `afk` | The away mandate: its two guards (third-party instructions, default branch), the apps and the lease hours, with the quota floor and the separate consent for precedent excerpts at their defaults unless you change them, and, on Claude Code, native deny rules for the credential floor; it first asks whether the rules are for your account or only this repository, and for a repository asks only which guard differs there. It asks no mode, Merge, limit or category question: afk has one mode since 0.3.3, and a host deny rule forbids anything else |
+| `auto-merge` | Optional authority to merge passing pull requests for your account or one repository, off by default; requires independent review and passing hosted checks |
 | `checks` | A repository's check list, read from its scripts and CI without running them, saved in its own folder after a yes, each check marked light or heavy, with an optional local receipt, pre-push hook and cheaper CI workflow |
-| `roles` | Review roles in `## Assignment matrix` (offered first as a recommended assignment when none is set; the only source; `## Agent roles` is no longer read), the rework limit, review posting, the same-family security fallback and the instruction check; it no longer asks for a judge, and an existing `Judge:` line reads as the host model |
+| `roles` | Review and planning roles, including `ui-review`, `docs-review` and `plan`, in `## Assignment matrix` (offered first as a recommended assignment when none is set; the only source; `## Agent roles` is no longer read), the rework limit, review posting (including Antigravity reviewer allow-rules), the same-family security fallback and the instruction check; it no longer asks for a judge, and an existing `Judge:` line reads as the host model |
 | `project` | Per-repository ledger and task-file settings and the dashboard label, in the repository's own settings file |
 | `quota` | The opt-in quota probe, and an optional weekly floor per install below which routing stops handing it work (review routing keeps it as a reserve before same-family reviews) |
 | `metrics` | Usage-metrics consent and retention, then project progress, the process snapshot and the Antigravity usage hook |
@@ -301,7 +302,7 @@ The features `/setup <feature>` opens:
 
 ### First check
 
-Ask your agent: "Route this change through the coding router and tell me the depth you chose." It should load `coding-router`. After the task, ask which checks ran, what they showed and what remains unverified. On Codex, complete `$setup instructions` before this first task.
+Run `/setup doctor` for a read-only report. Then ask your agent: "Route this change through the coding router and tell me the depth you chose." It should load `coding-router`. After the task, ask which checks ran, what they showed and what remains unverified. On Codex, complete `$setup instructions` before this first task.
 
 ## Getting started in detail
 
@@ -352,7 +353,7 @@ Off until you say yes in `/setup metrics`, where you also pick how long events a
 | Antigravity | the same as Codex; its hook is not part of the plugin, and setup adds it to your own `~/.gemini/config/hooks.json` only after a clear yes (`refresh.py antigravity-hook`, with a backup; `--remove` takes it out) |
 | Every host | merge-check outcomes, merges and heavy jobs, written by `merge_check.py`, `auto_merge.py` and `heavy_run.py` themselves, not by a hook; they stay out of the session counts |
 
-Events are best effort: they are read from tool calls and command text, so they can miss an action. Stop recording with `FNL_METRICS=off` or ask `status` to withdraw consent; it asks you first, then runs `refresh.py consent --revoke --yes`; delete what was recorded with `status purge`.
+Hook and command events are best effort. Dispatch effort and available quota snapshots are local ledger fields. The four new dashboard panes require metrics consent, checked on each rebuild. Stop recording with `FNL_METRICS=off` or ask `status` to withdraw consent; it asks you first, then runs `refresh.py consent --revoke --yes`; delete what was recorded with `status purge`.
 
 ## Update check
 
@@ -459,6 +460,13 @@ The trigger cases check that each skill fires on a representative prompt and tha
 One engineering practice for AI coding agents, packaged as a single plugin with a focused skill set. It tells an agent how to route a change, how deep to go, how to delegate to other agents and accept their work, how to commit, version and release, and which review and verification gates a change must pass.
 
 The [0.2.0 changes](CHANGELOG.md#020---2026-11-08) include [review roles, the navigator and verification receipts](docs/specs/agent-roles.md), [setup modes and companions](docs/specs/setup-restructure.md), [run hygiene](docs/specs/run-hygiene.md), [work records](docs/specs/work-tracking.md), [quota on demand](docs/specs/quota-on-demand.md) and [parallel slots](docs/specs/parallel-instances.md). [`route_task.py`](scripts/route_task.py) prints the delegation matrix's tier, effort, budget and family order; the coordinator still selects an available allowed model.
+
+Release 0.3.5 ([release record](docs/specs/release-0.3.5.md)):
+
+- **Reviews follow the files.** Docs-only changes need a docs review, code and instructions need code and security reviews, and UI changes also need a UI review. Optional auto-merge waits for the required approvals and passing hosted checks.
+- **Setup and routing.** Open a feature with `/setup <feature>` and check setup with `/setup doctor`. Setup can propose models and roles; each dispatch gets a model and effort for its work, and extra Codex installs can take assignments with their own quota.
+- **Dashboard metrics.** With consent, Overview shows model x effort, merge-gate outcomes and quota spent per dispatch. Now shows 14 days of heavy jobs. The dispatch ledger also records effort and available cached quota.
+- **Briefs and sessions.** `brief-review` gives a technical reading before work starts. One-shot runs save no session, desktop task sessions can archive after merge, and Antigravity can take delegated work through its desktop transport.
 
 Release 0.3.4 ([release record](docs/specs/release-0.3.4.md)):
 
@@ -643,7 +651,7 @@ Suggested combinations, not presets (nothing selects a build for you):
 | Build | What you get | Skills |
 | --- | --- | --- |
 | **Solo** | One implementer that plans before editing, proves its work and writes clean commits | `coding-router`, `checks`, `commit-messages` |
-| **Reviewed** | Solo, plus pull requests held for posted code and security reviews | Solo + `review-gate`, `security-review-gate` (and the `reviewer` and `security-reviewer` agents, which only the plugin install carries) |
+| **Reviewed** | Solo, plus pull requests held for the posted reviews their files need | Solo + `review-gate`, `security-review-gate` (and the `reviewer` and `security-reviewer` agents, which only the plugin install carries) |
 | **Whole team** | Reviewed, plus coordination of the agents you have | Reviewed + `delegate`, `handoff`; optionally `advisor`, `status` |
 | **Your own** | Any subset that fits how you work | Any skills; the delegation family needs `delegate` beside it |
 
@@ -651,7 +659,7 @@ Start any of them with `/setup` (on Codex, also `$setup instructions` right afte
 
 Published by [FINOLABS](https://github.com/finolabs) and listed in its plugin catalog, [finolabs/plugins](https://github.com/finolabs/plugins). Maintained by [Fioenix](https://github.com/fioenix).
 
-It targets Claude Code, Codex and Antigravity from one `skills/` folder, and can hand tasks to ZCode. Release documented here: **0.3.4** (phase 0; see `versioning` and the [release record](docs/specs/release-0.3.4.md)). Published releases are listed on [GitHub](https://github.com/finolabs/vibecode/releases); after this release, `main` moves to `0.3.5-dev`.
+It targets Claude Code, Codex and Antigravity from one `skills/` folder, and can hand tasks to ZCode. Release documented here: **0.3.5** (phase 0; see `versioning` and the [release record](docs/specs/release-0.3.5.md)). Published releases are listed on [GitHub](https://github.com/finolabs/vibecode/releases); after this release, `main` moves to `0.3.6-dev`.
 
 <p align="center">
   <picture>

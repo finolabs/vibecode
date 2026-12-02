@@ -1,6 +1,6 @@
 # A `plan` kind of work in the assignment matrix
 
-Status: implemented; for 0.3.5: the `plan` role, `route_pick.py --kind plan` ordering, the setup question and the Spec Kit adapter line; live-host routing remains unverified.
+Status: implemented; in 0.3.5: the `plan` role, `route_pick.py --kind plan` ordering, the setup question and the Spec Kit adapter line; live-host routing remains unverified.
 
 This document extends [assignment-matrix.md](assignment-matrix.md) and [matrix-models.md](matrix-models.md). Where they disagree, this document wins.
 
@@ -23,7 +23,7 @@ Add a routable `plan` kind now, beside an advisory host-config line for the same
 
 ## Compatibility
 
-A matrix without `plan` reads and routes as before. A matrix that names `plan` is invalid for an older install (`unknown role`), so the routing preference falls back to the strength table there until that install updates.
+A matrix without `plan` reads and routes as before. An older install that shares the host config treats a matrix with an unrecognized role (`plan`, `ui-review` or `docs-review`) as invalid and loses all matrix routing. Update every install that shares the config before saving the new roles.
 
 ## Tests
 
