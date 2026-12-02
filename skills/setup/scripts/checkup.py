@@ -1367,6 +1367,8 @@ def collect(payload=False):
     if configured:
         quota["reason"] += " | " + configured[0]
         quota["status"] = "missing" if configured[1] else quota["status"]
+    from load_guard_config import configuration as load_guard_configuration
+    load_guard = "on" if load_guard_configuration() is not None else "off"
     return {"principle": PRINCIPLE, "hosts": hosts, "instructions": instruction_block,
             "limits": effective_limits(root), "setup": [
             item("data root", data_source, str(data_path)), host_config, inventory, quota,
@@ -1378,7 +1380,8 @@ def collect(payload=False):
             retired_evidence([*user_context, *context], reader=context_read),
             *renamed_evidence([*user_context, *context], reader=context_read),
             item("effective settings", "ok", "delegation mode=" + settings["delegation_mode"] +
-                 "; routing=" + settings["routing"] + "; auto gate=" + settings["auto_gate"] + "; selected values only, not runtime proof"), *repository]}
+                 "; routing=" + settings["routing"] + "; auto gate=" + settings["auto_gate"] +
+                 "; load guard=" + load_guard + "; selected values only, not runtime proof"), *repository]}
 
 
 def main():

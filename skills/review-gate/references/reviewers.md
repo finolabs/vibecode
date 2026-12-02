@@ -4,7 +4,7 @@ Detail behind `SKILL.md` "Instruments", "Who reviews" (with "Same family" below)
 
 ## Routing
 
-`review_route.py` reads canonical roles, presence, posting checks, commit authorship and quota status locally. The coordinator refreshes due candidate quota readings through `delegate` before routing; this script never starts a reading, model, process or network call.
+`review_route.py` reads canonical roles, presence, posting checks, commit authorship and quota status locally. The coordinator refreshes due candidate quota readings through `delegate` before routing. Pass the pull request arguments from [routing-and-posting.md](routing-and-posting.md) when routing for a pull request.
 
 ## Engines per family
 

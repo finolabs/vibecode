@@ -1,6 +1,7 @@
 """Tests for skills/review-gate/scripts/merge_check.py."""
 
 import base64
+import io
 import re
 import importlib.util
 import json
@@ -427,6 +428,30 @@ class MergeCheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("MERGE OK", result.stdout)
         self.assertIn("repo acme/demo", result.stdout)
+
+    def test_cli_reports_checkpoint_only_for_a_blocked_merge_at_the_limit(self):
+        from tests.data_root_fixture import account
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        account(self, Path(folder.name) / "account")
+        first = comment(marker("code", "REWORK", OLD))
+        second = comment(marker("docs", "REWORK", "c" * 40))
+        ineligible = comment(marker("code", "REWORK", "e" * 40), who="visitor")
+        for comments, code, checkpoint in (
+            ([first, ineligible], 1, False),
+            ([first, second], 1, True),
+            ([first, second, *reviewed("codex")], 0, False),
+        ):
+            data = dict(pr(comments=comments), baseRefOid=BASE)
+            out = io.StringIO()
+            with self.subTest(code=code, checkpoint=checkpoint), \
+                 patch.object(mc, "gh", return_value=json.dumps(data)), \
+                 patch.object(mc, "adoption_at", return_value=(False, False)), \
+                 patch.object(mc, "compare", side_effect=mc.Unknown("unavailable")), \
+                 patch.object(mc, "permission", side_effect=lambda repo, who: who in WRITERS), \
+                 patch.object(mc, "record_gate"), patch("sys.stdout", out):
+                self.assertEqual(mc.main(["7", "--repo", "owner/demo"]), code)
+                self.assertEqual("checkpoint due: 2/2" in out.getvalue().splitlines(), checkpoint)
 
     def cli(self, data, *extra, **kwargs):
         """Run the CLI with fake gh contents, without a local clone."""

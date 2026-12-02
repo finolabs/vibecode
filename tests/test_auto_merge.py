@@ -156,8 +156,8 @@ class EffectiveTest(unittest.TestCase):
     def test_missing_or_unreadable_user_config_is_off(self):
         self.user = ""
         self.assertEqual(self.effective(), ("off", "user"))
-        with mock.patch.object(self.am.review_config.dr, "read_data", side_effect=OSError("unreadable")), \
-                mock.patch.object(self.am.review_config.dr, "consent_root", return_value=self.data):
+        with mock.patch.object(self.am.dr, "read_data", side_effect=OSError("unreadable")), \
+                mock.patch.object(self.am.dr, "consent_root", return_value=self.data):
             self.assertEqual(self.am.effective("acme/demo", cwd=self.repo), ("off", "user"))
 
     def test_unapproved_or_broken_project_file_never_turns_it_on(self):

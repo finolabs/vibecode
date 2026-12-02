@@ -1,0 +1,65 @@
+"""Read the optional load guard settings from the canonical host config."""
+import math
+import os
+import re
+
+import data_root as dr
+
+SECTION = '## Heavy jobs'
+ON = '- Load guard: on'
+KEYS = ('Load guard', 'Load guard limit', 'Load guard minutes')
+LIMIT = 262144
+
+
+def heavy_jobs(text):
+    """The heading index and active lines of the one Heavy jobs section, excluding examples."""
+    heading, active, entries, fence, comment = None, False, {}, None, False
+    for index, line in enumerate(text.splitlines()):
+        marker = re.match(r' {0,3}(`{3,}|~{3,})', line)
+        if fence is not None:
+            if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not line[marker.end():].strip():
+                fence = None
+            continue
+        if not comment and marker:
+            fence = marker[1]
+            continue
+        if comment or '<!--' in line:
+            # Whole lines touching an HTML comment are documentation.
+            comment = line.rfind('<!--') > line.rfind('-->') if '<!--' in line else '-->' not in line
+            continue
+        if re.match(r'^#{1,2}[ \t]', line):
+            active = line.rstrip() == SECTION
+            if active:
+                if heading is not None:
+                    raise ValueError('duplicate heavy jobs section')
+                heading = index
+        elif active:
+            entries[index] = line.rstrip()
+    if fence is not None or comment:
+        raise ValueError('unclosed host config example')
+    return heading, entries
+
+
+def configuration():
+    """(Load limit or None for the core-based default, seconds) when on, else None."""
+    if os.environ.get('FNL_LOAD_GUARD', '').lower() == 'off':
+        return None
+    try:
+        _, entries = heavy_jobs(dr.read_data('host.md', LIMIT).decode())
+        settings = {}
+        for line in entries.values():
+            key, _, value = line.removeprefix('- ').partition(':')
+            if not line.startswith('- ') or key not in KEYS:
+                continue
+            if key in settings:
+                raise ValueError('duplicate load guard setting')
+            settings[key] = value.strip()
+        if ON not in entries.values() or settings.get('Load guard') != 'on':
+            return None
+        limit = float(settings['Load guard limit']) if 'Load guard limit' in settings else None
+        seconds = 60 * float(settings.get('Load guard minutes', 3))
+        if any(not math.isfinite(value) or value <= 0 for value in (limit, seconds) if value is not None):
+            return None
+        return limit, seconds
+    except (OSError, ValueError):
+        return None

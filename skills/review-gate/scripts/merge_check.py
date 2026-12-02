@@ -114,16 +114,18 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
-MARKER = re.compile(
-    r"<!-- fnl-review kind=(code|security|docs|ui) head=([0-9a-f]{40}) verdict=(APPROVE|REWORK)( lane=yes)? -->"
-)
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from review_limits import host_text, rework_limit
+from review_pr import (PAGE, TIMEOUT, Unknown, check_review_pages, comment_marker, gh, login, permission,
+                       read_pull_request, rework_rounds, run_gh, writer_check)
+
 KIND_ORDER = ("code", "security", "docs", "ui")
-WRITE = {"admin", "maintain", "write"}
 REVIEW_STATES = {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}
 CHECK_OK = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 MERGEABLE = {"CLEAN", "HAS_HOOKS", "UNSTABLE"}
-PAGE = 100  # `gh pr view` returns at most this many comments or reviews
 FIELDS = "author,headRefOid,comments,reviews,statusCheckRollup,mergeStateStatus,state,body"
 
 # The router marker: the values `delegate`'s `record.py router` accepts.
@@ -145,7 +147,8 @@ SHA = re.compile(r"[0-9a-f]{40}")
 # needs two models of the family. The list `afk.py` in `delegate` kept until 0.3.3, frozen here since its strict
 # classification was removed (docs/specs/afk-one-mode.md).
 ENFORCERS = {'afk.py', 'data_root.py', 'parallel_slots.py', 'secret_patterns.py', 'merge_check.py',
-             'review_config.py', 'review_route.py', 'post_review.py', 'heavy_gate.py', 'run_env.py', 'ledger.py',
+             'review_config.py', 'review_limits.py', 'review_pr.py', 'review_route.py', 'post_review.py',
+             'heavy_gate.py', 'run_env.py', 'ledger.py',
              'record.py', 'verify_claim.py', 'git_metadata.py', 'quota_probe.py', 'heavy_run.py', 'delegate_env.py',
              'auto_gate.py', 'mode.py', 'judge.py', 'log_scan.py', 'route_task.py', 'brief_check.py', 'assignments.py',
              'away_lease.py', 'away_gate_hook.py', 'afk_stop_hook.py', 'afk_permit_hook.py',
@@ -220,9 +223,8 @@ def head_markers(pr, can_write):
     `verdicts`."""
     found = {kind: [] for kind in KIND_ORDER}
     for comment in pr["comments"]:
-        first = (comment.get("body") or "").split("\n", 1)[0].strip()
-        match = MARKER.fullmatch(first)
-        if not match or comment.get("includesCreatedEdit") is not False:
+        match = comment_marker(comment)
+        if not match:
             continue
         kind, sha, verdict, _ = match.groups()
         if sha != pr["headRefOid"] or not can_write(login(comment)):
@@ -258,8 +260,6 @@ def two_models(markers, family, kinds=("code", "security"), families=None):
         if len(dispatches) < len(latest):
             return False, f"the {kind} models' markers share one dispatch"
     return True, "two models approved each kind"
-
-TIMEOUT = 60  # seconds for each gh call
 
 # The former low-risk lane's strict conditions (owner decisions 15/11 and 17/11/2026), now the docs class of
 # `required_kinds` (docs/specs/review-kinds.md decision 6): a plugin manifest is docs only when modified in its
@@ -399,22 +399,13 @@ def kinds_line(kinds, reasons):
     return f"kinds: {words} ({'; '.join(reasons) if reasons else 'every changed file is documentation'})"
 
 
-class Unknown(Exception):
-    """The check cannot be decided from what GitHub returned."""
-
-
-def login(node):
-    return ((node or {}).get("author") or {}).get("login")
-
-
 def verdicts(pr, can_write):
     """Latest counted verdict per kind for the head: {kind: (verdict, createdAt, lane, second line, comment id)}."""
     head = pr["headRefOid"]
     latest = {}
     for comment in pr["comments"]:
-        first = (comment.get("body") or "").split("\n", 1)[0].strip()
-        match = MARKER.fullmatch(first)
-        if not match or comment.get("includesCreatedEdit") is not False:
+        match = comment_marker(comment)
+        if not match:
             continue
         kind, sha, verdict, lane = match.groups()
         if sha != head or not can_write(login(comment)):
@@ -865,10 +856,9 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     if pr.get("state") != "OPEN":
         raise Unknown(f"pull request is {pr.get('state')}")
     head = pr.get("headRefOid")
-    if not head or not isinstance(pr.get("comments"), list) or not isinstance(pr.get("reviews"), list):
+    if not head:
         raise Unknown("incomplete pull request data")
-    if len(pr["comments"]) >= PAGE or len(pr["reviews"]) >= PAGE:
-        raise Unknown(f"{PAGE} or more comments or reviews; a later verdict may be cut off")
+    check_review_pages(pr.get("comments"), pr.get("reviews"))
     lines, ok = [f"head {head}"], True
     floor = set(CODE) if required is None else set(required)
     kinds = floor | (added_kinds(pr.get("body")) if adopted else set())
@@ -975,32 +965,6 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
         ok = False
         lines.append(f"BLOCK merge state: {state}")
     return ok, lines
-
-
-def run_gh(*args):
-    try:
-        return subprocess.run(["gh", *args], capture_output=True, text=True, timeout=TIMEOUT)
-    except FileNotFoundError:
-        raise Unknown("gh is not installed")
-    except subprocess.TimeoutExpired:
-        raise Unknown(f"gh {args[0]} timed out")
-
-
-def gh(*args):
-    result = run_gh(*args)
-    if result.returncode != 0:
-        raise Unknown(f"gh {args[0]} failed: {result.stderr.strip()[:200]}")
-    return result.stdout
-
-
-def permission(repo, who):
-    """Write access for a login; GitHub's 404 means no access, any other failure is unknown."""
-    result = run_gh("api", f"repos/{repo}/collaborators/{who}/permission", "--jq", ".permission")
-    if result.returncode == 0:
-        return result.stdout.strip() in WRITE
-    if "(HTTP 404)" in result.stderr:
-        return False
-    raise Unknown(f"permission lookup for {who} failed: {result.stderr.strip()[:200]}")
 
 
 COMPARE_CAP = 300  # GitHub's compare API lists at most this many files
@@ -1115,7 +1079,7 @@ def main(argv=None):
     pr = None
     can_write = None
     try:
-        pr = json.loads(gh("pr", "view", args.number, "--repo", args.repo, "--json", FIELDS + ",baseRefOid"))
+        pr = read_pull_request(args.number, args.repo, FIELDS + ",baseRefOid", gh)
         if args.ci_context is not None and isinstance(pr.get("statusCheckRollup"), list):
             pr["statusCheckRollup"] = [check for check in pr["statusCheckRollup"] if not isinstance(check, dict)
                                        or (check.get("name") or check.get("context")) != args.ci_context]
@@ -1153,15 +1117,7 @@ def main(argv=None):
             docs = kinds == {"docs"}
             print("LANE OK: docs review only" if docs else "LANE NO: " + " and ".join(k for k in KIND_ORDER if k in kinds))
             return 0 if docs else 1
-        cache = {}
-
-        def can_write(who):
-            if not who:
-                return False
-            if who not in cache:
-                cache[who] = permission(args.repo, who)
-            return cache[who]
-
+        can_write = writer_check(args.repo, permission)
         if not isinstance(pr.get("body"), str):
             raise Unknown("the pull request body could not be read")
         adopted = adoption_at(args.repo, pr.get("baseRefOid"))[0]
@@ -1175,13 +1131,19 @@ def main(argv=None):
                              local_receipt=None if args.ci_context is not None or args.auto_merge else local_receipt,
                              repo=args.repo, fallback_family=args.fallback_family, changed_files=changed_files,
                              blocked_ok=args.ci_context is not None, need_success=args.auto_merge)
+        pending = not ok and args.ci_context is not None and checks_pending(pr)
+        if not ok and not pending:
+            count = rework_rounds(pr["comments"], can_write)
+            limit = rework_limit(host_text())
+            if count >= limit:
+                lines.append(f"checkpoint due: {count}/{limit}")
     except (Unknown, ValueError, KeyError, TypeError, AttributeError) as error:
         print(f"UNKNOWN {error}")
         if not (args.lane or args.kinds) and args.ci_context is None:
             record_gate(args.repo, args.number, False, ["unknown"], [], gate_mode, pr, can_write)
         return 2
     print("\n".join(lines))
-    if not ok and args.ci_context is not None and checks_pending(pr):
+    if pending:
         print("MERGE PENDING: hosted checks are still running")
         return 3
     print("MERGE OK: merge pinned to the head above" if ok else "MERGE BLOCKED")

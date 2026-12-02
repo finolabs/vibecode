@@ -1151,22 +1151,24 @@ class StaleLedgerTest(unittest.TestCase):
 
     def test_ended_lines_fill_their_own_map_and_are_never_finishes(self):
         ident = "d20261101-000000-c001"
-        self.write([self.start(ident, 30, 60), self.ended(ident, 2), {"event": "ended", "id": ident}])
+        self.write([self.start(ident, 30, 60), self.ended(ident, "load_guard"), {"event": "ended", "id": ident},
+                    self.ended(ident, "other")])
         err, ended = io.StringIO(), {}
         with contextlib.redirect_stderr(err):
             starts, finishes = self.ledger.load(ended)
             plain = self.ledger.load()
         self.assertEqual((set(starts), finishes), ({ident}, {}))
-        self.assertEqual(ended[ident]["exit"], 2)
+        self.assertEqual(ended[ident]["exit"], "load_guard")
         self.assertEqual(plain, (starts, finishes))  # callers that pass no map see the two maps unchanged
         self.assertNotIn("malformed line 2", err.getvalue())
         self.assertIn("malformed line 3", err.getvalue())  # an ended line without its keys is still malformed
+        self.assertIn("malformed line 4", err.getvalue())
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             self.ledger.cmd_open(self.ledger.build_parser().parse_args(["open"]))
         [line] = out.getvalue().splitlines()
         self.assertTrue(line.startswith(ident))
-        self.assertTrue(line.endswith("ended exit=2"))
+        self.assertTrue(line.endswith("ended exit=load_guard"))
 
     def test_summary_ignores_ended_lines(self):
         done, running = "d20261101-000000-c002", "d20261101-000000-c003"
