@@ -11,7 +11,8 @@ Loaded by the agent when coding work starts; you can also type it.
 ## Tips
 
 - Depth sets the ceremony: MIN for a bounded, reversible seam; DEEP for sensitive boundaries, unknown consumers or irreversible effects.
-- A pull request body carries one marker line with the depth and trigger; a repository that adopted `review-gate` blocks the merge without it.
+- A pull request body carries one marker line with the depth and trigger and, when an extra review is needed, `add=<kind>`; a repository that adopted `review-gate` blocks the merge without it.
 - After two failed corrections of the same invariant it stops before a third and runs a read-only architecture checkpoint.
+- A coordinator-opened task session loads this skill before deciding whether to keep or hand off the work.
 - A request that is only a review goes to `review-gate`.
-- In a Spec Kit repository, a `specify workflow run` drives the phases under the same rules: the depth gate still decides whether `tasks` runs (the direct path is taken by hand after `plan`), each review gate verdict is yours to give, and each agent a run starts is recorded and reviewed like a delegated run.
+- In a Spec Kit repository, a `specify workflow run` drives the phases under the same rules: the depth gate still decides whether `tasks` runs (the direct path is taken by hand after `plan`), each review gate verdict is yours to give, planning phases can route to the `plan` role, and each agent a run starts is recorded and reviewed like a delegated run.

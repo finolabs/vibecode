@@ -1,5 +1,5 @@
 # Session cleanup: less clutter from delegated runs
-Status: in progress; owner decisions of 2026-11-28 (all four parts approved); pull request pending.
+Status: implemented; in 0.3.5; owner decisions of 2026-11-28 (all four parts approved).
 
 ## Why
 

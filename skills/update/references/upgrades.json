@@ -597,7 +597,7 @@
         {
           "id": "0.3.5/review-kinds",
           "kind": "info",
-          "text": "Pull requests get the reviews their files need: docs alone for docs-only, code and security for code, plus UI for UI files. The low-risk lane is gone. Optionally assign a docs-review helper.",
+          "text": "Use the review kinds required by the changed files. Optionally assign ui-review and docs-review. Update all installs sharing your host config first; older installs reject matrices with unknown roles.",
           "setup": "/setup roles"
         },
         {
@@ -619,13 +619,13 @@
         {
           "id": "0.3.5/plan-role",
           "kind": "setup",
-          "text": "A new plan role sends Spec Kit planning (specify, clarify, plan, tasks) to a helper you choose. Give it to a helper in setup; nothing changes until you do.",
+          "text": "Assign plan for Spec Kit specify, clarify, plan, tasks, analyze and checklist. Update all installs sharing your host config first; older installs reject matrices with unknown roles.",
           "setup": "/setup roles"
         },
         {
           "id": "0.3.5/auto-merge",
           "kind": "setup",
-          "text": "Optional: let pull requests merge without asking you once merge_check.py passes, for your account or one repository. It stays off until you turn it on.",
+          "text": "Optional and off by default. Run the gate from the matching checkout. It requires independent review or its recorded fallback, a hosted SUCCESS and the full changed-file list.",
           "setup": "/setup auto-merge"
         },
         {
@@ -643,19 +643,67 @@
         {
           "id": "0.3.5/effort-medium-default",
           "kind": "info",
-          "text": "Delegated runs now get a model and effort fitted to the work: medium up to level 3, high only for very complex work. A -high or -xhigh model in your matrix is held to that.",
+          "text": "Use the model and effort from route_pick.py for each dispatch. First runs are capped at medium through level 3 and high at levels 4 and 5. Use --retry after a run falls short.",
           "setup": "/setup roles"
         },
         {
           "id": "0.3.5/review-independence",
           "kind": "info",
-          "text": "A review counts only with the dispatch of its named family that recorded its comment: finish reviews with one --review-url per posted comment; bind commits with ledger.py bind-head."
+          "text": "Bind a local or desktop session head with ledger.py bind-head --agent <agent>. Keep recognized co-author trailers on non-merge commits. Finish each review with one --review-url per posted comment."
         },
         {
           "id": "0.3.5/codex-installs",
           "kind": "setup",
-          "text": "A second Codex account (a command such as codexfinos that sets its own CODEX_HOME) can be a helper of its own in the assignment matrix. Add it in setup; nothing changes until you do.",
+          "text": "Add an extra Codex home as a codex<suffix> helper, for example codexwork. Register its home in /setup quota for a separate reading. Each of Claude Code and Codex can probe four installs.",
           "setup": "/setup delegation"
+        },
+        {
+          "id": "0.3.5/codex-session-archive",
+          "kind": "info",
+          "text": "One-shot runs save no session. For an accepted Codex dispatch with a saved session, use ledger.py codex-threads after merge to find the archive command."
+        },
+        {
+          "id": "0.3.5/antigravity-posting-rule",
+          "kind": "setup",
+          "text": "If /setup doctor reports antigravity posting rule: warn, rerun the Review posting step to preview and replace stale allow-rules.",
+          "setup": "/setup roles"
+        },
+        {
+          "id": "0.3.5/brief-review",
+          "kind": "info",
+          "text": "Use brief-review for a technical reading of a brief before building. For AI, personal data, money or a brief sized L or larger, the advisor reads the whole brief folder."
+        },
+        {
+          "id": "0.3.5/advisor-question",
+          "kind": "info",
+          "text": "To pick the advisor, name the agent in your /advisor question. The argument hint now shows just the question."
+        },
+        {
+          "id": "0.3.5/command-metrics",
+          "kind": "setup",
+          "text": "Existing metrics consent covers merge checks, merges and heavy jobs. FNL_METRICS=off stops recording. FNL_STATE_DIR suppresses command events. Use status purge to remove events and queue tickets.",
+          "setup": "/setup metrics"
+        },
+        {
+          "id": "0.3.5/dispatch-metrics",
+          "kind": "info",
+          "text": "Pass the routed effort to ledger.py start --effort. The ledger copies cached quota at start and finish when available. View it with ledger.py summary --scorecard or --quota. No metrics consent needed."
+        },
+        {
+          "id": "0.3.5/merge-metrics",
+          "kind": "info",
+          "text": "After a merge on your go, use auto_merge.py merged --repo <owner/name> --pr <n> from that checkout to record it with metrics consent. The merge check and automatic merge record their own events."
+        },
+        {
+          "id": "0.3.5/heavy-job-metrics",
+          "kind": "info",
+          "text": "Run heavy commands through heavy_run.py for wait, outcome and queue figures. With metrics consent the optional Claude Code gate records denials too. Rerun /setup delegation if you use the gate.",
+          "setup": "/setup delegation"
+        },
+        {
+          "id": "0.3.5/dashboard-metrics",
+          "kind": "info",
+          "text": "With metrics consent, open the plugin status. Overview shows model x effort, merge outcomes and quota per dispatch. Now shows 14 days of heavy jobs. Older runs can lack effort or quota readings."
         }
       ]
     }

@@ -4,7 +4,7 @@ Needs: nothing. Optional; off at both scopes until a yes here. Asked only throug
 
 Every question follows [interview.md](../interview.md): native question tool, neutral Yes and No with none preselected or marked recommended, explicit yes; fallback only as stated there (advisory, agent judgment). A default, timeout or auto-selected option never counts as the yes, and a yes at one scope grants nothing at the other.
 
-What it does, said first in plain words: while auto-merge is on, the coordinator or the session that wrote a pull request merges it without asking you whenever `merge_check.py ... --auto-merge`, run right before, prints `AUTO-MERGE OK` (every review kind the change needs posted and approving the current head, checks green, the router marker present).
+What it does, said first in plain words: while auto-merge is on, the coordinator or the session that wrote a pull request merges it without asking you whenever `merge_check.py ... --auto-merge`, run right before from a checkout of that repository, prints `AUTO-MERGE OK` (every review kind the change needs independently approving the current head or satisfying the recorded fallback, passing hosted checks with at least one `SUCCESS`, the complete changed-file list and the router marker present).
 There is no exception by content: a pull request that changes the merge check or this setting merges the same way once its reviews approve. After each merge the agent posts one line in chat and keeps one local record (pull request number, head, merge commit, review kinds; a hash of the repository name, no names or text). The answer is advisory: it is the authority the agent reads, not a lock, and your host's own permission rules or auto mode may still ask or refuse.
 
 ## User scope

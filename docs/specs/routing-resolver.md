@@ -1,6 +1,6 @@
 # Routing resolver: one answer for quota, authorship and reviewer family
 
-Status: draft; scope decided by the owner on 01/12/2026 (fix routing audit HIGH 2, 3 and 4 and the two items PR 415 deferred before tagging 0.3.5); the owner approved the `CLAUDE.md` text below on 01/12/2026 ("Duyệt cả A và B"), recorded in `CLAUDE.md` `## Reviews`.
+Status: implemented; in 0.3.5; scope decided by the owner on 01/12/2026 (fix routing audit HIGH 2, 3 and 4 and the two items PR 415 deferred before tagging 0.3.5); the owner approved the `CLAUDE.md` text below on 01/12/2026 ("Duyệt cả A và B"), recorded in `CLAUDE.md` `## Reviews`.
 
 ## Why
 

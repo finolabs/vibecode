@@ -61,13 +61,13 @@ The project value is bound to one GitHub repository. Setting it (`on` or `off`) 
 - `record --repo owner/name --pr <number> --head <full SHA> --kinds <kinds>` runs after a merge. It reads the pull request with `gh pr view --json state,headRefOid,mergeCommit` and appends a record only when the state is `MERGED` and its head equals `--head`; it takes the merge commit from that answer, never from an argument. `--kinds` is a comma list of `code`, `security`, `docs`, `ui` (the kinds line `merge_check.py` printed). It prints the one chat line.
 - `log [--repo owner/name]` prints the records, newest last, filtered to that repository when given.
 
-`merge_check.py <number> --repo owner/name --auto-merge` runs the ordinary check (with `--independent` and `--fallback-family` when given) and then, only on `MERGE OK`, reads the effective value:
+`merge_check.py <number> --repo owner/name --auto-merge` runs the ordinary check with independence required (and `--fallback-family` when given) and then, only on `MERGE OK`, reads the effective value:
 
 - on: prints `auto-merge: on (<source>)` and `AUTO-MERGE OK: merge pinned to the head above without asking`, exit 0;
 - off: prints `auto-merge: off (<source>)` and `AUTO-MERGE NO: ask the owner`, exit 1;
 - a blocked or unknown check keeps its own lines and exit code (1 or 2).
 
-Under `--auto-merge` the check implies `--independent` (with `--fallback-family` still accepted), so a same-family review counts only through a recorded fallback. It consults no local receipt and needs at least one check that concluded `SUCCESS`, so its checks pass only on positive hosted results (skipped or neutral checks alone block), and a changed-file list it cannot read in full (a failed compare, or one at the API's file cap) is `UNKNOWN` (exit 2) instead of the ordinary fallback to code and security, so a required kind is never lost.
+Under `--auto-merge` the check implies `--independent`. It compares the reviewer family evidenced by the marker and ledger to the bound author families. A review from an author family needs the recorded fallback and `--fallback-family`. It consults no local receipt and needs at least one check that concluded `SUCCESS`, so its checks pass only on positive hosted results (skipped or neutral checks alone block), and a changed-file list it cannot read in full (a failed compare, or one at the API's file cap) is `UNKNOWN` (exit 2) instead of the ordinary fallback to code and security, so a required kind is never lost.
 
 `--auto-merge` refuses `--kinds`, `--lane` and `--ci-context` (exit 2).
 
