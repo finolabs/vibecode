@@ -33,6 +33,7 @@ Status: accepted; release pull request, to be set to released and tagged after t
 | 423 | P2 records merge-check verdicts and automatic merges. `auto_merge.py merged` can record a merge on the owner's go from the matching checkout. |
 | 424 | P1 records dispatch effort and cached quota in the ledger and adds `summary --scorecard` and `summary --quota`. |
 | 425 | P3 records heavy-job waits, results and gate denials with consent. Queue length comes from owner-checked empty tickets. |
+| 428 | Record the review convergence and proportion spec and the load-guard rule in `CLAUDE.md` and `PRIVACY.md` (owner approval 02/12/2026). |
 | this | Set the three manifests to 0.3.5, date the changelog, document the upgrade and correct the drift below. |
 
 ## Drift review
