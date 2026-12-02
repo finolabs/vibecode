@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Read a bounded, content-free snapshot of processes named claude, codex or agy."""
+"""Read bounded process snapshots for the dashboard and load guard."""
 import argparse
 try:
     import fcntl
 except ImportError:
     raise ImportError("finolabs-vibecode needs POSIX file APIs (pwd, fcntl) and supports macOS and Linux; on Windows run it under WSL.") from None
 import json
+import math
 import os
 import re
 import selectors
@@ -134,8 +135,32 @@ def execute(path):
             shutil.rmtree(name, dir_fd=parent)
 
 
-def _run(path, folder):
-    process = subprocess.Popen([path, '-axo', 'uid=,pid=,ppid=,etime=,comm='],
+def group_load(group):
+    """Return the child's group CPU (None if gone) and the largest other group CPU."""
+    path = resolve_ps()
+    if path is None:
+        raise OSError('ps unavailable')
+    totals = defaultdict(float)
+    live = False
+    for row in _run(path, '/', group_cpu=True).splitlines():
+        pgid, cpu, state = row.split()
+        ident, amount = int(pgid), float(cpu)
+        if ident < 0 or not math.isfinite(amount) or amount < 0:
+            raise ValueError('invalid ps row')
+        totals[ident] += amount
+        if not math.isfinite(totals[ident]):
+            raise ValueError('invalid ps group CPU')
+        if ident == group and state[:1] not in (b'Z', b'X'):
+            live = True
+    own = totals.pop(group, None)
+    return own if live else None, max(totals.values(), default=0)
+
+
+def _run(path, folder, *, group_cpu=False):
+    # Separate -o options keep the empty headers unambiguous on macOS and Linux.
+    args = ('-ax', '-o', 'pgid=', '-o', 'pcpu=', '-o', 'state=') if group_cpu else (
+        '-axo', 'uid=,pid=,ppid=,etime=,comm=')
+    process = subprocess.Popen([path, *args],
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}, cwd=folder,
                                start_new_session=True)
@@ -162,7 +187,9 @@ def _run(path, folder):
         return bytes(output)
     finally:
         try:
-            os.killpg(process.pid, signal.SIGKILL)
+            # An unreaped child reserves its pid. Never send a signal after wait() freed it.
+            if process.returncode is None:
+                os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
         process.stdout.close()

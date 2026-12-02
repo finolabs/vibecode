@@ -2,6 +2,9 @@
 import json
 import os
 from pathlib import Path
+import select
+import signal
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -11,6 +14,7 @@ from tests.data_root_fixture import account
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import delegate_env
+import agent_processes
 import away_lease
 import log_scan
 
@@ -32,11 +36,11 @@ class EndedLineTest(unittest.TestCase):
         self.logs = base / 'logs'
         self.source = {'PATH': os.defpath, 'HOME': str(self.home), 'LANG': 'C', 'TMPDIR': str(base)}
 
-    def run_wrapper(self, child, dispatch=DISPATCH):
+    def run_wrapper(self, child, dispatch=DISPATCH, prefix=()):
         source = dict(self.source)
         if dispatch is not None:
             source['FNL_DISPATCH_ID'] = dispatch
-        argv = ['delegate_env.py', '--family', 'codex', '--', sys.executable, '-I', '-c', child, MARKER]
+        argv = ['delegate_env.py', '--family', 'codex', '--', *prefix, sys.executable, '-I', '-c', child, MARKER]
         with mock.patch.dict(os.environ, source, clear=True), mock.patch.object(sys, 'argv', argv), \
                 mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs):
             return delegate_env.main()
@@ -75,6 +79,131 @@ class EndedLineTest(unittest.TestCase):
         self.assertEqual(code, 1)  # the wrapper's own status is unchanged by this feature
         self.assertEqual(self.lines()[-1]['exit'], -15)
 
+    def guarded_run(self, load, rows, *, config='- Load guard: on\n', ends_at=None, exits_on_term=False):
+        (self.ledger.parent / 'host.md').write_text('## Heavy jobs\n' + config)
+        now, calls, signals, child, launches = 0, [], [], None, []
+        popen, killpg = subprocess.Popen, os.killpg
+
+        def spawn(argv, **kwargs):
+            nonlocal child
+            launches.append(kwargs.get('start_new_session', False))
+            child = popen(argv, **kwargs, stdout=subprocess.PIPE)
+            wait_child = child.wait
+            self.addCleanup(child.stdout.close)
+            self.addCleanup(wait_child, 3)
+            self.addCleanup(child.kill)
+            self.assertTrue(select.select([child.stdout], [], [], 3)[0])
+            self.assertEqual(child.stdout.readline(), b'ready\n')
+
+            def wait(timeout=None):
+                nonlocal now
+                if timeout is not None:
+                    now += timeout
+                    if ends_at is None or now < ends_at:
+                        raise subprocess.TimeoutExpired(argv, timeout)
+                if not signals:
+                    child.kill()  # stand in for the child finishing independently
+                return wait_child(3)
+
+            child.wait = wait
+            return child
+
+        def ps(*args, **kwargs):
+            calls.append(now)
+            if isinstance(rows, Exception):
+                raise rows
+            return rows(child.pid, now)
+
+        def send(group, number):
+            signals.append((now, group, number))
+            self.assertEqual(group, child.pid)
+            return killpg(group, number)
+
+        def grace(seconds):
+            nonlocal now
+            now += seconds
+            if exits_on_term:
+                # The real child exited, but waiting here would free its group id for reuse.
+                self.assertTrue(select.select([child.stdout], [], [], 3)[0])
+                self.assertEqual(child.stdout.read(1), b'')
+                self.assertIsNone(child.returncode)
+
+        clock = mock.Mock(monotonic=lambda: now, sleep=grace)
+        samples = []
+
+        def read_load():
+            samples.append(now)
+            return load(now), 0, 0
+
+        policy = '' if exits_on_term else 'signal.signal(signal.SIGTERM, signal.SIG_IGN); '
+        program = 'import signal, time; ' + policy + 'print("ready", flush=True); time.sleep(30)'
+        with mock.patch.object(delegate_env, 'time', clock, create=True), \
+                mock.patch.object(os, 'getloadavg', side_effect=read_load), \
+                mock.patch.object(os, 'cpu_count', return_value=2) as cores, \
+                mock.patch.object(agent_processes, 'resolve_ps', return_value='/usr/bin/ps'), \
+                mock.patch.object(agent_processes, '_run', side_effect=ps), \
+                mock.patch.object(subprocess, 'Popen', side_effect=spawn), \
+                mock.patch.object(os, 'killpg', side_effect=send):
+            code = self.run_wrapper(program)
+        return code, samples, calls, signals, child.pid, launches, cores.call_count
+
+    def test_load_guard_waits_for_sustained_load_and_records_its_exit(self):
+        # A reading equal to the limit resets the window. The group's two rows win only when summed.
+        rows = lambda pid, _: f'{pid} 45.0 S\n{pid} 45.0 R\n1 60.0 S\n'.encode()
+        code, samples, calls, signals, pid, launches, cores = self.guarded_run(
+            lambda now: 8 if now == 15 else 9, rows)
+        self.assertEqual(self.read_ended()[DISPATCH]['exit'], 'load_guard')
+        self.assertEqual((code, samples, calls, signals, launches, cores), (
+            1, list(range(0, 211, 15)), [210, 220],
+            [(210, pid, signal.SIGTERM), (220, pid, signal.SIGKILL)], [True], 1))
+
+    def test_load_guard_leaves_the_child_alone_when_another_group_wins_or_ps_fails(self):
+        for rows in (lambda pid, _: f'{pid} 60.0 R\n1 35.0 S\n1 35.0 R\n'.encode(), TimeoutError()):
+            with self.subTest(rows=type(rows).__name__):
+                _, samples, calls, signals, _, launches, cores = self.guarded_run(
+                    lambda _: 4, rows, config='- Load guard: on\n- Load guard limit: 3\n- Load guard minutes: 1\n',
+                    ends_at=75)
+                self.assertEqual((samples, calls, signals, launches, cores),
+                                 ([0, 15, 30, 45, 60], [60], [], [True], 1))
+                self.assertEqual(self.lines()[-1]['exit'], -signal.SIGKILL)
+
+    def test_load_guard_off_takes_the_existing_launch_path(self):
+        for config, disabled in (('', False), ('- Load guard: on\n', True),
+                                 ('## Other\n- Load guard: on\n', False),
+                                 ('```md\n- Load guard: on\n```\n', False),
+                                 ('<!--\n- Load guard: on\n-->\n', False)):
+            with self.subTest(config=config, disabled=disabled):
+                if disabled:
+                    self.source['FNL_LOAD_GUARD'] = 'off'
+                else:
+                    self.source.pop('FNL_LOAD_GUARD', None)
+                _, samples, calls, signals, _, launches, cores = self.guarded_run(lambda _: 999, TimeoutError(), config=config)
+                self.assertEqual((samples, calls, signals, launches, cores), ([], [], [], [False], 0))
+
+    @unittest.skipUnless(Path('/usr/bin/perl').is_file(), 'requires the Perl hard-cap wrapper')
+    def test_load_guard_leaves_the_hard_cap_in_effect(self):
+        (self.ledger.parent / 'host.md').write_text('## Heavy jobs\n- Load guard: on\n')
+        with mock.patch.object(os, 'getloadavg', return_value=(0, 0, 0)) as load:
+            code = self.run_wrapper('import time; time.sleep(3)', prefix=('/usr/bin/perl', '-e', 'alarm 1; exec @ARGV'))
+        self.assertEqual((code, self.lines()[-1]['exit']), (1, -signal.SIGALRM))
+        load.assert_called_once()
+
+    def test_load_guard_does_not_escalate_after_the_group_exits(self):
+        bystander = subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(30)'],
+                                     env={}, start_new_session=True)
+        try:
+            def rows(pid, now):
+                other = f'{bystander.pid} 30.0 S\n'
+                return (other + (f'{pid} 50.0 R\n' if now == 180 else f'{pid} 0.0 Z\n')).encode()
+
+            _, _, calls, signals, pid, _, _ = self.guarded_run(lambda _: 9, rows, exits_on_term=True)
+            self.assertEqual((calls, signals), ([180, 190], [(180, pid, signal.SIGTERM)]))
+            self.assertIsNone(bystander.poll())
+            self.assertEqual(self.lines()[-1]['exit'], 'load_guard')
+        finally:
+            bystander.terminate()
+            bystander.wait(timeout=3)
+
     def test_nothing_is_written_for_a_missing_or_malformed_id(self):
         before = self.ledger.read_bytes()
         for dispatch in (None, '', 'synthetic', 'd20261112-101500-ABCD', DISPATCH + 'x', 'bad id; rm',
@@ -99,8 +228,7 @@ class EndedLineTest(unittest.TestCase):
         self.ledger.chmod(0o600)
         self.assertEqual(self.ledger.read_bytes(), before)
 
-    def test_ledger_reads_the_ended_line_as_open_not_finished(self):
-        self.run_wrapper('import sys; sys.exit(7)')
+    def read_ended(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location('wrapper_ledger', ROOT / 'skills/delegate/scripts/ledger.py')
         ledger = importlib.util.module_from_spec(spec)
@@ -108,7 +236,11 @@ class EndedLineTest(unittest.TestCase):
         ended = {}
         _, finishes = ledger.load(ended)
         self.assertEqual(finishes, {})
-        self.assertEqual(ended[DISPATCH]['exit'], 7)
+        return ended
+
+    def test_ledger_reads_the_ended_line_as_open_not_finished(self):
+        self.run_wrapper('import sys; sys.exit(7)')
+        self.assertEqual(self.read_ended()[DISPATCH]['exit'], 7)
 
 
 

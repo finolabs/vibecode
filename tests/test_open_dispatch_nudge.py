@@ -78,9 +78,11 @@ class OpenDispatchNudgeTest(unittest.TestCase):
                     start(ident(5), 90, session=OTHER),      # another session's run: never counted
                     start(ident(6), 90, session=None),       # no coordinator session: never counted
                     start(ident(7), 70, budget=None),        # no budget: 60 minutes
-                    start(ident(8), 50, budget=None)])       # no budget, under 60 minutes
+                    start(ident(8), 50, budget=None),        # no budget, under 60 minutes
+                    start(ident(9), 10), ended(ident(9), "load_guard"),
+                    start(ident(10), 10), ended(ident(10), "other")])
         out = self.run_hook()
-        self.assertEqual(out, PREFIX + f"3 ({ident(1)}, {ident(2)}, {ident(7)}). Record each with ledger.py finish "
+        self.assertEqual(out, PREFIX + f"4 ({ident(1)}, {ident(2)}, {ident(7)}, {ident(9)}). Record each with ledger.py finish "
                               "(delegate \"Record\"); a run still working stays open.\n")
         for other in (3, 4, 5, 6, 8):
             self.assertNotIn(ident(other), out)
