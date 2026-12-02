@@ -42,6 +42,9 @@ Two gaps caused it:
   Nothing is watched after admission. Each value is a `## Heavy jobs` key. Light targeted tests (one worker, about a
   minute, well under 512 MB extra, no browser, container, database or large build) skip the lock and the load gate but
   still wait while pressure is critical.
+- **Pressure update (0.3.5):** `warning` blocks a poll only when the free-memory reading is below `Memory minimum GB`.
+  A `critical` reading always blocks. Acceptable pressure and the swap-out rate still have to meet the window.
+  A wait that reaches its cap exits 75 with `no test ran:` and the gate that held the start.
 
 ## A. The script (contract; mechanism is decided when the code is written)
 
@@ -98,6 +101,13 @@ its words start with those words, the first compared by its base name. Any such 
 - `playwright test`, also behind `npx` or `pnpm exec`.
 - `go test` with an argument containing `contract` or `integration`.
 - `python3 -m unittest` or `python -m unittest` with no module name, `discover`, or more than two module names.
+- Busy loops in `-e`, `-c` or `--eval` arguments to `node`, `python`, `python3`, `perl`, `ruby`, `bash`, `sh` or `zsh`:
+  `while(true)`, `while (true)`, `for(;;)` and `while :`.
+- The stress tools `stress`, `stress-ng`, `yes` and `cpuburn`.
+- A literal `seq N` with `N > 10` repeating a test command in a shell `for` loop or an `xargs` pipeline with one
+  invocation per input.
+
+`heavy_run.py run` refuses these last three patterns with exit 2 and `artificial load is not allowed (checks "Proportion")`.
 
 Default denial fixture: `docker compose up`. Categories a command string cannot show (a real PostgreSQL, large
 builds, a repository's whole-package suite) are left to patterns the owner configures, and otherwise to the advisory

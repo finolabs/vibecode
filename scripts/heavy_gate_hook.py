@@ -59,22 +59,27 @@ def gate_on():
     return on, patterns
 
 
-def segments(command):
+def segments(command, literal_seq=False):
     """The command split at unquoted `;`, `&`, `&&`, `|`, `||` and newlines; Uncertain when that is not plain.
 
     A comment, a backslash, a subshell, a here-document, command or process substitution, or an unclosed quote makes
     the split uncertain. `&` or `|` next to `>` or `<` belongs to a redirection (`2>&1`, `&>`, `>|`), not a separator."""
-    if any(mark in command for mark in ('#', '\\', '`', '$(', '<(', '>(', '<<')):
+    if any(mark in command for mark in ('#', '\\', '`', '<(', '>(', '<<')):
         raise Uncertain()
     parts, current, quote = [], [], None
     for index, char in enumerate(command):
         if quote:
             current.append(char)
             if char == quote:
+                if '$(' in command[quote_start:index]:
+                    from artificial_load import repeated_tests
+                    if not (literal_seq and quote == "'" and repeated_tests(command[quote_start:index])):
+                        raise Uncertain()
                 quote = None
             continue
         if char in ('"', "'"):
             quote = char
+            quote_start = index + 1
         elif char in '()':
             raise Uncertain()
         elif char in ';\n' or (char in '&|' and not (command[index - 1:index] in ('>', '<')
@@ -89,11 +94,11 @@ def segments(command):
     return [part for part in parts if part.strip()]
 
 
-def simple_commands(command):
+def simple_commands(command, literal_seq=False):
     """The simple commands of a shell command line, each a list of words; Uncertain when not plainly parseable."""
     import shlex
     result = []
-    for part in segments(command):
+    for part in segments(command, literal_seq=literal_seq):
         try:
             words = shlex.split(part)
         except ValueError:
@@ -141,6 +146,9 @@ def wrapped(words):
 
 
 def default_heavy(words):
+    from artificial_load import artificial_load
+    if artificial_load(words):
+        return True
     name = base(words[0])
     args = words[1:]
     if name == 'docker-compose':
@@ -185,7 +193,11 @@ def heavy(words, patterns):
 
 def decide(command, patterns):
     """True when the gate denies `command`."""
-    for words in simple_commands(command):
+    if not patterns:
+        from artificial_load import repeated_tests
+        if repeated_tests(command):
+            return True
+    for words in simple_commands(command, literal_seq=not patterns):
         words = skip_assignments(words)
         if words and base(words[0]) == 'env':
             raise Uncertain()
