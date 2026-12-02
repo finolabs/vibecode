@@ -63,7 +63,7 @@ These hold on every path:
 
 Build what the acceptance criteria require at the stage the product is at now. Every changed hunk traces to an acceptance criterion; a hunk that does not is removed or justified. Set this limit in the brief and the plan, where it costs nothing, rather than after the work is written.
 - **Over-engineering** looks like: an abstraction with one use, options or flags nobody asked for, defensive checks for cases that cannot happen, a compatibility shim with no consumer, an extra layer, retries or fallbacks before a real failure, comments or documents longer than the code, and scale or performance work (optimizing, hardening, load tests) beyond the stage the product has reached. Three similar lines beat a premature abstraction.
-- Follow the test scope in the proportion reference and run `checks` at checkpoints.
+- Follow [references/proportion.md](references/proportion.md) for spikes, view mapping, effects and test scope, and run `checks` at checkpoints.
 
 ## Checkpoint: stop repeated local fixes
 
