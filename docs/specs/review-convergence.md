@@ -51,7 +51,7 @@ Sources:
 
 ## A. Rules (text in skills; advisory unless part B or C enforces them)
 
-### `review-gate` "Convergence"
+### `review-gate`: convergence
 
 This section goes in a new `references/convergence.md`, because `SKILL.md` is at its size limit. `SKILL.md` keeps a three-line pointer and the new "Blocking" sentence.
 
@@ -67,7 +67,7 @@ This section goes in a new `references/convergence.md`, because `SKILL.md` is at
 - **Delta-only re-review.** A re-review covers the delta since the last reviewed head and confirms that the earlier findings are closed. Findings outside the delta are follow-ups.
 - **Briefs repeat the rules.** Every rework and review brief carries a `## Proportion` section that repeats the blocking rule, the no-new-layer rule and the test limits. Worktrees, Codex and headless runs do not load local instruction files, so the brief is how the rules reach them (B1).
 
-### `checks` "Proportion"
+### `checks`: proportion
 
 - **Test count.** Tests cover each fixed defect or new behavior once.
 - **No artificial load.** No artificial CPU or memory load, no stress tools, no parallel repeat runs. One file runs at most ten times, in sequence. Timing tests become deterministic through signals, injected clocks or events, never through contention.
@@ -131,7 +131,7 @@ The heavy-job gate's built-in list gains the same patterns, so on Claude Code su
 - **`heavy_run.py`.** Every give-up message starts with `no test ran:` and names the gate that stopped the run (load, memory pressure, wait cap).
 - **Memory pressure.** A memory-pressure `warning` stops a run only when free memory is also below `Memory minimum`. A `critical` level always stops it.
 - **Receipts in `checks.py`.** The receipt is kept per head (`receipts/<head>.json`, at most 20, oldest pruned). Readers take the receipt of the current head. A run never deletes another head's receipt.
-- **Effective limits.** `setup` "doctor", the `/setup doctor` path, gains a `limits` block. It prints each effective limit with its source: the heavy load limit, the memory minimum, the wait cap, the rework limit, the fix-now cap, the parallel limit and the load guard state. Each source is a host config line, a project settings file or a built-in default. When a repository's check command runs through a wrapper that holds its own gate (a script that names `uptime`, `sysctl vm.loadavg` or a load number), the block prints a warning.
+- **Effective limits.** `/setup doctor` gains a `limits` block. It prints each effective limit with its source: the heavy load limit, the memory minimum, the wait cap, the rework limit, the fix-now cap, the parallel limit and the load guard state. Each source is a host config line, a project settings file or a built-in default. When a repository's check command runs through a wrapper that holds its own gate (a script that names `uptime`, `sysctl vm.loadavg` or a load number), the block prints a warning.
 
 ### B5. Load guard (new scoped exception; text for `CLAUDE.md` below)
 
