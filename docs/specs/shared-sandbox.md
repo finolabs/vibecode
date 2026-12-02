@@ -121,7 +121,7 @@ The policy file is generated per run in the data root's private state folder (ow
 - **Read**: everything, minus the read-denied list (decision B5).
 - **Network**: `api.github.com`, the family's provider endpoints (E4) and the extra hosts from `## Sandbox`.
 - **Unix sockets**: none.
-- No `allowAppleEvents`, `enableWeakerNetworkIsolation` or `allowPty` unless a family needs one, and then only through a recorded owner decision.
+- No `allowAppleEvents` and no `enableWeakerNetworkIsolation`: the rule in part G forbids both, so allowing either needs a change to that rule. `allowPty` stays off unless a family's debug run shows it needs one, and then only through a recorded owner decision.
 
 ### E4. Families
 
@@ -162,7 +162,7 @@ When `srt` is missing, its version differs from the one recorded, or it exits be
 >   - **Privacy.** `PRIVACY.md` (section "Shared sandbox") carries this text.
 >   - No code for it lands before this rule is merged.
 
-The "Unsandboxed review and posting" rule in `skills/delegate/references/agents/codex.md` changes in the same pull request as the rule.
+The "Unsandboxed review and posting" rule in `skills/delegate/references/agents/codex.md` changes in the family argv pull request (part K, PR 4), after this rule has merged; until then the current rule stays in force.
 
 ## H. `PRIVACY.md` impact
 
