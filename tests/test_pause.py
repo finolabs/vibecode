@@ -460,7 +460,7 @@ class HeavyRunRefusalTest(Base):
 
     def test_refuses_at_entry_before_the_resource_wait(self):
         self.marker()
-        with mock.patch.object(heavy, 'resource_wait', side_effect=AssertionError):
+        with mock.patch.object(heavy, 'resource_wait_kind', side_effect=AssertionError):
             code, err = self.run_heavy()
         self.assertEqual((code, err), (77, self.MESSAGE))
         self.assertFalse(self.touched.exists())
@@ -471,9 +471,9 @@ class HeavyRunRefusalTest(Base):
         def appears(_config, _watch=None):
             calls.append(1)
             self.marker()
-            return None
+            return None, None
 
-        with mock.patch.object(heavy, 'resource_wait', appears):
+        with mock.patch.object(heavy, 'resource_wait_kind', appears):
             code, err = self.run_heavy()
         self.assertEqual((code, err), (77, self.MESSAGE))
         self.assertEqual(len(calls), 1)
@@ -530,8 +530,9 @@ class PackagedCopyRefusalTest(Base):
         'def appears(_config, _watch=None):',
         '    marker.write_text("{\\"started\\": %f, \\"kind\\": \\"none\\", \\"deadline\\": 0}" % __import__("time").time())',
         '    marker.chmod(0o600)',
+        '    return None, None',
         'if when == "wait":',
-        '    heavy_run.resource_wait = appears',
+        '    heavy_run.resource_wait_kind = appears',
         'command = [sys.executable, "-c", "import pathlib; pathlib.Path(%r).write_text(\\"x\\")" % touched]',
         'code = heavy_run.main(["--poll", "0.02", "run", "--", *command])',
         'loaded = sys.modules.get("pause")',

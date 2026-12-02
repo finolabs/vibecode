@@ -1,6 +1,7 @@
 """The heavy-job wrapper keeps one protected job per machine; every case uses synthetic readings and short commands."""
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import signal
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -242,14 +244,13 @@ class HeavyRunTest(unittest.TestCase):
             clock[0] += seconds
 
         attempts = []
-        original = heavy.resource_wait
 
         def gate(config, watch=None):
             attempts.append(clock[0])
-            return 'busy' if clock[0] < 5 else None
+            return ('busy', 'load') if clock[0] < 5 else (None, None)
 
         with mock.patch.object(heavy.time, 'monotonic', lambda: clock[0]), mock.patch.object(heavy.time, 'sleep', sleep), \
-                mock.patch.object(heavy, 'resource_wait', gate):
+                mock.patch.object(heavy, 'resource_wait_kind', gate):
             code, _, err = self.run_cli('run', '--wait-seconds', '3', '--', sys.executable, '-c', 'pass', poll='2')
         self.assertEqual(code, 75)
         self.assertTrue(all(moment <= 3 for moment in attempts), attempts)
@@ -274,16 +275,23 @@ class HeavyRunTest(unittest.TestCase):
 
         def gate(config, watch=None):
             clock[0] += 2.0
-            return None
+            return None, None
 
         marker = self.root / 'ran'
         with mock.patch.object(heavy.time, 'monotonic', lambda: clock[0]), mock.patch.object(heavy.time, 'sleep', lambda s: None), \
-                mock.patch.object(heavy, 'resource_wait', gate):
+                mock.patch.object(heavy, 'resource_wait_kind', gate):
             code, _, err = self.run_cli('run', '--wait-seconds', '1', '--', sys.executable, '-c',
                                         'open(%r, "w").close()' % str(marker))
         self.assertEqual(code, 75)
         self.assertFalse(marker.exists())
         self.assertEqual(heavy.lock_state(), 'free')
+
+    def test_patching_resource_wait_alone_leaves_run_unaffected(self):
+        with mock.patch.object(heavy, 'resource_wait', lambda config, watch=None: 'busy'):
+            self.assertEqual(self.run_cli('run', '--wait-seconds', '0.2', '--', sys.executable, '-c', 'pass')[0], 0)
+        self.load = 30.0
+        self.assertEqual(heavy.resource_wait(heavy.limits())[:4], 'load')
+        self.assertEqual(heavy.resource_wait_kind(heavy.limits())[1], 'load')
 
     def test_out_of_range_process_ids_in_a_record_read_as_unknown_and_never_reach_a_signal(self):
         now = int(time.time())
@@ -903,6 +911,333 @@ class QueueViewTest(unittest.TestCase):
                 self.recording_popen():
             self.assertIsNone(heavy.read_waiting_ps())
         self.assert_children_cleaned_up(2)
+
+
+class JobEventTest(unittest.TestCase):
+    """Metric 4 (docs/specs/dashboard-metrics.md): one heavy_job event per return branch, and the queue tickets."""
+
+    run_cli = HeavyRunTest.run_cli
+
+    def setUp(self):
+        HeavyRunTest.setUp(self)
+        # The pressure window makes a real first poll wait; without the macOS gates a free machine starts at once.
+        patcher = mock.patch.object(heavy, 'memory_gates_available', lambda: False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def consent(self):
+        heavy.metrics_module().write_consent(90)
+
+    def events(self):
+        lines = []
+        for path in sorted((self.root / 'state').glob('events-*.jsonl')):
+            lines += [json.loads(line) for line in path.read_text().splitlines() if line]
+        return [line for line in lines if line['event'] == 'heavy_job']
+
+    def only(self):
+        found = self.events()
+        self.assertEqual(len(found), 1, found)
+        return found[0]
+
+    def tickets(self):
+        return self.root / heavy.TICKETS
+
+    def assert_event(self, event, outcome, result, last_wait, run_s='any'):
+        self.assertEqual((event['outcome'], event['result'], event['last_wait']), (outcome, result, last_wait))
+        self.assertEqual(event['sid'], 'cli')
+        self.assertIsInstance(event['wait_s'], int)
+        if run_s is None:
+            self.assertIsNone(event['run_s'])
+        elif run_s != 'any':
+            self.assertEqual(event['run_s'], run_s)
+        else:
+            self.assertIsInstance(event['run_s'], int)
+
+    def clocked(self, kinds):
+        """Patch the clock and the polls: each kind in `kinds` is one poll that waits, then the resources allow."""
+        clock, polls = [0.0], list(kinds)
+
+        def gate(config, watch=None):
+            if polls:
+                return 'busy', polls.pop(0)
+            return None, None
+
+        def sleep(seconds):
+            clock[0] += seconds
+        return [mock.patch.object(heavy.time, 'monotonic', lambda: clock[0]),
+                mock.patch.object(heavy.time, 'sleep', sleep), mock.patch.object(heavy, 'resource_wait_kind', gate)]
+
+    def test_each_return_branch_records_one_event(self):
+        self.consent()
+        cases = [
+            (('--', sys.executable, '-c', 'pass'), 0, ('ran', 'ok', 'none')),
+            (('--', sys.executable, '-c', 'raise SystemExit(7)'), 7, ('ran', 'failed', 'none')),
+            (('--', sys.executable, '-c', 'raise SystemExit(124)'), 124, ('ran', 'failed', 'none')),
+            (('--', sys.executable, '-c', 'raise SystemExit(127)'), 127, ('ran', 'failed', 'none')),
+            (('--max-seconds', '0.2', '--', 'sleep', '5'), 124, ('ran', 'stopped', 'none')),
+            (('--', str(self.root / 'no-such-program')), 127, ('ran', 'start-failed', 'none')),
+            (('--', 'docker', 'run', '-d', 'image'), 64, ('denied', 'detached', 'none')),
+        ]
+        for argv, code, expected in cases:
+            with self.subTest(argv=argv):
+                for path in (self.root / 'state').glob('events-*.jsonl'):
+                    path.unlink()
+                self.assertEqual(self.run_cli('run', *argv)[0], code)
+                event = self.only()
+                self.assert_event(event, *expected, run_s=0 if expected[1] == 'start-failed' else (
+                    None if expected[0] == 'denied' else 'any'))
+                if expected[0] == 'denied':
+                    self.assertEqual((event['wait_s'], event['queue']), (0, None))
+                else:
+                    self.assertEqual(event['queue'], 0)
+                    self.assertEqual(list(self.tickets().iterdir()), [])
+
+    def test_a_pause_at_entry_records_no_wait(self):
+        self.consent()
+        with mock.patch.object(heavy, 'pause_active', lambda: True):
+            self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'pass')[0], 77)
+        event = self.only()
+        self.assert_event(event, 'denied', 'paused', 'none', run_s=None)
+        self.assertEqual(event['wait_s'], 0)
+
+    def test_a_pause_at_the_second_check_records_its_wait_and_kind(self):
+        self.consent()
+        answers = iter([False, True])
+        patches = self.clocked(['memory', 'memory', 'lock'])
+        with patches[0], patches[1], patches[2], mock.patch.object(heavy, 'pause_active', lambda: next(answers)):
+            self.assertEqual(self.run_cli('run', '--wait-seconds', '100', '--', sys.executable, '-c', 'pass', poll='2')[0], 77)
+        event = self.only()
+        self.assert_event(event, 'denied', 'paused', 'lock', run_s=None)
+        self.assertEqual(event['wait_s'], 6)
+        self.assertEqual(list(self.tickets().iterdir()), [])
+
+    def test_an_unsafe_lock_records_a_refusal(self):
+        self.consent()
+        with mock.patch.object(heavy, 'open_lock', side_effect=heavy.Refused('lock location refused')):
+            self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'pass')[0], 78)
+        event = self.only()
+        self.assert_event(event, 'denied', 'unsafe-lock', 'none', run_s=None)
+        self.assertEqual(event['wait_s'], 0)
+
+    def test_give_ups_name_their_last_wait(self):
+        self.consent()
+        for attribute, value, outcome, kind in (('free', 0.5, 'gave-up-memory', 'memory'),
+                                                ('load', 30.0, 'gave-up-timeout', 'load')):
+            with self.subTest(kind=kind):
+                for path in (self.root / 'state').glob('events-*.jsonl'):
+                    path.unlink()
+                setattr(self, attribute, value)
+                self.assertEqual(self.run_cli('run', '--wait-seconds', '0.1', '--', sys.executable, '-c', 'pass')[0], 75)
+                self.assert_event(self.only(), outcome, 'none', kind, run_s=None)
+                self.load, self.free = 1.0, 8.0
+                self.assertEqual(list(self.tickets().iterdir()), [])
+
+    def test_a_job_that_waited_for_memory_then_ran_keeps_memory(self):
+        self.consent()
+        patches = self.clocked(['memory'])
+        with patches[0], patches[1], patches[2]:
+            self.assertEqual(self.run_cli('run', '--wait-seconds', '100', '--', sys.executable, '-c', 'pass', poll='3')[0], 0)
+        event = self.only()
+        self.assert_event(event, 'ran', 'ok', 'memory')
+        self.assertEqual(event['wait_s'], 3)
+
+    def test_bad_usage_records_nothing(self):
+        self.consent()
+        self.assertEqual(self.run_cli('run', '--label', 'bad/label', '--', sys.executable, '-c', 'pass')[0], 2)
+        self.assertEqual(self.events(), [])
+
+    def test_the_stored_line_holds_no_label_command_or_executable(self):
+        self.consent()
+        self.assertEqual(self.run_cli('run', '--label', 'zzlabelzz', '--', sys.executable, '-c', 'pass  # zzcommandzz')[0], 0)
+        self.only()
+        text = ''.join(path.read_text() for path in (self.root / 'state').glob('events-*.jsonl'))
+        for word in ('zzlabelzz', 'zzcommandzz', os.path.basename(sys.executable)):
+            self.assertNotIn(word, text)
+
+    def test_a_recording_failure_keeps_the_exit_status(self):
+        self.consent()
+        with mock.patch.object(heavy.metrics_module(), 'record_command', side_effect=RuntimeError('boom')):
+            code, out, err = self.run_cli('run', '--', sys.executable, '-c', 'raise SystemExit(7)')
+        self.assertEqual(code, 7)
+        self.assertNotIn('boom', out + err)
+
+    def test_the_write_goes_through_the_checked_command_writer(self):
+        self.consent()
+        metrics = heavy.metrics_module()
+        with mock.patch.object(metrics, 'record', side_effect=AssertionError('record')), \
+                mock.patch.object(metrics, 'append', side_effect=AssertionError('append')):
+            self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'pass')[0], 0)
+        self.only()
+
+    def test_an_unsafe_month_file_leaves_output_and_status_unchanged(self):
+        self.consent()
+        state = self.root / 'state'
+        month = state / ('events-%s.jsonl' % heavy.metrics_module().now().strftime('%Y-%m'))
+        target = self.root / 'elsewhere'
+        target.write_text('')
+        command = ('--', sys.executable, '-c', 'print("out"); raise SystemExit(3)')
+        for kind in ('fifo', 'symlink', 'mode'):
+            with self.subTest(kind=kind):
+                if month.exists() or month.is_symlink():
+                    month.unlink()
+                if kind == 'fifo':
+                    os.mkfifo(month, 0o600)
+                elif kind == 'symlink':
+                    month.symlink_to(target)
+                else:
+                    month.write_text('')
+                    month.chmod(0o644)
+                child = subprocess.run(
+                    [sys.executable, '-c', 'import sys, pwd, types; sys.path.insert(0, %r); '
+                     'pwd.getpwuid = lambda uid: types.SimpleNamespace(pw_dir=%r); import heavy_run as h; '
+                     'h.read_load = lambda: 1.0; h.read_free_gb = lambda: 8.0; h.memory_gates_available = lambda: False; '
+                     'sys.exit(h.main(%r))' % (str(SCRIPTS), str(self.home), ['--poll', '0.02', 'run', *command])],
+                    env={'PATH': os.environ['PATH']}, capture_output=True, text=True, timeout=20)
+                self.assertEqual((child.returncode, child.stdout), (3, 'out\n'))
+                self.assertEqual(target.read_text(), '')
+                if kind == 'mode':
+                    self.assertEqual(month.read_text(), '')
+
+    def test_without_consent_no_ticket_and_no_event(self):
+        self.assertEqual(heavy.enqueue(), (None, None))
+        self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'pass')[0], 0)
+        self.assertFalse(self.tickets().exists())
+        self.assertEqual(self.events(), [])
+
+    def test_the_off_rule_writes_no_ticket_and_no_event_even_with_consent(self):
+        self.consent()
+        for name, value in (('FNL_METRICS', 'off'), ('FNL_METRICS', 'OFF'), ('FNL_STATE_DIR', str(self.home / 'other')),
+                            ('FNL_STATE_DIR', '')):
+            with self.subTest(name=name, value=value), mock.patch.dict(os.environ, {name: value}):
+                self.assertEqual(heavy.enqueue(), (None, None))
+                self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'pass')[0], 0)
+                self.assertFalse(self.tickets().exists())
+                self.assertEqual(self.events(), [])
+
+    def test_the_ticket_is_gone_after_start_and_its_queue_is_recorded(self):
+        self.consent()
+        self.tickets().mkdir(mode=0o700)
+        live = self.tickets() / str(os.getppid())
+        live.touch(mode=0o600)
+        seen = []
+        real = heavy.subprocess.Popen
+
+        def popen(*args, **kwargs):
+            seen.append(sorted(path.name for path in self.tickets().iterdir()))
+            return real(*args, **kwargs)
+        with mock.patch.object(heavy.subprocess, 'Popen', side_effect=popen):
+            self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'pass')[0], 0)
+        self.assertEqual(seen, [[live.name]])
+        self.assertEqual(self.only()['queue'], 1)
+
+    def dead_pid(self):
+        child = subprocess.Popen([sys.executable, '-c', 'pass'])
+        child.wait()
+        return child.pid
+
+    def test_queue_counts_live_tickets_prunes_dead_ones_and_leaves_the_rest(self):
+        self.consent()
+        folder = self.tickets()
+        folder.mkdir(mode=0o700)
+        sleeper = subprocess.Popen(['sleep', '30'])
+        self.addCleanup(lambda: (sleeper.kill(), sleeper.wait()))
+        for pid in (os.getppid(), sleeper.pid):
+            (folder / str(pid)).touch(mode=0o600)
+        dead = folder / str(self.dead_pid())
+        dead.touch(mode=0o600)
+        kept = ['abc', '12\n', '١٢', '0123']
+        for name in kept:
+            (folder / name).touch(mode=0o600)
+        other = self.home / 'target'
+        other.touch(mode=0o600)
+        (folder / '4000001').symlink_to(other)
+        (folder / '4000002').write_text('x')
+        (folder / '4000002').chmod(0o600)
+        (folder / '4000003').touch(mode=0o644)
+        (folder / '4000003').chmod(0o644)
+        kept += ['4000001', '4000002', '4000003']
+        queue, ticket = heavy.enqueue()
+        try:
+            self.assertEqual(queue, 2)
+            self.assertFalse(dead.exists())
+            for name in kept:
+                self.assertTrue(os.path.lexists(folder / name), name)
+            self.assertTrue((folder / str(os.getpid())).exists())
+        finally:
+            heavy.dequeue(ticket)
+        self.assertFalse((folder / str(os.getpid())).exists())
+
+    def test_a_replaced_dead_ticket_is_left_alone(self):
+        self.consent()
+        folder = self.tickets()
+        folder.mkdir(mode=0o700)
+        name = str(self.dead_pid())
+        (folder / name).touch(mode=0o600)
+        real, calls = os.stat, []
+
+        def stat(path, *args, **kwargs):
+            if path == name and kwargs.get('dir_fd') is not None:
+                calls.append(path)
+                if len(calls) == 2:  # between the two checks another file takes the name
+                    (folder / 'swap').touch(mode=0o600)
+                    os.replace(folder / 'swap', folder / name)
+            return real(path, *args, **kwargs)
+        with mock.patch.object(heavy.os, 'stat', side_effect=stat):
+            queue, ticket = heavy.enqueue()
+        heavy.dequeue(ticket)
+        self.assertEqual(queue, 0)
+        self.assertTrue((folder / name).exists())
+
+    def test_queue_is_unknown_at_the_201st_entry(self):
+        self.consent()
+        folder = self.tickets()
+        folder.mkdir(mode=0o700)
+        for number in range(201):
+            (folder / ('n%d' % number)).touch(mode=0o600)
+        queue, ticket = heavy.enqueue()
+        heavy.dequeue(ticket)
+        self.assertIsNone(queue)
+        self.assertIsNotNone(ticket)
+
+    def test_the_scan_stops_at_the_201st_entry(self):
+        self.consent()
+        reached = []
+
+        class Entries:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def __iter__(self):
+                for number in range(1, 203):
+                    if number == 202:
+                        reached.append(number)
+                        raise AssertionError('entry 202 reached')
+                    yield types.SimpleNamespace(name='n%d' % number)
+        with mock.patch.object(heavy.os, 'scandir', lambda fd: Entries()):
+            queue, ticket = heavy.enqueue()
+        heavy.dequeue(ticket)
+        self.assertIsNone(queue)
+        self.assertEqual(reached, [])
+
+    def test_an_unsafe_ticket_folder_is_refused(self):
+        self.consent()
+        elsewhere = self.home / 'elsewhere'
+        elsewhere.mkdir(mode=0o700)
+        self.tickets().symlink_to(elsewhere)
+        self.assertEqual(heavy.enqueue(), (None, None))
+        self.assertEqual(list(elsewhere.iterdir()), [])
+        self.tickets().unlink()
+        self.tickets().mkdir(mode=0o700)
+        self.tickets().chmod(0o750)
+        self.assertEqual(heavy.enqueue(), (None, None))
+        self.assertEqual(list(self.tickets().iterdir()), [])
+
+    def test_the_two_copies_stay_equal(self):
+        self.assertEqual((ROOT / 'skills/checks/scripts/heavy_run.py').read_bytes(),
+                         (ROOT / 'skills/delegate/scripts/heavy_run.py').read_bytes())
 
 
 if __name__ == '__main__':

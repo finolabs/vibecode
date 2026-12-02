@@ -207,6 +207,18 @@ class CodexHomeTest(unittest.TestCase):
                 with self.subTest(value=value), self.assertRaises(ValueError):
                     self.de.environment('codex', host_text='', codex_home=value)
 
+    def test_a_legacy_state_dir_row_is_skipped_and_spares_other_rows(self):
+        host = '## Delegate environment\n- claude: FNL_STATE_DIR\n- codex: SYNTHETIC_FLAG\n'
+        source = {'PATH': '/usr/bin:/bin', 'FNL_STATE_DIR': '/synthetic/state', 'SYNTHETIC_FLAG': '1'}
+        claude = self.de.environment('claude', source=source, host_text=host)
+        codex = self.de.environment('codex', source=source, host_text=host)
+        for env in (claude, codex):
+            self.assertNotIn('FNL_STATE_DIR', env)
+            self.assertEqual(env['FNL_METRICS'], 'off')
+        self.assertEqual(codex['SYNTHETIC_FLAG'], '1')
+        self.assertNotIn('SYNTHETIC_FLAG', claude)
+        self.assertEqual(self.de.names_from_host(host, 'claude'), [])
+
     def test_codex_home_cannot_be_an_approved_pass_through_name(self):
         with self.assertRaises(ValueError):
             self.de.names_from_host('## Delegate environment\n- claude: CODEX_HOME\n', 'claude')
