@@ -782,6 +782,12 @@ class LocalEvidenceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             route.posted_reviewers(HEAD, records(review) + "\n" + json.dumps(dict(posted, id=["r1"], ts=T1)))
 
+    def test_a_codex_trailer_may_name_its_model(self):
+        # Release 0.3.5: "Co-Authored-By: Codex (<model>) <...>" made routing refuse a pull request twice.
+        self.git("commit", "--allow-empty", "-qm", "Fixture\n\nCo-Authored-By: Codex (gpt-6.2-sol) <noreply@example.com>\n")
+        tip = self.git("rev-parse", "HEAD").strip()
+        self.assertEqual(route.author_families(self.checkout, bound(tip, "codex"), base=self.second), ("codex",))
+
     def test_continued_trailers_and_parent_headers_are_read_whole(self):
         # Round-3 review of PR 418: a co-author trailer's continuation is part of its value, and duplicate or
         # malformed parent headers never make a commit a merge.

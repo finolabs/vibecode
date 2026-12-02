@@ -453,6 +453,10 @@ def finish_locked(args, status, thread=None):
             if args.reason is None:
                 sys.exit("ledger: --accept-unverified requires a bounded nonempty --reason")
             extra = {"accept_unverified": True}
+            if kind == "review" and args.review_url is not None:
+                # The posted review is recorded whatever the receipt path, so merge_check.py can count it.
+                extra.update({"review_posted": True, "review_comments": sorted(
+                    {int(url.rsplit("-", 1)[1]) for url in args.review_url})})
             # P5 (owner, 15/11/2026): accepted anyway, but said out loud each time.
             print("ledger: warning: accepted without a verify receipt; run checks.py run --dispatch " + args.id
                   + " on the run's head to record one next time", file=sys.stderr)
