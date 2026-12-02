@@ -12,7 +12,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import assignments as am
-import data_root as dr
+from review_limits import host_text
 
 FAMILIES = ("claude", "codex", "antigravity", "zcode")
 ROLES = ("code review", "security review", "navigator", "judge")
@@ -174,13 +174,3 @@ def auto_merge(text, today=None):
     except ValueError:
         return False
     return match[1] == "on" and date <= today
-
-
-def host_text():
-    """Never honor a repository or environment host-config override."""
-    try:
-        if dr.consent_root() is None:
-            return ""
-        return dr.read_data("host.md", 262144).decode("utf-8")
-    except (OSError, UnicodeError, ValueError):
-        return ""

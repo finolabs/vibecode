@@ -37,6 +37,7 @@ Status: accepted; release pull request, to be set to released and tagged after t
 | 429 | Accept a Codex co-author trailer that names its model, keep `--review-url` on an unverified review accept, and drop two stale phrases (README, spec index). |
 | Review convergence B3 and B4 | Refuse recognizable artificial load, report the gate on a heavy-job timeout, accept memory pressure warnings with enough free memory, retain local checks receipts per head and report effective limits in setup doctor. |
 | this | Set the three manifests to 0.3.5, date the changelog, document the upgrade and correct the drift below. |
+| Pending | Enforce brief sections and the fix-now cap, stop PR review routing at the rework limit until the owner sets scope, and show the checkpoint on blocked merges. |
 
 ## Drift review
 

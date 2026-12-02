@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Route code then security reviews, without models, sockets or child processes.
+"""Route code then security reviews. With --pr, read the pull request's review rounds through gh.
 
 Output is exactly '<family> <form> <reason>' per requested kind. Exit 0 means
-routed, 1 needs a user decision (security-trigger same-family), 2 is unavailable
+routed, 1 needs a user decision (round cap or security-trigger same-family), 2 is unavailable
 or invalid input. Quota uses quota_probe's status implementation only, in process.
 The coordinator starts any due quota reading before invoking this script.
 
@@ -28,6 +28,8 @@ import data_root as dr
 import assignments as am
 import quota_probe
 import review_config as config
+from review_limits import rework_limit
+import review_pr
 import git_metadata as metadata
 
 # ZCode reviews headless in `plan` mode (owner decision, 17/11/2026); Antigravity through the agybird desktop
@@ -848,17 +850,37 @@ def main(argv=None):
     parser.add_argument("--security-trigger", action="store_true")
     parser.add_argument("--level", type=int, choices=range(1, 6),
                         help="the reviewed work's level; picks the model of a level-bound `models` rule")
+    parser.add_argument("--pr", help="pull request number for the rework round cap")
+    parser.add_argument("--repo", help="owner/name of the repository for --pr")
+    parser.add_argument("--owner-scope", choices=("delta", "bar"), help="owner's decision to continue at the round cap")
     args = parser.parse_args(argv)
     if args.lane and args.security_trigger:
         return 2
+    if args.pr is not None:
+        if not re.fullmatch(r"[1-9][0-9]*", args.pr) or not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repo or ""):
+            return 2
+    elif args.repo is not None or args.owner_scope is not None:
+        return 2
     try:
-        rows = route(author_families(Path.cwd(), base=args.base), config.host_text(), quota_probe.status_lines(),
+        text = config.host_text()
+        if args.pr is not None:
+            pr = review_pr.read_pull_request(args.pr, args.repo, "comments", review_pr.gh)
+            comments = pr.get("comments")
+            review_pr.check_review_pages(comments)
+            count = review_pr.rework_rounds(comments, review_pr.writer_check(args.repo))
+            limit = rework_limit(text)
+            if count >= limit and args.owner_scope is None:
+                print(f"round cap: {count}/{limit}")
+                return 1
+        rows = route(author_families(Path.cwd(), base=args.base), text, quota_probe.status_lines(),
                      lane=args.lane, kinds=("code", "security") if args.kind == "both" else (args.kind,),
                      level=args.level, configured=quota_probe.configured_labels())
+        scope = f"-scope={args.owner_scope}" if args.owner_scope else ""
         for row in rows:
-            print(" ".join(row))
+            print(" ".join(row) + scope)
         return 1 if args.security_trigger and any("same-family" in row[2] for row in rows) else 0
-    except (OSError, ValueError, KeyError, IndexError, TypeError, UnicodeError, struct.error, zlib.error):
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, UnicodeError, struct.error, zlib.error,
+            review_pr.Unknown):
         return 2
 
 
