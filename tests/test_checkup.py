@@ -703,6 +703,18 @@ class CheckupTest(unittest.TestCase):
             self.assertEqual(row["status"], "unverified")
             self.assertIn(expected, row["reason"])
 
+    def test_load_guard_state_uses_only_canonical_consent_and_the_off_switch(self):
+        self.env['ORCHESTRATION_HOST_CONFIG'] = str(self.write(self.base / 'decoy.md', '## Heavy jobs\n- Load guard: on\n'))
+        self.assertIn('load guard=off', self.setup_item('effective settings')['reason'])
+        root = self.home / '.finolabs/vibecode'
+        self.write(root / 'host.md', '## Heavy jobs\n- Load guard: on\n')
+        self.assertIn('load guard=on', self.setup_item('effective settings')['reason'])
+        self.env['FNL_LOAD_GUARD'] = 'off'
+        self.assertIn('load guard=off', self.setup_item('effective settings')['reason'])
+        del self.env['FNL_LOAD_GUARD']
+        self.write(root / 'root.json', '{}')
+        self.assertIn('load guard=off', self.setup_item('effective settings')['reason'])
+
     def test_unverified_runtime_never_becomes_ok(self):
         self.install_claude()
         self.write(self.home / ".claude/CLAUDE.md", "Start coding with coding-router.\n")

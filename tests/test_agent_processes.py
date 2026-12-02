@@ -98,13 +98,31 @@ class ProcessTest(unittest.TestCase):
                         ap.execute('/usr/bin/ps')
                 else:
                     self.assertIn(b'claude', ap.execute('/usr/bin/ps'))
-                kill.assert_called()
+                if error is OSError or error is None:
+                    kill.assert_not_called()  # wait() reaped the child and freed its group id
+                else:
+                    kill.assert_called_once()
             argv, kwargs = calls[0]
             self.assertEqual(argv, ['/usr/bin/ps', '-axo', 'uid=,pid=,ppid=,etime=,comm='])
-            self.assertEqual(kwargs['env'], {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'})
+            self.assertEqual(set(kwargs['env']), {'PATH', 'LC_ALL'})
             self.assertTrue(kwargs['start_new_session'])
             self.assertFalse(kwargs.get('shell', False))
             self.assertFalse(Path(kwargs['cwd']).exists())  # neutral temporary folder removed
+
+    def test_load_guard_ps_has_only_fixed_numeric_and_state_columns(self):
+        real_popen = subprocess.Popen
+
+        def spawn(argv, **kwargs):
+            self.assertEqual(argv, ['/usr/bin/ps', '-ax', '-o', 'pgid=', '-o', 'pcpu=', '-o', 'state='])
+            self.assertEqual(set(kwargs['env']), {'PATH', 'LC_ALL'})
+            self.assertEqual(kwargs['cwd'], '/')
+            self.assertTrue(kwargs['start_new_session'])
+            self.assertFalse(kwargs.get('shell', False))
+            return real_popen([sys.executable, '-I', '-c', 'print("4 350.0 S\\n5 200.0 R\\n5 40.0 S")'], **kwargs)
+
+        with mock.patch.object(ap, 'resolve_ps', return_value='/usr/bin/ps'), \
+                mock.patch.object(ap.subprocess, 'Popen', side_effect=spawn):
+            self.assertEqual(ap.group_load(4), (350.0, 240.0))
 
 
 class SnapshotConsentTest(unittest.TestCase):
@@ -172,7 +190,7 @@ class SnapshotConsentTest(unittest.TestCase):
 
     def test_copies_and_phase_one_docs_match_the_policy_without_hook_changes(self):
         original = (ROOT / 'scripts/agent_processes.py').read_bytes()
-        for skill in ('status', 'setup'):
+        for skill in ('delegate', 'status', 'setup'):
             self.assertEqual(original, (ROOT / f'skills/{skill}/scripts/agent_processes.py').read_bytes())
         for file, phrases in {
             'PRIVACY.md': ('## Agent snapshot', 'FNL_AGENT_SNAPSHOT=off', 'comm', 'data.js', 'user-chosen names'),

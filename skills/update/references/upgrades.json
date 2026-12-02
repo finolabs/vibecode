@@ -704,6 +704,12 @@
           "id": "0.3.5/dashboard-metrics",
           "kind": "info",
           "text": "With metrics consent, open the plugin status. Overview shows model x effort, merge outcomes and quota per dispatch. Now shows 14 days of heavy jobs. Older runs can lack effort or quota readings."
+        },
+        {
+          "id": "0.3.5/load-guard",
+          "kind": "setup",
+          "text": "Rerun /setup delegation to opt in to the load guard on macOS or Linux. Setup asks separately after showing the change. /setup doctor reports its state.",
+          "setup": "/setup delegation"
         }
       ]
     }

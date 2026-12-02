@@ -34,6 +34,8 @@ Compare the agent-context Work tracking block with this repository's host-config
 
 ## Settings
 
+Report `load guard=on` or `load guard=off` from the `effective settings` row. `checkup.py` uses the dispatch wrapper's canonical host-config reader and honors `FNL_LOAD_GUARD=off`.
+
 `checkup.py` reports `enabledPlugins` for `finolabs-vibecode@<any marketplace>` in the default Claude home, the selected home and the other Claude homes discovered above. It prints only home labels and `enabled`, `disabled`, `absent` or `unverified`, never other settings or project paths. Missing, unreadable, malformed or unsafe settings and conflicting plugin entries stay `unverified`. These are non-blocking file facts, not runtime proof; the script changes nothing (enforcer: `checkup.py`).
 
 `checkup.py` reads `permissions.allow` of Antigravity's `~/.gemini/antigravity-cli/settings.json` and counts the rules that name `post_review.py`. The `antigravity posting rule` row is `ok` when every such rule's absolute script path resolves to a `post_review.py` of this install, `warn` when some point to no script of this install (a path from before a rename, for example), with the count only, and `unverified` when the file cannot be read; with no file or no such rule there is no row. It never prints a rule, a path or any other rule, and never writes the file: the fix is the Review posting step of `/setup roles`, whose `agy_rules_setup.py` preview replaces the stale rule after a yes (owner request, 28/11/2026). Enforcer: `checkup.py` reports; the fix is advisory (agent judgment).
