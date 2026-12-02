@@ -1,6 +1,6 @@
 # Review convergence and proportion
 
-Status: accepted; owner decisions 02/12/2026; the `CLAUDE.md` load-guard rule (part D) approved by the owner as written on 02/12/2026; ships in 0.3.5.
+Status: implemented; in 0.3.5 (428 to 434); owner decisions 02/12/2026; the `CLAUDE.md` load-guard rule (part D) approved by the owner as written on 02/12/2026; ships in 0.3.5.
 
 ## Why
 
