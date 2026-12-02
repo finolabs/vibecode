@@ -16,7 +16,7 @@ The reviewer packet built by `review_route.py` from local git facts and coordina
 
 ## Steps
 
-Follow `review-gate` "Review scope":
+Follow `review-gate` "Review scope". On a re-review, use the last reviewed head as the base for the engine and the change. Confirm closure of the earlier findings.
 
 1. **Engine.** Start from your host's native review (`review-gate` "Instruments"): `/code-review` on Claude Code, `codex review -c model=<model> -c model_reasoning_effort=<effort> --base <branch>` on Codex. Run it on the packet's range with the acceptance criteria and known consumers, with the model and effort the caller's brief names from `route_pick.py`; without them, at `low` effort for MIN and `medium` otherwise, `high` only when the brief names the reviewed work as very complex or complex UI (advisory, agent judgment; `/code-review` takes the effort of this agent's session, a host limit); its findings are the main reading. Antigravity has none, and a host where the tool is missing has the same gap: review by hand from step 2, say in the report that the native tool was missing, and tell the caller that `/setup` guides installing it.
 2. **The change.** List the changed files (`git diff --stat <base>..<head>`, or the pull request's file list). With an engine, read in full context every hunk behind one of its findings and name the other files as engine-only coverage. Without one, read every hunk in its full function or block, and new files whole. Done when every changed file has been read by you or named as engine-only.
@@ -26,9 +26,9 @@ Follow `review-gate` "Review scope":
 ## Output
 
 1. **Findings**, one per item: `[CRITICAL|HIGH|MEDIUM|LOW] file:line` — **Problem**: the concrete failure scenario. **Evidence**: the code path or caller. **Fix**: the smallest change and the test that proves it. Write `No findings.` when there are none.
-2. **Outside the change**: defects seen beyond both rings, non-blocking.
+2. **Deferrable**: put all findings that do not meet the blocking rule under `### Deferrable`, including follow-ups outside the change.
 3. **Coverage**: changed files read (count of total) and the engine-only files, the impact set as `symbol → consumers checked`, and what was not traced with the reason.
-4. **Verdict** bound to the range: `Verdict: APPROVE | REWORK (<n> blocking, <n> non-blocking) — <base>..<head>`. CRITICAL, HIGH and MEDIUM findings are blocking, LOW is not. On a re-review, say which rework round it is; the gate stops after two (`review-gate` "Findings").
+4. **Verdict** bound to the range: `Verdict: APPROVE | REWORK (<n> blocking, <n> non-blocking) — <base>..<head>`. Apply `review-gate` "Findings" and approve if only Deferrable findings remain.
 
 ## Posting on a pull request
 

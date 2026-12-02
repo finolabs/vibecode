@@ -1,9 +1,11 @@
 # Rework rounds
 
-Detail behind `SKILL.md` "Findings". Read it when a review round ends with blocking findings; the enforcer named there applies here unchanged.
+Read this when a review round ends with blocking findings. See [convergence.md](convergence.md) for dispositions and the checkpoint for a single invariant.
 
-Rework rounds: at most the recorded rework limit (default two; `Rework limit` under `## Reviews` of the host config, set in `setup`).
+Stop at the recorded `Rework limit` (default two, under `## Reviews` of the host config, set in `setup`). Count REWORK rounds per pull request. Advisory (agent judgment). Round-cap scripts: `review_route.py` and `merge_check.py`.
 
-After the last, stop and give the owner each remaining blocking finding with its evidence, to fix further, accept as risk or change direction.
+At the limit, give the owner each remaining blocking finding with its evidence. Continue only after the owner settles the scope by restricting the review to the delta or raising the bar for what blocks.
 
 During a live `afk` lease, this hand-off goes through `afk` "Decide" instead of waiting for the owner.
+
+`ledger.py finish` requires a `--reason` when recording more rounds than the limit.

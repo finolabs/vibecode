@@ -35,18 +35,18 @@ A review covers two rings, in order: the change itself, then what the change can
 1. **The change**: every hunk of the diff read in its full context, meaning the whole function, class or block it sits in, and new files whole. Tests, configuration, migrations and build files in the diff count as change. Done when every changed file has been read; a file judged by its name has not been read.
 2. **The impact set**: consumers, new dependencies, contracts and covering tests of each changed symbol ([reviewers.md](references/reviewers.md) "Impact set"). Follow one hop from each changed symbol. Go further only where the hop passes the change on (a changed return shape handed to the next caller, a widened permission reused elsewhere).
 
-Defects seen outside both rings are listed separately as **outside the change**, non-blocking: they stay in the report, are not fixed in the same pull request, and the owner decides whether to open an issue. A diff over about 1,000 changed lines or 30 files is split by seam, one reviewer per seam, each with its own rings. The report states the coverage: the impact set as "symbol → consumers checked", and anything not traced with the reason. The gate reads it to know what the approval covers.
+Defects outside both rings are follow-ups under `### Deferrable`. A diff over about 1,000 changed lines or 30 files is split by seam, one reviewer per seam, each with its own rings. The report states the coverage: the impact set as "symbol → consumers checked", and anything not traced with the reason. The gate reads it to know what the approval covers.
 
 ## Findings
 
 1. **Verify** each finding against the code before fixing it; reject false positives with evidence.
-2. Record a **disposition** for every finding: fixed, accepted risk (with the owner's approval), deferred (with a task ID), or rejected (with the evidence); link each accepted finding to a reopened or new task.
+2. Give every finding a **disposition** in the rework brief.
 3. Every fix that changes runtime behavior gets a **regression test** that fails without the fix.
 4. Verify the fix (`checks`) and recheck the interactions it touches.
 5. Send fixes back for **re-review** until no blocking finding remains.
 
-**Blocking.** Severity is CRITICAL, HIGH, MEDIUM or LOW. The first three block the merge. A LOW finding goes in the report, is fixed only when the owner asks or when the fix is trivial and goes in the same commit, and never causes another review round on its own; a fix that moves the head still needs the new head's markers (rule 2 below).
-A security NEEDS-VALIDATION item blocks like MEDIUM (`security-review-gate`). Over-engineering and test bloat are LOW; prevent them in the brief (`coding-router` "Proportion") rather than block on them once the work is done. A new dependency or public surface is judged by the normal rules. **Rework rounds** stop at the recorded rework limit (default two); what happens after the last: [rework.md](references/rework.md). Advisory (agent judgment); `ledger.py finish` refuses more rounds than the limit without a `--reason`.
+**Blocking (advisory, agent judgment).** A finding blocks only if it breaks an acceptance criterion, a constitution principle or a scoped rule (`CLAUDE.md`, `AGENTS.md` or other scoped instructions), or is a regression. Security CRITICAL, HIGH and NEEDS-VALIDATION findings always block.
+Before reviewing or writing a review or rework brief, read [convergence.md](references/convergence.md) for Deferrable findings, dispositions, rework limits and delta-only re-review.
 
 ## Pull requests
 

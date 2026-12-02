@@ -13,4 +13,5 @@ Typed by the user, or loaded by `delegate` or on session wrap-up.
 - Without `--agent`, `delegate` picks the agent and model.
 - `--worktree`, or any parallel dispatch, gives the run its own worktree on a short branch.
 - The brief keeps your intent: investigate-only says "Do not edit files"; a refactor says "refactor, not rewrite".
+- Review and rework briefs carry `## Proportion` with the blocking rule, the rule against adding a layer and the test limits, plus `## Out of scope` with hardening and deferred items. A rework brief also carries `## Dispositions`.
 - Dispatch needs `delegate` installed beside it and Resume needs `tidy`; a missing one is named with its install command.
