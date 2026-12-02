@@ -2,9 +2,9 @@
 """Run one heavy command at a time on this machine.
 
 `run [--label L] [--pass-env NAME]... -- <command...>` waits for the machine-wide lock and for load and memory to
-allow a start, then runs the command and returns its exit status. On macOS memory must also have been healthy for the
-whole window before the start: the kernel's pressure state normal at every poll, and swap-outs averaging at most the
-limit; an unreadable pressure or swap-out reading waits (it never counts as a pass). Nothing is checked after the
+allow a start, then runs the command and returns its exit status. On macOS the whole window before the start needs
+acceptable pressure (normal, or warning without low free memory) and swap-outs averaging at most the limit.
+An unreadable pressure or swap-out reading waits. Nothing is checked after the
 start: a running job is never stopped for crossing a limit. `status` reports whether the lock is
 held. Exit 64: detached work refused; 75: the wait cap ended; 77: a pause is active (`pause.py`, checked at entry and
 again with the lock held; a missing, invalid or expired marker or any error means not paused); 78: the lock location
@@ -37,7 +37,9 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
+from artificial_load import artificial_load
 import data_root
+from host_limits import HEAVY_DEFAULTS as DEFAULTS, heavy_limits
 import parallel_slots as slots
 import run_env
 
@@ -49,13 +51,6 @@ PID_LIMIT = 2 ** 31
 PS_LIMIT = 256 * 1024
 PGREP_PIDS = 200
 EXE = re.compile(r'[A-Za-z0-9._+-]{1,40}')
-DEFAULTS = {'load': 25.0, 'memory_gb': 4.0, 'wait_minutes': 40.0, 'max_minutes': 90.0, 'memory_window_seconds': 60.0,
-            'swapout_mb_per_second': 5.0}
-BOUNDS = {'load': (1.0, 256.0), 'memory_gb': (0.0, 64.0), 'wait_minutes': (1.0, 720.0), 'max_minutes': (1.0, 720.0),
-          'memory_window_seconds': (1.0, 900.0), 'swapout_mb_per_second': (0.0, 10000.0)}
-KEYS = {'Load limit': 'load', 'Memory minimum GB': 'memory_gb', 'Wait cap minutes': 'wait_minutes', 'Max job minutes': 'max_minutes',
-        'Memory window seconds': 'memory_window_seconds', 'Swap-out limit MB per second': 'swapout_mb_per_second'}
-KEY_LINE = re.compile(r'(?:- )?(%s): (\d{1,6}(?:\.\d{1,3})?)' % '|'.join(re.escape(key) for key in KEYS))
 PRESSURE_LEVELS = {1: 'normal', 2: 'warning', 4: 'critical'}
 TOOLS = {'vm_stat': '/usr/bin/vm_stat', 'ps': '/bin/ps', 'memory_pressure': '/usr/bin/memory_pressure',
          'sysctl': '/usr/sbin/sysctl', 'pgrep': '/usr/bin/pgrep'}
@@ -67,22 +62,12 @@ class Refused(Exception):
 
 def limits():
     """Defaults, overridden by valid entries under `## Heavy jobs` in the canonical host config."""
-    result = dict(DEFAULTS)
     try:
         text = data_root.read_data('host.md').decode('utf-8')
     except (OSError, ValueError, UnicodeError):
-        return result
-    in_section = False
-    for line in text.splitlines():
-        if line.startswith('## '):
-            in_section = line.strip() == '## Heavy jobs'
-            continue
-        match = KEY_LINE.fullmatch(line.strip())
-        if in_section and match:
-            key, value = KEYS[match[1]], float(match[2])
-            if BOUNDS[key][0] <= value <= BOUNDS[key][1]:
-                result[key] = value
-    return result
+        text = ''
+    values, _ = heavy_limits(text)
+    return {key: values[key] for key in DEFAULTS}
 
 
 def read_load():
@@ -173,37 +158,37 @@ def read_swapout_bytes():
 class MemoryWatch:
     """Pressure and swap-out readings across the polls of one wait.
 
-    A start is allowed only when the pressure has read normal at every poll for the whole window and swap-outs since
-    the newest earlier sample at least a window old average at most the limit. Each poll is stamped when both readings
-    have completed. Any unreadable reading, or a swap-out count lower than the last one, waits and ends the run of
-    normal readings, so the window starts again; one sample alone is never a rate."""
+    A start needs acceptable pressure at every poll for the whole window and swap-outs since the newest earlier sample
+    at least a window old averaging at most the limit. Each poll is stamped when its readings have completed. A
+    blocking pressure, an unreadable pressure or swap-out count, or a falling swap-out count restarts the window."""
 
     def __init__(self):
-        self.normal_since = None
+        self.healthy_since = None
         self.samples = []
 
-    def reason(self, config, now=None):
+    def reason(self, config, now=None, *, free=None):
         if not memory_gates_available():
             return None
         window, limit = config['memory_window_seconds'], config['swapout_mb_per_second']
         level, swapped = read_pressure(), read_swapout_bytes()
+        blocked = level == 'critical' or (level == 'warning' and free is not None and free < config['memory_gb'])
         now = time.monotonic() if now is None else now
         if swapped is not None and self.samples and swapped < self.samples[-1][1]:
-            self.samples, self.normal_since = [], None
-        if level != 'normal' or swapped is None:
-            self.normal_since = None
-        elif self.normal_since is None:
-            self.normal_since = now
+            self.samples, self.healthy_since = [], None
+        if blocked or level is None or swapped is None:
+            self.healthy_since = None
+        elif self.healthy_since is None:
+            self.healthy_since = now
         if swapped is not None:
             self.samples.append((now, swapped))
         if level is None:
             return 'memory pressure is unreadable'
-        if level != 'normal':
+        if blocked:
             return 'memory pressure is %s' % level
         if swapped is None:
             return 'the swap-out count is unreadable'
-        if now - self.normal_since < window:
-            return 'memory pressure has been normal for %d of %d s' % (now - self.normal_since, window)
+        if now - self.healthy_since < window:
+            return 'memory pressure has been acceptable for %d of %d s' % (now - self.healthy_since, window)
         old = [sample for sample in self.samples if now - sample[0] >= window and sample[0] < now]
         if not old:
             return 'the swap-out rate needs %d s of readings' % window
@@ -469,13 +454,15 @@ def resource_wait(config, watch=None):
 
 def resource_wait_kind(config, watch=None):
     """(reason, kind) to keep waiting, kind `load` or `memory`; (None, None) when the resources allow a start."""
-    memory = watch.reason(config) if watch is not None else None
+    free = read_free_gb()
+    memory = watch.reason(config, free=free) if watch is not None else None
     load = read_load()
     if load is not None and load >= config['load']:
         return 'load %.1f is at or above %.1f' % (load, config['load']), 'load'
-    free = read_free_gb()
+    if memory in ('memory pressure is warning', 'memory pressure is critical'):
+        return memory, 'memory'
     if free is not None and free < config['memory_gb']:
-        return 'free memory %.1f GB is below %.1f GB' % (free, config['memory_gb']), 'memory'
+        return 'memory minimum %.1f GB exceeds free memory %.1f GB' % (config['memory_gb'], free), 'memory'
     return (memory, 'memory') if memory is not None else (None, None)
 
 
@@ -740,6 +727,9 @@ def run(args):
     if not args.command:
         print('heavy_run: a command is required after --', file=sys.stderr)
         return 2
+    if artificial_load(args.command):
+        print('artificial load is not allowed (checks "Proportion")', file=sys.stderr)
+        return 2
     for number in (args.poll, args.wait_seconds, args.max_seconds, args.max_minutes):
         if number is not None and not (0 < number < 10 ** 7):
             print('heavy_run: times must be positive finite numbers', file=sys.stderr)
@@ -793,7 +783,7 @@ def run(args):
                 who = holder()
                 tail = ' (holder: %s, repo %s, %d s running)' % (who['label'], who.get('repo_name') or who.get('repo') or 'unknown',
                                                                max(0, int(time.time()) - who['started'])) if who else ''
-                print('heavy_run: gave up waiting: %s%s' % (reason, tail), file=sys.stderr)
+                print('no test ran: %s%s' % (reason, tail), file=sys.stderr)
                 os.close(fd)
                 record_job('gave-up-memory' if last_wait == 'memory' else 'gave-up-timeout', 'none', last_wait,
                            time.monotonic() - entry, None, queue)

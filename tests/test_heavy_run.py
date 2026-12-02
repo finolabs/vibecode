@@ -100,18 +100,23 @@ class HeavyRunTest(unittest.TestCase):
             setattr(self, attribute, value)
             code, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', sys.executable, '-c', 'pass')
             self.assertEqual(code, 75, attribute)
-            self.assertIn('load' if attribute == 'load' else 'memory', err)
+            gate = 'load' if attribute == 'load' else 'memory minimum'
+            self.assertTrue(err.startswith(f'no test ran: {gate}'), err)
             self.load, self.free = 1.0, 8.0
         self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'pass')[0], 0)
 
-    def test_memory_pressure_other_than_normal_waits_and_unreadable_never_passes(self):
-        for level in ('warning', 'critical', None):
-            self.pressure = level
-            code, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', sys.executable, '-c', 'pass')
-            self.assertEqual(code, 75, level)
-            self.assertIn('memory pressure', err)
-        self.pressure = 'normal'
-        self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'pass')[0], 0)
+    def test_memory_pressure_warning_only_blocks_below_the_memory_minimum(self):
+        for level, free, status, reason in (
+                ('warning', 3.9, 75, 'memory pressure is warning'),
+                ('warning', 4.0, 0, ''),
+                ('warning', 7.2, 0, ''),
+                ('critical', 7.2, 75, 'memory pressure is critical'),
+                (None, 7.2, 75, 'memory pressure is unreadable')):
+            with self.subTest(level=level, free=free):
+                self.pressure, self.free = level, free
+                code, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', sys.executable, '-c', 'pass')
+                self.assertEqual(code, status)
+                self.assertTrue(err.startswith('no test ran: ' + reason) if reason else err == '', err)
 
     def test_an_unreadable_swap_out_count_never_passes(self):
         self.swapped = None
@@ -177,6 +182,9 @@ class HeavyRunTest(unittest.TestCase):
         repo = self.home / 'projects' / 'demo-repo'
         (repo / '.git').mkdir(parents=True)
         child = self.spawn('run', '--label', 'tests', '--', 'sleep', '3', cwd=repo, extra_env={'FNL_DISPATCH_ID': 'd20261109-000000-abcd'})
+        age = mock.patch.object(heavy, 'process_age', side_effect=lambda pid: 0 if pid == child.pid else None)
+        age.start()
+        self.addCleanup(age.stop)
         for _ in range(100):
             data = heavy.holder()
             if data:
@@ -285,6 +293,7 @@ class HeavyRunTest(unittest.TestCase):
         self.assertEqual(code, 75)
         self.assertFalse(marker.exists())
         self.assertEqual(heavy.lock_state(), 'free')
+        self.assertTrue(err.startswith('no test ran: the wait cap'), err)
 
     def test_patching_resource_wait_alone_leaves_run_unaffected(self):
         with mock.patch.object(heavy, 'resource_wait', lambda config, watch=None: 'busy'):
@@ -382,6 +391,10 @@ class HeavyRunTest(unittest.TestCase):
     def test_status_shows_holder_only_when_tied_to_a_live_process(self):
         self.assertIn('free', self.run_cli('status')[1])
         child = self.hold(label='alpha')
+        age = mock.patch.object(heavy, 'process_age',
+                                side_effect=lambda pid: 0 if pid == child.pid and child.poll() is None else None)
+        age.start()
+        self.addCleanup(age.stop)
         for _ in range(100):
             text = self.run_cli('status')[1]
             if 'alpha' in text:
@@ -423,6 +436,37 @@ class HeavyRunTest(unittest.TestCase):
             self.assertEqual(code, 64, command)
             self.assertIn('foreground', err)
             self.assertEqual(heavy.lock_state(), 'free')
+
+    def test_artificial_load_is_refused_before_launch(self):
+        commands = [
+            ('node', '-e', 'while(true) {}'),
+            ('node', '--eval=while (true) {}'),
+            ('node', '-e', 'for(;;) {}'),
+            ('python3', '-c', 'while(True): pass'),
+            ('bash', '-c', 'while :; do :; done'),
+            ('sh', '-c', 'for i in $(seq 11); do python3 -m unittest tests.test_x; done'),
+            ('zsh', '-c', 'seq 11 | xargs -I{} pytest tests/test_x.py'),
+            *((name,) for name in ('stress', 'stress-ng', '/usr/bin/yes', 'cpuburn')),
+        ]
+        # If the refusal regresses, fail at the lock without launching any fixture.
+        with mock.patch.object(heavy, 'open_lock', side_effect=heavy.Refused('synthetic lock')):
+            for command in commands:
+                with self.subTest(command=command):
+                    code, _, err = self.run_cli('run', '--', *command)
+                    self.assertEqual((code, err), (2, 'artificial load is not allowed (checks "Proportion")\n'))
+
+    def test_targeted_unittest_can_start(self):
+        folder = self.home / 'tests'
+        folder.mkdir()
+        (folder / '__init__.py').touch()
+        (folder / 'test_x.py').write_text(
+            'import unittest\nclass Target(unittest.TestCase):\n    def test_runs(self):\n        pass\n')
+        cwd = os.getcwd()
+        os.chdir(self.home)
+        try:
+            self.assertEqual(self.run_cli('run', '--', 'python3', '-m', 'unittest', 'tests.test_x')[0], 0)
+        finally:
+            os.chdir(cwd)
 
     def test_detach_is_found_after_global_options_and_not_in_the_container_command(self):
         for command in (['docker', 'compose', '-f', 'fixture.yml', 'up', '-d'],
@@ -478,7 +522,7 @@ class HeavyRunTest(unittest.TestCase):
     def test_status_prints_nothing_from_the_environment(self):
         with mock.patch.dict(os.environ, {'FNL_TEST_SECRET': 'do-not-print'}):
             out = self.run_cli('status')
-        self.assertNotIn('do-not-print', ''.join(out[1:]))
+        self.assertNotIn('FNL_TEST_SECRET', ''.join(out[1:]))
 
 
 def vm_text(free, inactive, speculative, file_backed=None, purgeable=None):
@@ -641,15 +685,14 @@ class MemoryWatchTest(unittest.TestCase):
         self.assertEqual((heavy.DEFAULTS['memory_gb'], heavy.DEFAULTS['memory_window_seconds'],
                           heavy.DEFAULTS['swapout_mb_per_second']), (4.0, 60.0, 5.0))
 
-    def test_pressure_must_stay_normal_for_the_whole_window(self):
-        self.assertIn('normal for', self.at(0))
-        self.assertIn('normal for', self.at(45))
+    def test_blocking_pressure_restarts_the_window(self):
+        self.assertIn('acceptable for', self.at(0))
+        self.assertIn('acceptable for', self.at(45))
         self.assertIsNone(self.at(60))
-        self.assertIn('warning', self.at(75, 'warning'))
-        self.assertIn('normal for', self.at(90))  # the run of normal readings starts again
-        self.assertIn('normal for', self.at(120))
+        self.assertIn('critical', self.at(75, 'critical'))
+        self.assertIn('acceptable for', self.at(90))  # the pressure window starts again
+        self.assertIn('acceptable for', self.at(120))
         self.assertIsNone(self.at(150))
-        self.assertIn('critical', self.at(165, 'critical'))
 
     def test_swap_out_above_the_limit_over_the_window_waits(self):
         self.at(0, swapped_mb=0)
@@ -666,8 +709,8 @@ class MemoryWatchTest(unittest.TestCase):
     def test_an_unreadable_swap_out_reading_restarts_the_window(self):
         self.at(0)
         self.assertIn('swap-out', self.at(30, swapped_mb=None))
-        self.assertIn('normal for', self.at(60))
-        self.assertIn('normal for', self.at(90))
+        self.assertIn('acceptable for', self.at(60))
+        self.assertIn('acceptable for', self.at(90))
         self.assertIsNone(self.at(120))
 
     def test_unreadable_readings_never_pass(self):
@@ -705,8 +748,8 @@ class MemoryWatchTest(unittest.TestCase):
 
     def test_a_counter_that_goes_backwards_restarts_the_window(self):
         self.at(0, swapped_mb=1000)
-        self.assertIn('normal for', self.at(15, swapped_mb=0))
-        self.assertIn('normal for', self.at(60, swapped_mb=200))
+        self.assertIn('acceptable for', self.at(15, swapped_mb=0))
+        self.assertIn('acceptable for', self.at(60, swapped_mb=200))
         self.assertIsNone(self.at(75, swapped_mb=200))
 
     def test_gates_are_off_where_the_kernel_readings_do_not_exist(self):

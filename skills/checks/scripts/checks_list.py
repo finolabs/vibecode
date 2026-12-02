@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 import time
 
@@ -35,6 +36,7 @@ INTERPRETER = re.compile(r'python[0-9.]*|node|nodejs|deno|bun|perl[0-9.]*|ruby[0
 INLINE = re.compile(r'-[cerEp].*|--(?:eval|print)(?:=.*)?|-[bBdEiIOPqsSuvx]+c.*|eval')
 SHELL_FLAG = re.compile(r'-c.*|--call(?:=.*)?|--shell-mode')
 RECEIPTS = 'state/checks-receipts'
+MAX_RECEIPTS = 20
 RECEIPT_KEYS = {'kind', 'code', 'head', 'digest', 'created'}
 RECEIPT_LIMIT = 4096
 PROJECT_FOLDERS = store.PROJECT_FOLDERS
@@ -355,31 +357,71 @@ def validate_receipt(record):
 def write_receipt(code, head, digest):
     record = validate_receipt({'kind': 'checks', 'code': code, 'head': head, 'digest': digest,
                                'created': int(time.time())})
-    with dr.data_folder(RECEIPTS, create=True, private=True) as folder:
-        dr.atomic_write(folder, code + '.json', json.dumps(record, sort_keys=True).encode())
+    with dr.data_folder(RECEIPTS, create=True, private=True) as parent:
+        with dr.descend(parent, code, create=True, private=True) as folder:
+            name = head + '.json'
+            dr.atomic_write(folder, name, json.dumps(record, sort_keys=True).encode())
+            legacy = legacy_receipt(parent, code)
+            if legacy is not None and legacy['code'] == code:
+                old_name = legacy['head'] + '.json'
+                try:
+                    os.stat(old_name, dir_fd=folder, follow_symlinks=False)
+                except FileNotFoundError:
+                    os.rename(code + '.json', old_name, src_dir_fd=parent, dst_dir_fd=folder)
+                else:
+                    os.unlink(code + '.json', dir_fd=parent)
+                os.fsync(parent)
+            older = []
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if entry.name != name and entry.name.endswith('.json') and HEAD.fullmatch(entry.name[:-5]):
+                        info = entry.stat(follow_symlinks=False)
+                        if stat.S_ISREG(info.st_mode):
+                            older.append((info.st_mtime_ns, entry.name))
+            for _, oldest in sorted(older)[:max(0, len(older) + 1 - MAX_RECEIPTS)]:
+                os.unlink(oldest, dir_fd=folder)
+            os.fsync(folder)
     return record
 
 
-def remove_receipt(code):
-    """Remove this repository's receipt, if any, in one unlink; a missing receipt or folder is fine."""
+def legacy_receipt(parent, code):
+    """A valid old-layout receipt, if any, for the writer to migrate or invalidate."""
+    try:
+        return validate_receipt(json.loads(dr.read_file(parent, code + '.json', RECEIPT_LIMIT)))
+    except (FileNotFoundError, ValueError, RecursionError):
+        return None
+
+
+def remove_receipt(code, head):
+    """Invalidate the receipt for this head, including a matching legacy file."""
     if not isinstance(code, str) or not CODE.fullmatch(code):
         raise ValueError('invalid code')
+    if not isinstance(head, str) or not HEAD.fullmatch(head):
+        raise ValueError('invalid head')
     try:
-        with dr.data_folder(RECEIPTS, private=True) as folder:
-            try:
-                os.unlink(code + '.json', dir_fd=folder)
-            except FileNotFoundError:
-                return
-            os.fsync(folder)
+        with dr.data_folder(RECEIPTS, private=True) as parent:
+            legacy = legacy_receipt(parent, code)
+            if legacy is not None and legacy['code'] == code and legacy['head'] == head:
+                os.unlink(code + '.json', dir_fd=parent)
+                os.fsync(parent)
+            with dr.descend(parent, code, private=True) as folder:
+                os.unlink(head + '.json', dir_fd=folder)
+                os.fsync(folder)
     except FileNotFoundError:
         return
 
 
-def read_receipt(code):
+def read_receipt(code, head):
     if not isinstance(code, str) or not CODE.fullmatch(code):
         raise ValueError('invalid code')
-    with dr.data_folder(RECEIPTS, private=True) as folder:
-        record = json.loads(dr.read_file(folder, code + '.json', RECEIPT_LIMIT))
+    if not isinstance(head, str) or not HEAD.fullmatch(head):
+        raise ValueError('invalid head')
+    with dr.data_folder(RECEIPTS, private=True) as parent:
+        try:
+            with dr.descend(parent, code, private=True) as folder:
+                record = json.loads(dr.read_file(folder, head + '.json', RECEIPT_LIMIT))
+        except FileNotFoundError:
+            record = json.loads(dr.read_file(parent, code + '.json', RECEIPT_LIMIT))
     return validate_receipt(record)
 
 
@@ -393,7 +435,7 @@ def receipt_status(code, head, root):
     if reason:
         return False, 'no check list'
     try:
-        record = read_receipt(code)
+        record = read_receipt(code, head)
     except FileNotFoundError:
         return False, 'no local receipt'
     except (OSError, ValueError, TypeError, UnicodeError, RecursionError):

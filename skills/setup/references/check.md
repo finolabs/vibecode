@@ -20,6 +20,8 @@ End plainly: “Auto is never 100%. Files show what is configured; a task you wa
 
 ## Report groups
 
+Include the `limits` block in the report. It shows the load limit, memory minimum, wait cap, rework limit, fix-now cap, parallel limit and load guard setting with their sources, and flags any directly named approved check wrapper that appears to set its own load gate.
+
 ### User scope
 
 Data location and its source; delegation preferences, host config, agent inventory and cached quota probe; user-level instruction files; review tools and companion installations; metrics consent, retention and hooks, project progress on/off preference, agent snapshot consent and whether `FNL_METRICS` or `FNL_STATE_DIR` suppresses command-written usage events; compaction threshold, plan approval, stop and steward limits. Keep every existing opt-in separate. Report file evidence and runtime limits separately.
