@@ -305,6 +305,65 @@ class CheckupTest(unittest.TestCase):
         import project_store as store
         store.write_setting(self.repo, 'ledger', name)
 
+    def test_limits_report_effective_values_and_sources(self):
+        defaults = self.data()["limits"]["values"]
+        self.assertEqual(defaults, {
+            "Load limit": {"value": 25, "source": "built-in default"},
+            "Memory minimum GB": {"value": 4, "source": "built-in default"},
+            "Wait cap minutes": {"value": 40, "source": "built-in default"},
+            "Rework limit": {"value": 2, "source": "built-in default"},
+            "Fix-now cap": {"value": 5, "source": "built-in default"},
+            "Parallel limit": {"value": 3, "source": "built-in default"},
+            "Load guard": {"value": "off", "source": "built-in default"},
+        })
+        self.write(self.home / ".finolabs/vibecode/host.md",
+                   "## Heavy jobs\n- Load limit: 12\n- Memory minimum GB: 6.5\n- Wait cap minutes: 21\n"
+                   "- Wait cap minutes: 0\n- Load guard: on\n## Reviews\n- Rework limit: 3\n- Fix-now cap: 4\n")
+        override = self.write(self.base / "override.md", "## Heavy jobs\n- Load limit: 55\n")
+        self.env["ORCHESTRATION_HOST_CONFIG"] = str(override)
+        import project_store as store
+        store.write_setting(self.repo, "parallel", "6")
+        configured = self.data()["limits"]["values"]
+        self.assertEqual(configured, {
+            "Load limit": {"value": 12, "source": "host config line 2"},
+            "Memory minimum GB": {"value": 6.5, "source": "host config line 3"},
+            "Wait cap minutes": {"value": 21, "source": "host config line 4"},
+            "Rework limit": {"value": 3, "source": "host config line 8"},
+            "Fix-now cap": {"value": 4, "source": "host config line 9"},
+            "Parallel limit": {"value": 6, "source": "project settings (.finolabs/vibecode/settings.json)"},
+            "Load guard": {"value": "on", "source": "host config line 6"},
+        })
+        text = self.run_check()
+        self.assertIn("\nlimits: ", text)
+        for name, reading in configured.items():
+            value = reading["value"]
+            rendered = format(value, "g") if isinstance(value, (int, float)) else value
+            self.assertIn(f"{name}={rendered} ({reading['source']})", text)
+
+    def test_only_approved_in_checkout_check_scripts_can_warn_of_a_load_gate(self):
+        import checks_list as cl
+        import project_store as store
+        for name, script in (
+                ("uptime.sh", "uptime\n"),
+                ("sysctl.py", "reading = 'vm.loadavg'\n"),
+                ("number.js", "const MAX_LOAD = 12;\n"),
+                ("normal.sh", "python3 -m unittest tests.test_x\n")):
+            self.write(self.repo / name, script)
+        outside = self.write(self.base / "outside.sh", "uptime\n")
+        (self.repo / "linked.sh").symlink_to(outside)
+        raw = cl.render_project([
+            ["shell", ["./uptime.sh"]], ["kernel", ["python3", "-I", "sysctl.py"]],
+            ["threshold", ["node", "number.js"]], ["normal", ["./normal.sh"]],
+            ["outside", [str(outside)]], ["link", ["./linked.sh"]],
+        ], False)
+        self.write(self.repo / ".finolabs/vibecode/checks.json", raw.decode())
+        self.assertEqual(self.data()["limits"]["wrapper_warnings"], [])
+        identity = store.identity_digest(self.repo)
+        cl.write_approved(identity[:8], hashlib.sha256(raw).hexdigest(), identity)
+        self.assertEqual(self.data()["limits"]["wrapper_warnings"], ["shell", "kernel", "threshold"])
+        self.assertIn("\nlimits warning: possible load gate in approved check wrappers: shell, kernel, threshold\n",
+                      self.run_check())
+
     def test_host_settings_are_never_read_and_ledger_mismatch_never_shows_values(self):
         host = self.home / '.finolabs/vibecode/host.md'
         import project_progress as pp
@@ -806,7 +865,9 @@ class CheckupTest(unittest.TestCase):
         for host, rows in [*data["hosts"].items(), ("setup", data["setup"])]:
             expected.extend(f'{host} / {r["check"]}: {r["status"]} - {r["reason"]}' for r in rows
                             if host == "setup" or r["check"] not in {"runtime", "compaction"})
-        expected.extend(checkup.instruction_lines(data["instructions"]))
+        limits = checkup.limit_lines(data["limits"])
+        expected.extend(limits)
+        expected.extend(checkup.instruction_lines(data["instructions"], 12 - len(limits)))
         self.assertEqual(text.splitlines(), expected)
         for rows in [*data["hosts"].values(), data["setup"]]:
             self.assertTrue(all(r["status"] in {"ok", "missing", "unverified", "default", "relocated", "invalid"} for r in rows))

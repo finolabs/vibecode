@@ -363,38 +363,17 @@ def cmd_bind_head(args):
 
 LOG_REFUSED = ("ledger: log refused: --log-path must name a regular file you own, not a link, directly inside "
                ".finolabs/logs of this checkout, of the --checkout checkout or of the main checkout")
-MAX_REWORK = 2  # the loop's default limit; more rounds need a --reason
-REWORK_LIMIT = re.compile(r"- Rework limit: ([0-9]+)\s*")
 
 
 def rework_limit():
-    """`- Rework limit: <2-4>` under `## Reviews` of the canonical host config; the default when absent or invalid."""
+    """Effective Rework limit under Reviews in the canonical host config."""
     try:
         import review_config
-        text = review_config.host_text()
-        sections, active, fence = [], None, None
-        for line in text.splitlines():
-            mark = re.match(r"^\s*(`{3,}|~{3,})", line)
-            if mark:
-                if fence is None:
-                    fence = mark[1]
-                elif mark[1][0] == fence[0] and len(mark[1]) >= len(fence) and line.strip() == mark[1]:
-                    fence = None
-                continue
-            if fence is not None:
-                continue
-            if re.match(r"^#{1,2} ", line):
-                active = [] if line.strip() == "## Reviews" else None
-                if active is not None:
-                    sections.append(active)
-            elif active is not None and line.startswith("- Rework limit:"):
-                active.append(line)
-        if len(sections) != 1 or len(sections[0]) != 1:
-            return MAX_REWORK
-        match = REWORK_LIMIT.fullmatch(sections[0][0])
-        return int(match[1]) if match and 2 <= int(match[1]) <= 4 else MAX_REWORK
+        from host_limits import review_limits
+        values, _ = review_limits(review_config.host_text())
+        return values['Rework limit']
     except Exception:
-        return MAX_REWORK
+        return 2
 
 
 def validate_finish(args):

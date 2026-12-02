@@ -105,6 +105,26 @@ class GateTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(self.bash(command), b'')
 
+    def test_builtin_artificial_load_patterns_require_the_wrapper(self):
+        self.host('## Heavy jobs\n- Heavy-job gate: on\n')
+        for command in (
+                "node -e 'while(true) {}'", "node --eval 'while (true) {}'", "node -e 'for(;;) {}'",
+                "python3 -c 'while(True): pass'", "bash -c 'while :; do :; done'",
+                'stress', 'stress-ng', '/usr/bin/yes', 'cpuburn',
+                'for i in $(seq 11); do python3 -m unittest tests.test_x; done',
+                "sh -c 'for i in $(seq 11); do python3 -m unittest tests.test_x; done'",
+                'seq 11 | xargs -I{} pytest tests/test_x.py'):
+            with self.subTest(command=command):
+                self.assertEqual(self.bash(command), hook.MESSAGE)
+        for command in (
+                'python3 -m unittest tests.test_x', 'echo yes', "node app.js -e 'while(true) {}'",
+                """node -e 'console.log("while(true)")'""",
+                'for i in $(seq 10); do python3 -m unittest tests.test_x; done',
+                'for i in $(seq 11); do echo pytest; done', 'seq 11',
+                'python3 heavy_run.py run -- node -e "while (true) {}"'):
+            with self.subTest(command=command):
+                self.assertEqual(self.bash(command), b'')
+
     def test_configured_patterns_replace_the_default_list(self):
         self.host('## Heavy jobs\n- Heavy-job gate: on\n- Heavy command: pnpm test:e2e\n')
         self.assertEqual(self.bash('pnpm test:e2e --project web'), hook.MESSAGE)
@@ -284,7 +304,8 @@ class SetupTest(unittest.TestCase):
         script = self.plugin / 'scripts' / setup.HOOK
         script.write_bytes((ROOT / 'scripts' / setup.HOOK).read_bytes())
         script.chmod(0o644)
-        (self.plugin / 'scripts/data_root.py').write_bytes((ROOT / 'scripts/data_root.py').read_bytes())
+        for name in ('data_root.py', 'artificial_load.py'):
+            (self.plugin / 'scripts' / name).write_bytes((ROOT / 'scripts' / name).read_bytes())
         patch = mock.patch.object(setup, '__file__', str(self.plugin / 'skills/setup/scripts/heavy_gate_setup.py'))
         patch.start()
         self.addCleanup(patch.stop)

@@ -18,7 +18,7 @@ runs in its own process group until every member is gone, and that group is stop
 `python -m unittest discover -s tests` check keeps its discovery and gets one `--pattern <file>` run per module
 `select_tests.py` names, only when the tests folder is flat (see `layout_covered`); every other check, unittest form
 and layout runs whole.
-A run of the whole list first removes any earlier receipt for the repository, so the latest full run decides; when
+A run of the whole list first removes any earlier receipt for its head, so the latest full run of that head decides; when
 the repository's local-receipt mode is on, a passing run of the whole list on a clean tree whose head did not
 move writes a receipt (repository code, head, list digest) in the private state folder. One whole-list run per
 repository at a time: it holds a private lock file beside the receipt from before the removal until the receipt is
@@ -329,14 +329,16 @@ def run(changed, base, dispatch=None):
 def run_list(root, code, checks, changed, base, dispatch=None, light=frozenset()):
     digest = cl.list_digest(checks)
     mode = cl.receipt_mode(code, root=root)
-    start_head, start_clean = (head(root), clean(root)) if (mode or dispatch) and not changed else (None, False)
+    start_head = head(root) if not changed else None
+    start_clean = (mode or dispatch) and not changed and clean(root)
     if changed:
         plan, skipped = narrow(checks, base, root)
     else:
         plan, skipped = list(checks), []
-        # The latest full run decides: drop any earlier receipt before the first check, so a failed rerun leaves none.
+        # A failed rerun invalidates the receipt for its starting head only.
         try:
-            cl.remove_receipt(code)
+            if start_head is not None:
+                cl.remove_receipt(code, start_head)
         except (OSError, ValueError):
             raise Refused('the earlier local receipt could not be removed; nothing was run') from None
         if dispatch:
