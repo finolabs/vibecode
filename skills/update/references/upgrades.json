@@ -696,7 +696,7 @@
         },
         {
           "id": "0.3.5/heavy-job-metrics",
-          "kind": "info",
+          "kind": "setup",
           "text": "Run heavy commands through heavy_run.py for wait, outcome and queue figures. With metrics consent the optional Claude Code gate records denials too. Rerun /setup delegation if you use the gate.",
           "setup": "/setup delegation"
         },

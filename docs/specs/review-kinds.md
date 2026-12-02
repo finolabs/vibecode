@@ -1,6 +1,6 @@
 # Review kinds: a pull request's reviews follow its content
 
-Status: accepted; owner decisions 29/11/2026; the Reviews rule change in `CLAUDE.md` approved by the owner on 30/11/2026 with one change (decision 7); merge waits for the owner's go.
+Status: implemented; in 0.3.5; owner decisions 29/11/2026; the Reviews rule change in `CLAUDE.md` approved by the owner on 30/11/2026 with one change (decision 7).
 
 ## Why
 

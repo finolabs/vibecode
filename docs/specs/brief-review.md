@@ -1,6 +1,6 @@
 # Brief review: the tech side reads a business brief
 
-Status: accepted; owner decisions 28/11/2026. Target release 0.3.5 (owner, 28/11/2026).
+Status: implemented; in 0.3.5; owner decisions 28/11/2026.
 
 ## Why
 
