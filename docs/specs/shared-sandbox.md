@@ -1,6 +1,6 @@
 # Shared sandbox for delegated runs (0.3.6)
 
-Status: draft for the owner's review. Nothing here is decided until part B is answered; no code, `CLAUDE.md` or `PRIVACY.md` change lands before the owner approves the rule text in part G.
+Status: accepted (owner decisions, 02/12/2026). Part B records the settled decisions, and the owner approved the rule text in part G. That rule lands in its own pull request before any code (part K); the items listed as unverified in part D stay unverified until their runs are recorded.
 
 ## A. Why
 
@@ -13,26 +13,28 @@ On 02/12/2026, the day 0.3.5 shipped, delegated runs failed repeatedly because e
 
 Each failure had a host-specific workaround. The owner asked for one sandbox policy that every delegated agent on the machine runs under, and scheduled it after 0.3.5.
 
-## B. Decisions the owner must settle (open)
+## B. Decisions settled (owner, 02/12/2026)
 
-1. **Adopt `srt`?** Use Anthropic's sandbox runtime (part C) as the one sandbox, applied by `delegate_env.py`, or keep per-host sandboxes and only document their gaps. Proposed: adopt, opt-in.
-2. **Turn off host sandboxes inside `srt`.** Nested Seatbelt is refused on macOS (part D), so a wrapped Codex must run with `--dangerously-bypass-approvals-and-sandbox` (or `-s danger-full-access` with approvals off) and Antigravity without `--sandbox`. This replaces the rule that Codex runs unsandboxed only for review and posting. Proposed: allowed only when `delegate_env.py` has applied the shared policy to that run, and refused otherwise (script-enforced).
-3. **Opt-in or default.** Proposed: opt-in in `setup` with its own consent question and a shown preview, like the load guard; off when the host config cannot be resolved.
-4. **Fail closed or fall back.** When `srt` is missing, changed or rejects the policy: refuse the dispatch, or run with the host's own sandbox as today. Proposed: fall back to today's host sandbox, with one fixed stderr line, never to no sandbox.
-5. **Read scope.** `srt` allows reads everywhere by default. Proposed: deny reads of credential stores the delegate does not need (`~/.ssh`, `~/.aws`, `~/.gnupg`, other agents' config folders, browser profiles) and re-allow the run's own config folder; the owner decides how far to go before tools start to break.
-6. **Process inspection.** `/bin/ps` is set-user-ID on macOS and cannot run inside a Seatbelt sandbox (part D). Choose: (a) tests that need process data read it through the `sysctl` names the profile allows (Python `os.getloadavg()` already works), and the plugin's own `ps` callers stay in the parent; or (b) ask upstream for a way to run `ps`, which `srt` does not offer today. Proposed: (a).
-7. **Network allowlist.** Proposed default: `api.github.com` plus the provider endpoints of the run's family (part E4); no `github.com`, so pushing stays with the coordinator. Decide whether a delegate may push.
-8. **Writable host folders.** A delegate must write its own config folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, Antigravity's state). Those folders hold settings and hooks that run unsandboxed in the coordinator's next session. Proposed: allow writes to the session, log and cache subfolders each CLI needs and deny writes to settings, hooks, plugins and skills inside them; a debug run per family gives the exact list.
-9. **Install.** `srt` is an npm package (`@anthropic-ai/sandbox-runtime`). Proposed: `setup` resolves it once to an owner-checked absolute path the user confirms, outside every writable path and every git work tree, like the quota probe's executables; the plugin never installs it.
-10. **Linux.** `srt` uses bubblewrap on Linux. Proposed: cover Linux in the same rule, marked unverified until a Linux run is recorded.
+The owner approved every default this spec proposed, as written, together with the rule text in part G (02/12/2026).
 
-## C. Candidate: Anthropic sandbox runtime (`srt`)
+1. **Adopt `srt`.** The sandbox runtime `srt` (part C) is the one sandbox for delegated runs, applied by `delegate_env.py`, and it is opt-in.
+2. **Host sandboxes off inside `srt` only.** Nested Seatbelt is refused on macOS (part D), so a wrapped Codex runs with `--dangerously-bypass-approvals-and-sandbox` and Antigravity runs without `--sandbox`. This is allowed only when `delegate_env.py` has applied the shared policy to that run, and refused otherwise (script-enforced). It replaces, for wrapped runs, the rule that Codex runs unsandboxed only for review and posting.
+3. **Opt-in.** `setup` asks a consent question of its own with a shown preview, like the load guard; the sandbox is off when the host config cannot be resolved.
+4. **Fall back, never unsandboxed.** When `srt` is missing, changed or rejects the policy, the run starts with today's host sandbox and one fixed stderr line; it never starts without a sandbox.
+5. **Read scope.** Reads of credential stores the delegate does not need (`~/.ssh`, `~/.aws`, `~/.gnupg`, other agents' config folders, browser profiles) are denied, and the run's own config folder is re-allowed; the list widens only on a recorded owner decision when a tool breaks.
+6. **Process inspection.** `/bin/ps` is set-user-ID on macOS and cannot run inside a Seatbelt sandbox (part D). Tests that need process data read it through the `sysctl` names the profile allows (Python `os.getloadavg()` already works), and the plugin's own `ps` callers stay in the parent.
+7. **Network allowlist.** `api.github.com` plus the provider endpoints of the run's family (part E4); no `github.com`, so pushing stays with the coordinator.
+8. **Writable host folders.** Writes are allowed to the session, log and cache subfolders each CLI needs and denied to settings, hooks, plugins and skills inside its config folder; a debug run per family gives the exact list before that family's pull request.
+9. **Install.** `srt` is the npm package `@anthropic-ai/sandbox-runtime`. `setup` resolves it once to an owner-checked absolute path the user confirms, outside every writable path and every git work tree, like the quota probe's executables; the plugin never installs it.
+10. **Linux.** The same rule covers Linux through bubblewrap, marked unverified until a Linux run is recorded.
+
+## C. Candidate: the sandbox runtime `srt`
 
 Primary sources read on 02/12/2026: the npm registry entry for `@anthropic-ai/sandbox-runtime`; the GitHub repository `anthropics/sandbox-runtime` (metadata, recent commits, `README.md`); and its source files `src/cli.ts`, `src/sandbox/sandbox-manager.ts` and `src/sandbox/macos-sandbox-utils.ts` on `main`.
 
 | Fact | Value |
 | --- | --- |
-| Author | Anthropic (`anthropics` organization); the sandbox Claude Code uses |
+| Author | the publisher of Claude Code (repository owner `anthropics`); it is the sandbox Claude Code uses |
 | License | Apache-2.0 (npm and GitHub agree) |
 | Current version | 0.0.83, published 13/11/2026; 0.0.79 to 0.0.83 shipped between 07/10 and 13/11/2026 |
 | Activity | last push 02/12/2026; about 7,400 stars and 362 open issues; created 20/10/2025 |
@@ -56,7 +58,7 @@ Its own stated limits: domain allowlists do not inspect traffic (allowing `githu
 
 | Criterion | Result |
 | --- | --- |
-| Known organization or author | yes, Anthropic |
+| Known organization or author | yes, the publisher of Claude Code |
 | OSI license | yes, Apache-2.0 |
 | Active maintenance | yes: monthly releases, last push 02/12/2026 |
 | Readable instructions | yes: a long README with the security model and limits |
@@ -92,7 +94,7 @@ Not verified, and needed before any code lands:
 - what each CLI writes during a run (session files, caches, temporary folders), which sets the writable list in E3;
 - Linux.
 
-## E. Design (proposed)
+## E. Design
 
 ### E1. Where it applies
 
@@ -126,7 +128,7 @@ The policy file is generated per run in the data root's private state folder (ow
 | Family | Argv inside `srt` | Provider endpoints to confirm by a debug run |
 | --- | --- | --- |
 | Codex | `codex exec --dangerously-bypass-approvals-and-sandbox ...` (no `-s`, no `--add-dir`, no network proxy override) | OpenAI API and ChatGPT sign-in hosts |
-| Claude Code | `claude -p ...` with its own Bash sandbox off for the run | Anthropic API host |
+| Claude Code | `claude -p ...` with its own Bash sandbox off for the run | Claude API host |
 | Antigravity CLI | `agy -p ...` without `--sandbox`; its allow-rules still apply | Google API and sign-in hosts |
 | Antigravity desktop (`agybird`) | not wrapped: it drives a desktop app through `osascript`, which needs Apple Events | none |
 
@@ -145,11 +147,11 @@ When `srt` is missing, its version differs from the one recorded, or it exits be
 - **afk hooks.** A headless child already runs with the afk stop and permission hooks off; nothing changes.
 - **Codex posting rule.** Decision B2 replaces "`-s danger-full-access` only for review and posting" with "host sandbox off only inside the shared sandbox" for every Codex run that `delegate_env.py` wraps. Without the shared sandbox, the current rule stays.
 
-## G. Proposed `CLAUDE.md` text (for the owner's approval; not merged)
+## G. `CLAUDE.md` text (approved by the owner, 02/12/2026; lands in the rule pull request)
 
-> - Fourteenth scoped exception (owner decision, DD/MM/YYYY; design in `docs/specs/shared-sandbox.md`): the opt-in shared sandbox in `delegate_env.py`.
+> - Fourteenth scoped exception (owner decision, 02/12/2026; design in `docs/specs/shared-sandbox.md`): the opt-in shared sandbox in `delegate_env.py`.
 >   - **Opt-in.** It is off unless the user turned it on in `setup`, with a consent question of its own and a shown preview, recorded as `Shared sandbox: on` in `## Sandbox` of the canonical host config. If that cannot be resolved, it is off.
->   - **Program.** It runs only the Anthropic sandbox runtime (`srt`) at the absolute path and version `setup` recorded: owner-checked, not a symlink, not group- or world-writable, and outside every git work tree and every path the policy makes writable. The plugin never installs it.
+>   - **Program.** It runs only the sandbox runtime `srt` (npm package `@anthropic-ai/sandbox-runtime`) at the absolute path and version `setup` recorded: owner-checked, not a symlink, not group- or world-writable, and outside every git work tree and every path the policy makes writable. The plugin never installs it.
 >   - **Scope.** It wraps only a child that `delegate_env.py` itself starts, with one policy file the script generates per run in the data root's private state folder from `## Sandbox` and the run's worktree, never from a repository file, and removes after the run.
 >   - **Policy.** Writes are limited to the run's worktree, the repository's git common folder (its hooks and config stay denied), the data root's `logs/`, `state/review-posting` and heavy-job lock folder, the run's temporary folder, the family's own session folders and the folders the user listed. Network is limited to `api.github.com`, the family's provider endpoints and the hosts the user listed. No Unix socket, Apple Events or weaker network isolation is allowed.
 >   - **Host sandboxes.** Inside that policy only, the child runs with its host's own sandbox off (`codex exec --dangerously-bypass-approvals-and-sandbox`, `agy -p` without `--sandbox`, Claude Code's Bash sandbox off). `delegate_env.py` refuses those flags for any run it has not wrapped, and the Antigravity desktop transport is never wrapped.
@@ -168,7 +170,7 @@ A new section, "Shared sandbox": the plugin writes one policy file per run (the 
 
 ## I. Setup and Check
 
-- `setup` (delegation section) asks, after the load guard: "Run every delegated agent inside one shared sandbox (Anthropic `srt`)?", with a preview of `## Sandbox` and of the policy it would generate for the current repository. Recommended answer: off until the owner has settled part B; then on.
+- `setup` (delegation section) asks, after the load guard: "Run every delegated agent inside one shared sandbox (`srt`)?", with a preview of `## Sandbox` and of the policy it would generate for the current repository. Recommended answer: on once `srt` is installed and Check passes; off otherwise.
 - When on, `setup` finds `srt` on `PATH`, shows its absolute path and version for confirmation, and refuses a path inside a git work tree or a writable folder. It never installs `srt`; it prints the install command for the user to run.
 - `setup` asks for extra writable folders and hosts as literal absolute folders and host names, never patterns.
 - Check reports: shared sandbox on or off; `srt` found, and whether its version matches; a dry run of the generated policy (`srt --settings <file> -- true`) passes; for each family, a recorded real run or "unverified".
@@ -191,11 +193,12 @@ Every automated test uses a fake `srt` script and fake family CLIs that record t
 
 ## K. Pull request plan
 
-1. **This spec** (docs only): the owner answers part B; the status moves to approved.
-2. **Rule** (`CLAUDE.md` text from part G, `PRIVACY.md` section from part H, the index row): code and security review; no code.
-3. **Policy builder and wrapper** (`delegate_env.py`, a new `sandbox_policy.py`, tests 1 to 7 and 9): code and security review.
-4. **Setup and Check** (the `setup` question, the `srt` path check, Check rows, test 8, help pages, `skills/setup/references/check.md`, an `upgrades.json` note): code, security and docs review.
-5. **Family argv** (`skills/delegate/references/agents/*.md`, the Codex posting rule, `host-template.md`): code and security review (instruction files), after manual test 10 passes for that family.
+This spec (docs only) records the settled decisions. The work then lands in this order:
+
+1. **Rule** (`CLAUDE.md` text from part G, `PRIVACY.md` section from part H, the index row): code and security review; no code. Nothing below lands before it merges.
+2. **Policy builder and wrapper** (`delegate_env.py`, a new `sandbox_policy.py`, tests 1 to 7 and 9): code and security review.
+3. **Setup and Check** (the `setup` question, the `srt` path check, Check rows, test 8, help pages, `skills/setup/references/check.md`, an `upgrades.json` note): code, security and docs review.
+4. **Family argv** (`skills/delegate/references/agents/*.md`, the Codex posting rule, `host-template.md`): code and security review (instruction files), one family at a time, after manual test 10 passes for that family.
 
 ## L. Out of scope
 
