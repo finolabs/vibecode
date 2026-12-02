@@ -8,6 +8,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Added
 
+- Brief lint requires `## Proportion` for review and rework briefs and `## Dispositions` for rework briefs, with a configurable `Fix-now cap` of five by default. Review routing with `--pr` and `--repo` stops at the configured rework round limit unless the owner supplies `--owner-scope delta` or `--owner-scope bar`, and a blocked merge at that limit prints `checkpoint due`.
 - `/setup doctor` shows effective limits with their sources and flags approved check scripts that appear to have their own load gate.
 - `heavy_run.py run` refuses recognizable artificial-load commands, and the opt-in Claude Code heavy-job gate includes the same patterns in its built-in list.
 - Opt-in load guard for delegated runs on macOS and Linux ([spec](docs/specs/review-convergence.md#b5-load-guard-new-scoped-exception-text-for-claudemd-below)). Enable it in `/setup delegation`. It can stop a delegated process group that contributes the most CPU during sustained high load and records `ended` with exit `load_guard`.

@@ -45,10 +45,11 @@ class SyntheticStateTest(unittest.TestCase):
         self.addCleanup(sys.path.remove, str(ROOT / "scripts"))
         import data_root
         import review_config
+        import review_limits
         self.dr = data_root
         # A prior hook test may have imported this reader while data_root was
         # mocked. Bind both import paths to the same real, isolated reader.
-        patch = mock.patch.object(review_config, "dr", data_root)
+        patch = mock.patch.object(review_limits, "dr", data_root)
         patch.start()
         self.addCleanup(patch.stop)
         patch = mock.patch.dict(sys.modules, {"data_root": data_root, "review_config": review_config})

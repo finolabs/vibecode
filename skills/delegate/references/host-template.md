@@ -52,6 +52,7 @@ Private HOME is an open owner decision and is not offered or created in this pac
 ## Reviews
 
 - Rework limit: 2
+- Fix-now cap: 5
 
 How many rework rounds `review-gate` runs before it hands the remaining findings to the owner: 2, 3 or 4; absent or invalid means 2. `/setup delegation` asks it with the roles. `ledger.py finish` refuses more rounds than this without a `--reason` (script-enforced); stopping at it is advisory (agent judgment).
 
