@@ -4,18 +4,21 @@
 The child's stdin is always closed (`/dev/null`): briefs travel in argv, never on stdin.
 
 After the child exits, when FNL_DISPATCH_ID holds a valid dispatch id, it appends one `ended` line (id, time, exit
-code) to the dispatch ledger; any failure there is silent and the exit status stays the child's.
+code or `load_guard`) to the dispatch ledger; any failure there is silent.
 """
 import argparse
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
+import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data_root as dr
+import load_guard_config
 import run_env
 
 REFUSED = 125
@@ -140,6 +143,54 @@ def prepare_logs():
         pass
 
 
+def watch_load(child, guard):
+    """Return whether the guard sent TERM. A failed check leaves the child alone."""
+    stopped = False
+    try:
+        import math
+        from agent_processes import group_load
+
+        # An ignored SIGCHLD can auto-reap a child and free its pid before we finish signalling.
+        if signal.getsignal(signal.SIGCHLD) != signal.SIG_DFL:
+            return False
+        limit, window = guard
+        cores = os.cpu_count()
+        if not cores or cores < 1:
+            return False
+        if limit is None:
+            limit = 4 * cores
+        above_since = None
+        while child.poll() is None:
+            now = time.monotonic()
+            load = os.getloadavg()[0]
+            if not math.isfinite(load) or load < 0:
+                break
+            if load <= limit:
+                above_since = None
+            elif above_since is None:
+                above_since = now
+            elif now - above_since >= window:
+                own, other = group_load(child.pid)
+                if own is not None and own > other:
+                    if child.poll() is not None or os.getpgid(child.pid) != child.pid:
+                        break
+                    os.killpg(child.pid, signal.SIGTERM)
+                    stopped = True
+                    # Do not poll or wait here. Even if the leader exits, its unreaped pid reserves the group id.
+                    time.sleep(10)
+                    if group_load(child.pid)[0] is not None:
+                        os.killpg(child.pid, signal.SIGKILL)
+                    break
+            try:
+                child.wait(timeout=max(0, now + 15 - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                continue
+            break
+    except Exception:
+        pass
+    return stopped
+
+
 def record_ended(code):
     """Append `{"event": "ended", "id", "ts", "exit"}` for the dispatch in FNL_DISPATCH_ID; silent on any failure.
 
@@ -147,7 +198,7 @@ def record_ended(code):
     never records command text, output or paths."""
     try:
         ident = os.environ.get('FNL_DISPATCH_ID', '')
-        if not DISPATCH_ID.fullmatch(ident) or type(code) is not int:
+        if not DISPATCH_ID.fullmatch(ident) or (type(code) is not int and code != 'load_guard'):
             return
         root = dr.consent_root()
         if root is None:
@@ -175,8 +226,17 @@ def main():
         env = environment(args.family, config_dir=args.claude_config_dir, codex_home=args.codex_home)
         prepare_logs()
         # The brief travels in argv; a piped stdin that never closes makes `codex exec` wait for EOF forever.
-        code = subprocess.call(argv, env=env, stdin=subprocess.DEVNULL)
-        record_ended(code)
+        guard = load_guard_config.configuration()
+        stopped = False
+        if guard is None:
+            code = subprocess.call(argv, env=env, stdin=subprocess.DEVNULL)
+        else:
+            child = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, start_new_session=True)
+            stopped = watch_load(child, guard)
+            code = child.wait()
+        record_ended('load_guard' if stopped else code)
+        if stopped:
+            return 1
         return code if 0 <= code <= 255 and code != REFUSED else 1
     except (OSError, ValueError, UnicodeError):
         print('delegate_env: refused', file=sys.stderr)
