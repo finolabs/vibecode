@@ -397,7 +397,7 @@ def bound_heads(records):
     return bound, doubtful
 
 
-TRAILER = re.compile(r"Co-Authored-By: (Codex|Claude(?: [A-Za-z0-9.-]+)*|Antigravity) <[^<>\s]+>", re.I)
+TRAILER = re.compile(r"Co-Authored-By: (Codex|Claude(?: [A-Za-z0-9.-]+)*|Antigravity)(?: \([A-Za-z0-9. -]{1,40}\))? <[^<>\s]+>", re.I)
 # Any line that looks like a co-author trailer, whatever its spelling: each in the trailer block must be a TRAILER of
 # a bound family.
 COAUTHOR = re.compile(r"\s*co[-_ ]?authored[-_ ]?by\s*:", re.I)
