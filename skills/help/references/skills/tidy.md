@@ -21,3 +21,4 @@ Typed by the user, or loaded by the agent when the task matches. `session-hygien
 - A desktop session a coordinator started for a task that ends in a pull request turns on its own pull request monitor's auto-archive, so it archives itself when the pull request merges or closes; the coordinator archives a linked session that is idle and whose pull request merged. Sessions are archived, never deleted.
 - A wholly new task starts in a fresh, correctly named session with a short handover.
 - Notes, briefs and logs go in `.finolabs/` at the main checkout's root, kept out of git; temporary folders are wiped on restart.
+- Configuration is local by default. Plugin and agent settings go in the data root or untracked local files. Use a tracked file only when you name it.

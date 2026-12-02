@@ -2,6 +2,8 @@
 
 Enforcers: `project_progress.py` for the project settings file, its approval and grammar; agent judgment (advisory) for these questions, previews and scope boundaries.
 
+**Configuration is local by default.** Save plugin and agent configuration in the data root or in untracked local files. Use a tracked file only when the owner names it. Advisory (agent judgment).
+
 Proceed only when recorded metrics consent and project progress are on, including `FNL_METRICS=off` and `FNL_PROGRESS=off` overrides. If either is missing, explain the user-scope prerequisite and ask that step first, with its existing separate consent. In a run that covers both scopes, finish the user scope's metrics consent and its `refresh.py consent` write before the settings step even though the project questions come earlier in the interview; agreement alone is not recorded consent. A No, skipped step, missing script capability or unresolved prerequisite leaves these settings pending; never write the settings file by hand to bypass the script (a hand-written file nobody approved reads as never configured, and hand-editing an approved file breaks it until the reset below). This applies in quick and beginner modes too.
 
 Where they live: the repository's own project settings file, `settings.json` in `.finolabs/vibecode/` of the main checkout (a linked worktree shares it), bound to an approved SHA-256 in the private state folder of the data root. The script adds `.finolabs/` to the repository's `.git/info/exclude` when missing, never to a tracked `.gitignore`. `host.md` is never read or written for these settings.

@@ -16,7 +16,7 @@ The reviewer packet built by `review_route.py` from local git facts and coordina
 
 ## Steps
 
-Follow `security-review-gate`:
+Follow `security-review-gate`. On a re-review, use the last reviewed head as the base for the engine and the change. Confirm closure of the earlier findings.
 
 1. **Engine.** Start from the instrument that fits (`security-review-gate` "Instruments"). When a trigger matches or the diff is about 500 changed lines or more, run `security-audit` (Cloudflare's skill) in its focused mode on the diff when it is installed (it supplies method, not findings: follow it while you read the diff yourself, and only a tool that reports findings counts as an engine); otherwise, and for a small diff with no trigger, run your host's native review: `/security-review` on Claude Code, `codex review` with the triggered boundaries named in the prompt on Codex. Its findings are the main reading. Antigravity has none, and a host where the tool is missing has the same gap: review by hand from step 2, say in the report which instrument was missing, and tell the caller that `/setup` guides installing it.
 2. **The change.** Read every changed file in full context, as `review-gate` "Review scope" ring 1 says; with an engine that reports findings, read the hunks behind them. A file counts as engine-only only when the engine's output says it read it; on a trigger, read every file that agents load or that crosses a boundary yourself.
@@ -29,7 +29,7 @@ Follow `security-review-gate`:
 1. **Triggered boundaries**.
 2. **Findings**, one per item: `[CRITICAL|HIGH|MEDIUM|LOW] file:line` — **Attack or failure scenario**: who does what and gains what. MEDIUM and above need a concrete scenario through a real trust path; a general hypothesis is LOW. **Evidence**: the trust path, from entry point to the changed code. **Fix**: the smallest change and the negative test that proves it. Write `No findings.` when there are none.
 3. **Coverage**: changed files read and the engine-only files, the trust paths traced (`entry point → check → changed code → store or output`), and what was not traced with the reason.
-4. **Verdict** bound to the range: `Verdict: APPROVE | REWORK (<n> blocking, <n> non-blocking) — <base>..<head>`, plus `security-audit recommended` when step 5 says so. CRITICAL, HIGH, MEDIUM and NEEDS-VALIDATION findings are blocking, LOW is not. On a re-review, say which rework round it is; the gate stops after two (`review-gate` "Findings"). When no trigger matches, keep the report short: the trust paths checked and the verdict.
+4. **Verdict** bound to the range: `Verdict: APPROVE | REWORK (<n> blocking, <n> non-blocking) — <base>..<head>`, plus `security-audit recommended` when step 5 says so. Security CRITICAL, HIGH and NEEDS-VALIDATION always block. Apply `review-gate` "Findings" to the rest, put Deferrable findings under `### Deferrable` and approve when only those remain. When no trigger matches, keep the report short: the trust paths checked, any findings and the verdict.
 
 On any leaked secret or personal data: stop, report it at once, and keep the traces for rotation.
 

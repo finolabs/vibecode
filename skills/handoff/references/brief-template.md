@@ -1,6 +1,6 @@
 # Brief template
 
-Use every heading except those marked optional; write "none" where one is empty, so the agent knows it was considered.
+Use every heading that applies and write "none" where one is empty. Use `## Dispositions` for rework briefs and `## Proportion` and `## Out of scope` for review and rework briefs. Put `review` or `rework` in the file name or in a title above `## Task`. Drafting and checking the contents are advisory (agent judgment). Brief lint: `brief_check.py`.
 
 ```
 ## Task
@@ -30,8 +30,17 @@ Use every heading except those marked optional; write "none" where one is empty,
 ## Acceptance criteria
 - [ ] [Checkable criterion]
 
+## Dispositions
+[Rework only. Give each finding one disposition. List Fix now (at most the Fix-now cap, default five), Defer (name the task or follow-up), and Reject (give a reason).]
+
 ## Tests to run
 [The exact targeted commands, and only those.]
+
+## Proportion
+[Review and rework only. Spell out the blocking rule, including security exceptions and the Deferrable verdict, the no-new-layer rule, and the test limits from checks. Carry these rules in the brief itself so the receiving run has them.]
+
+## Out of scope
+[Review and rework only. Name the production hardening and deferred items outside this run.]
 
 ## Constraints
 - [Project rules that bind this task, quoted or pointed at by path]

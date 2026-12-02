@@ -34,6 +34,8 @@ Advisory (agent judgment); no hook or script enforces these steps.
 
 When the user only wants many raw ideas, the first round offers two or three distinct directions as options; later rounds go deeper on the one they pick.
 
+When the user asks for an effect, ask what it should express before settling how to build it. For a change to what a view shows, use `coding-router` "Proportion" to map the new data to the existing model and renderer before building.
+
 ## Records
 
 Advisory (agent judgment):

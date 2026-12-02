@@ -97,7 +97,7 @@ Severity is `blocking`, `high`, `medium` or `low`. After stays empty in a report
 ui-review-gate: modes=<list> widths=<list> browser=<kind> axe=<ran|skipped: reason> blocking=<n> high=<n> medium=<n> low=<n>
 ```
 
-A `blocking` finding goes through `review-gate` "Findings" like any blocking review finding: verified, given a disposition, fixed with a regression check where it changes behavior, and re-checked by a new run of this gate. `high` and `medium` are reported and fixed or given a disposition; `low` follows `review-gate`'s rule for LOW.
+Verify and give every finding a disposition under `review-gate` "Findings". Apply its blocking rule to the merge verdict at every severity. Put Deferrable findings under `### Deferrable` and approve when only those remain. Re-check fixes on the delta, with a regression check where behavior changes.
 
 ## Companions
 
