@@ -766,6 +766,8 @@
   var UNMEASURED = ["no_snapshot", "stale", "no_later_reading", "window_reset", "overlap"];
   var HEAVY_OUTCOMES = ["ran", "gave-up-memory", "gave-up-timeout", "denied"], HEAVY_RESULTS = ["ok", "failed", "stopped", "start-failed"];
   function count(v) { return Number.isInteger(v) && v >= 0 ? v : 0; }
+  function hasRounds(r) { return count(r.n) > 0 && Number.isInteger(r.p50) && Number.isInteger(r.p90); }
+  var NO_ROUNDS = "no review rework rounds recorded in this period";
   function minutesText(v) {
     if (!Number.isFinite(v)) return "—";
     v = Math.max(0, Math.floor(v));
@@ -881,9 +883,14 @@
     var approve = "approve -> merge p50 " + minutesText(a.p50_min) + " · p90 " + minutesText(a.p90_min) + " · overrides " + count(m.override);
     var line = named(tipOn(t("div", "meta", approve), {title: "n " + count(a.n), rows: [["unchecked", count(m.unchecked)]],
       items: ["joins best-effort review events by PR number", "owner merges as reported; counted within retention"]}), "group", approve);
+    var r = g.rounds || {}, label = "review rework rounds per pull request";
+    var summary = label + " median " + r.p50 + " · p90 " + r.p90;
+    var rounds = hasRounds(r) ? named(tipOn(t("div", "meta", summary),
+      {title: count(r.n) + " pull requests", items: ["latest measured merge check in this period"]}), "group", summary) :
+      t("div", "meta", NO_ROUNDS);
     return stack([stackColumns(weeks, "merge checks per week: " + count(g.runs) + " runs, " + count(g.passed) + " passed"),
       legend([["passed", "var(--p)"], ["blocked", "var(--p2)"]]),
-      blocked.length ? hbars(blocked, "var(--p)") : t("div", "meta", "no blocked run in this period"), line]);
+      blocked.length ? hbars(blocked, "var(--p)") : t("div", "meta", "no blocked run in this period"), line, rounds]);
   }
   function heavyJobsPanel() {
     var j = D.heavy_jobs;
@@ -1263,12 +1270,14 @@
     })), count(D.scorecard.truncated)));
   if (D.merge_gate) {
     var mg = D.merge_gate, mga = mg.approve_to_merge || {}, mgm = mg.merges || {}, mgr = mg.reasons || {};
+    var mrounds = mg.rounds || {};
     tabs.push(tableOf("merge gate", ["measure", "count"], [["runs", count(mg.runs)], ["passed", count(mg.passed)],
       ["blocked", count(mg.runs) - Math.min(count(mg.runs), count(mg.passed))], ["pull requests", count(mg.prs)]].concat(
       (Array.isArray(mg.weeks) ? mg.weeks : []).slice(0, 12).map(function (w, i) {
         return ["week of " + weekStart(i) + ": runs / passed", count(w.runs) + " / " + Math.min(count(w.runs), count(w.passed))];
       }),
       BLOCKS.map(function (b) { return ["blocked: " + blockLabel(b), count(mgr[b[0]])]; }),
+      [["review rework rounds median / p90", hasRounds(mrounds) ? mrounds.p50 + " / " + mrounds.p90 : NO_ROUNDS]],
       [["approve -> merge joined", count(mga.n)], ["approve -> merge p50", minutesText(mga.p50_min)], ["approve -> merge p90", minutesText(mga.p90_min)],
         ["merges auto", count(mgm.auto)], ["merges on the owner's go", count(mgm.owner)], ["overrides", count(mgm.override)], ["unchecked", count(mgm.unchecked)]])));
   }

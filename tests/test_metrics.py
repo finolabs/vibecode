@@ -220,7 +220,7 @@ class MetricsTest(unittest.TestCase):
             self.assertFalse(m.valid_event(raw))
 
     GATE = dict(outcome="denied", result="gate", last_wait="none", wait_s=0, run_s=None, queue=None)
-    COMMAND_CASES = (("merge_gate", dict(pr=31, passed=True, reasons=[], kinds=["code"], mode="plain")),
+    COMMAND_CASES = (("merge_gate", dict(pr=31, passed=True, reasons=[], kinds=["code"], mode="plain", rounds=0)),
                      ("merge", dict(pr=31, via="owner")),
                      ("heavy_job", dict(outcome="ran", result="ok", last_wait="none", wait_s=1, run_s=2, queue=0)))
 
@@ -243,7 +243,7 @@ class MetricsTest(unittest.TestCase):
         reasons = ["no-review", "rework-verdict", "independence", "fallback", "router-marker",
                    "checks", "write-access", "merge-state", "unknown"]
         kinds = ["code", "security", "docs", "ui"]
-        blocked = dict(pr=31, passed=False, reasons=reasons, kinds=kinds, mode="plain")
+        blocked = dict(pr=31, passed=False, reasons=reasons, kinds=kinds, mode="plain", rounds=0)
         for mode in ("plain", "independent", "auto-merge"):
             self.assert_event_validation("merge_gate", {**blocked, "mode": mode}, True)
         self.assert_event_validation("merge_gate", {**blocked, "reasons": ["unknown"], "kinds": []}, True)
@@ -255,6 +255,18 @@ class MetricsTest(unittest.TestCase):
         for changes in ({"passed": True}, {"reasons": []}, {"passed": 0}, {"mode": "foreign"},
                         {"title": "free text"}):
             self.assert_event_validation("merge_gate", {**blocked, **changes}, False)
+
+    def test_merge_gate_rounds_are_closed_with_legacy_read_support(self):
+        fields = self.COMMAND_CASES[0][1]
+        for rounds in (0, 1, 20, -1, 21, True, 1.0, "1", None):
+            with self.subTest(rounds=rounds):
+                self.assert_event_validation("merge_gate", {**fields, "rounds": rounds},
+                                             type(rounds) is int and 0 <= rounds <= 20)
+        legacy = m.build_event("merge_gate", "cli", "12345678", fields)
+        del legacy["rounds"]
+        self.assertTrue(m.valid_event(legacy))
+        with self.assertRaises(ValueError):
+            m.build_event("merge_gate", "cli", "12345678", {k: legacy[k] for k in fields if k != "rounds"})
 
     def test_merge_checks_via_and_pr(self):
         for via in ("auto", "owner", "foreign"):

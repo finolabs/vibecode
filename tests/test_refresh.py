@@ -1629,6 +1629,21 @@ class DashboardMetricsTest(unittest.TestCase):
         old = self.m.merge_gate_metrics([self.merge(before, 2, "auto")], s)
         self.assertEqual(old["merges"], dict(auto=0, owner=0, override=0, unchecked=0))
 
+    def test_rounds_use_the_latest_measurement_per_repository_and_pull_request_in_the_period(self):
+        s = self.start
+        legacy = self.gate(s, 9, True)
+        events = [
+            dict(self.gate(s, 1, True, minute=20), rounds=2),
+            dict(self.gate(s, 1, True), rounds=12),
+            dict(self.gate(s, 1, True, repo=Y), rounds=0),
+            dict(self.gate(s, 2, False, ["rework-verdict"]), rounds=7),
+            dict(self.gate(s, 2, False, ["unknown"], minute=30), kinds=[], rounds=0),
+            dict(self.gate(s - timedelta(days=1), 3, True), rounds=20),
+            legacy,
+        ]
+        self.assertEqual(self.m.merge_gate_metrics(events, s)["rounds"], dict(n=3, p50=2, p90=7))
+        self.assertEqual(self.m.merge_gate_metrics([legacy], s)["rounds"], dict(n=0, p50=None, p90=None))
+
     def test_heavy_jobs_fourteen_days_oldest_first(self):
         t = self.today
         events = [

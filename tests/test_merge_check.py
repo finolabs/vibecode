@@ -2516,8 +2516,7 @@ class GateEventTest(unittest.TestCase):
         import auto_merge
         import fnl_metrics
         self.fm = fnl_metrics
-        env = {k: v for k, v in os.environ.items() if k not in ("FNL_METRICS", "FNL_STATE_DIR")}
-        mock.patch.dict(os.environ, env, clear=True).start()
+        mock.patch.dict(os.environ, {}, clear=True).start()
         self.fm.write_consent(90)
         self.state = self.home / ".finolabs/vibecode/state"
         self.cwd = base / "checkout"
@@ -2531,7 +2530,7 @@ class GateEventTest(unittest.TestCase):
         out = __import__("io").StringIO()
         patches = [patch.object(mc, "gh", return_value=json.dumps(data)),
                    patch.object(mc, "adoption_at", return_value=(adopted, False)),
-                   patch.object(mc, "permission", return_value=write),
+                   patch.object(mc, "permission", side_effect=lambda repo, who: write and who in WRITERS),
                    patch.object(mc, "local_receipt", lambda head, repo: None),
                    patch.object(mc, "auto_merge_setting", return_value=("off", "user")),
                    patch.object(mc, "compare", return_value=([{"filename": "x.py", "status": "modified"}], OLD)),
@@ -2566,11 +2565,29 @@ class GateEventTest(unittest.TestCase):
     def test_a_passing_run_records_passed_kinds_and_mode(self):
         code, out, event = self.one(pr())
         self.assertEqual(code, 0, out)
-        self.assertEqual({k: event[k] for k in ("pr", "passed", "reasons", "kinds", "mode", "sid")},
+        self.assertEqual({k: event[k] for k in ("pr", "passed", "reasons", "kinds", "mode", "sid", "rounds")},
                          {"pr": 7, "passed": True, "reasons": [], "kinds": ["code", "security"], "mode": "plain",
-                          "sid": "cli"})
+                          "sid": "cli", "rounds": 0})
         self.assertEqual(event["repo"], self.fm.repo_code(self.cwd))  # the code a review event from here gets
         self.binding.assert_called_once_with("acme/demo", str(self.cwd))
+
+    def test_rounds_count_distinct_eligible_rework_heads(self):
+        comments = reviewed("codex") + [
+            comment(marker("code", "REWORK", OLD), who="bot-reviewer"),
+            comment(marker("security", "REWORK", OLD)),
+            comment(marker("docs", "REWORK")),
+            comment(marker("ui", "REWORK", "c" * 40), edited=True),
+            comment(marker("code", "REWORK", "d" * 40), who="reader"),
+            comment(marker("code", "APPROVE", "e" * 40)),
+        ]
+        code, out, event = self.one(pr(comments=comments))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(event["rounds"], 2)
+
+    def test_recorded_rounds_are_capped_at_twenty(self):
+        comments = reviewed("codex") + [comment(marker("code", "REWORK", f"{i:040x}")) for i in range(21)]
+        _, _, event = self.one(pr(comments=comments))
+        self.assertEqual(event["rounds"], 20)
 
     def test_modes_and_auto_merge_no_is_still_passed(self):
         code, out, event = self.one(pr(), "--independent")
@@ -2635,10 +2652,12 @@ class GateEventTest(unittest.TestCase):
         self.assertIn("write-access", event["reasons"])
 
     def test_unknown_after_the_request_is_a_blocked_run(self):
-        code, out, event = self.one(dict(pr(), state="CLOSED"))
+        comments = reviewed("codex") + [comment(marker("code", "REWORK", OLD))]
+        code, out, event = self.one(dict(pr(comments=comments), state="CLOSED"))
         self.assertEqual(code, 2, out)
         self.assertIn("UNKNOWN", out)
-        self.assertEqual((event["passed"], event["reasons"], event["kinds"]), (False, ["unknown"], []))
+        self.assertEqual((event["passed"], event["reasons"], event["kinds"], event["rounds"]),
+                         (False, ["unknown"], [], 1))
 
     def test_nothing_for_usage_errors_listing_runs_and_ci(self):
         for argv in (["x", "--repo", "acme/demo"], ["7", "--repo", "acme/demo", "--fallback-family", "claude"]):
@@ -2652,7 +2671,9 @@ class GateEventTest(unittest.TestCase):
 
     def test_nothing_without_consent_or_binding_and_no_binding_without_consent(self):
         (self.state / "consent.json").unlink()
-        baseline = self.main(pr())
+        with patch.object(mc, "metric_rework_rounds") as rounds:
+            baseline = self.main(pr())
+        rounds.assert_not_called()
         self.assertEqual(self.events(), [])
         self.binding.assert_not_called()
         self.fm.write_consent(90)
@@ -2700,7 +2721,7 @@ class RecordGateBytecodeTest(unittest.TestCase):
             scripts = Path(tmp) / "scripts"
             shutil.copytree(SCRIPT.parent, scripts, ignore=shutil.ignore_patterns("__pycache__"))
             code = ("import sys; sys.path.insert(0, sys.argv[1]); import merge_check; "
-                    "merge_check.record_gate('acme/demo', 7, True, [], ['code'], 'gate')")
+                    "merge_check.record_gate('acme/demo', 7, True, [], ['code'], 'gate', {}, lambda _: False)")
             env = {"PATH": os.environ.get("PATH", ""), "HOME": tmp, "FNL_METRICS": "off"}
             result = subprocess.run([sys.executable, "-I", "-c", code, str(scripts)], env=env, cwd=tmp,
                                     capture_output=True, text=True, timeout=60)
