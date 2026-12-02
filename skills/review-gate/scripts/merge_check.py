@@ -420,22 +420,11 @@ def verdicts(pr, can_write):
 
 
 def metric_rework_rounds(pr, can_write):
-    """Count distinct eligible REWORK heads in the comments, up to the metrics limit."""
+    """Count distinct eligible REWORK heads in the comments, capped at the metrics limit of 20."""
     comments = pr.get("comments") if isinstance(pr, dict) else None
     if can_write is None or not isinstance(comments, list) or len(comments) >= PAGE:
         return 0
-    heads = set()
-    for comment in comments:
-        first = (comment.get("body") or "").split("\n", 1)[0].strip()
-        match = MARKER.fullmatch(first)
-        if not match or comment.get("includesCreatedEdit") is not False:
-            continue
-        _, sha, verdict, _ = match.groups()
-        if verdict == "REWORK" and sha not in heads and can_write(login(comment)):
-            heads.add(sha)
-            if len(heads) == 20:
-                break
-    return len(heads)
+    return min(rework_rounds(comments, can_write), 20)
 
 
 def docs_verdict(found):
