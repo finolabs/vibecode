@@ -51,6 +51,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 ### Fixed
 
 - Heavy-job wait timeouts start with `no test ran:` and name the gate that held the start. Critical memory pressure always holds the start, while a warning does so only below the free-memory minimum.
+- Local checks receipts are kept per head, with up to 20 per repository and support for the previous receipt layout.
 
 - The Antigravity quota reader accepts a bucket marked `"disabled": true` with no reset (a window that does not apply while another is spent) and skips it, instead of rejecting the whole reply as unverified; such a bucket is never evidence.
 - Routing resolver ([spec](docs/specs/routing-resolver.md)): review routing and the same-family fallback now read quota through one function, `quota_probe.quota_state`. A family is out when a pool its run spends is below 10% on a fresh reading (any pool for Codex, `week-all` for Claude, the model's pool for Antigravity), so Codex at 5h 79% / weekly 2% is skipped for review and also counts as out for `merge_check.py --independent --fallback-family`; before, the fallback asked for every pool below 10% and blocked the review it had forced. Antigravity's `app` model is out only when every pool is, in `route_pick.py` and `review_route.py` alike.
