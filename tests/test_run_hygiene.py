@@ -21,7 +21,7 @@ MECHANICAL = {
     ('update_check.py', 'start_fetch'): ("[sys.executable, '-I', str(Path(__file__).resolve()), '--fetch']", None),
     ('check-references.py', 'documents'): ("['git', 'ls-files', '--cached', '-z', '--', ':(glob)skills/*/**/*.md', ':(glob)agents/*.md', ':(glob)rules/*.md', ':(glob)*.md', ':(glob)docs/**/*.md']", None),
     ('check-references.py', 'check_skill_inventory'): ("['git', 'ls-files', '--cached', '-z']", None),
-    ('merge_check.py', 'run_gh'): ("['gh', *args]", None),
+    ('review_pr.py', 'run_gh'): ("['gh', *args]", None),
     ('auto_merge.py', 'gh'): ("['gh', *args]", None),
     ('merge_check.py', 'checkout_origin'): ("['git', '-c', 'core.fsmonitor=false', '-C', str(root), 'remote', 'get-url', *mode, '--all', 'origin']", 'env'),
     # The merge binding: the fixed trusted Git, never a PATH search (docs/specs/dashboard-metrics.md).

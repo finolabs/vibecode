@@ -34,6 +34,7 @@ Status: accepted; release pull request, to be set to released and tagged after t
 | 424 | P1 records dispatch effort and cached quota in the ledger and adds `summary --scorecard` and `summary --quota`. |
 | 425 | P3 records heavy-job waits, results and gate denials with consent. Queue length comes from owner-checked empty tickets. |
 | this | Set the three manifests to 0.3.5, date the changelog, document the upgrade and correct the drift below. |
+| Pending | Enforce brief sections and the fix-now cap, stop PR review routing at the rework limit until the owner sets scope, and show the checkpoint on blocked merges. |
 
 ## Drift review
 

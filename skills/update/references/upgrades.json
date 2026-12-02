@@ -606,6 +606,11 @@
           "text": "On Codex, open /hooks in a new session after the refresh and trust the plugin's hooks again; the compaction nudge script changed."
         },
         {
+          "id": "0.3.5/review-round-cap",
+          "kind": "info",
+          "text": "Pass --pr and --repo to enforce the rework limit. At the cap, use --owner-scope delta or --owner-scope bar after the owner decides. Review and rework briefs need ## Proportion."
+        },
+        {
           "id": "0.3.5/setup-commands",
           "kind": "rename",
           "text": "Setup commands renamed, no alias: type /setup <feature> (for example /setup quota) instead of /setup add <feature>, and /setup doctor instead of /setup check."

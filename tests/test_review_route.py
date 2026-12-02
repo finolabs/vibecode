@@ -1076,5 +1076,52 @@ class LocalEvidenceTest(unittest.TestCase):
         self.assertIn("same-family", output.getvalue())
 
 
+class RoundCapTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        account(self, Path(folder.name) / "account")
+        authors = mock.patch.object(route, "author_families", return_value={"codex"})
+        authors.start()
+        self.addCleanup(authors.stop)
+        self.args = ["--base", HEAD, "--kind", "code", "--pr", "7", "--repo", "owner/demo"]
+
+    def test_round_cap_counts_distinct_rework_heads_and_respects_owner_scope(self):
+        comments = [{"body": f"<!-- fnl-review kind={kind} head={head} verdict={verdict} -->\nReview text",
+                     "includesCreatedEdit": edited, "author": {"login": author}}
+                    for kind, head, verdict, edited, author in (
+                        ("code", HEAD, "REWORK", False, "reviewer"),
+                        ("security", HEAD, "REWORK", False, "reviewer"),
+                        ("docs", "b" * 40, "REWORK", False, "reviewer"),
+                        ("code", "c" * 40, "APPROVE", False, "reviewer"),
+                        ("code", "d" * 40, "REWORK", True, "reviewer"),
+                        ("code", "e" * 40, "REWORK", False, "visitor"))]
+
+        def fake_gh(argv, **kwargs):
+            if argv[1:3] == ["pr", "view"]:
+                return subprocess.CompletedProcess(argv, 0, json.dumps({"comments": comments}), "")
+            permissions = {"repos/owner/demo/collaborators/reviewer/permission": "write",
+                           "repos/owner/demo/collaborators/visitor/permission": "read"}
+            return subprocess.CompletedProcess(argv, 0, permissions[argv[2]], "")
+
+        with mock.patch.object(subprocess, "run", side_effect=fake_gh):
+            for configured, scope, code, line in (
+                ("", [], 1, "round cap: 2/2"),
+                ("", ["--owner-scope", "delta"], 0, "claude agent capability-scope=delta"),
+                ("", ["--owner-scope", "bar"], 0, "claude agent capability-scope=bar"),
+                ("## Reviews\n- Rework limit: 3\n", [], 0, "claude agent capability"),
+            ):
+                with self.subTest(configured=configured, scope=scope), contextlib.redirect_stdout(io.StringIO()) as out:
+                    dr.write_data("host.md", (host() + configured).encode())
+                    self.assertEqual(route.main(self.args + scope), code)
+                    self.assertEqual(out.getvalue().splitlines(), [line])
+
+    def test_round_cap_refuses_to_route_with_a_full_comment_page(self):
+        dr.write_data("host.md", host().encode())
+        response = subprocess.CompletedProcess([], 0, json.dumps({"comments": [{"body": "note"}] * 100}), "")
+        with mock.patch.object(subprocess, "run", return_value=response), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(route.main(self.args), 2)
+        self.assertEqual(out.getvalue(), "")
+
 if __name__ == "__main__":
     unittest.main()

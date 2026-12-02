@@ -385,6 +385,7 @@ class DataRootTest(unittest.TestCase):
 COPIES = ["scripts/data_root.py",
           "skills/coding-router/scripts/data_root.py",
           "skills/delegate/scripts/data_root.py",
+          "skills/handoff/scripts/data_root.py",
           "skills/review-gate/scripts/data_root.py",
           "skills/setup/scripts/data_root.py",
           "skills/status/scripts/data_root.py",
