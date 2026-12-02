@@ -43,6 +43,13 @@ The project file is the only store. Two review rounds showed that keeping the `#
   The preview binds the previous file's hash or its absence; replacing a file keeps the previous one as `checks.json.bak-<date>` beside it, 0600. Undo is `remove` for this repository: it deletes the file and its approval and leaves the backups, and a stale remove preview refuses before anything changes.
 - **Lists saved with 0.2.4.** A `## Checks` section left in `host.md` is never read, whether or not it turned the receipt mode on, and nothing in the plugin writes or removes it; the user deletes it by hand.
 
+## Per-head local receipts (0.3.5)
+
+The latest full run at a head determines its receipt. The repository keeps the latest 20 receipts by modification
+time under `state/checks-receipts/<code>/<head>.json`. Readers fall back to the old `<code>.json` layout, and
+a successful write moves a valid legacy receipt to the per-head folder. The existing per-repository lock covers
+invalidation of the starting head's receipt, writing and pruning.
+
 ## Dispatch receipts (2026-11-11)
 
 Ledger data showed most delegated acceptances using `--accept-unverified`, because `checks.py run` wrote only the merge gate's local receipt (`state/checks-receipts/<code>.json`, opt-in) while `ledger.py finish --outcome accepted` reads `record.py`'s per-dispatch verification receipt (`state/verification/<id>.json`). `checks.py run --dispatch <id>` closes that gap: in the task checkout, a whole-list pass on a clean tree whose head and list did not move writes the verification receipt for that checkout and head, whatever the local-receipt mode; every such run first removes the dispatch's earlier receipt. The ledger's lookup is unchanged. `delegate`'s `references/accept.md` makes it the accept path where a list is approved, `verify_claim.py` over the brief's tests where none is, and keeps `--accept-unverified` for work with nothing to check. Covered by `tests/test_checks.py` (accepted by a real `ledger.py finish`, a linked worktree bound to itself, failed, dirty and moved runs, refusals).

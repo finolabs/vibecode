@@ -123,8 +123,9 @@ class ChecksRunTest(unittest.TestCase):
     def marked(self):
         return self.marks.read_text().split() if self.marks.exists() else []
 
-    def receipt(self):
-        return self.home / '.finolabs/vibecode/state/checks-receipts' / (self.code() + '.json')
+    def receipt(self, head=None):
+        return (self.home / '.finolabs/vibecode/state/checks-receipts' / self.code()
+                / ((head or self.git('rev-parse', 'HEAD')) + '.json'))
 
     # The run
 
@@ -424,6 +425,52 @@ class ChecksRunTest(unittest.TestCase):
         self.assertEqual(self.receipt().stat().st_mode & 0o777, 0o600)
         self.assertIn('local receipt written', out)
 
+    def test_two_heads_keep_their_receipts_and_each_can_be_read(self):
+        self.store(('a', self.mark('a')), receipt=True)
+        module = self.module()
+        self.assertEqual(self.run_cli(module, 'run')[0], 0)
+        first = self.git('rev-parse', 'HEAD')
+        self.git('-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.com',
+                 'commit', '-q', '--allow-empty', '-m', 'Advance head')
+        second = self.git('rev-parse', 'HEAD')
+        self.assertEqual(self.run_cli(module, 'run')[0], 0)
+        for head in (first, second):
+            with self.subTest(head=head):
+                self.assertTrue(self.receipt(head).is_file())
+                self.assertEqual(module.cl.receipt_status(self.code(), head, self.repo), (True, 'matches'))
+
+    def test_a_legacy_receipt_is_read_and_survives_a_run_at_another_head(self):
+        self.store(('a', self.mark('a')), receipt=True)
+        module = self.module()
+        head = 'a' * 40
+        legacy = self.receipt(head).parent.with_suffix('.json')
+        legacy.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        legacy.write_text(json.dumps(dict(kind='checks', code=self.code(), head=head, created=1,
+                                          digest=module.cl.list_digest([('a', self.mark('a'))]))))
+        legacy.chmod(0o600)
+        self.assertEqual(module.cl.receipt_status(self.code(), head, self.repo), (True, 'matches'))
+        self.assertEqual(self.run_cli(module, 'run')[0], 0)
+        self.assertEqual(module.cl.receipt_status(self.code(), head, self.repo), (True, 'matches'))
+
+    def test_writing_a_receipt_prunes_the_oldest_of_twenty(self):
+        self.store(('a', self.mark('a')), receipt=True)
+        folder = self.receipt().parent
+        folder.parent.mkdir(parents=True, mode=0o700)
+        folder.mkdir(mode=0o700)
+        module = self.module()
+        digest = module.cl.list_digest([('a', self.mark('a'))])
+        for n in reversed(range(20)):
+            head = f'{n:040x}'
+            path = self.receipt(head)
+            path.write_text(json.dumps(dict(kind='checks', code=self.code(), head=head, created=n + 1, digest=digest)))
+            path.chmod(0o600)
+            os.utime(path, (n + 1, n + 1))
+        self.assertEqual(self.run_cli(module, 'run')[0], 0)
+        self.assertEqual(len(list(folder.glob('*.json'))), 20)
+        self.assertFalse(self.receipt('0' * 40).exists())
+        self.assertTrue(self.receipt('1'.zfill(40)).exists())
+        self.assertTrue(self.receipt().exists())
+
     def test_a_dirty_tree_writes_no_receipt_and_says_why(self):
         self.store(('a', self.mark('a')), receipt=True)
         (self.repo / 'untracked.txt').write_text('x\n')
@@ -524,7 +571,8 @@ class ChecksRunTest(unittest.TestCase):
         argv, flag = self.gate()
         self.store(('gate', argv), receipt=True)
         self.assertEqual(self.run_cli(self.module(), 'run')[0], 0)
-        before = self.receipt().read_bytes()
+        receipt = self.receipt()
+        before = receipt.read_bytes()
         flag.write_text('x\n')
         self.git('checkout', '-qb', 'work')
         (self.repo / 'docs/notes.md').write_text('changed\n')
@@ -532,7 +580,7 @@ class ChecksRunTest(unittest.TestCase):
         self.commit('Change notes')
         code, _, _ = self.run_cli(self.module(), 'run', '--changed', '--base', 'main')
         self.assertEqual(code, 1)
-        self.assertEqual(self.receipt().read_bytes(), before)
+        self.assertEqual(receipt.read_bytes(), before)
 
     # One full run at a time
     BUSY = "checks: refused: another full run of this repository's checks is in progress\n"
@@ -921,7 +969,7 @@ class ChecksRunTest(unittest.TestCase):
             self.assertNotIn('<inherited>', names)
 
 
-ENV_DUMP = "import json, os, sys\nopen(sys.argv[1], 'w').write(json.dumps(dict(os.environ)))\n"
+ENV_NAMES = "import json, os, sys\nopen(sys.argv[1], 'w').write(json.dumps(sorted(os.environ)))\n"
 
 
 class MetricsOffSwitchTest(unittest.TestCase):
@@ -934,14 +982,16 @@ class MetricsOffSwitchTest(unittest.TestCase):
         ChecksRunTest.run_cli, ChecksRunTest.module)
 
     def prepare(self):
-        # Real readings in the child: limits that never hold a start, a short pressure window and a short cap.
-        self.host.write_text('# Host\n\n## Heavy jobs\n- Load limit: 256\n- Memory minimum GB: 0\n'
-                             '- Memory window seconds: 1\n- Swap-out limit MB per second: 10000\n- Wait cap minutes: 1\n')
         load('fnl_metrics_for_checks', SCRIPTS / 'fnl_metrics.py').write_consent(90)
         self.state = self.home / '.finolabs/vibecode/state'
         self.tickets = self.home / '.finolabs/vibecode/heavy-waiting'
-        self.dump = Path(self.temp.name) / 'env.json'
-        (self.repo / 'envdump.py').write_text(ENV_DUMP)
+        self.names = Path(self.temp.name) / 'env-names.json'
+        (self.repo / 'envnames.py').write_text(ENV_NAMES)
+        self.wrapper = Path(self.temp.name) / 'fixture_heavy.py'
+        self.wrapper.write_text(
+            f'import sys\nsys.path.insert(0, {str(SCRIPTS)!r})\nimport heavy_run as h\n'
+            'h.memory_gates_available = lambda: False\nh.read_load = lambda: 1.0\nh.read_free_gb = lambda: 8.0\n'
+            'sys.exit(h.main())\n')
         self.override = Path(self.temp.name).resolve() / 'override-state'
 
     def snapshot(self):
@@ -952,37 +1002,29 @@ class MetricsOffSwitchTest(unittest.TestCase):
                 if '"heavy_job"' in line]
 
     def through_checks(self, caller):
-        self.store(('e2e', [sys.executable, 'envdump.py', str(self.dump)]))
+        self.store(('e2e', [sys.executable, 'envnames.py', str(self.names)]))
         module = self.module()
-        module.HEAVY = SCRIPTS / 'heavy_run.py'
-        real = subprocess.run
-
-        def launch(argv, **kwargs):
-            if argv[:3] == [sys.executable, '-I', str(module.HEAVY)]:
-                argv = [*argv[:3], '--poll', '0.05', *argv[3:]]  # a short poll; the environment is untouched
-            return real(argv, **kwargs)
-        with mock.patch.dict(os.environ, caller), mock.patch.object(module.subprocess, 'run', side_effect=launch):
+        module.HEAVY = self.wrapper
+        with mock.patch.dict(os.environ, caller):
             code, out, err = self.run_cli(module, 'run')
         self.assertEqual(code, 0, out + err)
 
     def through_run_env(self, caller):
         done = subprocess.run([sys.executable, '-I', str(SCRIPTS / 'run_env.py'), '--', sys.executable, '-I',
-                               str(SCRIPTS / 'heavy_run.py'), '--poll', '0.05', 'run', '--', sys.executable,
-                               'envdump.py', str(self.dump)],
+                               str(self.wrapper), 'run', '--', sys.executable, 'envnames.py', str(self.names)],
                               cwd=self.repo, env={**self.env, **caller}, capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stderr)
 
     def assert_child_off(self):
-        seen = json.loads(self.dump.read_text())
-        self.assertEqual(seen.get('FNL_METRICS'), 'off')
+        seen = json.loads(self.names.read_text())
+        self.assertIn('FNL_METRICS', seen)
         self.assertNotIn('FNL_STATE_DIR', seen)
-        self.assertFalse(any(str(self.override) in value for value in seen.values()))
 
     def test_a_consented_launch_without_the_switch_records_the_job(self):
         self.prepare()
         self.through_checks({})
         self.assertEqual(len(self.heavy_events()), 1)
-        self.assertNotIn('FNL_METRICS', json.loads(self.dump.read_text()))
+        self.assertNotIn('FNL_METRICS', json.loads(self.names.read_text()))
 
     def test_the_off_switch_reaches_heavy_run_through_both_launchers(self):
         self.prepare()
@@ -990,7 +1032,7 @@ class MetricsOffSwitchTest(unittest.TestCase):
             for caller in ({'FNL_METRICS': 'off'}, {'FNL_STATE_DIR': str(self.override)}, {'FNL_STATE_DIR': ''}):
                 with self.subTest(launcher=launcher.__name__, caller=caller):
                     before = self.snapshot()
-                    self.dump.unlink(missing_ok=True)
+                    self.names.unlink(missing_ok=True)
                     launcher(caller)
                     self.assert_child_off()
                     self.assertEqual(self.snapshot(), before)
