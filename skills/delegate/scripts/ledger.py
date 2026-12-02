@@ -362,17 +362,17 @@ def cmd_bind_head(args):
 
 LOG_REFUSED = ("ledger: log refused: --log-path must name a regular file you own, not a link, directly inside "
                ".finolabs/logs of this checkout, of the --checkout checkout or of the main checkout")
-MAX_REWORK = 2  # the loop's default limit; more rounds need a --reason
 
 
 def rework_limit():
-    """`- Rework limit: <2-4>` under `## Reviews` of the canonical host config; the default when absent or invalid."""
+    """Effective Rework limit under Reviews in the canonical host config."""
     try:
         import review_config
-        import review_limits
-        return review_limits.rework_limit(review_config.host_text())
+        from host_limits import review_limits
+        values, _ = review_limits(review_config.host_text())
+        return values['Rework limit']
     except Exception:
-        return MAX_REWORK
+        return 2
 
 
 def validate_finish(args):

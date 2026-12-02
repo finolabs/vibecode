@@ -2078,7 +2078,7 @@ class LocalReceiptTest(unittest.TestCase):
     def receipt(self, head=HEAD, checks=None, code=None):
         record = self.cl.write_receipt(self.code, head, self.cl.list_digest(checks or self.checks))
         if code:
-            path = self.home / ".finolabs/vibecode/state/checks-receipts" / (self.code + ".json")
+            path = self.home / ".finolabs/vibecode/state/checks-receipts" / self.code / (head + ".json")
             path.write_text(json.dumps(dict(record, code=code)))
 
     def evaluate(self, data, repo="acme/demo"):
@@ -2095,9 +2095,14 @@ class LocalReceiptTest(unittest.TestCase):
                 self.assertTrue(ok, lines)
                 self.assertEqual(self.checks_line(lines), f"ok    checks: local receipt ({HEAD[:12]})")
 
+    def test_a_receipt_at_another_head_does_not_count(self):
+        self.receipt(head=OLD)
+        ok, lines = self.evaluate(pr(checks=[]))
+        self.assertFalse(ok)
+        self.assertEqual(self.checks_line(lines), "BLOCK checks: none reported; local receipt: no local receipt")
+
     def test_each_mismatch_blocks_as_today_and_says_which(self):
         cases = {
-            "another head": dict(head=OLD),
             "another check list": dict(checks=[("lint", ["make", "lint"])]),
             "another repository": dict(code="0" * 8 if self.code != "0" * 8 else "1" * 8),
         }
@@ -2114,7 +2119,7 @@ class LocalReceiptTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(self.checks_line(lines), "BLOCK checks: none reported; local receipt: no local receipt")
         self.receipt()
-        path = self.home / ".finolabs/vibecode/state/checks-receipts" / (self.code + ".json")
+        path = self.home / ".finolabs/vibecode/state/checks-receipts" / self.code / (HEAD + ".json")
         path.write_text('{"kind": "checks"}')
         ok, lines = self.evaluate(pr(checks=[]))
         self.assertFalse(ok)

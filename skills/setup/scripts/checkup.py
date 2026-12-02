@@ -929,7 +929,7 @@ def judge_payload(files):
     return "".join(output)
 
 
-def instruction_lines(block):
+def instruction_lines(block, limit=12):
     counts = " ".join(f"{key}={value}" for key, value in block["counts"].items())
     lines = [f'instructions: {block["files"]} files; {counts}']
     groups = {}
@@ -949,11 +949,11 @@ def instruction_lines(block):
         for rows in by_id.values():
             if rows:
                 findings.append(rows.pop(0))
-    shown = findings[:11] if len(findings) > 12 else findings
+    shown = findings[:limit - 1] if len(findings) > limit else findings
     for row in shown:
         lines.append(f'{row["id"]}: {row["status"]} - {row["file"]}:{row["line"]} {row["pattern"]}; count={row["count"]}; {row["reason"]}')
-    if len(findings) > 12:
-        lines.append(f'{len(findings) - 11} more; use --json')
+    if len(findings) > limit:
+        lines.append(f'{len(findings) - len(shown)} more; use --json')
     return lines
 
 
@@ -969,6 +969,91 @@ def host_config_text(home):
         return "missing", ""
     except (OSError, ValueError, UnicodeError):
         return "unverified", ""
+
+
+WRAPPER_LOAD = re.compile(
+    r'\b(?:uptime|vm\.loadavg)\b|'
+    r'\b(?:max[ _-]+load|load(?:[ _-]+(?:limit|max|avg|average|threshold|cap))?)\b'
+    r"""[ \t"']*(?:(?::=|=|:|[<>]=?|-[gl][te])\s*["']?|(?<=[ \t]))[0-9]+(?:\.[0-9]+)?\b""", re.I)
+SCRIPT_SUFFIXES = {'', '.sh', '.bash', '.zsh', '.py', '.js', '.mjs', '.cjs', '.rb', '.pl'}
+
+
+def load_wrappers(root):
+    """Names of approved checks with a directly named, readable in-checkout script that looks like a load gate."""
+    import checks_list as cl
+    try:
+        checks, _ = cl.checks_for(cl.store.repository_code(root), root=root)
+    except (OSError, ValueError):
+        return []
+    warnings = []
+    for name, argv in checks:
+        program, *args = argv
+        if cl.INTERPRETER.fullmatch(cl.program_name(program)):
+            while args and args[0] in {'-B', '-I', '-E', '-s', '-S', '-u', '--'}:
+                flag = args.pop(0)
+                if flag == '--':
+                    break
+            if not args or args[0].startswith('-'):
+                continue
+            script = args[0]
+        elif '/' in program:
+            script = program
+        else:
+            continue
+        path = root / script
+        if not path.is_relative_to(root) or path.suffix not in SCRIPT_SUFFIXES:
+            continue
+        relative = path.relative_to(root)
+        if '..' in relative.parts or '.git' in relative.parts:
+            continue
+        status, body = read(path)
+        if status == "ok" and WRAPPER_LOAD.search(body):
+            warnings.append(name)
+    return warnings
+
+
+def effective_limits(root):
+    import parallel_slots as slots
+    from host_limits import heavy_limits, review_limits
+
+    try:
+        text = dr.read_data("host.md").decode("utf-8")
+    except (OSError, ValueError):
+        text = ""
+    heavy, heavy_lines = heavy_limits(text)
+    reviews, review_lines = review_limits(text)
+    values = {}
+    for label, key, readings, lines in (
+            ("Load limit", "load", heavy, heavy_lines),
+            ("Memory minimum GB", "memory_gb", heavy, heavy_lines),
+            ("Wait cap minutes", "wait_minutes", heavy, heavy_lines),
+            ("Rework limit", "Rework limit", reviews, review_lines),
+            ("Fix-now cap", "Fix-now cap", reviews, review_lines),
+            ("Load guard", "Load guard", heavy, heavy_lines)):
+        source = f"host config line {lines[key]}" if key in lines else "built-in default"
+        values[label] = {"value": readings[key], "source": source}
+    try:
+        parallel = slots.config(root)
+        project_file = Path(*slots.store.PROJECT_FOLDERS, slots.store.SETTINGS_FILE).as_posix()
+        source = f"project settings ({project_file})" if parallel["source"] == "project settings" else "built-in default"
+        values["Parallel limit"] = {"value": parallel["limit"], "source": source}
+    except (OSError, ValueError):
+        values["Parallel limit"] = {"value": "unknown", "source": "project settings or data root unverified"}
+    return {"values": values, "wrapper_warnings": load_wrappers(root)}
+
+
+def limit_lines(block):
+    entries = []
+    for label, reading in block["values"].items():
+        value = reading["value"]
+        if isinstance(value, float):
+            value = format(value, "g")
+        entries.append(f'{label}={value} ({reading["source"]})')
+    lines = ["limits: " + "; ".join(entries)]
+    if block["wrapper_warnings"]:
+        lines.append("limits warning: possible load gate in approved check wrappers: "
+                     + ", ".join(block["wrapper_warnings"]))
+    return lines
 
 
 def project_tracking(text, root):
@@ -1282,7 +1367,8 @@ def collect(payload=False):
     if configured:
         quota["reason"] += " | " + configured[0]
         quota["status"] = "missing" if configured[1] else quota["status"]
-    return {"principle": PRINCIPLE, "hosts": hosts, "instructions": instruction_block, "setup": [
+    return {"principle": PRINCIPLE, "hosts": hosts, "instructions": instruction_block,
+            "limits": effective_limits(root), "setup": [
             item("data root", data_source, str(data_path)), host_config, inventory, quota,
             *legacy_evidence(config_status, config_text),
             *compaction_evidence(claude_home, root),
@@ -1318,7 +1404,10 @@ def main():
                     if host != "setup" and row["check"] in {"runtime", "compaction"}:
                         continue  # Keep the combined report within forty lines.
                     print(f'{host} / {row["check"]}: {row["status"]} - {row["reason"]}')
-            for line in instruction_lines(result["instructions"]) if "instructions" in result else []:
+            limits = limit_lines(result["limits"]) if "limits" in result else []
+            for line in limits:
+                print(line)
+            for line in instruction_lines(result["instructions"], 12 - len(limits)) if "instructions" in result else []:
                 print(line)
     except (OSError, UnicodeError):
         pass

@@ -106,13 +106,18 @@ class ProofNudgeTest(unittest.TestCase):
         import project_store
         self.start_session(at=int(time.time()) - 5)
         head = self.commit("second")
-        receipt = self.private("state/checks-receipts") / (project_store.repository_code(self.repo) + ".json")
-        receipt.write_text(json.dumps({"kind": "checks", "code": receipt.stem, "head": head, "digest": "0" * 64,
-                                       "created": 1}))
+        code = project_store.repository_code(self.repo)
+        folder = self.private("state/checks-receipts")
+        (folder / code).mkdir(mode=0o700)
+        receipt = folder / code / (head + ".json")
+        record = {"kind": "checks", "code": code, "head": head, "digest": "0" * 64, "created": 1}
+        receipt.write_text(json.dumps(record))
         receipt.chmod(0o600)
         self.assertEqual(self.run_hook(), "")
-        receipt.write_text(json.dumps({"kind": "checks", "code": receipt.stem, "head": "f" * 40, "digest": "0" * 64,
-                                       "created": 1}))
+        legacy = folder / (code + ".json")
+        receipt.rename(legacy)
+        self.assertEqual(self.run_hook(), "")
+        legacy.write_text(json.dumps(dict(record, head="f" * 40)))
         self.assert_nudged(self.run_hook())  # a receipt for another head is no proof
 
     def test_a_verification_receipt_for_the_head_prevents_the_nudge(self):
