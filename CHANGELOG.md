@@ -51,6 +51,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Fixed
 
+- `review_route.py` accepts a Codex co-author trailer that names its model (`Co-Authored-By: Codex (<model>) <address>`), which made routing refuse a pull request; `ledger.py finish --accept-unverified` on a review dispatch keeps `--review-url`, so the posted review is recorded.
 - Heavy-job wait timeouts start with `no test ran:` and name the gate that held the start. Critical memory pressure always holds the start, while a warning does so only below the free-memory minimum.
 - Local checks receipts are kept per head, with up to 20 per repository and support for the previous receipt layout.
 

@@ -34,6 +34,7 @@ Status: accepted; release pull request, to be set to released and tagged after t
 | 424 | P1 records dispatch effort and cached quota in the ledger and adds `summary --scorecard` and `summary --quota`. |
 | 425 | P3 records heavy-job waits, results and gate denials with consent. Queue length comes from owner-checked empty tickets. |
 | 428 | Record the review convergence and proportion spec and the load-guard rule in `CLAUDE.md` and `PRIVACY.md` (owner approval 02/12/2026). |
+| 429 | Accept a Codex co-author trailer that names its model, keep `--review-url` on an unverified review accept, and drop two stale phrases (README, spec index). |
 | Review convergence B3 and B4 | Refuse recognizable artificial load, report the gate on a heavy-job timeout, accept memory pressure warnings with enough free memory, retain local checks receipts per head and report effective limits in setup doctor. |
 | this | Set the three manifests to 0.3.5, date the changelog, document the upgrade and correct the drift below. |
 

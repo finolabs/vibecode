@@ -342,6 +342,16 @@ class LedgerTest(unittest.TestCase):
         [row] = json.loads(self.run_ledger("summary", "--json").stdout)
         self.assertEqual((row["kind"], row["accepted"], row["accepted_unverified"]), ("review", 1, 0))
 
+    def test_an_unverified_review_accept_still_records_its_posted_review(self):
+        # 0.3.6 follow-up folded into 0.3.5: --accept-unverified once dropped --review-url on a review dispatch.
+        review = self.start_kind("review")
+        self.run_ledger("finish", review, "--outcome", "accepted", "--accept-unverified", "--reason", "Synthetic fixture",
+                        "--review-url", self.REVIEW_URL)
+        finish = self.records()[-1]
+        self.assertIs(finish["accept_unverified"], True)
+        self.assertIs(finish["review_posted"], True)
+        self.assertEqual(finish["review_comments"], [345678])
+
     def test_review_url_is_pattern_checked_and_only_for_an_accepted_review(self):
         review = self.start_kind("review")
         for bad in ("http://github.com/example-org/demo-app/pull/12#issuecomment-345678",
