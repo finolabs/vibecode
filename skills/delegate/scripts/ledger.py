@@ -13,6 +13,7 @@ except ImportError:
     raise ImportError("finolabs-vibecode needs POSIX file APIs (pwd, fcntl) and supports macOS and Linux; on Windows run it under WSL.") from None
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -21,7 +22,7 @@ import subprocess
 import sys
 import time
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -68,6 +69,9 @@ AWAY_EVENTS = {
     "question_denied": {"ts", "lease_start"},
     "decision_review": {"id", "ts", "verdict"},
 }
+# The effort a dispatch ran at: the third word of the route_pick.py pick line (docs/specs/dashboard-metrics.md).
+EFFORTS = ("low", "medium", "high", "xhigh", "max", "planner", "app", "none")
+EFFORT_RANK = {"low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": 5}
 
 
 def ledger_path():
@@ -90,6 +94,8 @@ def append(record):
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
                 raise ValueError("unsafe ledger")
+            if info.st_mode & 0o077:  # a legacy ledger others can read never receives private quota readings
+                record = {k: v for k, v in record.items() if k not in ("quota_start", "quota_finish")}
             stream.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
@@ -272,6 +278,7 @@ def cmd_start(args):
         sys.exit("Delegation mode is manual: another agent family needs --route-by user")
     picked, notice = pick_fields(args)
     warnings = label_warnings(args)
+    snapshot = quota_snapshot(args.agent, args.install, args.model)  # never raises; None leaves the key out
     with finish_lock():  # the uniqueness check and the append happen under the finish writers' lock
         # The identity is read under the lock: a cleanup claims and renames a worktree under this same lock, so
         # this start either records the checkout before the claim (and the claim keeps it) or finds no checkout.
@@ -302,6 +309,8 @@ def cmd_start(args):
             "grade": args.grade, "coordinator": args.coordinator or "claude", "agent": args.agent,
             "model": args.model, "reason": args.reason, "route_by": args.route_by,
             "budget_min": args.budget, **picked,
+            **({"effort": args.effort} if args.effort is not None else {}),
+            **({"quota_start": snapshot} if snapshot is not None else {}),
         })
     if args.kind == "implement":
         try:
@@ -505,6 +514,9 @@ def finish_locked(args, status, thread=None):
         bound = {"head": args.head, "agent": starts[args.id]["agent"]}
     else:
         bound = {"reviewed_head": args.head}
+    # A --retro finish is written after the fact, so the cache says nothing about the run's end.
+    start = starts[args.id]
+    snapshot = None if args.retro else quota_snapshot(start.get("agent"), start.get("install"), start.get("model"))
     append({
         **extra,
         **bound,
@@ -512,6 +524,7 @@ def finish_locked(args, status, thread=None):
         "rework_rounds": args.rework_rounds, "tests": args.tests, "note": args.note,
         "log_scan": status, **({"retro": True} if args.retro else {}),
         **({"codex_thread": thread} if thread and starts[args.id].get("agent") == "codex" else {}),
+        **({"quota_finish": snapshot} if snapshot is not None else {}),
     })
 
 
@@ -1060,7 +1073,463 @@ def print_away_rows(rows):
               f"advisors: {advisors}; table top p: {spread}; parked {r['parked']}; denied questions {r['denied']}; {share}")
 
 
+# Metrics 1 and 2 of docs/specs/dashboard-metrics.md: the effort scorecard and the quota a dispatch spent. The two
+# readers below use reader_load() and reader_record(), never load(), and never raise on a malformed line.
+
+DISPLAY_MODEL = re.compile(r"[a-z0-9][a-z0-9.\[\]-]{0,63}")
+QUOTA_FAMILY = {"claude": "claude", "claude-session": "claude", "subagent": "claude", "codex": "codex",
+                "antigravity": "agy"}
+QUOTA_WINDOWS = {"5h": timedelta(hours=5), "weekly": timedelta(days=7)}
+QUOTA_SLACK = timedelta(minutes=15)  # the quota cache's freshness bound past one window
+QUOTA_START_AGE = timedelta(minutes=30)  # a start reading older than this says nothing about the start
+RESET_TOLERANCE = 120  # seconds two readings of one pool's reset may differ and still be one window
+MAX_REWORK_READ = 999
+UNMEASURED = ("no_snapshot", "no_later_reading", "stale", "window_reset", "overlap")
+ESCALATION_WINDOW = timedelta(days=7)
+
+
+def display_model(model):
+    """The routing table's model id a stored model names (one routed effort suffix removed), `app`, `default` or
+    `other`; a model named only in the user's assignment matrix is `other`, and that file is never read."""
+    try:
+        if not isinstance(model, str) or not DISPLAY_MODEL.fullmatch(model):
+            return "other"
+        if model in ("app", "default"):
+            return model
+        import route_pick
+        known = {m for families in route_pick.MATRIX.values() for levels in families.values()
+                 for m, _ in levels.values()}
+        known |= {route_pick.ORCHESTRATOR_NEON, route_pick.ORCHESTRATOR_CARBON}
+        canonical = route_pick.SUFFIX.sub("", model, count=1)
+        return canonical if canonical in known else "other"
+    except Exception:
+        return "other"
+
+
+def display_runner(start):
+    """The start's agent word, never its install, whose suffix can hold a label."""
+    try:
+        agent = start.get("agent")
+        return agent if isinstance(agent, str) and agent in AGENTS else "other"
+    except Exception:
+        return "other"
+
+
+def reader_load():
+    """`(starts, finishes, unreadable)` for the metrics readers: raw dicts by string id, and the count of lines
+    whose JSON, `event` or `id` cannot be trusted. `ended`, `bind` and away lines are skipped as load() skips them.
+    Never raises."""
+    starts, finishes, unreadable = {}, {}, 0
+    try:
+        lines = read_lines()
+    except Exception:
+        return {}, {}, 0
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+            event = rec.get("event") if isinstance(rec, dict) else None
+            if not isinstance(event, str):
+                unreadable += 1
+            elif event == "ended" or event in AWAY_EVENTS or (event == "bind" and BIND <= rec.keys()):
+                continue
+            elif event not in ("start", "finish") or not isinstance(rec.get("id"), str):
+                unreadable += 1
+            else:
+                (starts if event == "start" else finishes)[rec["id"]] = rec
+        except Exception:
+            unreadable += 1
+    return starts, finishes, unreadable
+
+
+def utc_time(value):
+    """The time a ledger `ts` holds when it parses with a zero UTC offset, else None."""
+    try:
+        if not isinstance(value, str):
+            return None
+        parsed = datetime.fromisoformat(value)
+        return parsed if parsed.tzinfo is not None and parsed.utcoffset() == timedelta(0) else None
+    except Exception:
+        return None
+
+
+def reader_record(rec):
+    """The parsed `ts` of a start or finish that passes the reader boundary, else None. A finish's order after its
+    start is checked by valid_pair()."""
+    try:
+        if not isinstance(rec, dict) or not isinstance(rec.get("id"), str):
+            return None
+        ts = utc_time(rec.get("ts"))
+        if ts is None:
+            return None
+        if rec.get("event") == "start":
+            level, install, effort = rec.get("level"), rec.get("install", None), rec.get("effort", None)
+            ok = (rec.get("kind") in KINDS and rec.get("agent") in AGENTS
+                  and ("install" not in rec or (isinstance(install, str) and INSTALL.fullmatch(install)))
+                  and ((type(level) is int and 1 <= level <= 5) or rec.get("grade") in GRADES)
+                  and all(isinstance(rec.get(k), str) for k in ("model", "project", "task"))
+                  and ("effort" not in rec or isinstance(effort, str)))
+        elif rec.get("event") == "finish":
+            rounds = rec.get("rework_rounds")
+            ok = rec.get("outcome") in OUTCOMES and type(rounds) is int and 0 <= rounds <= MAX_REWORK_READ
+        else:
+            ok = False
+        return ts if ok else None
+    except Exception:
+        return None
+
+
+def valid_pair(start, finish):
+    """`(start ts, finish ts)` when both records pass the reader boundary and the finish is not before the start."""
+    begun, ended = reader_record(start), reader_record(finish)
+    if begun is None or ended is None or start.get("event") != "start" or finish.get("event") != "finish" \
+            or ended < begun:
+        return None
+    return begun, ended
+
+
+def kept_pairs(starts, finishes, since=None, project=None):
+    """Finished dispatches with summary_rows' exclusions (closed late, deferred) that pass the reader boundary."""
+    kept = []
+    for ident, s in starts.items():
+        f = finishes.get(ident)
+        times = valid_pair(s, f) if f is not None else None
+        if times is None:
+            continue
+        if since and s["ts"][:10] < since:
+            continue
+        if project and s["project"] != project:
+            continue
+        if closed_late(f) or f["outcome"] == "deferred":
+            continue
+        kept.append((ident, s, f, times))
+    return kept
+
+
+def effort_of(start):
+    effort = start.get("effort")
+    return effort if isinstance(effort, str) and effort in EFFORTS else "unset"
+
+
+def start_level(start):
+    level = start.get("level")
+    return level if type(level) is int and 1 <= level <= 5 else GRADES.index(start["grade"]) + 1
+
+
+def escalated(start, begun, candidates):
+    """A later valid start of the same project, task and kind within 7 days, at a higher ranked effort or another
+    model. `candidates` maps (project, task, kind) to the valid starts and their times."""
+    for other, other_ts in candidates.get((start["project"], start["task"], start["kind"]), ()):
+        if other is start or not begun < other_ts <= begun + ESCALATION_WINDOW:
+            continue
+        mine, theirs = EFFORT_RANK.get(start.get("effort")), EFFORT_RANK.get(other.get("effort"))
+        if (mine is not None and theirs is not None and theirs > mine) or other["model"] != start["model"]:
+            return True
+    return False
+
+
+def scorecard_rows(since=None, project=None, model_key=None, runner_key=None):
+    """One row per kind, level, runner, model and effort of finished dispatches (metric 1)."""
+    starts, finishes, _ = reader_load()
+    candidates = defaultdict(list)
+    for s in starts.values():
+        begun = reader_record(s)
+        if begun is not None and s.get("event") == "start":
+            candidates[(s["project"], s["task"], s["kind"])].append((s, begun))
+    groups = defaultdict(list)
+    for _, s, f, (begun, _) in kept_pairs(starts, finishes, since, project):
+        runner = runner_key(s) if runner_key else (s.get("install") or s["agent"])
+        model = model_key(s["model"]) if model_key else s["model"]
+        groups[(s["kind"], start_level(s), runner, model, effort_of(s))].append((s, f, begun))
+    rows = []
+    for (kind, level, runner, model, effort), pairs in groups.items():
+        runs = len(pairs)
+        rows.append({
+            "kind": kind, "level": level, "runner": runner, "model": model, "effort": effort, "runs": runs,
+            "first_pass": round(sum(f["outcome"] == "accepted" and f["rework_rounds"] == 0 for _, f, _ in pairs)
+                                / runs, 3),
+            "rework": round(statistics.mean(f["rework_rounds"] for _, f, _ in pairs), 1),
+            "escalations": sum(escalated(s, begun, candidates) for s, _, begun in pairs),
+            "small": runs < 5,
+        })
+    rows.sort(key=lambda r: (KINDS.index(r["kind"]), r["level"], -r["runs"], str(r["runner"]), str(r["model"]),
+                             r["effort"]))
+    return rows
+
+
+def quota_account(family, install):
+    """The install a dispatch spent: `claude` for the default Claude account, the install name for a labelled one,
+    `default` for the default Codex install and Antigravity, the install name for a named Codex install."""
+    if family == "codex":
+        return "default" if install is None or install == "codex" else install
+    if family != "claude":
+        return "default"
+    return "claude" if install is None or install == "claude" else install
+
+
+def quota_labels(family, account):
+    """The quota cache labels one account may be stored under, in lookup order. A named Codex install reads only its
+    own key, never the default login's (`review_route.install_labels`, codex-installs.md)."""
+    if family == "codex":
+        if account == "default":
+            return ("default",)
+        if (isinstance(account, str) and account.startswith("codex") and len(account) > len("codex")
+                and account != "codexdefault"):
+            return (account[len("codex"):],)
+        return ()
+    if family != "claude":
+        return ("default",)
+    if account == "claude":
+        return ("default", "claude")
+    if isinstance(account, str) and account.startswith("claude") and len(account) > len("claude"):
+        return (account[len("claude"):], account)
+    return ()
+
+
+def claude_label_owners(label):
+    """Every Claude install whose lookup labels include `label` (the inverse of `quota_labels`)."""
+    owners = {"claude" + label}
+    if label in ("default", "claude"):
+        owners.add("claude")
+    if label.startswith("claude") and len(label) > len("claude"):
+        owners.add(label)
+    return owners
+
+
+def claude_label_owned(account, labels, entries, qp):
+    """True when the one label a Claude account found binds to that account alone. A label can be two installs'
+    alias (`claudework` is install `claudework`'s full name and install `claudeclaudework`'s short one): it is
+    ambiguous when this account's other label, or another owner's other label, is recorded in the quota config or
+    the cache. A config that cannot be read raises, so the caller omits the snapshot."""
+    known = set(entries) | set(qp.configured_labels(strict=True).get("claude", ()))
+    label = next(item for item in labels if item in entries)
+    if any(other in known for other in labels if other != label):
+        return False
+    for owner in claude_label_owners(label) - {account}:
+        if any(other in known for other in quota_labels("claude", quota_account("claude", owner)) if other != label):
+            return False
+    return True
+
+
+def quota_snapshot(agent, install, model):
+    """The cached quota reading of the install a dispatch spends: `{"measured", "pools"}` with each `5h` or `weekly`
+    pool's remaining fraction and reset time, re-serialized. Reads the cache only, runs nothing; None when there is
+    no single reading for the account, and on any error."""
+    try:
+        family = QUOTA_FAMILY.get(agent)
+        if family is None:
+            return None
+        import quota_probe as qp
+        account = quota_account(family, install)
+        labels = quota_labels(family, account)
+        with qp.state_folder(read_only=True) as folder:
+            cache = qp.read_cache(folder)
+        entries = cache.get(family) or {}
+        found = [entries[label] for label in labels if label in entries]
+        if len(found) != 1:
+            return None  # none, or two labels of one account with no way to tell which is current
+        if family == "claude" and not claude_label_owned(account, labels, entries, qp):
+            return None
+        entry = found[0]
+        best = {}
+        for item in entry["groups"]:
+            window, fraction = item["window"], item["remaining_fraction"]
+            if window not in QUOTA_WINDOWS or item["name"] not in qp.NAMES[family]:
+                continue
+            if type(fraction) not in (int, float) or not math.isfinite(fraction) or not 0 <= fraction <= 1:
+                continue
+            reset = qp.timestamp(item["reset_time"])
+            key = f"{item['name']}/{window}"
+            if key not in best or (fraction, reset) < best[key][:2]:
+                best[key] = (fraction, reset)
+        if not best:
+            return None
+        return {"measured": qp.stamp(qp.timestamp(entry["measured"])),
+                "pools": {key: {"remaining": fraction, "reset": qp.stamp(reset)}
+                          for key, (fraction, reset) in sorted(best.items())}}
+    except Exception:
+        return None
+
+
+def restamped(value):
+    """True for a time string equal to its own quota_probe re-serialization (UTC, `Z`)."""
+    try:
+        import quota_probe as qp
+        return isinstance(value, str) and qp.stamp(qp.timestamp(value)) == value
+    except Exception:
+        return False
+
+
+def valid_snapshot(value, family):
+    """True only for a stored snapshot of exactly the shape quota_snapshot() writes for this family."""
+    try:
+        import quota_probe as qp
+        if not isinstance(value, dict) or set(value) != {"measured", "pools"} or not restamped(value["measured"]):
+            return False
+        pools = value["pools"]
+        if not isinstance(pools, dict) or not 1 <= len(pools) <= 8:
+            return False
+        for key, pool in pools.items():
+            name, sep, window = key.partition("/") if isinstance(key, str) else ("", "", "")
+            if not sep or name not in qp.NAMES[family] or window not in QUOTA_WINDOWS:
+                return False
+            if not isinstance(pool, dict) or set(pool) != {"remaining", "reset"}:
+                return False
+            fraction = pool["remaining"]
+            if type(fraction) not in (int, float) or not math.isfinite(fraction) or not 0 <= fraction <= 1:
+                return False
+            if not restamped(pool["reset"]):
+                return False
+        return True
+    except Exception:
+        return False
+
+
+def primary_pool(family, model, pools):
+    if family == "claude":
+        return "session/5h"
+    if family == "codex":
+        return "codex/5h"
+    import assignments
+    name = assignments.pool(model)
+    return f"{name}/5h" if f"{name}/5h" in pools else f"{name}/weekly"
+
+
+def reading_time(value):
+    import quota_probe as qp
+    return qp.timestamp(value)
+
+
+def current(snapshot, key, at):
+    """A reading's pool is live at `at`: its reset is after `at` and the reading, and within one window of it."""
+    measured, reset = reading_time(snapshot["measured"]), reading_time(snapshot["pools"][key]["reset"])
+    window = QUOTA_WINDOWS[key.rsplit("/", 1)[1]]
+    return reset > at and reset > measured and reset <= measured + window + QUOTA_SLACK
+
+
+def overlap_spans(starts, finishes):
+    """For every start, valid or not: `(family, account, ts, end)`; family None counts for every family and account,
+    ts None for every time, end None for a start still open (fail closed on whatever cannot be read)."""
+    spans = []
+    for ident, s in starts.items():
+        try:
+            begun = utc_time(s.get("ts"))
+            agent, install = s.get("agent"), s.get("install", None)
+            if agent not in AGENTS or ("install" in s and not (isinstance(install, str) and INSTALL.fullmatch(install))):
+                family = account = None
+            else:
+                family = QUOTA_FAMILY.get(agent, agent)
+                account = quota_account(family, install)
+            f = finishes.get(ident)
+            end = None
+            if f is not None and begun is not None:
+                ended = reader_record(f)
+                if ended is not None and f.get("event") == "finish" and ended >= begun:
+                    end = ended
+            spans.append((ident, family, account, begun, end))
+        except Exception:
+            spans.append((ident, None, None, None, None))
+    return spans
+
+
+def unmeasured_reason(ident, s, f, times, spans, unreadable):
+    """The first reason a dispatch is not measured, or `(None, key, drop)` for a measured one."""
+    begun, ended = times
+    family = QUOTA_FAMILY.get(s["agent"])
+    if family is None:
+        return "no_snapshot", None, None
+    first, last = s.get("quota_start"), f.get("quota_finish")
+    if not valid_snapshot(first, family) or not valid_snapshot(last, family):
+        return "no_snapshot", None, None
+    key = primary_pool(family, s["model"], first["pools"])
+    if key not in first["pools"] or key not in last["pools"]:
+        return "no_snapshot", None, None
+    start_measured, finish_measured = reading_time(first["measured"]), reading_time(last["measured"])
+    if not begun < finish_measured <= ended:
+        return "no_later_reading", None, None
+    if (start_measured > begun or start_measured < begun - QUOTA_START_AGE or not current(first, key, begun)
+            or not current(last, key, finish_measured)):
+        return "stale", None, None
+    start_reset = reading_time(first["pools"][key]["reset"])
+    finish_reset = reading_time(last["pools"][key]["reset"])
+    if abs((start_reset - finish_reset).total_seconds()) > RESET_TOLERANCE:
+        return "window_reset", None, None
+    if unreadable:
+        return "overlap", None, None
+    account = quota_account(family, s.get("install", None))
+    for other, other_family, other_account, other_ts, other_end in spans:
+        if other == ident:
+            continue
+        if other_family is not None and (other_family, other_account) != (family, account):
+            continue
+        if other_ts is None or (other_ts < finish_measured and (other_end is None or other_end > start_measured)):
+            return "overlap", None, None
+    drop = round((first["pools"][key]["remaining"] - last["pools"][key]["remaining"]) * 100, 1)
+    return None, key, drop
+
+
+def quota_rows(since=None, project=None, model_key=None):
+    """Median percentage points of the primary pool one measured dispatch spent, per family, pool, model and effort,
+    with the count of every unmeasured reason (metric 2)."""
+    starts, finishes, unreadable = reader_load()
+    spans = overlap_spans(starts, finishes)
+    unmeasured = dict.fromkeys(UNMEASURED, 0)
+    groups = defaultdict(list)
+    for ident, s, f, times in kept_pairs(starts, finishes, since, project):
+        try:
+            reason, key, drop = unmeasured_reason(ident, s, f, times, spans, unreadable)
+        except Exception:
+            reason = "no_snapshot"
+        if reason is not None:
+            unmeasured[reason] += 1
+            continue
+        model = model_key(s["model"]) if model_key else s["model"]
+        groups[(QUOTA_FAMILY[s["agent"]], key, model, effort_of(s))].append(drop)
+    rows = [{"family": family, "pool": pool, "model": model, "effort": effort, "pairs": len(drops),
+             "median_pp": round(statistics.median(drops), 1), "small": len(drops) < 5}
+            for (family, pool, model, effort), drops in groups.items()]
+    rows.sort(key=lambda r: (-r["pairs"], r["family"], r["pool"], str(r["model"]), r["effort"]))
+    return {"rows": rows, "measured": sum(r["pairs"] for r in rows), "unmeasured": unmeasured,
+            "unreadable": unreadable}
+
+
+def print_scorecard_rows(rows):
+    if not rows:
+        print("ledger: no finished dispatches match")
+        return
+    print(f"{'kind':<10}{'level':>6}  {'runner':<16}{'model':<28}{'effort':<9}{'runs':>5}{'1st-pass':>10}"
+          f"{'rework':>8}{'escalated':>11}")
+    for r in rows:
+        rate = "n<5" if r["small"] else f"{r['first_pass']:.0%}"
+        print(f"{r['kind']:<10}{r['level']:>6}  {r['runner']:<16}{r['model']:<28}{r['effort']:<9}{r['runs']:>5}"
+              f"{rate:>10}{r['rework']:>8.1f}{r['escalations']:>11}")
+    print("escalated: a later run of the same project, task and kind within 7 days at more effort or another model")
+
+
+def print_quota_rows(result):
+    total = result["measured"] + sum(result["unmeasured"].values())
+    print(f"measured {result['measured']} of {total} finished runs")
+    if result["rows"]:
+        print(f"{'family':<8}{'pool':<18}{'model':<28}{'effort':<9}{'pairs':>6}{'median pp':>11}")
+        for r in result["rows"]:
+            median = f"{r['median_pp']:.1f}" + (" n<5" if r["small"] else "")
+            print(f"{r['family']:<8}{r['pool']:<18}{r['model']:<28}{r['effort']:<9}{r['pairs']:>6}{median:>11}")
+    print("unmeasured: " + ", ".join(f"{k} {v}" for k, v in result["unmeasured"].items()))
+    if result["unreadable"]:
+        print(f"{result['unreadable']} unreadable ledger lines: no run measured")
+    print("a drop includes any interactive use of that install during the run")
+
+
 def cmd_summary(args):
+    if args.scorecard or args.quota:
+        reader, printer = (scorecard_rows, print_scorecard_rows) if args.scorecard else (quota_rows, print_quota_rows)
+        result = reader(since=args.since, project=args.project)
+        if args.json:
+            print(json.dumps(result))
+        else:
+            printer(result)
+        return
     rows = summary_rows(since=args.since, project=args.project)
     if args.json:
         print(json.dumps(rows))
@@ -1630,6 +2099,7 @@ def build_parser():
                         "advisor for advise and committee, none (no rank) for review")
     s.add_argument("--author", choices=FAMILIES, help="the route_pick.py --author this dispatch was routed with")
     s.add_argument("--retry", action="store_true", help="the dispatch was routed with route_pick.py --retry")
+    s.add_argument("--effort", choices=EFFORTS, help="the effort word of the route_pick.py pick line (effort=<value>)")
     s.set_defaults(func=cmd_start)
 
     b = sub.add_parser("bind-head", help="bind the checkout's current head to the agent that committed it")
@@ -1675,6 +2145,11 @@ def build_parser():
     m.add_argument("--since", help="YYYY-MM-DD")
     m.add_argument("--project")
     m.add_argument("--json", action="store_true", help="print the rows as JSON")
+    view = m.add_mutually_exclusive_group()
+    view.add_argument("--scorecard", action="store_true",
+                      help="first-pass rate, rework and escalations per kind, level, runner, model and effort")
+    view.add_argument("--quota", action="store_true",
+                      help="median quota points one dispatch spent per family, pool, model and effort")
     m.set_defaults(func=cmd_summary)
 
     t = sub.add_parser("codex-threads", help="print `codex archive <id>` for this repository's accepted Codex "
