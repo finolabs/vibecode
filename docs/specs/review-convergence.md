@@ -167,7 +167,7 @@ The guard is off unless `setup` turned it on, records nothing else, sends nothin
 
 | # | Content | Review kinds |
 | --- | --- | --- |
-| 1 | This spec, the `CLAUDE.md` exception (D), and `PRIVACY.md` "Load guard" | code, security (`CLAUDE.md` counts as instruction) |
+| 1 | This spec, the `CLAUDE.md` exception (D), and the "Load guard" section of [PRIVACY.md](../../PRIVACY.md) | code, security (`CLAUDE.md` counts as instruction) |
 | 2 | Part A text: `review-gate`, `checks`, `coding-router`, `handoff` and `setup` references; help pages; map; README rows | code, security |
 | 3 | B1, B2: `brief_check.py`, the round counter and the `merge_check.py` line, with their tests | code, security |
 | 4 | B3, B4: `heavy_run.py` refusals and messages, the heavy-gate list, memory pressure, per-head receipts, the doctor limits block | code, security |
