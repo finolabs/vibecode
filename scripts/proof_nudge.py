@@ -5,7 +5,8 @@
 nothing. `proof_nudge.py` (Stop) prints one fixed line as the Stop hook's non-blocking
 `hookSpecificOutput.additionalContext` only when all hold: the session has a mark; the working folder's checkout
 HEAD is the new commit of a `commit`, `cherry-pick` or `revert` entry in that checkout's HEAD reflog written at or
-after the session's start; no `checks` receipt (`state/checks-receipts/<code>.json`) and no `verify_claim.py` or
+after the session's start; no `checks` receipt (`state/checks-receipts/<code>/<head>.json` or the legacy file)
+and no `verify_claim.py` or
 `checks.py --dispatch` receipt (`state/verification/<id>.json`) names that head; the hook input's
 `stop_hook_active` is not true; and the mark does not already hold this head. The new mark (start time and a
 16-hex hash of the head) is written atomically, mode 0600, under `<data root>/state/proof-nudge/` before printing;
@@ -143,8 +144,13 @@ def has_receipt(dr, code, head):
     import json
     import re
     try:
-        with dr.data_folder(CHECKS_RECEIPTS, private=True) as folder:
-            record = json.loads(dr.read_file(folder, code + ".json", 4096))
+        with dr.data_folder(CHECKS_RECEIPTS, private=True) as parent:
+            try:
+                with dr.descend(parent, code, private=True) as folder:
+                    raw = dr.read_file(folder, head + ".json", 4096)
+            except FileNotFoundError:
+                raw = dr.read_file(parent, code + ".json", 4096)
+        record = json.loads(raw)
         if isinstance(record, dict) and record.get("kind") == "checks" and record.get("head") == head:
             return True
     except (FileNotFoundError, ValueError):
