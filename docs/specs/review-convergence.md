@@ -185,7 +185,7 @@ Each pull request updates `CHANGELOG.md` under `[0.3.5]` and adds a row to `rele
 
 ## F. Small follow-ups folded into 0.3.5
 
-- **Codex trailers.** `review_route.py` `TRAILER` accepts `Co-Authored-By: Codex (<model>) <noreply@openai.com>`. On 02/12/2026 that trailer made routing fail twice: once on PR 421, and once on the release pull request, which had to be recommitted.
+- **Codex trailers.** `review_route.py` `TRAILER` accepts `Co-Authored-By: Codex (<model>) <address>`. On 02/12/2026 that trailer made routing fail twice: once on PR 421, and once on the release pull request, which had to be recommitted.
 - **`ledger.py finish --accept-unverified`.** On a review dispatch it keeps `--review-url`, so it records `review_posted` and `review_comments`.
 - **`README.md`.** Remove the stray space in `` ` lane=yes` ``.
 - **`docs/specs/index.md`.** The auto-merge row drops "merge waits for the owner's go".
