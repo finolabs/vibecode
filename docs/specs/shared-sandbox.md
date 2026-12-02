@@ -1,6 +1,6 @@
 # Shared sandbox for delegated runs (0.3.6)
 
-Status: accepted; owner decisions 02/12/2026. Part B records the settled decisions, and the owner approved the rule text in part G. That rule lands in its own pull request before any code (part K); the items listed as unverified in part D stay unverified until their runs are recorded.
+Status: accepted; owner decisions 02/12/2026. Part B records the settled decisions, and the owner approved the rule text in part G. Step 1 of part K, the rule pull request, records that text as the fourteenth scoped exception in `CLAUDE.md` and adds the `PRIVACY.md` section "Shared sandbox"; no code has landed. The items listed as unverified in part D stay unverified until their runs are recorded.
 
 ## A. Why
 
