@@ -63,7 +63,7 @@ This section goes in a new `references/convergence.md`, because `SKILL.md` is at
 
   A brief carries at most five fix-now items (`Fix-now cap`, default 5).
 - **No new layer.** A finding inside a mechanism that an earlier round added is fixed by reverting it or narrowing its scope, never by adding a layer.
-- **Two failed patches.** After two failed patches of one invariant, replace the mechanism with the smallest design that can be checked. A third patch is not allowed. This is the `coding-router` Checkpoint; the round cap (B2) makes it fire.
+- **Two failed patches.** After two failed patches of one invariant, replace the mechanism with the smallest design that can be checked. A third patch is not allowed. This is the `coding-router` Checkpoint, and it stays advisory: it counts failed patches of one invariant. The round cap (B2) counts REWORK rounds per pull request, a different and coarser count, and it is the part that stops a loop mechanically.
 - **Delta-only re-review.** A re-review covers the delta since the last reviewed head and confirms that the earlier findings are closed. Findings outside the delta are follow-ups.
 - **Briefs repeat the rules.** Every rework and review brief carries a `## Proportion` section that repeats the blocking rule, the no-new-layer rule and the test limits. Worktrees, Codex and headless runs do not load local instruction files, so the brief is how the rules reach them (B1).
 
@@ -109,10 +109,10 @@ The new text goes in `references/proportion.md`; `SKILL.md` is at its size limit
 
 ### B2. Round counter (`review-gate` `review_route.py`, `merge_check.py`)
 
-- **Counting.** The rounds of a pull request are the distinct heads at which a posted `fnl-review` marker has `verdict=REWORK`. They are read from the pull request's comments, as `merge_check.py` reads them now.
+- **Counting.** The rounds of a pull request are the distinct heads at which a posted `fnl-review` marker has `verdict=REWORK`. They are read from the pull request's comments, as `merge_check.py` reads them now. Only markers that `merge_check.py` would count are eligible: the author has write access and the comment is unedited. A fixture with an ineligible marker shows that it does not count.
 - **At the limit.** When the count has reached `Rework limit`:
   - `review_route.py <args> --pr <n> --repo <owner/name>` prints `round cap: <count>/<limit>` and exits 1;
-  - with `--owner-scope delta|bar` it routes, and its output line names the scope;
+  - with `--owner-scope delta|bar` it routes, and its output line names the scope; the flag carries a decision the owner made and that was recorded where the workflow records it (the owner's own words in chat, or an afk "Decide" record), since a flag alone names no actor;
   - `merge_check.py` prints a `checkpoint due` line beside a blocked merge.
 - **Without `--pr`.** `review_route.py` behaves as it does today, so the first review of a branch with no pull request still routes.
 - **Ledger.** `ledger.py finish` already records `--rework-rounds`; nothing new.
@@ -124,13 +124,15 @@ The new text goes in `references/proportion.md`; `SKILL.md` is at its size limit
 - a stress tool: `stress`, `stress-ng`, `yes`, `cpuburn`;
 - a run of `seq N` with N above 10 that wraps a test command.
 
-The heavy-job gate's built-in list gains the same patterns, so on Claude Code such a command is denied unless it runs through `heavy_run.py`, which then refuses it. This changes only the list that `CLAUDE.md`'s fifth exception already lets the gate match.
+`heavy_run.py` is the authority for these refusals and reads the argv it receives, after shell expansion. The detectable forms are: an interpreter's `-e`, `-c` or `--eval` argument containing a busy loop; a stress tool as the program; and a `bash -c`, `sh -c` or `zsh -c` script that wraps a test command in `seq N` with N above 10 or in a `while` loop. Other spellings are not detected and stay advisory.
+
+The heavy-job gate's built-in list gains the same detectable forms only where its plain-word parser can classify the command (no command substitution or unquoted parentheses). When the owner configured `- Heavy command:` patterns, they replace the built-in list as today, and the new forms are not added. `heavy_run.py`'s refusal applies either way. On Claude Code a matched command is denied unless it runs through `heavy_run.py`, which then refuses it. Fixtures cover each detectable form at both entry points. This changes only what the fifth exception already lets the gate match.
 
 ### B4. Script fixes
 
 - **`heavy_run.py`.** Every give-up message starts with `no test ran:` and names the gate that stopped the run (load, memory pressure, wait cap).
 - **Memory pressure.** A memory-pressure `warning` stops a run only when free memory is also below `Memory minimum`. A `critical` level always stops it.
-- **Receipts in `checks.py`.** The receipt is kept per head (`receipts/<head>.json`, at most 20, oldest pruned). Readers take the receipt of the current head. A run never deletes another head's receipt.
+- **Receipts in `checks.py`.** The receipt is kept per head (`receipts/<head>.json`). A run writes only its own head's receipt and never removes the receipt of a head it did not run, except through retention: when more than 20 receipts exist, the oldest by write time is pruned. A reader at a head whose receipt was pruned finds none and reports that the checks need a run, as it does today with no receipt. Writer and readers keep the repository and check-list binding that `checks_list.py` enforces today, and `merge_check.py`'s receipt reader follows the per-head layout.
 - **Effective limits.** `/setup doctor` gains a `limits` block. It prints each effective limit with its source: the heavy load limit, the memory minimum, the wait cap, the rework limit, the fix-now cap, the parallel limit and the load guard state. Each source is a host config line, a project settings file or a built-in default. When a repository's check command runs through a wrapper that holds its own gate (a script that names `uptime`, `sysctl vm.loadavg` or a load number), the block prints a warning.
 
 ### B5. Load guard (new scoped exception; text for `CLAUDE.md` below)
@@ -139,6 +141,10 @@ The heavy-job gate's built-in list gains the same patterns, so on Claude Code su
 1. sends SIGTERM to that process group;
 2. sends SIGKILL 10 seconds later;
 3. records `ended` with exit `load_guard`.
+
+The `ended` record accepts this one string beside the integer exit codes: `delegate_env.py` writes it, `ledger.py` validates it as a closed value, and `scripts/open_dispatch_nudge.py` and every other reader of `ended` treat it as an ended run. Numeric exits keep today's handling. PR 5 carries these producer and reader changes with a test that the saved event reads back as ended.
+
+The child is launched in its own session, so its process group id is its own pid. The guard keeps that id valid through the grace period and cancels escalation when the group has exited or its identity cannot be established. A deterministic lifecycle test shows that the delayed SIGKILL cannot reach another group and that hard-cap wrappers already in use still work.
 
 The guard is off unless `setup` turned it on, records nothing else, sends nothing anywhere, and touches no process outside the group that `delegate_env.py` started.
 
