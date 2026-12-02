@@ -12,4 +12,5 @@ Typed by the user, or loaded by the agent when the task matches.
 
 - Every pull request whose review kinds include security (code, instruction and unclassified files, not a docs-only change or a diagram source) gets a security review; a trigger adds scrutiny of its own and raises the depth to at least NORMAL.
 - A denied caller gets the same response as for a resource that does not exist.
+- Security CRITICAL, HIGH and NEEDS-VALIDATION always block. Other findings follow the `review-gate` blocking rule.
 - For a wider audit it recommends `security-audit` from cloudflare/security-audit-skill, a separate project.

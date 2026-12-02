@@ -20,7 +20,7 @@ The skill folders and their purposes match the README.
 | `brb` | Older short name (be right back), kept as an alias of `afk`; follows the same procedure and arguments. |
 | `pause` | Before you restart or shut the machine down: stops new work, lets running work finish, writes handovers and reports what recorded work remains, with an optional `--in <minutes>` deadline; `heavy_run.py` refuses new commands while it is active. User-invoked; never stops a process or declares the machine safe. |
 | `gtg` | Short name (got to go) for `pause`; follows the same procedure and arguments. |
-| `review-gate` | A user story is done or a pull request is about to merge: an independent code review, a disposition for every finding, a regression test per runtime fix. |
+| `review-gate` | Independent review before merge. Blocks on broken acceptance criteria, constitutions or scoped rules, regressions, and security CRITICAL, HIGH or NEEDS-VALIDATION. Dispositions and delta-only re-review keep rework scoped. |
 | `security-review-gate` | A change touches auth, permissions, private data, untrusted input or payments: a permission-boundary review, with negative tests proving that not even a record's existence leaks. |
 | `ui-review-gate` | A change touches user-facing UI, or you ask to review the UI, audit the design, check accessibility or responsiveness, or optimise a form: a report-only review against WCAG 2.2 AA with measured evidence (contrast, target size, overflow, form fields) from read-only snippets run in the browser your host already exposes, and constraints such as "desktop layout unchanged" proved before and after a fix. `merge_check.py` requires an approving `kind=ui` review when the changed files include UI files or diagram sources. |
 | `checks` | Choosing targeted tests, checking current-head verification receipts, completing host/judge criterion checks and deciding whether to accept reported work; the coordinator keeps the verdict. Also runs a repository's stored checks locally (`checks.py run`, set up with `/setup checks`; checks that name test modules run at once outside the heavy-job lock, the rest queue for it), and covers a cheaper CI workflow and what CI minutes cost. |
@@ -52,10 +52,12 @@ The skill folders and their purposes match the README.
 | Requirements unclear | `coding-router` (workflow adapter's clarification step, with questions put through the host's native question tool; advisory, agent judgment) | `/grill-me`, or `/grill-with-docs` to keep a glossary and ADRs |
 | Brainstorming or discussing an idea, plan or design ("let's brainstorm", "let's discuss", in any language) | `shape` first (`coding-router` routes it when the idea leads to code) | `/grill-me` when `shape` is missing or you ask for it; `brainstorming` from obra/superpowers when you want many divergent design ideas |
 | A brief, PRD, requirement, spec or vibebiz package to read, explain or assess before building | `brief-review` | `advisor` on a brief with AI, personal data, money or an L-or-larger estimate; `vibebiz:continue` for the business answers; `coding-router` to build |
-| A design question only code can answer | `coding-router` | `prototype` |
+| A design question only code can answer | `coding-router` (a feasibility spike with hardening scoped separately) | `prototype` |
+| Change what a view shows or add an effect | `coding-router` (map the data to the existing renderer), `shape` (ask what the effect should express) | |
 | Ready to implement one seam | `coding-router` (depth, gates) | `tdd` for the red-green loop |
 | Bug, failing CI, unexplained behavior | `coding-router` (workflow adapter's debug path, router checkpoint) | `diagnosing-bugs` |
 | Handing one task to another agent (Claude Code, Codex, Antigravity, ZCode) with a brief, or restarting a timed-out run | `handoff`, which loads `delegate` for the route and gates | `/handoff` for a portable handoff document |
+| Briefing a review or rework run | `handoff` (proportion and out of scope, plus dispositions for rework), `review-gate` (convergence) | |
 | Giving work to another agent, splitting work across agents, choosing an agent and model, parallel dispatch, quota, a watched run that stalls | `delegate` | |
 | Which agent takes which work: who implements a work type at a level, who reviews, who plans, who advises and who judges | `delegate`, whose `route_pick.py pick` answers from the assignment matrix before each dispatch (a preference, never a block); set the matrix with `/setup delegation` and roles and posting with `/setup roles` | |
 | Stopping or switching and wanting the work continued later by a new session or another agent | `handoff` (Resume mode: writes a handover note and launches nothing) | |
@@ -71,7 +73,7 @@ The skill folders and their purposes match the README.
 | Coordinating a spec across desktop app sessions | `delegate` | |
 | Remembering a decision or lesson, or finding what was decided before | `tidy` | `obsidian-cli` from kepano/obsidian-skills for an Obsidian vault |
 | Project drift or a milestone course check | `delegate`, then the `navigator` agent | |
-| Confirm outcome anchors, work records or dashboard project settings | `/setup instructions` for conventions/anchors; `/setup project` for settings | |
+| Confirm outcome anchors, work records or dashboard project settings | `/setup instructions` for conventions/anchors; `/setup project` for settings, local by default | |
 | Save which checks a repository runs before a push (read from its CI, `package.json`, `pyproject.toml` or `Makefile`) | `/setup checks` (reads the files, runs nothing, saves after a yes) | |
 | Assign review families, the rework limit or posting setup (the judge is always the small host model) | `/setup roles` | |
 | Let a pull request that passes `merge_check.py` merge without asking you | `/setup auto-merge` (off by default; user scope or this repository, which wins) | |
@@ -86,7 +88,7 @@ The skill folders and their purposes match the README.
 | A story is done, or before merge | `review-gate` | `/code-review` (Claude Code), `codex review`, or `code-review` from Matt's pack |
 | Change touches auth, permissions, private data, untrusted input | `security-review-gate` | `/security-review` (Claude Code); `security-audit` from Cloudflare for a full audit |
 | Change touches user-facing UI, or a design, accessibility, responsive or form review | `ui-review-gate` | `shadcn` for requested fixes, `frontend-design` for a requested redesign, when installed |
-| "Is it done?" or accepting someone else's work | `checks` | |
+| "Is it done?" or accepting someone else's work | `checks` (targeted tests, proportion limits and current evidence) | |
 | Writing a commit | `commit-messages` | `pr` for the pull request body |
 | Creating, syncing or merging a branch, or a backport | `commit-messages` "Branches" | |
 | Release, tag, changelog | `versioning` | |

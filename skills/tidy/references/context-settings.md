@@ -1,5 +1,7 @@
 # Context settings
 
+**Configuration is local by default.** Save plugin and agent configuration in the data root or in untracked local files. Use a tracked file only when the owner names it. Advisory (agent judgment).
+
 **Native settings.** Read from each host's documentation and installed binary on 2026-11-05; the host enforces them. `/setup compaction` (also offered in its beginner and Quick paths) shows an advisory recommendation by session kind, never preselected, and the user chooses the value:
 
 - Claude Code (documented, code.claude.com): `autoCompactWindow` in settings (100000 to 1000000 tokens), `/autocompact <tokens>` (saved per model) and the `--autocompact` flag; the `CLAUDE_CODE_AUTO_COMPACT_WINDOW` variable overrides all three, so a valid value set there makes the others do nothing; `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` only lowers the trigger; `autoCompactEnabled` and the `DISABLE_AUTO_COMPACT` variable turn it off. Models with a native 1M window compact late by default (about 967K tokens per the documentation), so for them the advisory 60% is far earlier than the host's trigger; models on extended context compact at the context limit. The threshold is the token count at which the host compacts, not the model's context window: a lower threshold compacts earlier and never makes the window smaller or larger.

@@ -11,6 +11,7 @@ Typed by the user, or loaded by the agent when the task matches.
 ## Tips
 
 - The agent looks up facts itself; it asks you only for choices, priorities and trade-offs.
+- When you name an effect, the agent asks what it should express. Before changing what a view shows, it maps the data to the existing model and renderer.
 - Want raw ideas instead of decisions? The first round then offers two or three directions to pick from.
 - `grilling` (`/grill-me`) runs instead when `shape` is missing or you ask for it by name.
 - In a Spec Kit repository it yields to Spec Kit's own clarify step; at depth MIN it is skipped unless you ask.

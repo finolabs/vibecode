@@ -1,0 +1,9 @@
+# Proportion
+
+Apply before planning or building. Enforcer for these rules: agent judgment (advisory).
+
+- **Spikes.** Prove feasibility. Give production hardening (timeouts, limits, rollback and policy beyond safety) its own task unless an acceptance criterion names it.
+- **Map before you build.** Before changing what a view shows, write a five-line note mapping the new data to the existing model and renderer. Reuse the renderer and change only the data.
+- **Ask what an effect means.** When the user names an effect ("it has no motion yet"), ask what it should express before building it. Use `shape` to settle the decision.
+- **Smallest workflow.** Use the smallest workflow that handles the observed failures. Keep deterministic validation in code.
+- **Test scope.** Cover changed behavior and its traced consumers, once per new behavior or fixed defect. Test directly where possible. Run at checkpoints (the end of a seam or after a fix). While fixing a failure, rerun only that test, then the targeted set once, within the `checks` proportion limits. The full suite stays the owner's call.

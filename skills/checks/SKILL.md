@@ -16,12 +16,13 @@ Pairs with `tdd` and `diagnosing-bugs` from [mattpocock/skills](https://github.c
 - Run the **targeted tests** at checkpoints, not after every edit: those covering the changed code and its traced consumers, plus the project's lint and unit checks for those packages. Pick them from the diff (packages, test name patterns, the end-to-end suite only when the user-facing path changed). Say when no test covers the change; when that change alters runtime behavior, name the gap and propose a test rather than skip it. Advisory (agent judgment): `<this skill folder>/scripts/select_tests.py [--base <ref>]` lists the test modules that name a changed file.
 - Run a **full suite** only when the owner asks. Gates and pull requests use targeted tests; CI runs the rest after an authorized push. When the change touches widely shared code whose consumers you cannot trace in full, propose a full suite and wait for the owner's yes.
 - A repository's stored check list (set by `/setup checks`) runs with `<this skill folder>/scripts/checks.py run [--changed] [--base <ref>]`; see [references/checks.md](references/checks.md) for `--changed`, light checks (outside the heavy-job lock), the local receipt and the pre-push hook, and [references/ci.md](references/ci.md) for a cheaper cloud workflow and `checks.py usage`.
-- Keep local fixtures small (about 1,000 items) unless the owner asks for larger stages.
+- Before choosing how many tests to write or run, read [Proportion](references/proportion.md) for regression coverage, timing tests, UI iteration, browsers and fixtures.
 - **Heavy jobs** (container-backed suites, scale measurements, end-to-end runs) run one at a time per machine through `delegate`'s `heavy_run.py` (it also waits for load, memory pressure and swap-outs); without it, run one at a time yourself and start only when the one-minute load is below `Load limit` (host config, default 25) and memory pressure is normal. Run at most two test modules per command. Light targeted runs may overlap and skip the lock and the load gate, but still wait while memory pressure is critical (`delegate` "Heavy jobs" defines light). Keep the machine awake for long runs.
 
 ## Read the evidence
 
 - Read the output, not the exit code alone: count what ran, what skipped and what was filtered out. A skipped or partially green run is not a pass.
+- When a wait gives up, report "no test ran".
 - Missing setup, a missing API or credential is not a behavioral pass: report it as blocked.
 - Enabled configuration, a tool's DONE, a tick in a task list or a moved HEAD is not proof of behavior.
 - For queries, reports, infrastructure changes and forecasts, a run that completed is not proof the result is right: see `coding-router` `references/non-code-work.md`.
