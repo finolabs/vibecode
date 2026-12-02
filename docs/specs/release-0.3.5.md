@@ -36,12 +36,12 @@ Status: accepted; release pull request, to be set to released and tagged after t
 | 428 | Record the review convergence and proportion spec and the load-guard rule in `CLAUDE.md` and `PRIVACY.md` (owner approval 02/12/2026). |
 | 429 | Accept a Codex co-author trailer that names its model, keep `--review-url` on an unverified review accept, and drop two stale phrases (README, spec index). |
 | 430 | Refuse recognizable artificial load, report the gate on a heavy-job timeout, accept memory pressure warnings with enough free memory, retain local checks receipts per head and report effective limits in setup doctor. |
-| 431 | Check rework and review briefs for `## Dispositions` (within `Fix-now cap`) and `## Proportion`; `review_route.py --pr` refuses another review round at `Rework limit` unless the owner sets `--owner-scope delta` or `bar`; `merge_check.py` prints `checkpoint due`. |
+| 431 | `brief_check.py` requires `## Proportion` in review briefs, and `## Dispositions` (within the configured `Fix-now cap`, default 5) plus `## Proportion` in rework briefs; `review_route.py --pr` refuses another review round at `Rework limit` unless the owner sets `--owner-scope delta` or `bar`; `merge_check.py` prints `checkpoint due` beside a blocked merge at or above the limit. |
 | 432 | Add the opt-in guard for delegated process groups, its setup preview and doctor state, and the ledger exit `load_guard`. |
 | 433 | Document the review blocking rule, dispositions, delta-only re-review, test and workflow proportion, brief sections and local configuration defaults. |
 | 434 | Record capped REWORK rounds with metrics consent and show median and p90 per pull request in the merge-gate pane. |
-| this | Set the three manifests to 0.3.5, date the changelog, document the upgrade and correct the drift below. |
-| Pending | Enforce brief sections and the fix-now cap, stop PR review routing at the rework limit until the owner sets scope, and show the checkpoint on blocked merges. |
+| 427 | Set the three manifests to 0.3.5, date the changelog, document the upgrade and correct the drift below (the release pull request). |
+| 435 | Record 428 to 434 here and mark the convergence spec implemented. |
 
 ## Drift review
 
@@ -89,7 +89,7 @@ PNG pairs for the coordinator to re-render from the HTML sources:
 - 01/12/2026: Fix routing and reviewer evidence before the release. Approve the independence and fallback rules, including head binding and evidence for each marker. Defer the remaining fallback evidence edge cases. Allow four quota-probed installs per family for Claude Code and Codex (418, 420).
 - 01/12/2026: Ship all four metrics. Keep `merge-state` as a block reason, `app` and `none` as effort values, and reset times with quota snapshots. Count consented gate denials. Keep effort and quota on local dispatch records, and record owner-approved merges without a lookup. Withdrawal stops new writes. A write already past the consent check may finish (419, 421 through 425).
 - 02/12/2026: Allow P0 to merge on the owner's go when independence could not be determined. Treat quota snapshots as non-sensitive and close the related P1 review findings (421, 424).
-- 02/12/2026: Hold the tag and add over-thinking and over-engineering control to 0.3.5 (428 to 434): a finding blocks only on an acceptance criterion, a rule or a regression, with security CRITICAL, HIGH and NEEDS-VALIDATION always blocking; at most five fix-now items; a review round cap that only the owner's scope decision lifts; artificial-load refusals; the opt-in load guard and its `CLAUDE.md` rule, approved as written. The 01/12 items for 0.3.6 (a severity bar after repeated re-reviews, property tests for a class of inputs) ship here as rules.
+- 02/12/2026: Hold the tag and add over-thinking and over-engineering control to 0.3.5 (428 to 434): a finding blocks only on an acceptance criterion, a rule or a regression, with security CRITICAL, HIGH and NEEDS-VALIDATION always blocking; at most `Fix-now cap` fix-now items (default 5); a review round cap that only the owner's scope decision lifts; artificial-load refusals; the opt-in load guard and its `CLAUDE.md` rule, approved as written. The 01/12 items for 0.3.6 (a severity bar after repeated re-reviews, property tests for a class of inputs) ship here as rules.
 
 ## The upgrade
 
@@ -100,7 +100,7 @@ PNG pairs for the coordinator to re-render from the HTML sources:
 - The compaction nudge follows the current model's effective threshold or its context window. One-shot runs have no saved session. `ledger.py codex-threads` prints archive commands for accepted Codex runs with a saved session.
 - Current usage-metrics consent covers new command events. Use `/setup metrics` to opt in, the plugin's `status` for the four panes, and `status purge` to remove usage events and heavy-job tickets. `FNL_METRICS=off` turns metrics off and `FNL_STATE_DIR` suppresses command events. Dispatch effort and cached quota remain local ledger fields. Use `ledger.py summary --scorecard` and `--quota` to inspect them. Run `auto_merge.py merged --repo <owner/name> --pr <n>` after a merge on the owner's go to record it, and use `heavy_run.py` for heavy commands. Rerun `/setup delegation` after refreshing if you use the Claude Code heavy-job gate.
 
-- Review findings now block only on acceptance criteria, rules or regressions (security HIGH and above always). Pass `--pr` and `--repo` to `review_route.py` to enforce the rework limit, and write `## Dispositions` and `## Proportion` in rework and review briefs. Turn on the load guard with `/setup delegation` if delegated runs ever overload the machine.
+- Review findings now block only on acceptance criteria, rules or regressions (security CRITICAL, HIGH and NEEDS-VALIDATION always block). Pass `--pr` and `--repo` to `review_route.py` to enforce the rework limit, and write `## Proportion` in review briefs, and `## Dispositions` plus `## Proportion` in rework briefs. Turn on the load guard with `/setup delegation` if delegated runs ever overload the machine.
 
 ## Known follow-ups
 
@@ -115,9 +115,10 @@ PNG pairs for the coordinator to re-render from the HTML sources:
 - 425: have the launcher fixture record only the metrics literal and booleans. Add coverage for a known nonzero heavy-job duration.
 - Revisit the low-risk lane evaluation in `evals/quality-review-gate-low-risk-lane/` against review kinds.
 - 418 and 421: state head binding and the non-merge co-author trailer requirement in the independence rule (the `Codex (<model>)` trailer form is accepted since 429).
+- 418: reject repeated JSON keys in the parallel slot capacity reader and NUL bytes in optional commit headers; remove the cross-module import from the standalone bind-head test.
 - 430 to 432: two readers exist for the same host config values (`review_limits.py` and `host_limits.py` for `Rework limit` and `Fix-now cap`; `load_guard_config.py` and `host_limits.py` for the load guard). Collapse each to one reader.
 - 432: the map's `agent_processes.py` row omits the load guard; add tests for invalid load-guard overrides and a non-default `SIGCHLD`. Linux behavior of the guard is unverified.
 - Review churn: a clean merge of the base branch forced one or two extra review rounds per pull request (430 to 434). Consider letting `merge_check.py` accept a review whose head differs only by a clean base merge.
 - Tests: during a fix, rerun only the failing test class; `select_tests.py` names modules only, and `tests/test_merge_check.py` (about 250 tests) should be split by topic.
 - `test_checks`: one CI run failed on temporary-folder cleanup (`Directory not empty`) on 429; flaky.
-- 0.3.6: research Anthropic's sandbox-runtime for one shared sandbox policy applied by `delegate_env.py` (needs a new `CLAUDE.md` exception).
+- 0.3.6: research an existing open-source sandbox runtime for one shared sandbox policy applied by `delegate_env.py` (needs a new `CLAUDE.md` exception).
