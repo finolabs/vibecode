@@ -682,6 +682,7 @@ class MatrixSetupTest(unittest.TestCase):
         self.assertIn('nothing to recommend', result['reason'])
         self.inventory([('Claude Code', 'yes'), ('Codex', 'yes')])
         writer = load('matrix_setup_no_table', SCRIPT)
+        writer.today = lambda: TODAY
         result = writer.recommend({})
         self.assertFalse(result['recommend'])
         self.assertIn('tier table is not available', result['reason'])
