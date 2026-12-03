@@ -4,6 +4,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Fixed
+
+- Quota evidence edge cases left from the routing resolver (owner decision, 01/12/2026): a Claude or Codex fraction that 0.3.4 cached as `1 - used / 100` (90% used as 0.09999999999999998) now reads as its exact remainder, so a fresh old cache no longer shows that family out at exactly 10%; a successful "no plan limits" reply newer than a Claude rate-limit marker overrides the marker; two distinct Codex durations that both store as an `unknown` window no longer make the strict reader refuse the whole cache, and the parser now refuses a repeated known window instead; `route_pick.py` judges a literal Antigravity `default` pin like `app` (out only when every pool is) and prints it without an effort suffix; the dashboard compares the stored fraction with the weekly floor directly, so a value just below the floor is marked as routing counts it.
+
 ## [0.3.5] - 2026-12-02
 
 ### Added
