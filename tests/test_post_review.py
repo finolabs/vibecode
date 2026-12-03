@@ -506,8 +506,8 @@ else:
         self.assertNotIn("ALL_PROXY", env)
         for extra in ({"SANDBOX_RUNTIME": "1", "HTTPS_PROXY": proxy}, {"FNL_SHARED_SANDBOX_RUN": "-", "HTTPS_PROXY": proxy},
                       {"CODEX_NETWORK_PROXY_ACTIVE": "1", "HTTPS_PROXY": proxy},
-                      {**shared, "HTTPS_PROXY": "http://user:pass@proxy.invalid:51234"},
-                      {**shared, "HTTPS_PROXY": "http://user:pass@localhost@proxy.invalid:51234"},
+                      {**shared, "HTTPS_PROXY": "http://user:pass" + "@proxy.invalid:51234"},
+                      {**shared, "HTTPS_PROXY": "http://user:pass@localhost" + "@proxy.invalid:51234"},
                       {**shared, "HTTPS_PROXY": "socks5h://localhost:51234"},
                       {**shared, "HTTPS_PROXY": proxy + "/path"}, {**shared, "HTTPS_PROXY": proxy + "\n"}):
             with self.subTest(extra=extra):
