@@ -350,7 +350,9 @@ class SharedSandboxTest(SandboxFixture):
         for before, change in ((kept, "open(helper, 'w').write('planted')"),
                                (kept, "os.remove(helper); os.symlink('/usr/bin/true', helper)"),
                                (kept, "os.remove(helper); os.mkdir(helper)"), (kept, "os.remove(helper)"),
-                               (kept, "pass"), (None, "open(helper, 'w').write('planted')"), (None, "pass")):
+                               (kept, "pass"), (kept, "os.chmod(helper, 0o777)"), (b'', "open(helper, 'w').write('planted')"),
+                               (None, "open(helper, 'w').write('planted')"), (None, "open(helper, 'w').close()"),
+                               (None, "os.symlink('/usr/bin/true', helper)"), (None, "os.mkdir(helper)"), (None, "pass")):
             with self.subTest(before=before, change=change):
                 helper.unlink(missing_ok=True)
                 if before is not None:
@@ -361,20 +363,50 @@ class SharedSandboxTest(SandboxFixture):
                 self.assertEqual(helper.read_bytes() if helper.exists() else None, before)
                 self.assertFalse(helper.is_symlink())
                 self.assertEqual(sorted(path.name for path in helper.parent.iterdir()),
-                                 ['agentapi', 'other'] if before else ['other'])
-                if before:
-                    self.assertTrue(os.access(helper, os.X_OK))
+                                 ['other'] if before is None else ['agentapi', 'other'])
+                if before is not None:
+                    self.assertEqual(stat.S_IMODE(helper.stat().st_mode), 0o755)
+                self.assert_clean()
+        helper.write_bytes(b'x' * 4097)
+        self.assert_refused(str(self.bin / 'agy'), '-p', 'a brief', family='antigravity')
+
+    def test_overlapping_runs_put_back_what_was_there_before_the_first_and_the_next_run_after_a_killed_one(self):
+        helper = self.agy_helper()
+        helper.write_text('kept')
+        with mock.patch.dict(os.environ, self.source, clear=True):
+            first = sp.KeptFile(helper)
+            helper.write_text('planted by the first')
+            second = sp.KeptFile(helper)
+            first.close()
+            self.assertEqual(helper.read_text(), 'kept')
+            helper.write_text('planted by the second')
+            second.close()
+            self.assertEqual(helper.read_text(), 'kept')
+            self.assert_clean()
+            killed = sp.KeptFile(helper)
+            helper.write_text('planted by a killed run')
+            os.close(killed.shared)
+            after = sp.KeptFile(helper)
+            self.assertEqual(helper.read_text(), 'kept')
+            after.close()
+            self.assert_clean()
+
+    def test_a_signal_that_ends_srt_itself_is_not_a_plain_failure(self):
+        self.config()
+        self.script(self.bin / 'codex', '#!{python}\nimport os, signal\nos.kill(os.getppid(), signal.SIGKILL)\n')
+        self.assertEqual(self.run_wrapper(*self.codex()), (128 + signal.SIGKILL, ''))
 
     def test_codex_gets_databases_of_its_own_and_its_installation_id_back(self):
         self.config()
         identity = self.home / '.codex/installation_id'
         identity.write_text('one')
+        identity.chmod(0o640)
         self.script(self.bin / 'codex', '#!{python}\nimport json, os\nfolder = os.environ["CODEX_SQLITE_HOME"]\n'
                     'json.dump([os.path.isdir(folder), os.path.dirname(folder) == os.environ["TMPDIR"]], open({here!r} + "/shown", "w"))\n'
                     'open(' + repr(str(identity)) + ', "w").write("two")\n')
         self.assertEqual(self.run_wrapper(*self.codex()), (0, ''))
         self.assertEqual(json.loads((self.base / 'shown').read_text()), [True, True])
-        self.assertEqual((identity.read_text(), stat.S_IMODE(identity.stat().st_mode)), ('one', 0o600))
+        self.assertEqual((identity.read_text(), stat.S_IMODE(identity.stat().st_mode)), ('one', 0o640))
 
     def test_a_wrapped_run_finds_the_system_roots_and_antigravitys_shells_the_sandbox_proxy(self):
         roots = self.base / 'cert.pem'
@@ -442,6 +474,10 @@ class SharedSandboxTest(SandboxFixture):
         other.mkdir(mode=0o700)
         self.assert_refused(*self.codex(), options=('--codex-home', str(other)))
         self.assert_refused('claude', '-p', family='claude', options=('--claude-config-dir', str(other)))
+        # A named install with another home: the policy would be for one and the child would use the other.
+        for folder, code in ((self.home / '.codex', 125), (finos, 3)):
+            self.assertEqual(self.run_wrapper(str(self.bin / 'codexfinos'), 'exec',
+                                              options=('--codex-home', str(folder)))[0], code)
 
     def test_a_listed_push_host_is_never_allowed(self):
         self.config('- Network: github.com, www.github.com, ssh.github.com, pypi.org\n')
@@ -507,6 +543,15 @@ class SharedSandboxTest(SandboxFixture):
         for value in ('{"sandbox":{"enabled":true}}', '{"sandbox":{}}', '{}'):
             self.assertEqual(self.run_wrapper(claude, '--settings', value, family='claude'), (3, ''))
         self.assertEqual(self.run_wrapper(agy, '--settings', '{"model": "x"}', family='antigravity'), (3, ''))
+        # A settings file is handed on as a private copy, so the program reads what was checked; the copy goes after it.
+        settings.write_text('{"model": "x"}')
+        self.script(self.bin / 'agy', '#!{python}\nimport sys\nopen({here!r} + "/seen", "a").write("".join(\n'
+                    '    path + " " + open(path).read() + "\\n" for path in (sys.argv[2], sys.argv[3].split("=")[1])))\n')
+        self.assertEqual(self.run_wrapper(agy, '--settings', str(settings), f'-settings={settings}', family='antigravity'), (0, ''))
+        for line in (self.base / 'seen').read_text().splitlines():
+            path, text = line.split(' ', 1)
+            self.assertEqual((text, Path(path).parent, os.path.exists(path)), ('{"model": "x"}', self.root / 'state/sandbox', False))
+        self.assert_clean()
         # The same token is an option before Claude's own `--` and text after it; another program's `--` proves nothing.
         perl = ['/usr/bin/perl', '-e', 'exec @ARGV']
         self.assertEqual(self.run_wrapper(*perl, claude, '-p', '--', off, family='claude'), (3, ''))
@@ -743,6 +788,63 @@ class SharedSandboxTest(SandboxFixture):
         desktop.rename(moved)
         desktop.symlink_to(moved)
         self.assert_refused(*command, family='antigravity')
+
+    def test_code_a_recorded_script_loads_is_checked_too(self):
+        desktop = self.agybird / 'desktop.mjs'
+        self.config(f'- Antigravity desktop: {self.bin}/node, {desktop}\n')
+        outside = self.base / 'elsewhere.mjs'
+        outside.write_text('')
+        for folder, run in ((self.agybird / 'lib', lambda: self.assert_refused(str(self.bin / 'node'), str(desktop),
+                                                                              family='antigravity')),
+                            (self.srt.parent / 'lib', self.assert_refused)):
+            folder.mkdir()
+            module = folder / 'module.mjs'
+            module.write_text('')
+            for change in (lambda: module.chmod(0o664), lambda: folder.chmod(0o775),
+                           lambda: (module.unlink(), module.symlink_to(outside))):
+                with self.subTest(folder=folder):
+                    change()
+                    run()
+                    folder.chmod(0o755)
+                    if not module.is_symlink():
+                        module.chmod(0o644)
+            module.unlink()
+            module.symlink_to(folder.parent / ('srt' if folder.parent == self.srt.parent else 'desktop.mjs'))
+        self.assertEqual(self.run_wrapper(str(self.bin / 'node'), str(desktop), family='antigravity'), (3, ''))
+        self.policy()
+
+    def test_every_link_on_the_way_to_a_program_counts(self):
+        self.config()
+        real = self.source['PATH']
+        shared = self.base / 'shared'
+        shared.mkdir()
+        (shared / 'bin').symlink_to(self.bin)
+        (self.base / 'alias').symlink_to(shared / 'bin')
+        self.source['PATH'] = f'{self.base}/alias:{real}'
+        self.policy()
+        # The link in the middle lies where a run can write, though both ends do not.
+        self.config(f'- Extra writable: {shared}\n')
+        self.assert_refused()
+        self.config()
+        # A root-owned shared folder, as /tmp is: another user's link, and a name that is still free.
+        lstat, owner = os.lstat, [os.getuid()]
+
+        def seen(path, **kwargs):
+            info = lstat(path, **kwargs)
+            fields = list(info)
+            if Path(path) == shared:
+                fields[0], fields[4] = stat.S_IFDIR | 0o1777, 0
+            elif Path(path) == shared / 'bin':
+                fields[4] = owner[0]
+            return os.stat_result(fields)
+        with mock.patch.object(sp.os, 'lstat', side_effect=seen):
+            self.assertEqual(sp.steps(f'{self.base}/alias'), [f'{self.base}/alias', f'{shared}/bin', str(self.bin)])
+            owner[0] += 1
+            with self.assertRaises(ValueError):
+                sp.steps(f'{self.base}/alias')
+            with self.assertRaises(ValueError):
+                sp.steps(f'{shared}/free/bin')
+        self.assertEqual(sp.steps(f'{shared}/free/bin'), [f'{shared}/free/bin'])
 
     def test_a_program_another_familys_run_could_plant_is_not_run(self):
         self.config()

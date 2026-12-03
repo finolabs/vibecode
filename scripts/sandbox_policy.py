@@ -4,11 +4,13 @@ Reads `## Sandbox` in canonical host.md, builds one `srt` policy per run from it
 repository file), checks the recorded `srt`, and returns the launch prefix. While it is on, a covered run starts inside
 it or not at all. Importing this module does nothing.
 """
+import contextlib
 import datetime
 try:
     import fcntl
 except ImportError:
     raise ImportError("finolabs-vibecode needs POSIX file APIs (pwd, fcntl) and supports macOS and Linux; on Windows run it under WSL.") from None
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -35,6 +37,7 @@ STATE = 'state/sandbox'
 POLICY = re.compile(r'policy-[0-9a-f]{16}\.json')
 PROBE_SECONDS = 30
 SETTINGS_LIMIT = 262144
+SETTINGS_NAMES = ('--settings', '-settings')  # agy takes both
 # `srt` puts the first 100 characters of the command it runs into the system log's violation entries and its proxy's
 # user name. This constant fills them, so no part of a brief does.
 MARK = ['/usr/bin/env', 'FNL_SHARED_SANDBOX_RUN=' + '-' * 100]
@@ -111,6 +114,7 @@ READ_DENIED = (
     '.config/vivaldi', '.config/opera',
 )
 
+TREE_LIMIT = 20000
 SYSTEM_GROUPS = {0, 1, 80}  # macOS: wheel, daemon and admin
 
 BYPASS = {'--dangerously-bypass-approvals-and-sandbox', '--yolo'}
@@ -182,7 +186,8 @@ def malformed(text):
     it."""
     try:
         heading, entries = load_guard_config.heavy_jobs(text, SECTION)
-        present, off = heading is not None, '- Shared sandbox: off' in entries.values()
+        states = [line for line in entries.values() if line.startswith('- Shared sandbox:')]
+        present, off = heading is not None, states == ['- Shared sandbox: off']
     except ValueError:
         present, off = re.search(r'^## Sandbox\s*$', text, re.M) is not None, False
     return present and not off and reading(text) is None
@@ -254,17 +259,60 @@ def covers(family, argv):
     raise ValueError('not the Antigravity CLI')
 
 
+def settings_file(value):
+    """The bytes of a `--settings` file; OSError or ValueError for anything but a regular file of a sane size."""
+    with open(os.open(value, os.O_RDONLY | os.O_NONBLOCK), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > SETTINGS_LIMIT:
+            raise ValueError('refused settings')
+        return stream.read(SETTINGS_LIMIT + 1)
+
+
+def pin_settings(family, argv):
+    """`argv` with every `--settings` file replaced by a private copy, so the program reads what `bypasses` checked, and
+    the copies to give to `unpin`. A value that cannot be read stays, and `bypasses` refuses it."""
+    argv, copies = list(argv), []
+    if family not in ('claude', 'antigravity'):
+        return argv, copies
+    try:
+        for index, item in enumerate(argv):
+            name = next((name for name in SETTINGS_NAMES if item.startswith(name + '=')), None)
+            place, start = (index, name + '=') if name else (index + 1, '')
+            if not name and item not in SETTINGS_NAMES or place >= len(argv):
+                continue
+            value = argv[place][len(start):]
+            if value.lstrip().startswith('{'):
+                continue
+            try:
+                data = settings_file(value)
+            except (OSError, ValueError):
+                continue
+            copy = 'policy-' + secrets.token_hex(8) + '.json'  # `sweep` removes one that a killed run left
+            with dr.data_folder(STATE, create=True, private=True) as folder:
+                sweep(folder)
+                copies.append((copy, None))
+                dr.atomic_write(folder, copy, data)
+                copies[-1] = copy, os.open(copy, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)
+                fcntl.flock(copies[-1][1], fcntl.LOCK_EX | fcntl.LOCK_NB)
+            argv[place] = start + str(dr.consent_root() / STATE / copy)
+    except BaseException:
+        unpin(copies)
+        raise
+    return argv, copies
+
+
+def unpin(copies):
+    for name, lock in copies:
+        remove_state(name)
+        if lock is not None:
+            os.close(lock)
+
+
 def settings_bypass(value, family='claude'):
     """True when a `--settings` value (inline JSON or a file) sets the host's own command sandbox to anything but
     `true`, or cannot be read in full here, since the child might still read it."""
     try:
-        if not value.lstrip().startswith('{'):
-            with open(os.open(value, os.O_RDONLY | os.O_NONBLOCK), 'rb') as stream:
-                info = os.fstat(stream.fileno())
-                if not stat.S_ISREG(info.st_mode) or info.st_size > SETTINGS_LIMIT:
-                    raise ValueError('refused settings')
-                value = stream.read().decode()
-        found = json.loads(value)
+        found = json.loads(value if value.lstrip().startswith('{') else settings_file(value).decode())
         if family == 'antigravity':
             return found.get('enableTerminalSandbox', True) is not True
         return found.get('sandbox', {}).get('enabled', True) is not True
@@ -284,7 +332,7 @@ def bypasses(family, argv):
         return False
     if re.fullmatch(r'claude.*|agy|.+\.mjs', program_name(argv) or ''):
         argv = agent_command(argv)  # the brief after its `--` is not an option
-    return any(settings_bypass(value, family) for value in values(argv, '--settings', '-settings'))  # agy takes both
+    return any(settings_bypass(value, family) for value in values(argv, *SETTINGS_NAMES))
 
 
 def config_folder(family, argv, env, home):
@@ -308,6 +356,8 @@ def config_folder(family, argv, env, home):
         if len(found) != 1:
             raise ValueError('unknown install')
         folder = Path(found.pop())
+        if explicit and Path(explicit) != folder:
+            raise ValueError('another install')
     else:
         raise ValueError('unknown command')
     run_env.checked_config_dir(folder)
@@ -449,47 +499,92 @@ def check_file(path, package, writable):
         raise ValueError('not a regular file that only its owner can write')
     if any(inside(path, folder) or inside(folder, package) for folder in writable):
         raise ValueError('inside a folder a run can write')
+    check_tree(package)
     return first, info
 
 
-def protected(path):
-    """Whether no other ordinary user can change a path or a folder above it. On macOS the groups of root and of the
-    admins may: Homebrew's folders, `/Applications` and `/var/run` belong to them, and their members can act as
-    root."""
-    for item in (Path(path), *Path(path).parents):
-        try:
-            info = os.stat(item)
-        except FileNotFoundError:
+def open_to_others(info):
+    """Whether another ordinary user can change this file or folder. On macOS the groups of root and of the admins may:
+    Homebrew's folders, `/Applications` and `/var/run` belong to them, and their members can act as root."""
+    others = info.st_mode & 0o022
+    if sys.platform == 'darwin' and info.st_gid in SYSTEM_GROUPS:
+        others &= 0o002
+    return bool(others) or info.st_uid not in (0, os.getuid())
+
+
+def steps(path):
+    """Each link that leads to a path, and the path without links. ValueError when another ordinary user can change one
+    of them or a folder above, or could create it in a shared temporary folder while it is missing."""
+    rest, current, shared, links = list(Path(path).parts[1:]), '/', False, []
+    while rest:
+        name = rest.pop(0)
+        if name == '..':
+            current = os.path.dirname(current)
             continue
-        others = info.st_mode & 0o022
-        if sys.platform == 'darwin' and info.st_gid in SYSTEM_GROUPS:
-            others &= 0o002
-        if stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and info.st_mode & stat.S_ISVTX:
-            others = 0  # a shared temporary folder: what is in it is checked on its own
-        if others or info.st_uid not in (0, os.getuid()):
-            return False
-    return True
+        item = os.path.join(current, name)
+        try:
+            info = os.lstat(item)
+        except (FileNotFoundError, NotADirectoryError):
+            if shared:
+                raise ValueError('another user could create it') from None
+            return [*links, os.path.join(item, *rest)]
+        if stat.S_ISLNK(info.st_mode):
+            if info.st_uid not in (0, os.getuid()) or len(links) > 40:
+                raise ValueError('another user can write it')
+            links.append(item)
+            target = Path(os.readlink(item))
+            rest = [*(target.parts[1:] if target.is_absolute() else target.parts), *rest]
+            if target.is_absolute():
+                current, shared = '/', False
+            continue
+        # What is in a shared temporary folder is checked on its own.
+        shared = stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)
+        if not shared and open_to_others(info):
+            raise ValueError('another user can write it')
+        current = item
+    return [*links, current]
+
+
+def check_tree(package):
+    """Refuse a package folder with anything another user can change or a link that leaves it: the script loads its
+    code from there."""
+    def stop(error):
+        raise error
+    count = 0
+    for folder, names, files in os.walk(package, onerror=stop):
+        for name in (*names, *files):
+            item, count = Path(folder, name), count + 1
+            info = os.lstat(item)
+            if count > TREE_LIMIT:
+                raise ValueError('its folder holds too many files to check')
+            if stat.S_ISLNK(info.st_mode):
+                if package not in Path(os.path.realpath(item)).parents:
+                    raise ValueError('a link in its folder leads out of it')
+            elif open_to_others(info):
+                raise ValueError('another user can write a file in its folder')
 
 
 def check_programs(names, writable, search):
     """Refuse a search path with a folder a sandboxed run can write, and a program it would find that such a run, or
-    another user, could have written."""
+    another user, could have written. Every link on the way counts."""
     for entry in search.split(os.pathsep):
-        if not os.path.isabs(entry) or any(inside(item, folder) for item in (entry, os.path.realpath(entry))
-                                           for folder in writable):
+        try:
+            reached = steps(entry)
+        except ValueError:
+            raise ValueError('another user can write a PATH entry') from None
+        if not os.path.isabs(entry) or any(inside(item, folder) for item in reached for folder in writable):
             raise ValueError('a PATH entry is relative or inside a folder a run can write')
-        if not all(map(protected, (entry, os.path.realpath(entry)))):
-            raise ValueError('another user can write a PATH entry')
     for name in names:
         program = shutil.which(name, path=search)
         if program is None or not os.path.isabs(program):
             raise ValueError(f'{Path(name).name} was not found')
-        real = os.path.realpath(program)
-        if not all(map(protected, (program, real))):
-            raise ValueError(f'another user can write {Path(name).name}')
-        if any(inside(item, folder) for item in (program, real) for folder in writable):
+        try:
+            reached = steps(program)
+        except ValueError:
+            raise ValueError(f'another user can write {Path(name).name}') from None
+        if any(inside(item, folder) for item in reached for folder in writable):
             raise ValueError(f'{Path(name).name} is inside a folder a run can write')
-        if any(in_repository(item) for item in (program, real)):
+        if any(map(in_repository, reached)):
             raise ValueError(f'{Path(name).name} is inside a git work tree')
 
 
@@ -533,14 +628,95 @@ def in_repository(path):
     return any(os.path.lexists(folder / '.git') for folder in Path(path).parents if folder != Path('/opt/homebrew'))
 
 
-def small_file(path):
-    """The content of a small regular file, or None for anything else."""
+def file_state(path):
+    """The mode and content of a small regular file, or None when there is none; ValueError for anything else."""
     try:
         with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
-            data = stream.read(4097) if stat.S_ISREG(os.fstat(stream.fileno()).st_mode) else b''
-        return data if 0 < len(data) <= 4096 else None
-    except OSError:
+            info, data = os.fstat(stream.fileno()), stream.read(4097)
+    except FileNotFoundError:
         return None
+    except OSError:
+        raise ValueError('not a readable file') from None
+    if not stat.S_ISREG(info.st_mode) or len(data) > 4096:
+        raise ValueError('not a small regular file')
+    return [stat.S_IMODE(info.st_mode), data.hex()]
+
+
+def put_back(path, kept):
+    """Make a path what `file_state` said it was, whatever is there now, without following a link."""
+    try:
+        if file_state(path) == kept:
+            return
+    except ValueError:
+        pass
+    if os.path.lexists(path) and stat.S_ISDIR(os.lstat(path).st_mode):
+        shutil.rmtree(path)
+    if kept is None:
+        path.unlink(missing_ok=True)  # the program writes it again in its next session
+        return
+    new = path.with_name(path.name + '.' + secrets.token_hex(8))
+    with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as stream:
+        stream.write(bytes.fromhex(kept[1]))
+        os.fchmod(stream.fileno(), kept[0])
+    os.replace(new, path)
+
+
+def remove_state(name):
+    try:
+        with dr.data_folder(STATE, private=True) as folder:
+            os.unlink(name, dir_fd=folder)
+    except (OSError, ValueError):
+        pass
+
+
+class KeptFile:
+    """The one file a run may rewrite although other sessions of the program read it. Runs of one install overlap, so
+    its state from before the first of them is in the private state folder until the last one ends. Every run puts that
+    state back, and the next run does it for one that was killed."""
+
+    def __init__(self, path):
+        self.path, self.shared = path, None
+        self.name = 'kept-' + hashlib.sha256(str(path).encode()).hexdigest()[:16] + '.json'
+        with self.folder() as folder:
+            try:
+                self.shared = os.open(self.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)
+            except FileNotFoundError:
+                dr.atomic_write(folder, self.name, json.dumps(file_state(path)).encode())
+                self.shared = os.open(self.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)
+            try:
+                self.state = json.loads(os.read(self.shared, 16384))
+                if self.alone():
+                    put_back(path, self.state)
+                fcntl.flock(self.shared, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BaseException:
+                os.close(self.shared)
+                raise
+
+    @contextlib.contextmanager
+    def folder(self):
+        with dr.data_folder(STATE, create=True, private=True) as folder:
+            fcntl.flock(folder, fcntl.LOCK_EX)  # held for a few file operations only
+            try:
+                yield folder
+            finally:
+                fcntl.flock(folder, fcntl.LOCK_UN)
+
+    def alone(self):
+        """Whether no other live run holds the recorded state."""
+        try:
+            fcntl.flock(self.shared, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            return False
+
+    def close(self):
+        try:
+            with self.folder() as folder:
+                put_back(self.path, self.state)
+                if self.alone():
+                    os.unlink(self.name, dir_fd=folder)
+        finally:
+            os.close(self.shared)
 
 
 def probe(srt, args, env):
@@ -574,7 +750,7 @@ class Run:
     def __init__(self):
         self.prefix, self.env, self.name, self.lock, self.temporary = [], {}, None, None, None
         self.policy = None  # kept for the setup preview
-        self.kept_file, self.kept, self.mode = None, None, 0o600
+        self.kept = None
 
     def start(self, family, argv, env, settings):
         home, root = dr.account_home(), dr.consent_root()
@@ -610,9 +786,7 @@ class Run:
             self.env['CODEX_SQLITE_HOME'] = str(temporary / 'codex')
         shell = SHELL
         if family in KEPT_FILE:
-            self.kept_file = config / KEPT_FILE[family]
-            self.kept = small_file(self.kept_file)
-            self.mode = 0o700 if family == 'antigravity' else 0o600
+            self.kept = KeptFile(config / KEPT_FILE[family])
         if family == 'antigravity':
             shell += AGY_SHELL
         (temporary / 'shell').write_text(shell)
@@ -627,37 +801,19 @@ class Run:
             raise ValueError('policy refused')
         self.prefix = [srt, *options, *MARK, *inner, *KEEP_EXIT]
 
-    def restore_file(self):
-        """Put back the file other sessions of the program read, unless the run left it as it was."""
-        path, self.kept_file = self.kept_file, None
-        if path is None or small_file(path) == self.kept:
-            return
-        if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path)
-        if self.kept is None:
-            path.unlink(missing_ok=True)  # the program writes it again in its next session
-            return
-        new = path.with_name(path.name + '.' + secrets.token_hex(8))
-        with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, self.mode), 'wb') as stream:
-            stream.write(self.kept)
-        os.replace(new, path)
-
     def close(self):
         try:
-            self.restore_file()
-        except OSError:
+            if self.kept is not None:
+                self.kept.close()
+        except (OSError, ValueError):
             print('delegate_env: could not put back a file the run changed in its config folder', file=sys.stderr)
         if self.name is not None:
-            try:
-                with dr.data_folder(STATE, private=True) as folder:
-                    os.unlink(self.name, dir_fd=folder)
-            except (OSError, ValueError):
-                pass
+            remove_state(self.name)
         if self.lock is not None:
             os.close(self.lock)
         if self.temporary is not None:
             shutil.rmtree(self.temporary, ignore_errors=True)
-        self.name = self.lock = self.temporary = None
+        self.name = self.lock = self.temporary = self.kept = None
 
 
 def prepare(family, argv, env):
