@@ -55,8 +55,9 @@ PROVIDER_HOSTS = {
 }
 # Go programs (`gh`) ask macOS's certificate service, which the sandbox blocks, unless this names a file of roots.
 SYSTEM_ROOTS = Path('/etc/ssl/cert.pem')
-# The Antigravity CLI writes this helper again in every session and stops running commands when it cannot.
-AGY_HELPER = 'antigravity-cli/bin/agentapi'
+# One small file each program opens for writing in every session and cannot work without, though it only writes the
+# same content again. Other sessions read it, so it is put back when a run leaves anything else there.
+KEPT_FILE = {'codex': 'installation_id', 'antigravity': 'antigravity-cli/bin/agentapi'}
 # Every shell of a run reads this first. macOS `mktemp` takes the account's shared folder, not TMPDIR, unless told.
 SHELL = ('mktemp() { case " $* " in *XXX*) command mktemp "$@";; *) command mktemp -p "$TMPDIR" "$@";; esac; }\n'
          if sys.platform == 'darwin' else '')
@@ -372,13 +373,12 @@ def policy(family, config, settings, home, root, found, temporary):
     deny += [worktree / prefix / name for name in PROJECT_DENIED for prefix in ('', '**')]
     deny += [config / name for name in WRITE_DENIED[family]]
     agy = family == 'antigravity'
-    if agy:
-        helper = literal(config / AGY_HELPER)
-        # Other sessions run what this folder holds, so nothing else in it is writable.
-        if os.path.realpath(helper) != str(helper) or any(inside(helper, folder) or inside(folder, helper.parent)
-                                                          for folder in write):
-            raise ValueError('refused writable path')
-        write.append(helper)
+    if family in KEPT_FILE:
+        kept_file = literal(config / KEPT_FILE[family])
+        if os.path.realpath(kept_file) != str(kept_file) or any(
+                inside(kept_file, folder) or inside(folder, kept_file.parent) and agy for folder in write):
+            raise ValueError('refused writable path')  # nothing else in Antigravity's folder of programs is writable
+        write.append(kept_file)
     # `srt` makes these writable for every command; the rule does not.
     shared = Path(os.path.realpath('/tmp')) / 'claude'
     if inside(temporary, shared):
@@ -403,7 +403,7 @@ def policy(family, config, settings, home, root, found, temporary):
     return {
         'network': {'allowedDomains': [host for host in hosts if host not in PUSH_HOSTS],
                     'deniedDomains': sorted(PUSH_HOSTS), 'allowUnixSockets': [], 'allowAllUnixSockets': False,
-                    'allowLocalBinding': agy},  # the CLI serves itself on a local port
+                    'allowLocalBinding': True},  # tests start local servers; the Antigravity CLI is one
         'filesystem': {'denyRead': list(map(str, hidden)), 'allowRead': list(map(str, readable)),
                        'allowWrite': list(dict.fromkeys(map(str, write))), 'denyWrite': list(map(str, deny))},
         'allowAppleEvents': False, 'enableWeakerNetworkIsolation': False, 'enableWeakerNestedSandbox': False,
@@ -534,7 +534,7 @@ class Run:
     def __init__(self):
         self.prefix, self.env, self.name, self.lock, self.temporary = [], {}, None, None, None
         self.policy = None  # kept for the setup preview
-        self.helper, self.kept = None, None
+        self.kept_file, self.kept, self.mode = None, None, 0o600
 
     def start(self, family, argv, env, settings):
         home, root = dr.account_home(), dr.consent_root()
@@ -564,9 +564,16 @@ class Run:
                     'TMPPREFIX': str(temporary / 'zsh')}  # zsh keeps here documents in /tmp otherwise
         if SYSTEM_ROOTS.is_file():
             self.env['SSL_CERT_FILE'] = str(SYSTEM_ROOTS)
+        if family == 'codex':
+            # Its databases hold what later sessions read (memories, goals, a queue), so each run gets its own.
+            (temporary / 'codex').mkdir(mode=0o700)
+            self.env['CODEX_SQLITE_HOME'] = str(temporary / 'codex')
         shell = SHELL
+        if family in KEPT_FILE:
+            self.kept_file = config / KEPT_FILE[family]
+            self.kept = small_file(self.kept_file)
+            self.mode = 0o700 if family == 'antigravity' else 0o600
         if family == 'antigravity':
-            self.kept, self.helper = small_file(config / AGY_HELPER), config / AGY_HELPER
             shell += AGY_SHELL
         (temporary / 'shell').write_text(shell)
         (temporary / '.zshenv').write_text('unset ZDOTDIR\n[ ! -r "$HOME/.zshenv" ] || . "$HOME/.zshenv"\n' + shell)
@@ -580,26 +587,26 @@ class Run:
             raise ValueError('policy refused')
         self.prefix = [srt, *options, *MARK, *inner]
 
-    def restore_helper(self):
-        """Put back the helper other Antigravity sessions run, unless the run left it as it was."""
-        path, self.helper = self.helper, None
+    def restore_file(self):
+        """Put back the file other sessions of the program read, unless the run left it as it was."""
+        path, self.kept_file = self.kept_file, None
         if path is None or small_file(path) == self.kept:
             return
         if path.is_dir() and not path.is_symlink():
             shutil.rmtree(path)
         if self.kept is None:
-            path.unlink(missing_ok=True)  # the CLI writes it again in its next session
+            path.unlink(missing_ok=True)  # the program writes it again in its next session
             return
-        new = path.with_name('agentapi.' + secrets.token_hex(8))
-        with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o700), 'wb') as stream:
+        new = path.with_name(path.name + '.' + secrets.token_hex(8))
+        with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, self.mode), 'wb') as stream:
             stream.write(self.kept)
         os.replace(new, path)
 
     def close(self):
         try:
-            self.restore_helper()
+            self.restore_file()
         except OSError:
-            print('delegate_env: could not put back ' + AGY_HELPER, file=sys.stderr)
+            print('delegate_env: could not put back a file the run changed in its config folder', file=sys.stderr)
         if self.name is not None:
             try:
                 with dr.data_folder(STATE, private=True) as folder:

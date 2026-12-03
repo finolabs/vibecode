@@ -265,12 +265,13 @@ class SharedSandboxTest(SandboxFixture):
         self.assertEqual(set(network['allowedDomains']),
                          {'api.github.com', 'api.openai.com', 'chatgpt.com', 'auth.openai.com', 'proxy.example.com'})
         self.assertEqual((network['allowUnixSockets'], network['allowAllUnixSockets'], network['allowLocalBinding']),
-                         ([], False, False))
+                         ([], False, True))
         common, codex = self.main / '.git', self.home / '.codex'
         temporary, = [path for path in files['allowWrite'] if '/fnl-run-' in path]
         self.assertEqual(set(files['allowWrite']) - {temporary}, set(map(str, (
             self.worktree, common, self.root / 'logs', self.root / 'state/review-posting', self.root / 'heavy.lock',
-            codex / 'sessions', codex / 'archived_sessions', codex / 'log', codex / 'cache', extra))))
+            codex / 'sessions', codex / 'archived_sessions', codex / 'log', codex / 'cache',
+            codex / 'installation_id', extra))))
         own = common / 'worktrees/task'
         for path in (common / 'hooks', common / 'config', common / 'config.worktree', common / 'modules',
                      common / 'commondir', common / 'gitdir', codex / 'auth.json', self.worktree / '.claude',
@@ -311,9 +312,9 @@ class SharedSandboxTest(SandboxFixture):
         self.assertNotIn(str(self.home / '.claude'), claude['filesystem']['denyRead'])
         agy = self.policy(str(self.bin / 'agy'), '-p', 'a brief', family='antigravity')
         self.assertIn('cloudcode-pa.googleapis.com', agy['network']['allowedDomains'])
-        # Only the Antigravity CLI gets a local port and a terminal; no family gets the certificate service.
-        for body, expected in ((claude, False), (agy, True)):
-            self.assertEqual((body['network']['allowLocalBinding'], body['allowPty']), (expected, expected))
+        # Every family may use local ports, only the Antigravity CLI a terminal, and none the certificate service.
+        for body, terminal in ((claude, False), (agy, True)):
+            self.assertEqual((body['network']['allowLocalBinding'], body['allowPty']), (True, terminal))
             self.assertFalse(body['enableWeakerNetworkIsolation'] or body['allowAppleEvents'])
         self.assertIn(str(self.home / '.gemini/antigravity-cli/log'), agy['filesystem']['allowWrite'])
         self.assertIn(str(self.home / '.gemini/settings.json'), agy['filesystem']['denyWrite'])
@@ -362,6 +363,17 @@ class SharedSandboxTest(SandboxFixture):
                                  ['agentapi', 'other'] if before else ['other'])
                 if before:
                     self.assertTrue(os.access(helper, os.X_OK))
+
+    def test_codex_gets_databases_of_its_own_and_its_installation_id_back(self):
+        self.config()
+        identity = self.home / '.codex/installation_id'
+        identity.write_text('one')
+        self.script(self.bin / 'codex', '#!{python}\nimport json, os\nfolder = os.environ["CODEX_SQLITE_HOME"]\n'
+                    'json.dump([os.path.isdir(folder), os.path.dirname(folder) == os.environ["TMPDIR"]], open({here!r} + "/shown", "w"))\n'
+                    'open(' + repr(str(identity)) + ', "w").write("two")\n')
+        self.assertEqual(self.run_wrapper(*self.codex()), (0, ''))
+        self.assertEqual(json.loads((self.base / 'shown').read_text()), [True, True])
+        self.assertEqual((identity.read_text(), stat.S_IMODE(identity.stat().st_mode)), ('one', 0o600))
 
     def test_a_wrapped_run_finds_the_system_roots_and_antigravitys_shells_the_sandbox_proxy(self):
         roots = self.base / 'cert.pem'
