@@ -366,7 +366,11 @@ class ParallelSlotsTest(unittest.TestCase):
                     '{"id":"x","event":"start","agent":"codex"}\n'
                     '{"id":"x","event":"start","agent":"claude"}',
                     '{"id":"x","event":"start","agent":"codex","project":"a"}\n'
-                    '{"id":"x","event":"start","agent":"codex","project":"b"}'):
+                    '{"id":"x","event":"start","agent":"codex","project":"b"}',
+                    # A repeated key hides one value from the reader (round 19 of PR 418).
+                    '{"id":"x","event":"start","agent":"codex","agent":"claude"}',
+                    '{"id":"x","event":"finish","event":"start","agent":"codex"}',
+                    '{"id":"x","event":"ended","id":"y"}'):
             self.write('ledger.jsonl', raw)
             self.assertEqual(self.command('status'), (3, 'unknown\n'))
 
