@@ -24,7 +24,7 @@ Status: accepted; release pull request, to be set to released once tagged; a rea
 | 451 | Route a review to the higher model that holds its role, through one shared model-choice module. |
 | 452 | Set up the shared sandbox from `/setup delegation`, with a preview, a check and one confirmed Antigravity desktop command. |
 | 453 | Give Claude Code, Codex and the Antigravity CLI their launch forms inside the sandbox, `gh` and posting included, each with a recorded real run. |
-| 454 | Close small follow-ups: a posted review needs its head, review routing says why it cannot route, the heavy-job gate ignores redirections, and a delegated run gets its own line while the user is away. |
+| 454 | Close small follow-ups: a posted review needs its head, review routing says why it cannot route, and a delegated run gets its own line while the user is away. |
 
 ## Drift review
 
@@ -79,3 +79,4 @@ Checked every pull request from 436 through 454 against the current files. Where
 - Revisit the low-risk lane evaluation in `evals/quality-review-gate-low-risk-lane/` against review kinds.
 - `afk.py check` reads a brief's prose as commands, so a sentence such as "...; security approved" answers `floor`. The advisor text says to reword it (454).
 - Since 2026-12-03 every `pull_request_target` run of this repository's `Merge check` workflow ends in `startup_failure`, with no change to its triggers; the cause is not established. The `workflow_run` and `issue_comment` triggers still post the status, so it is late, not missing, after a push.
+- The heavy-job gate counts a redirection (`2>&1`, `> file`) as a test module, so two modules with redirected output are refused. Two corrections in 454 each left a gap and were taken out. Run two modules without a redirection, or through `heavy_run.py`.
