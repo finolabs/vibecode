@@ -1317,6 +1317,10 @@ class LocalEvidenceTest(unittest.TestCase):
         self.assertEqual(run("--kind", "ui,security,code")[1], ["claude agent capability-one-run-two-comments"] * 2 + ["claude agent capability"])
         for value in ("code,code", "code,other", "", "both,ui"):
             self.assertEqual(run("--kind", value)[0], 2)
+        for base, reason in (("origin/main", "full ref name"), ("refs/heads/missing", "cannot route")):
+            code, lines, error = run("--base", base)
+            self.assertEqual((code, lines), (2, []))
+            self.assertIn(reason, error)
         row = ("codex", "headless", "assigned-higher-model", "codex", "gpt-6.2-astra", "effort=high")
         with mock.patch.object(route, "route", return_value=[row]) as routed:
             code, lines, _ = run("--kind", "code", "--security-trigger", "--level", "4", "--coordinator", "codex")
@@ -1382,6 +1386,12 @@ class RoundCapTest(unittest.TestCase):
                     dr.write_data("host.md", (host() + configured).encode())
                     self.assertEqual(route.main(self.args + scope), code)
                     self.assertEqual(out.getvalue().splitlines(), [line])
+            # The cap answers before the base is looked at.
+            dr.write_data("host.md", host().encode())
+            bare = [word for index, word in enumerate(self.args) if "--base" not in self.args[max(index - 1, 0):index + 1]]
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(route.main(bare), 1)
+            self.assertEqual(out.getvalue(), "round cap: 2/2\n")
 
     def test_round_cap_refuses_to_route_with_a_full_comment_page(self):
         dr.write_data("host.md", host().encode())

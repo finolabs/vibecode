@@ -220,14 +220,20 @@ def parallel_words(families=ALL_FAMILIES):
 AWAY_LINE = ('Away mandate active: never ask or wait for the user; afk "Decide" settles it. Before other work, load the '
              'afk lease rules and run afk.py goal for this repository. Run afk.py lease commands alone as python3 -I '
              '<its absolute path> <command> [args]: no shell variable, ;, quote or other shell syntax.\n')
+# A delegated run (`delegate_env.py` passes FNL_DISPATCH_ID) holds one brief, not the lease: its coordinator checks
+# actions, and in the run's own sandbox `afk.py` cannot read the lease and answers Tier 3 for everything.
+AWAY_RUN_LINE = ('Away mandate active, and this is a delegated run: follow its brief and never ask or wait for the user. '
+                 'Do not load the afk lease rules or run afk.py: the coordinator that started the run does that.\n')
 
 
 def away_line():
-    """The fixed away line only while a valid, unexpired lease exists; it reads nothing else and prints no content."""
+    """The fixed away line, or the one for a delegated run, only while a valid, unexpired lease exists; it reads nothing else and prints no content."""
     try:
         import time
         import away_lease
-        return AWAY_LINE if away_lease.live_lease(time.time()) is not None else ""
+        if away_lease.live_lease(time.time()) is None:
+            return ""
+        return AWAY_RUN_LINE if os.environ.get("FNL_DISPATCH_ID") else AWAY_LINE
     except Exception:
         return ""
 

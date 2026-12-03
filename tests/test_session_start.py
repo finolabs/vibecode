@@ -636,6 +636,16 @@ class StateBlockTest(SyntheticStateTest):
                     self.assertEqual(hook.main(), 0)
                 self.assertEqual(out.getvalue().count(self.AWAY), 1)
 
+    def test_a_delegated_run_is_told_to_follow_its_brief_under_a_lease(self):
+        # 04/12/2026: a Codex review got the coordinator's line, could not read the lease in its sandbox and stopped.
+        current = time.time()
+        self.write_lease(current - 60, current + 3600)
+        with mock.patch.dict(os.environ, {"FNL_DISPATCH_ID": "d20261204-020002-ad87"}):
+            state = self.state()
+        self.assertNotIn(self.AWAY, state)
+        self.assertEqual(state.count("Away mandate"), 1)
+        self.assertIn("this is a delegated run: follow its brief", state)
+
     def test_no_live_away_lease_adds_nothing(self):
         current = time.time()
         baseline = self.state()
