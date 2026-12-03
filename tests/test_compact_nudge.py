@@ -88,8 +88,8 @@ class CompactNudgeTest(unittest.TestCase):
     def mark_folder(self):
         return self.home / ".finolabs/vibecode/state/compaction-nudge"
 
-    def mark(self):
-        return self.mark_folder() / cn.hashlib.sha256(SESSION.encode()).hexdigest()[:16]
+    def mark(self, session=SESSION):
+        return self.mark_folder() / cn.hashlib.sha256(session.encode()).hexdigest()[:16]
 
     # Bands and reset
 
@@ -410,12 +410,14 @@ class CompactNudgeTest(unittest.TestCase):
     def test_the_mark_at_the_change_of_base(self):
         # The nine cases of the spec's table: the mark left by the assumed base, then the window's band.
         for before, expected in ((100000, (None, 83, 93)), (330000, (None, None, 93)), (370000, (None, 83, None))):
-            for window, percent in zip((WINDOW, 480000, 430000), expected):
+            for window, percent, mark in zip((WINDOW, 480000, 430000), expected, ("0", "80", "90")):
                 with self.subTest(before=before, window=window):
                     session = f"{before}-{window}"
                     printed = [cn.decide(session, used, cn.base({}, [], window, used)[0])
                                for used in (before, 400000, 400000)]
                     self.assertEqual(printed[1:], [percent, None])
+                    stored = self.mark(session)
+                    self.assertEqual(stored.read_text() if stored.exists() else "0", mark)
 
     def test_past_the_assumed_size_with_an_unknown_window_prints_nothing(self):
         self.settings("user", {"autoCompactWindow": "auto"})

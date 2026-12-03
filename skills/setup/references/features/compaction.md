@@ -6,10 +6,10 @@ Every question follows [interview.md](../interview.md): native question tool, ne
 
 ## Native threshold (Claude Code, Codex)
 
-Beginner and Quick open this too. Before asking, say that without a limit, or on `auto`, Claude Code's `tidy` nudge assumes 400K, since no hook can read the real size (Codex: 90% of the window).
+Beginner and Quick open this too. First say: with no limit or on `auto`, Claude Code's `tidy` nudge assumes 400K, unless the window is smaller or a percent override is set (Codex: 90% of the window).
 Ask: "Choose when Claude Code or Codex shortens a long conversation to make room?"
 Yes: Choose a limit measured in tokens, small pieces of text, and where it applies; a separate approval follows before host settings change. Preparation stays local.
-No: Leave conversation settings unchanged; Claude Code's reminder to save work first assumes 400,000 tokens. Ask later.
+No: Leave conversation settings unchanged; Claude Code's reminder to save work usually assumes 400,000 tokens. Ask later.
 Undo: Cancel before applying; after applying, approve a removal plan.
 Choices: "Yes, choose a limit" / "No, keep current settings".
 After a clear yes, recheck the installed host's documented control from `tidy` "Context pressure". For Claude Code, ask: "Where should this limit apply?" Choices: "Every repository (user scope)" / "This repository only", none preselected. User scope writes the account's settings.json (every repository of that install); this repository writes its untracked `.claude/settings.local.json`, this machine only, overriding the user value there (managed settings win). Codex: user scope only. The answer picks the preview; the save approval still decides (advisory, agent judgment).
