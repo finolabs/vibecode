@@ -59,7 +59,9 @@ raise SystemExit(3)
 '''
 
 
-class SharedSandboxTest(unittest.TestCase):
+class SandboxFixture(unittest.TestCase):
+    """A synthetic home, checkout, agents and `srt`; `test_sandbox_setup.py` uses it too."""
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -136,10 +138,11 @@ class SharedSandboxTest(unittest.TestCase):
         self.assertEqual(row['args'][3:], [*sp.MARK, *command])
         return row['policy']
 
-    def assert_refused(self, *command, family='codex'):
+    def assert_refused(self, *command, family='codex', options=()):
         """Nothing starts, one fixed line says so, and nothing of the sandbox is left behind."""
         before = self.rows('agent')
-        self.assertEqual(self.run_wrapper(*(command or self.codex()), family=family), (125, UNAVAILABLE))
+        self.assertEqual(self.run_wrapper(*(command or self.codex()), family=family, options=options),
+                         (125, UNAVAILABLE))
         self.assertEqual(self.rows('agent'), before)
         self.assert_clean()
 
@@ -148,6 +151,8 @@ class SharedSandboxTest(unittest.TestCase):
         self.assertEqual(list(folder.iterdir()) if folder.exists() else [], [])
         self.assertEqual(list(self.base.glob('fnl-run-*')), [])
 
+
+class SharedSandboxTest(SandboxFixture):
     # 1. Off
 
     def test_off_runs_the_argv_unchanged(self):
@@ -173,6 +178,11 @@ class SharedSandboxTest(unittest.TestCase):
             'home shorthand': lambda: self.config('- Extra read-denied: ~/private\n'),
             'two runtimes': lambda: self.config(srt=f'{self.srt}, {self.base}/other'),
             'parent folder': lambda: self.config('- Extra writable: /usr/../etc\n'),
+            'one desktop path': lambda: self.config(f'- Antigravity desktop: {self.agybird}/desktop.mjs\n'),
+            'another desktop program': lambda: self.config(
+                f'- Antigravity desktop: {self.bin}/runner, {self.agybird}/desktop.mjs\n'),
+            'another desktop script': lambda: self.config(
+                f'- Antigravity desktop: {self.bin}/node, {self.agybird}/companion.mjs\n'),
         }
         for name, change in cases.items():
             with self.subTest(name):
@@ -325,6 +335,15 @@ class SharedSandboxTest(unittest.TestCase):
         self.assert_refused(str(self.bin / 'codexother'), 'exec', '-s', 'read-only')
         files = self.policy(options=('--codex-home', str(finos)))['filesystem']
         self.assertIn(str(finos / 'sessions'), files['allowWrite'])
+        # A folder the quota config does not record would be writable without the path checks knowing it.
+        other = self.home / 'other-home'
+        other.mkdir(mode=0o700)
+        self.assert_refused(*self.codex(), options=('--codex-home', str(other)))
+        self.assert_refused('claude', '-p', family='claude', options=('--claude-config-dir', str(other)))
+        # A named install with another home: the policy would be for one and the child would use the other.
+        for folder, code in ((self.home / '.codex', 125), (finos, 3)):
+            self.assertEqual(self.run_wrapper(str(self.bin / 'codexfinos'), 'exec',
+                                              options=('--codex-home', str(folder)))[0], code)
 
     def test_a_listed_push_host_is_never_allowed(self):
         self.config('- Network: github.com, www.github.com, ssh.github.com, pypi.org\n')
@@ -554,6 +573,183 @@ class SharedSandboxTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             sp.covers('antigravity', ['timeout', '--', '60', companion, '--via', 'desktop'])
         self.assertTrue(sp.covers('antigravity', ['timeout', '--', '60', companion, '--via', 'cli', '--', '--via', 'desktop']))
+
+    def test_only_the_confirmed_desktop_command_starts_outside_the_sandbox(self):
+        node, desktop = str(self.bin / 'node'), str(self.agybird / 'desktop.mjs')
+        self.config(f'- Antigravity desktop: {node}, {desktop}\n')
+        command = [node, desktop, '--mode', 'read', 'the task']
+        self.assertEqual(self.run_wrapper(*command, family='antigravity'), (3, ''))
+        self.assertEqual(self.rows('agent')[-1]['argv'], command)
+        link = self.base / 'node-link'
+        link.symlink_to(node)
+        for other in (['/usr/bin/perl', '-e', 'exec @ARGV', *command], ['timeout', '60', *command],
+                      ['/usr/bin/env', *command], [desktop, '--mode', 'read'], ['node', *command[1:]],
+                      [str(link), *command[1:]], [node, '--import=x', *command[1:]],
+                      [node, str(self.agybird / 'companion.mjs'), 'task', '--via', 'desktop'],
+                      [node, desktop + '/../desktop.mjs']):
+            with self.subTest(command=other):
+                before = self.rows('agent')
+                self.assertEqual(self.run_wrapper(*other, family='antigravity'), (125, 'delegate_env: refused\n'))
+                self.assertEqual(self.rows('agent'), before)
+        self.assertEqual(self.rows('srt'), [])
+        # The same command is an ordinary covered run for another family.
+        self.assertEqual(self.run_wrapper(*command, family='codex'), (125, UNAVAILABLE))
+        with mock.patch.object(sp, 'PLATFORMS', ()):
+            self.assert_refused(*command, family='antigravity')
+
+    def test_the_confirmed_desktop_command_gets_only_the_basic_variables(self):
+        node, desktop = str(self.bin / 'node'), str(self.agybird / 'desktop.mjs')
+        self.config(f'- Antigravity desktop: {node}, {desktop}\n',
+                    before='## Delegate environment\n- antigravity: AGYBIRD_DESKTOP_BRIDGE\n\n')
+        self.source['AGYBIRD_DESKTOP_BRIDGE'] = str(self.worktree / 'bridge.mjs')
+        names = lambda *command: (self.run_wrapper(*command, family='antigravity'), self.rows('agent')[-1]['names'])[1]
+        self.assertNotIn('AGYBIRD_DESKTOP_BRIDGE', names(node, desktop))
+        self.assertIn('AGYBIRD_DESKTOP_BRIDGE', names(str(self.bin / 'agy')))
+
+    def test_a_desktop_command_an_earlier_run_could_have_rewritten_is_refused(self):
+        node, desktop = self.bin / 'node', self.agybird / 'desktop.mjs'
+        line = f'- Antigravity desktop: {node}, {desktop}\n'
+        command = [str(node), str(desktop)]
+        self.config(line)
+        self.assertEqual(self.run_wrapper(*command, family='antigravity'), (3, ''))
+        # The folder the script imports from, and the Node folder, as another run's writable folder.
+        for folder in (self.agybird / 'lib', self.agybird.parent, self.bin):
+            with self.subTest(folder=folder):
+                self.config(line + f'- Extra writable: {folder}\n')
+                self.assert_refused(*command, family='antigravity')
+        self.config(line)
+        git = self.bin / 'git'
+        self.script(git, '#!{python}\n')
+        for path, mode in ((desktop, 0o775), (desktop, 0o757), (node, 0o757), (node, 0o775), (git, 0o775),
+                           (self.bin, 0o775), (self.agybird, 0o777)):
+            with self.subTest(path=path, mode=oct(mode)):
+                path.chmod(mode)
+                self.assert_refused(*command, family='antigravity')
+                path.chmod(0o755)
+        for repository in (self.agybird.parent, self.bin):
+            (repository / '.git').mkdir()
+            self.assert_refused(*command, family='antigravity')
+            (repository / '.git').rmdir()
+        # `git`, which the script starts by name.
+        planted = self.worktree / 'bin'
+        self.source['PATH'] = f'{planted}:{self.source["PATH"]}'
+        self.assert_refused(*command, family='antigravity')
+        self.source['PATH'] = self.source['PATH'].split(':', 1)[1]
+        moved = desktop.with_name('moved.mjs')
+        desktop.rename(moved)
+        desktop.symlink_to(moved)
+        self.assert_refused(*command, family='antigravity')
+
+    def test_code_a_recorded_script_loads_is_checked_too(self):
+        desktop = self.agybird / 'desktop.mjs'
+        self.config(f'- Antigravity desktop: {self.bin}/node, {desktop}\n')
+        outside = self.base / 'elsewhere.mjs'
+        outside.write_text('')
+        for folder, run in ((self.agybird / 'lib', lambda: self.assert_refused(str(self.bin / 'node'), str(desktop),
+                                                                              family='antigravity')),
+                            (self.srt.parent / 'lib', self.assert_refused)):
+            folder.mkdir()
+            module = folder / 'module.mjs'
+            module.write_text('')
+            for change in (lambda: module.chmod(0o664), lambda: folder.chmod(0o775),
+                           lambda: (module.unlink(), module.symlink_to(outside))):
+                with self.subTest(folder=folder):
+                    change()
+                    run()
+                    folder.chmod(0o755)
+                    if not module.is_symlink():
+                        module.chmod(0o644)
+            # A link that leaves the folder and comes back.
+            hop = self.base / 'hop'
+            hop.unlink(missing_ok=True)
+            hop.symlink_to(folder.parent / ('srt' if folder.parent == self.srt.parent else 'desktop.mjs'))
+            module.unlink()
+            module.symlink_to(hop)
+            run()
+            module.unlink()
+            module.symlink_to(folder.parent / ('srt' if folder.parent == self.srt.parent else 'desktop.mjs'))
+        self.assertEqual(self.run_wrapper(str(self.bin / 'node'), str(desktop), family='antigravity'), (3, ''))
+        self.policy()
+
+    def test_every_link_on_the_way_to_a_program_counts(self):
+        self.config()
+        real = self.source['PATH']
+        shared = self.base / 'shared'
+        shared.mkdir()
+        (shared / 'bin').symlink_to(self.bin)
+        (self.base / 'alias').symlink_to(shared / 'bin')
+        self.source['PATH'] = f'{self.base}/alias:{real}'
+        self.policy()
+        # The link in the middle lies where a run can write, though both ends do not.
+        self.config(f'- Extra writable: {shared}\n')
+        self.assert_refused()
+        self.config()
+        # A root-owned shared folder, as /tmp is: another user's link, and a name that is still free.
+        lstat, owner = os.lstat, [os.getuid()]
+
+        def seen(path, **kwargs):
+            info = lstat(path, **kwargs)
+            fields = list(info)
+            if Path(path) == shared:
+                fields[0], fields[4] = stat.S_IFDIR | 0o1777, 0
+            elif Path(path) == shared / 'bin':
+                fields[4] = owner[0]
+            return os.stat_result(fields)
+        with mock.patch.object(sp.os, 'lstat', side_effect=seen):
+            reached = sp.steps(f'{self.base}/alias')
+            self.assertEqual([item for item in reached if item in (f'{self.base}/alias', f'{shared}/bin')],
+                             [f'{self.base}/alias', f'{shared}/bin'])
+            self.assertEqual(reached[-1], str(self.bin))
+            owner[0] += 1
+            with self.assertRaises(ValueError):
+                sp.steps(f'{self.base}/alias')
+            (shared / 'own').mkdir()
+            (self.base / 'hop').symlink_to('shared/own/../free')
+            # A free name in it, the same after a `..`, and the shared folder itself as the place to search.
+            for path in (f'{shared}/free/bin', f'{shared}/own/../free/bin', f'{self.base}/hop', str(shared)):
+                with self.subTest(path=path), self.assertRaises(ValueError):
+                    sp.steps(path)
+            sp.steps(f'{shared}/own')
+            # A script straight in it: others can add what the script loads.
+            script = shared / 'srt'
+            self.script(script, '#!{python}\n')
+            with self.assertRaisesRegex(ValueError, 'add a name'):
+                sp.check_file(script, shared, [])
+        self.assertEqual(sp.steps(f'{shared}/free/bin')[-1], f'{shared}/free/bin')
+
+    def test_a_link_of_another_user_in_a_code_folder_is_refused(self):
+        folder = self.base / 'package'
+        folder.mkdir()
+        (folder / 'real.mjs').write_text('')
+        link = folder / 'module.mjs'
+        link.symlink_to('real.mjs')
+        sp.check_tree(folder)
+        lstat = os.lstat
+
+        def seen(path, **kwargs):
+            fields = list(lstat(path, **kwargs))
+            if Path(path) == link:
+                fields[4] = os.getuid() + 1
+            return os.stat_result(fields)
+        with mock.patch.object(sp.os, 'lstat', side_effect=seen), self.assertRaises(ValueError):
+            sp.check_tree(folder)
+
+    def test_a_folder_left_again_with_dots_still_counts(self):
+        (self.base / 'run/sub').mkdir(parents=True)
+        self.source['PATH'] = f'{self.base}/run/sub/../../bin:{self.source["PATH"]}'
+        self.config()
+        self.policy()
+        self.config(f'- Extra writable: {self.base}/run\n')
+        self.assert_refused()
+
+    def test_a_program_another_familys_run_could_plant_is_not_run(self):
+        self.config()
+        for folder in (self.home / '.claude/cache', self.home / '.gemini/antigravity-cli/cache', self.root / 'logs'):
+            with self.subTest(folder=folder):
+                path = self.source['PATH']
+                self.source['PATH'] = f'{folder}/bin:{path}'
+                self.assert_refused()
+                self.source['PATH'] = path
 
     def test_the_antigravity_cli_runners_are_wrapped_and_zcode_is_not(self):
         self.config()

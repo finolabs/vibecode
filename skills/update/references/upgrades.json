@@ -741,6 +741,12 @@
           "id": "0.3.6/higher-model-reviews",
           "kind": "info",
           "text": "A higher model may now review a lower model of its own family. To route reviews to it, give an install the review role and pin the model in /setup delegation; else another family reviews."
+        },
+        {
+          "id": "0.3.6/shared-sandbox",
+          "kind": "setup",
+          "text": "Optional, macOS: rerun /setup delegation to run delegated agents inside one shared sandbox. You install srt yourself; setup shows the limits first. Off by default. /setup doctor reports its state.",
+          "setup": "/setup delegation"
         }
       ]
     }

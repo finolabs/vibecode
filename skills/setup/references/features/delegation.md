@@ -15,7 +15,7 @@ Undo: Restore the previous sections or edit them through setup.
 Choices: "Yes, save the helper settings" / "No, leave the file unchanged".
 Create the remaining config from `delegate`'s `references/host-template.md`, preserving the scan section byte for byte, and fill: how this computer invokes the present agents, which agents may coordinate and which delegates each can reach, the heavy-job limits (load, free memory, wait cap and maximum run time), and the durable folder for briefs and logs. Leave unknown commands as questions in the file rather than guesses.
 
-Offer [load guard](../load-guard.md). On Claude Code, [heavy-job gate](../heavy-gate.md).
+Offer [load guard](../load-guard.md), then [shared sandbox](../sandbox.md). On Claude Code, [heavy-job gate](../heavy-gate.md).
 Ask as free text, inside the repository being set up: "How many agent runs may work at the same time in this repository?"
 Recommend a small number such as 3 to start; accept an integer from 1 to 32; without an answer the repository keeps the default of 3. Explain that runs of the same family share quota pools, that the limit counts only this repository and that other repositories keep their own.
 Then ask as optional free text: "Any per-family caps for claude, codex or antigravity in this repository? Leave blank for the total limit only."
@@ -32,7 +32,7 @@ No: Keep the default none for this setup; an existing section stays unchanged un
 Undo: Remove approved names or set that family to none in the section.
 Choices: "Yes, choose setting names" / "No, pass no new settings".
 
-Default none; neutral Yes and No, none preselected. After Yes ask for names only, never values or source files.
+Default none. After Yes ask for names only, never values or source files.
 Validate each name against `^[A-Z][A-Z0-9_]{0,63}$`; refuse duplicates and loader/interpreter/proxy controls
 (`LD_*`, `DYLD_*`, `BASH_ENV`, `ENV`, `NODE_OPTIONS`, `PYTHON*`, `PERL5*`, `RUBY*`, `GIT_*`, `*_PROXY`, `SSL_CERT_*`,
 `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `NODE_TLS_REJECT_UNAUTHORIZED`,
