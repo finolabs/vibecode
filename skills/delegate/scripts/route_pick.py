@@ -271,6 +271,9 @@ def choice(agent, model, kind, level, work_type=None, retry=False):
     name = "zcode" if agent.startswith("zcode") else family(agent)
     if model == "app":
         return "app", "app", "matrix-model,app-effort", False
+    if model == "default" and name == "antigravity":
+        # The host's own default model: no model id to suffix, and its quota is judged like `app` (every pool).
+        return "default", "none", "matrix-model,no-effort-flag", False
     excluded = bool(model) and bool(EXCLUDED.search(model) or (model == LUNA and kind != "mechanical"))
     found = cell(name, kind, work_type, level)
     if found is None:

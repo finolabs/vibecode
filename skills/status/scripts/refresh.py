@@ -460,7 +460,7 @@ def quota_meters():
                     unverified=stale, floor=weekly,
                     # The reading's own value against the floor, as quota_probe.quota_state compares it (never a
                     # display rounding); a stale reading counts for nothing there, so it is never marked.
-                    below_floor=bool(weekly and not stale and Decimal(repr(round(float(value), 8))) * 100 < weekly
+                    below_floor=bool(weekly and not stale and Decimal(repr(float(value))) * 100 < weekly
                                      and reset and reset > current)))
         meters.append(dict(agent=family, pools=pools))
     return meters
