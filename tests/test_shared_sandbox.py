@@ -59,7 +59,9 @@ raise SystemExit(3)
 '''
 
 
-class SharedSandboxTest(unittest.TestCase):
+class SandboxFixture(unittest.TestCase):
+    """A synthetic home, checkout, agents and `srt`; `test_sandbox_setup.py` uses it too."""
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -148,6 +150,8 @@ class SharedSandboxTest(unittest.TestCase):
         self.assertEqual(list(folder.iterdir()) if folder.exists() else [], [])
         self.assertEqual(list(self.base.glob('fnl-run-*')), [])
 
+
+class SharedSandboxTest(SandboxFixture):
     # 1. Off
 
     def test_off_runs_the_argv_unchanged(self):
@@ -173,6 +177,11 @@ class SharedSandboxTest(unittest.TestCase):
             'home shorthand': lambda: self.config('- Extra read-denied: ~/private\n'),
             'two runtimes': lambda: self.config(srt=f'{self.srt}, {self.base}/other'),
             'parent folder': lambda: self.config('- Extra writable: /usr/../etc\n'),
+            'one desktop path': lambda: self.config(f'- Antigravity desktop: {self.agybird}/desktop.mjs\n'),
+            'another desktop program': lambda: self.config(
+                f'- Antigravity desktop: {self.bin}/runner, {self.agybird}/desktop.mjs\n'),
+            'another desktop script': lambda: self.config(
+                f'- Antigravity desktop: {self.bin}/node, {self.agybird}/companion.mjs\n'),
         }
         for name, change in cases.items():
             with self.subTest(name):
@@ -554,6 +563,69 @@ class SharedSandboxTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             sp.covers('antigravity', ['timeout', '--', '60', companion, '--via', 'desktop'])
         self.assertTrue(sp.covers('antigravity', ['timeout', '--', '60', companion, '--via', 'cli', '--', '--via', 'desktop']))
+
+    def test_only_the_confirmed_desktop_command_starts_outside_the_sandbox(self):
+        node, desktop = str(self.bin / 'node'), str(self.agybird / 'desktop.mjs')
+        self.config(f'- Antigravity desktop: {node}, {desktop}\n')
+        command = [node, desktop, '--mode', 'read', 'the task']
+        self.assertEqual(self.run_wrapper(*command, family='antigravity'), (3, ''))
+        self.assertEqual(self.rows('agent')[-1]['argv'], command)
+        link = self.base / 'node-link'
+        link.symlink_to(node)
+        for other in (['/usr/bin/perl', '-e', 'exec @ARGV', *command], ['timeout', '60', *command],
+                      ['/usr/bin/env', *command], [desktop, '--mode', 'read'], ['node', *command[1:]],
+                      [str(link), *command[1:]], [node, '--import=x', *command[1:]],
+                      [node, str(self.agybird / 'companion.mjs'), 'task', '--via', 'desktop'],
+                      [node, desktop + '/../desktop.mjs']):
+            with self.subTest(command=other):
+                before = self.rows('agent')
+                self.assertEqual(self.run_wrapper(*other, family='antigravity'), (125, 'delegate_env: refused\n'))
+                self.assertEqual(self.rows('agent'), before)
+        self.assertEqual(self.rows('srt'), [])
+        # The same command is an ordinary covered run for another family.
+        self.assertEqual(self.run_wrapper(*command, family='codex'), (125, UNAVAILABLE))
+        with mock.patch.object(sp, 'PLATFORMS', ()):
+            self.assert_refused(*command, family='antigravity')
+
+    def test_a_desktop_command_an_earlier_run_could_have_rewritten_is_refused(self):
+        node, desktop = self.bin / 'node', self.agybird / 'desktop.mjs'
+        line = f'- Antigravity desktop: {node}, {desktop}\n'
+        command = [str(node), str(desktop)]
+        self.config(line)
+        self.assertEqual(self.run_wrapper(*command, family='antigravity'), (3, ''))
+        # The folder the script imports from, and the Node folder, as another run's writable folder.
+        for folder in (self.agybird / 'lib', self.agybird.parent, self.bin):
+            with self.subTest(folder=folder):
+                self.config(line + f'- Extra writable: {folder}\n')
+                self.assert_refused(*command, family='antigravity')
+        self.config(line)
+        for path, mode in ((desktop, 0o775), (desktop, 0o757), (node, 0o757), (self.agybird, 0o777)):
+            with self.subTest(path=path, mode=oct(mode)):
+                path.chmod(mode)
+                self.assert_refused(*command, family='antigravity')
+                path.chmod(0o755)
+        for repository in (self.agybird.parent, self.bin):
+            (repository / '.git').mkdir()
+            self.assert_refused(*command, family='antigravity')
+            (repository / '.git').rmdir()
+        # `git`, which the script starts by name.
+        planted = self.worktree / 'bin'
+        self.source['PATH'] = f'{planted}:{self.source["PATH"]}'
+        self.assert_refused(*command, family='antigravity')
+        self.source['PATH'] = self.source['PATH'].split(':', 1)[1]
+        moved = desktop.with_name('moved.mjs')
+        desktop.rename(moved)
+        desktop.symlink_to(moved)
+        self.assert_refused(*command, family='antigravity')
+
+    def test_a_program_another_familys_run_could_plant_is_not_run(self):
+        self.config()
+        for folder in (self.home / '.claude/cache', self.home / '.gemini/antigravity-cli/cache', self.root / 'logs'):
+            with self.subTest(folder=folder):
+                path = self.source['PATH']
+                self.source['PATH'] = f'{folder}/bin:{path}'
+                self.assert_refused()
+                self.source['PATH'] = path
 
     def test_the_antigravity_cli_runners_are_wrapped_and_zcode_is_not(self):
         self.config()
