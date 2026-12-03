@@ -9,11 +9,22 @@ every copy of it: a file of the same name in another `scripts/` or `references/`
 changed test module selects itself. A module that builds paths at run time declares the folders it
 reads with a line `# select-tests: reads <folder>/`; a changed file under that folder selects it.
 A changed file no module names prints as
-`no test names: <path>`. The only command run is `git diff --name-only`, with a fixed argv
-and no shell; no test runs. Untracked files are not seen. Advisory: the text match is a
-heuristic, so a module that builds a path at run time can be missed.
+`no test names: <path>`. The only commands run are `git diff --name-only`, `git merge-base` and
+`git cat-file blob`, with a fixed argv and no shell; no test runs. Untracked files are not seen.
+Advisory: the text match is a heuristic, so a module that builds a path at run time can be missed.
+
+When every change that selected a module lies inside at most five functions, the test classes that
+name one of them follow under their own heading, to rerun while fixing; a module whose every class does
+is named whole. Naming spreads by word: what mentions a function in the module or in a `tests/` file it
+mentions (a helper, an imported name, a base class) is as good as that function, so a class too many is
+likelier than one too few; a class that reaches a function only through other source code is not listed.
+A module selected by anything else (a change outside a function, another file type), in which no class names
+them or in which the spread reaches code this script does not follow is only in the list above.
 """
 import argparse
+import ast
+import builtins
+import difflib
 import os
 import re
 import subprocess
@@ -26,6 +37,12 @@ import run_env
 COPY_FOLDERS = ('scripts', 'references')
 SKIP_FOLDERS = {'node_modules', '__pycache__'}
 GROUP_SIZE = 2
+FEW_FUNCTIONS = 5
+FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+DEFS = (*FUNCTIONS, ast.ClassDef)
+WHOLE_MODULE = {'setUpModule', 'tearDownModule', 'load_tests'}
+# Neither variable lets a partial clone contact its remote for an object it lacks (older git knows only the second).
+OFFLINE = {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
 SEGMENT = r'(?!\.{1,2}/)[A-Za-z0-9._-]+'
 READS = re.compile(r'^# select-tests: reads (' + SEGMENT + r'/(?:' + SEGMENT + r'/)*)[ \t]*$', re.M)
 REF = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/@{}^~-]{0,199}')
@@ -83,9 +100,15 @@ def patterns(path):
 
 def select(root, changed):
     """Return (sorted module names, changed paths no module names)."""
+    reasons, unnamed = selected(root, changed)
+    return sorted(reasons), unnamed
+
+
+def selected(root, changed):
+    """Return ({module name: changed paths that selected it}, changed paths no module names)."""
     modules = test_modules(root)
     index = copy_index(root)
-    chosen, unnamed = set(), []
+    chosen, unnamed = {}, []
     for path in changed:
         pure = PurePosixPath(path)
         hits = set()
@@ -97,11 +120,161 @@ def select(root, changed):
         hits.update(name for name, text in modules.items() if any(c.search(text) for c in checks))
         hits.update(name for name, text in modules.items()
                     if any(copy.startswith(folder) for folder in READS.findall(text) for copy in every))
-        if hits:
-            chosen.update(hits)
-        else:
+        for name in hits:
+            chosen.setdefault(name, []).append(path)
+        if not hits:
             unnamed.append(path)
-    return sorted(chosen), unnamed
+    return chosen, unnamed
+
+
+def git_text(root, *argv):
+    """The output of a read-only git command, or None on any failure."""
+    try:
+        done = subprocess.run(['git', *argv], cwd=root, capture_output=True, text=True, encoding='utf-8', errors='replace',
+                              timeout=60, check=False, env={**run_env.environment(), **OFFLINE})
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def changed_functions(merge_base, root, path):
+    """{(file text, class or '', function)} for every function of a module or of its top-level classes that holds a
+    changed line of a Python file, on both sides of the change; the text stands for the file, so identical copies
+    count once. None when a changed line is outside them or the file cannot be read. Both texts are raw (the blob and
+    the file), so no git filter or diff driver runs."""
+    current = Path(root) / path
+    if not path.endswith('.py') or current.is_symlink():
+        return None
+    before = git_text(root, 'cat-file', 'blob', f'{merge_base}:{path}')
+    try:
+        after = current.read_text(encoding='utf-8')
+        texts = [before.splitlines(), after.splitlines()]
+        trees = [ast.parse('\n'.join(text)).body for text in texts]
+    except (AttributeError, OSError, RecursionError, SyntaxError, ValueError):
+        return None
+    found = set()
+    for tag, *spans in difflib.SequenceMatcher(None, *texts, autojunk=False).get_opcodes():
+        for text, tree, span in () if tag == 'equal' else zip(texts, trees, (spans[:2], spans[2:])):
+            for number in range(span[0] + 1, span[1] + 1):
+                if not text[number - 1].strip():
+                    continue
+                owner = holder(tree, number)
+                inner = holder(owner.body, number) if isinstance(owner, ast.ClassDef) else owner
+                if not isinstance(inner, FUNCTIONS) or inner is owner and owner.name.startswith('__'):
+                    return None
+                found.add((after, '' if inner is owner else owner.name, inner.name))
+    return found
+
+
+def first_line(node):
+    return min([node.lineno, *(item.lineno for item in getattr(node, 'decorator_list', ()))])
+
+
+def holder(body, number):
+    """The function or class of `body` that holds line `number`, its decorators included, or None."""
+    return next((node for node in body if isinstance(node, DEFS) and first_line(node) <= number <= node.end_lineno), None)
+
+
+def statements(text):
+    """[(top-level statement, its words)], decorators included."""
+    lines = text.split('\n')
+    return [(node, set(re.findall(r'\w+', '\n'.join(lines[first_line(node) - 1:node.end_lineno])))) for node in ast.parse(text).body]
+
+
+def bound(node, words):
+    """The names `node`, a statement that mentions one of `words`, makes as good as that word; None when unknown."""
+    if isinstance(node, DEFS):
+        return {node.name}
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        return {item.asname or item.name for item in node.names if words & set(item.name.split('.'))}
+    if isinstance(node, (ast.Assign, ast.AnnAssign)):
+        stores = [item for item in ast.walk(node) if isinstance(getattr(item, 'ctx', None), ast.Store)]
+        if all(isinstance(item, (ast.Name, ast.Tuple, ast.List)) for item in stores):
+            return {item.id for item in stores if isinstance(item, ast.Name)}
+    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+        return set()  # a docstring
+    if isinstance(node, ast.If) and any(isinstance(item, ast.Name) and item.id == '__name__' for item in ast.walk(node.test)):
+        return set()  # the module's own command line
+    return None
+
+
+def test_cases(classes):
+    """{class name: True for a test case, False for another class, None when that is unknown}."""
+    known = {}
+    for node in classes:
+        known[node.name] = None if node.name in known else False
+    unclear = {name for name, value in known.items() if value is None}
+    for _ in known:
+        before = dict(known)
+        for node in classes:
+            if node.name in unclear:
+                continue
+            bases = [getattr(base, 'attr', getattr(base, 'id', '')) for base in node.bases]
+            kinds = [True if base.endswith('TestCase') else known[base] if base in known else
+                     False if hasattr(builtins, base) else None for base in bases]
+            known[node.name] = True if True in kinds else None if None in kinds else False
+        if known == before:
+            break
+    return known
+
+
+def test_classes(root, module, names):
+    """The module's test classes that name one of `names`, or the module itself when all of them do; empty when none
+    does, the module cannot be read or the names reach code whose effect is unknown."""
+    folder = Path(root) / 'tests'
+    files = {path.parent.name if path.stem == '__init__' else path.stem: path
+             for path in sorted(folder.rglob('*.py')) if path.is_file() and not path.is_symlink()}
+    sources, pending = {}, [module.split('.', 1)[1]]
+    try:
+        while pending:
+            stem = pending.pop()
+            if stem not in sources:
+                text = files[stem].read_text(encoding='utf-8')
+                sources[stem] = statements(text)
+                pending.extend(set(re.findall(r'\w+', text)) & set(files))
+    except (KeyError, OSError, RecursionError, SyntaxError, ValueError):
+        return []
+    own = sources[module.split('.', 1)[1]]
+    every = [item for source in sources.values() for item in source]
+    words, size = set(names), 0
+    while len(words) > size:
+        size = len(words)
+        for node, said in every:
+            if said & words:
+                more = bound(node, words)
+                if more is None:
+                    return []
+                words |= more
+    known = test_cases([node for node, _ in every if isinstance(node, ast.ClassDef)])
+    imported = {item.asname or item.name for node, _ in own if isinstance(node, ast.ImportFrom) for item in node.names}
+    mine = [node.name for node, _ in own if isinstance(node, ast.ClassDef)]
+    if words & WHOLE_MODULE or any(known.get(name, False) is not False for name in words & imported) \
+            or any(known[name] is None for name in mine if name in words):
+        return []
+    cases = [name for name in mine if known[name]]
+    hits = [name for name in cases if name in words]
+    return [module] if hits == cases and hits else [f'{module}.{name}' for name in hits]
+
+
+def class_hints(base, root, reasons):
+    """The test names to rerun while fixing, one list per module whose changes touch few functions; empty when that
+    is every selected module whole."""
+    merge_base = (git_text(root, 'merge-base', base, 'HEAD') or '').split('\n')[0]
+    if not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', merge_base):
+        return []
+    touched = {path: changed_functions(merge_base, root, path) for path in sorted({p for paths in reasons.values() for p in paths})}
+    hints = []
+    for module, paths in sorted(reasons.items()):
+        found = [touched[path] for path in paths]
+        if None in found or not 0 < len(set().union(*found)) <= FEW_FUNCTIONS:
+            continue
+        # A method of a class in `tests/` is reached by running the class, whatever the method is called.
+        names = {name for path in paths for _, owner, function in touched[path]
+                 for name in ((owner,) if owner and path.startswith('tests/') else (owner, function))
+                 if name and not name.startswith('__')}
+        hints.append(test_classes(root, module, names))
+    hints = [names for names in hints if names]
+    return [] if hints == [[module] for module in sorted(reasons)] else hints
 
 
 def groups(modules):
@@ -124,7 +297,8 @@ def main(argv=None):
     if not changed:
         print('no changed files')
         return 0
-    modules, unnamed = select(root, changed)
+    reasons, unnamed = selected(root, changed)
+    modules = sorted(reasons)
     for name in modules:
         print(name)
     for path in unnamed:
@@ -133,6 +307,12 @@ def main(argv=None):
         print()
         for group in groups(modules):
             print('python3 -m unittest ' + ' '.join(group))
+    hints = class_hints(args.base, root, reasons)
+    if hints:
+        print()
+        print('While fixing, rerun only the classes that name the changed functions; run the modules once at the end:')
+        for names in hints:
+            print('python3 -m unittest ' + ' '.join(names))
     return 0
 
 

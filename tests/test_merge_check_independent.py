@@ -1,0 +1,210 @@
+"""Tests for skills/review-gate/scripts/merge_check.py: --independent."""
+
+import json
+import sys
+import unittest
+from unittest.mock import patch
+
+from tests.merge_check_fixture import (
+    BASE, HEAD, OLD, SCRIPT, WRITERS, comment, fam, marker, mc, pr, reviewed, run)
+
+
+class IndependentMergeTest(unittest.TestCase):
+    """docs/specs/routing-resolver.md decision 9: the family a counted marker names, with its posting record."""
+
+    def evaluate(self, families, data=None):
+        return mc.evaluate(data or pr(), lambda who: who in WRITERS, adopted=False,
+                           independent=True, families=families)
+
+    def test_both_other_family_markers_pass_even_with_shared_login(self):
+        for author, reviewer in (("claude", "codex"), ("codex", "antigravity"), ("antigravity", "claude")):
+            with self.subTest(author=author, reviewer=reviewer):
+                ok, lines = self.evaluate(fam(author, posted={reviewer}), pr(comments=reviewed(reviewer)))
+                self.assertTrue(ok, lines)
+                self.assertIn(f"ok    independent code review: different family ({reviewer})", lines)
+
+    def test_either_same_family_marker_refuses(self):
+        for code, security in (("codex", "codex"), ("codex", "claude"), ("claude", "codex")):
+            ok, lines = self.evaluate(fam("codex", posted={code, security}), pr(comments=reviewed(code, security)))
+            self.assertFalse(ok)
+            self.assertTrue(any("same family" in line for line in lines), lines)
+
+    def test_every_author_family_is_excluded(self):
+        ok, lines = self.evaluate(fam("claude", "codex", posted={"codex"}))
+        self.assertFalse(ok)
+        self.assertIn("BLOCK independent code review: same family as the pull request author", lines)
+        self.assertTrue(self.evaluate(fam("claude", "antigravity", posted={"codex"}))[0])
+
+    def test_an_ambiguous_model_field_refuses(self):
+        # Round-4 review of PR 418: one valid `model=` field or none; a malformed or repeated one refuses.
+        for second in ("Reviewer: codex model=a model=b", "Reviewer: codex model=", "Reviewer: codex model=-x",
+                       "Reviewer: codex;model=a model=b", "Reviewer: codex \tmodel=a model=b"):
+            with self.subTest(second=second):
+                data = pr(comments=[comment(marker("code", "APPROVE") + "\n" + second),
+                                    comment(marker("security", "APPROVE") + "\nReviewer: codex")])
+                ok, lines = self.evaluate(fam("claude", posted={"codex"}), data)
+                self.assertFalse(ok)
+                self.assertIn("BLOCK independent code review: its model= field is malformed or repeated", lines)
+        self.assertEqual(mc.marker_model("Reviewer: codex model=GPT-6.2"), ("gpt-6.2", None))
+        self.assertEqual(mc.marker_model("Reviewer: codex"), (None, None))
+        # Round-5 review of PR 418: a field after a semicolon or a tab is read, so a differing model blocks.
+        for second in ("Reviewer: codex;model=gpt-z", "Reviewer: codex \tmodel=gpt-z", "Reviewer: codex,model=gpt-z"):
+            with self.subTest(second=second):
+                self.assertEqual(mc.marker_model(second), ("gpt-z", None))
+                data = pr(comments=[comment(marker("code", "APPROVE") + "\n" + second),
+                                    comment(marker("security", "APPROVE") + "\nReviewer: codex")])
+                cid = mc.comment_id(data["comments"][0])
+                families = {"authors": ("claude",), "posted": {"codex"},
+                            "reviews": {(cid, "codex"): ("gpt-x", "r1"),
+                                        (mc.comment_id(data["comments"][1]), "codex"): (None, "r2")}}
+                ok, lines = self.evaluate(families, data)
+                self.assertFalse(ok)
+                self.assertIn("BLOCK independent code review: the codex dispatch that recorded it ran another model",
+                              lines)
+
+    def test_a_marker_counts_only_with_its_own_recorded_comment(self):
+        # Round-3 review of PR 418: a dispatch that recorded the code comment does not back the security comment.
+        data = pr(comments=reviewed("codex"))
+        code, security = (mc.comment_id(c) for c in data["comments"])
+        families = {"authors": ("claude",), "posted": {"codex"}, "reviews": {(code, "codex"): (None, "r1")}}
+        ok, lines = self.evaluate(families, data)
+        self.assertFalse(ok)
+        self.assertIn("ok    independent code review: different family (codex)", lines)
+        self.assertIn("BLOCK independent security review: no accepted codex review dispatch at this head in the local "
+                      "ledger for this marker", lines)
+        families["reviews"][(security, "codex")] = ("synthetic", "r1")  # the model the marker names
+        self.assertTrue(self.evaluate(families, data)[0])
+        other = pr(comments=[data["comments"][0], comment(marker("security", "APPROVE") + "\nReviewer: codex model=gpt-z")])
+        families["reviews"] = {(code, "codex"): (None, "r1"), (mc.comment_id(other["comments"][1]), "codex"): ("gpt-y", "r2")}
+        ok, lines = self.evaluate(families, other)
+        self.assertFalse(ok)
+        self.assertIn("BLOCK independent security review: the codex dispatch that recorded it ran another model", lines)
+
+    def test_the_marker_and_the_posting_record_must_agree(self):
+        # AC6: the named family needs an accepted review dispatch of that family at the head.
+        ok, lines = self.evaluate(fam("claude", posted={"antigravity"}))
+        self.assertFalse(ok)
+        self.assertIn("BLOCK independent code review: no accepted codex review dispatch at this head in the local "
+                      "ledger for this marker", lines)
+        for second in ("report", "", "Reviewer: Codex", "Reviewer: \u0441odex", "Reviewer: codexx",
+                       "reviewer: codex", " Reviewer: codex"):
+            with self.subTest(second=second):
+                data = pr(comments=[comment(marker(kind, "APPROVE") + "\n" + second) for kind in ("code", "security")])
+                ok, lines = self.evaluate(fam("claude", posted={"codex"}), data)
+                self.assertFalse(ok)
+                self.assertTrue(any("names no reviewing family" in line for line in lines), lines)
+        for second in ("Reviewer: codex", "Reviewer: codex model=x", "Reviewer: codex; relayed by claude",
+                       "Reviewer: codex, relayed", "Reviewer: codex (relayed)"):
+            with self.subTest(second=second):
+                self.assertEqual(mc.reviewer_family(second), "codex")
+
+    def test_a_required_ui_review_needs_an_independent_reviewer(self):
+        # Security review of PR 418: every required kind, ui included, is checked for independence.
+        ui = lambda second: comment(marker("ui", "APPROVE") + "\n" + second)
+        def run_ui(second, families):
+            return mc.evaluate(pr(comments=reviewed("codex") + [ui(second)]), lambda who: who in WRITERS,
+                               adopted=False, independent=True, families=families,
+                               required={"code", "security", "ui"})
+        ok, lines = run_ui("Reviewer: antigravity model=x", fam("claude", posted={"codex", "antigravity"}))
+        self.assertTrue(ok, lines)
+        self.assertIn("ok    independent ui review: different family (antigravity)", lines)
+        for second, families in (("report", fam("claude", posted={"codex"})),
+                                 ("Reviewer: antigravity model=x", fam("claude", posted={"codex"})),
+                                 ("Reviewer: claude model=x", fam("claude", posted={"codex", "claude"}))):
+            with self.subTest(second=second):
+                ok, lines = run_ui(second, families)
+                self.assertFalse(ok)
+                self.assertTrue(any(line.startswith("BLOCK independent ui review") for line in lines), lines)
+
+    def test_unknown_family_refuses_and_normal_gate_is_unchanged(self):
+        for families in (None, {}, fam(), {"authors": ("unknown",), "posted": set()}, {"authors": ("codex",)},
+                         dict(author="codex", code="claude", security="claude")):
+            self.assertFalse(self.evaluate(families)[0])
+        self.assertTrue(run(pr())[0])
+
+    def test_independence_never_replaces_current_head_reviews_or_checks(self):
+        families = fam("claude", posted={"codex"})
+        self.assertTrue(self.evaluate(families)[0])
+        self.assertFalse(self.evaluate(families, pr(comments=[]))[0])
+        self.assertFalse(self.evaluate(families, pr(checks=[]))[0])
+        self.assertFalse(self.evaluate(families, pr(comments=[comment(marker("code", "APPROVE", OLD) + "\nReviewer: codex"),
+                                                            reviewed("codex")[1]]))[0])
+
+    def test_cli_flag_prints_no_merge_ok_on_same_or_unknown_family(self):
+        import contextlib
+        import io
+        for families, status in ((None, 1), (fam("codex", posted={"codex"}), 1), (fam("claude", posted={"codex"}), 0)):
+            output = io.StringIO()
+            with patch.object(mc, "gh", return_value=json.dumps(pr())), \
+                 patch.object(mc, "adoption_at", return_value=(False, False)), \
+                 patch.object(mc, "permission", return_value=True), \
+                 patch.object(mc, "independent_families", return_value=families), \
+                 patch.object(mc, "away_receipt", return_value=False) as receipt, \
+                 contextlib.redirect_stdout(output):
+                actual = mc.main(["7", "--repo", "acme/demo", "--independent"])
+            self.assertEqual(actual, status, output.getvalue())
+            self.assertEqual("MERGE OK" in output.getvalue(), status == 0)
+            # Only MERGE OK with --independent records a receipt for the away lease.
+            if status == 0:
+                receipt.assert_called_once_with("acme/demo", "7", pr()["headRefOid"])
+            else:
+                receipt.assert_not_called()
+
+    def test_merge_ok_prints_the_receipt_line_only_when_one_was_recorded(self):
+        import contextlib
+        import io
+        families = fam("claude", posted={"codex"})
+        for recorded in (True, False):
+            output = io.StringIO()
+            with patch.object(mc, "gh", return_value=json.dumps(pr())), \
+                 patch.object(mc, "adoption_at", return_value=(False, False)), \
+                 patch.object(mc, "permission", return_value=True), \
+                 patch.object(mc, "independent_families", return_value=families), \
+                 patch.object(mc, "away_receipt", return_value=recorded), \
+                 contextlib.redirect_stdout(output):
+                self.assertEqual(mc.main(["7", "--repo", "acme/demo", "--independent"]), 0)
+            self.assertEqual("receipt: recorded for the away lease" in output.getvalue(), recorded)
+
+    def test_away_receipt_names_the_casefolded_target_and_fails_closed(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        import away_lease
+        with patch.object(away_lease, "record_merge_ok", return_value=True) as record:
+            self.assertTrue(mc.away_receipt("Acme/Demo.GIT", "7", "c" * 40))
+        self.assertEqual(record.call_args.args[:3], ("github.com/acme/demo", 7, "c" * 40))
+        with patch.object(away_lease, "record_merge_ok", side_effect=OSError("disk")):
+            self.assertFalse(mc.away_receipt("acme/demo", "7", "c" * 40))
+        with patch.object(away_lease, "live_lease", return_value=None):
+            self.assertFalse(away_lease.record_merge_ok("github.com/acme/demo", 7, "c" * 40, 1.0))
+
+    def test_resolver_reads_the_ledger_never_a_routing_pick(self):
+        # AC6: the answer comes from the author families and the posting records alone, so a quota reading or a role
+        # change between two runs cannot change the verdict for an unchanged comment.
+        sys.path.insert(0, str(SCRIPT.parent))
+        import review_route
+        data = dict(pr(), baseRefOid=BASE)
+        # Round 15 of PR 418: both checks read one ledger snapshot.
+        snapshot = patch.object(review_route, "read_ledger", return_value="SNAPSHOT")
+        snapshot.start()
+        self.addCleanup(snapshot.stop)
+        with patch.object(review_route, "author_families", return_value=("codex",)) as authors, \
+             patch.object(review_route, "posted_reviews", return_value={(5, "claude"): (None, "r1")}) as posted, \
+             patch.object(review_route, "route", side_effect=AssertionError("routing is not evidence")), \
+             patch.object(review_route, "review_states", side_effect=AssertionError("quota is not evidence")):
+            self.assertEqual(mc.independent_families(data), {"authors": ("codex",), "posted": {"claude"},
+                                                             "reviews": {(5, "claude"): (None, "r1")}})
+            self.assertEqual(authors.call_args.kwargs, dict(base=BASE, head=HEAD))
+            self.assertEqual(authors.call_args.args[1], "SNAPSHOT")
+            posted.assert_called_once_with(HEAD, "SNAPSHOT")
+        with patch.object(review_route, "author_families", side_effect=ValueError("unverified ledger author")):
+            self.assertIsNone(mc.independent_families(data))
+        for answer in ((), ("gemini",)):
+            with patch.object(review_route, "author_families", return_value=answer), \
+                    patch.object(review_route, "posted_reviews", return_value={}):
+                self.assertIsNone(mc.independent_families(data))
+        with patch.object(review_route, "author_families", return_value=("codex",)), \
+                patch.object(review_route, "posted_reviews", side_effect=OSError("ledger")):
+            self.assertIsNone(mc.independent_families(data))
+
+
+if __name__ == "__main__":
+    unittest.main()
