@@ -38,8 +38,15 @@ SETTINGS_LIMIT = 262144
 # `srt` puts the first 100 characters of the command it runs into the system log's violation entries and its proxy's
 # user name. This constant fills them, so no part of a brief does.
 MARK = ['/usr/bin/env', 'FNL_SHARED_SANDBOX_RUN=' + '-' * 100]
+# `srt` exits 0 when its command ended by SIGTERM or SIGINT and 1 for any other signal. This shell stays its command and
+# turns the signal into the usual 128 + number, so a stopped run never reads as a finished one.
+KEEP_EXIT = ['/bin/sh', '-c', 'trap : INT TERM; /usr/bin/env "$@"; exit $?', 'sh']
 # Family -> the recorded real run that proved it (spec part J test 10). A family that is not here is "unverified".
-RECORDED_RUNS = {}
+RECORDED_RUNS = {
+    'claude': 'macOS, srt 0.0.83, Claude Code 2.1.333, 04/12/2026',
+    'codex': 'macOS, srt 0.0.83, Codex 0.173.0, 04/12/2026',
+    'antigravity': 'macOS, srt 0.0.83, Antigravity CLI 1.5.23, 04/12/2026',
+}
 
 HOST = re.compile(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]')
 # Pushing stays with the coordinator (spec decision B7): never allowed, even when the user lists it. The other two
@@ -585,7 +592,7 @@ class Run:
         # A dry run tells a refused policy from a failed child: `srt` exits 1 for both.
         if probe(srt, [*options, *MARK, '/usr/bin/true'], {**env, **self.env}).returncode:
             raise ValueError('policy refused')
-        self.prefix = [srt, *options, *MARK, *inner]
+        self.prefix = [srt, *options, *MARK, *inner, *KEEP_EXIT]
 
     def restore_file(self):
         """Put back the file other sessions of the program read, unless the run left it as it was."""

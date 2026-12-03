@@ -138,7 +138,7 @@ class SandboxFixture(unittest.TestCase):
         # The shell files are named inside the sandbox only: `srt` starts `bash` outside it.
         temporary = [path for path in row['policy']['filesystem']['allowWrite'] if '/fnl-run-' in path]
         inner = [f'BASH_ENV={temporary[0]}/shell', f'ZDOTDIR={temporary[0]}']
-        self.assertEqual(row['args'][3:], [*sp.MARK, *inner, *command])
+        self.assertEqual(row['args'][3:], [*sp.MARK, *inner, *sp.KEEP_EXIT, *command])
         self.assertFalse({'BASH_ENV', 'ZDOTDIR'} & set(row['names']))
         return row['policy']
 
@@ -219,7 +219,7 @@ class SharedSandboxTest(SandboxFixture):
         self.assertEqual(self.run_wrapper(*self.codex()), (3, ''))
         check, run = self.rows('srt')
         self.assertEqual(check['args'][3:], [*sp.MARK, '/usr/bin/true'])
-        self.assertEqual((run['args'][3:5], run['args'][7:]), (sp.MARK, self.codex()))
+        self.assertEqual((run['args'][3:5], run['args'][7:]), (sp.MARK, [*sp.KEEP_EXIT, *self.codex()]))
         for row in (check, run):
             path = Path(row['args'][1])
             self.assertEqual((path.parent, row['mode']), (self.root / 'state/sandbox', 0o600))
