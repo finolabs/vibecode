@@ -4,6 +4,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+## [0.3.6] - 2026-12-04
+
 ### Added
 
 - Shared sandbox for delegated runs, rule and wrapper ([spec](docs/specs/shared-sandbox.md), owner decisions 02/12/2026): `CLAUDE.md` records a fourteenth scoped exception, the opt-in shared sandbox in `delegate_env.py`, which runs every delegated Codex, Claude Code or Antigravity CLI child inside one `srt` policy with its host's own sandbox off, and `PRIVACY.md` describes it in "Shared sandbox". The Codex "Unsandboxed review and posting" rule stays in force, unchanged, for every run outside the shared sandbox. The policy builder and wrapper (`sandbox_policy.py`, called by `delegate_env.py`) are in place. While it is on, a run it covers starts inside `srt` or is refused with one fixed line (owner decision, 03/12/2026): it never falls back to the host's own sandbox unless the user sets `FNL_SHARED_SANDBOX=off`, and on Linux covered runs are refused until a recorded run proves the policy there. Antigravity desktop runs are refused while it is on, except the exact command the user confirmed (owner decision, 03/12/2026).
@@ -892,7 +894,8 @@ First public release.
 - Privacy notice, terms of use, issue and pull request templates, Dependabot and a validate workflow.
 - MIT license, contributing guide, security policy, Contributor Covenant 2.1 code of conduct, and contributor agent context in `CLAUDE.md`.
 
-[Unreleased]: https://github.com/finolabs/vibecode/compare/v0.3.5...HEAD
+[Unreleased]: https://github.com/finolabs/vibecode/compare/v0.3.6...HEAD
+[0.3.6]: https://github.com/finolabs/vibecode/compare/v0.3.5...v0.3.6
 [0.3.5]: https://github.com/finolabs/vibecode/compare/v0.3.4...v0.3.5
 [0.3.4]: https://github.com/finolabs/vibecode/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/finolabs/vibecode/compare/v0.3.2...v0.3.3
