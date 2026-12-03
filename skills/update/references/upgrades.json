@@ -740,7 +740,7 @@
         {
           "id": "0.3.6/higher-model-reviews",
           "kind": "info",
-          "text": "A higher model may now review a lower model of its own family, such as Fable a change Opus wrote. Reviews still go to another family by default; ask for the higher model when you want it."
+          "text": "A higher model may now review a lower model of its own family. To route reviews to it, give an install the review role and pin the model in /setup delegation; else another family reviews."
         }
       ]
     }

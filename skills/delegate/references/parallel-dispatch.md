@@ -23,4 +23,4 @@ Owner decision, 2026-12-03. When a family has several installs (`codex` and `cod
 - **Review by a family in reserve**: `review_route.py` may pick a family the picker lists no install of, because those with quota left are below their weekly floor (`weekly-reserve`, or a `same-family` route the review gate allows). Use its first install in the order of the matrix lines that could take the review and is not out of quota; `quota_probe.py status` shows each install, while the picker's short output may leave one out. Model and effort follow the usual rules in [route.md](route.md), that line's pinned model included.
 - An install the user names for a task wins.
 
-Enforcer: `route_pick.py` keeps the order of the matrix lines and drops an install as above; using one at a time is advisory (agent judgment).
+Enforcer: `route_pick.py` keeps the order of the matrix lines, except that the holder of the `plan` role, or of a review role whose line pins that review's model, goes first for that work, and drops an install as above; using one at a time is advisory (agent judgment).
