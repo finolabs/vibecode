@@ -78,8 +78,12 @@ class SharedSandboxTest(unittest.TestCase):
             (self.home / name).mkdir(mode=0o700)
         self.bin = self.base / 'bin'
         self.bin.mkdir()
-        for name in ('claude', 'codex', 'codexfinos', 'codexother', 'agy', 'runner', 'node', 'agybird', 'agybird.mjs'):
+        for name in ('claude', 'codex', 'codexfinos', 'codexother', 'agy', 'runner', 'node'):
             self.script(self.bin / name, FAKE_AGENT)
+        self.agybird = self.base / 'agybird/0.4.8/scripts'
+        self.agybird.mkdir(parents=True)
+        for name in ('companion.mjs', 'desktop.mjs', 'agybird.mjs'):  # the file names agybird 0.4.8 installs
+            self.script(self.agybird / name, FAKE_AGENT)
         for name in ('env', 'bash', 'bwrap', 'socat', 'rg'):
             self.script(self.bin / name, '#!{python}\n')
         self.srt = self.base / 'tools/srt'
@@ -429,7 +433,7 @@ class SharedSandboxTest(unittest.TestCase):
         self.assertEqual(self.rows('srt'), [])
 
     def test_a_task_text_that_looks_like_settings_is_left_alone(self):
-        command = [str(self.bin / 'agybird'), '--via', 'desktop', '--', '--settings=the config file']
+        command = [str(self.agybird / 'companion.mjs'), 'task', '--via', 'desktop', '--', '--settings=the config file']
         for change in (lambda: None, self.config):
             change()
             self.assertEqual(self.run_wrapper(*command, family='antigravity'), (3, ''))
@@ -529,32 +533,43 @@ class SharedSandboxTest(unittest.TestCase):
 
     def test_the_antigravity_desktop_transport_and_zcode_are_never_wrapped(self):
         self.config()
-        runner, node = str(self.bin / 'agybird'), str(self.bin / 'node')
-        for family, command in (('antigravity', [runner, '--via', 'desktop']),
-                                ('antigravity', ['/usr/bin/perl', '-e', 'exec @ARGV', node, runner + '.mjs', '--via', 'desktop']),
-                                ('antigravity', [runner, '--via=desktop', '--', '--via', 'cli']),
-                                ('zcode', [runner])):
+        node, companion, desktop, cli = [str(self.bin / 'node'), *(
+            str(self.agybird / name) for name in ('companion.mjs', 'desktop.mjs', 'agybird.mjs'))]
+        for family, command in (('antigravity', [node, companion, 'task', '--via', 'desktop', 'the task']),
+                                ('antigravity', [node, desktop, '--category', 'code', '--mode', 'read']),
+                                ('antigravity', [desktop, '--mode', 'read']),
+                                ('antigravity', ['/usr/bin/perl', '-e', 'exec @ARGV', node, desktop, '--mode', 'read']),
+                                ('antigravity', [companion, 'task', '--via=desktop', '--', '--via', 'cli']),
+                                ('zcode', [companion])):
             with self.subTest(command=command):
                 self.assertEqual(self.run_wrapper(*command, family=family), (3, ''))
         # The timer's own `--` does not end the runner's options.
-        self.assertFalse(sp.covers('antigravity', ['timeout', '--', '60', runner, '--via', 'desktop']))
-        self.assertTrue(sp.covers('antigravity', ['timeout', '--', '60', runner, '--via', 'cli', '--', '--via', 'desktop']))
+        self.assertFalse(sp.covers('antigravity', ['timeout', '--', '60', companion, '--via', 'desktop']))
+        self.assertTrue(sp.covers('antigravity', ['timeout', '--', '60', companion, '--via', 'cli', '--', '--via', 'desktop']))
         # A runner that does not name one transport could start the CLI on its own default.
-        for command in ([runner, '--mode', 'read'], [runner, '--via', 'cli', '--via=desktop'], [runner, '--via', 'auto']):
+        for command in ([node, companion, 'task', '--mode', 'read'], [companion, '--via', 'cli', '--via=desktop'],
+                        [companion, '--via', 'auto'], [node, cli, '--via', 'desktop'], [node], ['--']):
             with self.subTest(command=command):
                 self.assertEqual(self.run_wrapper(*command, family='antigravity'), (125, 'delegate_env: refused\n'))
         self.assertEqual(self.rows('srt'), [])
-        # Only the installed runner may start without the sandbox, never a program or a copy an earlier run could edit.
-        planted = self.worktree / 'agybird'
-        self.script(planted, FAKE_AGENT)
-        link = self.base / 'agybird'
-        link.symlink_to(planted)
-        for command in ([str(self.bin / 'runner')], [str(planted)], [str(link)], ['./agybird'], [node, str(planted)],
-                        [node, 'agybird'], [node, '-r', str(planted), runner], ['timeout', '--', '60', str(planted)]):
+        # Only an installed agybird may start without the sandbox, never a program or a copy an earlier run could edit.
+        for name in ('desktop.mjs', 'agybird.mjs'):
+            self.script(self.worktree / name, FAKE_AGENT)
+        planted = str(self.worktree / 'desktop.mjs')
+        (self.base / 'linked').mkdir()
+        for name in ('desktop.mjs', 'agybird.mjs'):
+            (self.base / 'linked' / name).symlink_to(self.worktree / name)
+        linked = str(self.base / 'linked/desktop.mjs')
+        alone = self.base / 'desktop.mjs'  # the same name, but no agybird beside it
+        self.script(alone, FAKE_AGENT)
+        self.script(self.worktree / 'node', FAKE_AGENT)
+        for command in ([planted], [linked], ['./desktop.mjs'], [node, planted], [node, linked], [node, 'desktop.mjs'],
+                        [node, str(alone)], [str(self.worktree / 'node'), desktop], [node, '-r', planted, desktop],
+                        ['timeout', '--', '60', planted], [str(self.bin / 'runner'), '--via', 'desktop']):
             with self.subTest(command=command):
-                self.assertEqual(self.run_wrapper(*command, '--via', 'desktop', family='antigravity'),
-                                 (125, 'delegate_env: refused\n'))
-        self.policy(runner, '--via', 'cli', family='antigravity')
+                self.assertEqual(self.run_wrapper(*command, family='antigravity'), (125, 'delegate_env: refused\n'))
+        self.policy(node, companion, 'task', '--via', 'cli', family='antigravity')
+        self.policy(node, cli, '--category', 'code', '--mode', 'write', family='antigravity')
 
     # 7. Load guard
 

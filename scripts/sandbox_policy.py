@@ -187,15 +187,18 @@ def program_name(argv):
     return next((Path(item).name for item in agent_command(argv)[:1]), None)
 
 
-def desktop_runner(command):
-    """Whether this is the installed agybird runner, started directly or by Node. A file in a git work tree could have
-    been written by an earlier run, and nothing confines the desktop transport."""
-    files = command[:2] if Path(command[0]).name == 'node' else command[:1]
-    if not Path(files[-1]).name.startswith('agybird'):
-        return False
+def runner_files(command):
+    """The program and, when Node starts it, the script after it."""
+    return command[:2] if command[:1] and Path(command[0]).name == 'node' else command[:1]
+
+
+def installed_agybird(files):
+    """Whether these are an installed agybird's own runner and the Node that starts it. A file in a git work tree could
+    have been written by an earlier run, and nothing confines the desktop transport."""
     found = [shutil.which(files[0]), *files[1:]]
-    return all(path and os.path.isabs(path) and not in_repository(path) and not in_repository(os.path.realpath(path))
-               for path in found)
+    return (Path(files[-1]).with_name('agybird.mjs').is_file()
+            and all(path and os.path.isabs(path) and not in_repository(path)
+                    and not in_repository(os.path.realpath(path)) for path in found))
 
 
 def values(argv, *names):
@@ -209,15 +212,19 @@ def values(argv, *names):
 
 
 def covers(family, argv):
-    """Claude Code, Codex and the Antigravity CLI. The Antigravity desktop transport is never wrapped, so a runner must
-    say which transport it uses: one that does not could start the CLI on its own default."""
+    """Claude Code, Codex and the Antigravity CLI. The Antigravity desktop transport is never wrapped. Of agybird's
+    runners, `agybird.mjs` is the CLI's, `desktop.mjs` the desktop's, and `companion.mjs` must say which it uses: its
+    own default could be either."""
     if family != 'antigravity':
         return family in PROVIDER_HOSTS
     command = agent_command(argv)
+    files = runner_files(command)
+    name = Path(files[-1]).name if files else None
     via = set(values(command, '--via'))
-    if program_name(argv) == 'agy' or via == {'cli'}:
+    if program_name(argv) == 'agy' or via == {'cli'} or (name == 'agybird.mjs' and not via):
         return True
-    if via == {'desktop'} and desktop_runner(command):
+    desktop = (name == 'companion.mjs' and via == {'desktop'}) or (name == 'desktop.mjs' and not via)
+    if desktop and installed_agybird(files):
         return False
     raise ValueError('unknown transport')
 
