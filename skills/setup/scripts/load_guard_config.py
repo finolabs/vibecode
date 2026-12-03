@@ -11,8 +11,8 @@ KEYS = ('Load guard', 'Load guard limit', 'Load guard minutes')
 LIMIT = 262144
 
 
-def heavy_jobs(text):
-    """The heading index and active lines of the one Heavy jobs section, excluding examples."""
+def heavy_jobs(text, section=SECTION):
+    """The heading index and active lines of the one Heavy jobs section (or another named one), excluding examples."""
     heading, active, entries, fence, comment = None, False, {}, None, False
     for index, line in enumerate(text.splitlines()):
         marker = re.match(r' {0,3}(`{3,}|~{3,})', line)
@@ -28,10 +28,10 @@ def heavy_jobs(text):
             comment = line.rfind('<!--') > line.rfind('-->') if '<!--' in line else '-->' not in line
             continue
         if re.match(r'^#{1,2}[ \t]', line):
-            active = line.rstrip() == SECTION
+            active = line.rstrip() == section
             if active:
                 if heading is not None:
-                    raise ValueError('duplicate heavy jobs section')
+                    raise ValueError('duplicate section')
                 heading = index
         elif active:
             entries[index] = line.rstrip()
