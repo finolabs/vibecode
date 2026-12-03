@@ -68,7 +68,7 @@ Read from ZCode's own CLI documentation on 12/11/2026 (`agents/zcode.md` "ZCode"
 
 ## Matrix
 
-Owner decision, 01/12/2026: the model and effort for each kind of work, by level (1 trivial to 5 very hard; `grade.md`), inside the family that routing chose. Reviews stay with a family other than the author's (`review-gate`), except that a higher model may review a lower model of its own family. `route_pick.py` holds the same table (`MATRIX`) and prints the cell; keep the two in step. A model the assignment matrix pins for an install (for example Opus for an install's main implementation) stays, and its effort still comes from the cell; a pinned model listed under "Exclusions", or pinned on a Claude install for work below its level (Fable 4, Mythos 5), is replaced by the cell. Cells are model / effort; C is Claude Code, X Codex, A Antigravity, whose models take the effort as their suffix.
+Owner decision, 01/12/2026: the model and effort for each kind of work, by level (1 trivial to 5 very hard; `grade.md`), inside the family that routing chose. Reviews stay with a family other than the author's (`review-gate`), except that a higher model may review a lower model of its own family. `run_choice.py` holds the same table (`MATRIX`) and `route_pick.py` prints the cell; keep the two in step. A model the assignment matrix pins for an install (for example Opus for an install's main implementation) stays, and its effort still comes from the cell; a pinned model listed under "Exclusions", or pinned on a Claude install for work below its level (Fable 4, Mythos 5), is replaced by the cell. Cells are model / effort; C is Claude Code, X Codex, A Antigravity, whose models take the effort as their suffix.
 
 **implement**
 
