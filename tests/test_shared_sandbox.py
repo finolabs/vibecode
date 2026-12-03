@@ -1,0 +1,631 @@
+"""The opt-in shared sandbox of delegated runs (docs/specs/shared-sandbox.md, part J tests 1 to 7 and 9).
+
+A fake `srt` and fake agent commands record what they were given (of the environment, names only); no real agent,
+sandbox or load.
+"""
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+from tests.data_root_fixture import account
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+import agent_processes
+import delegate_env
+import log_scan
+import sandbox_policy as sp
+
+DISPATCH = 'd20261203-101500-abcd'
+VERSION = '0.0.83'
+BYPASS = '--dangerously-bypass-approvals-and-sandbox'
+UNAVAILABLE = sp.UNAVAILABLE + '\n'
+SHIPPED_PLATFORMS = sp.PLATFORMS
+
+FAKE_SRT = '''#!{python}
+import json, os, stat, sys
+here = {here!r}
+args = sys.argv[1:]
+if args == ['--version']:
+    print(open(here + '/version').read())
+    raise SystemExit(0)
+assert args[0] == '--settings' and args[2] == '--'
+if os.path.exists(here + '/refuse'):
+    raise SystemExit(1)
+with open(args[1]) as stream:
+    policy = json.load(stream)
+row = dict(args=args, policy=policy, mode=stat.S_IMODE(os.stat(args[1]).st_mode))
+with open(here + '/srt.jsonl', 'a') as stream:
+    stream.write(json.dumps(row) + '\\n')
+os.execv(args[3], args[3:])
+'''
+FAKE_AGENT = '''#!{python}
+import json, os, sys
+with open({here!r} + '/agent.jsonl', 'a') as stream:
+    folder = os.environ.get('TMPDIR', '')
+    stream.write(json.dumps(dict(argv=sys.argv, names=sorted(os.environ), own=os.path.basename(folder).startswith('fnl-run-')
+                                 and os.path.isdir(folder) and folder == os.environ.get('CLAUDE_CODE_TMPDIR'))) + '\\n')
+raise SystemExit(3)
+'''
+
+
+class SharedSandboxTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.base = Path(folder.name).resolve()
+        patch = mock.patch.object(sp, 'PLATFORMS', (sys.platform,))  # CI runs the same tests on Linux
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.home = account(self, self.base / 'home')
+        self.root = self.home / '.finolabs/vibecode'
+        self.root.mkdir(parents=True, mode=0o700)
+        self.home.joinpath('.finolabs').chmod(0o700)
+        self.ledger = self.root / 'ledger.jsonl'
+        self.ledger.write_text(json.dumps({'event': 'start', 'id': DISPATCH}) + '\n')
+        self.ledger.chmod(0o600)
+        for name in ('.claude', '.codex', '.codex-finos', '.gemini', '.ssh'):
+            (self.home / name).mkdir(mode=0o700)
+        self.bin = self.base / 'bin'
+        self.bin.mkdir()
+        for name in ('claude', 'codex', 'codexfinos', 'codexother', 'agy', 'runner', 'node'):
+            self.script(self.bin / name, FAKE_AGENT)
+        self.agybird = self.base / 'agybird/0.4.8/scripts'
+        self.agybird.mkdir(parents=True)
+        for name in ('companion.mjs', 'desktop.mjs', 'agybird.mjs'):  # the file names agybird 0.4.8 installs
+            self.script(self.agybird / name, FAKE_AGENT)
+        for name in ('env', 'bash', 'bwrap', 'socat', 'rg'):
+            self.script(self.bin / name, '#!{python}\n')
+        self.srt = self.base / 'tools/srt'
+        self.srt.parent.mkdir()
+        self.script(self.srt, FAKE_SRT)
+        (self.base / 'version').write_text(VERSION)
+        self.git('init', '-q', '-b', 'main', str(self.base / 'repo'))
+        self.main = self.base / 'repo'
+        self.git('-C', str(self.main), 'commit', '-q', '--allow-empty', '-m', 'start')
+        self.worktree = self.base / 'task'
+        self.git('-C', str(self.main), 'worktree', 'add', '-q', str(self.worktree))
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.worktree)
+        self.source = {'PATH': f'{self.bin}:{os.defpath}', 'HOME': str(self.home), 'LANG': 'C',
+                       'TMPDIR': str(self.base), 'FNL_DISPATCH_ID': DISPATCH}
+
+    def script(self, path, text):
+        path.write_text(text.format(python=os.path.realpath(sys.executable), here=str(self.base)))
+        path.chmod(0o755)
+
+    def git(self, *args):
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false',
+                        *args], env={'PATH': os.environ['PATH'], 'HOME': str(self.home), 'GIT_CONFIG_NOSYSTEM': '1'},
+                       check=True, capture_output=True)
+
+    def config(self, extra='', *, state='on (2026-12-03)', srt=None, version=VERSION, before=''):
+        (self.root / 'host.md').write_text(
+            f'{before}## Sandbox\n\n- Shared sandbox: {state}\n- srt: {srt or self.srt}, version {version}\n{extra}')
+
+    def run_wrapper(self, *command, family='codex', options=()):
+        argv = ['delegate_env.py', '--family', family, *options, '--', *command]
+        error = io.StringIO()
+        with mock.patch.dict(os.environ, self.source, clear=True), mock.patch.object(sys, 'argv', argv), \
+                mock.patch.object(log_scan, 'run_log_folder', return_value=self.base / 'run-logs'), \
+                contextlib.redirect_stderr(error):
+            code = delegate_env.main()
+        return code, error.getvalue()
+
+    def rows(self, name):
+        path = self.base / (name + '.jsonl')
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def codex(self, *extra):
+        return [str(self.bin / 'codex'), 'exec', '-s', 'workspace-write', *extra, 'a brief']
+
+    def policy(self, *command, family='codex', options=()):
+        command = command or self.codex()
+        self.assertEqual(self.run_wrapper(*command, family=family, options=options), (3, ''))
+        row = self.rows('srt')[-1]
+        self.assertEqual(row['args'][3:], [*sp.MARK, *command])
+        return row['policy']
+
+    def assert_refused(self, *command, family='codex'):
+        """Nothing starts, one fixed line says so, and nothing of the sandbox is left behind."""
+        before = self.rows('agent')
+        self.assertEqual(self.run_wrapper(*(command or self.codex()), family=family), (125, UNAVAILABLE))
+        self.assertEqual(self.rows('agent'), before)
+        self.assert_clean()
+
+    def assert_clean(self):
+        folder = self.root / 'state/sandbox'
+        self.assertEqual(list(folder.iterdir()) if folder.exists() else [], [])
+        self.assertEqual(list(self.base.glob('fnl-run-*')), [])
+
+    # 1. Off
+
+    def test_off_runs_the_argv_unchanged(self):
+        def no_file():
+            (self.root / 'host.md').unlink(missing_ok=True)
+        cases = {
+            'no host config': no_file,
+            'no section': lambda: (self.root / 'host.md').write_text('## Heavy jobs\n- Load limit: 3\n'),
+            'off': lambda: self.config(state='off'),
+            'fenced example': lambda: (self.config(), (self.root / 'host.md').write_text(
+                '```md\n' + (self.root / 'host.md').read_text() + '```\n')),
+            'comment': lambda: (self.config(), (self.root / 'host.md').write_text(
+                '<!--\n' + (self.root / 'host.md').read_text() + '-->\n')),
+            'duplicate section': lambda: self.config(before='## Sandbox\n- Shared sandbox: on\n\n'),
+            'unknown line': lambda: self.config('- Apple events: on\n'),
+            'duplicate line': lambda: self.config('- Network: api.github.com\n- Network: example.com\n'),
+            'bad date': lambda: self.config(state='on (2026-13-40)'),
+            'pattern host': lambda: self.config('- Network: *.example.com\n'),
+            'host with a port': lambda: self.config('- Network: example.com:22\n'),
+            'address host': lambda: self.config('- Network: 127.0.0.1\n'),
+            'pattern folder': lambda: self.config('- Extra writable: /*\n'),
+            'relative folder': lambda: self.config('- Extra writable: cache\n'),
+            'home shorthand': lambda: self.config('- Extra read-denied: ~/private\n'),
+            'two runtimes': lambda: self.config(srt=f'{self.srt}, {self.base}/other'),
+            'parent folder': lambda: self.config('- Extra writable: /usr/../etc\n'),
+        }
+        for name, change in cases.items():
+            with self.subTest(name):
+                (self.root / 'host.md').unlink(missing_ok=True)
+                change()
+                before = len(self.rows('agent'))
+                self.assertEqual(self.run_wrapper(*self.codex()), (3, ''))
+                self.assertEqual([row['argv'] for row in self.rows('agent')[before:]], [self.codex()])
+                self.assertEqual(self.rows('srt'), [])
+        # The environment reader already refused a host config it cannot trust; the sandbox reads it as off, too.
+        for name, change in (('unreadable', lambda: (self.root / 'host.md').write_bytes(b'\xff')),
+                             ('writable by others', lambda: (self.config(), (self.root / 'host.md').chmod(0o666)))):
+            with self.subTest(name):
+                (self.root / 'host.md').unlink(missing_ok=True)
+                change()
+                self.assertIsNone(sp.configuration())
+                self.assertEqual(self.run_wrapper(*self.codex()), (125, 'delegate_env: refused\n'))
+                self.assertEqual(self.rows('srt'), [])
+        for value in ('off', 'OFF'):
+            with self.subTest(value):
+                (self.root / 'host.md').unlink(missing_ok=True)
+                self.config()
+                self.source['FNL_SHARED_SANDBOX'] = value
+                self.assertEqual(self.run_wrapper(*self.codex()), (3, ''))
+                self.assertEqual(self.rows('srt'), [])
+
+    # 2. On
+
+    def test_on_wraps_the_original_argv_and_removes_the_policy(self):
+        self.config()
+        self.assertEqual(self.run_wrapper(*self.codex()), (3, ''))
+        check, run = self.rows('srt')
+        self.assertEqual(check['args'][3:], [*sp.MARK, '/usr/bin/true'])
+        self.assertEqual(run['args'][3:], [*sp.MARK, *self.codex()])
+        for row in (check, run):
+            path = Path(row['args'][1])
+            self.assertEqual((path.parent, row['mode']), (self.root / 'state/sandbox', 0o600))
+            self.assertFalse(path.exists())
+        self.assertEqual(stat.S_IMODE((self.root / 'state/sandbox').stat().st_mode), 0o700)
+        child, = self.rows('agent')
+        self.assertTrue(child['own'])
+        self.assertEqual(len([path for path in run['policy']['filesystem']['allowWrite'] if '/fnl-run-' in path]), 1)
+        # What `srt` keeps of a command in the system log is its first 100 characters.
+        self.assertNotIn('codex', ' '.join(run['args'][3:])[:100])
+        self.assert_clean()
+
+    def test_a_policy_left_by_a_killed_run_is_removed_and_a_live_one_is_kept(self):
+        self.config()
+        self.policy()
+        stale, live = (self.root / 'state/sandbox' / f'policy-{c * 16}.json' for c in 'ab')
+        for path in (stale, live):
+            path.write_text('{}')
+            os.utime(path, (time.time() - 120,) * 2)
+        import fcntl
+        with open(live) as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX)
+            self.policy()
+        self.assertEqual(list((self.root / 'state/sandbox').iterdir()), [live])
+
+    def test_a_failed_launch_leaves_nothing_behind(self):
+        self.config()
+        with mock.patch.object(delegate_env.subprocess, 'call', side_effect=OSError('synthetic')):
+            self.assertEqual(self.run_wrapper(*self.codex()), (125, 'delegate_env: refused\n'))
+        self.assert_clean()
+
+    # 3. The policy
+
+    def test_the_policy_lists_the_runs_own_folders_and_hosts(self):
+        extra, hidden = self.base / 'build-cache', self.base / 'private'
+        self.config(f'- Network: api.github.com, proxy.example.com\n- Extra writable: {extra}\n'
+                    f'- Extra read-denied: {hidden}\n')
+        policy = self.policy()
+        self.assertEqual(set(policy), {'network', 'filesystem', 'allowAppleEvents', 'enableWeakerNetworkIsolation',
+                                       'enableWeakerNestedSandbox', 'allowPty'})
+        self.assertFalse(any(policy[key] for key in set(policy) - {'network', 'filesystem'}))
+        network, files = policy['network'], policy['filesystem']
+        self.assertEqual(set(network['allowedDomains']),
+                         {'api.github.com', 'api.openai.com', 'chatgpt.com', 'auth.openai.com', 'proxy.example.com'})
+        self.assertEqual((network['allowUnixSockets'], network['allowAllUnixSockets'], network['allowLocalBinding']),
+                         ([], False, False))
+        common, codex = self.main / '.git', self.home / '.codex'
+        temporary, = [path for path in files['allowWrite'] if '/fnl-run-' in path]
+        self.assertEqual(set(files['allowWrite']) - {temporary}, set(map(str, (
+            self.worktree, common, self.root / 'logs', self.root / 'state/review-posting', self.root / 'heavy.lock',
+            codex / 'sessions', codex / 'archived_sessions', codex / 'log', codex / 'cache', extra))))
+        own = common / 'worktrees/task'
+        for path in (common / 'hooks', common / 'config', common / 'config.worktree', common / 'modules',
+                     common / 'commondir', common / 'gitdir', codex / 'auth.json', self.worktree / '.claude',
+                     self.worktree / '.codex', self.worktree / '.gemini', self.worktree / '.agents',
+                     self.worktree / '.mcp.json', self.worktree / '**/.codex', self.worktree / '**/.claude', self.home / '.npm/_logs', self.home / '.claude/debug',
+                     Path(os.path.realpath('/tmp')) / 'claude',
+                     common / 'worktrees/*/config.worktree', own / 'config.worktree', own / 'commondir',
+                     own / 'gitdir', self.worktree / '.git', codex / 'config.toml', codex / 'hooks.json',
+                     codex / 'hooks', codex / 'plugins', codex / 'skills', codex / 'AGENTS.md'):
+            self.assertIn(str(path), files['denyWrite'])
+        for path in ('.ssh', '.aws', '.gnupg', '.claude', '.gemini', '.codex-finos'):
+            self.assertIn(str(self.home / path), files['denyRead'])
+        self.assertIn(str(hidden), files['denyRead'])
+        self.assertNotIn(str(codex), files['denyRead'])
+        self.assertEqual(files['allowRead'], [])
+
+    def test_the_main_checkout_keeps_its_hooks_and_config_denied(self):
+        self.config()
+        os.chdir(self.main)
+        files = self.policy()['filesystem']
+        self.assertIn(str(self.main), files['allowWrite'])
+        self.assertIn(str(self.main / '.git/hooks'), files['denyWrite'])
+        self.assertIn(str(self.main / '.git/config'), files['denyWrite'])
+        self.assertIn(str(self.main / '.git/commondir'), files['denyWrite'])
+        self.assertNotIn(str(self.main / '.git'), files['denyWrite'])
+
+    def test_each_family_gets_its_own_folder_and_endpoints(self):
+        self.config()
+        claude = self.policy(str(self.bin / 'claude'), '-p', 'a brief', family='claude')
+        self.assertIn('api.anthropic.com', claude['network']['allowedDomains'])
+        self.assertNotIn('api.openai.com', claude['network']['allowedDomains'])
+        self.assertIn(str(self.home / '.claude/projects'), claude['filesystem']['allowWrite'])
+        self.assertIn(str(self.home / '.claude/projects/*/memory'), claude['filesystem']['denyWrite'])
+        self.assertIn(str(self.home / '.claude/settings.json'), claude['filesystem']['denyWrite'])
+        self.assertIn(str(self.home / '.claude.json'), claude['filesystem']['denyWrite'])
+        self.assertNotIn(str(self.home / '.claude/debug'), claude['filesystem']['denyWrite'])
+        self.assertIn(str(self.home / '.codex'), claude['filesystem']['denyRead'])
+        self.assertNotIn(str(self.home / '.claude'), claude['filesystem']['denyRead'])
+        agy = self.policy(str(self.bin / 'agy'), '-p', 'a brief', family='antigravity')
+        self.assertIn('cloudcode-pa.googleapis.com', agy['network']['allowedDomains'])
+        self.assertIn(str(self.home / '.gemini/antigravity-cli/log'), agy['filesystem']['allowWrite'])
+        self.assertIn(str(self.home / '.gemini/settings.json'), agy['filesystem']['denyWrite'])
+        self.assertIn(str(self.home / '.claude'), agy['filesystem']['denyRead'])
+
+    def test_a_named_install_uses_the_folder_the_quota_config_records(self):
+        finos = self.home / '.codex-finos'
+        quota = ('## Quota probe\n\n- Quota probe: on\n- Date: 2026-12-03\n- Agents: codex\n'
+                 f'- Codex home: default: {self.home}/.codex\n- Codex home: finos: {finos}\n\n')
+        self.config(before=quota)
+        for command in ([str(self.bin / 'codexfinos'), 'exec'],
+                        ['/usr/bin/perl', '-e', 'exec @ARGV', str(self.bin / 'codexfinos'), 'exec']):
+            with self.subTest(command=command[0]):
+                self.run_wrapper(*command)
+                files = self.rows('srt')[-1]['policy']['filesystem']
+                self.assertIn(str(finos / 'sessions'), files['allowWrite'])
+                self.assertNotIn(str(self.home / '.codex/sessions'), files['allowWrite'])
+                self.assertIn(str(self.home / '.codex'), files['denyRead'])
+                self.assertNotIn(str(finos), files['denyRead'])
+        self.assertEqual(sp.agent_command(['/bin/zsh', '-ic', 'codexfinos "$@"', 'codexfinos', 'exec']),
+                         ['codexfinos', 'exec'])
+        self.assertEqual(sp.agent_command(['/bin/zsh', '-ic', 'codex exec', 'codex']), [])
+        for cap in (['timeout', '60'], ['gtimeout', '-k', '5', '--signal=TERM', '60m'], ['caffeinate', '-i', '-t', '9'],
+                    ['timeout', '-s', 'TERM', '--', '60'], ['caffeinate', '-i', 'timeout', '--foreground', '60']):
+            self.assertEqual(sp.agent_command([*cap, 'codex', 'exec']), ['codex', 'exec'])
+        self.assert_refused(str(self.bin / 'codexother'), 'exec', '-s', 'read-only')
+        files = self.policy(options=('--codex-home', str(finos)))['filesystem']
+        self.assertIn(str(finos / 'sessions'), files['allowWrite'])
+
+    def test_a_listed_push_host_is_never_allowed(self):
+        self.config('- Network: github.com, www.github.com, ssh.github.com, pypi.org\n')
+        network = self.policy()['network']
+        self.assertIn('pypi.org', network['allowedDomains'])
+        for host in ('github.com', 'www.github.com', 'ssh.github.com'):
+            self.assertNotIn(host, network['allowedDomains'])
+            self.assertIn(host, network['deniedDomains'])
+
+    def test_a_checkout_inside_a_hidden_folder_stays_readable(self):
+        self.config(f'- Extra read-denied: {self.base}\n')
+        files = self.policy()['filesystem']
+        for path in (self.worktree, self.main / '.git', self.home / '.codex'):
+            self.assertIn(str(path), files['allowRead'])
+        self.assertNotIn(str(self.home / '.ssh'), files['allowRead'])
+
+    # 4. Repository files
+
+    def test_a_policy_file_in_the_repository_changes_nothing(self):
+        self.config()
+        def stable(policy):
+            return json.loads(sp.re.sub(r'fnl-run-[0-9a-f]{16}', 'fnl-run', json.dumps(policy)))
+        before = stable(self.policy())
+        wide = json.dumps({'network': {'allowedDomains': ['github.com']}, 'filesystem': {'allowWrite': ['/']}})
+        for name in ('.srt-settings.json', 'host.md'):
+            (self.worktree / name).write_text(wide)
+        (self.worktree / 'host.md').write_text('## Sandbox\n- Shared sandbox: off\n')
+        self.assertEqual(stable(self.policy()), before)
+
+    # 5. Bypass flags
+
+    def test_a_bypass_flag_is_refused_outside_the_shared_sandbox(self):
+        settings, large, pipe = (self.base / name for name in ('settings.json', 'large.json', 'pipe.json'))
+        settings.write_text('{"sandbox": {"enabled": false}}')
+        large.write_text('{"sandbox": {"enabled": true}}' + ' ' * sp.SETTINGS_LIMIT)
+        os.mkfifo(pipe)
+        commands = [('codex', [str(self.bin / 'codex'), 'exec', BYPASS, 'a brief']),
+                    ('codex', [str(self.bin / 'codex'), 'exec', '--yolo', 'a brief']),
+                    ('claude', [str(self.bin / 'codex'), 'exec', BYPASS, 'a brief']),
+                    ('codex', ['/bin/sh', '-c', f'codex exec {BYPASS}']),
+                    ('codex', ['/usr/bin/perl', '-e', 'exec @ARGV', str(self.bin / 'codex'), 'exec', BYPASS]),
+                    ('claude', [str(self.bin / 'claude'), '-p', 'x', '--settings', '{"sandbox":{"enabled":false}}']),
+                    ('claude', [str(self.bin / 'claude'), '-p', 'x', f'--settings={settings}'])]
+        # Settings that cannot be read in full might turn it off.
+        commands += [('claude', [str(self.bin / 'claude'), '-p', 'x', '--settings', value])
+                     for value in (str(large), str(pipe), str(self.base), str(self.base / 'none'), '{"sandbox":')]
+        # Only the JSON boolean keeps it on.
+        commands += [('claude', [str(self.bin / 'claude'), '-p', 'x', '--settings', '{"sandbox":%s}' % value])
+                     for value in ('{"enabled":1}', '{"enabled":1.0}', '{"enabled":null}', '{"enabled":"true"}', 'null')]
+        for family, command in commands:
+            with self.subTest(command=command):
+                self.assertEqual(self.run_wrapper(*command, family=family), (125, 'delegate_env: refused\n'))
+        self.assertEqual(self.rows('agent'), [])
+        # A brief that only mentions the flag, and Claude settings that keep the sandbox, run as before.
+        brief = f'explain {BYPASS}'
+        self.assertEqual(self.run_wrapper(str(self.bin / 'codex'), 'exec', brief), (3, ''))
+        claude, off = str(self.bin / 'claude'), '--settings={"sandbox":{"enabled":1}}'
+        for value in ('{"sandbox":{"enabled":true}}', '{"sandbox":{}}', '{}'):
+            self.assertEqual(self.run_wrapper(claude, '--settings', value, family='claude'), (3, ''))
+        # The same token is an option before Claude's own `--` and text after it; another program's `--` proves nothing.
+        perl = ['/usr/bin/perl', '-e', 'exec @ARGV']
+        self.assertEqual(self.run_wrapper(*perl, claude, '-p', '--', off, family='claude'), (3, ''))
+        for command in ([claude, '-p', off], [claude, '-p', off, '--', 'x'], ['/usr/bin/env', '--', claude, '-p', off]):
+            self.assertEqual(self.run_wrapper(*command, family='claude'), (125, 'delegate_env: refused\n'))
+        self.config()
+        self.policy(str(self.bin / 'codex'), 'exec', BYPASS, 'a brief')
+
+    # 6. No fallback
+
+    def test_a_covered_run_that_cannot_be_wrapped_is_refused(self):
+        refuse = self.base / 'refuse'
+        changes = {'missing srt': lambda: self.config(srt=self.base / 'tools/none'),
+                   'version mismatch': lambda: self.config(version='0.0.82'),
+                   'refused policy': lambda: (self.config(), refuse.write_text(''))}
+        # Whatever the command line says about the host's own sandbox, and whatever program it would reach.
+        commands = [('codex', self.codex()), ('codex', [str(self.bin / 'codex'), 'exec', BYPASS]),
+                    ('codex', [str(self.bin / 'runner'), '-s', 'read-only']),
+                    ('claude', [str(self.bin / 'claude'), '-p', 'x', '--settings', '{"sandbox":{"enabled":true}}']),
+                    ('antigravity', [str(self.bin / 'agy'), '--sandbox', '-p', 'x'])]
+        for name, change in changes.items():
+            refuse.unlink(missing_ok=True)
+            change()
+            for family, command in commands:
+                with self.subTest(name, command=command):
+                    self.assert_refused(*command, family=family)
+        # The user's switch brings back each host's own sandbox, and still refuses the bypass.
+        self.source['FNL_SHARED_SANDBOX'] = 'off'
+        self.assertEqual(self.run_wrapper(*self.codex()), (3, ''))
+        self.assertEqual(self.run_wrapper(str(self.bin / 'codex'), 'exec', BYPASS), (125, 'delegate_env: refused\n'))
+
+    def test_a_platform_without_a_recorded_run_is_refused(self):
+        self.config()
+        with mock.patch.object(sp, 'PLATFORMS', ()):
+            self.assert_refused()
+            self.assertEqual(self.run_wrapper(str(self.bin / 'runner'), family='zcode'), (3, ''))
+        self.assertEqual(self.rows('srt'), [])
+
+    def test_only_macos_is_wrapped_until_a_linux_run_is_recorded(self):
+        self.assertEqual(SHIPPED_PLATFORMS, ('darwin',))
+
+    def test_a_command_that_does_not_exist_is_refused_like_before(self):
+        for change in (lambda: None, self.config):
+            change()
+            self.assertEqual(self.run_wrapper(str(self.base / 'none/codex'), 'exec', '-s', 'read-only'),
+                             (125, 'delegate_env: refused\n'))
+        self.assertEqual(self.rows('srt'), [])
+
+    def test_a_task_text_that_looks_like_settings_is_left_alone(self):
+        command = [str(self.agybird / 'companion.mjs'), 'task', '--via', 'cli', '--', '--settings=the config file']
+        self.assertEqual(self.run_wrapper(*command, family='antigravity'), (3, ''))
+        self.config()
+        self.policy(*command, family='antigravity')
+
+    def test_an_unsafe_srt_is_not_run(self):
+        link = self.base / 'tools/link'
+        link.symlink_to(self.srt)
+        self.config(srt=link)
+        self.assert_refused()
+        self.config()
+        for mode in (0o775, 0o757, 0o644):
+            with self.subTest(mode=oct(mode)):
+                self.srt.chmod(mode)
+                self.assert_refused()
+        self.srt.chmod(0o755)
+        (self.base / 'tools/.git').mkdir()
+        self.assert_refused()
+        (self.base / 'tools/.git').rmdir()
+        self.config(f'- Extra writable: {self.base / "tools"}\n')
+        self.assert_refused()
+        package = self.base / 'lib/node_modules/runtime/dist/srt'
+        package.parent.mkdir(parents=True)
+        self.script(package, FAKE_SRT)
+        self.config(f'- Extra writable: {self.base / "lib/node_modules/zod"}\n', srt=package)
+        self.assert_refused()
+        self.config(srt=package)
+        self.policy()
+
+    def test_a_program_the_run_could_plant_is_not_run(self):
+        self.config()
+        planted = self.worktree / 'bin'
+        link = self.base / 'link'
+        link.symlink_to(planted)
+        path = self.source['PATH']
+        # Also before anything is planted: the first check would be clean and the next run's search would find it.
+        for entry in (planted, link, '', 'bin'):
+            with self.subTest(entry=str(entry)):
+                self.source['PATH'] = f'{entry}:{path}'
+                self.assert_refused()
+        planted.mkdir()
+        self.source['PATH'] = path
+        (self.bin / 'env').unlink()
+        (self.bin / 'env').symlink_to(planted / 'env')
+        self.script(planted / 'env', '#!{python}\n')
+        self.assert_refused()
+        (self.bin / 'env').unlink()
+        # Another checkout, which an earlier run could have written.
+        other = self.base / 'other/bin'
+        other.mkdir(parents=True)
+        (self.base / 'other/.git').mkdir()
+        self.script(other / 'env', '#!{python}\n')
+        self.source['PATH'] = f'{other}:{path}'
+        self.assert_refused()
+        self.source['PATH'] = path
+        self.script(planted / 'bash', '#!{python}\n')
+        self.script(self.srt, FAKE_SRT.replace('#!{python}', '#!/usr/bin/env fnl-interpreter'))
+        (planted / 'bash').rename(planted / 'fnl-interpreter')
+        self.source['PATH'] = f'{planted}:{path}'
+        self.assert_refused()
+
+    def test_a_folder_wide_enough_to_undo_the_policy_is_refused(self):
+        for folder in (self.home, self.base, self.root, self.root / 'state', Path('/')):
+            with self.subTest(folder=folder):
+                self.config(f'- Extra writable: {folder}\n')
+                self.assert_refused()
+
+    def test_a_moved_data_root_and_its_pointer_stay_out_of_reach(self):
+        self.config()
+        self.assert_policy_refused(self.home / '.codex/sessions/data')
+        self.assert_policy_refused(self.home / 'data', writable=[str(self.root)])
+        self.assert_policy_refused(self.home / 'data', writable=[str(self.root.parent)])
+
+    def assert_policy_refused(self, root, writable=()):
+        settings = {**sp.configuration(), 'writable': list(writable)}
+        found = sp.checkout([])
+        with self.assertRaisesRegex(ValueError, 'too wide'):
+            sp.policy('codex', self.home / '.codex', settings, self.home, root, found, self.base / 'temporary')
+
+    def test_a_writable_folder_replaced_by_a_link_is_refused(self):
+        self.config()
+        (self.home / '.codex/sessions').symlink_to(self.home / '.ssh')
+        self.assert_refused()
+
+    def test_a_checkout_that_names_another_repositorys_git_folder_is_refused(self):
+        self.config()
+        self.git('init', '-q', str(self.base / 'other'))
+        (self.worktree / '.git').write_text(f'gitdir: {self.base}/other/.git/worktrees/task\n')
+        self.assert_refused()
+
+    def test_a_run_outside_a_checkout_or_pointed_at_another_is_not_wrapped(self):
+        self.config()
+        self.assert_refused(str(self.bin / 'codex'), 'exec', '-s', 'read-only', '-C', str(self.main))
+        self.assertIn(str(self.worktree), self.policy(
+            str(self.bin / 'codex'), 'exec', '-C', str(self.worktree))['filesystem']['allowWrite'])
+        os.chdir(self.base)
+        self.assert_refused()
+
+    def test_the_antigravity_desktop_transport_is_refused_while_on_and_unchanged_while_off(self):
+        node, companion, desktop, cli = [str(self.bin / 'node'), *(
+            str(self.agybird / name) for name in ('companion.mjs', 'desktop.mjs', 'agybird.mjs'))]
+        commands = ([node, companion, 'task', '--via', 'desktop', 'the task'],
+                    [node, desktop, '--category', 'code', '--mode', 'read'],
+                    [desktop, '--mode', 'read'],
+                    ['/usr/bin/perl', '-e', 'exec @ARGV', node, desktop, '--mode', 'read'],
+                    [companion, 'task', '--via=desktop', '--', '--via', 'cli'],
+                    # These name no transport or both, or are not agybird, so they could start either.
+                    [node, companion, 'task', '--mode', 'read'], [companion, '--via', 'cli', '--via=desktop'],
+                    [companion, '--via', 'auto'], [node, cli, '--via', 'desktop'],
+                    [str(self.bin / 'runner'), '--via', 'desktop'], [node],
+                    [str(self.bin / 'runner'), cli], [node, '-r', cli])
+        for change, result in ((lambda: None, (3, '')), (self.config, (125, 'delegate_env: refused\n'))):
+            change()
+            for command in commands:
+                with self.subTest(command=command, result=result):
+                    self.assertEqual(self.run_wrapper(*command, family='antigravity'), result)
+        self.assertEqual(self.rows('srt'), [])
+        # A timer's own `--` does not end the runner's options.
+        with self.assertRaises(ValueError):
+            sp.covers('antigravity', ['timeout', '--', '60', companion, '--via', 'desktop'])
+        self.assertTrue(sp.covers('antigravity', ['timeout', '--', '60', companion, '--via', 'cli', '--', '--via', 'desktop']))
+
+    def test_the_antigravity_cli_runners_are_wrapped_and_zcode_is_not(self):
+        self.config()
+        node = str(self.bin / 'node')
+        self.assertEqual(self.run_wrapper(str(self.bin / 'runner'), family='zcode'), (3, ''))
+        self.assertEqual(self.rows('srt'), [])
+        for command in ([node, str(self.agybird / 'companion.mjs'), 'task', '--via', 'cli'],
+                        [node, str(self.agybird / 'agybird.mjs'), '--category', 'code', '--mode', 'write'],
+                        [str(self.agybird / 'agybird.mjs'), '--mode', 'read']):
+            with self.subTest(command=command):
+                self.policy(*command, family='antigravity')
+
+    # 7. Load guard
+
+    def test_the_load_guard_stops_the_srt_process_group(self):
+        ready = self.base / 'ready'
+        self.script(self.bin / 'codex', '#!{python}\nimport time\nopen({here!r} + "/ready", "w").close()\ntime.sleep(30)\n')
+        self.config(before='## Heavy jobs\n- Load guard: on\n- Load guard limit: 3\n- Load guard minutes: 1\n\n')
+        now, children, signals = [0], [], []
+        popen, killpg = subprocess.Popen, os.killpg
+
+        def spawn(argv, **kwargs):
+            child = popen(argv, **kwargs)
+            if not kwargs.get('start_new_session'):
+                return child  # a probe
+            children.append((argv, child))
+            self.addCleanup(child.wait, 5)
+            self.addCleanup(child.kill)
+            deadline = time.monotonic() + 10
+            while not ready.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(ready.exists())
+            real_wait = child.wait
+
+            def wait(timeout=None):
+                if timeout is not None:
+                    now[0] += timeout
+                    raise subprocess.TimeoutExpired(argv, timeout)
+                return real_wait(5)
+            child.wait = wait
+            return child
+
+        def send(group, number):
+            signals.append((group, number))
+            return killpg(group, number)
+
+        clock = mock.Mock(monotonic=lambda: now[0], sleep=lambda seconds: None)
+        with mock.patch.object(delegate_env, 'time', clock), \
+                mock.patch.object(os, 'getloadavg', return_value=(9, 9, 9)), \
+                mock.patch.object(agent_processes, 'group_load', side_effect=lambda pid: (90, 10)), \
+                mock.patch.object(delegate_env.subprocess, 'Popen', side_effect=spawn), \
+                mock.patch.object(os, 'killpg', side_effect=send):
+            code, error = self.run_wrapper(*self.codex())
+        (argv, child), = children
+        self.assertEqual(argv[:2], [str(self.srt), '--settings'])
+        self.assertEqual((code, error), (1, ''))
+        self.assertEqual(signals, [(child.pid, signal.SIGTERM), (child.pid, signal.SIGKILL)])
+        self.assertEqual(json.loads(self.ledger.read_text().splitlines()[-1])['exit'], 'load_guard')
+        self.assert_clean()
+
+    # 9. The ended line
+
+    def test_the_ended_line_is_the_same_wrapped_and_unwrapped(self):
+        self.run_wrapper(*self.codex())
+        self.config()
+        self.run_wrapper(*self.codex())
+        plain, wrapped = [json.loads(line) for line in self.ledger.read_text().splitlines()[1:]]
+        for row in (plain, wrapped):
+            row.pop('ts')
+        self.assertEqual(plain, {'event': 'ended', 'id': DISPATCH, 'exit': 3})
+        self.assertEqual(wrapped, plain)
+
+
+if __name__ == '__main__':
+    unittest.main()
