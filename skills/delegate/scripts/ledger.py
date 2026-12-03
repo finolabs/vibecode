@@ -1205,7 +1205,8 @@ def escalated(start, begun, candidates):
     """A later valid start of the same project, task and kind within 7 days, at a higher ranked effort or another
     model. `candidates` maps (project, task, kind) to the valid starts and their times."""
     for other, other_ts in candidates.get((start["project"], start["task"], start["kind"]), ()):
-        if other is start or not begun < other_ts <= begun + ESCALATION_WINDOW:
+        # The elapsed time, never `begun + window`, which overflows for a start within 7 days of datetime.max.
+        if other is start or not timedelta(0) < other_ts - begun <= ESCALATION_WINDOW:
             continue
         mine, theirs = EFFORT_RANK.get(start.get("effort")), EFFORT_RANK.get(other.get("effort"))
         if (mine is not None and theirs is not None and theirs > mine) or other["model"] != start["model"]:
@@ -1285,9 +1286,12 @@ def claude_label_owned(account, labels, entries, qp):
     """True when the one label a Claude account found binds to that account alone. A label can be two installs'
     alias (`claudework` is install `claudework`'s full name and install `claudeclaudework`'s short one): it is
     ambiguous when this account's other label, or another owner's other label, is recorded in the quota config or
-    the cache. A config that cannot be read raises, so the caller omits the snapshot."""
+    the cache. The default account's labels (`default`, `claude`) bind only to it: install `claudedefault` never
+    reads the default login's reading. A config that cannot be read raises, so the caller omits the snapshot."""
     known = set(entries) | set(qp.configured_labels(strict=True).get("claude", ()))
     label = next(item for item in labels if item in entries)
+    if account != "claude" and label in quota_labels("claude", "claude"):
+        return False  # the default account always exists, so its own labels never bind another install
     if any(other in known for other in labels if other != label):
         return False
     for owner in claude_label_owners(label) - {account}:
