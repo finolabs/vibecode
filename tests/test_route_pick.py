@@ -154,6 +154,8 @@ class PickTest(unittest.TestCase):
                f"5h 5h: 3% remaining, resets {stamp(current + timedelta(hours=2))}"]
         result = self.pick(text=host(matrix=matrix), quota=low)
         self.assertEqual(self.rp.family("codexfinos"), "codex")
+        both = self.pick(text=host(matrix=matrix))  # one install at a time: the first line comes first while it has quota
+        self.assertEqual([a for a, _ in both.survivors], ["claude", "claudework", "codex", "codexfinos"])
         self.assertEqual([a for a, _ in result.survivors], ["claude", "claudework", "codex"])
         self.assertEqual(result.drops, [("codexfinos", "out of quota")])
         result = self.pick(text=host(matrix=matrix), quota=depleted("codex"))

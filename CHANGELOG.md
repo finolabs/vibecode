@@ -10,6 +10,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Changed
 
+- `delegate` uses one install of a family at a time ([spec](docs/specs/codex-installs.md), owner decision 03/12/2026): all runs of a family, parallel ones and reviews included, go to the first install `route_pick.py` lists, and new runs move to the next only when it is out of quota. `route_pick.py` already kept that order.
 - Review carry, rule only ([spec](docs/specs/review-carry.md), owner decisions 03/12/2026): `CLAUDE.md` records that a posted review will also count at a later head when only base merges that change nothing of the pull request lie between, the `CHANGELOG.md` conflict that keeps both sides' entries included. `CLAUDE.md` also says to rerun only the failing test class while fixing. `merge_check.py` is unchanged here and still asks for a review of the exact head.
 - `select_tests.py` (the `checks` skill and the repository copy) also suggests test classes when every change that selected a module sits inside at most five functions: the classes that name one of them, directly or through a helper, an import or a base class. Where it cannot follow the code, it suggests nothing. The module list and its commands are unchanged, and stay the only output for any other change. `checks` says to rerun only the failing class while fixing and the modules once at the end.
 - The merge check's tests are split by topic into eight `tests/test_merge_check*.py` modules over one shared fixture file, with the same tests.
