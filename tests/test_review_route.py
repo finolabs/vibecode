@@ -1317,6 +1317,10 @@ class LocalEvidenceTest(unittest.TestCase):
         self.assertEqual(run("--kind", "ui,security,code")[1], ["claude agent capability-one-run-two-comments"] * 2 + ["claude agent capability"])
         for value in ("code,code", "code,other", "", "both,ui"):
             self.assertEqual(run("--kind", value)[0], 2)
+        for base, reason in (("origin/main", "full ref name"), ("refs/heads/missing", "cannot route")):
+            code, lines, error = run("--base", base)
+            self.assertEqual((code, lines), (2, []))
+            self.assertIn(reason, error)
         row = ("codex", "headless", "assigned-higher-model", "codex", "gpt-6.2-astra", "effort=high")
         with mock.patch.object(route, "route", return_value=[row]) as routed:
             code, lines, _ = run("--kind", "code", "--security-trigger", "--level", "4", "--coordinator", "codex")

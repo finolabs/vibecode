@@ -950,6 +950,9 @@ def main(argv=None):
             return 2
     elif args.repo is not None or args.owner_scope is not None:
         return 2
+    if args.base is None or not (OID.fullmatch(args.base) or re.fullmatch(r"refs/[A-Za-z0-9_/.-]+", args.base)):
+        print("--base needs a full commit SHA or a full ref name, such as refs/remotes/origin/main", file=sys.stderr)
+        return 2
     try:
         text = config.host_text()
         if args.pr is not None:
@@ -973,6 +976,8 @@ def main(argv=None):
         return 2
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, UnicodeError, struct.error, zlib.error,
             review_pr.Unknown):
+        print("cannot route: the range's authors, the host config or the pull request could not be established",
+              file=sys.stderr)
         return 2
 
 

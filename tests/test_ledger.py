@@ -328,7 +328,8 @@ class LedgerTest(unittest.TestCase):
         self.assertNotIn("review_posted", finish)
         self.assertNotIn("accept_unverified", finish)
         posted = self.start_kind("review")
-        result = self.run_ledger("finish", posted, "--outcome", "accepted", "--review-url", self.REVIEW_URL)
+        result = self.run_ledger("finish", posted, "--outcome", "accepted", "--head", "b" * 40,
+                                 "--review-url", self.REVIEW_URL)
         self.assertNotIn("warning", result.stderr)
         finish = self.records()[-1]
         self.assertIs(finish["review_posted"], True)
@@ -336,7 +337,7 @@ class LedgerTest(unittest.TestCase):
         # Round-3 review of PR 418: only each comment's number is kept, so each counted marker ties to this dispatch.
         self.assertEqual(finish["review_comments"], [345678])
         both = self.start_kind("review")
-        self.run_ledger("finish", both, "--outcome", "accepted", "--review-url", self.REVIEW_URL,
+        self.run_ledger("finish", both, "--outcome", "accepted", "--head", "b" * 40, "--review-url", self.REVIEW_URL,
                         "--review-url", self.REVIEW_URL.replace("345678", "345679"))
         self.assertEqual(self.records()[-1]["review_comments"], [345678, 345679])
         [row] = json.loads(self.run_ledger("summary", "--json").stdout)
@@ -346,7 +347,7 @@ class LedgerTest(unittest.TestCase):
         # 0.3.6 follow-up folded into 0.3.5: --accept-unverified once dropped --review-url on a review dispatch.
         review = self.start_kind("review")
         self.run_ledger("finish", review, "--outcome", "accepted", "--accept-unverified", "--reason", "Synthetic fixture",
-                        "--review-url", self.REVIEW_URL)
+                        "--head", "b" * 40, "--review-url", self.REVIEW_URL)
         finish = self.records()[-1]
         self.assertIs(finish["accept_unverified"], True)
         self.assertIs(finish["review_posted"], True)
@@ -364,6 +365,9 @@ class LedgerTest(unittest.TestCase):
                 result = self.run_ledger("finish", review, "--outcome", "accepted", "--review-url", bad, check=False)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("invalid review URL", result.stderr)
+        headless = self.run_ledger("finish", review, "--outcome", "accepted", "--review-url", self.REVIEW_URL, check=False)
+        self.assertNotEqual(headless.returncode, 0)
+        self.assertIn("--review-url needs --head", headless.stderr)
         rejected = self.run_ledger("finish", review, "--outcome", "rejected", "--review-url", self.REVIEW_URL,
                                    check=False)
         self.assertIn("only with an accepted review", rejected.stderr)
