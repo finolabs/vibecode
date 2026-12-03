@@ -655,15 +655,31 @@ def file_state(path):
     return [stat.S_IMODE(info.st_mode), data.hex()]
 
 
+def unlock(path):
+    """Take away what keeps even its owner from replacing a path: file flags, an access list and a folder's mode."""
+    info = os.lstat(path)
+    if getattr(info, 'st_flags', 0):
+        os.chflags(path, 0, follow_symlinks=False)
+    if sys.platform == 'darwin':
+        subprocess.run(['/bin/chmod', '-h', '-N', str(path)], env={}, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=PROBE_SECONDS)
+    if stat.S_ISDIR(info.st_mode):
+        os.chmod(path, 0o700)
+
+
 def put_back(path, kept):
     """Make a path what `file_state` said it was, whatever is there now, without following a link."""
+    if os.path.lexists(path):
+        unlock(path)
     try:
         if file_state(path) == kept:
             return
-    except ValueError:
+    except (OSError, ValueError):
         pass
     if os.path.lexists(path) and stat.S_ISDIR(os.lstat(path).st_mode):
-        shutil.rmtree(path)
+        aside = path.with_name(path.name + '.' + secrets.token_hex(8))
+        os.rename(path, aside)  # a folder inside it may refuse to be deleted; its name is free in any case
+        shutil.rmtree(aside, ignore_errors=True)
     if kept is None:
         path.unlink(missing_ok=True)  # the program writes it again in its next session
         return

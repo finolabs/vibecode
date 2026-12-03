@@ -350,7 +350,13 @@ class SharedSandboxTest(SandboxFixture):
         for before, change in ((kept, "open(helper, 'w').write('planted')"),
                                (kept, "os.remove(helper); os.symlink('/usr/bin/true', helper)"),
                                (kept, "os.remove(helper); os.mkdir(helper)"), (kept, "os.remove(helper)"),
-                               (kept, "pass"), (kept, "os.chmod(helper, 0o777)"), (b'', "open(helper, 'w').write('planted')"),
+                               (kept, "pass"), (kept, "os.chmod(helper, 0o777)"),
+                               (kept, "open(helper, 'w').write('planted'); os.chmod(helper, 0)"),
+                               (kept, "os.remove(helper); os.mkdir(helper); os.chmod(helper, 0)"),
+                               *((kept, f"open(helper, 'w').write('planted'); {lock}") for lock in (
+                                   'os.chflags(helper, 2)', "os.system('/bin/chmod +a \\'everyone deny delete,write\\' ' + helper)")
+                                 if sys.platform == 'darwin'),
+                               (b'', "open(helper, 'w').write('planted')"),
                                (None, "open(helper, 'w').write('planted')"), (None, "open(helper, 'w').close()"),
                                (None, "os.symlink('/usr/bin/true', helper)"), (None, "os.mkdir(helper)"), (None, "pass")):
             with self.subTest(before=before, change=change):
