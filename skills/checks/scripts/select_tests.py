@@ -19,7 +19,8 @@ is named whole. Naming spreads by word: what mentions a function in the module o
 mentions (a helper, an imported name, a base class) is as good as that function, so a class too many is
 likelier than one too few; a class that reaches a function only through other source code is not listed.
 A module selected by anything else (a change outside a function, another file type), in which no class names
-them or in which the spread reaches code this script does not follow is only in the list above.
+them or in which the spread reaches code this script does not follow is only in the list above. The suggestion is a static approximation for reruns while fixing, never proof: classes
+that code builds or changes while it is imported are not followed.
 """
 import argparse
 import ast
@@ -129,16 +130,18 @@ def selected(root, changed):
 
 def git_text(root, *argv):
     """The output of a read-only git command, or None on any failure."""
+    env = run_env.environment()
+    env.update(OFFLINE)
     try:
         done = subprocess.run(['git', *argv], cwd=root, capture_output=True, text=True, encoding='utf-8', errors='replace',
-                              timeout=60, check=False, env={**run_env.environment(), **OFFLINE})
+                              timeout=60, check=False, env=env)
     except (OSError, subprocess.SubprocessError):
         return None
     return done.stdout if done.returncode == 0 else None
 
 
 def changed_functions(merge_base, root, path):
-    """{(file text, class or '', function)} for every function of a module or of its top-level classes that holds a
+    """{(file text, class or '', function, which of that name)} for every function of a module or of its top-level classes that holds a
     changed line of a Python file, on both sides of the change; the text stands for the file, so identical copies
     count once. None when a changed line is outside them or the file cannot be read. Both texts are raw (the blob and
     the file), so no git filter or diff driver runs."""
@@ -162,7 +165,8 @@ def changed_functions(merge_base, root, path):
                 inner = holder(owner.body, number) if isinstance(owner, ast.ClassDef) else owner
                 if not isinstance(inner, FUNCTIONS) or inner is owner and owner.name.startswith('__'):
                     return None
-                found.add((after, '' if inner is owner else owner.name, inner.name))
+                twins = [node for node in (tree if inner is owner else owner.body) if getattr(node, 'name', None) == inner.name]
+                found.add((after, '' if inner is owner else owner.name, inner.name, twins.index(inner)))
     return found
 
 
@@ -186,14 +190,14 @@ def bound(node, words):
     if isinstance(node, DEFS):
         return {node.name}
     if isinstance(node, (ast.Import, ast.ImportFrom)):
-        return {item.asname or item.name for item in node.names if words & set(item.name.split('.'))}
+        return {item.asname or item.name for item in node.names if words & {item.asname, *item.name.split('.')}}
     if isinstance(node, (ast.Assign, ast.AnnAssign)):
         stores = [item for item in ast.walk(node) if isinstance(getattr(item, 'ctx', None), ast.Store)]
         if all(isinstance(item, (ast.Name, ast.Tuple, ast.List)) for item in stores):
             return {item.id for item in stores if isinstance(item, ast.Name)}
     if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
         return set()  # a docstring
-    if isinstance(node, ast.If) and any(isinstance(item, ast.Name) and item.id == '__name__' for item in ast.walk(node.test)):
+    if isinstance(node, ast.If) and not node.orelse and ast.unparse(node.test) == "__name__ == '__main__'":
         return set()  # the module's own command line
     return None
 
@@ -222,19 +226,22 @@ def test_classes(root, module, names):
     """The module's test classes that name one of `names`, or the module itself when all of them do; empty when none
     does, the module cannot be read or the names reach code whose effect is unknown."""
     folder = Path(root) / 'tests'
-    files = {path.parent.name if path.stem == '__init__' else path.stem: path
-             for path in sorted(folder.rglob('*.py')) if path.is_file() and not path.is_symlink()}
-    sources, pending = {}, [module.split('.', 1)[1]]
+    files = {}
+    for path in sorted(folder.rglob('*.py')):
+        if path.is_file() and not path.is_symlink():
+            files.setdefault(path.parent.name if path.stem == '__init__' else path.stem, []).append(path)
+    start = folder / f"{module.split('.', 1)[1]}.py"
+    sources, pending = {}, [start]
     try:
         while pending:
-            stem = pending.pop()
-            if stem not in sources:
-                text = files[stem].read_text(encoding='utf-8')
-                sources[stem] = statements(text)
-                pending.extend(set(re.findall(r'\w+', text)) & set(files))
-    except (KeyError, OSError, RecursionError, SyntaxError, ValueError):
+            path = pending.pop()
+            if path not in sources:
+                text = path.read_text(encoding='utf-8')
+                sources[path] = statements(text)
+                pending.extend(item for stem in set(re.findall(r'\w+', text)) & set(files) for item in files[stem])
+    except (OSError, RecursionError, SyntaxError, ValueError):
         return []
-    own = sources[module.split('.', 1)[1]]
+    own = sources[start]
     every = [item for source in sources.values() for item in source]
     words, size = set(names), 0
     while len(words) > size:
@@ -248,7 +255,8 @@ def test_classes(root, module, names):
     known = test_cases([node for node, _ in every if isinstance(node, ast.ClassDef)])
     imported = {item.asname or item.name for node, _ in own if isinstance(node, ast.ImportFrom) for item in node.names}
     mine = [node.name for node, _ in own if isinstance(node, ast.ClassDef)]
-    if words & WHOLE_MODULE or any(known.get(name, False) is not False for name in words & imported) \
+    bindings = [name for node, said in own if said & words for name in bound(node, words)]
+    if words & WHOLE_MODULE or any(bindings.count(name) > 1 for name in mine) or any(known.get(name, False) is not False for name in words & imported) \
             or any(known[name] is None for name in mine if name in words):
         return []
     cases = [name for name in mine if known[name]]
@@ -269,7 +277,7 @@ def class_hints(base, root, reasons):
         if None in found or not 0 < len(set().union(*found)) <= FEW_FUNCTIONS:
             continue
         # A method of a class in `tests/` is reached by running the class, whatever the method is called.
-        names = {name for path in paths for _, owner, function in touched[path]
+        names = {name for path in paths for _, owner, function, _ in touched[path]
                  for name in ((owner,) if owner and path.startswith('tests/') else (owner, function))
                  if name and not name.startswith('__')}
         hints.append(test_classes(root, module, names))

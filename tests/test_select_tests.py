@@ -142,6 +142,7 @@ class SelectTestsTest(unittest.TestCase):
 
     def commit(self, files):
         for relative, text in files.items():
+            (self.repo / relative).parent.mkdir(parents=True, exist_ok=True)
             (self.repo / relative).write_text(text)
         self.git('add', '.')
         self.git('-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.com', 'commit', '-qm', 'Fixture')
@@ -252,6 +253,18 @@ class SelectTestsTest(unittest.TestCase):
                     self.edit('return 1', 'return 2', path)
                 self.assertEqual(self.hints(), hinted)
 
+    def test_a_property_getter_and_setter_count_apart(self):
+        def source(properties, value):
+            return 'class Store:\n' + '\n'.join(
+                f'    @property\n    def p{n}(self):\n        return {value}\n\n    @p{n}.setter\n    def p{n}(self, new):\n        self.x = {value}\n'
+                for n in range(properties))
+        tests = self.TESTS.replace('from tests.alpha_helper import built\n', '').replace('built()', 'alpha.Store()')
+        for properties, hinted in ((2, True), (3, False)):
+            with self.subTest(properties=properties):
+                self.commit({'scripts/alpha.py': source(properties, 1), 'tests/test_alpha.py': tests})
+                (self.repo / 'scripts/alpha.py').write_text(source(properties, 2))
+                self.assertEqual(self.hints(), ['python3 -m unittest tests.test_alpha.StoreTest'] if hinted else [])
+
     def hints_for(self, body, helpers=None):
         """The hints for a change of alpha.parse when `body` follows the imports of tests/test_alpha.py."""
         self.classes_fixture()
@@ -272,8 +285,10 @@ class SelectTestsTest(unittest.TestCase):
                                    {'tests/first.py': build, 'tests/second.py': 'def build():\n    return 1\n'}),
             'a helper of a helper': ('from tests import second\n' + case.format('unittest.TestCase', 'second.make()'),
                                      {'tests/first.py': build, 'tests/second.py': 'from tests.first import build as b\n\n\ndef make():\n    b()\n'}),
-            'a decorator': ('\n\n@alpha.parse' + case.format('unittest.TestCase', 'pass').lstrip('\n').join(['\n', '']), None),
+            'a decorator': ('\n\n@' + 'alpha.parse' + case.format('unittest.TestCase', 'pass')[1:], None),
             'an assignment': ('run = alpha.parse\n' + case.format('unittest.TestCase', 'run(1)'), None),
+            'a module of the same name in a folder': (case.format('unittest.TestCase', 'alpha.parse(1)'),
+                                                      {'tests/z/test_alpha.py': 'import unittest\n', 'tests/z/alpha_helper.py': 'import alpha\n'}),
             'a base from a helper file': ('from tests import first\n' + case.format('first.Base', 'pass'),
                                           {'tests/first.py': 'import unittest\nimport alpha\n\n\nclass Base(unittest.TestCase):\n'
                                                              '    def setUp(self):\n        alpha.parse(1)\n'}),
@@ -286,6 +301,8 @@ class SelectTestsTest(unittest.TestCase):
         case = self.CASE.format('unittest.TestCase', 'alpha.parse(1)')
         ways = {
             'a rebound class': case + '\n\nclass BTest(ATest):\n    pass\n\n\nclass ATest(BTest):\n    pass\n',
+            'a class bound again': case + '\n\nSavedTest = ATest\nATest = object\n',
+            'an import-time branch': "if __name__ != '__main__':\n" + case.strip('\n').replace('\n', '\n    ').join(['    ', '\n']) + case,
             'a base nobody defines': self.CASE.format('Somewhere', 'alpha.parse(1)'),
             'a module fixture': '\n\ndef setUpModule():\n    alpha.parse(1)\n',
             'a module statement': 'calls = []\ncalls.append(alpha.parse)\n' + case,
@@ -318,7 +335,7 @@ class SelectTestsTest(unittest.TestCase):
             self.git('config', key, f"touch '{ran}'; cat")
         with mock.patch.object(select_tests.run_env, 'environment', return_value=self.env):
             self.assertEqual(select_tests.changed_functions(merge_base, self.repo, 'scripts/alpha.py'),
-                             {((self.repo / 'scripts/alpha.py').read_text(), '', 'parse')})
+                             {((self.repo / 'scripts/alpha.py').read_text(), '', 'parse', 0)})
         self.assertFalse(ran.exists())
 
     def test_a_changed_test_class_suggests_itself(self):
