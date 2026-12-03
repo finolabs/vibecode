@@ -6,7 +6,7 @@ Every question follows [interview.md](../interview.md): native question tool, ne
 
 ## Native threshold (Claude Code, Codex)
 
-Beginner and Quick open this too. First say: with no limit or on `auto`, Claude Code's `tidy` nudge assumes 400K, unless the window is smaller or a percent override is set (Codex: 90% of the window).
+Beginner and Quick open this. First say: with no limit or `auto`, Claude Code's `tidy` nudge assumes 400K, unless the window is smaller or a percent override set (Codex: 90% of the window).
 Ask: "Choose when Claude Code or Codex shortens a long conversation to make room?"
 Yes: Choose a limit measured in tokens, small pieces of text, and where it applies; a separate approval follows before host settings change. Preparation stays local.
 No: Leave conversation settings unchanged; Claude Code's reminder to save work usually assumes 400,000 tokens. Ask later.
