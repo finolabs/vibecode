@@ -741,6 +741,22 @@
           "id": "0.3.6/higher-model-reviews",
           "kind": "info",
           "text": "A higher model may now review a lower model of its own family. To route reviews to it, give an install the review role and pin the model in /setup delegation; else another family reviews."
+        },
+        {
+          "id": "0.3.6/review-carry-checkout",
+          "kind": "info",
+          "text": "A review now carries over base merges that change nothing of the pull request. If merge_check.py runs in your CI, check out full history (fetch-depth: 0) and fetch the pull request's head."
+        },
+        {
+          "id": "0.3.6/one-install-at-a-time",
+          "kind": "info",
+          "text": "With two installs of one family, all runs now go to the first that route_pick.py lists, and to the next only when it is out of quota or below its weekly floor."
+        },
+        {
+          "id": "0.3.6/fable-5-2",
+          "kind": "setup",
+          "text": "A pinned model id is kept as written. If a Claude helper pins Fable 5.1 (claude-fable-5-1), choose claude-fable-5-2 in /setup delegation.",
+          "setup": "/setup delegation"
         }
       ]
     }

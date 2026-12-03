@@ -24,7 +24,7 @@ Status: accepted; release pull request, to be set to released once tagged; a rea
 | 451 | Route a review to the higher model that holds its role, through one shared model-choice module. |
 | 452 | Set up the shared sandbox from `/setup delegation`, with a preview, a check and one confirmed Antigravity desktop command. |
 | 453 | Give Claude Code, Codex and the Antigravity CLI their launch forms inside the sandbox, `gh` and posting included, each with a recorded real run. |
-| 454 | Close small follow-ups: a posted review needs its head, review routing says why it cannot route, and the heavy-job gate ignores redirections. |
+| 454 | Close small follow-ups: a posted review needs its head, review routing says why it cannot route, the heavy-job gate ignores redirections, and a delegated run gets its own line while the user is away. |
 
 ## Drift review
 
@@ -45,7 +45,7 @@ Checked every pull request from 436 through 454 against the current files. Where
 | `skills/help/references/tips.md` | Updated in 452 and 453 for the sandbox. Added here for 446: merge the base without a new review. |
 | `skills/help/references/troubleshooting.md` | Updated in 452 and 453 for the sandbox. Added here for 446, 449 and 454: a review that stops counting after a base merge, a pin on a model that was replaced, and a review finish without its head. |
 | `skills/setup/references/check.md` | Updated in 452 for the sandbox rows. 441 changed the reader behind existing rows, which the page does not describe. |
-| `skills/update/references/upgrades.json` | Covered 447, 450, 451 and 452. Added here for 446, 448, 449 and 453. The others need no user action. |
+| `skills/update/references/upgrades.json` | Covered 447, 450, 451, 452 and 453 (the sandbox has one note). Added here for 446, 448 and 449. The others need no user action. |
 | `PRIVACY.md` | Updated in 438, 444, 447, 450, 451, 452 and 453. The review carry of 446 compares local Git objects only. The other changes add no data flow or retention. |
 | `docs/how-it-compares.md` | Updated in 450, 451, 452 and 453. The other changes do not change the host comparison. |
 | Diagram sources | No edit: they show another family's review as the default, the delegation sequence through `delegate_env.py` and generic proof. None names a model version, a sandbox or the nudge's base. |
