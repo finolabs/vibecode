@@ -1,6 +1,6 @@
 # Release 0.3.6: scope
 
-Status: accepted; release pull request, to be set to released once tagged; a real upgrade from 0.3.5 on a user's machine remains unverified.
+Status: released; tagged v0.3.6 on 2026-12-04; a real upgrade from 0.3.5 on a user's machine remains unverified.
 
 ## What shipped
 
