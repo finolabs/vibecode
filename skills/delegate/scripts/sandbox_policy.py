@@ -1,8 +1,8 @@
 """The opt-in shared sandbox of delegated runs (docs/specs/shared-sandbox.md, the fourteenth scoped exception).
 
 Reads `## Sandbox` in canonical host.md, builds one `srt` policy per run from it and the run's checkout (never from a
-repository file), checks the recorded `srt`, and returns the launch prefix. Any doubt means no sandbox of ours: the
-caller then starts the run with its host's own sandbox. Importing this module does nothing.
+repository file), checks the recorded `srt`, and returns the launch prefix. While it is on, a covered run starts inside
+it or not at all. Importing this module does nothing.
 """
 import datetime
 try:
@@ -26,8 +26,11 @@ import load_guard_config
 import run_env
 
 SECTION = '## Sandbox'
-UNAVAILABLE = "delegate_env: shared sandbox unavailable; using the host's own sandbox"
-REFUSED = 'delegate_env: shared sandbox unavailable and this run has no sandbox of its own'
+UNAVAILABLE = ("delegate_env: refused: the shared sandbox is on but could not be applied; the user can fix it or set "
+               "FNL_SHARED_SANDBOX=off to use each host's own sandbox")
+# Linux joins when a recorded run proves the policy there: `srt` expands a `**` deny once, at launch, so a project
+# settings folder created later in a nested folder would stay writable.
+PLATFORMS = ('darwin',)
 STATE = 'state/sandbox'
 POLICY = re.compile(r'policy-[0-9a-f]{16}\.json')
 PROBE_SECONDS = 30
@@ -86,6 +89,10 @@ READ_DENIED = (
 
 BYPASS = {'--dangerously-bypass-approvals-and-sandbox', '--yolo'}
 SHELLS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'}
+
+
+class Unavailable(ValueError):
+    """The shared sandbox is on and covers this run, but could not be applied."""
 
 
 def switched_off():
@@ -148,9 +155,9 @@ def configuration():
         return None
 
 
-def program_name(argv):
-    """The agent command behind the documented launch wrappers (a hard cap by `timeout` or Perl, caffeinate, a zsh
-    function)."""
+def agent_command(argv):
+    """The agent's own command line, its name first, behind the documented launch wrappers (a hard cap by `timeout` or
+    Perl, caffeinate, a zsh function); empty when there is none to see."""
     rest = list(argv)
     while rest:
         name = Path(rest[0]).name
@@ -165,10 +172,10 @@ def program_name(argv):
                 rest = rest[1:]  # the duration
         elif name == 'zsh' and rest[1:2] == ['-ic'] and len(rest) > 2:
             match = re.fullmatch(r'([A-Za-z0-9_-]+) "\$@"', rest[2])
-            return match[1] if match else None
+            return [match[1], *rest[4:]] if match else []
         else:
-            return name
-    return None
+            return [name, *rest[1:]]
+    return []
 
 
 def values(argv, *names):
@@ -181,27 +188,25 @@ def values(argv, *names):
     return found
 
 
-def options(argv):
-    """The part of the command line before `--`; what follows is text."""
-    return argv[:argv.index('--')] if '--' in argv else argv
-
-
 def covers(family, argv):
     """Claude Code, Codex and the Antigravity CLI. The Antigravity desktop transport is never wrapped, so a runner must
     say which transport it uses: one that does not could start the CLI on its own default."""
     if family != 'antigravity':
         return family in PROVIDER_HOSTS
-    via = set(values(options(argv), '--via'))
-    if program_name(argv) == 'agy' or via == {'cli'}:
+    command = agent_command(argv)
+    if '--' in command:
+        command = command[:command.index('--')]  # what follows is text
+    via = set(values(command, '--via'))
+    if command[:1] == ['agy'] or via == {'cli'}:
         return True
     if via == {'desktop'}:
         return False
     raise ValueError('unknown transport')
 
 
-def claude_sandbox(value):
-    """What a Claude Code `--settings` value (inline JSON or a file) says about its Bash sandbox: True when on, None
-    when it says nothing, False when off or when it cannot be read in full here, since the child might still read it."""
+def settings_bypass(value):
+    """True when a Claude Code `--settings` value (inline JSON or a file) sets its Bash sandbox to anything but `true`,
+    or cannot be read in full here, since the child might still read it."""
     try:
         if not value.lstrip().startswith('{'):
             with open(os.open(value, os.O_RDONLY | os.O_NONBLOCK), 'rb') as stream:
@@ -209,10 +214,9 @@ def claude_sandbox(value):
                 if not stat.S_ISREG(info.st_mode) or info.st_size > SETTINGS_LIMIT:
                     raise ValueError('refused settings')
                 value = stream.read().decode()
-        enabled = json.loads(value).get('sandbox', {}).get('enabled')
-        return enabled if enabled in (None, True) else False
+        return json.loads(value).get('sandbox', {}).get('enabled', True) is not True
     except (OSError, ValueError, AttributeError, RecursionError):
-        return False
+        return True
 
 
 def bypasses(family, argv):
@@ -223,30 +227,14 @@ def bypasses(family, argv):
         if Path(item).name in SHELLS and re.fullmatch(r'-[A-Za-z]*c', ''.join(argv[index + 1:index + 2])) \
                 and any(flag in text for text in argv[index + 2:index + 3] for flag in BYPASS):
             return True
-    return family == 'claude' and any(claude_sandbox(value) is False for value in values(argv, '--settings'))
-
-
-def confined(family, argv):
-    """Whether the command line itself turns its host's own sandbox on. After a failed wrap nothing else may run:
-    a setting elsewhere could have turned it off."""
-    if bypasses(family, argv):
-        return False
-    argv = options(argv)
-    if family == 'antigravity':
-        return '--sandbox' in argv
-    if family == 'claude':
-        return {claude_sandbox(value) for value in values(argv, '--settings')} == {True}
-    modes = values(argv, '-s', '--sandbox')
-    return bool(modes) and set(modes) <= {'read-only', 'workspace-write'} \
-        and not any('sandbox_mode' in value for value in values(argv, '-c', '--config')) \
-        and not any(item.startswith('-c') and 'sandbox_mode' in item for item in argv)  # `-csandbox_mode=...`
+    return family == 'claude' and any(map(settings_bypass, values(argv, '--settings')))
 
 
 def config_folder(family, argv, env, home):
     """The config folder this run uses: the explicit one, the default install's, or the one the quota config records
-    for a `claude<suffix>` or `codex<suffix>` command. An unknown command has no folder, so the run is not wrapped."""
+    for a `claude<suffix>` or `codex<suffix>` command. An unknown command has no folder, so the run is refused."""
     default = home / DEFAULT_FOLDER[family]
-    name = program_name(argv)
+    name = next(iter(agent_command(argv)), None)
     if family == 'antigravity':
         return default
     explicit = env.get({'claude': 'CLAUDE_CONFIG_DIR', 'codex': 'CODEX_HOME'}[family])
@@ -439,7 +427,7 @@ class Run:
 
     def start(self, family, argv, env, settings):
         home, root = dr.account_home(), dr.consent_root()
-        if sys.platform not in ('darwin', 'linux') or root is None or env.get('HOME') != str(home):
+        if sys.platform not in PLATFORMS or root is None or env.get('HOME') != str(home):
             raise ValueError('unsupported')
         found = checkout(argv)
         config = config_folder(family, argv, env, home)
@@ -484,24 +472,19 @@ class Run:
 
 
 def prepare(family, argv, env):
-    """A `Run` to launch behind, or None for the argv as given. When the user's sandbox is on but cannot be applied, one
-    fixed line says so and only an argv that turns its host's own sandbox on may start; any other is refused."""
+    """A `Run` to launch behind, or None when the sandbox is off or does not cover this run. A covered run that cannot
+    be wrapped is refused: nothing here judges whether its command line would be safe without the sandbox."""
     settings = configuration()
     if settings is None or not covers(family, argv):
         return None
     if shutil.which(argv[0], path=env.get('PATH')) is None:
-        return None  # `srt` would report a command that does not exist as the child's own exit
+        raise ValueError('missing command')  # `srt` would report it as the child's own exit
     run = Run()
     try:
         run.start(family, argv, env, settings)
-        return run
-    except Exception:
+    except BaseException as error:
         run.close()
-        if not confined(family, argv):
-            print(REFUSED, file=sys.stderr, flush=True)
-            raise ValueError('no sandbox') from None
-        print(UNAVAILABLE, file=sys.stderr, flush=True)
-        return None
-    except BaseException:
-        run.close()
+        if isinstance(error, Exception):
+            raise Unavailable from None
         raise
+    return run

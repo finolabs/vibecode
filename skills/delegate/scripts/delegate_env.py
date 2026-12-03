@@ -6,8 +6,8 @@ The child's stdin is always closed (`/dev/null`): briefs travel in argv, never o
 After the child exits, when FNL_DISPATCH_ID holds a valid dispatch id, it appends one `ended` line (id, time, exit
 code or `load_guard`) to the dispatch ledger; any failure there is silent.
 
-With the opt-in shared sandbox on (`sandbox_policy.py`), the child runs inside `srt`. An argument that turns a host's
-own sandbox off is refused for every run that is not.
+With the opt-in shared sandbox on (`sandbox_policy.py`), a covered child runs inside `srt` or is refused. An
+argument that turns a host's own sandbox off is refused for every run outside it.
 """
 import argparse
 import os
@@ -249,6 +249,9 @@ def main():
         if stopped:
             return 1
         return code if 0 <= code <= 255 and code != REFUSED else 1
+    except sandbox_policy.Unavailable:
+        print(sandbox_policy.UNAVAILABLE, file=sys.stderr)
+        return REFUSED
     except (OSError, ValueError, UnicodeError):
         print('delegate_env: refused', file=sys.stderr)
         return REFUSED
