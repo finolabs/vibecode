@@ -828,7 +828,9 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
         staying = [kind for kind in kinds if picks[kind][1] in ("same-family", "assigned-higher-model")]
         states = [review_states(text, quota_lines, kind + "-review", level, configured=configured) for kind in staying]
         usable = [f for f in ORDER if f in authors and f in present and all(state[f] != "out" for state in states)]
-        usable.sort(key=lambda f: any(state[f] == "reserve" for state in states))
+        # First a family the picker lists an install of for every kind at this level, then one not held back by a floor.
+        usable.sort(key=lambda f: (level is not None and any(family_run(runs(kind, level), f) is None for kind in staying),
+                                   any(state[f] == "reserve" for state in states)))
         if not usable:
             raise NoFallbackFamily(", ".join(staying))
         own = {}

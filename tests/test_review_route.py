@@ -569,6 +569,12 @@ class HigherModelRouteTest(unittest.TestCase):
         self.assertEqual({(r[0], len(r)) for r in rows}, {("claude", 3)})
         self.assertEqual({r[0] for r in self.pick(two, [self.quota("claude", "default", 2)], author=("claude", "codex"), ranks=ranks)},
                          {"codex"})
+        # An install whose line does not take the level, or that this coordinator cannot reach, goes last.
+        short = host(("codex", "antigravity")) + self.matrix("codex: levels 1-5; roles code-review, security-review", "antigravity: levels 1-3")
+        unreached = two + ("\n## Coordinators and reach\n\n| Coordinator | Claude Code | Codex |\n| --- | --- | --- |\n| Codex | no | — |\n")
+        self.assertEqual({r[0] for r in self.pick(short, author=("codex", "antigravity"), ranks={})}, {"codex"})
+        self.assertEqual({r[0] for r in self.pick(unreached, author=("claude", "codex"), ranks={"claude": (4, True), "codex": (4, True)},
+                                                  dispatcher="codex")}, {"codex"})
 
     def test_no_single_fallback_family_stops_before_dispatch(self):
         # Antigravity wrote the change alone: its code pool has quota, the pool its UI pin spends has none.
