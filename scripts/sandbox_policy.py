@@ -238,7 +238,8 @@ def confined(family, argv):
         return {claude_sandbox(value) for value in values(argv, '--settings')} == {True}
     modes = values(argv, '-s', '--sandbox')
     return bool(modes) and set(modes) <= {'read-only', 'workspace-write'} \
-        and not any('sandbox_mode' in value for value in values(argv, '-c', '--config'))
+        and not any('sandbox_mode' in value for value in values(argv, '-c', '--config')) \
+        and not any(item.startswith('-c') and 'sandbox_mode' in item for item in argv)  # `-csandbox_mode=...`
 
 
 def config_folder(family, argv, env, home):

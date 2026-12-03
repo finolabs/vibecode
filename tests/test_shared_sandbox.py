@@ -407,12 +407,13 @@ class SharedSandboxTest(unittest.TestCase):
         refused = [('codex', [codex, 'exec', 'a brief']), ('codex', [codex, 'exec', '-s', 'danger-full-access', 'x']),
                    ('codex', [codex, 'exec', '-s', 'read-only', '--sandbox=danger-full-access', 'x']),
                    ('codex', [codex, 'exec', '-s', 'read-only', '-c', 'sandbox_mode="danger-full-access"', 'x']),
+                   ('codex', [codex, 'exec', '-s', 'read-only', '-csandbox_mode=danger-full-access', 'x']),
                    ('codex', [codex, 'exec', '--', '-s', 'read-only']),
                    ('claude', [claude, '-p', 'x']), ('claude', [claude, '-p', 'x', '--settings', '{}']),
                    ('claude', [claude, '-p', 'x', '--settings', on, '--settings', off]),
                    ('antigravity', [agy, '-p', 'a brief']), ('antigravity', [runner, '--via', 'cli']),
                    ('antigravity', [runner, '--via', 'cli', '--', '--sandbox'])]
-        for family, command in refused[:6] + refused[8:]:
+        for family, command in refused:
             if off not in command:  # with the shared sandbox off, a launch is as it was
                 self.assertEqual(self.run_wrapper(*command, family=family), (3, ''))
         self.config(srt=self.base / 'tools/none')
