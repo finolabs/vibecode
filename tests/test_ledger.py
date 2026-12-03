@@ -353,6 +353,14 @@ class LedgerTest(unittest.TestCase):
         self.assertIs(finish["review_posted"], True)
         self.assertEqual(finish["review_comments"], [345678])
 
+    def test_a_review_url_without_its_head_is_refused_before_anything_is_written(self):
+        review = self.start_kind("review")
+        before = sorted(self.path.parent.rglob("*")), self.path.read_bytes()
+        headless = self.run_ledger("finish", review, "--outcome", "accepted", "--review-url", self.REVIEW_URL, check=False)
+        self.assertNotEqual(headless.returncode, 0)
+        self.assertIn("--review-url needs --head", headless.stderr)
+        self.assertEqual((sorted(self.path.parent.rglob("*")), self.path.read_bytes()), before)
+
     def test_review_url_is_pattern_checked_and_only_for_an_accepted_review(self):
         review = self.start_kind("review")
         for bad in ("http://github.com/example-org/demo-app/pull/12#issuecomment-345678",
@@ -362,17 +370,15 @@ class LedgerTest(unittest.TestCase):
                     "https://github.com/example-org/demo-app/pull/12#issuecomment-345678 extra",
                     "https://github.com/example-org/demo-app/pull/12#issuecomment-345678\n"):
             with self.subTest(url=bad):
-                result = self.run_ledger("finish", review, "--outcome", "accepted", "--review-url", bad, check=False)
+                result = self.run_ledger("finish", review, "--outcome", "accepted", "--head", "b" * 40, "--review-url", bad,
+                                         check=False)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("invalid review URL", result.stderr)
-        headless = self.run_ledger("finish", review, "--outcome", "accepted", "--review-url", self.REVIEW_URL, check=False)
-        self.assertNotEqual(headless.returncode, 0)
-        self.assertIn("--review-url needs --head", headless.stderr)
-        rejected = self.run_ledger("finish", review, "--outcome", "rejected", "--review-url", self.REVIEW_URL,
+        rejected = self.run_ledger("finish", review, "--outcome", "rejected", "--head", "b" * 40, "--review-url", self.REVIEW_URL,
                                    check=False)
         self.assertIn("only with an accepted review", rejected.stderr)
         implement = self.run_ledger(*START).stdout.strip()
-        other = self.run_ledger("finish", implement, "--outcome", "accepted", "--review-url", self.REVIEW_URL,
+        other = self.run_ledger("finish", implement, "--outcome", "accepted", "--head", "b" * 40, "--review-url", self.REVIEW_URL,
                                 "--accept-unverified", "--reason", "Synthetic fixture", check=False)
         self.assertIn("only with an accepted review", other.stderr)
         self.assertEqual([r["event"] for r in self.records()], ["start", "start"])
