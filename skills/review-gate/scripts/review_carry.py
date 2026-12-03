@@ -114,7 +114,8 @@ def keeps_both(old, ours, theirs, merged):
     (base_top, theirs, base_rest), (new_top, merged, new_rest) = sections(theirs), sections(merged)
     if (top, rest) != (old_top, old_rest) or (new_top, new_rest) != (base_top, base_rest):
         return False
-    if not set(merged) <= {*ours, *theirs}:
+    # The base's headings stay as they are; another one is there only for an entry of the pull request.
+    if [group for group in merged if group in theirs] != list(theirs) or any(not merged[group] for group in {*merged} - {*theirs}):
         return False
     in_base = {entry for entries in theirs.values() for entry in entries}
     for group in {*old, *ours, *theirs, *merged}:

@@ -257,10 +257,11 @@ class ChangelogTest(Repository):
         self.commit({"CHANGELOG.md": theirs}, "main")
 
     def same_group(self):
-        self.both(LOG.replace("### Added\n\n", "### Added\n\n" + self.OURS, 1), LOG.replace("### Added\n\n", "### Added\n\n- Their entry.\n", 1))
+        self.both(self.merged(self.OURS), self.merged("- Their entry.\n"))
 
     def merged(self, entries):
-        return LOG.replace("### Added\n\n", "### Added\n\n" + entries, 1)
+        """LOG with `entries` first in its Added group and an empty Removed group before the release."""
+        return LOG.replace("### Added\n\n", "### Added\n\n" + entries, 1).replace("## [1.0.0]", "### Removed\n\n## [1.0.0]")
 
     def test_both_entries_kept_in_either_order_carry(self):
         for text in (self.OURS + "- Their entry.\n", "- Their entry.\n" + self.OURS):
@@ -298,6 +299,8 @@ class ChangelogTest(Repository):
             "an entry duplicated": self.merged(self.OURS + self.OURS + theirs),
             "an entry moved": self.merged(theirs).replace("### Fixed\n\n", "### Fixed\n\n" + self.OURS, 1),
             "a group added": self.merged(self.OURS + theirs).replace("### Fixed", "### Invented\n\n### Fixed", 1),
+            "a heading dropped": self.merged(self.OURS + theirs).replace("### Removed\n\n", "", 1),
+            "headings swapped": self.merged(self.OURS + theirs).replace("### Removed\n\n", "", 1).replace("### Added", "### Removed\n\n### Added", 1),
             "a paragraph added": self.merged("Read this.\n\n" + self.OURS + theirs),
             "an old entry changed": self.merged(self.OURS + theirs).replace("Old fix", "New fix"),
             "a release changed": self.merged(self.OURS + theirs).replace("First release", "Last release"),
