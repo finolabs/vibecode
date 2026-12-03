@@ -238,6 +238,76 @@ class SelectTestsTest(unittest.TestCase):
                 (self.repo / 'scripts/alpha.py').write_text(source(classes, methods, 2))
                 self.assertEqual(self.hints(), ['python3 -m unittest tests.test_alpha.ATest'] if hinted else [])
 
+    def test_the_limit_counts_same_named_files_apart_and_copies_once(self):
+        tests = ("import unittest\nimport alpha\n\n\nclass ATest(unittest.TestCase):\n    def test_a(self):\n        alpha.parse()\n"
+                 "\n\nclass BTest(unittest.TestCase):\n    def test_b(self):\n        pass\n")
+        for copied, hinted in ((True, ['python3 -m unittest tests.test_alpha.ATest']), (False, [])):
+            with self.subTest(copied=copied):
+                paths = [f'skills/s{n}/scripts/alpha.py' for n in range(6)]
+                for path in paths:
+                    (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+                note = '' if copied else '# package {}\n'
+                self.commit({'tests/test_alpha.py': tests, **{path: note.format(n) + 'def parse():\n    return 1\n' for n, path in enumerate(paths)}})
+                for path in paths:
+                    self.edit('return 1', 'return 2', path)
+                self.assertEqual(self.hints(), hinted)
+
+    def hints_for(self, body, helpers=None):
+        """The hints for a change of alpha.parse when `body` follows the imports of tests/test_alpha.py."""
+        self.classes_fixture()
+        other = '\n\nclass OtherTest(unittest.TestCase):\n    def test_d(self):\n        pass\n'
+        self.commit({'tests/test_alpha.py': 'import unittest\nimport alpha\n' + body + other, **(helpers or {})})
+        self.edit('strip', 'rstrip')
+        found = self.hints()
+        self.git('reset', '-q', '--hard', 'HEAD~2')
+        return found
+
+    CASE = '\n\nclass ATest({}):\n    def test_a(self):\n        {}\n'
+
+    def test_every_way_to_reach_the_function_names_the_class(self):
+        a = 'python3 -m unittest tests.test_alpha.ATest'
+        case, build = self.CASE, 'import alpha\n\n\ndef build():\n    return alpha.parse(1)\n'
+        ways = {
+            'same-named helpers': ('from tests import first, second\n' + case.format('unittest.TestCase', 'first.build()'),
+                                   {'tests/first.py': build, 'tests/second.py': 'def build():\n    return 1\n'}),
+            'a helper of a helper': ('from tests import second\n' + case.format('unittest.TestCase', 'second.make()'),
+                                     {'tests/first.py': build, 'tests/second.py': 'from tests.first import build as b\n\n\ndef make():\n    b()\n'}),
+            'a decorator': ('\n\n@alpha.parse' + case.format('unittest.TestCase', 'pass').lstrip('\n').join(['\n', '']), None),
+            'an assignment': ('run = alpha.parse\n' + case.format('unittest.TestCase', 'run(1)'), None),
+            'a base from a helper file': ('from tests import first\n' + case.format('first.Base', 'pass'),
+                                          {'tests/first.py': 'import unittest\nimport alpha\n\n\nclass Base(unittest.TestCase):\n'
+                                                             '    def setUp(self):\n        alpha.parse(1)\n'}),
+        }
+        for name, (body, helpers) in ways.items():
+            with self.subTest(name=name):
+                self.assertEqual(self.hints_for(body, helpers), [a])
+
+    def test_code_the_script_does_not_follow_keeps_the_modules(self):
+        case = self.CASE.format('unittest.TestCase', 'alpha.parse(1)')
+        ways = {
+            'a rebound class': case + '\n\nclass BTest(ATest):\n    pass\n\n\nclass ATest(BTest):\n    pass\n',
+            'a base nobody defines': self.CASE.format('Somewhere', 'alpha.parse(1)'),
+            'a module fixture': '\n\ndef setUpModule():\n    alpha.parse(1)\n',
+            'a module statement': 'calls = []\ncalls.append(alpha.parse)\n' + case,
+            'a conditional class': 'if alpha:\n' + case.strip('\n').replace('\n', '\n    ').join(['    ', '\n']),
+        }
+        for name, body in ways.items():
+            with self.subTest(name=name):
+                self.assertEqual(self.hints_for(body), [])
+
+    def test_a_nested_class_attribute_keeps_the_modules(self):
+        self.classes_fixture()
+        source = 'class Store:\n    class Row:\n        size = 1\n\n    def load(self):\n        return 1\n'
+        self.commit({'scripts/alpha.py': source})
+        self.edit('size = 1', 'size = 2')
+        self.assertEqual(self.hints(), [])
+
+    def test_the_object_reads_never_contact_a_remote(self):
+        with mock.patch.object(select_tests.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '', '')) as run:
+            select_tests.git_text(self.repo, 'cat-file', 'blob', 'HEAD:a')
+        environment = run.call_args.kwargs['env']
+        self.assertEqual((environment['GIT_NO_LAZY_FETCH'], environment['GIT_ALLOW_PROTOCOL']), ('1', ''))
+
     def test_no_configured_git_filter_or_diff_driver_runs_for_the_classes(self):
         self.classes_fixture()
         self.edit('strip', 'rstrip')
@@ -247,8 +317,8 @@ class SelectTestsTest(unittest.TestCase):
         for key in ('filter.spy.clean', 'filter.spy.smudge', 'diff.spy.command', 'diff.spy.textconv'):
             self.git('config', key, f"touch '{ran}'; cat")
         with mock.patch.object(select_tests.run_env, 'environment', return_value=self.env):
-            self.assertEqual(select_tests.changed_definitions(merge_base, self.repo, 'scripts/alpha.py'),
-                             {('alpha.py', '', 'parse')})
+            self.assertEqual(select_tests.changed_functions(merge_base, self.repo, 'scripts/alpha.py'),
+                             {((self.repo / 'scripts/alpha.py').read_text(), '', 'parse')})
         self.assertFalse(ran.exists())
 
     def test_a_changed_test_class_suggests_itself(self):

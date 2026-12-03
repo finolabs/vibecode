@@ -14,13 +14,16 @@ A changed file no module names prints as
 Advisory: the text match is a heuristic, so a module that builds a path at run time can be missed.
 
 When every change that selected a module lies inside at most five functions, the test classes that
-name one of them (directly, or through a helper function of the module or of a `tests/` file it
-imports) follow under their own heading, to rerun while fixing; a module whose every class does is
-named whole. A changed test class names itself. A module selected by anything else (a change outside a
-function, another file type) or in which no class names them is only in the list above.
+name one of them follow under their own heading, to rerun while fixing; a module whose every class does
+is named whole. Naming spreads by word: what mentions a function in the module or in a `tests/` file it
+mentions (a helper, an imported name, a base class) is as good as that function, so a class too many is
+likelier than one too few; a class that reaches a function only through other source code is not listed.
+A module selected by anything else (a change outside a function, another file type), in which no class names
+them or in which the spread reaches code this script does not follow is only in the list above.
 """
 import argparse
 import ast
+import builtins
 import difflib
 import os
 import re
@@ -35,7 +38,11 @@ COPY_FOLDERS = ('scripts', 'references')
 SKIP_FOLDERS = {'node_modules', '__pycache__'}
 GROUP_SIZE = 2
 FEW_FUNCTIONS = 5
-DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+DEFS = (*FUNCTIONS, ast.ClassDef)
+WHOLE_MODULE = {'setUpModule', 'tearDownModule', 'load_tests'}
+# Neither variable lets a partial clone contact its remote for an object it lacks (older git knows only the second).
+OFFLINE = {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
 SEGMENT = r'(?!\.{1,2}/)[A-Za-z0-9._-]+'
 READS = re.compile(r'^# select-tests: reads (' + SEGMENT + r'/(?:' + SEGMENT + r'/)*)[ \t]*$', re.M)
 REF = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/@{}^~-]{0,199}')
@@ -124,24 +131,26 @@ def git_text(root, *argv):
     """The output of a read-only git command, or None on any failure."""
     try:
         done = subprocess.run(['git', *argv], cwd=root, capture_output=True, text=True, encoding='utf-8', errors='replace',
-                              timeout=60, check=False, env=run_env.environment())
+                              timeout=60, check=False, env={**run_env.environment(), **OFFLINE})
     except (OSError, subprocess.SubprocessError):
         return None
     return done.stdout if done.returncode == 0 else None
 
 
-def changed_definitions(merge_base, root, path):
-    """The (file name, class or '', function) of every function that holds a changed line of a Python file, on both
-    sides of the change; a class in `tests/` counts as one definition. None when a changed line is outside them or
-    the file cannot be read. Both texts are raw (the blob and the file), so no git filter or diff driver runs."""
+def changed_functions(merge_base, root, path):
+    """{(file text, class or '', function)} for every function of a module or of its top-level classes that holds a
+    changed line of a Python file, on both sides of the change; the text stands for the file, so identical copies
+    count once. None when a changed line is outside them or the file cannot be read. Both texts are raw (the blob and
+    the file), so no git filter or diff driver runs."""
     current = Path(root) / path
     if not path.endswith('.py') or current.is_symlink():
         return None
     before = git_text(root, 'cat-file', 'blob', f'{merge_base}:{path}')
     try:
-        texts = [before.splitlines(), current.read_text(encoding='utf-8').splitlines()]
+        after = current.read_text(encoding='utf-8')
+        texts = [before.splitlines(), after.splitlines()]
         trees = [ast.parse('\n'.join(text)).body for text in texts]
-    except (AttributeError, OSError, SyntaxError, ValueError):
+    except (AttributeError, OSError, RecursionError, SyntaxError, ValueError):
         return None
     found = set()
     for tag, *spans in difflib.SequenceMatcher(None, *texts, autojunk=False).get_opcodes():
@@ -150,73 +159,101 @@ def changed_definitions(merge_base, root, path):
                 if not text[number - 1].strip():
                     continue
                 owner = holder(tree, number)
-                inner = holder(owner.body, number) if isinstance(owner, ast.ClassDef) and not path.startswith('tests/') else None
-                if owner is None or isinstance(owner, ast.ClassDef) and not (inner or path.startswith('tests/')):
+                inner = holder(owner.body, number) if isinstance(owner, ast.ClassDef) else owner
+                if not isinstance(inner, FUNCTIONS) or inner is owner and owner.name.startswith('__'):
                     return None
-                found.add((PurePosixPath(path).name, owner.name if inner else '', (inner or owner).name))
+                found.add((after, '' if inner is owner else owner.name, inner.name))
     return found
+
+
+def first_line(node):
+    return min([node.lineno, *(item.lineno for item in getattr(node, 'decorator_list', ()))])
 
 
 def holder(body, number):
     """The function or class of `body` that holds line `number`, its decorators included, or None."""
-    return next((node for node in body if isinstance(node, DEFS) and
-                 min([node.lineno, *(item.lineno for item in node.decorator_list)]) <= number <= node.end_lineno), None)
+    return next((node for node in body if isinstance(node, DEFS) and first_line(node) <= number <= node.end_lineno), None)
 
 
-def helper_files(tree, folder):
-    """The `tests/` files a test module imports, and {imported name: its local names} of every `from` import."""
-    stems, aliases = set(), {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            stems.update(item.name.split('.')[1] for item in node.names if item.name.startswith('tests.'))
-        elif isinstance(node, ast.ImportFrom):
-            source = (node.module or '').split('.')
-            if node.level == 1 or source[0] == 'tests':
-                inner = source if node.level else source[1:]
-                stems.update([inner[0]] if inner and inner[0] else [item.name for item in node.names])
-            for item in node.names:
-                aliases.setdefault(item.name, set()).add(item.asname or item.name)
-    return [folder / f'{stem}.py' for stem in sorted(stems)], aliases
+def statements(text):
+    """[(top-level statement, its words)], decorators included."""
+    lines = text.split('\n')
+    return [(node, set(re.findall(r'\w+', '\n'.join(lines[first_line(node) - 1:node.end_lineno])))) for node in ast.parse(text).body]
+
+
+def bound(node, words):
+    """The names `node`, a statement that mentions one of `words`, makes as good as that word; None when unknown."""
+    if isinstance(node, DEFS):
+        return {node.name}
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        return {item.asname or item.name for item in node.names if words & set(item.name.split('.'))}
+    if isinstance(node, (ast.Assign, ast.AnnAssign)):
+        stores = [item for item in ast.walk(node) if isinstance(getattr(item, 'ctx', None), ast.Store)]
+        if all(isinstance(item, (ast.Name, ast.Tuple, ast.List)) for item in stores):
+            return {item.id for item in stores if isinstance(item, ast.Name)}
+    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+        return set()  # a docstring
+    if isinstance(node, ast.If) and any(isinstance(item, ast.Name) and item.id == '__name__' for item in ast.walk(node.test)):
+        return set()  # the module's own command line
+    return None
+
+
+def test_cases(classes):
+    """{class name: True for a test case, False for another class, None when that is unknown}."""
+    known = {}
+    for node in classes:
+        known[node.name] = None if node.name in known else False
+    unclear = {name for name, value in known.items() if value is None}
+    for _ in known:
+        before = dict(known)
+        for node in classes:
+            if node.name in unclear:
+                continue
+            bases = [getattr(base, 'attr', getattr(base, 'id', '')) for base in node.bases]
+            kinds = [True if base.endswith('TestCase') else known[base] if base in known else
+                     False if hasattr(builtins, base) else None for base in bases]
+            known[node.name] = True if True in kinds else None if None in kinds else False
+        if known == before:
+            break
+    return known
 
 
 def test_classes(root, module, names):
-    """The module's test classes that are in `names` or name one of them, themselves or through a helper or an
-    ancestor, or the module itself when all of them do; empty when none does or the module cannot be read."""
+    """The module's test classes that name one of `names`, or the module itself when all of them do; empty when none
+    does, the module cannot be read or the names reach code whose effect is unknown."""
     folder = Path(root) / 'tests'
-    helpers, classes = {}, {}
+    files = {path.parent.name if path.stem == '__init__' else path.stem: path
+             for path in sorted(folder.rglob('*.py')) if path.is_file() and not path.is_symlink()}
+    sources, pending = {}, [module.split('.', 1)[1]]
     try:
-        text = (folder / f"{module.split('.', 1)[1]}.py").read_text(encoding='utf-8')
-        files, aliases = helper_files(ast.parse(text), folder)
-        for source in [*(path.read_text(encoding='utf-8') for path in files if path.is_file()), text]:
-            lines = source.split('\n')
-            for node in ast.parse(source).body:
-                if isinstance(node, DEFS):
-                    table = classes if isinstance(node, ast.ClassDef) and source is text else helpers
-                    table[node.name] = (node, '\n'.join(lines[node.lineno - 1:node.end_lineno]))
-    except (OSError, SyntaxError, ValueError):
+        while pending:
+            stem = pending.pop()
+            if stem not in sources:
+                text = files[stem].read_text(encoding='utf-8')
+                sources[stem] = statements(text)
+                pending.extend(set(re.findall(r'\w+', text)) & set(files))
+    except (KeyError, OSError, RecursionError, SyntaxError, ValueError):
         return []
-
-    def says(text, words):
-        return any(re.search(r'\b' + re.escape(word) + r'\b', text) for word in words)
+    own = sources[module.split('.', 1)[1]]
+    every = [item for source in sources.values() for item in source]
     words, size = set(names), 0
     while len(words) > size:
         size = len(words)
-        words.update(name for name, (_, body) in helpers.items() if says(body, words))
-        words.update(*(aliases.get(word, ()) for word in tuple(words)))
-
-    def family(name):
-        """(the class and its ancestors in this module, whether one has a base from elsewhere, as a test case does)"""
-        bases = [base.id if isinstance(base, ast.Name) else '<elsewhere>' for base in classes[name][0].bases]
-        found, test = [name], any(base not in classes and base != 'object' for base in bases)
-        for base in bases:
-            if base in classes and base != name:
-                more, outside = family(base)
-                found, test = found + more, test or outside
-        return found, test
-    families = {name: family(name) for name in classes}
-    runnable = [name for name, (_, test) in families.items() if test]
-    hits = [name for name in runnable if any(says(classes[item][1], words) for item in families[name][0])]
-    return [module] if hits == runnable and hits else [f'{module}.{name}' for name in hits]
+        for node, said in every:
+            if said & words:
+                more = bound(node, words)
+                if more is None:
+                    return []
+                words |= more
+    known = test_cases([node for node, _ in every if isinstance(node, ast.ClassDef)])
+    imported = {item.asname or item.name for node, _ in own if isinstance(node, ast.ImportFrom) for item in node.names}
+    mine = [node.name for node, _ in own if isinstance(node, ast.ClassDef)]
+    if words & WHOLE_MODULE or any(known.get(name, False) is not False for name in words & imported) \
+            or any(known[name] is None for name in mine if name in words):
+        return []
+    cases = [name for name in mine if known[name]]
+    hits = [name for name in cases if name in words]
+    return [module] if hits == cases and hits else [f'{module}.{name}' for name in hits]
 
 
 def class_hints(base, root, reasons):
@@ -225,13 +262,16 @@ def class_hints(base, root, reasons):
     merge_base = (git_text(root, 'merge-base', base, 'HEAD') or '').split('\n')[0]
     if not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', merge_base):
         return []
-    touched = {path: changed_definitions(merge_base, root, path) for path in sorted({p for paths in reasons.values() for p in paths})}
+    touched = {path: changed_functions(merge_base, root, path) for path in sorted({p for paths in reasons.values() for p in paths})}
     hints = []
     for module, paths in sorted(reasons.items()):
         found = [touched[path] for path in paths]
         if None in found or not 0 < len(set().union(*found)) <= FEW_FUNCTIONS:
             continue
-        names = {name for _, *pair in set().union(*found) for name in pair if name and not name.startswith('__')}
+        # A method of a class in `tests/` is reached by running the class, whatever the method is called.
+        names = {name for path in paths for _, owner, function in touched[path]
+                 for name in ((owner,) if owner and path.startswith('tests/') else (owner, function))
+                 if name and not name.startswith('__')}
         hints.append(test_classes(root, module, names))
     hints = [names for names in hints if names]
     return [] if hints == [[module] for module in sorted(reasons)] else hints
