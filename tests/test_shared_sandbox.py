@@ -135,9 +135,9 @@ class SandboxFixture(unittest.TestCase):
         command = command or self.codex()
         self.assertEqual(self.run_wrapper(*command, family=family, options=options), (3, ''))
         row = self.rows('srt')[-1]
-        # Antigravity's shell files are named inside the sandbox only: `srt` starts `bash` outside it.
+        # The shell files are named inside the sandbox only: `srt` starts `bash` outside it.
         temporary = [path for path in row['policy']['filesystem']['allowWrite'] if '/fnl-run-' in path]
-        inner = [f'BASH_ENV={temporary[0]}/shell', f'ZDOTDIR={temporary[0]}'] if family == 'antigravity' else []
+        inner = [f'BASH_ENV={temporary[0]}/shell', f'ZDOTDIR={temporary[0]}']
         self.assertEqual(row['args'][3:], [*sp.MARK, *inner, *command])
         self.assertFalse({'BASH_ENV', 'ZDOTDIR'} & set(row['names']))
         return row['policy']
@@ -219,7 +219,7 @@ class SharedSandboxTest(SandboxFixture):
         self.assertEqual(self.run_wrapper(*self.codex()), (3, ''))
         check, run = self.rows('srt')
         self.assertEqual(check['args'][3:], [*sp.MARK, '/usr/bin/true'])
-        self.assertEqual(run['args'][3:], [*sp.MARK, *self.codex()])
+        self.assertEqual((run['args'][3:5], run['args'][7:]), (sp.MARK, self.codex()))
         for row in (check, run):
             path = Path(row['args'][1])
             self.assertEqual((path.parent, row['mode']), (self.root / 'state/sandbox', 0o600))
@@ -386,7 +386,20 @@ class SharedSandboxTest(SandboxFixture):
             self.assertEqual(seen, {'own': str(roots), 'shell': ['http://u:p@localhost:1'] * 2 + [str(roots), 'none']})
             self.assertEqual(self.run_wrapper(str(self.bin / 'claude'), '-p', 'x', family='claude'), (0, ''))
             seen = json.loads((self.base / 'shown').read_text())
-            self.assertEqual(seen['own'], str(roots))
+            self.assertEqual((seen['own'], seen['shell'][0]), (str(roots), 'http://127.0.0.1:2'))  # its proxy stays
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS mktemp ignores TMPDIR')
+    def test_shells_keep_their_temporary_files_in_the_runs_folder(self):
+        self.config()
+        (self.bin / 'bash').unlink()
+        script = 'mktemp; mktemp -d; mktemp -t name; mktemp "$TMPDIR/own.XXXX"; echo "$TMPPREFIX"; echo "$TMPDIR"'
+        self.script(self.bin / 'claude', '#!{python}\nimport json, subprocess\n'
+                    'out = [subprocess.run([shell, "-c", ' + repr(script) + '], capture_output=True, text=True).stdout.split()\n'
+                    '       for shell in ("/bin/bash", "/bin/zsh")]\njson.dump(out, open({here!r} + "/shown", "w"))\n')
+        self.assertEqual(self.run_wrapper(str(self.bin / 'claude'), '-p', 'x', family='claude'), (0, ''))
+        for *made, folder in json.loads((self.base / 'shown').read_text()):
+            self.assertEqual(len(made), 5)
+            self.assertTrue(all(path.startswith(folder + '/') for path in made), made)
 
     def test_a_named_install_uses_the_folder_the_quota_config_records(self):
         finos = self.home / '.codex-finos'
@@ -460,6 +473,11 @@ class SharedSandboxTest(SandboxFixture):
         # Only the JSON boolean keeps it on.
         commands += [('claude', [str(self.bin / 'claude'), '-p', 'x', '--settings', '{"sandbox":%s}' % value])
                      for value in ('{"enabled":1}', '{"enabled":1.0}', '{"enabled":null}', '{"enabled":"true"}', 'null')]
+        # The Antigravity CLI's own terminal sandbox, in the spellings its option parser takes.
+        agy, value = str(self.bin / 'agy'), '{"enableTerminalSandbox": false}'
+        commands += [('antigravity', [agy, '-p', 'x', *option]) for option in (
+            ['--settings', value], ['-settings', value], ['--settings=' + value], ['-settings=' + value],
+            ['--settings', '{"enableTerminalSandbox": null}'], ['--settings', str(large)])]
         for family, command in commands:
             with self.subTest(command=command):
                 self.assertEqual(self.run_wrapper(*command, family=family), (125, 'delegate_env: refused\n'))
@@ -470,6 +488,7 @@ class SharedSandboxTest(SandboxFixture):
         claude, off = str(self.bin / 'claude'), '--settings={"sandbox":{"enabled":1}}'
         for value in ('{"sandbox":{"enabled":true}}', '{"sandbox":{}}', '{}'):
             self.assertEqual(self.run_wrapper(claude, '--settings', value, family='claude'), (3, ''))
+        self.assertEqual(self.run_wrapper(agy, '--settings', '{"model": "x"}', family='antigravity'), (3, ''))
         # The same token is an option before Claude's own `--` and text after it; another program's `--` proves nothing.
         perl = ['/usr/bin/perl', '-e', 'exec @ARGV']
         self.assertEqual(self.run_wrapper(*perl, claude, '-p', '--', off, family='claude'), (3, ''))

@@ -57,8 +57,11 @@ PROVIDER_HOSTS = {
 SYSTEM_ROOTS = Path('/etc/ssl/cert.pem')
 # The Antigravity CLI writes this helper again in every session and stops running commands when it cannot.
 AGY_HELPER = 'antigravity-cli/bin/agentapi'
-# It also points its commands at a proxy of its own, which cannot reach a host from inside the sandbox. Its shells read
-# this first and go back to `srt`'s proxy, still named by ALL_PROXY, and to the system's roots.
+# Every shell of a run reads this first. macOS `mktemp` takes the account's shared folder, not TMPDIR, unless told.
+SHELL = ('mktemp() { case " $* " in *XXX*) command mktemp "$@";; *) command mktemp -p "$TMPDIR" "$@";; esac; }\n'
+         if sys.platform == 'darwin' else '')
+# The Antigravity CLI also points its commands at a proxy of its own, which cannot reach a host from inside the
+# sandbox. Its shells go back to `srt`'s proxy, still named by ALL_PROXY, and to the system's roots.
 AGY_SHELL = ('case "$ALL_PROXY" in http://*) export HTTP_PROXY="$ALL_PROXY" HTTPS_PROXY="$ALL_PROXY" '
              'http_proxy="$ALL_PROXY" https_proxy="$ALL_PROXY";; esac\n'
              'unset CURL_CA_BUNDLE REQUESTS_CA_BUNDLE NODE_EXTRA_CA_CERTS GIT_SSL_CAINFO SSL_CERT_FILE\n'
@@ -218,7 +221,7 @@ def values(argv, *names):
     for index, item in enumerate(argv):
         if item in names:
             found.append(argv[index + 1] if index + 1 < len(argv) else '')
-        found += [item[len(name) + 1:] for name in names if name.startswith('--') and item.startswith(name + '=')]
+        found += [item[len(name) + 1:] for name in names if len(name) > 2 and item.startswith(name + '=')]
     return found
 
 
@@ -237,9 +240,9 @@ def covers(family, argv):
     raise ValueError('not the Antigravity CLI')
 
 
-def settings_bypass(value):
-    """True when a Claude Code `--settings` value (inline JSON or a file) sets its Bash sandbox to anything but `true`,
-    or cannot be read in full here, since the child might still read it."""
+def settings_bypass(value, family='claude'):
+    """True when a `--settings` value (inline JSON or a file) sets the host's own command sandbox to anything but
+    `true`, or cannot be read in full here, since the child might still read it."""
     try:
         if not value.lstrip().startswith('{'):
             with open(os.open(value, os.O_RDONLY | os.O_NONBLOCK), 'rb') as stream:
@@ -247,7 +250,10 @@ def settings_bypass(value):
                 if not stat.S_ISREG(info.st_mode) or info.st_size > SETTINGS_LIMIT:
                     raise ValueError('refused settings')
                 value = stream.read().decode()
-        return json.loads(value).get('sandbox', {}).get('enabled', True) is not True
+        found = json.loads(value)
+        if family == 'antigravity':
+            return found.get('enableTerminalSandbox', True) is not True
+        return found.get('sandbox', {}).get('enabled', True) is not True
     except (OSError, ValueError, AttributeError, RecursionError):
         return True
 
@@ -260,11 +266,11 @@ def bypasses(family, argv):
         if Path(item).name in SHELLS and re.fullmatch(r'-[A-Za-z]*c', ''.join(argv[index + 1:index + 2])) \
                 and any(flag in text for text in argv[index + 2:index + 3] for flag in BYPASS):
             return True
-    if family != 'claude':
+    if family not in ('claude', 'antigravity'):
         return False
-    if (program_name(argv) or '').startswith('claude'):
+    if re.fullmatch(r'claude.*|agy|.+\.mjs', program_name(argv) or ''):
         argv = agent_command(argv)  # the brief after its `--` is not an option
-    return any(map(settings_bypass, values(argv, '--settings')))
+    return any(settings_bypass(value, family) for value in values(argv, '--settings', '-settings'))  # agy takes both
 
 
 def config_folder(family, argv, env, home):
@@ -554,16 +560,18 @@ class Run:
             fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         srt, options = str(settings['srt']), ['--settings', str(root / STATE / name), '--']
         # `srt` sets the child's TMPDIR from CLAUDE_CODE_TMPDIR, else to a folder shared by every sandbox.
-        self.env = {'TMPDIR': str(temporary), 'CLAUDE_CODE_TMPDIR': str(temporary)}
+        self.env = {'TMPDIR': str(temporary), 'CLAUDE_CODE_TMPDIR': str(temporary),
+                    'TMPPREFIX': str(temporary / 'zsh')}  # zsh keeps here documents in /tmp otherwise
         if SYSTEM_ROOTS.is_file():
             self.env['SSL_CERT_FILE'] = str(SYSTEM_ROOTS)
-        inner = []
+        shell = SHELL
         if family == 'antigravity':
             self.kept, self.helper = small_file(config / AGY_HELPER), config / AGY_HELPER
-            (temporary / 'shell').write_text(AGY_SHELL)
-            (temporary / '.zshenv').write_text('unset ZDOTDIR\n[ ! -r "$HOME/.zshenv" ] || . "$HOME/.zshenv"\n' + AGY_SHELL)
-            # Set inside the sandbox only: `srt` starts `bash` outside it, and the run can write these files.
-            inner = [f'BASH_ENV={temporary}/shell', f'ZDOTDIR={temporary}']
+            shell += AGY_SHELL
+        (temporary / 'shell').write_text(shell)
+        (temporary / '.zshenv').write_text('unset ZDOTDIR\n[ ! -r "$HOME/.zshenv" ] || . "$HOME/.zshenv"\n' + shell)
+        # Set inside the sandbox only: `srt` starts `bash` outside it, and the run can write these files.
+        inner = [f'BASH_ENV={temporary}/shell', f'ZDOTDIR={temporary}']
         version = probe(srt, ['--version'], {**env, **self.env})
         if version.returncode or version.stdout.decode().strip() != settings['version']:
             raise ValueError('srt changed')
