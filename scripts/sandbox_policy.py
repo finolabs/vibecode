@@ -5,7 +5,10 @@ repository file), checks the recorded `srt`, and returns the launch prefix. Any 
 caller then starts the run with its host's own sandbox. Importing this module does nothing.
 """
 import datetime
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    raise ImportError("finolabs-vibecode needs POSIX file APIs (pwd, fcntl) and supports macOS and Linux; on Windows run it under WSL.") from None
 import json
 import os
 from pathlib import Path
@@ -28,6 +31,9 @@ STATE = 'state/sandbox'
 POLICY = re.compile(r'policy-[0-9a-f]{16}\.json')
 PROBE_SECONDS = 30
 SETTINGS_LIMIT = 262144
+# `srt` puts the first 100 characters of the command it runs into the system log's violation entries and its proxy's
+# user name. This constant fills them, so no part of a brief does.
+MARK = ['/usr/bin/env', 'FNL_SHARED_SANDBOX_RUN=' + '-' * 100]
 
 HOST = re.compile(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]')
 # Pushing stays with the coordinator (spec decision B7): never allowed, even when the user lists it. The other two
@@ -48,17 +54,22 @@ WRITABLE = {
     'antigravity': tuple('antigravity-cli/' + name for name in ('conversations', 'brain', 'log', 'cache')),
 }
 # Settings, hooks, plugins, skills and instructions stay denied even when a folder the user listed covers them.
-# `srt` reads `*` in a deny as a pattern; claude's project memory is loaded as instructions by later sessions.
+# The login files stay denied the same way. `srt` reads `*` in a deny as a pattern; claude's project memory is loaded
+# as instructions by later sessions.
 WRITE_DENIED = {
-    'claude': ('settings.json', 'settings.local.json', 'CLAUDE.md', 'hooks', 'plugins', 'skills', 'commands',
+    'claude': ('.claude.json', '.credentials.json',
+               'settings.json', 'settings.local.json', 'CLAUDE.md', 'hooks', 'plugins', 'skills', 'commands',
                'agents', 'rules', 'projects/*/memory'),
-    'codex': ('config.toml', 'hooks.json', 'AGENTS.md', 'hooks', 'plugins', 'skills', 'prompts', 'agents', 'rules',
+    'codex': ('auth.json', 'config.toml', 'hooks.json', 'AGENTS.md', 'hooks', 'plugins', 'skills', 'prompts', 'agents', 'rules',
               'cache/remote_plugin_catalog', 'cache/bundled_plugin_exclusions'),
-    'antigravity': ('settings.json', 'GEMINI.md', 'config', 'hooks', 'plugins', 'skills', 'agents',
+    'antigravity': ('oauth_creds.json', 'google_accounts.json', 'settings.json', 'GEMINI.md', 'config', 'hooks', 'plugins', 'skills', 'agents',
                     *('antigravity-cli/' + name for name in ('settings.json', 'mcp_config.json', 'hooks', 'plugins',
                                                              'plugin_data', 'skills', 'bin', 'builtin',
                                                              'cache/marketplaces'))),
 }
+# Project settings inside the run's worktree: permissions, hooks and servers a later session there would load, some of
+# them ignored by git and so absent from the diff the coordinator reads.
+PROJECT_DENIED = ('.claude', '.codex', '.gemini', '.agents', '.antigravity', '.mcp.json')
 DEFAULT_FOLDER = {'claude': '.claude', 'codex': '.codex', 'antigravity': '.gemini'}
 AGENT_FOLDERS = ('.claude', '.codex', '.gemini', '.antigravity', '.zcode')  # with every name they start
 READ_DENIED = (
@@ -119,7 +130,8 @@ def reading(text):
         hosts = values.get('Network', API_HOST).split(', ')
         if not all(HOST.fullmatch(host) for host in hosts):
             raise ValueError('refused host')
-        return {'srt': Path(folders(program[1])[0]), 'version': program[2], 'hosts': hosts,
+        [srt] = folders(program[1])
+        return {'srt': Path(srt), 'version': program[2], 'hosts': hosts,
                 'writable': folders(values['Extra writable']) if 'Extra writable' in values else [],
                 'read_denied': folders(values['Extra read-denied']) if 'Extra read-denied' in values else []}
     except ValueError:
@@ -136,16 +148,20 @@ def configuration():
 
 
 def program_name(argv):
-    """The agent command behind the documented launch wrappers (a Perl hard cap, caffeinate, a zsh function)."""
+    """The agent command behind the documented launch wrappers (a hard cap by `timeout` or Perl, caffeinate, a zsh
+    function)."""
     rest = list(argv)
     while rest:
         name = Path(rest[0]).name
         if name == 'perl' and rest[1:2] == ['-e']:
             rest = rest[3:]
-        elif name == 'caffeinate':
+        elif name in ('caffeinate', 'timeout', 'gtimeout'):
+            valued = ('-t', '-w') if name == 'caffeinate' else ('-k', '-s', '--kill-after', '--signal')
             rest = rest[1:]
             while rest and rest[0].startswith('-'):
-                rest = rest[1:]
+                rest = rest[2 if rest[0] in valued else 1:]
+            if name != 'caffeinate':
+                rest = rest[1:]  # the duration
         elif name == 'zsh' and rest[1:2] == ['-ic'] and len(rest) > 2:
             match = re.fullmatch(r'([A-Za-z0-9_-]+) "\$@"', rest[2])
             return match[1] if match else None
@@ -167,15 +183,18 @@ def covers(family, argv):
 
 
 def settings_turn_sandbox_off(value):
-    """True for a Claude Code `--settings` value (inline JSON or a file) that turns its Bash sandbox off."""
+    """True for a Claude Code `--settings` value (inline JSON or a file) that turns its Bash sandbox off, and for one
+    that cannot be read in full here, since the child might still read it."""
     try:
         if not value.lstrip().startswith('{'):
-            with open(value, encoding='utf-8') as stream:
-                value = stream.read(SETTINGS_LIMIT)
-        sandbox = json.loads(value).get('sandbox')
-        return isinstance(sandbox, dict) and sandbox.get('enabled') is False
+            with open(os.open(value, os.O_RDONLY | os.O_NONBLOCK), 'rb') as stream:
+                info = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_size > SETTINGS_LIMIT:
+                    raise ValueError('refused settings')
+                value = stream.read().decode()
+        return json.loads(value).get('sandbox', {}).get('enabled', True) is not True
     except (OSError, ValueError, AttributeError, RecursionError):
-        return False
+        return True
 
 
 def bypasses(argv):
@@ -266,12 +285,20 @@ def policy(family, config, settings, home, root, found, temporary):
             raise ValueError('writable path too wide')
     # What the coordinator's later git commands would trust or run. `worktrees/*` covers every linked worktree on
     # macOS; the run's own files are also named, since Linux expands a pattern only over files that exist.
-    deny = [common / name for name in ('hooks', 'config', 'config.worktree', 'modules')]
+    deny = [common / name for name in ('hooks', 'config', 'config.worktree', 'modules', 'commondir', 'gitdir')]
     deny += [folder / name for folder in dict.fromkeys((common / 'worktrees/*', *([git] if git != common else [])))
              for name in ('config.worktree', 'commondir', 'gitdir')]
     if git != common:
         deny.append(worktree / '.git')
+    deny += [worktree / name for name in PROJECT_DENIED]
     deny += [config / name for name in WRITE_DENIED[family]]
+    # `srt` makes these writable for every command; the rule does not.
+    shared = Path(os.path.realpath('/tmp')) / 'claude'
+    if inside(temporary, shared):
+        raise ValueError('shared temporary folder')
+    deny += [shared, home / '.npm/_logs', home / '.claude.json']
+    if config != home / '.claude':
+        deny.append(home / '.claude/debug')
     own = {config, home / '.claude.json'} if config == home / '.claude' else {config}
     agents = [home / name for name in sorted(os.listdir(home)) if name.startswith(AGENT_FOLDERS)]
     if family == 'antigravity':
@@ -298,8 +325,8 @@ def policy(family, config, settings, home, root, found, temporary):
 
 
 def check_srt(path, writable, search):
-    """Refuse a recorded `srt` that another user or a sandboxed run could have rewritten, and a search path on which
-    the programs `srt` starts before its sandbox exists could be one a sandboxed run planted."""
+    """Refuse a recorded `srt` that another user or a sandboxed run could have rewritten, and a search path with a
+    folder a sandboxed run can write: `srt` starts programs by name (`env`, `bash`) before its sandbox exists."""
     if os.path.realpath(path) != str(path):
         raise ValueError('srt is a link')
     with git_metadata.opened(path.parent, directory=True, search=True) as folder:
@@ -317,7 +344,11 @@ def check_srt(path, writable, search):
     package = modules[-1] if modules else path.parent
     if any(inside(path, folder) or inside(folder, package) for folder in writable):
         raise ValueError('writable srt')
-    programs = ['bash'] if sys.platform == 'darwin' else ['bash', 'bwrap', 'socat', 'rg']
+    for entry in search.split(os.pathsep):
+        if not os.path.isabs(entry) or any(inside(item, folder) for item in (entry, os.path.realpath(entry))
+                                           for folder in writable):
+            raise ValueError('unsafe search path')
+    programs = ['env', 'bash'] + ([] if sys.platform == 'darwin' else ['bwrap', 'socat', 'rg'])
     if first.startswith(b'#!'):
         words = first[2:].decode().split()
         if words[0] == '/usr/bin/env' and len(words) == 2:
@@ -396,9 +427,9 @@ class Run:
         if version.returncode or version.stdout.decode().strip() != settings['version']:
             raise ValueError('srt changed')
         # A dry run tells a refused policy from a failed child: `srt` exits 1 for both.
-        if probe(srt, [*options, '/usr/bin/true'], {**env, **self.env}).returncode:
+        if probe(srt, [*options, *MARK, '/usr/bin/true'], {**env, **self.env}).returncode:
             raise ValueError('policy refused')
-        self.prefix = [srt, *options]
+        self.prefix = [srt, *options, *MARK]
 
     def close(self):
         if self.name is not None:
@@ -416,7 +447,8 @@ class Run:
 
 def prepare(family, argv, env):
     """A `Run` to launch behind, or None for the host's own sandbox (with one fixed line when the user's sandbox is on
-    but cannot be applied)."""
+    but cannot be applied). An Antigravity CLI run has a host sandbox only with `--sandbox`, so without it it is refused
+    then."""
     settings = configuration() if covers(family, argv) else None
     if settings is None:
         return None
@@ -427,6 +459,8 @@ def prepare(family, argv, env):
     except Exception:
         run.close()
         print(UNAVAILABLE, file=sys.stderr, flush=True)
+        if family == 'antigravity' and '--sandbox' not in argv:
+            raise ValueError('no host sandbox') from None
         return None
     except BaseException:
         run.close()

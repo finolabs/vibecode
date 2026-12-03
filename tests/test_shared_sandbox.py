@@ -1,6 +1,7 @@
 """The opt-in shared sandbox of delegated runs (docs/specs/shared-sandbox.md, part J tests 1 to 7 and 9).
 
-A fake `srt` and fake agent commands record what they were given; no real agent, sandbox or load.
+A fake `srt` and fake agent commands record what they were given (of the environment, names only); no real agent,
+sandbox or load.
 """
 import contextlib
 import io
@@ -50,7 +51,9 @@ os.execv(args[3], args[3:])
 FAKE_AGENT = '''#!{python}
 import json, os, sys
 with open({here!r} + '/agent.jsonl', 'a') as stream:
-    stream.write(json.dumps(dict(argv=sys.argv, env=dict(os.environ), temporary=os.path.isdir(os.environ.get('TMPDIR', '')))) + '\\n')
+    folder = os.environ.get('TMPDIR', '')
+    stream.write(json.dumps(dict(argv=sys.argv, names=sorted(os.environ), own=os.path.basename(folder).startswith('fnl-run-')
+                                 and os.path.isdir(folder) and folder == os.environ.get('CLAUDE_CODE_TMPDIR'))) + '\\n')
 raise SystemExit(3)
 '''
 
@@ -73,7 +76,7 @@ class SharedSandboxTest(unittest.TestCase):
         self.bin.mkdir()
         for name in ('claude', 'codex', 'codexfinos', 'codexother', 'agy', 'runner'):
             self.script(self.bin / name, FAKE_AGENT)
-        for name in ('bash', 'bwrap', 'socat', 'rg'):
+        for name in ('env', 'bash', 'bwrap', 'socat', 'rg'):
             self.script(self.bin / name, '#!{python}\n')
         self.srt = self.base / 'tools/srt'
         self.srt.parent.mkdir()
@@ -94,7 +97,7 @@ class SharedSandboxTest(unittest.TestCase):
         path.chmod(0o755)
 
     def git(self, *args):
-        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false',
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false',
                         *args], env={'PATH': os.environ['PATH'], 'HOME': str(self.home), 'GIT_CONFIG_NOSYSTEM': '1'},
                        check=True, capture_output=True)
 
@@ -122,7 +125,7 @@ class SharedSandboxTest(unittest.TestCase):
         command = command or self.codex()
         self.assertEqual(self.run_wrapper(*command, family=family, options=options), (3, ''))
         row = self.rows('srt')[-1]
-        self.assertEqual(row['args'][3:], list(command))
+        self.assertEqual(row['args'][3:], [*sp.MARK, *command])
         return row['policy']
 
     def assert_falls_back(self, *command, family='codex', options=()):
@@ -132,8 +135,8 @@ class SharedSandboxTest(unittest.TestCase):
         self.assertEqual(self.run_wrapper(*command, family=family, options=options), (3, LINE))
         runs = self.rows('agent')
         self.assertEqual((len(runs), runs[-1]['argv']), (agents + 1, command))
-        self.assertEqual(runs[-1]['env']['TMPDIR'], str(self.base))
-        self.assertNotIn('CLAUDE_CODE_TMPDIR', runs[-1]['env'])
+        self.assertFalse(runs[-1]['own'])
+        self.assertNotIn('CLAUDE_CODE_TMPDIR', runs[-1]['names'])
         self.assertEqual(len(self.rows('srt')), wrapped)
         self.assert_clean()
 
@@ -165,6 +168,7 @@ class SharedSandboxTest(unittest.TestCase):
             'pattern folder': lambda: self.config('- Extra writable: /*\n'),
             'relative folder': lambda: self.config('- Extra writable: cache\n'),
             'home shorthand': lambda: self.config('- Extra read-denied: ~/private\n'),
+            'two runtimes': lambda: self.config(srt=f'{self.srt}, {self.base}/other'),
             'parent folder': lambda: self.config('- Extra writable: /usr/../etc\n'),
         }
         for name, change in cases.items():
@@ -198,17 +202,18 @@ class SharedSandboxTest(unittest.TestCase):
         self.config()
         self.assertEqual(self.run_wrapper(*self.codex()), (3, ''))
         check, run = self.rows('srt')
-        self.assertEqual(check['args'][3:], ['/usr/bin/true'])
-        self.assertEqual(run['args'][3:], self.codex())
+        self.assertEqual(check['args'][3:], [*sp.MARK, '/usr/bin/true'])
+        self.assertEqual(run['args'][3:], [*sp.MARK, *self.codex()])
         for row in (check, run):
             path = Path(row['args'][1])
             self.assertEqual((path.parent, row['mode']), (self.root / 'state/sandbox', 0o600))
             self.assertFalse(path.exists())
         self.assertEqual(stat.S_IMODE((self.root / 'state/sandbox').stat().st_mode), 0o700)
         child, = self.rows('agent')
-        temporary = child['env']['TMPDIR']
-        self.assertEqual((child['env']['CLAUDE_CODE_TMPDIR'], child['temporary']), (temporary, True))
-        self.assertIn(temporary, run['policy']['filesystem']['allowWrite'])
+        self.assertTrue(child['own'])
+        self.assertEqual(len([path for path in run['policy']['filesystem']['allowWrite'] if '/fnl-run-' in path]), 1)
+        # What `srt` keeps of a command in the system log is its first 100 characters.
+        self.assertNotIn('codex', ' '.join(run['args'][3:])[:100])
         self.assert_clean()
 
     def test_a_policy_left_by_a_killed_run_is_removed_and_a_live_one_is_kept(self):
@@ -252,6 +257,10 @@ class SharedSandboxTest(unittest.TestCase):
             codex / 'sessions', codex / 'archived_sessions', codex / 'log', codex / 'cache', extra))))
         own = common / 'worktrees/task'
         for path in (common / 'hooks', common / 'config', common / 'config.worktree', common / 'modules',
+                     common / 'commondir', common / 'gitdir', codex / 'auth.json', self.worktree / '.claude',
+                     self.worktree / '.codex', self.worktree / '.gemini', self.worktree / '.agents',
+                     self.worktree / '.mcp.json', self.home / '.npm/_logs', self.home / '.claude/debug',
+                     Path(os.path.realpath('/tmp')) / 'claude',
                      common / 'worktrees/*/config.worktree', own / 'config.worktree', own / 'commondir',
                      own / 'gitdir', self.worktree / '.git', codex / 'config.toml', codex / 'hooks.json',
                      codex / 'hooks', codex / 'plugins', codex / 'skills', codex / 'AGENTS.md'):
@@ -269,6 +278,7 @@ class SharedSandboxTest(unittest.TestCase):
         self.assertIn(str(self.main), files['allowWrite'])
         self.assertIn(str(self.main / '.git/hooks'), files['denyWrite'])
         self.assertIn(str(self.main / '.git/config'), files['denyWrite'])
+        self.assertIn(str(self.main / '.git/commondir'), files['denyWrite'])
         self.assertNotIn(str(self.main / '.git'), files['denyWrite'])
 
     def test_each_family_gets_its_own_folder_and_endpoints(self):
@@ -279,6 +289,8 @@ class SharedSandboxTest(unittest.TestCase):
         self.assertIn(str(self.home / '.claude/projects'), claude['filesystem']['allowWrite'])
         self.assertIn(str(self.home / '.claude/projects/*/memory'), claude['filesystem']['denyWrite'])
         self.assertIn(str(self.home / '.claude/settings.json'), claude['filesystem']['denyWrite'])
+        self.assertIn(str(self.home / '.claude.json'), claude['filesystem']['denyWrite'])
+        self.assertNotIn(str(self.home / '.claude/debug'), claude['filesystem']['denyWrite'])
         self.assertIn(str(self.home / '.codex'), claude['filesystem']['denyRead'])
         self.assertNotIn(str(self.home / '.claude'), claude['filesystem']['denyRead'])
         agy = self.policy(str(self.bin / 'agy'), '-p', 'a brief', family='antigravity')
@@ -303,6 +315,9 @@ class SharedSandboxTest(unittest.TestCase):
                 self.assertNotIn(str(finos), files['denyRead'])
         self.assertEqual(sp.program_name(['/bin/zsh', '-ic', 'codexfinos "$@"', 'codexfinos', 'exec']), 'codexfinos')
         self.assertIsNone(sp.program_name(['/bin/zsh', '-ic', 'codex exec', 'codex']))
+        for cap in (['timeout', '60'], ['gtimeout', '-k', '5', '--signal=TERM', '60m'], ['caffeinate', '-i', '-t', '9'],
+                    ['caffeinate', '-i', 'timeout', '--foreground', '60']):
+            self.assertEqual(sp.program_name([*cap, 'codex', 'exec']), 'codex')
         self.assert_falls_back(str(self.bin / 'codexother'), 'exec')
         files = self.policy(options=('--codex-home', str(finos)))['filesystem']
         self.assertIn(str(finos / 'sessions'), files['allowWrite'])
@@ -338,8 +353,10 @@ class SharedSandboxTest(unittest.TestCase):
     # 5. Bypass flags
 
     def test_a_bypass_flag_is_refused_outside_the_shared_sandbox(self):
-        settings = self.base / 'settings.json'
+        settings, large, pipe = (self.base / name for name in ('settings.json', 'large.json', 'pipe.json'))
         settings.write_text('{"sandbox": {"enabled": false}}')
+        large.write_text('{"sandbox": {"enabled": true}}' + ' ' * sp.SETTINGS_LIMIT)
+        os.mkfifo(pipe)
         commands = [('codex', [str(self.bin / 'codex'), 'exec', BYPASS, 'a brief']),
                     ('codex', [str(self.bin / 'codex'), 'exec', '--yolo', 'a brief']),
                     ('claude', [str(self.bin / 'codex'), 'exec', BYPASS, 'a brief']),
@@ -347,6 +364,9 @@ class SharedSandboxTest(unittest.TestCase):
                     ('codex', ['/usr/bin/perl', '-e', 'exec @ARGV', str(self.bin / 'codex'), 'exec', BYPASS]),
                     ('claude', [str(self.bin / 'claude'), '-p', 'x', '--settings', '{"sandbox":{"enabled":false}}']),
                     ('claude', [str(self.bin / 'claude'), '-p', 'x', f'--settings={settings}'])]
+        # Settings that cannot be read in full might turn it off.
+        commands += [('claude', [str(self.bin / 'claude'), '-p', 'x', '--settings', value])
+                     for value in (str(large), str(pipe), str(self.base), str(self.base / 'none'), '{"sandbox":')]
         for family, command in commands:
             with self.subTest(command=command):
                 self.assertEqual(self.run_wrapper(*command, family=family), (125, 'delegate_env: refused\n'))
@@ -376,6 +396,19 @@ class SharedSandboxTest(unittest.TestCase):
                                  (125, LINE + 'delegate_env: refused\n'))
                 self.assertEqual(len(self.rows('agent')), before)
 
+    def test_an_antigravity_cli_without_its_sandbox_is_refused_after_a_fallback(self):
+        agy, runner = str(self.bin / 'agy'), str(self.bin / 'runner')
+        self.assertEqual(self.run_wrapper(agy, '-p', 'a brief', family='antigravity'), (3, ''))
+        self.config(srt=self.base / 'tools/none')
+        before = len(self.rows('agent'))
+        for command in ([agy, '-p', 'a brief'], ['timeout', '60', agy, '-p', 'a brief'], [runner, '--via', 'cli']):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_wrapper(*command, family='antigravity'),
+                                 (125, LINE + 'delegate_env: refused\n'))
+        self.assertEqual(len(self.rows('agent')), before)
+        self.assert_falls_back(agy, '--sandbox', '-p', 'a brief', family='antigravity')
+        self.assertEqual(self.run_wrapper(runner, '--via', 'desktop', family='antigravity'), (3, ''))
+
     def test_an_unsafe_srt_is_not_run(self):
         link = self.base / 'tools/link'
         link.symlink_to(self.srt)
@@ -400,15 +433,25 @@ class SharedSandboxTest(unittest.TestCase):
         self.config(srt=package)
         self.policy()
 
-    def test_a_planted_interpreter_or_shell_is_not_run(self):
+    def test_a_program_the_run_could_plant_is_not_run(self):
         self.config()
         planted = self.worktree / 'bin'
-        planted.mkdir()
-        self.script(planted / 'bash', '#!{python}\n')
+        link = self.base / 'link'
+        link.symlink_to(planted)
         path = self.source['PATH']
-        self.source['PATH'] = f'{planted}:{path}'
-        self.assert_falls_back()
+        # Also before anything is planted: the first check would be clean and the next run's search would find it.
+        for entry in (planted, link, '', 'bin'):
+            with self.subTest(entry=str(entry)):
+                self.source['PATH'] = f'{entry}:{path}'
+                self.assert_falls_back()
+        planted.mkdir()
         self.source['PATH'] = path
+        (self.bin / 'env').unlink()
+        (self.bin / 'env').symlink_to(planted / 'env')
+        self.script(planted / 'env', '#!{python}\n')
+        self.assert_falls_back()
+        (self.bin / 'env').unlink()
+        self.script(planted / 'bash', '#!{python}\n')
         self.script(self.srt, FAKE_SRT.replace('#!{python}', '#!/usr/bin/env fnl-interpreter'))
         (planted / 'bash').rename(planted / 'fnl-interpreter')
         self.source['PATH'] = f'{planted}:{path}'
