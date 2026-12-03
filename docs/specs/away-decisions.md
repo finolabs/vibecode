@@ -115,7 +115,7 @@ grants no authority: an option the check denies is parked. The rungs choose amon
 - While a lease is active, `session_start.py` prints one fixed line, after a compaction or resume as well: `Away mandate active:
   never ask or wait for the user; afk "Decide" settles it` (owner, 13/11/2026: no hand-off of any form waits for the user). It reads only whether a live lease exists and prints no content.
   The skill says the same when the lease starts.
-- A delegated run (its environment holds `FNL_DISPATCH_ID`) gets a line of its own instead (04/12/2026): follow the brief, never ask or wait, and leave the lease rules and `afk.py` to the coordinator. A run's own sandbox cannot read the lease, so `afk.py check` answers Tier 3 there for every command.
+- A delegated run (its environment holds `FNL_DISPATCH_ID`) gets a line of its own instead (04/12/2026): follow the brief, never ask or wait, and leave the lease rules and `afk.py` to the coordinator. A sandbox that denies reading the lease makes `afk.py check` answer Tier 3 there for every command.
 
 ## Grounded in the user's memory
 
