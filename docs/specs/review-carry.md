@@ -1,6 +1,6 @@
 # Review carry: a base merge that changes nothing of the pull request keeps its reviews
 
-Status: accepted; owner decisions 03/12/2026 (part B) and approval of both `CLAUDE.md` texts in part F; for 0.3.6. The code comes in its own pull request after this one merges; until then the check accepts no carried review.
+Status: accepted; owner decisions 03/12/2026 (part B) and approval of both `CLAUDE.md` texts in part F; for 0.3.6. Built in 0.3.6 (part H).
 
 ## A. Why
 

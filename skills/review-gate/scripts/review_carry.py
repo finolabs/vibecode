@@ -1,0 +1,187 @@
+"""Which earlier heads a review may name: those followed only by base merges that change nothing of the pull request
+(docs/specs/review-carry.md). `merge_check.py` is the only caller; any doubt ends the walk, so the review does not carry.
+
+Reads git objects only, with fixed argv and no shell, in a temporary bare repository that borrows the clone's objects:
+no repository or user configuration, hook, attribute, merge driver, replace ref or graft takes part. Fetches nothing.
+"""
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import git_metadata
+
+CHANGELOG = "CHANGELOG.md"
+CHANGELOG_CAP = 1024 * 1024  # bytes
+STEPS = 10  # base merges walked at most
+DEADLINE = 120  # seconds for the whole walk
+SHA = re.compile(r"[0-9a-f]{40}")
+UNRELEASED = "## [Unreleased]"
+
+
+class Stop(Exception):
+    """This commit is not a base merge that changes nothing; the text is a fixed reason, never file content."""
+
+
+class Objects:
+    """The clone's objects, read by git from an empty repository of our own."""
+
+    def __init__(self, folder, objects):
+        self.folder, self.until = folder, time.monotonic() + DEADLINE
+        for name in ("objects/info", "refs"):
+            (folder / name).mkdir(parents=True)
+        (folder / "HEAD").write_text("ref: refs/heads/none\n")
+        (folder / "config").write_text("[core]\n\trepositoryformatversion = 0\n\tbare = true\n")
+        if "\n" in str(objects) or not objects.is_dir():
+            raise Stop("the local clone has no readable objects")
+        (folder / "objects/info/alternates").write_text(f"{objects}\n")
+        self.env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(folder), "LC_ALL": "C",
+                    "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ATTR_NOSYSTEM": "1",
+                    "GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1", "GIT_TERMINAL_PROMPT": "0"}
+
+    def run(self, *argv, codes=(0,)):
+        """(exit code, output bytes); any other exit code stops the walk."""
+        try:
+            done = subprocess.run(["git", f"--git-dir={self.folder}", "-c", "core.commitGraph=false", *argv],
+                                  cwd=self.folder, env=self.env, stdin=subprocess.DEVNULL, capture_output=True,
+                                  timeout=max(0.1, self.until - time.monotonic()), check=False)
+        except (OSError, subprocess.SubprocessError):
+            raise Stop("git could not be run") from None
+        if done.returncode not in codes:
+            raise Stop("git could not compare the commits (an object is missing from the local clone, or git is older than 2.38)")
+        return done.returncode, done.stdout
+
+    def words(self, *argv):
+        return self.run(*argv)[1].decode("ascii", "replace").split()
+
+    def is_ancestor(self, old, new):
+        return self.run("merge-base", "--is-ancestor", old, new, codes=(0, 1))[0] == 0
+
+    def changed(self, old, new):
+        """Paths that differ between two trees in content or mode; a rename counts under both names."""
+        return {os.fsdecode(name) for name in
+                self.run("diff-tree", "-r", "-z", "--name-only", "--no-renames", old, new)[1].split(b"\0") if name}
+
+    def changelog(self, tree):
+        entry = self.run("ls-tree", "-z", tree, "--", CHANGELOG)[1]
+        match = re.fullmatch(rb"100644 blob ([0-9a-f]{40})\tCHANGELOG\.md\0", entry)
+        if not match:
+            raise Stop("CHANGELOG.md is not a regular file on every side")
+        blob = match[1].decode()
+        if int(self.words("cat-file", "-s", blob)[0]) > CHANGELOG_CAP:
+            raise Stop("CHANGELOG.md is too large")
+        try:
+            return self.run("cat-file", "blob", blob)[1].decode("utf-8")
+        except UnicodeDecodeError:
+            raise Stop("CHANGELOG.md is not UTF-8") from None
+
+
+def sections(text):
+    """(lines up to the Unreleased heading, {`### ` heading: its entries in order}, lines from the next `## ` heading).
+    An entry is a `- ` line with its indented continuation lines; any other line in the section stops the walk."""
+    lines = text.split("\n")
+    if lines.count(UNRELEASED) != 1:
+        raise Stop("CHANGELOG.md has no single Unreleased section")
+    start = lines.index(UNRELEASED) + 1
+    end = next((n for n in range(start, len(lines)) if lines[n].startswith("## ")), len(lines))
+    groups, entries = {}, None
+    for line in lines[start:end]:
+        if line.startswith("### ") and line not in groups:
+            entries = groups[line] = []
+        elif line.startswith("- ") and entries is not None:
+            entries.append(line)
+        elif line.startswith("  ") and line.strip() and entries:
+            entries[-1] += "\n" + line
+        elif line.strip():
+            raise Stop("the Unreleased section holds more than groups of entries")
+    return lines[:start], groups, lines[end:]
+
+
+def keeps_both(old, ours, theirs, merged):
+    """Whether `merged` is the base's changelog (`theirs`) plus exactly the entries the pull request (`ours`) added to
+    the Unreleased section of `old`, each in its group and in order."""
+    (old_top, old, old_rest), (top, ours, rest) = sections(old), sections(ours)
+    (base_top, theirs, base_rest), (new_top, merged, new_rest) = sections(theirs), sections(merged)
+    if (top, rest) != (old_top, old_rest) or (new_top, new_rest) != (base_top, base_rest):
+        return False
+    if not set(merged) <= {*ours, *theirs}:
+        return False
+    in_base = {entry for entries in theirs.values() for entry in entries}
+    for group in {*old, *ours, *theirs, *merged}:
+        before, after = old.get(group, []), ours.get(group, [])
+        added = [entry for entry in after if entry not in before]
+        if [entry for entry in after if entry in before] != before or in_base & set(added):
+            return False
+        result = merged.get(group, [])
+        if ([entry for entry in result if entry in added] != added
+                or [entry for entry in result if entry not in added] != theirs.get(group, [])):
+            return False
+    return True
+
+
+def previous_head(git, commit, base, is_docs):
+    """The pull request's head before `commit`, a base merge that changes nothing of it; None when `commit` is no
+    merge at all. Raises Stop with the reason when it is another kind of merge."""
+    found = git.words("rev-list", "--parents", "--max-count=1", commit)
+    if found[:1] != [commit] or not all(SHA.fullmatch(oid) for oid in found):
+        raise Stop("the commit could not be read")
+    parents = found[1:]
+    if len(parents) < 2:
+        return None
+    if len(parents) > 2:
+        raise Stop("it merges more than one branch")
+    ours, theirs = parents
+    if not git.is_ancestor(theirs, base):
+        raise Stop("it merges commits that are not in the base branch")
+    if git.is_ancestor(ours, base):
+        raise Stop("its first parent is already in the base branch")
+    bases = git.words("merge-base", "--all", ours, theirs)
+    if len(bases) != 1:
+        raise Stop("its parents have no single merge base")
+    code, output = git.run("merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", ours, theirs, codes=(0, 1))
+    tree, *conflicts = output.rstrip(b"\0").split(b"\0")
+    tree = tree.decode("ascii", "replace")
+    if not SHA.fullmatch(tree):
+        raise Stop("git gave no merged tree")
+    differs = git.changed(tree, commit)
+    if code == 0:
+        if conflicts or differs:
+            raise Stop("it is not the merge git computes: the merge itself changed files")
+    else:
+        if set(conflicts) != {CHANGELOG.encode()}:
+            raise Stop("the merge had conflicts outside CHANGELOG.md")
+        if differs - {CHANGELOG}:
+            raise Stop("it is not the merge git computes: the merge itself changed files")
+        if not keeps_both(*(git.changelog(side) for side in (bases[0], ours, theirs, commit))):
+            raise Stop("CHANGELOG.md does not keep exactly both sides' entries")
+    shared = (git.changed(bases[0], ours) & git.changed(bases[0], theirs)) - {CHANGELOG}
+    if not all(is_docs(name) for name in shared):
+        raise Stop("both sides changed the same code or instruction file")
+    return ours
+
+
+def carried_heads(checkout, head, base, is_docs):
+    """(heads, reason): the current head, then each earlier head a review may name, newest first. `reason` says why the
+    walk stopped at a merge commit, None when it ended at an ordinary one. `is_docs(path)` is the review floor's."""
+    heads = [head]
+    try:
+        if not all(isinstance(oid, str) and SHA.fullmatch(oid) for oid in (head, base)):
+            raise Stop("the pull request's commits are unknown")
+        _, common = git_metadata.git_dirs(checkout)
+        with tempfile.TemporaryDirectory(prefix="fnl-carry-") as folder:
+            git = Objects(Path(folder).resolve(), Path(common) / "objects")
+            while len(heads) <= STEPS:
+                previous = previous_head(git, heads[-1], base, is_docs)
+                if previous is None:
+                    break
+                heads.append(previous)
+        return heads, None
+    except Stop as stop:
+        return heads, f"{heads[-1][:12]}: {stop}"
+    except Exception:  # noqa: BLE001 - an unreadable clone carries nothing further
+        return heads, f"{heads[-1][:12]}: the local clone could not be read"
