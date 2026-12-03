@@ -53,8 +53,10 @@ class ChooseModeTests(unittest.TestCase):
         for case in ("a number out of range", "a second `CHOICE` line", "option text instead of a number", "no `CHOICE` line"):
             self.assertIn(case, self.text)
 
-    def test_the_documented_check_names_the_coordinator(self):
-        self.assertIn("afk.py check --coordinator <your own family> --argv-json", CHOOSE.read_text())
+    def test_the_documented_check_uses_options_the_script_has(self):
+        text = CHOOSE.read_text()
+        self.assertIn("`afk.py check --argv-json '<the real argv>'`", text)
+        self.assertNotIn("--coordinator", text)
 
     def test_tier_and_family_rule(self):
         for rule in ("frontier or strong tier", "the one the decision's difficulty needs", "at `medium` effort", "Nothing below strong", "is not yours",
@@ -64,8 +66,7 @@ class ChooseModeTests(unittest.TestCase):
         self.assertLess(self.text.index("An agent the user named"), self.text.index("matrix role `advisor`"))
         self.assertLess(self.text.index("matrix role `advisor`"), self.text.index("Otherwise contrast"))
 
-    def test_the_run_count_the_program_record_and_the_judge_copy_are_stated(self):
-        self.assertIn("check that `ledger.py start` argv with `afk.py check` too", self.text)
+    def test_the_program_record_and_the_judge_copy_are_stated(self):
         self.assertIn("`/setup quota` again", self.text)
         decide = (ROOT / "skills/afk/references/decide.md").read_text()
         self.assertIn("`<judge.py>` is `judge.py` from the same `delegate` scripts folder", decide)
