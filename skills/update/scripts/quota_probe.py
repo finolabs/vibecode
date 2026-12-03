@@ -88,17 +88,6 @@ def remaining(used):
     return float((100 - Decimal(repr(number(used, 100)))) / 100)
 
 
-def legacy_remaining(fraction):
-    """A Claude or Codex remaining fraction, read across the 0.3.4 conversion at the out threshold: that release
-    stored `1 - used / 100`, so 90% used was 0.09999999999999998 and read as out at exactly 10%. Only that one value is
-    read as `remaining(100 - OUT_PERCENT)`; every other value is kept as stored, because a float the current writer
-    stores can equal the old conversion of another percent (7.000000000000001% used and 7% used both give
-    0.9299999999999999), and changing it would move a reading across a weekly floor."""
-    if fraction == 1 - (100 - OUT_PERCENT) / 100:
-        return remaining(100 - OUT_PERCENT)
-    return fraction
-
-
 def repeated_window(windows):
     """Whether a Codex reading repeats a known window. Durations other than 5 hours and a week are all stored as
     `unknown`, so distinct ones can share that name; the parser and the cache reader both use this rule (the reader
@@ -647,14 +636,23 @@ def read_cache(folder, repair=False, strict=False):
                 if (agent == "claude" and (names.count("session") > 1 or names.count("week-all") > 1)) \
                         or (agent == "codex" and (len(windows) > 2 or repeated_window(windows))):
                     raise ValueError("repeated group")
-                if agent in ("claude", "codex"):
-                    for item in entry["groups"]:
-                        item["remaining_fraction"] = legacy_remaining(item["remaining_fraction"])
         return data
     except (ValueError, TypeError, KeyError, AttributeError) as error:
         if strict:
             raise ValueError("cache shape") from error
         return {}  # content that fails validation counts as no reading; the next reading replaces it
+
+
+def backoff_record(label, entry):
+    """One install's backoff record, or ValueError: the one shape check every reader of `backoff.json` uses. A
+    `no-limits` record's deadline must lie 7 days after a representable reply time."""
+    if (not LABEL.fullmatch(label) or not isinstance(entry, dict) or set(entry) != {"retry_after", "error"}
+            or not isinstance(entry["error"], str) or entry["error"] not in BACKOFF_ERRORS):
+        raise ValueError("backoff")
+    timestamp(entry["retry_after"])
+    if entry["error"] == "no-limits":
+        replied_at(entry)
+    return entry
 
 
 def backoff(folder, configs, current):
@@ -666,11 +664,7 @@ def backoff(folder, configs, current):
             if not isinstance(labels, dict) or len(labels) > 4:
                 raise ValueError("labels")
             for label, entry in labels.items():
-                if not LABEL.fullmatch(label) or set(entry) != {"retry_after", "error"}:
-                    raise ValueError("entry")
-                timestamp(entry["retry_after"])
-                if entry["error"] not in {"", "unfinished", "unverified", "no-limits", "prompt", "timeout", "output-limit", "execution"}:
-                    raise ValueError("error")
+                backoff_record(label, entry)
         return data
     except (OSError, ValueError, TypeError, KeyError):
         # A brand-new probe has no failed attempt to back off from. Missing
@@ -1053,13 +1047,13 @@ def no_limits_since(backoffs, agent, current):
     of that success. A time in the future, or a record of the wrong shape, gives nothing."""
     times = []
     records = backoffs.get(agent) if isinstance(backoffs, dict) else None
-    for record in records.values() if isinstance(records, dict) else ():
+    for label, record in records.items() if isinstance(records, dict) else ():
         try:
-            if isinstance(record, dict) and record.get("error") == "no-limits":
+            if backoff_record(label, record)["error"] == "no-limits":
                 replied = replied_at(record)
                 if replied <= current:
                     times.append(replied)
-        except (ValueError, TypeError, KeyError):
+        except ValueError:
             continue
     return times
 
@@ -1098,8 +1092,7 @@ def no_limits(folder):
         current = now()
         labels = set()
         for label, record in entries.items():
-            if (label in configured and LABEL.fullmatch(label) and set(record) == {"error", "retry_after"}
-                    and record["error"] == "no-limits"
+            if (label in configured and backoff_record(label, record)["error"] == "no-limits"
                     and timestamp(record["retry_after"]) > current):
                 labels.add(label)
         return labels
@@ -1241,12 +1234,7 @@ def live_evidence(current=None):
             if not isinstance(labels, dict):
                 raise ValueError("backoff")
             for label, entry in labels.items():
-                if (not LABEL.fullmatch(label) or not isinstance(entry, dict)
-                        or set(entry) != {"retry_after", "error"} or entry["error"] not in BACKOFF_ERRORS):
-                    raise ValueError("backoff")
-                timestamp(entry["retry_after"])
-                if entry["error"] == "no-limits":
-                    replied_at(entry)
+                backoff_record(label, entry)
         markers = limit_markers(folder)
     try:
         with dr.data_folder(".") as root:

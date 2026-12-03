@@ -396,26 +396,15 @@ def live_sessions(events, generated):
     return dict(window_minutes=15, **{family: min(99, len(active[family])) for family in families})
 
 
-def quota_probe():
-    """The delegate skill's quota_probe module, or None when it is missing or does not load."""
-    try:
-        if not QUOTA_PROBE.exists():
-            return None
-        spec = importlib.util.spec_from_file_location("fnl_quota_probe", QUOTA_PROBE)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
-    except Exception:
-        return None
-
-
 def weekly_floors():
     """{"<family>/<label>": percent} the user recorded under `## Quota probe` `Weekly floor`, read by the delegate
     skill's own parser (so an invalid section or a probe turned off gives none); {} when delegate is missing."""
     try:
-        module = quota_probe()
-        if module is None:
+        if not QUOTA_PROBE.exists():
             return {}
+        spec = importlib.util.spec_from_file_location("fnl_quota_probe", QUOTA_PROBE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
         floors = module.weekly_floors()
         return {k: v for k, v in floors.items() if isinstance(k, str) and type(v) is int and 10 <= v <= 95}
     except Exception:
@@ -436,9 +425,6 @@ def quota_meters():
     meters = []
     current = fm.now()
     floors = weekly_floors()
-    # A Claude or Codex value an older writer stored as `1 - used / 100` reads as its exact remainder, as
-    # quota_probe.read_cache reads it for routing.
-    legacy = getattr(quota_probe(), 'legacy_remaining', None)
     for family in ('claude', 'codex', 'agy'):
         entries = cache.get(family, {})
         pools = []
@@ -462,11 +448,6 @@ def quota_meters():
                         or any(ord(c) < 32 or ord(c) == 127 for c in name)
                         or type(value) not in (int, float) or not 0 <= value <= 1):
                     continue
-                if legacy and family != 'agy':
-                    try:
-                        value = legacy(value)
-                    except Exception:
-                        pass
                 reset = pp.timestamp(group.get('reset_time'))
                 window = group.get('window')
                 # The closed output shape carries the window in the pool display name.
