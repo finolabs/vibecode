@@ -1160,6 +1160,34 @@ def quota_config():
     return "config: " + ", ".join(rows) + (fix if broken else ""), broken
 
 
+def sandbox_evidence():
+    """(on or off, its row) for the shared sandbox; path checks only, so `srt` does not run here."""
+    import sandbox_policy as sp
+    settings = sp.configuration()
+    if settings is None:
+        try:
+            text = dr.read_data("host.md", MAX_BYTES).decode("utf-8")
+        except (OSError, ValueError):
+            text = ""
+        return "off", [item("shared sandbox", "missing", "the Sandbox section is not valid, so delegated runs start "
+                            "without it; /setup delegation")] if not sp.switched_off() and sp.malformed(text) else []
+    if sys.platform not in sp.PLATFORMS:
+        return "on", [item("shared sandbox", "missing", "covered delegated runs are refused on this platform; "
+                           "/setup delegation removes the section")]
+    runs = "real runs: " + ", ".join(f"{family} {sp.RECORDED_RUNS.get(family, 'unverified')}" for family in sp.PROVIDER_HOSTS)
+    writable, search = sp.every_writable(settings, dr.account_home(), dr.consent_root()), os.environ.get("PATH", "")
+    for name, test in (("srt", lambda: sp.check_srt(settings["srt"], writable, search)),
+                       ("Antigravity desktop command", lambda: settings["desktop"] and
+                        sp.check_desktop(settings["desktop"], writable, search))):
+        try:
+            test()
+        except (OSError, ValueError):
+            return "on", [item("shared sandbox", "missing", f"the recorded {name} is missing or no longer passes its path "
+                               f"checks, so its runs are refused; /setup delegation; {runs}")]
+    return "on", [item("shared sandbox", "unverified", f"srt {settings['version']} recorded and its path checks pass; not run: "
+                       f"sandbox_setup.py check compares its version and dry-runs the policy; {runs}")]
+
+
 def compaction_evidence(claude_home, root):
     """Contradictory Claude Code compaction settings, by key and variable name only."""
     import compact_setup as cs
@@ -1374,11 +1402,12 @@ def collect(payload=False):
         quota["status"] = "missing" if configured[1] else quota["status"]
     from load_guard_config import configuration as load_guard_configuration
     load_guard = "on" if load_guard_configuration() is not None else "off"
+    sandbox, sandbox_rows = sandbox_evidence()
     return {"principle": PRINCIPLE, "hosts": hosts, "instructions": instruction_block,
             "limits": effective_limits(root), "setup": [
             item("data root", data_source, str(data_path)), host_config, inventory, quota,
             *legacy_evidence(config_status, config_text),
-            *compaction_evidence(claude_home, root),
+            *sandbox_rows, *compaction_evidence(claude_home, root),
             *other_claude_homes(home, claude_home),
             *claude_plugin_enablement(home, claude_home),
             *posting_rule_evidence(home),
@@ -1386,7 +1415,7 @@ def collect(payload=False):
             *renamed_evidence([*user_context, *context], reader=context_read),
             item("effective settings", "ok", "delegation mode=" + settings["delegation_mode"] +
                  "; routing=" + settings["routing"] + "; auto gate=" + settings["auto_gate"] +
-                 "; load guard=" + load_guard + "; selected values only, not runtime proof"), *repository]}
+                 "; load guard=" + load_guard + "; shared sandbox=" + sandbox + "; selected values only, not runtime proof"), *repository]}
 
 
 def main():

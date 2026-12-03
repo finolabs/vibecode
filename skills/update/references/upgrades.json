@@ -757,6 +757,12 @@
           "kind": "setup",
           "text": "A pinned model id is kept as written. If a Claude helper pins Fable 5.1 (claude-fable-5-1), choose claude-fable-5-2 in /setup delegation.",
           "setup": "/setup delegation"
+        },
+        {
+          "id": "0.3.6/shared-sandbox",
+          "kind": "setup",
+          "text": "Optional, macOS: rerun /setup delegation to run delegated agents inside one shared sandbox. You install srt yourself; setup shows the limits first. Off by default. /setup doctor reports its state.",
+          "setup": "/setup delegation"
         }
       ]
     }

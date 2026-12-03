@@ -464,7 +464,8 @@ else:
         def env_for(extra):
             # Start from a caller with neither variable, so a real Codex sandbox running this test cannot leak in.
             base = {key: value for key, value in os.environ.items()
-                    if key not in ("CODEX_NETWORK_PROXY_ACTIVE", "HTTPS_PROXY")}
+                    if key not in ("CODEX_NETWORK_PROXY_ACTIVE", "HTTPS_PROXY", "SANDBOX_RUNTIME",
+                                   "FNL_SHARED_SANDBOX_RUN", "SSL_CERT_FILE")}
             with mock.patch.dict(os.environ, {**base, **extra}, clear=True), \
                     mock.patch.object(subprocess, "run") as run:
                 run.return_value = subprocess.CompletedProcess([], 0, "{}", "")
@@ -489,6 +490,28 @@ else:
                       {"CODEX_NETWORK_PROXY_ACTIVE": "", "HTTPS_PROXY": "http://127.0.0.1:51234"}):
             with self.subTest(extra=extra):
                 self.assertNotIn("HTTPS_PROXY", env_for(extra))
+
+    def test_the_shared_sandboxs_proxy_and_system_roots_reach_gh(self):
+        roots = Path(self.home) / "cert.pem"
+        roots.write_text("roots")
+        shared = {"SANDBOX_RUNTIME": "1", "FNL_SHARED_SANDBOX_RUN": "-", "SSL_CERT_FILE": "/tmp/other.pem"}
+        proxy = "http://cmd%2Dabc=:synthetic@localhost:51234"
+
+        def env_for(extra):
+            with mock.patch.dict(os.environ, {"HOME": str(self.home), "PATH": os.environ["PATH"], **extra}, clear=True), \
+                    mock.patch.object(post, "SYSTEM_ROOTS", str(roots)):
+                return post.gh_environment()
+        env = env_for({**shared, "HTTPS_PROXY": proxy, "ALL_PROXY": proxy})
+        self.assertEqual((env["HTTPS_PROXY"], env["SSL_CERT_FILE"]), (proxy, str(roots)))
+        self.assertNotIn("ALL_PROXY", env)
+        for extra in ({"SANDBOX_RUNTIME": "1", "HTTPS_PROXY": proxy}, {"FNL_SHARED_SANDBOX_RUN": "-", "HTTPS_PROXY": proxy},
+                      {"CODEX_NETWORK_PROXY_ACTIVE": "1", "HTTPS_PROXY": proxy},
+                      {**shared, "HTTPS_PROXY": "http://user:pass" + "@proxy.invalid:51234"},
+                      {**shared, "HTTPS_PROXY": "http://user:pass@localhost" + "@proxy.invalid:51234"},
+                      {**shared, "HTTPS_PROXY": "socks5h://localhost:51234"},
+                      {**shared, "HTTPS_PROXY": proxy + "/path"}, {**shared, "HTTPS_PROXY": proxy + "\n"}):
+            with self.subTest(extra=extra):
+                self.assertFalse({"HTTPS_PROXY", "SSL_CERT_FILE"} & set(env_for(extra)))
 
     def test_yes_requires_both_marker_and_expected_identity(self):
         own = dict(body=BODY, author=dict(login="sample-reviewer"), includesCreatedEdit=False)

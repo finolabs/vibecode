@@ -38,19 +38,43 @@ SETTINGS_LIMIT = 262144
 # `srt` puts the first 100 characters of the command it runs into the system log's violation entries and its proxy's
 # user name. This constant fills them, so no part of a brief does.
 MARK = ['/usr/bin/env', 'FNL_SHARED_SANDBOX_RUN=' + '-' * 100]
+# `srt` exits 0 when its command ended by SIGTERM or SIGINT and 1 for any other signal. This shell stays its command and
+# turns the signal into the usual 128 + number, so a stopped run never reads as a finished one.
+KEEP_EXIT = ['/bin/sh', '-c', 'trap : INT TERM; /usr/bin/env "$@"; exit $?', 'sh']
+# Family -> the recorded real run that proved it (spec part J test 10). A family that is not here is "unverified".
+RECORDED_RUNS = {
+    'claude': 'macOS, srt 0.0.83, Claude Code 2.1.333, 04/12/2026',
+    'codex': 'macOS, srt 0.0.83, Codex 0.173.0, 04/12/2026',
+    'antigravity': 'macOS, srt 0.0.83, Antigravity CLI 1.5.23, 04/12/2026',
+}
 
 HOST = re.compile(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]')
 # Pushing stays with the coordinator (spec decision B7): never allowed, even when the user lists it. The other two
 # names reach the same Git service.
 PUSH_HOSTS = {'github.com', 'www.github.com', 'ssh.github.com'}
 API_HOST = 'api.github.com'
-# Provisional until each family's debug run is recorded (spec E4).
+# Each family's recorded run is in the spec, part E7.
 PROVIDER_HOSTS = {
     'claude': ('api.anthropic.com',),
     'codex': ('api.openai.com', 'chatgpt.com', 'auth.openai.com'),
-    'antigravity': ('cloudcode-pa.googleapis.com', 'oauth2.googleapis.com', 'accounts.google.com'),
+    'antigravity': ('cloudcode-pa.googleapis.com', 'daily-cloudcode-pa.googleapis.com', 'www.googleapis.com',
+                    'oauth2.googleapis.com', 'accounts.google.com'),
 }
-# Session, log and cache folders inside the family's config folder; provisional like the hosts. Folders whose files
+# Go programs (`gh`) ask macOS's certificate service, which the sandbox blocks, unless this names a file of roots.
+SYSTEM_ROOTS = Path('/etc/ssl/cert.pem')
+# One small file each program opens for writing in every session and cannot work without, though it only writes the
+# same content again. Other sessions read it, so it is put back when a run leaves anything else there.
+KEPT_FILE = {'codex': 'installation_id', 'antigravity': 'antigravity-cli/bin/agentapi'}
+# Every shell of a run reads this first. macOS `mktemp` takes the account's shared folder, not TMPDIR, unless told.
+SHELL = ('mktemp() { case " $* " in *XXX*) command mktemp "$@";; *) command mktemp -p "$TMPDIR" "$@";; esac; }\n'
+         if sys.platform == 'darwin' else '')
+# The Antigravity CLI also points its commands at a proxy of its own, which cannot reach a host from inside the
+# sandbox. Its shells go back to `srt`'s proxy, still named by ALL_PROXY, and to the system's roots.
+AGY_SHELL = ('case "$ALL_PROXY" in http://*) export HTTP_PROXY="$ALL_PROXY" HTTPS_PROXY="$ALL_PROXY" '
+             'http_proxy="$ALL_PROXY" https_proxy="$ALL_PROXY";; esac\n'
+             'unset CURL_CA_BUNDLE REQUESTS_CA_BUNDLE NODE_EXTRA_CA_CERTS GIT_SSL_CAINFO SSL_CERT_FILE\n'
+             f'[ ! -r {SYSTEM_ROOTS} ] || export SSL_CERT_FILE={SYSTEM_ROOTS}\n')
+# Session, log and cache folders inside the family's config folder. Folders whose files
 # another session would execute (shell snapshots, session environments, codex's tmp) are left out on purpose.
 WRITABLE = {
     'claude': ('projects', 'sessions', 'debug', 'logs', 'cache'),
@@ -68,7 +92,7 @@ WRITE_DENIED = {
               'cache/remote_plugin_catalog', 'cache/bundled_plugin_exclusions'),
     'antigravity': ('oauth_creds.json', 'google_accounts.json', 'settings.json', 'GEMINI.md', 'config', 'hooks', 'plugins', 'skills', 'agents',
                     *('antigravity-cli/' + name for name in ('settings.json', 'mcp_config.json', 'hooks', 'plugins',
-                                                             'plugin_data', 'skills', 'bin', 'builtin',
+                                                             'plugin_data', 'skills', 'builtin',
                                                              'cache/marketplaces'))),
 }
 # Project settings anywhere in the run's worktree: permissions, hooks and servers a later session there would load, some of
@@ -87,6 +111,8 @@ READ_DENIED = (
     '.config/vivaldi', '.config/opera',
 )
 
+SYSTEM_GROUPS = {0, 1, 80}  # macOS: wheel, daemon and admin
+
 BYPASS = {'--dangerously-bypass-approvals-and-sandbox', '--yolo'}
 SHELLS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'}
 
@@ -100,11 +126,13 @@ def switched_off():
 
 
 def folders(value):
-    """Literal absolute folders only: no pattern, no relative part, no control character."""
+    """Literal absolute folders only: no pattern, no relative part, and nothing host.md would not read back as it is
+    (a line separator, a space at the end, a comment mark)."""
     result = value.split(', ')
     for folder in result:
         path = Path(folder)
-        if not path.is_absolute() or '..' in path.parts or str(path) != folder:
+        if (not path.is_absolute() or '..' in path.parts or str(path) != folder or not folder.isprintable()
+                or folder != folder.strip() or '<!--' in folder or '-->' in folder):
             raise ValueError('refused folder')
         literal(folder)
     return result
@@ -125,7 +153,7 @@ def reading(text):
         for line in entries.values():
             if not line.strip():
                 continue
-            match = re.fullmatch(r'- (Shared sandbox|srt|Network|Extra writable|Extra read-denied): (.+)', line)
+            match = re.fullmatch(r'- (Shared sandbox|srt|Network|Extra writable|Extra read-denied|Antigravity desktop): (.+)', line)
             if not match or match[1] in values:
                 raise ValueError('invalid sandbox section')
             values[match[1]] = match[2]
@@ -139,11 +167,25 @@ def reading(text):
         if not all(HOST.fullmatch(host) for host in hosts):
             raise ValueError('refused host')
         [srt] = folders(program[1])
-        return {'srt': Path(srt), 'version': program[2], 'hosts': hosts,
+        desktop = folders(values['Antigravity desktop']) if 'Antigravity desktop' in values else []
+        if desktop and [Path(item).name for item in desktop] != ['node', 'desktop.mjs']:
+            raise ValueError('refused desktop command')
+        return {'srt': Path(srt), 'version': program[2], 'hosts': hosts, 'desktop': desktop,
                 'writable': folders(values['Extra writable']) if 'Extra writable' in values else [],
                 'read_denied': folders(values['Extra read-denied']) if 'Extra read-denied' in values else []}
     except ValueError:
         return None
+
+
+def malformed(text):
+    """Whether host.md has a Sandbox section that neither `reading` can use nor says off, so that runs start without
+    it."""
+    try:
+        heading, entries = load_guard_config.heavy_jobs(text, SECTION)
+        present, off = heading is not None, '- Shared sandbox: off' in entries.values()
+    except ValueError:
+        present, off = re.search(r'^## Sandbox\s*$', text, re.M) is not None, False
+    return present and not off and reading(text) is None
 
 
 def configuration():
@@ -193,13 +235,14 @@ def values(argv, *names):
     for index, item in enumerate(argv):
         if item in names:
             found.append(argv[index + 1] if index + 1 < len(argv) else '')
-        found += [item[len(name) + 1:] for name in names if name.startswith('--') and item.startswith(name + '=')]
+        found += [item[len(name) + 1:] for name in names if len(name) > 2 and item.startswith(name + '=')]
     return found
 
 
 def covers(family, argv):
     """Claude Code, Codex and the Antigravity CLI. Any other Antigravity command is refused, the desktop transport
-    included: it cannot run inside the sandbox, and no check of a command line here is enough to start it outside."""
+    included: it cannot run inside the sandbox, and only the command the user confirmed may start outside it
+    (`desktop_command`)."""
     if family != 'antigravity':
         return family in PROVIDER_HOSTS
     command = agent_command(argv)
@@ -211,9 +254,9 @@ def covers(family, argv):
     raise ValueError('not the Antigravity CLI')
 
 
-def settings_bypass(value):
-    """True when a Claude Code `--settings` value (inline JSON or a file) sets its Bash sandbox to anything but `true`,
-    or cannot be read in full here, since the child might still read it."""
+def settings_bypass(value, family='claude'):
+    """True when a `--settings` value (inline JSON or a file) sets the host's own command sandbox to anything but
+    `true`, or cannot be read in full here, since the child might still read it."""
     try:
         if not value.lstrip().startswith('{'):
             with open(os.open(value, os.O_RDONLY | os.O_NONBLOCK), 'rb') as stream:
@@ -221,7 +264,10 @@ def settings_bypass(value):
                 if not stat.S_ISREG(info.st_mode) or info.st_size > SETTINGS_LIMIT:
                     raise ValueError('refused settings')
                 value = stream.read().decode()
-        return json.loads(value).get('sandbox', {}).get('enabled', True) is not True
+        found = json.loads(value)
+        if family == 'antigravity':
+            return found.get('enableTerminalSandbox', True) is not True
+        return found.get('sandbox', {}).get('enabled', True) is not True
     except (OSError, ValueError, AttributeError, RecursionError):
         return True
 
@@ -234,16 +280,17 @@ def bypasses(family, argv):
         if Path(item).name in SHELLS and re.fullmatch(r'-[A-Za-z]*c', ''.join(argv[index + 1:index + 2])) \
                 and any(flag in text for text in argv[index + 2:index + 3] for flag in BYPASS):
             return True
-    if family != 'claude':
+    if family not in ('claude', 'antigravity'):
         return False
-    if (program_name(argv) or '').startswith('claude'):
+    if re.fullmatch(r'claude.*|agy|.+\.mjs', program_name(argv) or ''):
         argv = agent_command(argv)  # the brief after its `--` is not an option
-    return any(map(settings_bypass, values(argv, '--settings')))
+    return any(settings_bypass(value, family) for value in values(argv, '--settings', '-settings'))  # agy takes both
 
 
 def config_folder(family, argv, env, home):
-    """The config folder this run uses: the explicit one, the default install's, or the one the quota config records
-    for a `claude<suffix>` or `codex<suffix>` command. An unknown command has no folder, so the run is refused."""
+    """The config folder this run uses: the default install's, or one the quota config records, named explicitly or by
+    a `claude<suffix>` or `codex<suffix>` command. Any other is refused: `every_writable` would not know that a run can
+    write there."""
     default = home / DEFAULT_FOLDER[family]
     name = program_name(argv)
     if family == 'antigravity':
@@ -251,6 +298,8 @@ def config_folder(family, argv, env, home):
     explicit = env.get({'claude': 'CLAUDE_CONFIG_DIR', 'codex': 'CODEX_HOME'}[family])
     if name == family:
         folder = Path(explicit) if explicit else default
+        if folder not in installs(family, home):
+            raise ValueError('unknown install')
     elif name and name.startswith(family):
         import quota_probe
         recorded = quota_probe.canonical_config(inventory=True).get(family, {}).get('configs', {})
@@ -297,13 +346,33 @@ def inside(path, folder):
     return False
 
 
+def host_folders(family, config, home):
+    """The session, log and cache folders one install of a family may write."""
+    caches = home / ('Library/Caches' if sys.platform == 'darwin' else '.cache')
+    return [*(config / name for name in WRITABLE[family]),
+            *([caches / 'claude-cli-nodejs'] if family == 'claude' else [])]
+
+
+def installs(family, home):
+    """The config folders of a family's default install and of those the quota config records."""
+    import quota_probe
+    recorded = quota_probe.canonical_config(inventory=True).get(family, {}).get('configs', {})
+    return [home / DEFAULT_FOLDER[family], *(Path(folder) for folder in recorded.values() if folder)]
+
+
+def every_writable(settings, home, root):
+    """What some run inside the sandbox can write on this machine, of any family and recorded install, beside a
+    checkout: a program there could have been planted by an earlier run of another family."""
+    return [root / 'logs', root / 'state/review-posting', *map(Path, settings['writable']),
+            *dict.fromkeys(path for family in WRITABLE for config in installs(family, home)
+                           for path in host_folders(family, config, home))]
+
+
 def policy(family, config, settings, home, root, found, temporary):
     """The `srt` settings for one run: paths and host names only."""
     worktree, git, common = found
-    caches = home / ('Library/Caches' if sys.platform == 'darwin' else '.cache')
     write = [worktree, common, root / 'logs', root / 'state/review-posting', dr.default_root() / 'heavy.lock',
-             temporary, *(config / name for name in WRITABLE[family]),
-             *([caches / 'claude-cli-nodejs'] if family == 'claude' else []), *map(Path, settings['writable'])]
+             temporary, *host_folders(family, config, home), *map(Path, settings['writable'])]
     for path in write:
         # A writable folder replaced by a link in an earlier run would move the write access somewhere else.
         if os.path.realpath(literal(path)) != str(path):
@@ -323,6 +392,13 @@ def policy(family, config, settings, home, root, found, temporary):
         deny.append(worktree / '.git')
     deny += [worktree / prefix / name for name in PROJECT_DENIED for prefix in ('', '**')]
     deny += [config / name for name in WRITE_DENIED[family]]
+    agy = family == 'antigravity'
+    if family in KEPT_FILE:
+        kept_file = literal(config / KEPT_FILE[family])
+        if os.path.realpath(kept_file) != str(kept_file) or any(
+                inside(kept_file, folder) or inside(folder, kept_file.parent) and agy for folder in write):
+            raise ValueError('refused writable path')  # nothing else in Antigravity's folder of programs is writable
+        write.append(kept_file)
     # `srt` makes these writable for every command; the rule does not.
     shared = Path(os.path.realpath('/tmp')) / 'claude'
     if inside(temporary, shared):
@@ -347,62 +423,124 @@ def policy(family, config, settings, home, root, found, temporary):
     return {
         'network': {'allowedDomains': [host for host in hosts if host not in PUSH_HOSTS],
                     'deniedDomains': sorted(PUSH_HOSTS), 'allowUnixSockets': [], 'allowAllUnixSockets': False,
-                    'allowLocalBinding': False},
+                    'allowLocalBinding': True},  # tests start local servers; the Antigravity CLI is one
         'filesystem': {'denyRead': list(map(str, hidden)), 'allowRead': list(map(str, readable)),
                        'allowWrite': list(dict.fromkeys(map(str, write))), 'denyWrite': list(map(str, deny))},
         'allowAppleEvents': False, 'enableWeakerNetworkIsolation': False, 'enableWeakerNestedSandbox': False,
-        'allowPty': False,
+        'allowPty': agy,  # its command tool starts every shell in a terminal
     }
 
 
-def check_srt(path, writable, search):
-    """Refuse a recorded `srt` that another user or a sandboxed run could have rewritten, and a search path with a
-    folder a sandboxed run can write: `srt` starts programs by name (`env`, `bash`) before its sandbox exists."""
+def check_file(path, package, writable):
+    """The first line of a recorded script that neither another user nor a sandboxed run could have rewritten, its
+    package folder included."""
+    path = Path(path)
     if os.path.realpath(path) != str(path):
-        raise ValueError('srt is a link')
+        raise ValueError('a link, not the file itself')
+    if any(os.path.lexists(folder / '.git') for folder in path.parents):
+        raise ValueError('inside a git work tree')
     with git_metadata.opened(path.parent, directory=True, search=True) as folder:
         fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
         try:
             info, first = os.fstat(fd), os.read(fd, 512).split(b'\n', 1)[0]
         finally:
             os.close(fd)
-    if (not stat.S_ISREG(info.st_mode) or info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022
-            or not info.st_mode & 0o111):
-        raise ValueError('unsafe srt')
-    if any(os.path.lexists(folder / '.git') for folder in path.parents):
-        raise ValueError('srt inside a repository')
-    modules = [folder for folder in path.parents if folder.name == 'node_modules']
-    package = modules[-1] if modules else path.parent
+    if not stat.S_ISREG(info.st_mode) or info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022:
+        raise ValueError('not a regular file that only its owner can write')
     if any(inside(path, folder) or inside(folder, package) for folder in writable):
-        raise ValueError('writable srt')
+        raise ValueError('inside a folder a run can write')
+    return first, info
+
+
+def protected(path):
+    """Whether no other ordinary user can change a path or a folder above it. On macOS the groups of root and of the
+    admins may: Homebrew's folders, `/Applications` and `/var/run` belong to them, and their members can act as
+    root."""
+    for item in (Path(path), *Path(path).parents):
+        try:
+            info = os.stat(item)
+        except FileNotFoundError:
+            continue
+        others = info.st_mode & 0o022
+        if sys.platform == 'darwin' and info.st_gid in SYSTEM_GROUPS:
+            others &= 0o002
+        if stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and info.st_mode & stat.S_ISVTX:
+            others = 0  # a shared temporary folder: what is in it is checked on its own
+        if others or info.st_uid not in (0, os.getuid()):
+            return False
+    return True
+
+
+def check_programs(names, writable, search):
+    """Refuse a search path with a folder a sandboxed run can write, and a program it would find that such a run, or
+    another user, could have written."""
     for entry in search.split(os.pathsep):
         if not os.path.isabs(entry) or any(inside(item, folder) for item in (entry, os.path.realpath(entry))
                                            for folder in writable):
-            raise ValueError('unsafe search path')
+            raise ValueError('a PATH entry is relative or inside a folder a run can write')
+        if not all(map(protected, (entry, os.path.realpath(entry)))):
+            raise ValueError('another user can write a PATH entry')
+    for name in names:
+        program = shutil.which(name, path=search)
+        if program is None or not os.path.isabs(program):
+            raise ValueError(f'{Path(name).name} was not found')
+        real = os.path.realpath(program)
+        if not all(map(protected, (program, real))):
+            raise ValueError(f'another user can write {Path(name).name}')
+        if any(inside(item, folder) for item in (program, real) for folder in writable):
+            raise ValueError(f'{Path(name).name} is inside a folder a run can write')
+        if any(in_repository(item) for item in (program, real)):
+            raise ValueError(f'{Path(name).name} is inside a git work tree')
+
+
+def check_srt(path, writable, search):
+    """Refuse a recorded `srt` that another user or a sandboxed run could have rewritten, and the same for what it
+    starts by name (`env`, `bash`, its interpreter) before its sandbox exists."""
+    modules = [folder for folder in path.parents if folder.name == 'node_modules']
+    first, info = check_file(path, modules[-1] if modules else path.parent, writable)
+    if not info.st_mode & 0o111:
+        raise ValueError('not executable')
     programs = ['env', 'bash'] + ([] if sys.platform == 'darwin' else ['bwrap', 'socat', 'rg'])
     if first.startswith(b'#!'):
         words = first[2:].decode().split()
-        if words[0] == '/usr/bin/env' and len(words) == 2:
+        if words[:1] == ['/usr/bin/env'] and len(words) == 2:
             programs.append(words[1])
         elif len(words) == 1:
             programs.append(words[0])
         else:
             raise ValueError('unknown interpreter')
-    for name in programs:
-        program = shutil.which(name, path=search)
-        if program is None or not os.path.isabs(program):
-            raise ValueError('missing program')
-        real = os.path.realpath(program)
-        info = os.stat(real)
-        if (info.st_uid not in (0, os.getuid()) or info.st_mode & 0o002
-                or any(inside(item, folder) for item in (program, real) for folder in writable)
-                or any(in_repository(item) for item in (program, real))):
-            raise ValueError('unsafe program')
+    check_programs(programs, writable, search)
+
+
+def desktop_command(family, argv, settings):
+    """Whether this is the Antigravity desktop command the user confirmed in setup: that Node, then that script, with
+    no launch wrapper before them."""
+    return family == 'antigravity' and bool(settings['desktop']) and argv[:2] == settings['desktop']
+
+
+def check_desktop(command, writable, search):
+    """The same path rules for the one command that starts outside the sandbox: its Node, its script with the folder
+    it imports from, and the `git` it starts by name."""
+    node, script = command
+    if os.path.realpath(node) != node:
+        raise ValueError('a link, not the file itself')
+    check_file(script, Path(script).parent, writable)
+    check_programs([node, 'git'], writable, search)
 
 
 def in_repository(path):
     """Whether a path lies in a git work tree, which an earlier run could have written. Homebrew's prefix is one."""
     return any(os.path.lexists(folder / '.git') for folder in Path(path).parents if folder != Path('/opt/homebrew'))
+
+
+def small_file(path):
+    """The content of a small regular file, or None for anything else."""
+    try:
+        with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+            data = stream.read(4097) if stat.S_ISREG(os.fstat(stream.fileno()).st_mode) else b''
+        return data if 0 < len(data) <= 4096 else None
+    except OSError:
+        return None
 
 
 def probe(srt, args, env):
@@ -435,11 +573,13 @@ class Run:
 
     def __init__(self):
         self.prefix, self.env, self.name, self.lock, self.temporary = [], {}, None, None, None
+        self.policy = None  # kept for the setup preview
+        self.kept_file, self.kept, self.mode = None, None, 0o600
 
     def start(self, family, argv, env, settings):
         home, root = dr.account_home(), dr.consent_root()
         if sys.platform not in PLATFORMS or root is None or env.get('HOME') != str(home):
-            raise ValueError('unsupported')
+            raise ValueError('unsupported platform, data root or HOME')
         found = checkout(argv)
         config = config_folder(family, argv, env, home)
         for folder, private in (('logs', False), ('state/review-posting', True)):
@@ -448,8 +588,9 @@ class Run:
         temporary = Path(os.path.realpath(env.get('TMPDIR') or '/tmp')) / ('fnl-run-' + secrets.token_hex(8))
         os.mkdir(temporary, 0o700)
         self.temporary = temporary
-        body = policy(family, config, settings, home, root, found, temporary)
-        check_srt(settings['srt'], body['filesystem']['allowWrite'], env.get('PATH', ''))
+        self.policy = body = policy(family, config, settings, home, root, found, temporary)
+        check_srt(settings['srt'], [*body['filesystem']['allowWrite'], *every_writable(settings, home, root)],
+                  env.get('PATH', ''))
         name = 'policy-' + secrets.token_hex(8) + '.json'
         with dr.data_folder(STATE, create=True, private=True) as folder:
             sweep(folder)
@@ -459,16 +600,53 @@ class Run:
             fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         srt, options = str(settings['srt']), ['--settings', str(root / STATE / name), '--']
         # `srt` sets the child's TMPDIR from CLAUDE_CODE_TMPDIR, else to a folder shared by every sandbox.
-        self.env = {'TMPDIR': str(temporary), 'CLAUDE_CODE_TMPDIR': str(temporary)}
+        self.env = {'TMPDIR': str(temporary), 'CLAUDE_CODE_TMPDIR': str(temporary),
+                    'TMPPREFIX': str(temporary / 'zsh')}  # zsh keeps here documents in /tmp otherwise
+        if SYSTEM_ROOTS.is_file():
+            self.env['SSL_CERT_FILE'] = str(SYSTEM_ROOTS)
+        if family == 'codex':
+            # Its databases hold what later sessions read (memories, goals, a queue), so each run gets its own.
+            (temporary / 'codex').mkdir(mode=0o700)
+            self.env['CODEX_SQLITE_HOME'] = str(temporary / 'codex')
+        shell = SHELL
+        if family in KEPT_FILE:
+            self.kept_file = config / KEPT_FILE[family]
+            self.kept = small_file(self.kept_file)
+            self.mode = 0o700 if family == 'antigravity' else 0o600
+        if family == 'antigravity':
+            shell += AGY_SHELL
+        (temporary / 'shell').write_text(shell)
+        (temporary / '.zshenv').write_text('unset ZDOTDIR\n[ ! -r "$HOME/.zshenv" ] || . "$HOME/.zshenv"\n' + shell)
+        # Set inside the sandbox only: `srt` starts `bash` outside it, and the run can write these files.
+        inner = [f'BASH_ENV={temporary}/shell', f'ZDOTDIR={temporary}']
         version = probe(srt, ['--version'], {**env, **self.env})
         if version.returncode or version.stdout.decode().strip() != settings['version']:
             raise ValueError('srt changed')
         # A dry run tells a refused policy from a failed child: `srt` exits 1 for both.
         if probe(srt, [*options, *MARK, '/usr/bin/true'], {**env, **self.env}).returncode:
             raise ValueError('policy refused')
-        self.prefix = [srt, *options, *MARK]
+        self.prefix = [srt, *options, *MARK, *inner, *KEEP_EXIT]
+
+    def restore_file(self):
+        """Put back the file other sessions of the program read, unless the run left it as it was."""
+        path, self.kept_file = self.kept_file, None
+        if path is None or small_file(path) == self.kept:
+            return
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        if self.kept is None:
+            path.unlink(missing_ok=True)  # the program writes it again in its next session
+            return
+        new = path.with_name(path.name + '.' + secrets.token_hex(8))
+        with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, self.mode), 'wb') as stream:
+            stream.write(self.kept)
+        os.replace(new, path)
 
     def close(self):
+        try:
+            self.restore_file()
+        except OSError:
+            print('delegate_env: could not put back a file the run changed in its config folder', file=sys.stderr)
         if self.name is not None:
             try:
                 with dr.data_folder(STATE, private=True) as folder:
@@ -484,9 +662,29 @@ class Run:
 
 def prepare(family, argv, env):
     """A `Run` to launch behind, or None when the sandbox is off or does not cover this run. A covered run that cannot
-    be wrapped is refused: nothing here judges whether its command line would be safe without the sandbox."""
+    be wrapped is refused: nothing here judges whether its command line would be safe without the sandbox. The confirmed
+    desktop command keeps only the basic variables in `env`: a name approved for Antigravity could choose another
+    program for it to start outside the sandbox."""
     settings = configuration()
-    if settings is None or not covers(family, argv):
+    if settings is None:
+        return None
+    if desktop_command(family, argv, settings):
+        try:
+            home, root = dr.account_home(), dr.consent_root()
+            if sys.platform not in PLATFORMS or root is None:
+                raise ValueError('unsupported')
+            try:
+                worktree, _, common = git_metadata.checkout_dirs(os.getcwd())
+                own = [worktree, common]
+            except git_metadata.NoCheckout:
+                own = []
+            check_desktop(settings['desktop'], [*own, *every_writable(settings, home, root)], env.get('PATH', ''))
+        except Exception:
+            raise Unavailable from None
+        for name in set(env) - {*run_env.BASE_NAMES, 'FNL_METRICS'}:
+            del env[name]
+        return None
+    if not covers(family, argv):
         return None
     if shutil.which(argv[0], path=env.get('PATH')) is None:
         raise ValueError('missing command')  # `srt` would report it as the child's own exit
