@@ -190,6 +190,12 @@ def install_name(value):
     return value
 
 
+def model_id(value):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}", value):
+        raise argparse.ArgumentTypeError("invalid model id")
+    return value
+
+
 def pick_fields(args):
     """Record the routing query the coordinator ran (`pick_query`), its survivors (`pick_result`) and the dispatch's
     rank among them, with a stderr notice; any failure leaves the rank out (routing-resolver.md decision 11)."""
@@ -199,11 +205,12 @@ def pick_fields(args):
     kind = args.pick_kind or PICK_DEFAULT.get(args.kind)
     if args.level is not None and kind is not None:
         query = {"kind": kind, "work_type": args.work_type, "level": args.level, "author": args.author,
-                 "coordinator": args.coordinator, "retry": bool(args.retry)}
+                 "coordinator": args.coordinator, "retry": bool(args.retry),
+                 **({"author_model": args.author_model} if args.author_model else {})}
         try:
             import route_pick
             result = route_pick.answer(args.work_type, args.level, author=args.author, dispatcher=args.coordinator,
-                                       kind=kind, retry=bool(args.retry))
+                                       kind=kind, retry=bool(args.retry), author_model=args.author_model)
             fields["pick_query"] = query
             fields["pick_result"] = [agent for agent, _ in result.survivors][:route_pick.MAX_LINES]
             ranked = route_pick.rank(result, args.install or args.agent, args.model)
@@ -2086,6 +2093,7 @@ def build_parser():
                    help="the route_pick.py --kind this dispatch was routed with; default implement for --kind implement, "
                         "advisor for advise and committee, none (no rank) for review")
     s.add_argument("--author", choices=FAMILIES, help="the route_pick.py --author this dispatch was routed with")
+    s.add_argument("--author-model", type=model_id, help="the route_pick.py --author-model this dispatch was routed with")
     s.add_argument("--retry", action="store_true", help="the dispatch was routed with route_pick.py --retry")
     s.add_argument("--effort", choices=EFFORTS, help="the effort word of the route_pick.py pick line (effort=<value>)")
     s.set_defaults(func=cmd_start)

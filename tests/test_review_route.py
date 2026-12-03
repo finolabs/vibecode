@@ -671,6 +671,7 @@ class LocalEvidenceTest(unittest.TestCase):
         self.assertEqual(evidence({"model": "gpt-6.2-sol"}), (3, True))
         self.assertEqual(evidence({}), (0, False))
         self.assertEqual(evidence({}, {"model": "gpt-6.1-terra"}), (2, True))
+        self.assertEqual(evidence({"model": ""}, {"model": "gpt-6.1-terra"}), (2, True))
         self.assertEqual(evidence({"model": "gpt-6.1-terra"}, {"model": "gpt-6.2-astra"}), (4, True))
         self.assertEqual(evidence({"model": "gpt-6.2-sol"}, {"model": "unknown"}), (3, False))
         self.assertEqual(evidence({"model": "astra"}), (4, False))  # round 2 of PR 450: an alias keeps its known rank

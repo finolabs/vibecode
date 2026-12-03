@@ -725,6 +725,9 @@ class LedgerTest(unittest.TestCase):
                                              "coordinator": None, "retry": False})
         self.assertNotIn("claude", rec["pick_result"])
         self.assertIn("codex", rec["pick_result"])
+        self.run_ledger(*argv, "--pick-kind", "code-review", "--author", "claude", "--author-model", "claude-haiku-5-5")
+        self.assertEqual(self.records()[-1]["pick_query"]["author_model"], "claude-haiku-5-5")
+        self.assertIn("claude", self.records()[-1]["pick_result"])
         import route_pick
         with mock.patch.dict(os.environ, self.env):
             expected = route_pick.rank(route_pick.pick((self.path.parent / "host.md").read_text(), None, 3,

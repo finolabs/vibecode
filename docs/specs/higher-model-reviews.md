@@ -29,7 +29,7 @@ A review counted only when its family wrote none of the change. The rule compare
 1. `merge_check.py --independent`: a marker of an author family counts when its second line names a full model id (`Reviewer: claude model=claude-opus-5-5`), the accepted review dispatch that recorded that comment names the same id, and that model ranks above the author's (decisions 1 and 4). Anything else blocks as before. `--fallback-family` is unchanged.
 2. `review_route.py` routes as before: another family first, the author's family only as `same-family`.
 3. `route_pick.py pick --kind <review kind> --author <family> --author-model <id>`: an install of the author's family stays in the list when the model it prints ranks above that model. Without `--author-model` the author's family is dropped as before. The coordinator runs it when the user asks for such a review, and offers one when the router answers `same-family` (advisory, agent judgment).
-4. Levels: for every kind of work and on every install, `route_pick.py` replaces a Fable pin below level 4 and a Mythos pin below level 5, aliases included, by the matrix cell and says `below-level-pin`. `merge_check.py` does not check levels: they limit cost, not trust.
+4. Levels: for every kind of work, on a Claude install, `route_pick.py` replaces a Fable pin below level 4 and a Mythos pin below level 5, aliases included, by the matrix cell and says `below-level-pin`. `merge_check.py` does not check levels: they limit cost, not trust.
 
 Example for `## Assignment matrix`, Mythos for the hardest security reviews and Fable for the other hard reviews:
 

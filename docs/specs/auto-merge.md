@@ -67,7 +67,7 @@ The project value is bound to one GitHub repository. Setting it (`on` or `off`) 
 - off: prints `auto-merge: off (<source>)` and `AUTO-MERGE NO: ask the owner`, exit 1;
 - a blocked or unknown check keeps its own lines and exit code (1 or 2).
 
-Under `--auto-merge` the check implies `--independent`. It compares the reviewer family evidenced by the marker and ledger to the bound author families. A review from an author family needs the recorded fallback and `--fallback-family`. It consults no local receipt and needs at least one check that concluded `SUCCESS`, so its checks pass only on positive hosted results (skipped or neutral checks alone block), and a changed-file list it cannot read in full (a failed compare, or one at the API's file cap) is `UNKNOWN` (exit 2) instead of the ordinary fallback to code and security, so a required kind is never lost.
+Under `--auto-merge` the check implies `--independent`. It compares the reviewer family evidenced by the marker and ledger to the bound author families. A review from an author family needs a model that ranks above the author's ([higher-model-reviews.md](higher-model-reviews.md)), or the recorded fallback and `--fallback-family`. It consults no local receipt and needs at least one check that concluded `SUCCESS`, so its checks pass only on positive hosted results (skipped or neutral checks alone block), and a changed-file list it cannot read in full (a failed compare, or one at the API's file cap) is `UNKNOWN` (exit 2) instead of the ordinary fallback to code and security, so a required kind is never lost.
 
 `--auto-merge` refuses `--kinds`, `--lane` and `--ci-context` (exit 2).
 

@@ -286,7 +286,7 @@ def choice(agent, model, kind, level, work_type=None, retry=False):
         # The host's own default model: no model id to suffix, and its quota is judged like `app` (every pool).
         return "default", "none", "matrix-model,no-effort-flag", False
     import review_route
-    easy = review_route.below_floor(model, level)
+    easy = name == "claude" and review_route.below_floor(model, level)
     excluded = easy or bool(model) and bool(EXCLUDED.search(model) or (model == LUNA and kind != "mechanical"))
     found = cell(name, kind, work_type, level)
     if found is None:

@@ -1108,7 +1108,7 @@ def main(argv=None):
     parser.add_argument("--repo", required=True, help="owner/name of the repository the pull request belongs to")
     parser.add_argument("--kinds", action="store_true", help="only report the review kinds the changed files need")
     parser.add_argument("--lane", action="store_true", help="alias of --kinds that exits 0 only when docs alone is needed")
-    parser.add_argument("--independent", action="store_true", help="require both reviewing families to differ from the author")
+    parser.add_argument("--independent", action="store_true", help="require each review to come from another family than the author's, or from a higher model of it")
     parser.add_argument("--fallback-family", choices=("claude", "codex", "antigravity"),
                         help="with --independent, during an away lease or with the recorded same-family security fallback: accept the author's own family when no other is reachable")
     parser.add_argument("--auto-merge", action="store_true",

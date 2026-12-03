@@ -525,7 +525,6 @@ class ModelsTest(unittest.TestCase):
                     else:
                         self.assertEqual(found[0], c("claudework", None, kind, level)[0])
                         self.assertTrue(found[2].startswith(f"below-level-pin,matrix-{kind}-{level}"), found)
-        self.assertTrue(c("antigravity", "claude-fable-5-2", "implement", 1)[2].startswith("below-level-pin"))
         self.assertTrue(c("claude", "fable", "implement", 1)[2].startswith("below-level-pin"))
         self.assertEqual(c("claude", "claude-opus-5-5", "implement", 1)[0], "claude-opus-5-5")
 

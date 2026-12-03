@@ -401,7 +401,7 @@ def bindings(records):
             and start.get("agent") == record.get("agent") and family is not None)
         if valid:
             model = (record if event == "bind" else start).get("model")
-            bound.setdefault(oid, set()).add((family, model if isinstance(model, str) else None))
+            bound.setdefault(oid, set()).add((family, model if isinstance(model, str) and model.strip() else None))
         else:
             doubtful.add(oid)
     return bound, doubtful
@@ -674,7 +674,7 @@ LEVEL_FLOOR = {"fable": 4, "mythos": 5}
 
 
 def below_floor(model, level):
-    """Whether the work is too easy for this model, whichever install offers it and however the pin spells it."""
+    """Whether the work is too easy for this model of a Claude install, however the pin spells it."""
     words = re.findall(r"[a-z]+", model.lower()) if isinstance(model, str) else ()
     return any(level < LEVEL_FLOOR[word] for word in words if word in LEVEL_FLOOR)
 
