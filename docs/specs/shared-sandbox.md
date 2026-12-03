@@ -1,6 +1,6 @@
 # Shared sandbox for delegated runs (0.3.6)
 
-Status: accepted; owner decisions 02/12/2026. Part B records the settled decisions, and the owner approved the rule text in part G. That rule lands in its own pull request before any code (part K); the items listed as unverified in part D stay unverified until their runs are recorded.
+Status: accepted; owner decisions 02/12/2026. Part B records the settled decisions, and the owner approved the rule text in part G. Step 1 of part K, the rule pull request, records that text as the fourteenth scoped exception in `CLAUDE.md` and adds the `PRIVACY.md` section "Shared sandbox"; no code has landed. The items listed as unverified in part D stay unverified until their runs are recorded.
 
 ## A. Why
 
@@ -91,7 +91,7 @@ Not verified, and needed before any code lands:
 - the real `srt` binary and its full profile (the check used only the copied rules);
 - the network allowlist: only `srt`'s proxy enforces it, so a real run must show that `api.github.com` and each provider work and that everything else is refused;
 - logins inside the sandbox: Claude Code and `gh` read the macOS keychain (the profile allows `com.apple.SecurityServer`), and Codex reads its `auth.json`;
-- what each CLI writes during a run (session files, caches, temporary folders), which sets the writable list in E3;
+- what each CLI writes during a run (session files, logs, caches, temporary folders), which sets the writable list in E3;
 - Linux.
 
 ## E. Design
@@ -117,7 +117,7 @@ The policy file is generated per run in the data root's private state folder (ow
 
 ### E3. Policy per run
 
-- **Write**: the run's worktree; the repository's git common folder (from `git rev-parse --git-common-dir`, so objects, refs and `worktrees/<name>/` are writable), with `srt`'s fixed denies on hooks and config kept; `logs/` and `state/review-posting` under the data root; the heavy-job lock folder under the data root; the run's temporary folder (`TMPDIR` set to it); the family's own session and cache subfolders (decision B8); the extra folders from `## Sandbox`.
+- **Write**: the run's worktree; the repository's git common folder (from `git rev-parse --git-common-dir`, so objects, refs and `worktrees/<name>/` are writable), with `srt`'s fixed denies on hooks and config kept; `logs/` and `state/review-posting` under the data root; the heavy-job lock folder under the data root; the run's temporary folder (`TMPDIR` set to it); the family's own session, log and cache subfolders, with settings, hooks, plugins and skills inside its config folder denied (decision B8); the extra folders from `## Sandbox`.
 - **Read**: everything, minus the read-denied list (decision B5).
 - **Network**: `api.github.com`, the family's provider endpoints (E4) and the extra hosts from `## Sandbox`.
 - **Unix sockets**: none.
@@ -149,11 +149,13 @@ When `srt` is missing, its version differs from the one recorded, or it exits be
 
 ## G. `CLAUDE.md` text (approved by the owner, 02/12/2026; lands in the rule pull request)
 
+On 03/12/2026 the owner approved one change to the Policy line: it names the family's session, log and cache folders, as decision B8 does, where it first named only session folders.
+
 > - Fourteenth scoped exception (owner decision, 02/12/2026; design in `docs/specs/shared-sandbox.md`): the opt-in shared sandbox in `delegate_env.py`.
 >   - **Opt-in.** It is off unless the user turned it on in `setup`, with a consent question of its own and a shown preview, recorded as `Shared sandbox: on` in `## Sandbox` of the canonical host config. If that cannot be resolved, it is off.
 >   - **Program.** It runs only the sandbox runtime `srt` (npm package `@anthropic-ai/sandbox-runtime`) at the absolute path and version `setup` recorded: owner-checked, not a symlink, not group- or world-writable, and outside every git work tree and every path the policy makes writable. The plugin never installs it.
 >   - **Scope.** It wraps only a child that `delegate_env.py` itself starts, with one policy file the script generates per run in the data root's private state folder from `## Sandbox` and the run's worktree, never from a repository file, and removes after the run.
->   - **Policy.** Writes are limited to the run's worktree, the repository's git common folder (its hooks and config stay denied), the data root's `logs/`, `state/review-posting` and heavy-job lock folder, the run's temporary folder, the family's own session folders and the folders the user listed. Network is limited to `api.github.com`, the family's provider endpoints and the hosts the user listed. No Unix socket, Apple Events or weaker network isolation is allowed.
+>   - **Policy.** Writes are limited to the run's worktree, the repository's git common folder (its hooks and config stay denied), the data root's `logs/`, `state/review-posting` and heavy-job lock folder, the run's temporary folder, the family's own session, log and cache folders (settings, hooks, plugins and skills inside its config folder stay denied) and the folders the user listed. Network is limited to `api.github.com`, the family's provider endpoints and the hosts the user listed. No Unix socket, Apple Events or weaker network isolation is allowed.
 >   - **Host sandboxes.** Inside that policy only, the child runs with its host's own sandbox off (`codex exec --dangerously-bypass-approvals-and-sandbox`, `agy -p` without `--sandbox`, Claude Code's Bash sandbox off). `delegate_env.py` refuses those flags for any run it has not wrapped, and the Antigravity desktop transport is never wrapped.
 >   - **Failure.** When `srt` is missing, changed or refuses the policy, the run starts with its host's own sandbox as before, and one fixed line says so; it never starts without a sandbox.
 >   - **What it never does.** It stores no command text, output or content, adds no network call of the plugin's own and sends nothing anywhere.
@@ -166,7 +168,7 @@ The "Unsandboxed review and posting" rule in `skills/delegate/references/agents/
 
 ## H. `PRIVACY.md` impact
 
-A new section, "Shared sandbox": the plugin writes one policy file per run (the paths of the worktree, the git common folder, data root folders, and the user's listed folders and hosts) in its private state folder and deletes it after the run; it records the `srt` path and version in the host config; `srt`'s proxy runs on the user's machine and filters the child's connections by host name; the plugin sends nothing. No usage-metrics field is added. If one is wanted later (for example `sandbox: srt|host` on the dispatch record), it goes through `SCHEMA`.
+A new section, "Shared sandbox": the plugin writes one policy file per run (the paths of the worktree, the git common folder, data root folders, the run's temporary folder, the family's session, log and cache folders, the read-denied folders, and the user's listed folders and hosts) in its private state folder and deletes it after the run; it records the `srt` path and version in the host config; `srt`'s proxy runs on the user's machine and filters the child's connections by host name; the plugin sends nothing. No usage-metrics field is added. If one is wanted later (for example `sandbox: srt|host` on the dispatch record), it goes through `SCHEMA`.
 
 ## I. Setup and Check
 
@@ -182,7 +184,7 @@ Every automated test uses a fake `srt` script and fake family CLIs that record t
 
 1. Off: with no `## Sandbox` section, an unreadable host config or `FNL_SHARED_SANDBOX=off`, `delegate_env.py` runs the argv unchanged.
 2. On: the fake `srt` receives `--settings <file> --` followed by the original argv; the policy file sits in the private state folder with mode 0600 and is gone after the run.
-3. The policy lists the worktree, the git common folder of a scratch repository with a linked worktree, `logs/`, `state/review-posting`, the lock folder and the run's temporary folder as writable, and `api.github.com` plus the family's endpoints as allowed hosts; nothing from the repository is read into it.
+3. The policy lists the worktree, the git common folder of a scratch repository with a linked worktree, `logs/`, `state/review-posting`, the lock folder, the run's temporary folder and the family's session, log and cache folders as writable, with settings, hooks, plugins and skills inside its config folder denied, and `api.github.com` plus the family's endpoints as allowed hosts; nothing from the repository is read into it.
 4. A repository file that looks like a policy (`.srt-settings.json`) is ignored.
 5. A Codex argv with `--dangerously-bypass-approvals-and-sandbox` is refused (exit 125) when the run is not wrapped.
 6. Fallback: a missing `srt`, a version mismatch, or a fake `srt` that exits with its config error starts the child with the host's own sandbox argv and prints the fixed line; the bypass flag never reaches the child.

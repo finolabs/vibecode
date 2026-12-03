@@ -53,6 +53,19 @@ One plugin with a skill set that gives AI coding agents a single engineering pra
   - **Coverage.** It covers every family that `delegate_env.py` launches, on macOS and Linux.
   - **Privacy.** `PRIVACY.md` (section "Load guard") carries this text.
   - No code for it lands before this rule is merged.
+- Fourteenth scoped exception (owner decision, 02/12/2026; design in `docs/specs/shared-sandbox.md`): the opt-in shared sandbox in `delegate_env.py`.
+  - **Opt-in.** It is off unless the user turned it on in `setup`, with a consent question of its own and a shown preview, recorded as `Shared sandbox: on` in `## Sandbox` of the canonical host config. If that cannot be resolved, it is off.
+  - **Program.** It runs only the sandbox runtime `srt` (npm package `@anthropic-ai/sandbox-runtime`) at the absolute path and version `setup` recorded: owner-checked, not a symlink, not group- or world-writable, and outside every git work tree and every path the policy makes writable. The plugin never installs it.
+  - **Scope.** It wraps only a child that `delegate_env.py` itself starts, with one policy file the script generates per run in the data root's private state folder from `## Sandbox` and the run's worktree, never from a repository file, and removes after the run.
+  - **Policy.** Writes are limited to the run's worktree, the repository's git common folder (its hooks and config stay denied), the data root's `logs/`, `state/review-posting` and heavy-job lock folder, the run's temporary folder, the family's own session, log and cache folders (settings, hooks, plugins and skills inside its config folder stay denied) and the folders the user listed. Network is limited to `api.github.com`, the family's provider endpoints and the hosts the user listed. No Unix socket, Apple Events or weaker network isolation is allowed.
+  - **Host sandboxes.** Inside that policy only, the child runs with its host's own sandbox off (`codex exec --dangerously-bypass-approvals-and-sandbox`, `agy -p` without `--sandbox`, Claude Code's Bash sandbox off). `delegate_env.py` refuses those flags for any run it has not wrapped, and the Antigravity desktop transport is never wrapped.
+  - **Failure.** When `srt` is missing, changed or refuses the policy, the run starts with its host's own sandbox as before, and one fixed line says so; it never starts without a sandbox.
+  - **What it never does.** It stores no command text, output or content, adds no network call of the plugin's own and sends nothing anywhere.
+  - **Off switches.** `FNL_SHARED_SANDBOX=off` disables it. `--remove` in `setup` takes the section out.
+  - **Coverage.** macOS; Linux through bubblewrap, unverified until a Linux run is recorded.
+  - **Privacy.** `PRIVACY.md` (section "Shared sandbox") carries this text.
+  - **Rules it touches.** This exception replaces, for a Codex run that `delegate_env.py` has wrapped in the shared sandbox and for no other run, the rule in `skills/delegate/references/agents/codex.md` that `codex exec` runs unsandboxed (`-s danger-full-access`) only for review and posting (spec decision B2 and part F). That file changes in the family argv pull request (spec part K, step 4), after this rule and the wrapper code have merged; until then, and for every run without the shared sandbox, the current rule stays in force unchanged. `srt`'s filtering proxy carries only the wrapped child's own connections, so the update check stays the one network call the plugin makes on its own initiative. `github.com` is never an allowed host, even when the user lists it (spec decision B7): pushing stays with the coordinator, and only `api.github.com` is allowed for posting. No other rule is widened.
+  - No code for it lands before this rule is merged.
 
 ## Reviews
 

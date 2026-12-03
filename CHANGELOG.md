@@ -4,6 +4,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Added
+
+- Shared sandbox for delegated runs, rule only ([spec](docs/specs/shared-sandbox.md), owner decisions 02/12/2026): `CLAUDE.md` records a fourteenth scoped exception, the opt-in shared sandbox in `delegate_env.py`, which runs every delegated Codex, Claude Code or Antigravity CLI child inside one `srt` policy with its host's own sandbox off, and `PRIVACY.md` describes it in "Shared sandbox". The Codex "Unsandboxed review and posting" rule stays in force, unchanged, for every run outside the shared sandbox; the family argv pull request updates it for wrapped runs only. No code for it is in this entry.
+
 ### Changed
 
 - One reader per host config value: `review_limits.py` alone reads `Rework limit` and `Fix-now cap`, and `load_guard_config.py` alone reads the load guard settings; `host_limits.py` keeps only the heavy-job limits. `/setup doctor` now shows what the enforcers use: its `Fix-now cap` row accepts `0` and more than six digits as brief lint does, and its `Load guard` row is `on` only when delegated runs would be guarded (a duplicate line, a fenced example or an invalid limit or minutes shows `off`).
