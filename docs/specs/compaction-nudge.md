@@ -1,6 +1,6 @@
 # Compaction nudge: tell the agent before the host compacts
 
-Status: accepted; rule recorded as the eighth scoped exception in `CLAUDE.md` (owner decision 2026-11-12, Codex clause 2026-11-15, per-model clause 2026-11-18, base clause 2026-11-28); code landed for 0.2.5, the Codex hook for 0.3.1 (`--host codex`) (`scripts/compact_nudge.py`, `tests/test_compact_nudge.py`; `precompact.py` reworded as the "During" row says).
+Status: accepted; rule recorded as the eighth scoped exception in `CLAUDE.md` (owner decision 2026-11-12, Codex clause 2026-11-15, per-model clause 2026-11-18, base clause 2026-11-28, assumed base under `auto` 2026-12-03, whose code follows in its own pull request); code landed for 0.2.5, the Codex hook for 0.3.1 (`--host codex`) (`scripts/compact_nudge.py`, `tests/test_compact_nudge.py`; `precompact.py` reworded as the "During" row says).
 
 ## Why
 
@@ -14,7 +14,7 @@ A long session reaches the host's compaction threshold with no handover saved, s
 
 | When | Mechanism | What it does |
 | --- | --- | --- |
-| Before (80% and 90% of the base: the user's threshold, else the context window) | the compaction nudge (this spec) | one fixed line tells the agent to run `tidy` now: save the handover, write back decisions and lessons, record the state of background runs and open pull requests, then offer compaction or a fresh session |
+| Before (80% and 90% of the base: the user's threshold, else the context window; once the code of section "Assumed base under `auto`" lands, the assumed base first) | the compaction nudge (this spec) | one fixed line tells the agent to run `tidy` now: save the handover, write back decisions and lessons, record the state of background runs and open pull requests, then offer compaction or a fresh session |
 | During | `PreCompact` (`precompact.py`) | tells the summarizer what the summary must keep: goal and acceptance, settled decisions with dates, work in progress, open runs and pull requests, the next action, and whether a handover was saved |
 | After | `SessionStart` with source `compact` | re-injects the saved handover (existing) |
 
@@ -22,8 +22,8 @@ A long session reaches the host's compaction threshold with no handover saved, s
 
 - Hook: `UserPromptSubmit` in its own group of the Claude Code manifest, `python3 -I scripts/compact_nudge.py; exit 0`. Never in the metrics group.
 - Used tokens: from the hook input's `transcript_path`, open the file only when it is a regular file, not a symlink, and its resolved path lies inside `<config dir>/projects/` (the default `~/.claude` or `CLAUDE_CONFIG_DIR`). Read at most the last 256 KiB, split on newlines, parse each complete line as JSON, and take the latest entry whose type is an assistant message with a `message.usage` object. Used tokens are `input_tokens + cache_creation_input_tokens + cache_read_input_tokens + output_tokens`, each a non-negative integer; anything else is skipped. From the same entry only the model id is also taken, as the per-model section below says; no other field is kept.
-- Base, first match wins (the user-threshold part; section "Base" below gives the context-window fallback and `"auto"`): auto-compaction off (`DISABLE_AUTO_COMPACT` set to a true value, or `autoCompactEnabled` false in the most specific settings file that sets it) means print nothing; `CLAUDE_CODE_AUTO_COMPACT_WINDOW` when a valid integer; `autoCompactWindow` from local, project, then user settings (managed settings when readable win over all three), where a file's `modelSettings.<model>.autoCompactWindow` for the session's model wins over that file's top-level value (per-model section below); else, with no user threshold, the context window as section "Base" says (the host default is no longer needed), and print nothing when that is unknown. `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`, when a valid percent, lowers the base to that share. Settings files are read with the plugin's bounded safe reader and only `autoCompactEnabled`, `autoCompactWindow` and the session model's `modelSettings.<model>.autoCompactWindow` are taken.
-- Bands: 80 and 90 percent of the base (section "Base" below). The hook prints when the current band is higher than the stored band for this session. A used count lower than at the last print (a compaction happened) resets the stored band to 0.
+- Base, first match wins (the user-threshold part; section "Base" below gives the context-window fallback and `"auto"`): auto-compaction off (`DISABLE_AUTO_COMPACT` set to a true value, or `autoCompactEnabled` false in the most specific settings file that sets it) means print nothing; `CLAUDE_CODE_AUTO_COMPACT_WINDOW` when a valid integer; `autoCompactWindow` from local, project, then user settings (managed settings when readable win over all three), where a file's `modelSettings.<model>.autoCompactWindow` for the session's model wins over that file's top-level value (per-model section below); else, with no user threshold, the context window as section "Base" says (the host default is no longer needed), and print nothing when that is unknown. That is the shipped behavior; once the code of section "Assumed base under `auto`" lands, the assumed base comes first wherever its conditions hold, an unknown window included. `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`, when a valid percent, lowers the base to that share. Settings files are read with the plugin's bounded safe reader and only `autoCompactEnabled`, `autoCompactWindow` and the session model's `modelSettings.<model>.autoCompactWindow` are taken.
+- Bands: 80 and 90 percent of the base (section "Base" below). The hook prints when the current band is higher than the stored band for this session. A band lower than the stored one resets the stored band to 0, and the current band then prints when it is 80. A compaction can lower the band, and so can a change to a larger base, even while the used tokens rise (section "Assumed base under `auto`").
 - Message, fixed text with a percent, the base's size and which base it is: "Context is at <n>% of the <size> <auto-compact threshold | context window>. Before the host compacts, run tidy now: save the handover, write back decisions and lessons, note background runs and open pull requests, then hand the user a ready /compact line that names the saved handover, or offer a fresh session." The size is the base in tokens rounded to thousands (`700K`) or, at a multiple of 100,000 from a million, millions (`1M`, `1.5M`); nothing about it is stored. Until 28/11/2026 the line said "of this session's compaction threshold", which an agent reported as "the session is 80% full". The skill was `session-hygiene` until its rename to `tidy` in 0.2.5.
 - Mark: one integer, written atomically with mode 0600 in `<data root>/state/compaction-nudge/<sha256(session id)[:16]>`, at most 200 files, oldest removed first. The mark is written before printing; if it cannot be written, print nothing.
 - Failure: any error, a missing or unsafe file, an unparsable count or an unresolved threshold prints nothing and exits 0. `FNL_COMPACT_NUDGE=off` disables it.
@@ -45,10 +45,50 @@ Owner decision 2026-11-28: "if the window is 1M, run tidy only before 80% of 1M;
 - Why: with `autoCompactWindow: 700000` at the top level and `/autocompact auto` for Opus 5.5, the nudge treated the per-model `"auto"` as absent, fell back to 700000 and fired at about 575K of a 1M window.
 - `"auto"`: Claude Code 2.1.332's settings schema describes `modelSettings.<model>.autoCompactWindow` as "in tokens (at least 100000), or \"auto\" for the window tuned for the model. Within one settings file it replaces the top-level autoCompactWindow for the model", and `--autocompact <auto|tokens>` takes the same values. The nudge reads `"auto"`, per model or top level, as "no user threshold" in that file. It is still a value that applies, so it wins over less specific files as an integer would (a local per-model `"auto"` beats a user top-level 700000). `CLAUDE_CODE_AUTO_COMPACT_WINDOW` counts only as a valid integer, as before.
 - Model key: the schema says the canonical model name as a key also matches its dated, `[1m]`, Bedrock and Vertex spellings. The nudge looks up the id as given, then without a `[1m]` suffix; the other spellings are not matched (unverified whether transcripts carry them).
-- Context window: neither the `UserPromptSubmit` hook input nor the transcript carries it on 2.1.332 (the transcript's `message.model` and `requestedModel` were `claude-opus-5-5` in a 1M session, with no `[1m]`). Sources, first that resolves: the `window` of this session's own fresh context snapshot (`context_snapshot.read`, which the plugin's status line writes from Claude Code's `context_window.context_window_size`, or the context probe writes; at most one hour old, keyed by the hashed session id; no other field is used); else 1,000,000 for a model id ending in `[1m]`; else none, and the nudge prints nothing. No table of model window sizes is kept: it would go stale and guess wrong.
+- Context window: neither the `UserPromptSubmit` hook input nor the transcript carries it on 2.1.332 (the transcript's `message.model` and `requestedModel` were `claude-opus-5-5` in a 1M session, with no `[1m]`). Sources, first that resolves: the `window` of this session's own fresh context snapshot (`context_snapshot.read`, which the plugin's status line writes from Claude Code's `context_window.context_window_size`, or the context probe writes; at most one hour old, keyed by the hashed session id; no other field is used); else 1,000,000 for a model id ending in `[1m]`; else none, and the nudge prints nothing (shipped behavior; section "Assumed base under `auto`" changes it below 400,000 used tokens). No table of model window sizes is kept: it would go stale and guess wrong.
 - `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`: a valid percent lowers either base to that share, which the line then names as the auto-compact threshold.
-- The host may compact before 80% of the window when `"auto"` tunes its window lower; the owner's rule accepts that, and `tidy` and PreCompact still cover it.
+- The host may compact before 80% of the window when `"auto"` tunes its window lower. The owner's rule of 28/11/2026 accepted that; section "Assumed base under `auto`" replaces that part.
 - Codex keeps its rule (section "Codex"): its default base, 90% of the window, is where Codex itself compacts, so measuring 90% of the window would print the second line at the moment compaction starts. The line names the base as Codex's auto-compact threshold with its size.
+
+## Assumed base under `auto` (Claude Code)
+
+Owner decision 2026-12-03, replacing for `auto` the part of the decision of 2026-11-28 that a 1M window is measured only against 1M.
+
+- Why: from Claude Code 2.1.334, `auto` (also the default when nothing is set) is 400K on current models with a native 1M window, still rolling out, and compaction runs at about 367K. The nudge measured 80% of 1M, so it printed at 800K: after compaction, or never.
+- Rule: with no user threshold and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` not a valid percent, when the context window (section "Base") is unknown or above 400,000 and the used tokens are below 400,000, the base is an assumed 400,000. The bands are then 320,000 and 360,000, both before 367,000. The line names the base "assumed auto-compact threshold".
+- Disproof: a session that holds 400,000 tokens or more was not compacted at 400K, so its base is the context window again. With an unknown window nothing more prints.
+- Mark at the change of base (owner decision, 03/12/2026): the mark stays one integer, the last band, and does not say which base it came from. At the first prompt at 400,000 tokens or more the hook compares the window's band with that mark by the rule of "Design", with no compaction needed:
+
+  | Mark from the assumed base | Window's band 0 | Window's band 80 | Window's band 90 |
+  | --- | --- | --- | --- |
+  | 0 or none | silent | prints | prints |
+  | 80 | silent, mark reset | silent | prints |
+  | 90 | silent, mark reset | prints | silent |
+
+  A 1M window is in the first column at 400,000, so its own lines come at 800,000 and 900,000. The equal bands stay silent on purpose: the agent was already told to save the handover at that band, and nothing is stored to tell the bases apart.
+- Cost: a session whose `auto` is still 1M gets at most two early lines for each time it grows from below 320,000.
+- Unchanged: the user's own threshold, auto-compaction off, a known window of 400,000 or less, and Codex. With the percent override the host does not lower `auto`, so the base stays that share of the window.
+- A percent of `auto` (owner's idea, 03/12/2026; decided the same day: keep 80% and 90%, no new setting). For the nudge, a percent of a size no hook can read gives no nudge, and the two bands already are 80% and 90% of the assumed `auto`; 100% would come after compaction, which runs at about 92% of 400,000. For the host, `autoCompactWindow` takes only tokens or `"auto"`: `"90%"` and `"90% of auto"` left `/context` at 1m on 2.1.333 and 2.1.334. `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` is no way to say it either: in 2.1.334's code a local session that sets it no longer gets the lowered `auto`, so 90 means about 882,000 (90% of 1M less the 20,000 reserve). `/context` does not show that point, so it is read from code, not observed.
+- Not a table of models: one documented number, checked against the session itself. If the host changes it, the line comes early (a higher number) or late (a lower one) until the constant is updated.
+
+Where the resolved size can be read (03/12/2026; CLI 2.1.333, desktop app's bundled 2.1.334):
+
+| Source | Result |
+| --- | --- |
+| `UserPromptSubmit`, `SessionStart`, `PreCompact` input | no window or threshold field in the documented inputs |
+| Status line input | `context_window.context_window_size` is the model's full window, not the auto-compact one |
+| Settings files | the setting (`"auto"` or a number), never the resolved size |
+| Environment | no resolved value is documented; a hook sees only what the user set |
+| Transcript | the host's code writes trigger and token counts at a compaction, and no threshold was found; real transcripts were not scanned |
+| `/context`, headless, in a throwaway config folder with no sign-in (2.1.334) | 1m under `auto` and with nothing set, 400k with 400000 saved, each with a 33k buffer, with and without `CLAUDE_CODE_ENTRYPOINT=claude-desktop` |
+| Agent SDK `getContextUsage` | `autoCompactThreshold`, only for the process that hosts the session |
+
+- Why the app showed 400K and headless `/context` 1m for the same install: the host decides the lower `auto` inside the process, behind a feature flag and conditions of the session. Which condition differed between those two sessions is not verified. A second process therefore cannot answer for this session, so the context probe is no source either.
+- Buffer: the host reserves up to 20,000 tokens for the summary and 13,000 more, so it compacts about 33,000 below the window (read in 2.1.334's code; `/context` shows 33k, and the documentation gives about 367K for 400K and about 967K for 1M). A live compaction at that point was not observed. For a user threshold of 330,000 or less the 90% band is therefore at or after compaction, and for 165,000 or less the 80% band is too.
+
+Sources: [model configuration](https://code.claude.com/docs/en/model-config), [hooks](https://code.claude.com/docs/en/hooks), [status line](https://code.claude.com/docs/en/statusline), [changelog](https://code.claude.com/docs/en/changelog) (2.1.334).
+
+Tests with the code: a numeric threshold; `auto` with a known window of 1M and of 200K; `auto` with an unknown window; the crossing at 400,000 with a lower, an equal and a higher window band after it; the percent override; auto-compaction off.
 
 ## Codex
 
@@ -72,5 +112,5 @@ Owner decision 2026-11-15; the rule is the Codex clause of the eighth scoped exc
 
 - Live delivery of `UserPromptSubmit` stdout into the model context in the desktop app and the CLI.
 - The transcript's `usage` field names on future Claude Code versions; a changed shape prints nothing rather than a wrong number.
-- The host's tuned window under `"auto"` or no setting; the nudge no longer needs it (section "Base").
+- The host's tuned window under `"auto"` or no setting in a given session; the nudge will assume 400,000 once its code lands (section "Assumed base under `auto`").
 - Whether `CLAUDE_CODE_AUTO_COMPACT_WINDOW=auto` is accepted by the host; the nudge ignores it and falls through to the settings files.
