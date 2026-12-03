@@ -1,5 +1,7 @@
 """Test selection from the diff on a synthetic repository."""
+import contextlib
 import importlib.util
+import io
 import os
 from pathlib import Path
 import subprocess
@@ -312,6 +314,16 @@ class SelectTestsTest(unittest.TestCase):
         for name, body in ways.items():
             with self.subTest(name=name):
                 self.assertEqual(self.hints_for(body), [])
+
+    def test_a_failing_suggestion_leaves_the_module_list(self):
+        output = io.StringIO()
+        with mock.patch.object(select_tests, 'changed_files', return_value=['scripts/select_tests.py']), \
+                mock.patch.object(select_tests, 'class_hints', side_effect=PermissionError('synthetic')), \
+                mock.patch.object(select_tests.os, 'getcwd', return_value=str(ROOT)), \
+                contextlib.redirect_stdout(output):
+            self.assertEqual(select_tests.main([]), 0)
+        self.assertIn('python3 -m unittest ', output.getvalue())
+        self.assertNotIn(self.HINT, output.getvalue())
 
     def test_a_nested_class_attribute_keeps_the_modules(self):
         self.classes_fixture()

@@ -234,7 +234,7 @@ def test_classes(root, module, names):
     folder = Path(root) / 'tests'
     files = {}
     for path in sorted(folder.rglob('*.py')):
-        if path.is_file() and not path.is_symlink():
+        if not path.is_symlink() and path.is_file():
             files.setdefault(path.parent.name if path.stem == '__init__' else path.stem, []).append(path)
     start = folder / f"{module.split('.', 1)[1]}.py"
     sources, pending = {}, [start]
@@ -321,7 +321,10 @@ def main(argv=None):
         print()
         for group in groups(modules):
             print('python3 -m unittest ' + ' '.join(group))
-    hints = class_hints(args.base, root, reasons)
+    try:
+        hints = class_hints(args.base, root, reasons)
+    except Exception:  # noqa: BLE001 - the suggestion is optional: whatever stops it leaves the module list as the answer
+        hints = []
     if hints:
         print()
         print('While fixing, rerun only the classes that name the changed functions; run the modules once at the end:')
