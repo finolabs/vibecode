@@ -209,13 +209,16 @@ def out_of_quota(lines, agent):
         return False
 
 
-def reviews_every_author(agent, kind, model):
-    """A review by Fable or Mythos counts whoever wrote the change (docs/specs/any-author-reviewers.md)."""
+def reviews_own_family(agent, kind, model, author_model):
+    """A review by a higher model of the author's family counts (docs/specs/higher-model-reviews.md)."""
     import review_route
-    return kind.endswith("-review") and review_route.any_author_reviewer(family(agent), model)
+    name = family(agent)
+    rank = review_route.model_rank(name, author_model)
+    return kind.endswith("-review") and review_route.higher_model(name, model, {name: (rank, True)} if rank else None)
 
 
-def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, kind="implement", retry=False):
+def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, kind="implement", retry=False,
+         author_model=None):
     if kind not in am.KINDS + EXTRA_KINDS:
         raise ValueError("kind")
     matrix = am.parse(text)
@@ -236,7 +239,8 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
             reason = f"unreachable from {own}"
         elif (picked := chosen_model(quota_lines, agent, entry, kind, work_type, level, retry))[0] is None:
             reason = picked[1]
-        elif author is not None and family(agent) == author and not reviews_every_author(agent, kind, picked[0][1][0]):
+        elif author is not None and family(agent) == author and not reviews_own_family(
+                agent, kind, picked[0][1][0], author_model):
             reason = "author family"
         else:
             chosen = picked[0]
@@ -364,9 +368,9 @@ def quota_lines():
     return quota_probe.status_lines()
 
 
-def answer(work_type, level, author=None, dispatcher=None, kind="implement", retry=False):
+def answer(work_type, level, author=None, dispatcher=None, kind="implement", retry=False, author_model=None):
     return pick(host_text(), work_type, level, author=author, quota_lines=quota_lines(), dispatcher=dispatcher,
-                kind=kind, retry=retry)
+                kind=kind, retry=retry, author_model=author_model)
 
 
 def build_parser():
@@ -378,6 +382,8 @@ def build_parser():
     p.add_argument("--type", choices=am.TYPES, help="the work type; default: every agent line is a candidate")
     p.add_argument("--level", required=True, type=int, choices=range(1, 6))
     p.add_argument("--author", choices=config.FAMILIES)
+    p.add_argument("--author-model", help="the highest model of that family that wrote the change, by full id; a higher "
+                                          "one of the same family then stays in a review's list")
     p.add_argument("--coordinator", choices=config.FAMILIES, help="the agent dispatching; default: the one recorded on this machine")
     p.add_argument("--retry", action="store_true",
                    help="the run at the printed effort fell short: one effort step up, xhigh only after high")
@@ -386,7 +392,8 @@ def build_parser():
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    for line in lines(answer(args.type, args.level, args.author, args.coordinator, args.kind, args.retry)):
+    for line in lines(answer(args.type, args.level, args.author, args.coordinator, args.kind, args.retry,
+                             args.author_model)):
         print(line)
     return 0
 

@@ -738,9 +738,9 @@
           "text": "On Codex, open /hooks in a new session after the refresh and trust the plugin's hooks again; the compaction nudge script changed."
         },
         {
-          "id": "0.3.6/any-author-reviewers",
+          "id": "0.3.6/higher-model-reviews",
           "kind": "setup",
-          "text": "A review by Claude Fable or Mythos now counts even when Claude wrote the change. To use it, rerun /setup delegation and give that model to the helper with the review role.",
+          "text": "A higher model may now review a lower model of its own family, such as Fable a change Opus wrote. To use it, rerun /setup delegation and give that model to the helper with the review role.",
           "setup": "/setup delegation"
         }
       ]

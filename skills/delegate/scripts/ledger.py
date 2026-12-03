@@ -354,9 +354,11 @@ def cmd_bind_head(args):
         checkout_id = hashlib.sha256(os.fsencode(Path(root).resolve())).hexdigest()
     except Exception:
         sys.exit("ledger: bind-head refused: --checkout must be a git checkout whose HEAD is a commit")
+    if args.model is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}", args.model):
+        sys.exit("ledger: bind-head refused: --model must be a model id")
     with finish_lock():
         append({"event": "bind", "ts": now(), "head": head, "agent": args.agent, "checkout_id": checkout_id,
-                "coord_session": coord_session})
+                "coord_session": coord_session, **({"model": args.model} if args.model else {})})
     family = "claude" if args.agent in ("claude-session", "subagent") else args.agent
     print(f"bound {head[:12]} to {family}")
 
@@ -2090,6 +2092,8 @@ def build_parser():
 
     b = sub.add_parser("bind-head", help="bind the checkout's current head to the agent that committed it")
     b.add_argument("--agent", required=True, choices=AGENTS)
+    b.add_argument("--model", help="the full id of the highest model that wrote the change, such as claude-opus-5-5; "
+                                   "a higher model of the same family may then review it")
     b.add_argument("--checkout", default=".", help="the checkout whose HEAD to bind; only its hash is stored")
     b.set_defaults(func=cmd_bind_head)
 

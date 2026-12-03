@@ -35,29 +35,43 @@ class IndependentMergeTest(unittest.TestCase):
         self.assertIn("BLOCK independent code review: same family as the pull request author", lines)
         self.assertTrue(self.evaluate(fam("claude", "antigravity", posted={"codex"}))[0])
 
-    def test_fable_and_mythos_review_every_kind_for_every_author(self):
-        # docs/specs/any-author-reviewers.md
-        def run(model, recorded="same", kind="security", authors=("claude",), family="claude"):
+    def test_a_higher_model_of_the_author_family_counts(self):
+        # docs/specs/higher-model-reviews.md
+        def run(model, ranks=None, recorded="same", kind="security", authors=("claude",), family="claude"):
             other = {"code": "security", "security": "code"}[kind]
             mine = comment(marker(kind, "APPROVE") + f"\nReviewer: {family}" + (f" model={model}" if model else ""), cid=1)
             data = pr(comments=[mine, comment(marker(other, "APPROVE") + "\nReviewer: antigravity", cid=2)])
             families = {"authors": authors, "posted": {family, "antigravity"}, "reviews": {
                 (1, family): (model if recorded == "same" else recorded, "d-1"), (2, "antigravity"): (None, "d-2")}}
-            return self.evaluate(families, data)
-        for model in ("claude-fable-5-2", "claude-mythos-5-2", "claude-fable-6"):
-            for authors in (("claude",), ("claude", "codex")):
-                for kind in ("code", "security"):
-                    ok, lines = run(model, authors=authors, kind=kind)
-                    self.assertTrue(ok, lines)
-                    self.assertIn(f"ok    independent {kind} review: {model} reviews every author", lines)
-        refused = [run("claude-opus-5-5"), run("claude-sonnet-5-5"), run("fable"), run("claude-fable-5-2x"),
-                   run("claude-fable-5-2", recorded=None), run(None, recorded="claude-fable-5-2"),
-                   run("claude-opus-5-5", kind="code"),
-                   run("claude-fable-5-2", authors=("codex",), family="codex")]
+            return self.evaluate({**families, **({"ranks": {family: ranks}} if ranks else {})}, data)
+        opus, sonnet, fable, sol = (3, True), (2, True), (4, True), (3, True)
+        for model, ranks, authors, family in (
+                ("claude-fable-5-2", opus, ("claude",), "claude"), ("claude-mythos-5-2", opus, ("claude", "codex"), "claude"),
+                ("claude-opus-5-5", sonnet, ("claude",), "claude"), ("gpt-6.2-astra", sol, ("codex",), "codex"),
+                # The author's model is not recorded: Fable and Mythos only.
+                ("claude-fable-5-2", None, ("claude",), "claude"), ("claude-mythos-5-2", (3, False), ("claude",), "claude")):
+            for kind in ("code", "security"):
+                ok, lines = run(model, ranks, kind=kind, authors=authors, family=family)
+                self.assertTrue(ok, lines)
+                self.assertIn(f"ok    independent {kind} review: higher model of the author's family ({model})", lines)
+        refused = [run("claude-opus-5-5", opus), run("claude-sonnet-5-5", opus), run("claude-fable-5-2", fable),
+                   run("claude-mythos-5-2", (4, False)), run("claude-opus-5-5"), run("claude-opus-5-5", (2, False)),
+                   run("fable", opus), run("claude-fable-5-2x", opus), run("claude-fable-5-2", opus, recorded=None),
+                   run(None, opus, recorded="claude-fable-5-2"), run("gpt-6.2-astra", authors=("codex",), family="codex")]
         for ok, lines in refused:
             self.assertFalse(ok)
             self.assertTrue(any(line.endswith("same family as the pull request author") for line in lines), lines)
-        self.assertFalse(run("claude-fable-5-2", recorded="claude-opus-5-5")[0])
+        self.assertFalse(run("claude-fable-5-2", opus, recorded="claude-opus-5-5")[0])
+
+    def test_a_higher_model_counts_for_docs_and_ui_reviews(self):
+        for model, want in (("claude-fable-5-2", True), ("claude-opus-5-5", False)):
+            comments = [comment(marker(kind, "APPROVE") + f"\nReviewer: claude model={model}", cid=number)
+                        for number, kind in enumerate(("docs", "ui"), 1)]
+            families = {"authors": ("claude",), "posted": {"claude"}, "ranks": {"claude": (3, True)},
+                        "reviews": {(number, "claude"): (model, "d-1") for number in (1, 2)}}
+            ok, lines = mc.evaluate(pr(comments=comments), lambda who: who in WRITERS, adopted=False,
+                                    independent=True, families=families, required={"docs", "ui"})
+            self.assertEqual(ok, want, lines)
 
     def test_an_ambiguous_model_field_refuses(self):
         # Round-4 review of PR 418: one valid `model=` field or none; a malformed or repeated one refuses.
@@ -210,25 +224,26 @@ class IndependentMergeTest(unittest.TestCase):
         snapshot = patch.object(review_route, "read_ledger", return_value="SNAPSHOT")
         snapshot.start()
         self.addCleanup(snapshot.stop)
-        with patch.object(review_route, "author_families", return_value=("codex",)) as authors, \
+        with patch.object(review_route, "author_evidence", return_value=(("codex",), {"codex": (3, True)})) as authors, \
              patch.object(review_route, "posted_reviews", return_value={(5, "claude"): (None, "r1")}) as posted, \
              patch.object(review_route, "route", side_effect=AssertionError("routing is not evidence")), \
              patch.object(review_route, "review_states", side_effect=AssertionError("quota is not evidence")):
             answer = mc.independent_families(data)
             reviews_at = answer.pop("reviews_at")
-            self.assertEqual(answer, {"authors": ("codex",), "posted": {"claude"}, "reviews": {(5, "claude"): (None, "r1")}})
+            self.assertEqual(answer, {"authors": ("codex",), "ranks": {"codex": (3, True)}, "posted": {"claude"},
+                                      "reviews": {(5, "claude"): (None, "r1")}})
             self.assertEqual(authors.call_args.kwargs, dict(base=BASE, head=HEAD))
             self.assertEqual(authors.call_args.args[1], "SNAPSHOT")
             posted.assert_called_once_with(HEAD, "SNAPSHOT")
             reviews_at(OLD)  # a carried marker reads the same snapshot at the head it names
             posted.assert_called_with(OLD, "SNAPSHOT")
-        with patch.object(review_route, "author_families", side_effect=ValueError("unverified ledger author")):
+        with patch.object(review_route, "author_evidence", side_effect=ValueError("unverified ledger author")):
             self.assertIsNone(mc.independent_families(data))
         for answer in ((), ("gemini",)):
-            with patch.object(review_route, "author_families", return_value=answer), \
+            with patch.object(review_route, "author_evidence", return_value=(answer, {})), \
                     patch.object(review_route, "posted_reviews", return_value={}):
                 self.assertIsNone(mc.independent_families(data))
-        with patch.object(review_route, "author_families", return_value=("codex",)), \
+        with patch.object(review_route, "author_evidence", return_value=(("codex",), {})), \
                 patch.object(review_route, "posted_reviews", side_effect=OSError("ledger")):
             self.assertIsNone(mc.independent_families(data))
 

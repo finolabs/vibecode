@@ -493,7 +493,7 @@ class ModelsTest(unittest.TestCase):
         self.assertEqual(lines, ["claude claude-sonnet-5-5 effort=medium why=matrix-code-review-3,level-3"])
 
     def test_the_author_family_keeps_only_fable_or_mythos_reviews(self):
-        # docs/specs/any-author-reviewers.md
+        # docs/specs/higher-model-reviews.md
         text = ("## Assignment matrix\n\n- Consent: yes (2026-12-03)\n- Judge: host\n"
                 "- claude: levels 1-5; models claude-mythos-5-2 for security-review, levels 5-5 | "
                 "claude-fable-5-2 for security-review, code-review, levels 4-5\n\n")
@@ -505,6 +505,12 @@ class ModelsTest(unittest.TestCase):
                                                   f"level-{level} reason-required"])
         for kind, level in (("security-review", 3), ("code-review", 3), ("implement", 4)):
             self.assertIn("drop claude: author family", lines(kind, level))
+        opus = text.replace("models claude-mythos-5-2 for security-review, levels 5-5 | "
+                            "claude-fable-5-2 for security-review, code-review, levels 4-5", "model claude-opus-5-5")
+        for author_model, kept in (("claude-sonnet-5-5", True), ("claude-opus-5-5", False), (None, False)):
+            found = self.rp.lines(self.rp.pick(host(opus), None, 2, author="claude", kind="code-review",
+                                               author_model=author_model))
+            self.assertEqual(found[0].startswith("claude claude-opus-5-5"), kept, found)
 
     def test_fable_runs_from_level_4_and_mythos_at_5_whatever_the_pin(self):
         c = self.rp.choice
@@ -517,6 +523,7 @@ class ModelsTest(unittest.TestCase):
                     else:
                         self.assertEqual(found[0], c("claudework", None, kind, level)[0])
                         self.assertTrue(found[2].startswith(f"below-level-pin,matrix-{kind}-{level}"), found)
+        self.assertTrue(c("claude", "fable", "implement", 1)[2].startswith("below-level-pin"))
         self.assertEqual(c("claude", "claude-opus-5-5", "implement", 1)[0], "claude-opus-5-5")
 
     def test_exclusions_cover_every_accepted_alias(self):

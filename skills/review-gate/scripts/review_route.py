@@ -378,6 +378,13 @@ def bound_heads(records):
     `implement` dispatch whose start comes before it and names the same agent, when it is that dispatch's only finish.
     Any other record carrying a head is doubtful: a range that holds a doubtful head refuses, because its authorship
     cannot be told."""
+    bound, doubtful = bindings(records)
+    return {oid: {family for family, _ in found} for oid, found in bound.items()}, doubtful
+
+
+def bindings(records):
+    """`bound_heads` with the model each binding recorded: ({head: {(family, model or None)}}, doubtful heads). A `bind`
+    line carries its own `model`; an implementation finish takes the one its dispatch started with."""
     records = ledger_index(records)
     pairs = ledger_pairs(records)
     bound, doubtful = {}, set()
@@ -393,7 +400,8 @@ def bound_heads(records):
             event == "finish" and start is not None and start.get("kind") == "implement"
             and start.get("agent") == record.get("agent") and family is not None)
         if valid:
-            bound.setdefault(oid, set()).add(family)
+            model = (record if event == "bind" else start).get("model")
+            bound.setdefault(oid, set()).add((family, model if isinstance(model, str) else None))
         else:
             doubtful.add(oid)
     return bound, doubtful
@@ -463,7 +471,14 @@ def commit_parents(commit):
 
 
 def author_families(checkout, ledger_text=None, *, base=None, head="HEAD"):
-    """Every verified family that wrote base..head (docs/specs/routing-resolver.md decision 8), in `ORDER`.
+    """Every verified family that wrote base..head, in `ORDER` (`author_evidence`)."""
+    return author_evidence(checkout, ledger_text, base=base, head=head)[0]
+
+
+def author_evidence(checkout, ledger_text=None, *, base=None, head="HEAD"):
+    """(families, ranks): every verified family that wrote base..head (docs/specs/routing-resolver.md decision 8), in
+`ORDER`, and {family: (highest model rank known, complete)} (docs/specs/higher-model-reviews.md). `complete` means every
+binding of that family in the range names a ranked model. A model a trailer names can only raise the rank.
 
 A family counts only when the local ledger binds it to a commit inside the range: an implementation finish with
 `--head` or a `ledger.py bind-head` line. The head itself must be bound, and a malformed binding record of a commit in
@@ -473,7 +488,7 @@ bound family. Trailers are corroboration only: repository authors cannot choose 
 """
     git, common = git_dirs(checkout)
     head = resolve_ref(git, common, head)
-    bound, doubtful = bound_heads(ledger_records(ledger_text))
+    bound, doubtful = bindings(ledger_records(ledger_text))
     if head not in bound:
         raise ValueError("unverified ledger author")
     if base is None:
@@ -506,9 +521,16 @@ bound family. Trailers are corroboration only: repository authors cannot choose 
         raise ValueError("empty review range")
     if reviewed & doubtful:
         raise ValueError("unverified ledger author")
-    families = set().union(*(bound[oid] for oid in reviewed if oid in bound))
+    families = {family for oid in reviewed for family, _ in bound.get(oid, ())}
     if not families:
         raise ValueError("unverified ledger author")
+    ranks = {family: (0, True) for family in families}
+    for oid in reviewed:
+        for family in {family for family, _ in bound.get(oid, ())}:
+            # A head bound again with its model completes an earlier binding that had none.
+            named = [model_rank(family, model) for other, model in bound[oid] if other == family and model is not None]
+            top, complete = ranks[family]
+            ranks[family] = (max([top, *(r for r in named if r)]), complete and bool(named) and None not in named)
     for oid in reviewed:
         _, commit = git_object(common, oid)
         headers, body = commit.split(b"\n\n", 1)
@@ -520,13 +542,18 @@ bound family. Trailers are corroboration only: repository authors cannot choose 
             match = TRAILER.fullmatch(line)
             if not match:
                 raise ValueError("unverified or conflicting trailers")
-            found.add(match[1].split()[0].lower())
+            family = match[1].split()[0].lower()
+            found.add(family)
+            if family in ranks:
+                words = re.findall(r"[a-z]+", line.split("<", 1)[0].lower())
+                top, complete = ranks[family]
+                ranks[family] = (max(top, *(MODEL_RANKS.get(family, {}).get(word, 0) for word in words)), complete)
         # A merge commit (two or more parents, such as syncing the base branch into the pull request) needs no
         # trailer; one it carries must still lie inside the bound set (routing-resolver.md decision 8).
         merge = len(parents_of[oid]) >= 2
         if (not found and not merge) or not found <= families:
             raise ValueError("unverified or conflicting trailers")
-    return tuple(f for f in ORDER if f in families)
+    return tuple(f for f in ORDER if f in families), ranks
 
 
 def author_family(checkout, ledger_text=None, *, base=None, head="HEAD"):
@@ -642,36 +669,66 @@ def printed_model(family, model):
     return REVIEW_CELL if model is None or EXCLUDED_MODEL.search(model) else model
 
 
-# Claude's strongest models review whatever family or model wrote the change, themselves included, for every review
-# kind (owner decisions, 03/12/2026; docs/specs/any-author-reviewers.md). Full model ids only: an alias can move.
-ANY_AUTHOR = re.compile(r"claude-(fable|mythos)-[0-9]+(?:-[0-9]+)*")
-# The lowest work level each runs at (owner decision, 03/12/2026): Fable 4-5, Mythos 5.
+# Claude's strongest models, by full id, and the lowest work level each runs at: Fable 4-5, Mythos 5 (owner decisions,
+# 03/12/2026; docs/specs/higher-model-reviews.md). An alias has the same floor and never counts as a reviewer's id.
+STRONGEST = re.compile(r"claude-(?:fable|mythos)-[0-9]+(?:-[0-9]+)*")
+FLOORED = re.compile(r"(?:claude-)?(fable|mythos)(?:-[0-9]+)*", re.I)
 LEVEL_FLOOR = {"fable": 4, "mythos": 5}
 
 
 def below_floor(model, level):
     """Whether the work is too easy for this model; with no level given, a model that has a floor counts as below it."""
-    match = ANY_AUTHOR.fullmatch(model) if isinstance(model, str) else None
-    return match is not None and (level is None or level < LEVEL_FLOOR[match[1]])
+    match = FLOORED.fullmatch(model) if isinstance(model, str) else None
+    return match is not None and (level is None or level < LEVEL_FLOOR[match[1].lower()])
 
 
-def any_author_reviewer(family, model):
-    """Whether a review by this family's `model` counts for every author."""
-    return family == "claude" and isinstance(model, str) and ANY_AUTHOR.fullmatch(model) is not None
+# The order of one family's models, lowest first, by line and whatever the version (owner decision, 03/12/2026;
+# docs/specs/higher-model-reviews.md). A model that is not listed has no rank.
+MODEL_RANKS = {"claude": {"haiku": 1, "sonnet": 2, "opus": 3, "fable": 4, "mythos": 4},
+               "codex": {"luna": 1, "terra": 2, "sol": 3, "astra": 4},
+               "antigravity": {"hydrogen": 1, "neon": 2, "carbon": 3}}
+MODEL_ID = {"claude": re.compile(r"claude-([a-z]+)-[0-9]+(?:-[0-9]+)*"),
+            "codex": re.compile(r"gpt-[0-9]+(?:\.[0-9]+)?-([a-z]+)"),
+            "antigravity": re.compile(r"gemini-[0-9]+-([a-z]+)(?:-(?:low|medium|high|xhigh))?")}
 
 
-def any_author_holder(text, lines, role, level=None, configured=None):
+def model_rank(family, model):
+    """The rank of a full model id inside its family, or None."""
+    match = MODEL_ID[family].fullmatch(model) if family in MODEL_ID and isinstance(model, str) else None
+    return MODEL_RANKS[family].get(match[1]) if match else None
+
+
+def higher_model(family, model, ranks=None):
+    """Whether a review by `model` counts although its own family wrote the change: it ranks above every model of the
+    family that `author_evidence` found, and that evidence is complete. Claude Fable and Mythos count without complete
+    evidence too, unless Fable or Mythos is known to have written part of it."""
+    rank = model_rank(family, model)
+    top, complete = (ranks or {}).get(family, (0, False))
+    if rank is None or rank <= top:
+        return False
+    return complete or (family == "claude" and STRONGEST.fullmatch(model) is not None)
+
+
+def role_run(text, role, level=None):
+    """(agent, model) of the matrix line that holds a review role, the model None when the line pins none."""
+    matrix = am.parse(text)
+    agent = matrix.roles.get(role) if config.usable(matrix) else None
+    if agent is None:
+        return None, None
+    return agent, review_options(config.family_of(agent), matrix.agents[agent], role, level=level)[0][0]
+
+
+def higher_holder(text, lines, role, level=None, configured=None, ranks=None):
     """Whether the matrix line that holds `role` (`code-review`, ...) runs such a model for it at `level` on an install with
     quota left (neither out nor held back by its weekly floor)."""
     matrix = am.parse(text)
-    agent = matrix.roles.get(role) if config.usable(matrix) else None
+    agent, model = role_run(text, role, level)
     if agent is None:
         return False
     entry, family = matrix.agents[agent], config.family_of(agent)
     if level is not None and not entry["levels"][0] <= level <= entry["levels"][1]:
         return False
-    model = review_options(family, entry, role, level=level)[0][0]
-    return any_author_reviewer(family, model) and not below_floor(model, level) and model_state(
+    return higher_model(family, model, ranks) and not below_floor(model, level) and model_state(
         lines, family, model, labels=install_labels(agent),
         configured=(configured or {}).get(family)) not in ("out", "reserve")
 
@@ -766,9 +823,10 @@ def review_blocked(text, lines, kind, level=None, current=None):
     return {f for f, state in review_states(text, lines, kind, level, current).items() if state == "out"}
 
 
-def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), level=None, configured=None):
+def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), level=None, configured=None, ranks=None):
     """Rows for each kind. `author` is one family or every author family (`author_families`); none of them reviews
-    independently, except a role held by a model that reviews every author (`any_author_holder`). A family
+    independently, except a role held by a model that ranks above the author's
+    (`higher_holder`; `ranks` from `author_evidence`). A family
     held back only by its weekly floor (`reserve`) reviews before the authors' own family."""
     authors = {author} if isinstance(author, str) else set(author)
     if not authors or authors - set(ORDER):
@@ -780,17 +838,18 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
     if not present:
         raise ValueError("no present family")
     roles, posting = config.read_roles(text), config.read_posting(text)
-    def choose(kind):
+    def choose(kind, own=True):
+        # `own`: a docs or ui review that falls back to the code route never takes the code role's exception.
         owner = roles.get(kind + " review")
-        if (owner in authors and owner in present
-                and any_author_holder(text, quota_lines, kind + "-review", level, configured)):
-            return owner, "assigned-any-author"
+        if (own and owner in authors and owner in present
+                and higher_holder(text, quota_lines, kind + "-review", level, configured, ranks)):
+            return owner, "assigned-higher-model"
         # A ui review (ui-review-gate) goes to its own role's owner when that family is available, else it is
         # routed as a code review (owner decision, 28/11/2026).
         # A docs review (docs/specs/review-kinds.md decision 5) works the same way with the docs-review role.
         if kind in ("ui", "docs"):
             if effective_kind(text, quota_lines, kind, authors, level, configured=configured) == "code":
-                return choose("code")
+                return choose("code", own=False)
             return roles[kind + " review"], "assigned"
         states = review_states(text, quota_lines, kind + "-review", level, configured=configured)
         other = [f for f in ORDER if f in present and f not in authors and states[f] != "out"]
@@ -814,7 +873,18 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
     # The low-risk lane folded into the docs kind (docs/specs/review-kinds.md decision 6): `lane` is one docs review.
     kinds = ("docs",) if lane else kinds
     picks = {kind: choose(kind) for kind in kinds}
+    if any(reason == "same-family" for _, reason in picks.values()):
+        # The merge check reads a pull request's same-family fallback as a whole, so every kind that stays with an
+        # author family takes the fallback's conditions and reviewer line.
+        picks = {kind: (family, "same-family" if reason == "assigned-higher-model" else reason)
+                 for kind, (family, reason) in picks.items()}
     combined = set(picks) == {"code", "security"} and picks["code"][0] == picks["security"][0]
+    if combined:
+        # One run has one model: two roles on different lines or models stay two runs when a strongest model or the
+        # higher-model exception is involved.
+        runs = {role_run(text, kind + "-review", level) for kind in picks}
+        combined = len(runs) == 1 or not (any(reason == "assigned-higher-model" for _, reason in picks.values())
+                                          or any(STRONGEST.fullmatch(model or "") for _, model in runs))
     rows = []
     for kind in kinds:
         family, reason = picks[kind]
@@ -912,9 +982,10 @@ def main(argv=None):
             if count >= limit and args.owner_scope is None:
                 print(f"round cap: {count}/{limit}")
                 return 1
-        rows = route(author_families(Path.cwd(), base=args.base), text, quota_probe.status_lines(),
+        authors, ranks = author_evidence(Path.cwd(), base=args.base)
+        rows = route(authors, text, quota_probe.status_lines(),
                      lane=args.lane, kinds=("code", "security") if args.kind == "both" else (args.kind,),
-                     level=args.level, configured=quota_probe.configured_labels())
+                     level=args.level, configured=quota_probe.configured_labels(), ranks=ranks)
         scope = f"-scope={args.owner_scope}" if args.owner_scope else ""
         for row in rows:
             print(" ".join(row) + scope)
