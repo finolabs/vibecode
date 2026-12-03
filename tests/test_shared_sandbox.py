@@ -142,10 +142,11 @@ class SandboxFixture(unittest.TestCase):
         self.assertFalse({'BASH_ENV', 'ZDOTDIR'} & set(row['names']))
         return row['policy']
 
-    def assert_refused(self, *command, family='codex'):
+    def assert_refused(self, *command, family='codex', options=()):
         """Nothing starts, one fixed line says so, and nothing of the sandbox is left behind."""
         before = self.rows('agent')
-        self.assertEqual(self.run_wrapper(*(command or self.codex()), family=family), (125, UNAVAILABLE))
+        self.assertEqual(self.run_wrapper(*(command or self.codex()), family=family, options=options),
+                         (125, UNAVAILABLE))
         self.assertEqual(self.rows('agent'), before)
         self.assert_clean()
 
@@ -436,6 +437,11 @@ class SharedSandboxTest(SandboxFixture):
         self.assert_refused(str(self.bin / 'codexother'), 'exec', '-s', 'read-only')
         files = self.policy(options=('--codex-home', str(finos)))['filesystem']
         self.assertIn(str(finos / 'sessions'), files['allowWrite'])
+        # A folder the quota config does not record would be writable without the path checks knowing it.
+        other = self.home / 'other-home'
+        other.mkdir(mode=0o700)
+        self.assert_refused(*self.codex(), options=('--codex-home', str(other)))
+        self.assert_refused('claude', '-p', family='claude', options=('--claude-config-dir', str(other)))
 
     def test_a_listed_push_host_is_never_allowed(self):
         self.config('- Network: github.com, www.github.com, ssh.github.com, pypi.org\n')
@@ -695,6 +701,15 @@ class SharedSandboxTest(SandboxFixture):
         with mock.patch.object(sp, 'PLATFORMS', ()):
             self.assert_refused(*command, family='antigravity')
 
+    def test_the_confirmed_desktop_command_gets_only_the_basic_variables(self):
+        node, desktop = str(self.bin / 'node'), str(self.agybird / 'desktop.mjs')
+        self.config(f'- Antigravity desktop: {node}, {desktop}\n',
+                    before='## Delegate environment\n- antigravity: AGYBIRD_DESKTOP_BRIDGE\n\n')
+        self.source['AGYBIRD_DESKTOP_BRIDGE'] = str(self.worktree / 'bridge.mjs')
+        names = lambda *command: (self.run_wrapper(*command, family='antigravity'), self.rows('agent')[-1]['names'])[1]
+        self.assertNotIn('AGYBIRD_DESKTOP_BRIDGE', names(node, desktop))
+        self.assertIn('AGYBIRD_DESKTOP_BRIDGE', names(str(self.bin / 'agy')))
+
     def test_a_desktop_command_an_earlier_run_could_have_rewritten_is_refused(self):
         node, desktop = self.bin / 'node', self.agybird / 'desktop.mjs'
         line = f'- Antigravity desktop: {node}, {desktop}\n'
@@ -707,7 +722,10 @@ class SharedSandboxTest(SandboxFixture):
                 self.config(line + f'- Extra writable: {folder}\n')
                 self.assert_refused(*command, family='antigravity')
         self.config(line)
-        for path, mode in ((desktop, 0o775), (desktop, 0o757), (node, 0o757), (self.agybird, 0o777)):
+        git = self.bin / 'git'
+        self.script(git, '#!{python}\n')
+        for path, mode in ((desktop, 0o775), (desktop, 0o757), (node, 0o757), (node, 0o775), (git, 0o775),
+                           (self.bin, 0o775), (self.agybird, 0o777)):
             with self.subTest(path=path, mode=oct(mode)):
                 path.chmod(mode)
                 self.assert_refused(*command, family='antigravity')

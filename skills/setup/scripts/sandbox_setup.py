@@ -145,7 +145,7 @@ def host_change(raw, new):
     result = ''.join(lines).encode()
     if len(result) > load_guard_config.LIMIT:
         raise Refusal('host file too large')
-    if (sp.reading(result.decode()) is not None) != bool(new):
+    if sp.reading(result.decode()) != (sp.reading('\n'.join(new)) if new else None):
         raise Refusal('host.md would not read back as shown')
     return result
 
@@ -170,8 +170,10 @@ def trials(settings, env):
 
 def family_lines(results):
     lines = []
-    for family, (_, problem) in results.items():
-        state = 'dry run passed' if problem is None else f'every run would be refused: {problem}'
+    for family, command in COMMANDS.items():
+        problem = results[family][1] if family in results else None
+        state = (f'no dry run ({command} is not on PATH, or srt could not run)' if family not in results else
+                 'dry run passed' if problem is None else f'every run would be refused: {problem}')
         lines.append(f'{NAMES[family]}: {state}; real run: {sp.RECORDED_RUNS.get(family, "unverified")}')
     return lines
 
@@ -180,10 +182,13 @@ def show_policy(results):
     """What all families share once, then what each adds."""
     bodies = {family: body for family, (body, _) in results.items() if body is not None}
     groups = (('May write', 'filesystem', 'allowWrite'), ('May never write', 'filesystem', 'denyWrite'),
-              ('May not read', 'filesystem', 'denyRead'), ('May connect to', 'network', 'allowedDomains'),
+              ('May not read', 'filesystem', 'denyRead'),
+              ('May read all the same, inside those', 'filesystem', 'allowRead'), ('May connect to', 'network', 'allowedDomains'),
               ('May never connect to', 'network', 'deniedDomains'))
     for title, part, key in groups:
         values = {family: body[part][key] for family, body in bodies.items()}
+        if not any(values.values()):
+            continue
         shared = [item for item in next(iter(values.values())) if all(item in found for found in values.values())]
         print(f'{title}:')
         for item in shared:
@@ -218,12 +223,15 @@ def preview(args):
         if all(body is None for body, _ in results.values()):
             raise Refusal('no family passed its dry run\n' + '\n'.join(family_lines(results)))
     new = section(settings) if args.on else []
+    if args.on and sp.reading('\n'.join(new)) != settings:
+        raise Refusal('host.md would not read back as shown')
     raw, mode, backup = read_host()
     result = host_change(raw, new)
     plan = {'on': args.on, 'created': time.time(), 'root': str(root), 'sha256': common.content_hash(raw),
             'mode': mode, 'backup': backup, 'section': new}
     value = common.digest(plan)
     with dr.data_folder(STATE, create=True, private=True) as state:
+        fcntl.flock(state, fcntl.LOCK_EX | fcntl.LOCK_NB)  # never under an apply that is writing the last preview
         dr.atomic_write(state, 'preview.json', json.dumps({'plan': plan, 'digest': value}).encode())
     if args.on:
         print(f'srt: {settings["srt"]}\nsrt version: {settings["version"]}')
@@ -284,12 +292,14 @@ def apply(value, yes):
         if not 0 <= time.time() - plan['created'] <= 3600:
             raise Refusal('preview expired; preview again')
         if plan['on']:
-            # The same path rules again: an hour may have passed, and the yes was for this srt and this command.
+            # The same checks again: an hour may have passed, and the yes was for this srt and this command.
             settings = sp.reading('\n'.join(plan['section']))
             if settings is None:
                 raise Refusal('invalid plan')
             env = run_env.environment()
             find_srt(str(settings['srt']), settings, env)
+            if version_of(settings['srt'], env) != settings['version']:
+                raise Refusal('srt changed its version; preview again')
             check_desktop(settings, root, env)
         with dr.root_folder(create=True) as folder:
             fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -331,13 +341,13 @@ def check():
         find_srt(str(settings['srt']), settings, env)
         version = version_of(settings['srt'], env)
     except Refusal as error:
-        print(str(error) + '\nEvery covered run is refused until /setup delegation records a working srt.')
+        print('\n'.join([str(error), *family_lines({})]) + '\nEvery covered run is refused until /setup delegation records a working srt.')
         return 1
     print(f'srt: {settings["srt"]}, version {version}' + ('' if version == settings['version'] else
           f'; recorded {settings["version"]}, so every covered run is refused until /setup delegation records it again'))
     results = trials(settings, env)
     print('\n'.join(family_lines(results)))
-    failed = any(body is None for body, _ in results.values())
+    failed = version != settings['version'] or any(body is None for body, _ in results.values())
     try:
         check_desktop(settings, root, env)
         print('Antigravity desktop: ' + ('the confirmed command may start outside the sandbox' if settings['desktop'] else

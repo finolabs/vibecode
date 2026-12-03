@@ -111,6 +111,8 @@ READ_DENIED = (
     '.config/vivaldi', '.config/opera',
 )
 
+SYSTEM_GROUPS = {0, 1, 80}  # macOS: wheel, daemon and admin
+
 BYPASS = {'--dangerously-bypass-approvals-and-sandbox', '--yolo'}
 SHELLS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'}
 
@@ -124,11 +126,13 @@ def switched_off():
 
 
 def folders(value):
-    """Literal absolute folders only: no pattern, no relative part, no control character."""
+    """Literal absolute folders only: no pattern, no relative part, and nothing host.md would not read back as it is
+    (a line separator, a space at the end, a comment mark)."""
     result = value.split(', ')
     for folder in result:
         path = Path(folder)
-        if not path.is_absolute() or '..' in path.parts or str(path) != folder:
+        if (not path.is_absolute() or '..' in path.parts or str(path) != folder or not folder.isprintable()
+                or folder != folder.strip() or '<!--' in folder or '-->' in folder):
             raise ValueError('refused folder')
         literal(folder)
     return result
@@ -174,12 +178,14 @@ def reading(text):
 
 
 def malformed(text):
-    """Whether host.md asks for the sandbox in a section `reading` cannot use, so that runs start without it."""
+    """Whether host.md has a Sandbox section that neither `reading` can use nor says off, so that runs start without
+    it."""
     try:
-        asked = load_guard_config.heavy_jobs(text, SECTION)[1].values()
+        heading, entries = load_guard_config.heavy_jobs(text, SECTION)
+        present, off = heading is not None, '- Shared sandbox: off' in entries.values()
     except ValueError:
-        asked = text.splitlines() if re.search(r'^## Sandbox\s*$', text, re.M) else []
-    return reading(text) is None and any(line.startswith('- Shared sandbox: on') for line in asked)
+        present, off = re.search(r'^## Sandbox\s*$', text, re.M) is not None, False
+    return present and not off and reading(text) is None
 
 
 def configuration():
@@ -282,8 +288,9 @@ def bypasses(family, argv):
 
 
 def config_folder(family, argv, env, home):
-    """The config folder this run uses: the explicit one, the default install's, or the one the quota config records
-    for a `claude<suffix>` or `codex<suffix>` command. An unknown command has no folder, so the run is refused."""
+    """The config folder this run uses: the default install's, or one the quota config records, named explicitly or by
+    a `claude<suffix>` or `codex<suffix>` command. Any other is refused: `every_writable` would not know that a run can
+    write there."""
     default = home / DEFAULT_FOLDER[family]
     name = program_name(argv)
     if family == 'antigravity':
@@ -291,6 +298,8 @@ def config_folder(family, argv, env, home):
     explicit = env.get({'claude': 'CLAUDE_CONFIG_DIR', 'codex': 'CODEX_HOME'}[family])
     if name == family:
         folder = Path(explicit) if explicit else default
+        if folder not in installs(family, home):
+            raise ValueError('unknown install')
     elif name and name.startswith(family):
         import quota_probe
         recorded = quota_probe.canonical_config(inventory=True).get(family, {}).get('configs', {})
@@ -344,15 +353,19 @@ def host_folders(family, config, home):
             *([caches / 'claude-cli-nodejs'] if family == 'claude' else [])]
 
 
+def installs(family, home):
+    """The config folders of a family's default install and of those the quota config records."""
+    import quota_probe
+    recorded = quota_probe.canonical_config(inventory=True).get(family, {}).get('configs', {})
+    return [home / DEFAULT_FOLDER[family], *(Path(folder) for folder in recorded.values() if folder)]
+
+
 def every_writable(settings, home, root):
     """What some run inside the sandbox can write on this machine, of any family and recorded install, beside a
     checkout: a program there could have been planted by an earlier run of another family."""
-    import quota_probe
-    installs = [(family, home / name) for family, name in DEFAULT_FOLDER.items()]
-    installs += [(family, Path(folder)) for family, entry in quota_probe.canonical_config(inventory=True).items()
-                 if family in WRITABLE for folder in entry['configs'].values() if folder]
     return [root / 'logs', root / 'state/review-posting', *map(Path, settings['writable']),
-            *dict.fromkeys(path for family, config in installs for path in host_folders(family, config, home))]
+            *dict.fromkeys(path for family in WRITABLE for config in installs(family, home)
+                           for path in host_folders(family, config, home))]
 
 
 def policy(family, config, settings, home, root, found, temporary):
@@ -439,6 +452,25 @@ def check_file(path, package, writable):
     return first, info
 
 
+def protected(path):
+    """Whether no other ordinary user can change a path or a folder above it. On macOS the groups of root and of the
+    admins may: Homebrew's folders, `/Applications` and `/var/run` belong to them, and their members can act as
+    root."""
+    for item in (Path(path), *Path(path).parents):
+        try:
+            info = os.stat(item)
+        except FileNotFoundError:
+            continue
+        others = info.st_mode & 0o022
+        if sys.platform == 'darwin' and info.st_gid in SYSTEM_GROUPS:
+            others &= 0o002
+        if stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and info.st_mode & stat.S_ISVTX:
+            others = 0  # a shared temporary folder: what is in it is checked on its own
+        if others or info.st_uid not in (0, os.getuid()):
+            return False
+    return True
+
+
 def check_programs(names, writable, search):
     """Refuse a search path with a folder a sandboxed run can write, and a program it would find that such a run, or
     another user, could have written."""
@@ -446,13 +478,14 @@ def check_programs(names, writable, search):
         if not os.path.isabs(entry) or any(inside(item, folder) for item in (entry, os.path.realpath(entry))
                                            for folder in writable):
             raise ValueError('a PATH entry is relative or inside a folder a run can write')
+        if not all(map(protected, (entry, os.path.realpath(entry)))):
+            raise ValueError('another user can write a PATH entry')
     for name in names:
         program = shutil.which(name, path=search)
         if program is None or not os.path.isabs(program):
             raise ValueError(f'{Path(name).name} was not found')
         real = os.path.realpath(program)
-        info = os.stat(real)
-        if info.st_uid not in (0, os.getuid()) or info.st_mode & 0o002:
+        if not all(map(protected, (program, real))):
             raise ValueError(f'another user can write {Path(name).name}')
         if any(inside(item, folder) for item in (program, real) for folder in writable):
             raise ValueError(f'{Path(name).name} is inside a folder a run can write')
@@ -470,7 +503,7 @@ def check_srt(path, writable, search):
     programs = ['env', 'bash'] + ([] if sys.platform == 'darwin' else ['bwrap', 'socat', 'rg'])
     if first.startswith(b'#!'):
         words = first[2:].decode().split()
-        if words[0] == '/usr/bin/env' and len(words) == 2:
+        if words[:1] == ['/usr/bin/env'] and len(words) == 2:
             programs.append(words[1])
         elif len(words) == 1:
             programs.append(words[0])
@@ -629,7 +662,9 @@ class Run:
 
 def prepare(family, argv, env):
     """A `Run` to launch behind, or None when the sandbox is off or does not cover this run. A covered run that cannot
-    be wrapped is refused: nothing here judges whether its command line would be safe without the sandbox."""
+    be wrapped is refused: nothing here judges whether its command line would be safe without the sandbox. The confirmed
+    desktop command keeps only the basic variables in `env`: a name approved for Antigravity could choose another
+    program for it to start outside the sandbox."""
     settings = configuration()
     if settings is None:
         return None
@@ -646,6 +681,8 @@ def prepare(family, argv, env):
             check_desktop(settings['desktop'], [*own, *every_writable(settings, home, root)], env.get('PATH', ''))
         except Exception:
             raise Unavailable from None
+        for name in set(env) - {*run_env.BASE_NAMES, 'FNL_METRICS'}:
+            del env[name]
         return None
     if not covers(family, argv):
         return None

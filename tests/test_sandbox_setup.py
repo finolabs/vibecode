@@ -1,5 +1,6 @@
 """The shared sandbox setup (docs/specs/shared-sandbox.md part I and part J test 8), with a fake `srt` and fake agents."""
 import contextlib
+import fcntl
 import io
 import os
 from pathlib import Path
@@ -21,6 +22,10 @@ class SandboxSetupTest(SandboxFixture):
     def setUp(self):
         super().setUp()
         self.host = self.root / 'host.md'
+        # Which agents have a recorded run changes over time; these tests check both words.
+        runs = mock.patch.dict(sp.RECORDED_RUNS, clear=True)
+        runs.start()
+        self.addCleanup(runs.stop)
         (self.bin / 'srt').symlink_to(self.srt)  # as npm installs it
 
     def run_setup(self, *args):
@@ -67,8 +72,14 @@ class SandboxSetupTest(SandboxFixture):
                      f'  {self.home}/.codex/sessions (Codex)\n', f'  {self.home}/.ssh\n', '  github.com\n',
                      '  api.openai.com (Codex)\n', '  pypi.org\n'):
             self.assertEqual(out.count(text), 1, text)
+        self.assertNotIn('May read all the same', out)
         self.assertEqual(self.rows('agent'), [])
         self.assertEqual({tuple(row['args'][3:]) for row in self.rows('srt')}, {(*sp.MARK, '/usr/bin/true')})
+
+    def test_a_preview_shows_what_stays_readable_inside_a_hidden_folder(self):
+        out, _ = self.preview('--on', '--extra-read-denied', str(self.base))
+        shown = out.split('May read all the same, inside those:\n')[1].split('May connect')[0]
+        self.assertIn(f'  {self.worktree}\n', shown)
 
     def test_only_the_confirmed_preview_is_written_and_a_run_then_starts_inside_it(self):
         before = (b'# Host\r\n\r\n```md\r\n## Sandbox\r\n- Shared sandbox: on\r\n```\r\n\r\n## Other\r\n- x\r\n')
@@ -110,8 +121,20 @@ class SandboxSetupTest(SandboxFixture):
         self.host.write_text('## Other\n')
         self.assert_refused('apply', '--digest', digest, '--yes', says='host.md changed')
         self.host.unlink()
+        (self.base / 'version').write_text('0.0.84')
+        self.assert_refused('apply', '--digest', digest, '--yes', says='srt changed its version')
+        (self.base / 'version').write_text(VERSION)
         self.srt.chmod(0o775)
         self.assert_refused('apply', '--digest', digest, '--yes', says='only its owner can write')
+
+    def test_a_preview_never_replaces_one_that_is_being_applied(self):
+        self.preview('--on')
+        plan = self.root / 'state/sandbox-setup/preview.json'
+        before, folder = plan.read_bytes(), os.open(plan.parent, os.O_RDONLY)
+        self.addCleanup(os.close, folder)
+        fcntl.flock(folder, fcntl.LOCK_EX)
+        self.assertEqual(self.run_setup('preview', '--on', '--network', 'pypi.org')[0], 1)
+        self.assertEqual(plan.read_bytes(), before)
 
     def test_two_sections_are_never_edited(self):
         self.config(before='## Sandbox\n\n')
@@ -152,6 +175,8 @@ class SandboxSetupTest(SandboxFixture):
         self.script(self.srt, FAKE_SRT.replace('#!{python}', '#!/usr/bin/env node'))
         self.source['PATH'] = f'{clone}:{self.source["PATH"]}'
         self.assertIn("not nvm's", self.assert_refused('preview', '--on', says='node is inside a git work tree'))
+        self.script(self.srt, '#!\n')
+        self.assert_refused('preview', '--on', says='unknown interpreter')
 
     def test_a_srt_that_refuses_the_policy_or_reports_no_version_is_refused(self):
         (self.base / 'refuse').write_text('')
@@ -163,6 +188,9 @@ class SandboxSetupTest(SandboxFixture):
         for args, says in ((('--network', '*.example.com'), 'literal host'), (('--network', 'github.com'), 'pushing stays'),
                            (('--extra-writable', '/*'), 'literal absolute'), (('--extra-read-denied', '~/x'), 'literal absolute'),
                            (('--extra-writable', '/a, /b'), 'literal absolute'),
+                           # What host.md would read back as something else.
+                           *((('--extra-read-denied', f'/a{text}'), 'literal absolute')
+                             for text in (' ', '\u2028## Other', '\x85- x', '\xa0', '<!--b', '-->b')),
                            (('--extra-writable', str(self.home)), 'writable path too wide')):
             with self.subTest(args=args):
                 self.assert_refused('preview', '--on', *args, says=says)
@@ -208,6 +236,9 @@ class SandboxSetupTest(SandboxFixture):
         code, out, _ = self.run_setup('check')
         self.assertEqual(code, 1)
         self.assertIn('not valid, so runs start without it', out)
+        for text, code in (('## Sandbox\n', 1), ('## Sandbox\n- Shared sandbx: on\n', 1), ('## Sandbox\n- Shared sandbox: off\n', 0)):
+            self.host.write_text(text)
+            self.assertEqual(self.run_setup('check')[0], code, text)
         self.config()
         code, out, _ = self.run_setup('check')
         self.assertEqual(code, 0, out)
@@ -222,10 +253,15 @@ class SandboxSetupTest(SandboxFixture):
         self.assertEqual(code, 1)
         self.assertIn(f'version 0.0.84; recorded {VERSION}', out)
         self.assertIn('Codex: every run would be refused: srt changed', out)
+        with mock.patch.dict(sandbox_setup.COMMANDS, {name: 'absent-' + name for name in sandbox_setup.COMMANDS}):
+            code, out, _ = self.run_setup('check')
+        self.assertEqual(code, 1)
+        self.assertIn('Codex: no dry run (absent-codex is not on PATH, or srt could not run); real run: unverified\n', out)
         self.srt.chmod(0o775)
         code, out, _ = self.run_setup('check')
         self.assertEqual(code, 1)
         self.assertIn('Every covered run is refused', out)
+        self.assertIn('real run: unverified', out)
         self.source['FNL_SHARED_SANDBOX'] = 'off'
         self.assertEqual(self.run_setup('check'), (0, 'shared sandbox: off (FNL_SHARED_SANDBOX=off)\n', ''))
 
@@ -246,6 +282,9 @@ class SandboxSetupTest(SandboxFixture):
         (self.agybird / 'desktop.mjs').unlink()
         self.assertIn('Antigravity desktop command is missing', row()[1][1])
         self.srt.chmod(0o775)
+        self.assertIn('recorded srt is missing', row()[1][1])
+        self.assertIn('codex unverified', row()[1][1])
+        self.script(self.srt, '#!\n')
         self.assertIn('recorded srt is missing', row()[1][1])
         with mock.patch.object(sp, 'PLATFORMS', ()):
             self.assertIn('refused on this platform', row()[1][1])
