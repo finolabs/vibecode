@@ -5,6 +5,9 @@ The child's stdin is always closed (`/dev/null`): briefs travel in argv, never o
 
 After the child exits, when FNL_DISPATCH_ID holds a valid dispatch id, it appends one `ended` line (id, time, exit
 code or `load_guard`) to the dispatch ledger; any failure there is silent.
+
+With the opt-in shared sandbox on (`sandbox_policy.py`), a covered child runs inside `srt` or is refused. An
+argument that turns a host's own sandbox off is refused for every run outside it.
 """
 import argparse
 import os
@@ -20,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data_root as dr
 import load_guard_config
 import run_env
+import sandbox_policy
 
 REFUSED = 125
 
@@ -220,11 +224,18 @@ def main():
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     argv = args.command[1:] if args.command[:1] == ['--'] else args.command
+    sandbox = None
     try:
         if not argv:
             raise ValueError('missing command')
         env = environment(args.family, config_dir=args.claude_config_dir, codex_home=args.codex_home)
         prepare_logs()
+        sandbox = sandbox_policy.prepare(args.family, argv, env)
+        if sandbox is not None:
+            argv = [*sandbox.prefix, *argv]
+            env.update(sandbox.env)
+        elif sandbox_policy.bypasses(args.family, argv):
+            raise ValueError('bypass outside the shared sandbox')
         # The brief travels in argv; a piped stdin that never closes makes `codex exec` wait for EOF forever.
         guard = load_guard_config.configuration()
         stopped = False
@@ -238,9 +249,15 @@ def main():
         if stopped:
             return 1
         return code if 0 <= code <= 255 and code != REFUSED else 1
+    except sandbox_policy.Unavailable:
+        print(sandbox_policy.UNAVAILABLE, file=sys.stderr)
+        return REFUSED
     except (OSError, ValueError, UnicodeError):
         print('delegate_env: refused', file=sys.stderr)
         return REFUSED
+    finally:
+        if sandbox is not None:
+            sandbox.close()
 
 
 if __name__ == '__main__':
