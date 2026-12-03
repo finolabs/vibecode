@@ -340,6 +340,10 @@ class SharedSandboxTest(SandboxFixture):
         other.mkdir(mode=0o700)
         self.assert_refused(*self.codex(), options=('--codex-home', str(other)))
         self.assert_refused('claude', '-p', family='claude', options=('--claude-config-dir', str(other)))
+        # A named install with another home: the policy would be for one and the child would use the other.
+        for folder, code in ((self.home / '.codex', 125), (finos, 3)):
+            self.assertEqual(self.run_wrapper(str(self.bin / 'codexfinos'), 'exec',
+                                              options=('--codex-home', str(folder)))[0], code)
 
     def test_a_listed_push_host_is_never_allowed(self):
         self.config('- Network: github.com, www.github.com, ssh.github.com, pypi.org\n')
@@ -635,6 +639,63 @@ class SharedSandboxTest(SandboxFixture):
         desktop.rename(moved)
         desktop.symlink_to(moved)
         self.assert_refused(*command, family='antigravity')
+
+    def test_code_a_recorded_script_loads_is_checked_too(self):
+        desktop = self.agybird / 'desktop.mjs'
+        self.config(f'- Antigravity desktop: {self.bin}/node, {desktop}\n')
+        outside = self.base / 'elsewhere.mjs'
+        outside.write_text('')
+        for folder, run in ((self.agybird / 'lib', lambda: self.assert_refused(str(self.bin / 'node'), str(desktop),
+                                                                              family='antigravity')),
+                            (self.srt.parent / 'lib', self.assert_refused)):
+            folder.mkdir()
+            module = folder / 'module.mjs'
+            module.write_text('')
+            for change in (lambda: module.chmod(0o664), lambda: folder.chmod(0o775),
+                           lambda: (module.unlink(), module.symlink_to(outside))):
+                with self.subTest(folder=folder):
+                    change()
+                    run()
+                    folder.chmod(0o755)
+                    if not module.is_symlink():
+                        module.chmod(0o644)
+            module.unlink()
+            module.symlink_to(folder.parent / ('srt' if folder.parent == self.srt.parent else 'desktop.mjs'))
+        self.assertEqual(self.run_wrapper(str(self.bin / 'node'), str(desktop), family='antigravity'), (3, ''))
+        self.policy()
+
+    def test_every_link_on_the_way_to_a_program_counts(self):
+        self.config()
+        real = self.source['PATH']
+        shared = self.base / 'shared'
+        shared.mkdir()
+        (shared / 'bin').symlink_to(self.bin)
+        (self.base / 'alias').symlink_to(shared / 'bin')
+        self.source['PATH'] = f'{self.base}/alias:{real}'
+        self.policy()
+        # The link in the middle lies where a run can write, though both ends do not.
+        self.config(f'- Extra writable: {shared}\n')
+        self.assert_refused()
+        self.config()
+        # A root-owned shared folder, as /tmp is: another user's link, and a name that is still free.
+        lstat, owner = os.lstat, [os.getuid()]
+
+        def seen(path, **kwargs):
+            info = lstat(path, **kwargs)
+            fields = list(info)
+            if Path(path) == shared:
+                fields[0], fields[4] = stat.S_IFDIR | 0o1777, 0
+            elif Path(path) == shared / 'bin':
+                fields[4] = owner[0]
+            return os.stat_result(fields)
+        with mock.patch.object(sp.os, 'lstat', side_effect=seen):
+            self.assertEqual(sp.steps(f'{self.base}/alias'), [f'{self.base}/alias', f'{shared}/bin', str(self.bin)])
+            owner[0] += 1
+            with self.assertRaises(ValueError):
+                sp.steps(f'{self.base}/alias')
+            with self.assertRaises(ValueError):
+                sp.steps(f'{shared}/free/bin')
+        self.assertEqual(sp.steps(f'{shared}/free/bin'), [f'{shared}/free/bin'])
 
     def test_a_program_another_familys_run_could_plant_is_not_run(self):
         self.config()

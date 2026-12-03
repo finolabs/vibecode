@@ -232,7 +232,8 @@ class SandboxSetupTest(SandboxFixture):
         code, out, _ = self.run_setup('check')
         self.assertEqual(code, 1)
         self.assertIn('not valid, so runs start without it', out)
-        for text, code in (('## Sandbox\n', 1), ('## Sandbox\n- Shared sandbx: on\n', 1), ('## Sandbox\n- Shared sandbox: off\n', 0)):
+        for text, code in (('## Sandbox\n', 1), ('## Sandbox\n- Shared sandbx: on\n', 1), ('## Sandbox\n- Shared sandbox: off\n', 0),
+                           ('## Sandbox\n- Shared sandbox: on\n- Shared sandbox: off\n', 1)):
             self.host.write_text(text)
             self.assertEqual(self.run_setup('check')[0], code, text)
         self.config()
@@ -252,7 +253,22 @@ class SandboxSetupTest(SandboxFixture):
         with mock.patch.dict(sandbox_setup.COMMANDS, {name: 'absent-' + name for name in sandbox_setup.COMMANDS}):
             code, out, _ = self.run_setup('check')
         self.assertEqual(code, 1)
-        self.assertIn('Codex: no dry run (absent-codex is not on PATH, or srt could not run); real run: unverified\n', out)
+        self.assertIn('Codex: no dry run; real run: unverified\n', out)
+        self.assertIn('no policy was tried', out)
+        # With the right version, nothing tried is still not a pass; a recorded install of its own name is tried.
+        (self.base / 'version').write_text(VERSION)
+        absent = mock.patch.dict(sandbox_setup.COMMANDS, {name: 'absent-' + name for name in sandbox_setup.COMMANDS})
+        with absent:
+            self.assertEqual(self.run_setup('check')[0], 1)
+            self.config(before='## Quota probe\n\n- Quota probe: on\n- Date: 2026-12-03\n- Agents: codex\n'
+                               f'- Codex home: default: {self.home}/.codex\n- Codex home: finos: {self.home}/.codex-finos\n\n')
+            code, out, _ = self.run_setup('check')
+            self.assertEqual(code, 0, out)
+            self.assertIn('Codex finos: dry run passed; real run: unverified\n', out)
+            (self.home / '.codex-finos').chmod(0o777)
+            code, out, _ = self.run_setup('check')
+            self.assertEqual(code, 1)
+            self.assertIn('Codex finos: every run would be refused', out)
         self.srt.chmod(0o775)
         code, out, _ = self.run_setup('check')
         self.assertEqual(code, 1)
