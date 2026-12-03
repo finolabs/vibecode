@@ -78,3 +78,4 @@ Checked every pull request from 436 through 454 against the current files. Where
 - 414: an approved project setting is specific to a checkout. A separate clone without it reads the user scope.
 - Revisit the low-risk lane evaluation in `evals/quality-review-gate-low-risk-lane/` against review kinds.
 - `afk.py check` reads a brief's prose as commands, so a sentence such as "...; security approved" answers `floor`. The advisor text says to reword it (454).
+- Since 2026-12-03 every `pull_request_target` run of this repository's `Merge check` workflow ends in `startup_failure`, with no change to its triggers; the cause is not established. The `workflow_run` and `issue_comment` triggers still post the status, so it is late, not missing, after a push.
