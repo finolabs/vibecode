@@ -26,7 +26,7 @@ Rule 2. Design: `docs/specs/review-carry.md` in the plugin's repository. When th
 
 - have two parents, the second already in the pull request's base branch;
 - equal the merge git computes from them, byte for byte. The one exception is a conflict in the root `CHANGELOG.md` alone whose `## [Unreleased]` section keeps exactly both sides' entries, each in its group and in order;
-- bring no change to a code or instruction file the pull request also changed (the changelog aside; docs may change on both sides).
+- bring no change to a code or instruction file the pull request also changed (the changelog aside; docs that are regular, non-executable files may change on both sides, `.txt` files excepted).
 
 The newest head with a marker of a kind decides that kind, so an older `APPROVE` never outvotes a newer `REWORK`. Hosted checks must have passed on the current head, at least one with `SUCCESS`, and no local receipt stands in: the review never saw the merged tree. Independence reads the posting record of the head the marker names, and the current head must be bound like any other. Nothing carries with `--fallback-family` or for an author without write access, and an owner's approving review stays bound to its head. The ok line ends with `carried over N base merge(s)`; a `note  no review carries past <commit>: <reason>` line says why the walk stopped. Any doubt means a new review.
 

@@ -133,6 +133,14 @@ class WalkTest(Repository):
         self.commit({"docs/guide.md": self.read("docs/guide.md").replace("step two\n", "step 2\n").replace("step 27\n", "step x\n")}, "main")
         self.assert_carries(self.merge(), reviewed)
 
+    def test_executable_documentation_changed_by_both_sides_stops(self):
+        self.git("switch", "-q", "work")
+        (self.repo / "docs/guide.md").chmod(0o755)
+        self.commit({"docs/guide.md": self.read("docs/guide.md").replace("step 2\n", "step two\n")})
+        self.git("switch", "-q", "main")
+        self.commit({"docs/guide.md": self.read("docs/guide.md").replace("step 27\n", "step x\n")})
+        self.assert_stops("both sides changed the same code", self.merge())
+
     def test_an_edit_in_the_merge_stops(self):
         self.commit({"other.py": "changed\n"}, "main")
         for files in ({"code.py": "rewritten\n"}, {"extra.py": "new\n"}, {"docs/guide.md": "x\n"}):
@@ -448,6 +456,21 @@ class WiringTest(Repository):
         os.chdir(self.repo)
         self.assertEqual(mc.carry_heads({"headRefOid": head, "baseRefOid": base}), ([head, self.reviewed], None))
         self.assertEqual(mc.carry_heads({"headRefOid": head})[0], [head])
+
+    def test_a_text_file_changed_by_both_sides_stops(self):
+        for name, carries in (("docs/guide.md", True), ("requirements.txt", False)):
+            with self.subTest(name=name):
+                self.setUp()
+                lines = [f"package{n}==1\n" for n in range(30)]
+                self.commit({name: "".join(lines)}, "main")
+                self.git("switch", "-q", "work")
+                self.git("merge", "-q", "-m", "Start", "main")
+                ours = self.commit({name: "".join(["ours==2\n", *lines[1:]])})
+                base = self.commit({name: "".join([*lines[:-1], "theirs==2\n"])}, "main")
+                head = self.merge()
+                with patch.object(Path, "cwd", return_value=self.repo):
+                    heads = mc.carry_heads({"headRefOid": head, "baseRefOid": base})[0]
+                self.assertEqual(heads[:2], [head, ours] if carries else [head])
 
     def test_the_hosted_workflow_has_the_history_and_runs_only_the_default_branch(self):
         text = (SCRIPT.parents[3] / ".github/workflows/merge-check.yml").read_text()

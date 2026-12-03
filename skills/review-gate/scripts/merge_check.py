@@ -863,8 +863,10 @@ def at_head(families, named, head):
 def carry_heads(pr):
     """The heads a review of `pr` may name, from the clone in the working folder (`review_carry.carried_heads`)."""
     import review_carry
-    return review_carry.carried_heads(Path.cwd(), pr["headRefOid"], pr.get("baseRefOid"),
-                                      lambda name: "docs" in path_class(name)[1])
+
+    def is_docs(name):  # a .txt file can be a tool's input (requirements.txt, CMakeLists.txt)
+        return "docs" in path_class(name)[1] and not name.casefold().endswith(".txt")
+    return review_carry.carried_heads(Path.cwd(), pr["headRefOid"], pr.get("baseRefOid"), is_docs)
 
 
 def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, families=None, local_receipt=None,

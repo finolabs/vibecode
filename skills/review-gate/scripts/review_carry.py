@@ -67,6 +67,11 @@ class Objects:
         return {os.fsdecode(name) for name in
                 self.run("diff-tree", "-r", "-z", "--name-only", "--no-renames", old, new)[1].split(b"\0") if name}
 
+    def is_plain(self, tree, name):
+        """Whether `name` is a regular, non-executable file of `tree`, or not there at all."""
+        entry = self.run("ls-tree", "-z", "--full-tree", tree, "--", f":(literal){name}")[1]
+        return not entry or entry.startswith(b"100644 blob ")
+
     def changelog(self, tree):
         entry = self.run("ls-tree", "-z", tree, "--", CHANGELOG)[1]
         match = re.fullmatch(rb"100644 blob ([0-9a-f]{40})\tCHANGELOG\.md\0", entry)
@@ -160,7 +165,7 @@ def previous_head(git, commit, base, is_docs):
         if not keeps_both(*(git.changelog(side) for side in (bases[0], ours, theirs, commit))):
             raise Stop("CHANGELOG.md does not keep exactly both sides' entries")
     shared = (git.changed(bases[0], ours) & git.changed(bases[0], theirs)) - {CHANGELOG}
-    if not all(is_docs(name) for name in shared):
+    if not all(is_docs(name) and all(git.is_plain(tree, name) for tree in (bases[0], ours, theirs, commit)) for name in shared):
         raise Stop("both sides changed the same code or instruction file")
     return ours
 
