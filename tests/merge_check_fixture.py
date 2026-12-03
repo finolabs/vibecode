@@ -1,0 +1,232 @@
+"""Shared fixtures of the test_merge_check* modules: the loaded script, pull requests and a fake gh."""
+
+import base64
+import importlib.util
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent.parent / "skills/review-gate/scripts/merge_check.py"
+spec = importlib.util.spec_from_file_location("merge_check", SCRIPT)
+mc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mc)
+
+HEAD = "a" * 40
+OLD = "b" * 40
+WRITERS = {"owner", "bot-reviewer"}
+
+
+def marker(kind, verdict, head=HEAD):
+    return f"<!-- fnl-review kind={kind} head={head} verdict={verdict} -->"
+
+
+def comment(body, who="owner", at="2026-11-02T01:00:00Z", edited=False, cid=None):
+    """A pull request comment; its URL carries a number derived from its content unless `cid` names one."""
+    import hashlib
+    cid = cid or int(hashlib.sha256(f"{body}|{who}|{at}".encode()).hexdigest()[:12], 16) + 1
+    return {"author": {"login": who}, "body": body, "createdAt": at, "includesCreatedEdit": edited,
+            "url": f"https://github.com/acme/demo/pull/7#issuecomment-{cid}"}
+
+
+def review(state, who="owner", oid=HEAD, at="2026-11-02T02:00:00Z"):
+    return {"author": {"login": who}, "state": state, "commit": {"oid": oid}, "submittedAt": at}
+
+
+def pr(comments=None, reviews=None, author="owner", checks=None, merge_state="CLEAN", body=""):
+    if comments is None:
+        comments = reviewed("codex")
+    return {
+        "state": "OPEN", "headRefOid": HEAD, "author": {"login": author},
+        "comments": comments, "reviews": reviews or [],
+        "statusCheckRollup": checks if checks is not None else [{"name": "validate", "conclusion": "SUCCESS"}],
+        "mergeStateStatus": merge_state, "body": body,
+    }
+
+
+def reviewed(code, security=None):
+    """Code and security APPROVE markers whose second line names the reviewing family (routing-resolver.md 9)."""
+    return [comment(marker("code", "APPROVE") + f"\nReviewer: {code} model=synthetic\nreport"),
+            comment(marker("security", "APPROVE") + f"\nReviewer: {security or code} model=synthetic\nreport")]
+
+
+class Posted(dict):
+    """Stand-in for `review_route.posted_reviews`: every comment that names a family in `families` was recorded by a
+    dispatch of its own of that family, with no recorded model. Real records are a plain dict."""
+    def __init__(self, families):
+        super().__init__()
+        self.families = frozenset(families)
+
+    def get(self, key, default=None):
+        cid, family = key
+        return (None, f"d-{family}-{cid}") if family in self.families else default
+
+    def __eq__(self, other):
+        return isinstance(other, Posted) and self.families == other.families
+
+
+def fam(*authors, posted=()):
+    """`independent_families`' answer: the verified author families, the families with a posting record and the
+    posted reviews each counted marker is tied to."""
+    return {"authors": tuple(authors), "posted": set(posted), "reviews": Posted(posted)}
+
+
+def ev(lines, current=None, configured=None):
+    """A `quota_probe.live_evidence` snapshot from status-line fixtures: each fresh reading line is a cached entry with
+    a successful backoff record, a marker line a rate-limit marker, a "no plan limits" line a `no-limits` record.
+    `configured`: {agent: labels} the config records; None takes the agents and labels the lines name."""
+    from datetime import datetime, timezone, timedelta
+    import quota_probe as qp
+    current = current or datetime.now(timezone.utc)
+    cache, backoffs, markers, unlimited = {}, {}, {}, []
+    for line in lines:
+        marked = qp.MARKED.fullmatch(line)
+        if marked:
+            markers[marked[1]] = marked[2]
+            continue
+        free = qp.UNLIMITED.fullmatch(line)
+        if free:
+            unlimited.append(free[1])
+            continue
+        match = qp.READING.fullmatch(line)
+        if not match or "unverified" in line or "reset passed" in line:
+            continue
+        groups = []
+        for part in re.sub(r"; weekly floor \d+%", "", match[4]).split("; "):
+            pool = qp.POOL.fullmatch(part)
+            if not pool:
+                groups = None
+                break
+            groups.append({"name": pool[1], "window": pool[2], "remaining_fraction": float(pool[3]) / 100,
+                           "reset_time": pool[4]})
+        if groups:
+            cache.setdefault(match[1], {})[match[2]] = {"measured": match[3], "groups": groups}
+            backoffs.setdefault(match[1], {})[match[2]] = {"retry_after": match[3], "error": ""}
+    for label in unlimited:
+        backoffs.setdefault("claude", {})[label] = {"retry_after": current.isoformat(), "error": "no-limits"}
+    if configured is None:
+        configured = {agent: set(labels) for agent, labels in cache.items()}
+    configs = {("agy" if agent == "antigravity" else agent): {"configs": dict.fromkeys(labels)}
+               for agent, labels in configured.items()}
+    return {"current": current, "configs": configs, "cache": cache, "backoffs": backoffs, "markers": markers,
+            "config_changed": current - timedelta(hours=1)}
+
+
+def out_from(lines, current=None, configured=None, text=None, kinds=("code", "security"), authors=None):
+    """`merge_check.out_families` over the live evidence `ev` builds from status-line fixtures."""
+    return mc.out_families(ev(lines, current, configured), text=text, kinds=kinds)
+
+
+def recorded(data):
+    """Every comment of `data` recorded by its own dispatch of the family and model its second line names."""
+    reviews = {}
+    for item in data["comments"]:
+        second = ((item.get("body") or "").split("\n") + [""])[1]
+        family = mc.reviewer_family(second)
+        model, _ = mc.marker_model(second)
+        if family:
+            reviews[(mc.comment_id(item), family)] = (model, f"d{mc.comment_id(item)}")
+    return reviews
+
+
+def run(data):
+    return mc.evaluate(data, lambda who: who in WRITERS, adopted=False)
+
+
+BASE = "d" * 40
+FAKE_GH = """#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+if args[0] == 'pr':
+    data = json.loads(@PR@)
+    data['baseRefOid'] = os.environ.get('FAKE_BASE', 'd' * 40)
+    print(json.dumps(data))
+elif args[0] == 'api' and '/compare/' in args[1]:
+    files = [{'filename': name, 'status': 'modified'} for name in os.environ['FAKE_FILES'].split(',')]
+    print(json.dumps({'merge_base_commit': {'sha': 'c' * 40}, 'files': files}))
+elif args[0] == 'api' and '/git/trees/' in args[1]:
+    modes = os.environ.get('FAKE_MODES', '')
+    override = dict(item.split('=', 1) for item in modes.split(',') if '=' in item)
+    tree = [{'path': name, 'type': 'blob', 'mode': override.get(name, '100644')}
+            for name in os.environ['FAKE_FILES'].split(',')]
+    print(json.dumps({'tree': tree, 'truncated': modes == 'truncated'}))
+elif args[0] == 'api' and '/contents/' in args[-1]:
+    endpoint = args[-1]
+    if len(args) > 2:  # the low-risk lane reads raw manifest content
+        print(json.dumps({'name': 'demo', 'version': '1' if 'c' * 40 in endpoint else '2'}))
+    else:
+        entries = json.loads(@CONTENTS@)
+        entry = entries.get(endpoint, {'error': 'gh: Not Found (HTTP 404)'})
+        if isinstance(entry, dict) and 'error' in entry:
+            sys.stderr.write(entry['error']); sys.exit(1)
+        print(json.dumps(entry))
+elif args[0] == 'api':
+    who = args[1].split('/')[4]
+    if who == 'owner':
+        print('admin')
+    elif who == 'broken':
+        sys.stderr.write('HTTP 502: Bad Gateway'); sys.exit(1)
+    else:
+        sys.stderr.write('gh: Not Found (HTTP 404)'); sys.exit(1)
+else:
+    sys.exit(1)
+"""
+
+
+ADOPTED = "# Demo\n\n## Agent skills\n\nPull requests follow `review-gate`.\n"
+ROUTED = "Summary\n<!-- fnl-router depth=NORMAL trigger=none -->\n"
+
+
+def contents_file(content):
+    raw = content if isinstance(content, bytes) else content.encode("utf-8")
+    return {"type": "file", "size": len(raw), "encoding": "base64",
+            "content": base64.encodebytes(raw).decode("ascii")}
+
+
+def run_cli(data, *extra, files="CHANGELOG.md", base_files=None, base=None, head_files=None, cwd=None, modes=""):
+    """Serve base/head contents through fake gh; run without creating any git repository.
+
+    Strings/bytes become file responses, dictionaries model API responses or errors,
+    and an absent key (or None) serves a clean 404.
+    """
+    contents = {}
+    for ref, entries in ((BASE, base_files or {}), (HEAD, head_files or {})):
+        for path, content in entries.items():
+            if content is not None:
+                contents[f"repos/acme/demo/contents/{path}?ref={ref}"] = (
+                    contents_file(content) if isinstance(content, (str, bytes)) else content)
+    with tempfile.TemporaryDirectory() as tmp:
+        bin_dir = Path(tmp) / "bin"
+        bin_dir.mkdir()
+        fake = bin_dir / "gh"
+        fake.write_text(FAKE_GH.replace("#!/usr/bin/env python3", "#!" + sys.executable).replace("@PR@", json.dumps(json.dumps(data)))
+                        .replace("@CONTENTS@", json.dumps(json.dumps(contents))))
+        fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+        env = {"PATH": f"{bin_dir}{os.pathsep}{os.defpath}", "FAKE_FILES": files,
+               "FAKE_BASE": BASE if base is None else base, "GIT_CEILING_DIRECTORIES": tmp,
+               "FAKE_MODES": modes}
+        return subprocess.run([sys.executable, "-I", str(SCRIPT), "7", "--repo", "acme/demo", *extra],
+                              capture_output=True, text=True, env=env, cwd=cwd or tmp)
+
+
+RECORDED_FALLBACK = "## Reviews\n- Rework limit: 3\n- Same-family security fallback: yes (2026-11-17)\n"
+
+
+def files(*names, status="modified"):
+    return [{"filename": name, "status": status} for name in names]
+
+
+def no_read(path, side):
+    raise AssertionError(f"read {path} at {side}")
+
+
+def regular(path, side):
+    return "100644"
+
+
+def kinds_of(entries, read, mode=regular):
+    return mc.required_kinds(entries, read, mode)
