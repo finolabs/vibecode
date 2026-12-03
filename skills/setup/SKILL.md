@@ -15,7 +15,7 @@ Show `host.md` (local settings) and data root (settings/records folder) before a
 | `<feature>` | `references/features/<feature>.md` (menu below); another word: list these words, stop |
 | `add <x>` / `check` | no alias; say: "The syntax is now `/setup <x>`." (`check`: `/setup doctor`); stop |
 | `instructions` | `references/instructions/procedure.md` |
-| `doctor` | `references/check.md` (changes no setting), then stop |
+| `doctor` | `references/check.md`, then stop |
 | `scan` / `mode [args]` | `references/scan.md` / `references/mode.md` |
 
 A plain sentence selects, never answers a consent question; "install everything" grants nothing. Ambiguous: one clarifying question, core, never several features at once. Codex forwarding is unverified; use sentences. User invocation: Claude Code enforced; otherwise advisory.
