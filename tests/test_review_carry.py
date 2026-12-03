@@ -256,7 +256,8 @@ class WalkTest(Repository):
 
     def tree_with_an_empty_folder(self, commit):
         """`commit` again, with an empty subtree no file list shows."""
-        empty = self.git("hash-object", "-t", "tree", "-w", "--stdin")
+        empty = subprocess.run(["git", "hash-object", "-t", "tree", "-w", "--stdin"], cwd=self.repo, env=self.env, input="",
+                               capture_output=True, text=True, check=True).stdout.strip()
         listing = self.git("ls-tree", commit) + f"\n040000 tree {empty}\tzz-empty\n"
         done = subprocess.run(["git", "mktree"], cwd=self.repo, env=self.env, input=listing, capture_output=True, text=True, check=True)
         parents = [word for parent in self.git("rev-list", "--parents", "-n1", commit).split()[1:] for word in ("-p", parent)]
