@@ -570,7 +570,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
     def test_the_enforcer_list_names_the_away_and_review_enforcers(self):
         # Frozen here since afk.py's own copy went with `strict` (docs/specs/afk-one-mode.md).
         self.assertLessEqual({"afk.py", "away_lease.py", "afk_stop_hook.py", "afk_permit_hook.py", "merge_check.py",
-                              "afk_overlay.py", "project_store.py"}, mc.ENFORCERS)
+                              "afk_overlay.py", "project_store.py", "review_carry.py"}, mc.ENFORCERS)
 
     def test_cli_needs_independent(self):
         import contextlib

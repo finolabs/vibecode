@@ -729,7 +729,7 @@
         {
           "id": "0.3.6/compaction-nudge-auto",
           "kind": "setup",
-          "text": "On Claude Code with /autocompact auto or no number saved, the compaction nudge now assumes 400K, unless your window is smaller or CLAUDE_AUTOCOMPACT_PCT_OVERRIDE is set, so it can come early. To set your own number, use /autocompact <tokens> or /setup compaction.",
+          "text": "With no compaction number saved (or auto), the Claude Code nudge now assumes 400K, unless your window is smaller or a percent override is set. Set one with /autocompact <tokens> or /setup compaction.",
           "setup": "/setup compaction"
         },
         {
