@@ -209,6 +209,12 @@ def out_of_quota(lines, agent):
         return False
 
 
+def reviews_every_author(agent, kind, model):
+    """A security review by Fable or Mythos counts whoever wrote the change (docs/specs/security-review-models.md)."""
+    import review_route
+    return kind == "security-review" and review_route.any_author_security(family(agent), model)
+
+
 def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, kind="implement", retry=False):
     if kind not in am.KINDS + EXTRA_KINDS:
         raise ValueError("kind")
@@ -230,7 +236,7 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
             reason = f"unreachable from {own}"
         elif (picked := chosen_model(quota_lines, agent, entry, kind, work_type, level, retry))[0] is None:
             reason = picked[1]
-        elif author is not None and family(agent) == author:
+        elif author is not None and family(agent) == author and not reviews_every_author(agent, kind, picked[0][1][0]):
             reason = "author family"
         else:
             chosen = picked[0]

@@ -35,6 +35,29 @@ class IndependentMergeTest(unittest.TestCase):
         self.assertIn("BLOCK independent code review: same family as the pull request author", lines)
         self.assertTrue(self.evaluate(fam("claude", "antigravity", posted={"codex"}))[0])
 
+    def test_fable_and_mythos_review_security_for_every_author(self):
+        # docs/specs/security-review-models.md
+        def run(model, recorded="same", kind="security", authors=("claude",), family="claude"):
+            other = {"code": "security", "security": "code"}[kind]
+            mine = comment(marker(kind, "APPROVE") + f"\nReviewer: {family}" + (f" model={model}" if model else ""), cid=1)
+            data = pr(comments=[mine, comment(marker(other, "APPROVE") + "\nReviewer: antigravity", cid=2)])
+            families = {"authors": authors, "posted": {family, "antigravity"}, "reviews": {
+                (1, family): (model if recorded == "same" else recorded, "d-1"), (2, "antigravity"): (None, "d-2")}}
+            return self.evaluate(families, data)
+        for model in ("claude-fable-5-2", "claude-mythos-5-2", "claude-fable-6"):
+            for authors in (("claude",), ("claude", "codex")):
+                ok, lines = run(model, authors=authors)
+                self.assertTrue(ok, lines)
+                self.assertIn(f"ok    independent security review: {model} reviews every author", lines)
+        refused = [run("claude-opus-5-5"), run("claude-sonnet-5-5"), run("fable"), run("claude-fable-5-2x"),
+                   run("claude-fable-5-2", recorded=None), run(None, recorded="claude-fable-5-2"),
+                   run("claude-fable-5-2", kind="code"),
+                   run("claude-fable-5-2", authors=("codex",), family="codex")]
+        for ok, lines in refused:
+            self.assertFalse(ok)
+            self.assertTrue(any(line.endswith("same family as the pull request author") for line in lines), lines)
+        self.assertFalse(run("claude-fable-5-2", recorded="claude-opus-5-5")[0])
+
     def test_an_ambiguous_model_field_refuses(self):
         # Round-4 review of PR 418: one valid `model=` field or none; a malformed or repeated one refuses.
         for second in ("Reviewer: codex model=a model=b", "Reviewer: codex model=", "Reviewer: codex model=-x",

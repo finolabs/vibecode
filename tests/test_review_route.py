@@ -232,6 +232,24 @@ class RouteTest(unittest.TestCase):
         self.assertTrue(all(reason.endswith("-one-run-two-comments")
                             for _, _, reason in self.pick(text, kinds=("code", "security"))))
 
+    def test_a_security_role_with_fable_or_mythos_stays_with_the_author_family(self):
+        # docs/specs/security-review-models.md
+        def rows(rule, level=4, lines=()):
+            text = host() + ("## Assignment matrix\n\n- Consent: yes (2026-12-03)\n- Judge: host\n"
+                             "- codex: levels 1-5; roles code-review\n"
+                             f"- claudework: levels 1-5; {rule}roles security-review\n")
+            return route.route("claude", text, list(lines), level=level)
+        for model in ("claude-mythos-5-2", "claude-fable-5-2"):
+            self.assertEqual(rows(f"models {model} for security-review, levels 4-5; "),
+                             [("codex", "headless", "assigned"), ("claude", "agent", "assigned-any-author")])
+        hard = "models claude-mythos-5-2 for security-review, levels 4-5; "
+        now = qp.now()
+        spent = [f"Quota claude/work: measured {qp.stamp(now)}; week-all weekly: 3% remaining, "
+                 f"resets {qp.stamp(now + timedelta(hours=1))}"]
+        for found in (rows(hard, level=3), rows(hard, level=None), rows(hard, lines=spent), rows(""),
+                      rows("model claude-opus-5-5; "), rows("models claude-fable-5-2 for code-review; ")):
+            self.assertEqual(found[1][0], "codex", found)
+
     def test_same_family_fresh_context_disclosure(self):
         rows = self.pick(host(("claude",)))
         self.assertEqual({r[0] for r in rows}, {"claude"})

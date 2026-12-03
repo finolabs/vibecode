@@ -642,6 +642,32 @@ def printed_model(family, model):
     return REVIEW_CELL if model is None or EXCLUDED_MODEL.search(model) else model
 
 
+# Claude's strongest models review security whatever family or model wrote the change, themselves included (owner
+# decision, 03/12/2026; docs/specs/security-review-models.md). Full model ids only: an alias can move.
+ANY_AUTHOR_SECURITY = re.compile(r"claude-(?:fable|mythos)-[0-9]+(?:-[0-9]+)*")
+
+
+def any_author_security(family, model):
+    """Whether a security review by this family's `model` counts for every author."""
+    return family == "claude" and isinstance(model, str) and ANY_AUTHOR_SECURITY.fullmatch(model) is not None
+
+
+def any_author_holder(text, lines, level=None, configured=None):
+    """Whether the matrix line that holds the `security-review` role runs such a model at `level` on an install with
+    quota left (neither out nor held back by its weekly floor)."""
+    matrix = am.parse(text)
+    agent = matrix.roles.get("security-review") if config.usable(matrix) else None
+    if agent is None:
+        return False
+    entry, family = matrix.agents[agent], config.family_of(agent)
+    if level is not None and not entry["levels"][0] <= level <= entry["levels"][1]:
+        return False
+    model = review_options(family, entry, "security-review", level=level)[0][0]
+    return any_author_security(family, model) and model_state(
+        lines, family, model, labels=install_labels(agent),
+        configured=(configured or {}).get(family)) not in ("out", "reserve")
+
+
 def review_options(family, entry, kind, work_type=None, level=None):
     """[(model, fell_back)] the matrix line offers for one review; `then` applies to Antigravity only."""
     if entry.get("models"):
@@ -734,7 +760,8 @@ def review_blocked(text, lines, kind, level=None, current=None):
 
 def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), level=None, configured=None):
     """Rows for each kind. `author` is one family or every author family (`author_families`); none of them reviews
-    independently. A family held back only by its weekly floor (`reserve`) reviews before the authors' own family."""
+    independently, except a security role held by a model that reviews every author (`any_author_holder`). A family
+    held back only by its weekly floor (`reserve`) reviews before the authors' own family."""
     authors = {author} if isinstance(author, str) else set(author)
     if not authors or authors - set(ORDER):
         raise ValueError("unverified author")
@@ -760,6 +787,9 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
         assigned = roles.get(kind + " review")
         if matrix == "valid" and assigned is None:
             raise ValueError("review role unassigned")
+        if (kind == "security" and assigned in authors and assigned in present
+                and any_author_holder(text, quota_lines, level, configured)):
+            return assigned, "assigned-any-author"
         first = [f for f in other if states[f] != "reserve"]
         if assigned in first:
             return assigned, "assigned"

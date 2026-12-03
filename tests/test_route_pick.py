@@ -492,6 +492,17 @@ class ModelsTest(unittest.TestCase):
         lines = self.rp.lines(self.rp.pick(host(text), None, 3, kind="code-review"))
         self.assertEqual(lines, ["claude claude-sonnet-5-5 effort=medium why=matrix-code-review-3,level-3"])
 
+    def test_the_author_family_keeps_only_a_fable_or_mythos_security_review(self):
+        # docs/specs/security-review-models.md
+        text = ("## Assignment matrix\n\n- Consent: yes (2026-12-03)\n- Judge: host\n"
+                "- claude: levels 1-5; models claude-mythos-5-2 for security-review, code-review, levels 4-5\n\n")
+        def lines(kind, level):
+            return self.rp.lines(self.rp.pick(host(text), None, level, author="claude", kind=kind))
+        self.assertEqual(lines("security-review", 4),
+                         ["claude claude-mythos-5-2 effort=medium why=matrix-model,level-4 reason-required"])
+        for kind, level in (("security-review", 3), ("code-review", 4), ("implement", 4)):
+            self.assertIn("drop claude: author family", lines(kind, level))
+
     def test_exclusions_cover_every_accepted_alias(self):
         c = self.rp.choice
         for pin in ("gemini-4-argon", "gemini-4-argon-low", "gemini-3.8-flash", "gemini-pro-orchestrator-argon",
