@@ -961,6 +961,9 @@ def main(argv=None):
             if count >= limit and args.owner_scope is None:
                 print(f"round cap: {count}/{limit}")
                 return 1
+        if args.base is None or not (OID.fullmatch(args.base) or re.fullmatch(r"refs/[A-Za-z0-9_/.-]+", args.base)):
+            print("--base needs a full commit SHA or a full ref name", file=sys.stderr)
+            return 2
         authors, ranks = author_evidence(Path.cwd(), base=args.base)
         rows = route(authors, text, quota_probe.status_lines(), lane=args.lane, kinds=args.kind, level=args.level,
                      configured=quota_probe.configured_labels(), ranks=ranks, dispatcher=args.coordinator)
@@ -973,6 +976,8 @@ def main(argv=None):
         return 2
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, UnicodeError, struct.error, zlib.error,
             review_pr.Unknown):
+        print("cannot route: the range's authors, the host config or the pull request could not be established",
+              file=sys.stderr)
         return 2
 
 
