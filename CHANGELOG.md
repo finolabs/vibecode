@@ -16,6 +16,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Fixed
 
+- Quota evidence edge cases left from the routing resolver (owner decision, 01/12/2026): a successful "no plan limits" reply newer than a Claude rate-limit marker overrides the marker, timed when the reply is recognized; two distinct Codex durations that both store as an `unknown` window no longer make the strict reader refuse the whole cache, which now refuses a Codex reading with more than the parser's two windows, and the parser refuses a repeated known window; `route_pick.py` judges a literal Antigravity `default` pin like `app` (out only when every pool is) and prints it without an effort suffix; the dashboard compares the stored fraction with the weekly floor directly, so a value just below the floor is marked as routing counts it.
 - The ledger scorecard no longer raises `OverflowError` for a start within seven days of the latest representable time, and the default Claude account's cached quota (`default`, `claude`) is never copied onto a separate install such as `claudedefault`. The parallel-slots capacity reader refuses a ledger line with a repeated JSON key, and review routing refuses a commit whose optional headers hold a NUL byte (0.3.5 review follow-ups).
 
 ## [0.3.5] - 2026-12-02
