@@ -378,6 +378,13 @@ def bound_heads(records):
     `implement` dispatch whose start comes before it and names the same agent, when it is that dispatch's only finish.
     Any other record carrying a head is doubtful: a range that holds a doubtful head refuses, because its authorship
     cannot be told."""
+    bound, doubtful = bindings(records)
+    return {oid: {family for family, _ in found} for oid, found in bound.items()}, doubtful
+
+
+def bindings(records):
+    """`bound_heads` with the model each binding recorded: ({head: {(family, model or None)}}, doubtful heads). A `bind`
+    line carries its own `model`; an implementation finish takes the one its dispatch started with."""
     records = ledger_index(records)
     pairs = ledger_pairs(records)
     bound, doubtful = {}, set()
@@ -393,7 +400,8 @@ def bound_heads(records):
             event == "finish" and start is not None and start.get("kind") == "implement"
             and start.get("agent") == record.get("agent") and family is not None)
         if valid:
-            bound.setdefault(oid, set()).add(family)
+            model = (record if event == "bind" else start).get("model")
+            bound.setdefault(oid, set()).add((family, model if isinstance(model, str) and model.strip() else None))
         else:
             doubtful.add(oid)
     return bound, doubtful
@@ -463,7 +471,14 @@ def commit_parents(commit):
 
 
 def author_families(checkout, ledger_text=None, *, base=None, head="HEAD"):
-    """Every verified family that wrote base..head (docs/specs/routing-resolver.md decision 8), in `ORDER`.
+    """Every verified family that wrote base..head, in `ORDER` (`author_evidence`)."""
+    return author_evidence(checkout, ledger_text, base=base, head=head)[0]
+
+
+def author_evidence(checkout, ledger_text=None, *, base=None, head="HEAD"):
+    """(families, ranks): every verified family that wrote base..head (docs/specs/routing-resolver.md decision 8), in
+`ORDER`, and {family: (highest model rank known, complete)} (docs/specs/higher-model-reviews.md). `complete` means every
+binding of that family in the range names a ranked model. An alias or a trailer can only raise the rank.
 
 A family counts only when the local ledger binds it to a commit inside the range: an implementation finish with
 `--head` or a `ledger.py bind-head` line. The head itself must be bound, and a malformed binding record of a commit in
@@ -473,7 +488,7 @@ bound family. Trailers are corroboration only: repository authors cannot choose 
 """
     git, common = git_dirs(checkout)
     head = resolve_ref(git, common, head)
-    bound, doubtful = bound_heads(ledger_records(ledger_text))
+    bound, doubtful = bindings(ledger_records(ledger_text))
     if head not in bound:
         raise ValueError("unverified ledger author")
     if base is None:
@@ -506,9 +521,17 @@ bound family. Trailers are corroboration only: repository authors cannot choose 
         raise ValueError("empty review range")
     if reviewed & doubtful:
         raise ValueError("unverified ledger author")
-    families = set().union(*(bound[oid] for oid in reviewed if oid in bound))
+    families = {family for oid in reviewed for family, _ in bound.get(oid, ())}
     if not families:
         raise ValueError("unverified ledger author")
+    ranks = {family: (0, True) for family in families}
+    for oid in reviewed:
+        for family in {family for family, _ in bound.get(oid, ())}:
+            # A head bound again with its model completes an earlier binding that had none.
+            named = [model for other, model in bound[oid] if other == family and model is not None]
+            top, complete = ranks[family]
+            ranks[family] = (max([top, *(named_rank(family, model) for model in named)]),
+                             complete and bool(named) and all(model_rank(family, model) for model in named))
     for oid in reviewed:
         _, commit = git_object(common, oid)
         headers, body = commit.split(b"\n\n", 1)
@@ -520,13 +543,17 @@ bound family. Trailers are corroboration only: repository authors cannot choose 
             match = TRAILER.fullmatch(line)
             if not match:
                 raise ValueError("unverified or conflicting trailers")
-            found.add(match[1].split()[0].lower())
+            family = match[1].split()[0].lower()
+            found.add(family)
+            if family in ranks:
+                top, complete = ranks[family]
+                ranks[family] = (max(top, named_rank(family, line.split("<", 1)[0])), complete)
         # A merge commit (two or more parents, such as syncing the base branch into the pull request) needs no
         # trailer; one it carries must still lie inside the bound set (routing-resolver.md decision 8).
         merge = len(parents_of[oid]) >= 2
         if (not found and not merge) or not found <= families:
             raise ValueError("unverified or conflicting trailers")
-    return tuple(f for f in ORDER if f in families)
+    return tuple(f for f in ORDER if f in families), ranks
 
 
 def author_family(checkout, ledger_text=None, *, base=None, head="HEAD"):
@@ -640,6 +667,49 @@ def printed_model(family, model):
     if family != "antigravity" or model == "app":
         return model
     return REVIEW_CELL if model is None or EXCLUDED_MODEL.search(model) else model
+
+
+# The lowest work level Claude's strongest models run at (owner decision, 03/12/2026; docs/specs/higher-model-reviews.md).
+LEVEL_FLOOR = {"fable": 4, "mythos": 5}
+
+
+def below_floor(model, level):
+    """Whether the work is too easy for this model of a Claude install, however the pin spells it."""
+    words = re.findall(r"[a-z]+", model.lower()) if isinstance(model, str) else ()
+    return any(level < LEVEL_FLOOR[word] for word in words if word in LEVEL_FLOOR)
+
+
+# The order of one family's models, lowest first, by line and whatever the version (owner decision, 03/12/2026;
+# docs/specs/higher-model-reviews.md). A model that is not listed has no rank.
+MODEL_RANKS = {"claude": {"haiku": 1, "sonnet": 2, "opus": 3, "fable": 4, "mythos": 4},
+               "codex": {"luna": 1, "terra": 2, "sol": 3, "astra": 4},
+               "antigravity": {"hydrogen": 1, "neon": 2, "carbon": 3}}
+MODEL_ID = {"claude": re.compile(r"claude-([a-z]+)-[0-9]+(?:-[0-9]+)*"),
+            "codex": re.compile(r"gpt-[0-9]+(?:\.[0-9]+)?-([a-z]+)"),
+            "antigravity": re.compile(r"gemini-[0-9]+-([a-z]+)(?:-(?:low|medium|high|xhigh))?")}
+
+
+def model_rank(family, model):
+    """The rank of a full model id inside its family, or None."""
+    match = MODEL_ID[family].fullmatch(model) if family in MODEL_ID and isinstance(model, str) else None
+    return MODEL_RANKS[family].get(match[1]) if match else None
+
+
+def named_rank(family, text):
+    """The highest rank of a model line that free text names (an alias, a trailer), or 0. It can raise what is known
+    about an author and never proves a reviewer."""
+    return max((MODEL_RANKS.get(family, {}).get(word, 0) for word in re.findall(r"[a-z]+", text.lower())), default=0)
+
+
+def higher_model(family, model, ranks=None):
+    """Whether a review by `model` counts although its own family wrote the change: it ranks above every model of the
+    family that `author_evidence` found, and that evidence is complete. Claude Fable and Mythos count without complete
+    evidence too, unless Fable or Mythos is known to have written part of it."""
+    rank = model_rank(family, model)
+    top, complete = (ranks or {}).get(family, (0, False))
+    if rank is None or rank <= top:
+        return False
+    return complete or (family == "claude" and rank == MODEL_RANKS["claude"]["fable"])
 
 
 def review_options(family, entry, kind, work_type=None, level=None):

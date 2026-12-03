@@ -725,6 +725,9 @@ class LedgerTest(unittest.TestCase):
                                              "coordinator": None, "retry": False})
         self.assertNotIn("claude", rec["pick_result"])
         self.assertIn("codex", rec["pick_result"])
+        self.run_ledger(*argv, "--pick-kind", "code-review", "--author", "claude", "--author-model", "claude-haiku-5-5")
+        self.assertEqual(self.records()[-1]["pick_query"]["author_model"], "claude-haiku-5-5")
+        self.assertIn("claude", self.records()[-1]["pick_result"])
         import route_pick
         with mock.patch.dict(os.environ, self.env):
             expected = route_pick.rank(route_pick.pick((self.path.parent / "host.md").read_text(), None, 3,
@@ -765,6 +768,14 @@ class LedgerTest(unittest.TestCase):
         import review_route
         ledger = self.path.read_text()
         self.assertEqual(review_route.author_families(repo, ledger, base=base), ("claude",))
+        # docs/specs/higher-model-reviews.md part C: the trailer raises the rank, only `--model` completes it.
+        self.assertNotIn("model", rec)
+        self.assertEqual(review_route.author_evidence(repo, ledger, base=base)[1], {"claude": (3, False)})
+        self.run_ledger("bind-head", "--agent", "claude-session", "--model", "claude-sonnet-5-5", "--checkout", str(repo))
+        self.assertEqual(self.records()[-1]["model"], "claude-sonnet-5-5")
+        self.assertEqual(review_route.author_evidence(repo, self.path.read_text(), base=base)[1], {"claude": (3, True)})
+        self.assertNotEqual(self.run_ledger("bind-head", "--agent", "claude", "--model", "two words", "--checkout", str(repo),
+                                            check=False).returncode, 0)
         args = ledger_module.build_parser().parse_args(["bind-head", "--agent", "codex", "--checkout", str(repo)])
         with mock.patch.dict(os.environ, self.env), contextlib.redirect_stdout(io.StringIO()) as output, \
                 mock.patch.object(subprocess, "run", side_effect=AssertionError("git forbidden")), \

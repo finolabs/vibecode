@@ -232,6 +232,20 @@ class RouteTest(unittest.TestCase):
         self.assertTrue(all(reason.endswith("-one-run-two-comments")
                             for _, _, reason in self.pick(text, kinds=("code", "security"))))
 
+    def test_model_ranks_and_floors(self):
+        order = {"claude": ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"),
+                 "codex": ("gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"),
+                 "antigravity": ("gemini-4-hydrogen-low", "gemini-4-neon-high", "gemini-4-carbon-medium")}
+        for family, models in order.items():
+            self.assertEqual([route.model_rank(family, m) for m in models], list(range(1, len(models) + 1)))
+        self.assertEqual(route.model_rank("claude", "claude-mythos-5-2"), 4)
+        for family, model in (("claude", "opus"), ("claude", "gpt-6.2-sol"), ("claude", None), ("zcode", "glm-5"),
+                              ("antigravity", "gemini-pro-orchestrator-neon"), ("antigravity", "app")):
+            self.assertIsNone(route.model_rank(family, model))
+        self.assertTrue(route.below_floor("fable", 3) and route.below_floor("mythos", 4))
+        self.assertTrue(route.below_floor("claude-fable-5-2-high", 3))
+        self.assertFalse(route.below_floor("fable", 4) or route.below_floor(None, 1) or route.below_floor("claude-opus-5-5", 1))
+
     def test_same_family_fresh_context_disclosure(self):
         rows = self.pick(host(("claude",)))
         self.assertEqual({r[0] for r in rows}, {"claude"})
@@ -644,6 +658,23 @@ class LocalEvidenceTest(unittest.TestCase):
             route.author_families(self.checkout, ledger.splitlines()[0], base=self.second)
         with self.assertRaisesRegex(ValueError, "trailers"):
             route.author_families(self.checkout, "\n".join(ledger.splitlines()[1:]), base=self.second)
+
+    def test_author_evidence_reads_the_models_of_every_binding(self):
+        # docs/specs/higher-model-reviews.md part C
+        dr.write_data("ledger.jsonl", b"")
+        self.git("commit", "--allow-empty", "-qm", "Part\n\nCo-Authored-By: Codex <noreply@example.com>")
+        tip = self.git("rev-parse", "HEAD").strip()
+        def evidence(*rows):
+            ledger = "\n".join(json.dumps({"event": "bind", "ts": T0, "head": tip, "agent": "codex", **row})
+                               for row in rows)
+            return route.author_evidence(self.checkout, ledger, base=self.second)[1]["codex"]
+        self.assertEqual(evidence({"model": "gpt-6.2-sol"}), (3, True))
+        self.assertEqual(evidence({}), (0, False))
+        self.assertEqual(evidence({}, {"model": "gpt-6.1-terra"}), (2, True))
+        self.assertEqual(evidence({"model": ""}, {"model": "gpt-6.1-terra"}), (2, True))
+        self.assertEqual(evidence({"model": "gpt-6.1-terra"}, {"model": "gpt-6.2-astra"}), (4, True))
+        self.assertEqual(evidence({"model": "gpt-6.2-sol"}, {"model": "unknown"}), (3, False))
+        self.assertEqual(evidence({"model": "astra"}), (4, False))  # round 2 of PR 450: an alias keeps its known rank
 
     def test_a_merge_of_the_base_branch_needs_no_trailer(self):
         # Regression (PR 415): syncing main into the branch adds a merge commit without a Co-Authored-By trailer,

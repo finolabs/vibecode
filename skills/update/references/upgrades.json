@@ -736,6 +736,11 @@
           "id": "0.3.6/codex-hook-trust",
           "kind": "hook",
           "text": "On Codex, open /hooks in a new session after the refresh and trust the plugin's hooks again; the compaction nudge script changed."
+        },
+        {
+          "id": "0.3.6/higher-model-reviews",
+          "kind": "info",
+          "text": "A higher model may now review a lower model of its own family, such as Fable a change Opus wrote. Reviews still go to another family by default; ask for the higher model when you want it."
         }
       ]
     }

@@ -55,6 +55,11 @@ counted marker's second line must name its reviewing family (`Reviewer: <family>
 the local ledger must hold an accepted review dispatch of that family whose
 `reviewed_head` is the head and whose finish recorded `review_posted`, on every
 required kind (ui included), and that family must be none of the author families.
+One exception (docs/specs/higher-model-reviews.md): a review of any kind by a model that ranks
+above every model of its family that wrote the change (review_route.MODEL_RANKS) counts when the
+marker and its dispatch both name that full model id and each binding of that family in the range
+names its model. Claude Fable and Mythos need no such record, unless one of them is known to have
+written part of the change.
 No family is inferred from a GitHub login (agents may share a login), a PR body, a
 comment's prose or the family routing would pick now, so quota recovery or a role
 change never flips the verdict for an unchanged comment. Missing or conflicting
@@ -639,12 +644,13 @@ def independent_families(pr, kinds=("code", "security")):
         # One ledger snapshot for both checks, so a line appended between them cannot pair an older author set with a
         # newer review (round 15 of PR 418).
         ledger_text = review_route.read_ledger()
-        authors = review_route.author_families(Path.cwd(), ledger_text, base=pr.get("baseRefOid"), head=pr["headRefOid"])
+        authors, ranks = review_route.author_evidence(Path.cwd(), ledger_text, base=pr.get("baseRefOid"),
+                                                      head=pr["headRefOid"])
         reviews = review_route.posted_reviews(pr["headRefOid"], ledger_text)
         posted = {family for _, family in reviews}
         if not authors or any(f not in review_config.FAMILIES for f in (*authors, *posted)):
             raise ValueError("unknown family")
-        return {"authors": tuple(authors), "posted": posted, "reviews": reviews,
+        return {"authors": tuple(authors), "ranks": ranks, "posted": posted, "reviews": reviews,
                 "reviews_at": lambda head: review_route.posted_reviews(head, ledger_text)}
     except (ImportError, OSError, ValueError, KeyError, TypeError, IndexError, struct.error, zlib.error):
         return None
@@ -960,6 +966,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
             from pathlib import Path
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             import review_config
+            import review_route
             for kind in reviewed:
                 counted = (docs_verdict(found) if kind == "docs" else found.get(kind)) or ("", "", None, "", None, 0)
                 second, cid, named = counted[3], counted[4], heads[counted[5]]
@@ -977,6 +984,10 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
                     ok = False
                     lines.append(f"BLOCK independent {kind} review: {refusal}"
                                  + (" in the local ledger for this marker" if refusal.startswith("no ") else ""))
+                elif (reviewer in authors and review_route.higher_model(reviewer, marker_model(second)[0],
+                                                                             families.get("ranks"))
+                      and tied(at_head(families, named, head), cid, reviewer, second, model_required=True)[1] is None):
+                    lines.append(f"ok    independent {kind} review: higher model of the author's family ({marker_model(second)[0]})")
                 elif reviewer in authors:
                     ok = False
                     lines.append(f"BLOCK independent {kind} review: same family as the pull request author")
@@ -1097,7 +1108,7 @@ def main(argv=None):
     parser.add_argument("--repo", required=True, help="owner/name of the repository the pull request belongs to")
     parser.add_argument("--kinds", action="store_true", help="only report the review kinds the changed files need")
     parser.add_argument("--lane", action="store_true", help="alias of --kinds that exits 0 only when docs alone is needed")
-    parser.add_argument("--independent", action="store_true", help="require both reviewing families to differ from the author")
+    parser.add_argument("--independent", action="store_true", help="require each review to come from another family than the author's, or from a higher model of it")
     parser.add_argument("--fallback-family", choices=("claude", "codex", "antigravity"),
                         help="with --independent, during an away lease or with the recorded same-family security fallback: accept the author's own family when no other is reachable")
     parser.add_argument("--auto-merge", action="store_true",

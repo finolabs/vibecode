@@ -9,8 +9,8 @@ holding the `plan` role first (docs/specs/plan-kind.md); without `--type` every 
 With no survivor, or no usable matrix, the first line is `no preference: use the strength table`.
 Model and effort are chosen per dispatch from the work, never inherited from the coordinator's session (owner
 decisions, 30/11/2026 and 01/12/2026): both come from `MATRIX`, the owner's table in `delegate` references/models.md
-"Matrix", by kind, level and family. A model the assignment matrix pins stays unless it is excluded, and its effort
-still comes from the cell; a model id that carries its own effort suffix (`-low` ... `-xhigh`) runs at that suffix,
+"Matrix", by kind, level and family. A model the assignment matrix pins stays unless it is excluded or the work is
+below its level (on a Claude install, Fable from 4, Mythos from 5; `why=` then says `below-level-pin`), and its effort still comes from the cell; a model id that carries its own effort suffix (`-low` ... `-xhigh`) runs at that suffix,
 and Antigravity's app model at `app`. `why=` names where both came from; `reason-required` marks an effort above
 `medium` or a frontier-tier model, whose dispatch line and ledger label must say why.
 It reads the canonical host config and the cached quota status, runs no program, reads no repository,
@@ -209,7 +209,17 @@ def out_of_quota(lines, agent):
         return False
 
 
-def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, kind="implement", retry=False):
+def reviews_own_family(agent, kind, model, author_model):
+    """A review by a model that ranks above the named author model of its family counts
+    (docs/specs/higher-model-reviews.md)."""
+    import review_route
+    name = family(agent)
+    rank = review_route.model_rank(name, author_model)
+    return kind.endswith("-review") and rank is not None and review_route.higher_model(name, model, {name: (rank, True)})
+
+
+def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, kind="implement", retry=False,
+         author_model=None):
     if kind not in am.KINDS + EXTRA_KINDS:
         raise ValueError("kind")
     matrix = am.parse(text)
@@ -230,7 +240,8 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
             reason = f"unreachable from {own}"
         elif (picked := chosen_model(quota_lines, agent, entry, kind, work_type, level, retry))[0] is None:
             reason = picked[1]
-        elif author is not None and family(agent) == author:
+        elif author is not None and family(agent) == author and not reviews_own_family(
+                agent, kind, picked[0][1][0], author_model):
             reason = "author family"
         else:
             chosen = picked[0]
@@ -274,7 +285,9 @@ def choice(agent, model, kind, level, work_type=None, retry=False):
     if model == "default" and name == "antigravity":
         # The host's own default model: no model id to suffix, and its quota is judged like `app` (every pool).
         return "default", "none", "matrix-model,no-effort-flag", False
-    excluded = bool(model) and bool(EXCLUDED.search(model) or (model == LUNA and kind != "mechanical"))
+    import review_route
+    easy = name == "claude" and review_route.below_floor(model, level)
+    excluded = easy or bool(model) and bool(EXCLUDED.search(model) or (model == LUNA and kind != "mechanical"))
     found = cell(name, kind, work_type, level)
     if found is None:
         if excluded:
@@ -286,7 +299,7 @@ def choice(agent, model, kind, level, work_type=None, retry=False):
         source = "matrix-model"
     else:
         model, suffix = table_model, None
-        source = f"excluded-pin,matrix-{kind}-{level}" if excluded else f"matrix-{kind}-{level}"
+        source = f"{'below-level' if easy else 'excluded'}-pin,matrix-{kind}-{level}" if excluded else f"matrix-{kind}-{level}"
     if suffix:
         effort = suffix.group(1)
     if effort is None and "orchestrator" not in model:
@@ -356,9 +369,9 @@ def quota_lines():
     return quota_probe.status_lines()
 
 
-def answer(work_type, level, author=None, dispatcher=None, kind="implement", retry=False):
+def answer(work_type, level, author=None, dispatcher=None, kind="implement", retry=False, author_model=None):
     return pick(host_text(), work_type, level, author=author, quota_lines=quota_lines(), dispatcher=dispatcher,
-                kind=kind, retry=retry)
+                kind=kind, retry=retry, author_model=author_model)
 
 
 def build_parser():
@@ -370,6 +383,8 @@ def build_parser():
     p.add_argument("--type", choices=am.TYPES, help="the work type; default: every agent line is a candidate")
     p.add_argument("--level", required=True, type=int, choices=range(1, 6))
     p.add_argument("--author", choices=config.FAMILIES)
+    p.add_argument("--author-model", help="the highest model of that family that wrote the change, by full id; a higher "
+                                          "one of the same family then stays in a review's list")
     p.add_argument("--coordinator", choices=config.FAMILIES, help="the agent dispatching; default: the one recorded on this machine")
     p.add_argument("--retry", action="store_true",
                    help="the run at the printed effort fell short: one effort step up, xhigh only after high")
@@ -378,7 +393,8 @@ def build_parser():
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    for line in lines(answer(args.type, args.level, args.author, args.coordinator, args.kind, args.retry)):
+    for line in lines(answer(args.type, args.level, args.author, args.coordinator, args.kind, args.retry,
+                             args.author_model)):
         print(line)
     return 0
 
