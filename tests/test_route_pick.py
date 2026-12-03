@@ -492,19 +492,21 @@ class ModelsTest(unittest.TestCase):
         lines = self.rp.lines(self.rp.pick(host(text), None, 3, kind="code-review"))
         self.assertEqual(lines, ["claude claude-sonnet-5-5 effort=medium why=matrix-code-review-3,level-3"])
 
-    def test_the_author_family_keeps_only_fable_or_mythos_reviews(self):
+    def test_the_author_family_keeps_reviews_by_a_higher_model(self):
         # docs/specs/higher-model-reviews.md
         text = ("## Assignment matrix\n\n- Consent: yes (2026-12-03)\n- Judge: host\n"
                 "- claude: levels 1-5; models claude-mythos-5-2 for security-review, levels 5-5 | "
                 "claude-fable-5-2 for security-review, code-review, levels 4-5\n\n")
-        def lines(kind, level):
-            return self.rp.lines(self.rp.pick(host(text), None, level, author="claude", kind=kind))
+        def lines(kind, level, author_model="claude-opus-5-5"):
+            return self.rp.lines(self.rp.pick(host(text), None, level, author="claude", kind=kind, author_model=author_model))
         for kind, level, model, effort in (("security-review", 5, "mythos", "high"), ("code-review", 5, "fable", "high"),
                                            ("security-review", 4, "fable", "medium"), ("code-review", 4, "fable", "medium")):
             self.assertEqual(lines(kind, level), [f"claude claude-{model}-5-2 effort={effort} why=matrix-model,"
                                                   f"level-{level} reason-required"])
         for kind, level in (("security-review", 3), ("code-review", 3), ("implement", 4)):
             self.assertIn("drop claude: author family", lines(kind, level))
+        for author_model in (None, "fable", "claude-fable-5-2"):
+            self.assertIn("drop claude: author family", lines("security-review", 5, author_model))
         opus = text.replace("models claude-mythos-5-2 for security-review, levels 5-5 | "
                             "claude-fable-5-2 for security-review, code-review, levels 4-5", "model claude-opus-5-5")
         for author_model, kept in (("claude-sonnet-5-5", True), ("claude-opus-5-5", False), (None, False)):
@@ -523,6 +525,7 @@ class ModelsTest(unittest.TestCase):
                     else:
                         self.assertEqual(found[0], c("claudework", None, kind, level)[0])
                         self.assertTrue(found[2].startswith(f"below-level-pin,matrix-{kind}-{level}"), found)
+        self.assertTrue(c("antigravity", "claude-fable-5-2", "implement", 1)[2].startswith("below-level-pin"))
         self.assertTrue(c("claude", "fable", "implement", 1)[2].startswith("below-level-pin"))
         self.assertEqual(c("claude", "claude-opus-5-5", "implement", 1)[0], "claude-opus-5-5")
 

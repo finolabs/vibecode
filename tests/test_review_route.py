@@ -232,50 +232,6 @@ class RouteTest(unittest.TestCase):
         self.assertTrue(all(reason.endswith("-one-run-two-comments")
                             for _, _, reason in self.pick(text, kinds=("code", "security"))))
 
-    def own(self, *lines, kinds=("code", "security"), level=4, ranks=(3, True), quota=(), present=("claude", "codex")):
-        text = host(present) + ("## Assignment matrix\n\n- Consent: yes (2026-12-03)\n- Judge: host\n"
-                                + "".join(f"- {line}\n" for line in lines))
-        return route.route("claude", text, list(quota), kinds=kinds, level=level, ranks={"claude": ranks})
-
-    def test_a_review_role_with_a_higher_model_stays_with_the_author_family(self):
-        # docs/specs/higher-model-reviews.md
-        codex, higher = "codex: levels 1-5; roles code-review", ("claude", "agent", "assigned-higher-model")
-        def security(rule, **kwargs):
-            return self.own(codex, f"claudework: levels 1-5; {rule}roles security-review", **kwargs)[1]
-        fable, mythos = ("models claude-%s-5-2 for security-review; " % name for name in ("fable", "mythos"))
-        opus = "model claude-opus-5-5; "
-        for found in (security(fable), security(fable, level=5), security(mythos, level=5), security(fable, ranks=(0, False)),
-                      security(opus, level=2, ranks=(2, True))):
-            self.assertEqual(found, higher)
-        now = qp.now()
-        spent = [f"Quota claude/work: measured {qp.stamp(now)}; week-all weekly: 3% remaining, "
-                 f"resets {qp.stamp(now + timedelta(hours=1))}"]
-        for found in (security(fable, level=3), security(fable, level=None), security(mythos), security(fable, quota=spent),
-                      security(fable, ranks=(4, True)), security(opus), security(opus, ranks=(2, False)), security(""),
-                      security("models claude-fable-5-2 for code-review; ")):
-            self.assertEqual(found[0], "codex")
-
-    def test_the_exception_stays_with_the_kind_its_role_names(self):
-        # Round 1 of PR 450: a docs or ui review on the code route took the code role's exception.
-        code = "claude: levels 1-5; models claude-fable-5-2 for code-review; roles code-review"
-        for owner in ("", ", ui-review, docs-review"):
-            for kind in ("ui", "docs"):
-                self.assertEqual(self.own(code + owner, "codex: levels 1-5", kinds=(kind,))[0][0], "codex")
-        every = "claude: levels 1-5; models claude-fable-5-2 for ui-review, docs-review; roles code-review, ui-review, docs-review"
-        self.assertEqual([r[0] for r in self.own(every, "codex: levels 1-5", kinds=("code", "ui", "docs"))],
-                         ["codex", "claude", "claude"])
-
-    def test_two_models_are_two_runs_and_a_mixed_fallback_is_a_fallback(self):
-        # Round 1 of PR 450.
-        both = "claude: levels 1-5; models claude-mythos-5-2 for security-review, levels 5-5 | " \
-               "claude-fable-5-2 for code-review, security-review, levels 4-5; roles code-review, security-review"
-        higher = ("claude", "agent", "assigned-higher-model")
-        self.assertEqual(self.own(both, "codex: levels 1-5", level=5), [higher, higher])
-        self.assertEqual({r[2] for r in self.own(both, "codex: levels 1-5")}, {"assigned-higher-model-one-run-two-comments"})
-        alone = self.own("claude: levels 1-5; models claude-fable-5-2 for security-review; roles code-review, security-review",
-                         present=("claude",))
-        self.assertEqual([r[2] for r in alone], ["same-family", "same-family"])
-
     def test_model_ranks_and_floors(self):
         order = {"claude": ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"),
                  "codex": ("gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"),
@@ -287,7 +243,8 @@ class RouteTest(unittest.TestCase):
                               ("antigravity", "gemini-pro-orchestrator-neon"), ("antigravity", "app")):
             self.assertIsNone(route.model_rank(family, model))
         self.assertTrue(route.below_floor("fable", 3) and route.below_floor("mythos", 4))
-        self.assertFalse(route.below_floor("fable", 4) or route.below_floor("claude-opus-5-5", 1))
+        self.assertTrue(route.below_floor("claude-fable-5-2-high", 3))
+        self.assertFalse(route.below_floor("fable", 4) or route.below_floor(None, 1) or route.below_floor("claude-opus-5-5", 1))
 
     def test_same_family_fresh_context_disclosure(self):
         rows = self.pick(host(("claude",)))
@@ -716,6 +673,7 @@ class LocalEvidenceTest(unittest.TestCase):
         self.assertEqual(evidence({}, {"model": "gpt-6.1-terra"}), (2, True))
         self.assertEqual(evidence({"model": "gpt-6.1-terra"}, {"model": "gpt-6.2-astra"}), (4, True))
         self.assertEqual(evidence({"model": "gpt-6.2-sol"}, {"model": "unknown"}), (3, False))
+        self.assertEqual(evidence({"model": "astra"}), (4, False))  # round 2 of PR 450: an alias keeps its known rank
 
     def test_a_merge_of_the_base_branch_needs_no_trailer(self):
         # Regression (PR 415): syncing main into the branch adds a merge commit without a Co-Authored-By trailer,
@@ -1163,7 +1121,7 @@ class RoundCapTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         account(self, Path(folder.name) / "account")
-        authors = mock.patch.object(route, "author_evidence", return_value=({"codex"}, {}))
+        authors = mock.patch.object(route, "author_families", return_value={"codex"})
         authors.start()
         self.addCleanup(authors.stop)
         self.args = ["--base", HEAD, "--kind", "code", "--pr", "7", "--repo", "owner/demo"]

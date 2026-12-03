@@ -739,9 +739,8 @@
         },
         {
           "id": "0.3.6/higher-model-reviews",
-          "kind": "setup",
-          "text": "A higher model may now review a lower model of its own family, such as Fable a change Opus wrote. To use it, rerun /setup delegation and give that model to the helper with the review role.",
-          "setup": "/setup delegation"
+          "kind": "info",
+          "text": "A higher model may now review a lower model of its own family, such as Fable a change Opus wrote. Reviews still go to another family by default; ask for the higher model when you want it."
         }
       ]
     }

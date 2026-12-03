@@ -210,11 +210,12 @@ def out_of_quota(lines, agent):
 
 
 def reviews_own_family(agent, kind, model, author_model):
-    """A review by a higher model of the author's family counts (docs/specs/higher-model-reviews.md)."""
+    """A review by a model that ranks above the named author model of its family counts
+    (docs/specs/higher-model-reviews.md)."""
     import review_route
     name = family(agent)
     rank = review_route.model_rank(name, author_model)
-    return kind.endswith("-review") and review_route.higher_model(name, model, {name: (rank, True)} if rank else None)
+    return kind.endswith("-review") and rank is not None and review_route.higher_model(name, model, {name: (rank, True)})
 
 
 def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, kind="implement", retry=False,
@@ -285,7 +286,7 @@ def choice(agent, model, kind, level, work_type=None, retry=False):
         # The host's own default model: no model id to suffix, and its quota is judged like `app` (every pool).
         return "default", "none", "matrix-model,no-effort-flag", False
     import review_route
-    easy = name == "claude" and review_route.below_floor(model, level)
+    easy = review_route.below_floor(model, level)
     excluded = easy or bool(model) and bool(EXCLUDED.search(model) or (model == LUNA and kind != "mechanical"))
     found = cell(name, kind, work_type, level)
     if found is None:
