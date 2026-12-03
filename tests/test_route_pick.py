@@ -484,6 +484,14 @@ class ModelsTest(unittest.TestCase):
                                  "claude claude-opus-5-5 effort=medium why=matrix-plan-3,level-3 reason-required",
                                  "codex gpt-6.2-sol effort=medium why=matrix-plan-3,level-3"])
 
+    def test_mythos_pinned_for_security_review_needs_a_reason(self):
+        text = ("## Assignment matrix\n\n- Consent: yes (2026-12-03)\n- Judge: host\n"
+                "- claude: levels 1-5; models claude-mythos-5-2 for security-review\n\n")
+        lines = self.rp.lines(self.rp.pick(host(text), None, 3, kind="security-review"))
+        self.assertEqual(lines, ["claude claude-mythos-5-2 effort=medium why=matrix-model,level-3 reason-required"])
+        lines = self.rp.lines(self.rp.pick(host(text), None, 3, kind="code-review"))
+        self.assertEqual(lines, ["claude claude-sonnet-5-5 effort=medium why=matrix-code-review-3,level-3"])
+
     def test_exclusions_cover_every_accepted_alias(self):
         c = self.rp.choice
         for pin in ("gemini-4-argon", "gemini-4-argon-low", "gemini-3.8-flash", "gemini-pro-orchestrator-argon",
