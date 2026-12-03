@@ -1917,6 +1917,31 @@ class QuotaTest(unittest.TestCase):
                 self.assertTrue(any("rate-limit marker" in line for line in lines), lines)
                 self.assertEqual(qp.no_limits_since({"claude": value}, "claude", MEASURED), [])
 
+    def test_a_no_limits_deadline_before_any_reply_is_refused_not_raised(self):
+        # Round-2 code review of PR 440: `retry_after` less than 7 days after the earliest time has no reply time, and
+        # the subtraction overflowed out of both readers. The advisory status ignores it and keeps the marker; the
+        # strict evidence raises the ValueError the merge check turns into a refusal. Sweep that week and its edges.
+        self.configure({"claude": self.fake("claude")})
+        self.ready()
+        marked = qp.stamp(MEASURED - qp.timedelta(minutes=10))
+        first = qp.datetime.min.replace(tzinfo=qp.timezone.utc)
+        week = qp.timedelta(days=7)
+        second = qp.timedelta(seconds=1)
+        for deadline, valid in (*((first + qp.timedelta(hours=h), False) for h in range(0, 168, 6)),
+                                (first + week - second, False), (first + week, True), (first + week + second, True)):
+            with self.subTest(deadline=deadline):
+                record = {"error": "no-limits", "retry_after": deadline.isoformat().replace("+00:00", "Z")}
+                with qp.state_folder() as folder:
+                    qp.write_json(folder, "limits.json", {"claude": marked})
+                    qp.write_json(folder, "backoff.json", {"claude": {"default": record}})
+                with mock.patch.object(qp, "now", return_value=MEASURED):
+                    self.assertTrue(any("rate-limit marker" in line for line in qp.status_lines()))
+                    if valid:
+                        self.assertTrue(qp.live_out(qp.live_evidence(MEASURED), "claude"))
+                    else:
+                        with self.assertRaises(ValueError):
+                            qp.live_evidence(MEASURED)
+
 
 class AccountCommandTest(unittest.TestCase):
     def test_bootstrap_never_prefixes_an_absolute_interpreter(self):

@@ -1038,6 +1038,15 @@ def limit_markers(folder):
     return values
 
 
+def replied_at(record):
+    """When a `no-limits` record's reply came: 7 days before its `retry_after`. A time with no such reply raises
+    ValueError."""
+    try:
+        return timestamp(record["retry_after"]) - timedelta(days=7)
+    except OverflowError as error:
+        raise ValueError("reply time") from error
+
+
 def no_limits_since(backoffs, agent, current):
     """The times of an agent's successful "no plan limits" replies, from their backoff records: the writer sets
     `retry_after` 7 days after the reply, and clears that install's cached reading, so the record is the only trace
@@ -1047,7 +1056,7 @@ def no_limits_since(backoffs, agent, current):
     for record in records.values() if isinstance(records, dict) else ():
         try:
             if isinstance(record, dict) and record.get("error") == "no-limits":
-                replied = timestamp(record["retry_after"]) - timedelta(days=7)
+                replied = replied_at(record)
                 if replied <= current:
                     times.append(replied)
         except (ValueError, TypeError, KeyError):
@@ -1236,6 +1245,8 @@ def live_evidence(current=None):
                         or set(entry) != {"retry_after", "error"} or entry["error"] not in BACKOFF_ERRORS):
                     raise ValueError("backoff")
                 timestamp(entry["retry_after"])
+                if entry["error"] == "no-limits":
+                    replied_at(entry)
         markers = limit_markers(folder)
     try:
         with dr.data_folder(".") as root:
