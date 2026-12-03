@@ -4,6 +4,14 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Added
+
+- Shared sandbox for delegated runs, rule only ([spec](docs/specs/shared-sandbox.md), owner decisions 02/12/2026): `CLAUDE.md` records a fourteenth scoped exception, the opt-in shared sandbox in `delegate_env.py`, which runs every delegated Codex, Claude Code or Antigravity CLI child inside one `srt` policy with its host's own sandbox off, and `PRIVACY.md` describes it in "Shared sandbox". The Codex "Unsandboxed review and posting" rule stays in force, unchanged, for every run outside the shared sandbox; the family argv pull request updates it for wrapped runs only. No code for it is in this entry.
+
+### Changed
+
+- One reader per host config value: `review_limits.py` alone reads `Rework limit` and `Fix-now cap`, and `load_guard_config.py` alone reads the load guard settings; `host_limits.py` keeps only the heavy-job limits. `/setup doctor` now shows what the enforcers use: its `Fix-now cap` row accepts `0` and more than six digits as brief lint does, and its `Load guard` row is `on` only when delegated runs would be guarded (a duplicate line, a fenced example or an invalid limit or minutes shows `off`).
+
 ### Fixed
 
 - Quota evidence edge cases left from the routing resolver (owner decision, 01/12/2026): the 0.09999999999999998 that 0.3.4 cached for 90% Claude or Codex use now reads as exactly 10%, so a fresh old cache no longer shows that family out at the threshold (every other stored value is kept); a successful "no plan limits" reply newer than a Claude rate-limit marker overrides the marker, timed when the reply is recognized; two distinct Codex durations that both store as an `unknown` window no longer make the strict reader refuse the whole cache, which now refuses a Codex reading with more than the parser's two windows, and the parser refuses a repeated known window; `route_pick.py` judges a literal Antigravity `default` pin like `app` (out only when every pool is) and prints it without an effort suffix; the dashboard compares the stored fraction with the weekly floor directly, so a value just below the floor is marked as routing counts it.

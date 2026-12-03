@@ -56,6 +56,24 @@ class BriefCheckTest(unittest.TestCase):
                         + '### Defer\n- Follow-up\n### Reject\n- Reason\n## Proportion\n')
                 self.assertEqual(self.check_file('rework.md', text, host), (int(bool(rules)), rules))
 
+    def test_one_reader_keeps_the_review_limit_bounds(self):
+        import review_limits
+        huge = '9' * 5000  # more digits than int() converts
+        for host, rework, cap, lines in (
+            ('', 2, 5, {}),
+            ('## Reviews\n- Rework limit: 03\n- Fix-now cap: 0\n', 3, 0, {'Rework limit': 2, 'Fix-now cap': 3}),
+            ('## Reviews\n- Rework limit: 5\n- Fix-now cap: 1234567\n', 2, 1234567, {'Fix-now cap': 3}),
+            (f'## Reviews\n- Rework limit: 1\n- Fix-now cap: {huge}\n', 2, 5, {}),
+            ('## Reviews\n- Fix-now cap: 4\n- Fix-now cap: 3\n', 2, 5, {}),
+            ('## Reviews\n- Fix-now cap: -1\n- Rework limit: four\n', 2, 5, {}),
+            ('## Reviews\n- Fix-now cap: 4\n## Reviews\n- Rework limit: 3\n', 2, 5, {}),
+            ('## Reviews\n```\n- Fix-now cap: 4\n```\n- Rework limit: 4 \n', 4, 5, {'Rework limit': 5}),
+        ):
+            with self.subTest(host=host[:60]):
+                self.assertEqual(review_limits.review_settings(host),
+                                 ({'Rework limit': rework, 'Fix-now cap': cap}, lines))
+                self.assertEqual((review_limits.rework_limit(host), review_limits.fix_now_cap(host)), (rework, cap))
+
     def test_repeated_private_markers_lint_in_bounded_time(self):
         from tests.scan_timing import timed_scan
         marker = '-----' + 'BEGIN '
