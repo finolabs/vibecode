@@ -14,7 +14,7 @@ A review counted only when its family wrote none of the change. The rule compare
 | 2 | For which reviews? | Every kind: code, security, docs and UI | Security only |
 | 3 | What is the order? | By model line, whatever the version. Claude: Haiku, Sonnet, Opus, then Fable and Mythos together. Codex: Luna, Terra, Sol, Astra. Antigravity: Hydrogen, Neon, Carbon. A model not listed has no rank | Order by price or version |
 | 4 | What if the author's model is not recorded? | Claude Fable and Mythos still count, unless one of them is known to have written part of the change. No other model does | Refuse them all |
-| 5 | At which levels may Fable and Mythos run, for any kind of work? | Fable at levels 4 and 5, Mythos at level 5 only | Any level the user pins |
+| 5 | At which levels may Fable and Mythos run, for any kind of work? | On Claude installs, Fable at levels 4 and 5, Mythos at level 5 only; a pin on another family's install keeps its model and quota pool | Any level the user pins |
 | 6 | Who decides when a family reviews its own change? | The user asks for it. Routing keeps preferring another family; following the review roles of the matrix by itself is cut from this change after two review rounds and is a later change | Let `review_route.py` keep a review on the author's family |
 | 7 | May a lower or equal model review? | Only through the existing same-family fallback, when no other family can review | A normal path |
 

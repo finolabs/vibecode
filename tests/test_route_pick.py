@@ -526,6 +526,8 @@ class ModelsTest(unittest.TestCase):
                         self.assertEqual(found[0], c("claudework", None, kind, level)[0])
                         self.assertTrue(found[2].startswith(f"below-level-pin,matrix-{kind}-{level}"), found)
         self.assertTrue(c("claude", "fable", "implement", 1)[2].startswith("below-level-pin"))
+        # Another family's install keeps the pin, and so its quota pool (round 3 of PR 450).
+        self.assertTrue(c("antigravity", "claude-fable-5-2", "implement", 1)[0].startswith("claude-fable-5-2"))
         self.assertEqual(c("claude", "claude-opus-5-5", "implement", 1)[0], "claude-opus-5-5")
 
     def test_exclusions_cover_every_accepted_alias(self):

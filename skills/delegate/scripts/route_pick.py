@@ -10,7 +10,7 @@ With no survivor, or no usable matrix, the first line is `no preference: use the
 Model and effort are chosen per dispatch from the work, never inherited from the coordinator's session (owner
 decisions, 30/11/2026 and 01/12/2026): both come from `MATRIX`, the owner's table in `delegate` references/models.md
 "Matrix", by kind, level and family. A model the assignment matrix pins stays unless it is excluded or the work is
-below its level (Claude Fable from 4, Mythos from 5; `why=` then says `below-level-pin`), and its effort still comes from the cell; a model id that carries its own effort suffix (`-low` ... `-xhigh`) runs at that suffix,
+below its level (on a Claude install, Fable from 4, Mythos from 5; `why=` then says `below-level-pin`), and its effort still comes from the cell; a model id that carries its own effort suffix (`-low` ... `-xhigh`) runs at that suffix,
 and Antigravity's app model at `app`. `why=` names where both came from; `reason-required` marks an effort above
 `medium` or a frontier-tier model, whose dispatch line and ledger label must say why.
 It reads the canonical host config and the cached quota status, runs no program, reads no repository,
