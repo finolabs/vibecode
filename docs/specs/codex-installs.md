@@ -10,6 +10,8 @@ An extra Claude Code install (a command such as `claudework`: a shell function t
 
 Treat `codex<suffix>` exactly as `claude<suffix>` is treated, nothing more.
 
+One install at a time (owner decision, 03/12/2026): the runs of a family, parallel ones and reviews included, share one install, in the order of the matrix lines. When to move to the next and when to return is stated only in the delegate rule (`skills/delegate/references/parallel-dispatch.md`, last section); `route_pick.py` already keeps the order, and the rest is advisory.
+
 ## Acceptance
 
 - AC1: `## Assignment matrix` accepts an agent named `codex` plus 1 to 20 lowercase letters or digits (`codexfinos`; 20 is the length of a quota label, so every Codex helper has its own quota key), in every copy of `assignments.py`; `codex-x`, `codexFinos` and a 21-character suffix still make the matrix invalid.
