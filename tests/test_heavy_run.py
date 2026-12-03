@@ -998,7 +998,7 @@ class JobEventTest(unittest.TestCase):
 
     def clocked(self, kinds):
         """Patch the clock and the polls: each kind in `kinds` is one poll that waits, then the resources allow."""
-        clock, polls = [0.0], list(kinds)
+        clock, polls, real_sleep = [0.0], list(kinds), time.sleep
 
         def gate(config, watch=None):
             if polls:
@@ -1007,6 +1007,7 @@ class JobEventTest(unittest.TestCase):
 
         def sleep(seconds):
             clock[0] += seconds
+            real_sleep(0.01)  # else the clock reaches the maximum run time before a slow machine starts the job
         return [mock.patch.object(heavy.time, 'monotonic', lambda: clock[0]),
                 mock.patch.object(heavy.time, 'sleep', sleep), mock.patch.object(heavy, 'resource_wait_kind', gate)]
 

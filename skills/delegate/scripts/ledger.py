@@ -385,6 +385,9 @@ def rework_limit():
 
 def validate_finish(args):
     """Field checks that need no ledger read; each refusal writes nothing."""
+    if args.review_url is not None and args.head is None:
+        # merge_check.py counts a posted review only at its recorded head, and a finish line is never corrected.
+        sys.exit("ledger: --review-url needs --head <reviewed head>")
     if args.rework_rounds < 0:
         sys.exit("ledger: --rework-rounds cannot be negative")
     limit = rework_limit()
