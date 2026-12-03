@@ -30,4 +30,3 @@ def heavy_limits(text):
             if BOUNDS[key][0] <= value <= BOUNDS[key][1]:
                 values[key], lines[key] = value, number
     return values, lines
-

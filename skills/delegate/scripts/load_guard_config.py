@@ -40,9 +40,15 @@ def heavy_jobs(text):
     return heading, entries
 
 
+def switched_off():
+    return os.environ.get('FNL_LOAD_GUARD', '').lower() == 'off'
+
+
 def reading(text):
     """(Load limit or None for the core-based default, seconds) when on, else None, and the 1-based line of the
     `- Load guard:` entry that decided it (None for the built-in default or a setting that cannot take effect)."""
+    if switched_off():
+        return None, None
     try:
         _, entries = heavy_jobs(text)
         settings, where = {}, {}
@@ -66,7 +72,7 @@ def reading(text):
 
 def configuration():
     """(Load limit or None for the core-based default, seconds) when on, else None."""
-    if os.environ.get('FNL_LOAD_GUARD', '').lower() == 'off':
+    if switched_off():
         return None
     try:
         text = dr.read_data('host.md', LIMIT).decode()
