@@ -749,15 +749,15 @@ def family_run(found, family):
 
 
 def one_run(code, security):
-    """Whether one run can be both reviews: the same install and the same model id. Pins that differ only in their effort
-    suffix are two runs; one pin whose effort the table gives is one. When neither model comes from a pin, the table's
+    """Whether one run can be both reviews: the same install and the same model. Two pins are one run only when they are
+    the same pin, whatever effort the level leaves them; its effort may come from the table. When neither model comes from a pin, the table's
     security model runs both (owner decision, 04/12/2026)."""
     if code is None or security is None:
         return code is security
     if code.agent != security.agent:
         return False
-    if code.pinned and security.pinned and code.listed == security.listed:
-        return True
+    if code.pinned and security.pinned:
+        return code.listed == security.listed
     return code.model == security.model or not (code.pinned or security.pinned)
 
 
@@ -819,7 +819,7 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
         same.sort(key=lambda f: states[f] == "reserve")
         if same:
             return same[0], "same-family"
-        raise ValueError("no available family")
+        raise NoFallbackFamily(kind)
     # The low-risk lane folded into the docs kind (docs/specs/review-kinds.md decision 6): `lane` is one docs review.
     kinds = ("docs",) if lane else kinds
     own = {kind: run for kind in kinds if (run := higher(kind))}
@@ -854,7 +854,9 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
         both = combined and kind in ("code", "security")
         reason += "-one-run-two-comments" if both else ""
         run = own.get("security" if both else kind)
-        rows.append((family, FORMS[family], reason) + ((run.agent, run.model, f"effort={run.effort}") if run else ()))
+        # The desktop transport takes no model, and a higher-model review counts only for the model it names.
+        form = "headless" if run and family == "antigravity" else FORMS[family]
+        rows.append((family, form, reason) + ((run.agent, run.model, f"effort={run.effort}") if run else ()))
     return rows
 
 

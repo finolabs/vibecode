@@ -610,6 +610,15 @@ class HigherModelRouteTest(unittest.TestCase):
             self.pick(text + reach, spent, author="antigravity", ranks={}, kinds=kinds, dispatcher="claude")
         self.assertTrue(self.pick(text + reach, spent, author="antigravity", ranks={}, kinds=kinds, dispatcher="codex"))
 
+    def test_an_antigravity_higher_model_runs_where_its_model_can_be_chosen(self):
+        text = host(("claude", "antigravity")) + self.matrix(
+            "claude: levels 1-5", "antigravity: levels 1-5; model gemini-4-carbon-high; roles code-review, security-review")
+        rows = self.pick(text, author="antigravity", ranks={"antigravity": (2, True)})
+        self.assertEqual(set(rows), {("antigravity", "headless", "assigned-higher-model-one-run-two-comments", "antigravity",
+                                      "gemini-4-carbon-high", "effort=high")})
+        # Any other Antigravity review keeps the desktop transport.
+        self.assertEqual({r[1] for r in self.pick(text)}, {"desktop"})
+
     def test_pins_that_differ_in_their_effort_suffix_are_two_runs(self):
         def rows(pins):
             text = host(("claude", "antigravity")) + self.matrix(
@@ -618,6 +627,8 @@ class HigherModelRouteTest(unittest.TestCase):
         two, one = {"assigned"}, {"assigned-one-run-two-comments"}
         self.assertEqual(rows("; models gemini-4-neon-high for code-review | gemini-4-neon-low for security-review"), two)
         self.assertEqual(rows("; models gemini-4-neon-high for code-review"), two)
+        # At level 4 the ceiling runs both of these at `high`; they are still two pins.
+        self.assertEqual(rows("; models gemini-4-neon-high for code-review | gemini-4-neon-xhigh for security-review"), two)
         self.assertEqual(rows("; model gemini-4-neon-high"), one)
         self.assertEqual(rows("; model gemini-4-neon"), one)  # the table gives the effort, so one pin is one run
         self.assertEqual(rows(""), one)

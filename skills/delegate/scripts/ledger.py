@@ -212,7 +212,7 @@ def pick_fields(args):
             result = route_pick.answer(args.work_type, args.level, author=args.author, dispatcher=args.coordinator,
                                        kind=kind, retry=bool(args.retry), author_model=args.author_model)
             fields["pick_query"] = query
-            fields["pick_result"] = [agent for agent, _ in result.survivors][:result.limit]
+            fields["pick_result"] = [agent for agent, _ in result.survivors][:route_pick.MAX_LINES]
             ranked = route_pick.rank(result, args.install or args.agent, args.model)
             if ranked is not None:
                 fields["pick_rank"] = ranked[0]
