@@ -15,4 +15,4 @@ Read the shared rules in [map.md](map.md#rules). Give the tips that fit the user
 - **Let Claude Code stop unqueued heavy jobs.** `/setup delegation` can turn on the heavy-job gate: a command like `docker compose up` must then run through `heavy_run.py`, one heavy job at a time on the machine.
 - **Drain before a restart.** `/pause restart` (or `/gtg`) lets running work finish and writes handovers; `/pause resume` afterwards.
 - **Wrap up instead of losing context.** Ask to save progress or hand over; `tidy` writes the handover and the next session continues from it.
-- **Merge the base without a new review.** When the pull request is behind, merge the base branch and change nothing else in that commit: the posted reviews still count once the hosted checks pass.
+- **Merge the base without a new review.** When the pull request is behind, merge the base branch and change nothing else in that commit: the posted reviews still count once the hosted checks pass, unless both sides changed the same code or instruction file.

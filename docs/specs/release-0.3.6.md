@@ -76,7 +76,7 @@ Checked every pull request from 436 through 454 against the current files. Where
 - A real upgrade from 0.3.5 on a user's machine remains unverified. So do the load guard on Linux, the shared sandbox on Linux, and live host UI checks.
 - 444 to 453: the Antigravity desktop app stays outside the sandbox. A run inside it can reach services that listen on the user's machine, as it can without the sandbox.
 - 453: a process that a sandboxed run leaves behind could rewrite the one kept file after it was put back; whether `srt` 0.0.83 ends such processes is not established. A file flag or access list the user set on that file is cleared. `pin_settings` also rewrites a `--settings` argument after the agent's own `--`.
-- 414: an approved project setting is specific to a checkout. A separate clone without it reads the user scope.
+- From pull request 414 (0.3.5): an approved project setting is specific to a checkout. A separate clone without it reads the user scope.
 - Revisit the low-risk lane evaluation in `evals/quality-review-gate-low-risk-lane/` against review kinds.
 - `afk.py check` reads a brief's prose as commands, so a sentence such as "...; security approved" answers `floor`. The advisor text says to reword it (454).
 - Since 2026-12-03 every `pull_request_target` run of this repository's `Merge check` workflow ends in `startup_failure`, with no change to its triggers; the cause is not established. The `workflow_run` and `issue_comment` triggers still post the status, so it is late, not missing, after a push.
