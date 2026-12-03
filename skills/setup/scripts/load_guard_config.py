@@ -1,4 +1,4 @@
-"""Read the optional load guard settings from the canonical host config."""
+"""The one reader of the optional load guard settings in the canonical host config."""
 import math
 import os
 import re
@@ -40,26 +40,36 @@ def heavy_jobs(text):
     return heading, entries
 
 
-def configuration():
-    """(Load limit or None for the core-based default, seconds) when on, else None."""
-    if os.environ.get('FNL_LOAD_GUARD', '').lower() == 'off':
-        return None
+def reading(text):
+    """(Load limit or None for the core-based default, seconds) when on, else None, and the 1-based line of the
+    `- Load guard:` entry that decided it (None for the built-in default or a setting that cannot take effect)."""
     try:
-        _, entries = heavy_jobs(dr.read_data('host.md', LIMIT).decode())
-        settings = {}
-        for line in entries.values():
+        _, entries = heavy_jobs(text)
+        settings, where = {}, {}
+        for index, line in entries.items():
             key, _, value = line.removeprefix('- ').partition(':')
             if not line.startswith('- ') or key not in KEYS:
                 continue
             if key in settings:
                 raise ValueError('duplicate load guard setting')
-            settings[key] = value.strip()
+            settings[key], where[key] = value.strip(), index + 1
         if ON not in entries.values() or settings.get('Load guard') != 'on':
-            return None
+            return None, where.get('Load guard') if settings.get('Load guard') == 'off' else None
         limit = float(settings['Load guard limit']) if 'Load guard limit' in settings else None
         seconds = 60 * float(settings.get('Load guard minutes', 3))
         if any(not math.isfinite(value) or value <= 0 for value in (limit, seconds) if value is not None):
-            return None
-        return limit, seconds
+            return None, None
+        return (limit, seconds), where['Load guard']
+    except ValueError:
+        return None, None
+
+
+def configuration():
+    """(Load limit or None for the core-based default, seconds) when on, else None."""
+    if os.environ.get('FNL_LOAD_GUARD', '').lower() == 'off':
+        return None
+    try:
+        text = dr.read_data('host.md', LIMIT).decode()
     except (OSError, ValueError):
         return None
+    return reading(text)[0]

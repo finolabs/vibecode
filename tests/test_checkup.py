@@ -340,6 +340,20 @@ class CheckupTest(unittest.TestCase):
             rendered = format(value, "g") if isinstance(value, (int, float)) else value
             self.assertIn(f"{name}={rendered} ({reading['source']})", text)
 
+    def test_load_guard_row_comes_from_the_dispatch_reader(self):
+        # The doctor shows what delegate_env.py would do with the same text.
+        for text, reading in (
+                ("## Heavy jobs\n- Load guard: off\n", {"value": "off", "source": "host config line 2"}),
+                ("## Heavy jobs\n- Load guard: on\n- Load guard: on\n", {"value": "off", "source": "built-in default"}),
+                ("## Heavy jobs\n- Load guard: on\n- Load guard limit: 0\n",
+                 {"value": "off", "source": "built-in default"}),
+                ("## Heavy jobs\n```md\n- Load guard: on\n```\n", {"value": "off", "source": "built-in default"}),
+                ("# Host\n## Heavy jobs\n\n- Load guard: on\n- Load guard minutes: 2\n",
+                 {"value": "on", "source": "host config line 4"})):
+            with self.subTest(text=text):
+                self.write(self.home / ".finolabs/vibecode/host.md", text)
+                self.assertEqual(self.data()["limits"]["values"]["Load guard"], reading)
+
     def test_only_approved_in_checkout_check_scripts_can_warn_of_a_load_gate(self):
         import checks_list as cl
         import project_store as store

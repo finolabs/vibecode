@@ -4,6 +4,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Changed
+
+- One reader per host config value: `review_limits.py` alone reads `Rework limit` and `Fix-now cap`, and `load_guard_config.py` alone reads the load guard settings; `host_limits.py` keeps only the heavy-job limits. `/setup doctor` now shows what the enforcers use: its `Fix-now cap` row accepts `0` and more than six digits as brief lint does, and its `Load guard` row is `on` only when delegated runs would be guarded (a duplicate line, a fenced example or an invalid limit or minutes shows `off`).
+
 ## [0.3.5] - 2026-12-02
 
 ### Added
