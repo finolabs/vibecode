@@ -1174,6 +1174,7 @@ def sandbox_evidence():
     if sys.platform not in sp.PLATFORMS:
         return "on", [item("shared sandbox", "missing", "covered delegated runs are refused on this platform; "
                            "/setup delegation removes the section")]
+    runs = "real runs: " + ", ".join(f"{family} {sp.RECORDED_RUNS.get(family, 'unverified')}" for family in sp.PROVIDER_HOSTS)
     writable, search = sp.every_writable(settings, dr.account_home(), dr.consent_root()), os.environ.get("PATH", "")
     for name, test in (("srt", lambda: sp.check_srt(settings["srt"], writable, search)),
                        ("Antigravity desktop command", lambda: settings["desktop"] and
@@ -1182,10 +1183,9 @@ def sandbox_evidence():
             test()
         except (OSError, ValueError):
             return "on", [item("shared sandbox", "missing", f"the recorded {name} is missing or no longer passes its path "
-                               "checks, so its runs are refused; /setup delegation")]
-    runs = ", ".join(f"{family} {sp.RECORDED_RUNS.get(family, 'unverified')}" for family in sp.PROVIDER_HOSTS)
+                               f"checks, so its runs are refused; /setup delegation; {runs}")]
     return "on", [item("shared sandbox", "unverified", f"srt {settings['version']} recorded and its path checks pass; not run: "
-                       f"sandbox_setup.py check compares its version and dry-runs the policy; real runs: {runs}")]
+                       f"sandbox_setup.py check compares its version and dry-runs the policy; {runs}")]
 
 
 def compaction_evidence(claude_home, root):
