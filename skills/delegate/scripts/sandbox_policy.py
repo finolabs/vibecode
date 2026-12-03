@@ -204,8 +204,9 @@ def covers(family, argv):
         return family in PROVIDER_HOSTS
     command = agent_command(argv)
     via = set(values(command, '--via'))
-    cli_runner = 'agybird.mjs' in [Path(item).name for item in command[:2]]  # directly or by Node
-    if program_name(argv) == 'agy' or via == {'cli'} or (cli_runner and not via):
+    names = [Path(item).name for item in command[:2]]
+    cli_runner = names[:1] == ['agybird.mjs'] or names == ['node', 'agybird.mjs']
+    if names[:1] == ['agy'] or via == {'cli'} or (cli_runner and not via):
         return True
     raise ValueError('not the Antigravity CLI')
 

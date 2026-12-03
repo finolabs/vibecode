@@ -542,7 +542,8 @@ class SharedSandboxTest(unittest.TestCase):
                     # These name no transport or both, or are not agybird, so they could start either.
                     [node, companion, 'task', '--mode', 'read'], [companion, '--via', 'cli', '--via=desktop'],
                     [companion, '--via', 'auto'], [node, cli, '--via', 'desktop'],
-                    [str(self.bin / 'runner'), '--via', 'desktop'], [node])
+                    [str(self.bin / 'runner'), '--via', 'desktop'], [node],
+                    [str(self.bin / 'runner'), cli], [node, '-r', cli])
         for change, result in ((lambda: None, (3, '')), (self.config, (125, 'delegate_env: refused\n'))):
             change()
             for command in commands:
