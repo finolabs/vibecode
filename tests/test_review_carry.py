@@ -227,6 +227,33 @@ class WalkTest(Repository):
                 self.assertEqual(heads, [head])
                 self.assertTrue(stopped.startswith(head[:12]))
 
+    def test_a_walk_past_its_deadline_cancels_what_it_proved(self):
+        self.commit({"other.py": "changed\n"}, "main")
+        head = self.merge()
+        real = review_carry.previous_head
+        for late in (self.reviewed, head):  # after the last step, and before the first
+            def slow(git, commit, *rest, late=late):
+                if commit == late:
+                    git.until = 0
+                    if commit == self.reviewed:
+                        return None
+                return real(git, commit, *rest)
+            with self.subTest(late=late), patch.object(review_carry, "previous_head", slow):
+                self.assertEqual(self.walk(), ([head], f"{head[:12]}: comparing the commits took too long"))
+
+    def test_a_stop_past_the_deadline_cancels_what_it_proved(self):
+        self.commit({"other.py": "changed\n"}, "main")
+        head = self.merge()
+        real = review_carry.previous_head
+
+        def slow(git, commit, *rest):
+            if commit == self.reviewed:
+                git.until = 0
+                raise review_carry.Stop("synthetic")
+            return real(git, commit, *rest)
+        with patch.object(review_carry, "previous_head", slow):
+            self.assertEqual(self.walk(), ([head], f"{head[:12]}: comparing the commits took too long"))
+
     def tree_with_an_empty_folder(self, commit):
         """`commit` again, with an empty subtree no file list shows."""
         empty = self.git("hash-object", "-t", "tree", "-w", "--stdin")
@@ -380,6 +407,20 @@ class ChangelogTest(Repository):
         crafted = self.tree_with_an_empty_folder(head)
         self.assertEqual(self.walk(crafted)[0], [crafted])
 
+    def test_a_changelog_merge_with_an_odd_stored_mode_stops(self):
+        self.same_group()
+        head = self.merge({"CHANGELOG.md": self.merged(self.OURS + "- Their entry.\n")})
+        raw = subprocess.run(["git", "cat-file", "tree", head], cwd=self.repo, env=self.env, capture_output=True, check=True).stdout
+        for name in (b"other.py", b"CHANGELOG.md"):
+            with self.subTest(name=name):
+                odd = raw.replace(b"100644 " + name + b"\0", b"100664 " + name + b"\0")
+                self.assertNotEqual(odd, raw)
+                tree = subprocess.run(["git", "hash-object", "--literally", "-t", "tree", "-w", "--stdin"], cwd=self.repo,
+                                      env=self.env, input=odd, capture_output=True, check=True).stdout.decode().strip()
+                crafted = self.git("commit-tree", tree, "-p", f"{head}^1", "-p", f"{head}^2", "-m", "Crafted")
+                self.assertEqual(self.git("ls-tree", crafted), self.git("ls-tree", head))
+                self.assertEqual(self.walk(crafted)[0], [crafted])
+
     def test_a_changelog_that_is_no_plain_file_stops(self):
         self.same_group()
         self.merge({"CHANGELOG.md": self.merged(self.OURS + "- Their entry.\n")})
@@ -459,6 +500,7 @@ class VerdictTest(unittest.TestCase):
     def test_a_carried_review_needs_a_hosted_success_on_the_head(self):
         receipt = []
         for checks in ([], [{"name": "validate", "conclusion": "FAILURE"}], [{"name": "validate", "conclusion": "SKIPPED"}],
+                       [{"name": "validate", "conclusion": "SKIPPED"}, {"context": "merge-check", "state": "SUCCESS"}],
                        [{"name": "validate", "status": "IN_PROGRESS", "conclusion": ""}]):
             with self.subTest(checks=checks):
                 ok, lines = self.evaluate(self.both(), checks=checks,
@@ -466,6 +508,11 @@ class VerdictTest(unittest.TestCase):
                 self.assertFalse(ok)
                 self.assertTrue(any(line.startswith("BLOCK checks") for line in lines), lines)
         self.assertEqual(receipt, [])
+
+    def test_the_gates_own_status_still_counts_beside_another_success_and_at_the_exact_head(self):
+        own = {"context": "merge-check", "state": "SUCCESS"}
+        self.assertTrue(self.evaluate(self.both(), checks=[{"name": "validate", "conclusion": "SUCCESS"}, own])[0])
+        self.assertTrue(self.evaluate(self.both(self.H), checks=[own], need_success=True)[0])
 
     def test_nothing_carries_for_the_fallback_or_an_outside_author(self):
         families = {"authors": ("codex",), "posted": {"codex"}, "reviews": {}}
@@ -504,7 +551,9 @@ class WiringTest(Repository):
         with patch.dict(sys.modules, {"review_carry": None}):
             heads, stopped = mc.carry_heads({"headRefOid": head, "baseRefOid": base})
         self.assertEqual(heads, [head])
-        self.assertIn("could not be loaded", stopped)
+        self.assertIn("could not be read", stopped)
+        with patch.object(Path, "cwd", side_effect=FileNotFoundError):  # the working folder was removed
+            self.assertEqual(mc.carry_heads({"headRefOid": head, "baseRefOid": base}), ([head], stopped))
 
     def test_a_text_file_changed_by_both_sides_stops(self):
         for name, carries in (("docs/guide.md", True), ("requirements.txt", False)):

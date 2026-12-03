@@ -48,12 +48,19 @@ class Objects:
                     "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ATTR_NOSYSTEM": "1",
                     "GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1", "GIT_TERMINAL_PROMPT": "0"}
 
+    def left(self):
+        """Seconds left for the walk; past the deadline the walk fails, whatever it has proved."""
+        left = self.until - time.monotonic()
+        if left <= 0:
+            raise Unreadable("comparing the commits took too long")
+        return left
+
     def run(self, *argv, codes=(0,)):
         """(exit code, output bytes); any other exit code stops the walk."""
         try:
             done = subprocess.run(["git", f"--git-dir={self.folder}", "-c", "core.commitGraph=false", *argv],
                                   cwd=self.folder, env=self.env, stdin=subprocess.DEVNULL, capture_output=True,
-                                  timeout=max(0.1, self.until - time.monotonic()), check=False)
+                                  timeout=self.left(), check=False)
         except (OSError, subprocess.SubprocessError):
             raise Unreadable("git could not be run") from None
         if done.returncode not in codes:
@@ -71,9 +78,19 @@ class Objects:
         return {os.fsdecode(name) for name in
                 self.run("diff-tree", "-r", "-z", "--name-only", "--no-renames", old, new)[1].split(b"\0") if name}
 
+    def root(self, tree):
+        """The (mode, name, object id) entries of a root tree as stored: `ls-tree` would print an odd mode as a usual one."""
+        entries, data = [], self.run("cat-file", "tree", tree)[1]
+        while data:
+            mode, _, data = data.partition(b" ")
+            name, _, data = data.partition(b"\0")
+            entries.append((mode, name, data[:20].hex()))
+            data = data[20:]
+        return entries
+
     def others(self, tree):
-        """The root entries of a tree, object ids and modes included, without the changelog."""
-        return [entry for entry in self.run("ls-tree", "-z", tree)[1].split(b"\0") if entry.partition(b"\t")[2] != CHANGELOG.encode()]
+        """The root entries without the changelog."""
+        return [entry for entry in self.root(tree) if entry[1] != CHANGELOG.encode()]
 
     def is_plain(self, tree, name):
         """Whether `name` is a regular, non-executable file of `tree`, or not there at all."""
@@ -81,11 +98,10 @@ class Objects:
         return not entry or entry.startswith(b"100644 blob ")
 
     def changelog(self, tree):
-        entry = self.run("ls-tree", "-z", tree, "--", CHANGELOG)[1]
-        match = re.fullmatch(rb"100644 blob ([0-9a-f]{40})\tCHANGELOG\.md\0", entry)
-        if not match:
+        found = [entry for entry in self.root(tree) if entry[1] == CHANGELOG.encode()]
+        if len(found) != 1 or found[0][0] != b"100644":
             raise Stop("CHANGELOG.md is not a regular file on every side")
-        blob = match[1].decode()
+        blob = found[0][2]
         if int(self.words("cat-file", "-s", blob)[0]) > CHANGELOG_CAP:
             raise Stop("CHANGELOG.md is too large")
         try:
@@ -181,21 +197,23 @@ def previous_head(git, commit, base, is_docs):
 def carried_heads(checkout, head, base, is_docs):
     """(heads, reason): the current head, then each earlier head a review may name, newest first. `reason` says why the
     walk stopped at a merge commit, None when it ended at an ordinary one. An error leaves the current head alone. `is_docs(path)` is the review floor's."""
-    heads = [head]
+    heads, reason = [head], None
     try:
         if not all(isinstance(oid, str) and SHA.fullmatch(oid) for oid in (head, base)):
             raise Unreadable("the pull request's commits are unknown")
         _, common = git_metadata.git_dirs(checkout)
         with tempfile.TemporaryDirectory(prefix="fnl-carry-") as folder:
             git = Objects(Path(folder).resolve(), Path(common) / "objects")
-            while len(heads) <= STEPS:
-                previous = previous_head(git, heads[-1], base, is_docs)
-                if previous is None:
-                    break
-                heads.append(previous)
-        return heads, None
-    except Stop as stop:
-        return heads, f"{heads[-1][:12]}: {stop}"
+            try:
+                while len(heads) <= STEPS:
+                    previous = previous_head(git, heads[-1], base, is_docs)
+                    if previous is None:
+                        break
+                    heads.append(previous)
+            except Stop as stop:
+                reason = f"{heads[-1][:12]}: {stop}"
+            git.left()
+        return heads, reason
     except Unreadable as error:
         return [head], f"{str(head)[:12]}: {error}"
     except Exception:  # noqa: BLE001 - whatever else fails carries nothing

@@ -474,14 +474,19 @@ def owner_review(pr, can_write):
     return approved and not blocked
 
 
-def checks(pr, need_success=False):
+HOSTED_STATUS = "merge-check"  # the name the plugin's docs give the status a hosted run of this check posts
+
+
+def checks(pr, need_success=False, carried=False):
     """(ok, detail) for the status check rollup; no checks at all blocks, and with `need_success` (auto-merge) so
-    does a rollup in which no check concluded SUCCESS (every check skipped or neutral)."""
+    does a rollup in which no check concluded SUCCESS (every check skipped or neutral). For a carried review this
+    gate's own hosted status is no such SUCCESS: it tests nothing of the merged tree."""
     rollup = pr.get("statusCheckRollup") or []
     if not rollup:
         return False, "none reported"
     if need_success and not any((check.get("conclusion") or check.get("state") or "").upper() == "SUCCESS"
-                                for check in rollup):
+                                for check in rollup
+                                if not (carried and (check.get("name") or check.get("context")) == HOSTED_STATUS)):
         return False, "no check succeeded (auto-merge and a carried review need at least one SUCCESS)"
     bad = []
     for check in rollup:
@@ -866,9 +871,9 @@ def carry_heads(pr):
         return "docs" in path_class(name)[1] and not name.casefold().endswith(".txt")
     try:
         import review_carry
-    except Exception:  # noqa: BLE001 - a broken install carries nothing
-        return [pr["headRefOid"]], f"{pr['headRefOid'][:12]}: review_carry.py could not be loaded"
-    return review_carry.carried_heads(Path.cwd(), pr["headRefOid"], pr.get("baseRefOid"), is_docs)
+        return review_carry.carried_heads(Path.cwd(), pr["headRefOid"], pr.get("baseRefOid"), is_docs)
+    except Exception:  # noqa: BLE001 - a broken install or a removed working folder carries nothing
+        return [pr["headRefOid"]], f"{pr['headRefOid'][:12]}: the local clone or review_carry.py could not be read"
 
 
 def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, families=None, local_receipt=None,
@@ -988,7 +993,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     else:
         ok = False
         lines.append("BLOCK author lacks write access and no owner approved this head")
-    passed, detail = checks(pr, need_success)
+    passed, detail = checks(pr, need_success, carried)
     if not passed and local_receipt is not None and checks_pending(pr):
         detail += "; local receipt: not used while hosted checks are still running"
     elif not passed and local_receipt is not None:
