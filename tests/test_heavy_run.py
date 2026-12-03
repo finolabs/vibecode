@@ -1084,6 +1084,25 @@ class JobEventTest(unittest.TestCase):
         self.assert_event(event, 'ran', 'ok', 'memory')
         self.assertEqual(event['wait_s'], 3)
 
+    def test_a_completed_run_records_its_known_duration(self):
+        # PR 425: a run that records 0 for every completed job would pass the integer checks above. Three polls of a
+        # stand-in child, each followed by a 15-second sleep on a patched clock, make a 45-second run.
+        self.consent()
+        clock, polls = [0.0], iter([None, None, None, 0])
+        child = mock.Mock(pid=4242424)  # never signalled: the group is reported gone
+
+        def sleep(seconds):
+            clock[0] += 15
+        with mock.patch.object(heavy.time, 'monotonic', lambda: clock[0]), mock.patch.object(heavy.time, 'sleep', sleep), \
+                mock.patch.object(heavy, 'resource_wait_kind', lambda config, watch=None: (None, None)), \
+                mock.patch.object(heavy, 'group_alive', lambda group: False), \
+                mock.patch.object(child, 'poll', lambda: next(polls)), \
+                mock.patch.object(heavy.subprocess, 'Popen', return_value=child):
+            self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'pass')[0], 0)
+        event = self.only()
+        self.assert_event(event, 'ran', 'ok', 'none', run_s=45)
+        self.assertEqual(event['wait_s'], 0)
+
     def test_bad_usage_records_nothing(self):
         self.consent()
         self.assertEqual(self.run_cli('run', '--label', 'bad/label', '--', sys.executable, '-c', 'pass')[0], 2)
