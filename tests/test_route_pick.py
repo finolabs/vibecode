@@ -161,6 +161,15 @@ class PickTest(unittest.TestCase):
         result = self.pick(text=host(matrix=matrix), author="codex")
         self.assertEqual(result.drops, [("codex", "author family"), ("codexfinos", "author family")])
 
+    def test_installs_of_one_family_keep_the_order_of_their_lines(self):
+        matrix = MATRIX.replace("- codex:", "- codexfinos: levels 1-4; works on frontend\n- codex:")
+        current = datetime.now(timezone.utc)
+        fresh = [f"Quota codex/{label}: measured {stamp(current - timedelta(minutes=5))}; "
+                 f"5h 5h: {left}% remaining, resets {stamp(current + timedelta(hours=2))}"
+                 for label, left in (("default", 90), ("finos", 40))]
+        result = self.pick(text=host(matrix=matrix), quota=fresh)
+        self.assertEqual([a for a, _ in result.survivors], ["claude", "claudework", "codexfinos", "codex"])
+
     def test_codex_quota_keys_are_unambiguous(self):
         self.assertEqual(self.rp.install_labels("codex"), ("default",))
         self.assertEqual(self.rp.install_labels("codexfinos"), ("finos",))

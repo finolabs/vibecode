@@ -289,8 +289,8 @@ class ConsentInventoryTests(unittest.TestCase):
         menu = (REFS / "menu.md").read_text()
         self.assertIn("The beginner and Quick open the `## Native threshold` section of `compaction` directly", menu)
         feature = (REFS / "features/compaction.md").read_text().split("## Native threshold", 1)[1].split("## Context", 1)[0]
-        self.assertIn("stays silent", feature.split('Ask: "Choose when', 1)[0])
-        self.assertIn("stays silent", feature.split('No: ', 1)[1].split("\n", 1)[0])
+        self.assertIn("assumes 400K", feature.split('Ask: "Choose when', 1)[0])
+        self.assertIn("assumes 400,000 tokens", feature.split('No: ', 1)[1].split("\n", 1)[0])
         self.assertLess(feature.index("Recommended threshold"),
                         feature.index("How many tokens should the conversation reach before it is shortened?"))
         self.assertIn("never preselected or prefilled", feature)
