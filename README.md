@@ -465,6 +465,14 @@ One engineering practice for AI coding agents, packaged as a single plugin with 
 
 The [0.2.0 changes](CHANGELOG.md#020---2026-11-08) include [review roles, the navigator and verification receipts](docs/specs/agent-roles.md), [setup modes and companions](docs/specs/setup-restructure.md), [run hygiene](docs/specs/run-hygiene.md), [work records](docs/specs/work-tracking.md), [quota on demand](docs/specs/quota-on-demand.md) and [parallel slots](docs/specs/parallel-instances.md). [`route_task.py`](scripts/route_task.py) prints the delegation matrix's tier, effort, budget and family order; the coordinator still selects an available allowed model.
 
+Release 0.3.6 ([release record](docs/specs/release-0.3.6.md)):
+
+- **One sandbox for every helper, opt-in on macOS.** `/setup delegation` can run every delegated Claude Code, Codex and Antigravity command-line run inside one set of limits, built on the open source `srt`. Inside it an agent still commits, uses `gh` and posts its own review. Off by default.
+- **Fewer repeated reviews.** A posted review still counts after you merge the base branch into a pull request, when that merge changes nothing of the pull request.
+- **A higher model can review a lower one.** Fable may review a change Opus wrote, for example. Give an install the review role and pin the model; otherwise another family reviews, as before.
+- **One install at a time.** With several installs of a family, work goes to the first one with quota left, then moves to the next.
+- **Current models and an earlier reminder.** Fable 5.2 replaces Fable 5.1, Mythos 5.2 runs only where you pin it, and on Claude Code the compaction reminder assumes 400K when you saved no number.
+
 Release 0.3.5 ([release record](docs/specs/release-0.3.5.md)):
 
 - **Reviews follow the files.** Docs-only changes need a docs review, code and instructions need code and security reviews, and UI changes also need a UI review. Optional auto-merge waits for the required approvals and passing hosted checks.
@@ -663,7 +671,7 @@ Start any of them with `/setup` (on Codex, also `$setup instructions` right afte
 
 Published by [FINOLABS](https://github.com/finolabs) and listed in its plugin catalog, [finolabs/plugins](https://github.com/finolabs/plugins). Maintained by [Fioenix](https://github.com/fioenix).
 
-It targets Claude Code, Codex and Antigravity from one `skills/` folder, and can hand tasks to ZCode. Release documented here: **0.3.5** (phase 0; see `versioning` and the [release record](docs/specs/release-0.3.5.md)). Published releases are listed on [GitHub](https://github.com/finolabs/vibecode/releases); after this release, `main` moves to `0.3.6-dev`.
+It targets Claude Code, Codex and Antigravity from one `skills/` folder, and can hand tasks to ZCode. Release documented here: **0.3.6** (phase 0; see `versioning` and the [release record](docs/specs/release-0.3.6.md)). Published releases are listed on [GitHub](https://github.com/finolabs/vibecode/releases); after this release, `main` moves to `0.3.6-dev`.
 
 <p align="center">
   <picture>
