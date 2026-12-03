@@ -88,6 +88,26 @@ def remaining(used):
     return float((100 - Decimal(repr(number(used, 100)))) / 100)
 
 
+def legacy_remaining(fraction):
+    """A Claude or Codex remaining fraction as `remaining` stores it, also when an older writer (0.3.4 and before)
+    stored `1 - used / 100`, so 90% used reads as exactly 0.1, not 0.09999999999999998. The used percent is the
+    shortest decimal (up to ten places) whose old float conversion gives the stored value exactly; a value no such
+    percent gives, as every value `remaining` writes, is returned unchanged."""
+    used = 100 - Decimal(repr(float(fraction))) * 100
+    for places in range(11):
+        candidate = used.quantize(Decimal(1).scaleb(-places))
+        if 0 <= candidate <= 100 and 1 - float(candidate) / 100 == fraction:
+            return remaining(float(candidate))
+    return fraction
+
+
+def repeated_window(windows):
+    """Whether a Codex reading repeats a known window. Durations other than 5 hours and a week are all stored as
+    `unknown`, so distinct ones can share that name; the parser and the cache reader both use this rule."""
+    known = [window for window in windows if window != "unknown"]
+    return len(known) != len(set(known))
+
+
 def group(name, window, fraction, reset):
     if window not in {"5h", "weekly", "unknown"}:
         raise ShapeError("window")
@@ -198,6 +218,8 @@ def parse_codex(data, measured=None):
         result.append(group("codex", {300: "5h", 10080: "weekly"}.get(minutes, "unknown"),
                             remaining(bucket["usedPercent"]),
                             stamp(datetime.fromtimestamp(epoch, timezone.utc))))
+    if repeated_window([item["window"] for item in result]):
+        raise ShapeError("repeated window")
     return bounded_resets(result, measured)
 
 
@@ -619,13 +641,16 @@ def read_cache(folder, repair=False, strict=False):
                         raise ValueError("group")
                     group(item["name"], item["window"], item["remaining_fraction"], item["reset_time"])
                 # What each parser guarantees, so a cache that breaks it is contradictory evidence: Claude has one
-                # `session` and one `week-all` pool (`week-model` may repeat); Codex has one pool per window.
-                # Antigravity repeats a pool name across its buckets by design.
+                # `session` and one `week-all` pool (`week-model` may repeat); Codex has one pool per known window
+                # (`repeated_window`). Antigravity repeats a pool name across its buckets by design.
                 names = [item["name"] for item in entry["groups"]]
                 windows = [item["window"] for item in entry["groups"]]
                 if (agent == "claude" and (names.count("session") > 1 or names.count("week-all") > 1)) \
-                        or (agent == "codex" and len(windows) != len(set(windows))):
+                        or (agent == "codex" and repeated_window(windows)):
                     raise ValueError("repeated group")
+                if agent in ("claude", "codex"):
+                    for item in entry["groups"]:
+                        item["remaining_fraction"] = legacy_remaining(item["remaining_fraction"])
         return data
     except (ValueError, TypeError, KeyError, AttributeError) as error:
         if strict:
@@ -1012,12 +1037,30 @@ def limit_markers(folder):
     return values
 
 
-def limited_until(agent, marked, cache, current):
+def no_limits_since(backoffs, agent, current):
+    """The times of an agent's successful "no plan limits" replies, from their backoff records: the writer sets
+    `retry_after` 7 days after the reply, and clears that install's cached reading, so the record is the only trace
+    of that success. A time in the future, or a record of the wrong shape, gives nothing."""
+    times = []
+    for record in ((backoffs or {}).get(agent) or {}).values() if isinstance(backoffs, dict) else ():
+        try:
+            if isinstance(record, dict) and record.get("error") == "no-limits":
+                replied = timestamp(record["retry_after"]) - timedelta(days=7)
+                if replied <= current:
+                    times.append(replied)
+        except (ValueError, TypeError, KeyError):
+            continue
+    return times
+
+
+def limited_until(agent, marked, cache, current, backoffs=None):
     started = timestamp(marked)
     if started > current:
         return None
     entries = list(cache.get(agent, {}).values())
-    if any(timestamp(e["measured"]) > started for e in entries):
+    # A newer successful reading of the family overrides the marker, a "no plan limits" reply included.
+    if any(timestamp(e["measured"]) > started for e in entries) \
+            or any(replied > started for replied in no_limits_since(backoffs, agent, current)):
         return None
     # Only depleted pools supply a reset; unrelated weekly pools cannot extend it.
     # The parsers store a used percent's remainder exactly (`remaining`), so the raw fraction is compared as is.
@@ -1212,7 +1255,7 @@ def live_out(evidence, family, pool=None, installs=()):
     Anything else is not out."""
     agent, current = _agent(family), evidence["current"]
     marked = evidence["markers"].get(agent)
-    if marked and limited_until(agent, marked, evidence["cache"], current):
+    if marked and limited_until(agent, marked, evidence["cache"], current, evidence["backoffs"]):
         return True
     labels = (evidence["configs"].get(agent) or {}).get("configs") or {}
     changed = evidence["config_changed"]
@@ -1277,9 +1320,17 @@ def status_lines(strict=False):
             cache = read_cache(folder, strict=strict)
             limits = limit_markers(folder)
             unlimited = no_limits(folder)
+            try:
+                backoffs = read_json(folder, "backoff.json") if limits else {}
+            except FileNotFoundError:
+                backoffs = {}
+            except (OSError, ValueError, OverflowError):
+                if strict:
+                    raise
+                backoffs = {}
         lines = [f"Quota claude/{label}: no plan limits (no reading)" for label in sorted(unlimited)]
         for agent, marked in limits.items():
-            end = limited_until(agent, marked, cache, now())
+            end = limited_until(agent, marked, cache, now(), backoffs)
             if end:
                 lines.append(f"Quota {agent}: rate-limit marker {marked}; out of quota until {stamp(end)} (advisory)")
         floors = weekly_floors()

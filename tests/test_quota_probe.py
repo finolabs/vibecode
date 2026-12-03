@@ -1759,6 +1759,104 @@ class QuotaTest(unittest.TestCase):
         self.assertEqual(qp.checked_executable("agy", entry), [entry["interpreter"], entry["executable"]])
 
 
+    # 0.3.6 follow-ups of PR 418 (owner decision, 01/12/2026).
+
+    def test_legacy_fractions_read_as_their_exact_remainder(self):
+        # A cache 0.3.4 wrote holds `1 - used / 100`: 90% used is 0.09999999999999998. Sweep every used percent to
+        # two places and three places around the 10% threshold, in the Claude (float of a string) and Codex (int or
+        # float) shapes: the old value reads as `remaining(used)`, and a value `remaining` wrote is left unchanged.
+        used_values = [i / 100 for i in range(10001)] + list(range(101)) + [89 + i / 1000 for i in range(2001)]
+        for used in used_values:
+            exact = qp.remaining(used)
+            self.assertEqual(qp.legacy_remaining(1 - float(used) / 100), exact, used)
+            self.assertEqual(qp.legacy_remaining(1 - used / 100), exact, used)
+            self.assertEqual(qp.legacy_remaining(exact), exact, used)
+        self.assertEqual(qp.legacy_remaining(0.09999999999999998), 0.1)
+        self.assertEqual(qp.legacy_remaining(0.0999999999999), 0.0999999999999)  # a raw value stays below 10%
+
+    def test_a_fresh_legacy_cache_at_ninety_percent_used_is_not_out(self):
+        # Round-10 security review of PR 418: Codex 5h 90% used and weekly 21% used, stored by the 0.3.4 parser, with
+        # a success backoff, must not show Codex out (exactly 10% remains).
+        self.ready()
+        current = MEASURED
+        cache = {"codex": {"default": {"measured": qp.stamp(current - qp.timedelta(minutes=5)), "source": "codex-rate-limits",
+                                       "groups": [qp.group("codex", "5h", 1 - 90 / 100, qp.stamp(current + qp.timedelta(hours=2))),
+                                                  qp.group("codex", "weekly", 1 - 21 / 100, qp.stamp(current + qp.timedelta(days=2)))]}}}
+        self.assertEqual(cache["codex"]["default"]["groups"][0]["remaining_fraction"], 0.09999999999999998)
+        with qp.state_folder() as folder:
+            qp.write_json(folder, "quota.json", cache)
+            read = qp.read_cache(folder, strict=True)
+        self.assertEqual([g["remaining_fraction"] for g in read["codex"]["default"]["groups"]], [0.1, 0.79])
+        evidence = {"current": current, "configs": {"codex": {"configs": {"default": None}}}, "cache": read,
+                    "backoffs": {"codex": {"default": {"retry_after": qp.stamp(current), "error": ""}}},
+                    "markers": {}, "config_changed": current - qp.timedelta(days=1), "refused": set()}
+        self.assertFalse(qp.live_out(evidence, "codex"))
+        with mock.patch.object(qp, "now", return_value=current):
+            lines = qp.status_lines()
+        self.assertIn("codex 5h: 10% remaining", lines[0])
+        self.assertEqual(qp.quota_state(lines, "codex", current=current), "ok")
+
+    def test_a_newer_no_limits_reply_overrides_the_rate_limit_marker(self):
+        # Round-10 security review of PR 418: a Claude marker ten minutes old, then a successful "no plan limits"
+        # reply (which clears the cached reading): Claude is reachable, so it is neither out for routing nor
+        # fallback evidence. A reply older than the marker leaves the marker in force.
+        self.configure({"claude": self.fake("claude")})
+        self.ready()
+        current = MEASURED
+        marked = qp.stamp(current - qp.timedelta(minutes=10))
+        for replied, expected in ((5, False), (20, True), (10, True)):
+            with self.subTest(replied_minutes_ago=replied):
+                retry = qp.stamp(current - qp.timedelta(minutes=replied) + qp.timedelta(days=7))
+                backoffs = {"claude": {"default": {"retry_after": retry, "error": "no-limits"}}}
+                with qp.state_folder() as folder:
+                    qp.write_json(folder, "limits.json", {"claude": marked})
+                    qp.write_json(folder, "backoff.json", backoffs)
+                    qp.write_json(folder, "quota.json", {})
+                with mock.patch.object(qp, "now", return_value=current):
+                    lines = qp.status_lines(strict=True)
+                self.assertEqual(any("rate-limit marker" in line for line in lines), expected, lines)
+                self.assertEqual(qp.quota_state(lines, "claude", current=current) == "out", expected)
+                evidence = {"current": current, "configs": {"claude": {"configs": {"default": None}}}, "cache": {},
+                            "backoffs": backoffs, "markers": {"claude": marked},
+                            "config_changed": current - qp.timedelta(days=1), "refused": set()}
+                self.assertIs(qp.live_out(evidence, "claude"), expected)
+
+    def test_codex_windows_the_parser_accepts_the_strict_reader_accepts(self):
+        # Round-11 code review of PR 418: two distinct Codex durations (60 and 90 minutes) both store as `unknown`,
+        # and the strict reader refused the cache. Sweep every pair of durations: the parser and the strict reader
+        # agree, and a repeated known window is refused by both.
+        self.ready()
+        current = MEASURED
+        durations = (1, 60, 90, 300, 1440, 10080, 20000)
+
+        def bucket(minutes, used):
+            return {"usedPercent": used, "windowDurationMins": minutes,
+                    "resetsAt": int((current + qp.timedelta(minutes=min(minutes, 30))).timestamp())}
+
+        for first in durations:
+            for second in (None, *durations):
+                with self.subTest(first=first, second=second):
+                    reply = {"result": {"rateLimits": {"primary": bucket(first, 98),
+                                                       "secondary": bucket(second, 21) if second else None}}}
+                    known = [{300: "5h", 10080: "weekly"}.get(m) for m in (first, second) if m]
+                    repeated = len([k for k in known if k]) != len({k for k in known if k})
+                    try:
+                        groups = qp.parse("codex", json.dumps(reply), current)
+                    except qp.ShapeError:
+                        self.assertTrue(repeated)
+                        continue
+                    self.assertFalse(repeated)
+                    entry = {"measured": qp.stamp(current), "source": "codex-rate-limits", "groups": groups}
+                    with qp.state_folder() as folder:
+                        qp.write_json(folder, "quota.json", {"codex": {"default": entry}})
+                        read = qp.read_cache(folder, strict=True)
+                    self.assertEqual(read["codex"]["default"], entry)
+                    evidence = {"current": current, "configs": {"codex": {"configs": {"default": None}}}, "cache": read,
+                                "backoffs": {"codex": {"default": {"retry_after": qp.stamp(current), "error": ""}}},
+                                "markers": {}, "config_changed": current - qp.timedelta(days=1), "refused": set()}
+                    self.assertTrue(qp.live_out(evidence, "codex"))  # 2% remaining in the first window
+
+
 class AccountCommandTest(unittest.TestCase):
     def test_bootstrap_never_prefixes_an_absolute_interpreter(self):
         with tempfile.TemporaryDirectory() as temporary, mock.patch.object(subprocess, "run") as runner:
