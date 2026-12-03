@@ -37,10 +37,11 @@ The current head is H. The check walks back from H along first parents. A step C
    - the section holds only `### ` groups, entries that start with `- `, their indented continuation lines and blank lines, which carry no meaning and are not compared; any other line refuses;
    - outside the section, A equals O (the pull request touched nothing else) and M equals B;
    - A keeps all of O's entries in order, so the pull request only added entries, and none of the added entries is in B;
-   - in each group, M without the pull request's entries is exactly B's list, and M's remaining entries are exactly the pull request's, in their order.
+   - in each group, M without the pull request's entries is exactly B's list, and M's remaining entries are exactly the pull request's, in their order;
+   - every `### ` heading of M is in A or in B.
 
    An entry edited, dropped, moved to another group or written during the merge refuses. When the base cut a release meanwhile, the pull request's entry must still sit under `## [Unreleased]`.
-4. **Shared files** (decision 2). No file other than the root `CHANGELOG.md` was changed by both sides since their merge base, unless the review floor counts it as documentation: by its name (`path_class`) and as a regular, non-executable file (mode 100644) in the merge base, both parents and C, wherever it exists there. Renames count under both names.
+4. **Shared files** (decision 2). No file other than the root `CHANGELOG.md` was changed by both sides since their merge base, unless the review floor counts it as documentation: by its name (`path_class`, but never a `.txt` file, which can be a tool's input such as `requirements.txt`) and as a regular, non-executable file (mode 100644) in the merge base, both parents and C, wherever it exists there. Renames count under both names.
 
 More than one merge base refuses: no single O exists.
 
