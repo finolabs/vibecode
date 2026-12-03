@@ -8,6 +8,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 - One reader per host config value: `review_limits.py` alone reads `Rework limit` and `Fix-now cap`, and `load_guard_config.py` alone reads the load guard settings; `host_limits.py` keeps only the heavy-job limits. `/setup doctor` now shows what the enforcers use: its `Fix-now cap` row accepts `0` and more than six digits as brief lint does, and its `Load guard` row is `on` only when delegated runs would be guarded (a duplicate line, a fenced example or an invalid limit or minutes shows `off`).
 
+### Fixed
+
+- The ledger scorecard no longer raises `OverflowError` for a start within seven days of the latest representable time, and the default Claude account's cached quota (`default`, `claude`) is never copied onto a separate install such as `claudedefault`. The parallel-slots capacity reader refuses a ledger line with a repeated JSON key, and review routing refuses a commit whose optional headers hold a NUL byte (0.3.5 review follow-ups).
+
 ## [0.3.5] - 2026-12-02
 
 ### Added

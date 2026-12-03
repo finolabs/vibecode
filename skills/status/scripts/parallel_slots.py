@@ -188,6 +188,14 @@ def _stale(record, now):
     return (now - begun).total_seconds() / 60 > max(budget * 4 / 3, budget + 10)
 
 
+def _unique_keys(pairs):
+    """A JSON object whose keys are each given once: a repeated key could hide one value from this reader."""
+    record = dict(pairs)
+    if len(record) != len(pairs):
+        raise ValueError('duplicate key')
+    return record
+
+
 SKIPPED_EVENTS = ('ended', 'bind', 'decision', 'question_denied', 'decision_review')
 
 
@@ -199,7 +207,7 @@ def open_counts(raw, now=None, stale=None, scope=None, other=None):
     for line in raw.decode('utf-8').split('\n'):
         if not line.strip():
             continue
-        record = json.loads(line)
+        record = json.loads(line, object_pairs_hook=_unique_keys)
         if isinstance(record, dict) and record.get('event') in SKIPPED_EVENTS:
             continue  # run-ended, head-binding and away lines carry no dispatch count
         if (not isinstance(record, dict) or not isinstance(record.get('id'), str)

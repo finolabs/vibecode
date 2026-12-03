@@ -818,6 +818,10 @@ class LocalEvidenceTest(unittest.TestCase):
         self.assertEqual(route.commit_parents(tree + people + b"\n"), [])
         # Round 19: an optional header whose name only starts with "tree" is valid, and an identity line must be whole.
         self.assertEqual(route.commit_parents(tree + parent + people + b"tree-note x\n\nm"), [self.first])
+        # 0.3.6 follow-up of round 20: no optional header, continuation line included, holds a NUL byte.
+        for header in (b"gpgsig x\x00\n", b"gpgsig x\n y\x00z\n", b"encod\x00ing x\n"):
+            with self.subTest(header=header), self.assertRaisesRegex(ValueError, "parents"):
+                route.commit_parents(tree + parent + people + header + b"\nm")
         for person in (b"author a\ncommitter a <a@x> 0 +0000\n", b"author a <a@x> 0 +0000\ncommitter a <a@x>\n",
                        b"author a <a@x> now +0000\ncommitter a <a@x> 0 +0000\n",
                        b"author a <a@x> 0 +0000 extra\ncommitter a <a@x> 0 +0000\n",

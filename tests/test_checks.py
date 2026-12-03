@@ -660,8 +660,10 @@ class ChecksRunTest(unittest.TestCase):
     # A dispatch receipt: `run --dispatch <id>` writes the verification receipt `ledger.py finish` reads
 
     def ledger(self, *args):
+        # FNL_WORKTREE_CLEAN=manual: `start` and `finish` spawn no detached cleaner that could still write into the
+        # temporary home while its cleanup runs (`OSError: Directory not empty` on CI, PR 429).
         return subprocess.run([sys.executable, '-I', str(LEDGER), *args], capture_output=True, text=True,
-                              env=self.env)
+                              env={**self.env, 'FNL_WORKTREE_CLEAN': 'manual'})
 
     def dispatch(self, checkout):
         done = self.ledger('start', '--project', 'demo', '--task', 'add parser', '--kind', 'implement', '--grade',
@@ -969,7 +971,10 @@ class ChecksRunTest(unittest.TestCase):
             self.assertNotIn('<inherited>', names)
 
 
-ENV_NAMES = "import json, os, sys\nopen(sys.argv[1], 'w').write(json.dumps(sorted(os.environ)))\n"
+# The child records only the one permitted metrics literal and booleans, never an environment value (PR 425).
+ENV_NAMES = ("import json, os, sys\nopen(sys.argv[1], 'w').write(json.dumps({"
+             "'metrics_off': os.environ.get('FNL_METRICS') == 'off', 'metrics_set': 'FNL_METRICS' in os.environ, "
+             "'state_dir_set': 'FNL_STATE_DIR' in os.environ}))\n")
 
 
 class MetricsOffSwitchTest(unittest.TestCase):
@@ -1017,14 +1022,14 @@ class MetricsOffSwitchTest(unittest.TestCase):
 
     def assert_child_off(self):
         seen = json.loads(self.names.read_text())
-        self.assertIn('FNL_METRICS', seen)
-        self.assertNotIn('FNL_STATE_DIR', seen)
+        self.assertEqual(seen, {'metrics_off': True, 'metrics_set': True, 'state_dir_set': False})
 
     def test_a_consented_launch_without_the_switch_records_the_job(self):
         self.prepare()
         self.through_checks({})
         self.assertEqual(len(self.heavy_events()), 1)
-        self.assertNotIn('FNL_METRICS', json.loads(self.names.read_text()))
+        self.assertEqual(json.loads(self.names.read_text()),
+                         {'metrics_off': False, 'metrics_set': False, 'state_dir_set': False})
 
     def test_the_off_switch_reaches_heavy_run_through_both_launchers(self):
         self.prepare()
