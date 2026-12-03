@@ -26,6 +26,8 @@ MECHANICAL = {
     ('merge_check.py', 'checkout_origin'): ("['git', '-c', 'core.fsmonitor=false', '-C', str(root), 'remote', 'get-url', *mode, '--all', 'origin']", 'env'),
     # The merge binding: the fixed trusted Git, never a PATH search (docs/specs/dashboard-metrics.md).
     ('auto_merge.py', 'binding_origin'): ("[git, '-c', 'core.fsmonitor=false', '-C', str(root), 'remote', 'get-url', *mode, '--all', 'origin']", 'env'),
+    # The recorded, owner-checked `srt` before a wrapped run, with the run's own allowlisted environment.
+    ('sandbox_policy.py', 'probe'): ('[srt, *args]', 'env'),
     ('agent_scan.py', 'inventory'): ("[executable, '--version']", None),
     ('worktree_sweep.py', 'git'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-c', 'core.untrackedCache=false', *settings, '-C', str(checkout), *args]", 'child_environment()'),
     # The one lookup that sees HOME: the global ignore file, read with a fixed argv.

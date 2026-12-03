@@ -135,6 +135,7 @@ Paths below are relative to the full plugin root. There are three agent definiti
 | `scripts/fnl_metrics.py` | Shared consent, metadata schema, storage, retention and event helpers. |
 | `scripts/git_metadata.py` | Reads bounded local Git metadata without starting Git. |
 | `scripts/load_guard_config.py` | The one reader of the load guard setting and limits in canonical `host.md`, for dispatch and setup doctor. |
+| `scripts/sandbox_policy.py` | Reads the opt-in shared sandbox settings in canonical `host.md`, builds the per-run `srt` policy and checks the recorded `srt`, for `delegate_env.py`. `setup` does not offer it yet. |
 | `scripts/handover_state.py` | Stores/reads private bounded handovers; compact SessionStart can re-inject them on Claude Code/Codex. |
 | `scripts/instructions_write.py` | Previews and writes one approved instruction file/block with digest and backups, including the local afk overlay `AGENTS.afk.md` (kept out of Git, digest recorded). |
 | `scripts/judge.py` | Screens bounded questions, validates supplied host answers, checks an away evaluation table (`check-table`) and makes no network call; the judge accepts no work. |

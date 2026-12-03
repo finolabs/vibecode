@@ -1,0 +1,433 @@
+"""The opt-in shared sandbox of delegated runs (docs/specs/shared-sandbox.md, the fourteenth scoped exception).
+
+Reads `## Sandbox` in canonical host.md, builds one `srt` policy per run from it and the run's checkout (never from a
+repository file), checks the recorded `srt`, and returns the launch prefix. Any doubt means no sandbox of ours: the
+caller then starts the run with its host's own sandbox. Importing this module does nothing.
+"""
+import datetime
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import stat
+import subprocess
+import sys
+import time
+
+import data_root as dr
+import git_metadata
+import load_guard_config
+import run_env
+
+SECTION = '## Sandbox'
+UNAVAILABLE = "delegate_env: shared sandbox unavailable; using the host's own sandbox"
+STATE = 'state/sandbox'
+POLICY = re.compile(r'policy-[0-9a-f]{16}\.json')
+PROBE_SECONDS = 30
+SETTINGS_LIMIT = 262144
+
+HOST = re.compile(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]')
+# Pushing stays with the coordinator (spec decision B7): never allowed, even when the user lists it. The other two
+# names reach the same Git service.
+PUSH_HOSTS = {'github.com', 'www.github.com', 'ssh.github.com'}
+API_HOST = 'api.github.com'
+# Provisional until each family's debug run is recorded (spec E4).
+PROVIDER_HOSTS = {
+    'claude': ('api.anthropic.com',),
+    'codex': ('api.openai.com', 'chatgpt.com', 'auth.openai.com'),
+    'antigravity': ('cloudcode-pa.googleapis.com', 'oauth2.googleapis.com', 'accounts.google.com'),
+}
+# Session, log and cache folders inside the family's config folder; provisional like the hosts. Folders whose files
+# another session would execute (shell snapshots, session environments, codex's tmp) are left out on purpose.
+WRITABLE = {
+    'claude': ('projects', 'sessions', 'debug', 'logs', 'cache'),
+    'codex': ('sessions', 'archived_sessions', 'log', 'cache'),
+    'antigravity': tuple('antigravity-cli/' + name for name in ('conversations', 'brain', 'log', 'cache')),
+}
+# Settings, hooks, plugins, skills and instructions stay denied even when a folder the user listed covers them.
+# `srt` reads `*` in a deny as a pattern; claude's project memory is loaded as instructions by later sessions.
+WRITE_DENIED = {
+    'claude': ('settings.json', 'settings.local.json', 'CLAUDE.md', 'hooks', 'plugins', 'skills', 'commands',
+               'agents', 'rules', 'projects/*/memory'),
+    'codex': ('config.toml', 'hooks.json', 'AGENTS.md', 'hooks', 'plugins', 'skills', 'prompts', 'agents', 'rules',
+              'cache/remote_plugin_catalog', 'cache/bundled_plugin_exclusions'),
+    'antigravity': ('settings.json', 'GEMINI.md', 'config', 'hooks', 'plugins', 'skills', 'agents',
+                    *('antigravity-cli/' + name for name in ('settings.json', 'mcp_config.json', 'hooks', 'plugins',
+                                                             'plugin_data', 'skills', 'bin', 'builtin',
+                                                             'cache/marketplaces'))),
+}
+DEFAULT_FOLDER = {'claude': '.claude', 'codex': '.codex', 'antigravity': '.gemini'}
+AGENT_FOLDERS = ('.claude', '.codex', '.gemini', '.antigravity', '.zcode')  # with every name they start
+READ_DENIED = (
+    '.ssh', '.aws', '.gnupg',
+    'Library/Application Support/Google/Chrome', 'Library/Application Support/Chromium',
+    'Library/Application Support/BraveSoftware', 'Library/Application Support/Microsoft Edge',
+    'Library/Application Support/Firefox', 'Library/Application Support/Arc', 'Library/Application Support/Vivaldi',
+    'Library/Application Support/com.operasoftware.Opera', 'Library/Safari', 'Library/Cookies',
+    'Library/Containers/com.apple.Safari',
+    '.mozilla', '.config/google-chrome', '.config/chromium', '.config/BraveSoftware', '.config/microsoft-edge',
+    '.config/vivaldi', '.config/opera',
+)
+
+BYPASS = {'--dangerously-bypass-approvals-and-sandbox', '--yolo'}
+SHELLS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'}
+
+
+def switched_off():
+    return os.environ.get('FNL_SHARED_SANDBOX', '').lower() == 'off'
+
+
+def folders(value):
+    """Literal absolute folders only: no pattern, no relative part, no control character."""
+    result = value.split(', ')
+    for folder in result:
+        path = Path(folder)
+        if not path.is_absolute() or '..' in path.parts or str(path) != folder:
+            raise ValueError('refused folder')
+        literal(folder)
+    return result
+
+
+def literal(path):
+    """`srt` reads these characters as a pattern, so a path that holds one could widen the policy."""
+    if re.search(r'[*?\[\]\x00-\x1f\x7f]', str(path)):
+        raise ValueError('refused path')
+    return path
+
+
+def reading(text):
+    """The `## Sandbox` settings as a dict when on, else None; a malformed section is off."""
+    try:
+        _, entries = load_guard_config.heavy_jobs(text, SECTION)
+        values = {}
+        for line in entries.values():
+            if not line.strip():
+                continue
+            match = re.fullmatch(r'- (Shared sandbox|srt|Network|Extra writable|Extra read-denied): (.+)', line)
+            if not match or match[1] in values:
+                raise ValueError('invalid sandbox section')
+            values[match[1]] = match[2]
+        state = re.fullmatch(r'on(?: \((\d{4}-\d{2}-\d{2})\))?', values.get('Shared sandbox', ''))
+        program = re.fullmatch(r'(/.+), version (\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?)', values.get('srt', ''))
+        if not state or not program:
+            return None
+        if state[1]:
+            datetime.date.fromisoformat(state[1])
+        hosts = values.get('Network', API_HOST).split(', ')
+        if not all(HOST.fullmatch(host) for host in hosts):
+            raise ValueError('refused host')
+        return {'srt': Path(folders(program[1])[0]), 'version': program[2], 'hosts': hosts,
+                'writable': folders(values['Extra writable']) if 'Extra writable' in values else [],
+                'read_denied': folders(values['Extra read-denied']) if 'Extra read-denied' in values else []}
+    except ValueError:
+        return None
+
+
+def configuration():
+    if switched_off():
+        return None
+    try:
+        return reading(dr.read_data('host.md', load_guard_config.LIMIT).decode())
+    except (OSError, ValueError):
+        return None
+
+
+def program_name(argv):
+    """The agent command behind the documented launch wrappers (a Perl hard cap, caffeinate, a zsh function)."""
+    rest = list(argv)
+    while rest:
+        name = Path(rest[0]).name
+        if name == 'perl' and rest[1:2] == ['-e']:
+            rest = rest[3:]
+        elif name == 'caffeinate':
+            rest = rest[1:]
+            while rest and rest[0].startswith('-'):
+                rest = rest[1:]
+        elif name == 'zsh' and rest[1:2] == ['-ic'] and len(rest) > 2:
+            match = re.fullmatch(r'([A-Za-z0-9_-]+) "\$@"', rest[2])
+            return match[1] if match else None
+        else:
+            return name
+    return None
+
+
+def covers(family, argv):
+    """Claude Code, Codex and the Antigravity CLI; the Antigravity desktop transport is never wrapped, so its runner
+    counts only when every `--via` it gets says `cli`."""
+    if family != 'antigravity':
+        return family in PROVIDER_HOSTS
+    if program_name(argv) == 'agy':
+        return True
+    via = [argv[i + 1] if i + 1 < len(argv) else '' for i, item in enumerate(argv) if item == '--via']
+    via += [item[6:] for item in argv if item.startswith('--via=')]
+    return bool(via) and set(via) == {'cli'}
+
+
+def settings_turn_sandbox_off(value):
+    """True for a Claude Code `--settings` value (inline JSON or a file) that turns its Bash sandbox off."""
+    try:
+        if not value.lstrip().startswith('{'):
+            with open(value, encoding='utf-8') as stream:
+                value = stream.read(SETTINGS_LIMIT)
+        sandbox = json.loads(value).get('sandbox')
+        return isinstance(sandbox, dict) and sandbox.get('enabled') is False
+    except (OSError, ValueError, AttributeError, RecursionError):
+        return False
+
+
+def bypasses(argv):
+    """True when an argument turns a host's own sandbox off, which is allowed only inside the shared sandbox."""
+    for index, item in enumerate(argv):
+        following = argv[index + 1] if index + 1 < len(argv) else ''
+        if item in BYPASS:
+            return True
+        if Path(item).name in SHELLS and re.fullmatch(r'-[A-Za-z]*c', following) and index + 2 < len(argv) \
+                and any(flag in argv[index + 2] for flag in BYPASS):
+            return True
+        if item == '--settings' and settings_turn_sandbox_off(following):
+            return True
+        if item.startswith('--settings=') and settings_turn_sandbox_off(item[11:]):
+            return True
+    return False
+
+
+def config_folder(family, argv, env, home):
+    """The config folder this run uses: the explicit one, the default install's, or the one the quota config records
+    for a `claude<suffix>` or `codex<suffix>` command. An unknown command has no folder, so the run is not wrapped."""
+    default = home / DEFAULT_FOLDER[family]
+    name = program_name(argv)
+    if family == 'antigravity':
+        return default
+    explicit = env.get({'claude': 'CLAUDE_CONFIG_DIR', 'codex': 'CODEX_HOME'}[family])
+    if name == family:
+        folder = Path(explicit) if explicit else default
+    elif name and name.startswith(family):
+        import quota_probe
+        recorded = quota_probe.canonical_config(inventory=True).get(family, {}).get('configs', {})
+        labels = [name[len(family):], *([name] if family == 'claude' else [])]
+        found = {recorded[label] for label in labels if label != 'default' and recorded.get(label)}
+        if len(found) != 1:
+            raise ValueError('unknown install')
+        folder = Path(found.pop())
+    else:
+        raise ValueError('unknown command')
+    run_env.checked_config_dir(folder)
+    return folder
+
+
+def checkout(argv):
+    """(worktree, git folder, common folder) of the working folder; a run pointed at another checkout is refused."""
+    found = git_metadata.checkout_dirs(os.getcwd())
+    for index, item in enumerate(argv):
+        target = None
+        if item in ('-C', '--cd', '--cwd') and index + 1 < len(argv):
+            target = argv[index + 1]
+        elif item.startswith(('--cd=', '--cwd=')):
+            target = item.split('=', 1)[1]
+        if target is not None and git_metadata.checkout_dirs(target)[0] != found[0]:
+            raise ValueError('another checkout')
+    return found
+
+
+def inside(path, folder):
+    """Whether `path` is `folder` or lies under it, by file identity where it exists (case-insensitive disks)."""
+    path, folder = Path(path), Path(folder)
+    if folder in (path, *path.parents):
+        return True
+    try:
+        target = os.stat(folder)
+    except FileNotFoundError:
+        return False
+    for item in (path, *path.parents):
+        try:
+            if os.path.samestat(os.stat(item), target):
+                return True
+        except FileNotFoundError:
+            continue
+    return False
+
+
+def policy(family, config, settings, home, root, found, temporary):
+    """The `srt` settings for one run: paths and host names only."""
+    worktree, git, common = found
+    caches = home / ('Library/Caches' if sys.platform == 'darwin' else '.cache')
+    write = [worktree, common, root / 'logs', root / 'state/review-posting', dr.default_root() / 'heavy.lock',
+             temporary, *(config / name for name in WRITABLE[family]),
+             *([caches / 'claude-cli-nodejs'] if family == 'claude' else []), *map(Path, settings['writable'])]
+    for path in write:
+        # A writable folder replaced by a link in an earlier run would move the write access somewhere else.
+        if os.path.realpath(literal(path)) != str(path):
+            raise ValueError('refused writable path')
+    for path in (worktree, common, *settings['writable']):
+        if inside(home, path) or inside(root, path) or inside(path, root):
+            raise ValueError('writable path too wide')
+    # What the coordinator's later git commands would trust or run. `worktrees/*` covers every linked worktree on
+    # macOS; the run's own files are also named, since Linux expands a pattern only over files that exist.
+    deny = [common / name for name in ('hooks', 'config', 'config.worktree', 'modules')]
+    deny += [folder / name for folder in dict.fromkeys((common / 'worktrees/*', *([git] if git != common else [])))
+             for name in ('config.worktree', 'commondir', 'gitdir')]
+    if git != common:
+        deny.append(worktree / '.git')
+    deny += [config / name for name in WRITE_DENIED[family]]
+    own = {config, home / '.claude.json'} if config == home / '.claude' else {config}
+    agents = [home / name for name in sorted(os.listdir(home)) if name.startswith(AGENT_FOLDERS)]
+    if family == 'antigravity':
+        own.update(path for path in agents if path.name.startswith('.antigravity'))
+    import quota_probe
+    recorded = [Path(folder) for entry in quota_probe.canonical_config(inventory=True).values()
+                for folder in entry['configs'].values() if folder]
+    hidden = [home / name for name in READ_DENIED]
+    hidden += [literal(path) for path in dict.fromkeys((*(home / name for name in DEFAULT_FOLDER.values()), *agents,
+                                                        *recorded)) if path not in own]
+    hidden += map(Path, settings['read_denied'])
+    readable = [path for path in (config, worktree, common, temporary) if any(path != item and item in path.parents
+                                                                             for item in hidden)]
+    hosts = dict.fromkeys((API_HOST, *PROVIDER_HOSTS[family], *settings['hosts']))
+    return {
+        'network': {'allowedDomains': [host for host in hosts if host not in PUSH_HOSTS],
+                    'deniedDomains': sorted(PUSH_HOSTS), 'allowUnixSockets': [], 'allowAllUnixSockets': False,
+                    'allowLocalBinding': False},
+        'filesystem': {'denyRead': list(map(str, hidden)), 'allowRead': list(map(str, readable)),
+                       'allowWrite': list(dict.fromkeys(map(str, write))), 'denyWrite': list(map(str, deny))},
+        'allowAppleEvents': False, 'enableWeakerNetworkIsolation': False, 'enableWeakerNestedSandbox': False,
+        'allowPty': False,
+    }
+
+
+def check_srt(path, writable, search):
+    """Refuse a recorded `srt` that another user or a sandboxed run could have rewritten, and a search path on which
+    the programs `srt` starts before its sandbox exists could be one a sandboxed run planted."""
+    if os.path.realpath(path) != str(path):
+        raise ValueError('srt is a link')
+    with git_metadata.opened(path.parent, directory=True, search=True) as folder:
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+        try:
+            info, first = os.fstat(fd), os.read(fd, 512).split(b'\n', 1)[0]
+        finally:
+            os.close(fd)
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022
+            or not info.st_mode & 0o111):
+        raise ValueError('unsafe srt')
+    if any(os.path.lexists(folder / '.git') for folder in path.parents):
+        raise ValueError('srt inside a repository')
+    modules = [folder for folder in path.parents if folder.name == 'node_modules']
+    package = modules[-1] if modules else path.parent
+    if any(inside(path, folder) or inside(folder, package) for folder in writable):
+        raise ValueError('writable srt')
+    programs = ['bash'] if sys.platform == 'darwin' else ['bash', 'bwrap', 'socat', 'rg']
+    if first.startswith(b'#!'):
+        words = first[2:].decode().split()
+        if words[0] == '/usr/bin/env' and len(words) == 2:
+            programs.append(words[1])
+        elif len(words) == 1:
+            programs.append(words[0])
+        else:
+            raise ValueError('unknown interpreter')
+    for name in programs:
+        program = shutil.which(name, path=search)
+        if program is None or not os.path.isabs(program):
+            raise ValueError('missing program')
+        real = os.path.realpath(program)
+        info = os.stat(real)
+        if (info.st_uid not in (0, os.getuid()) or info.st_mode & 0o002
+                or any(inside(item, folder) for item in (program, real) for folder in writable)):
+            raise ValueError('unsafe program')
+
+
+def probe(srt, args, env):
+    """One bounded, quiet `srt` call before the run: its version, or the generated policy around `true`."""
+    return subprocess.run([srt, *args], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, timeout=PROBE_SECONDS)
+
+
+def sweep(folder):
+    """Remove policy files whose run was killed before it could; a live run holds the lock on its own."""
+    for name in os.listdir(folder):
+        if not POLICY.fullmatch(name):
+            continue
+        try:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+        except OSError:
+            continue
+        try:
+            if time.time() - os.fstat(fd).st_mtime > 60:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                os.unlink(name, dir_fd=folder)
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
+
+
+class Run:
+    """One wrapped run: `prefix` goes before the original argv, `env` over its environment; `close` removes the rest."""
+
+    def __init__(self):
+        self.prefix, self.env, self.name, self.lock, self.temporary = [], {}, None, None, None
+
+    def start(self, family, argv, env, settings):
+        home, root = dr.account_home(), dr.consent_root()
+        if sys.platform not in ('darwin', 'linux') or root is None or env.get('HOME') != str(home):
+            raise ValueError('unsupported')
+        found = checkout(argv)
+        config = config_folder(family, argv, env, home)
+        for folder, private in (('logs', False), ('state/review-posting', True)):
+            with dr.data_folder(folder, create=True, private=private):
+                pass
+        temporary = Path(os.path.realpath(env.get('TMPDIR') or '/tmp')) / ('fnl-run-' + secrets.token_hex(8))
+        os.mkdir(temporary, 0o700)
+        self.temporary = temporary
+        body = policy(family, config, settings, home, root, found, temporary)
+        check_srt(settings['srt'], body['filesystem']['allowWrite'], env.get('PATH', ''))
+        name = 'policy-' + secrets.token_hex(8) + '.json'
+        with dr.data_folder(STATE, create=True, private=True) as folder:
+            sweep(folder)
+            self.name = name
+            dr.atomic_write(folder, name, json.dumps(body).encode())
+            self.lock = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        srt, options = str(settings['srt']), ['--settings', str(root / STATE / name), '--']
+        # `srt` sets the child's TMPDIR from CLAUDE_CODE_TMPDIR, else to a folder shared by every sandbox.
+        self.env = {'TMPDIR': str(temporary), 'CLAUDE_CODE_TMPDIR': str(temporary)}
+        version = probe(srt, ['--version'], {**env, **self.env})
+        if version.returncode or version.stdout.decode().strip() != settings['version']:
+            raise ValueError('srt changed')
+        # A dry run tells a refused policy from a failed child: `srt` exits 1 for both.
+        if probe(srt, [*options, '/usr/bin/true'], {**env, **self.env}).returncode:
+            raise ValueError('policy refused')
+        self.prefix = [srt, *options]
+
+    def close(self):
+        if self.name is not None:
+            try:
+                with dr.data_folder(STATE, private=True) as folder:
+                    os.unlink(self.name, dir_fd=folder)
+            except (OSError, ValueError):
+                pass
+        if self.lock is not None:
+            os.close(self.lock)
+        if self.temporary is not None:
+            shutil.rmtree(self.temporary, ignore_errors=True)
+        self.name = self.lock = self.temporary = None
+
+
+def prepare(family, argv, env):
+    """A `Run` to launch behind, or None for the host's own sandbox (with one fixed line when the user's sandbox is on
+    but cannot be applied)."""
+    settings = configuration() if covers(family, argv) else None
+    if settings is None:
+        return None
+    run = Run()
+    try:
+        run.start(family, argv, env, settings)
+        return run
+    except Exception:
+        run.close()
+        print(UNAVAILABLE, file=sys.stderr, flush=True)
+        return None
+    except BaseException:
+        run.close()
+        raise

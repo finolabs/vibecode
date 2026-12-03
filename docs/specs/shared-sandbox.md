@@ -1,6 +1,6 @@
 # Shared sandbox for delegated runs (0.3.6)
 
-Status: accepted; owner decisions 02/12/2026. Part B records the settled decisions, and the owner approved the rule text in part G. Step 1 of part K, the rule pull request, records that text as the fourteenth scoped exception in `CLAUDE.md` and adds the `PRIVACY.md` section "Shared sandbox"; no code has landed. The items listed as unverified in part D stay unverified until their runs are recorded.
+Status: accepted; owner decisions 02/12/2026. Part B records the settled decisions, and the owner approved the rule text in part G. Step 1 of part K, the rule pull request, records that text as the fourteenth scoped exception in `CLAUDE.md` and adds the `PRIVACY.md` section "Shared sandbox"; that pull request merged on 03/12/2026. Step 2 adds the policy builder and the wrapper (part E6); `setup` cannot turn the sandbox on before step 3. The items listed as unverified in part D stay unverified until their runs are recorded.
 
 ## A. Why
 
@@ -137,6 +137,23 @@ The policy file is generated per run in the data root's private state folder (ow
 ### E5. Failure handling
 
 When `srt` is missing, its version differs from the one recorded, or it exits before the child starts because the policy is invalid, `delegate_env.py` prints one fixed line and runs the original argv with the host's own sandbox flags, as today (decision B4). It never runs a child with a bypass flag outside `srt`.
+
+### E6. As built (step 2)
+
+`sandbox_policy.py` builds the policy and checks `srt`; `delegate_env.py` launches. Where this part is narrower than E1 to E5, it governs.
+
+- **Lock file, not folder.** The heavy-job lock is one file, `heavy.lock`, directly in the plugin's fixed folder beside `host.md` and the ledger. Only that file is writable: a writable folder would let a delegate rewrite its own sandbox settings.
+- **Git.** Beside `hooks` and `config`, the policy denies writes to every `config.worktree`, `commondir` and `gitdir`, to the worktree's own `.git` file and to `modules`: each of them can point the coordinator's next git command at a config or hook the delegate wrote. The worktree is the checkout of the working folder, accepted only in the reciprocal layout `git_metadata.py` checks. A run whose `-C`, `--cd` or `--cwd` names another checkout is not wrapped.
+- **Config folder.** The explicit one (`--claude-config-dir`, `--codex-home`), the default install's, or, for a `claude<suffix>` or `codex<suffix>` command, the folder the quota probe's section records under that suffix. A command that matches none is not wrapped.
+- **Provisional lists.** The folders and provider hosts per family in `sandbox_policy.py` are a starting point that E4's debug runs confirm. Folders whose files another session executes (shell snapshots, session environments, Codex's `tmp`) and Claude Code's project memory are left out. Codex's `auth.json` and Claude Code's `.claude.json` are not writable, so a token that renews during a run is not saved.
+- **Refused paths.** `srt` reads `*`, `?`, `[` and `]` in a path as a pattern, so a path that holds one is refused, and so is a writable path that is or runs through a link, one that holds the home folder or the data root, and a listed folder inside the data root.
+- **`srt` check.** On every run: not a link, owned by the user or root, not writable by others, outside every git work tree (Homebrew's prefix and an `nvm` clone included) and outside every writable path, its package folder too. Its interpreter and the programs it starts before the sandbox exists (`bash`; on Linux `bwrap`, `socat` and `rg` too) must not resolve into a writable path.
+- **Telling a refused policy from a failed child.** `srt` exits 1 for both, so `delegate_env.py` first runs `srt --version` and then the generated policy around `true`, 30 seconds each, and falls back when either fails.
+- **Temporary folder.** `srt` sets the child's `TMPDIR` from `CLAUDE_CODE_TMPDIR`, so the wrapper sets both to the run's own folder.
+- **Bypass flags.** Refused outside the shared sandbox: Codex's `--dangerously-bypass-approvals-and-sandbox` and its alias `--yolo`, also inside a `sh -c` string, and a Claude Code `--settings` value or file that sets `sandbox.enabled` to false. After a fallback such an argv is refused (exit 125), since it has no host-sandbox form to run. The caller therefore passes the host-sandbox form; which form runs inside `srt` is step 4's choice.
+- **Antigravity.** Wrapped when the command is `agy`, or a runner whose every `--via` says `cli`. Any other runner may pick the desktop transport and is left alone.
+- **An unreadable `host.md`.** `delegate_env.py` already refuses the run, because it cannot read the approved environment names; the sandbox adds nothing there.
+- **Exit codes.** `srt` 0.0.83 exits 0 when its child ended by SIGTERM or SIGINT, so the `ended` line of such a run shows 0 (a load guard stop still records `load_guard`).
 
 ## F. Interaction with existing scoped exceptions
 
