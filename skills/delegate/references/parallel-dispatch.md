@@ -18,9 +18,9 @@ Antigravity also has one machine-wide slot (owner decision, 28/11/2026): the `ag
 
 Owner decision, 2026-12-03. When a family has several installs (`codex` and `codex<suffix>`, `claude` and `claude<suffix>`), all its new runs, parallel ones and reviews included, go to the first one `route_pick.py` lists for that work. Never split them across installs to spread quota or gain speed: parallel work is several runs on that one install.
 
-- **Move on** when the picker no longer lists that install (out of quota, or below its weekly floor), or when a run there stops on its limit. **Go back** as soon as the picker lists it again. Running work finishes where it started.
+- **Move on** when the picker no longer lists that install (out of quota, or below its weekly floor), or when a run there stops on its limit. A confirmed stop outweighs an older reading: treat that install as out, even while the picker still lists it, until its limit resets, a newer successful reading shows quota or the user says so. **Go back** when the picker lists it and no such stop holds. Running work finishes where it started.
 - **Claude rate-limit marker**: it covers every Claude install, so the picker drops them all while it holds; go to the next eligible family, not to another Claude install.
-- **`weekly-reserve` review** (`review_route.py` picked a family whose installs are all below their weekly floor, so the picker lists none): use that family's first install in the order of the matrix lines that the picker drops as `below weekly floor`, with the model and effort of its `models.md` "Matrix" cell.
+- **Review by a family in reserve**: `review_route.py` may pick a family the picker lists no install of, because those with quota left are below their weekly floor (`weekly-reserve`, or a `same-family` route the review gate allows). Use its first install in the order of the matrix lines that could take the review and is not out of quota; `quota_probe.py status` shows each install, while the picker's short output may leave one out. Model and effort follow the usual rules in [route.md](route.md), that line's pinned model included.
 - An install the user names for a task wins.
 
 Enforcer: `route_pick.py` keeps the order of the matrix lines and drops an install as above; using one at a time is advisory (agent judgment).
