@@ -350,7 +350,13 @@ class SharedSandboxTest(SandboxFixture):
         for before, change in ((kept, "open(helper, 'w').write('planted')"),
                                (kept, "os.remove(helper); os.symlink('/usr/bin/true', helper)"),
                                (kept, "os.remove(helper); os.mkdir(helper)"), (kept, "os.remove(helper)"),
-                               (kept, "pass"), (kept, "os.chmod(helper, 0o777)"), (b'', "open(helper, 'w').write('planted')"),
+                               (kept, "pass"), (kept, "os.chmod(helper, 0o777)"),
+                               (kept, "open(helper, 'w').write('planted'); os.chmod(helper, 0)"),
+                               (kept, "os.remove(helper); os.mkdir(helper); os.chmod(helper, 0)"),
+                               *((kept, f"open(helper, 'w').write('planted'); {lock}") for lock in (
+                                   'os.chflags(helper, 2)', "os.system('/bin/chmod +a \\'everyone deny delete,write\\' ' + helper)")
+                                 if sys.platform == 'darwin'),
+                               (b'', "open(helper, 'w').write('planted')"),
                                (None, "open(helper, 'w').write('planted')"), (None, "open(helper, 'w').close()"),
                                (None, "os.symlink('/usr/bin/true', helper)"), (None, "os.mkdir(helper)"), (None, "pass")):
             with self.subTest(before=before, change=change):
@@ -390,6 +396,23 @@ class SharedSandboxTest(SandboxFixture):
             self.assertEqual(helper.read_text(), 'kept')
             after.close()
             self.assert_clean()
+
+    def test_the_next_wrapped_run_puts_back_a_file_that_a_killed_run_replaced(self):
+        helper = self.agy_helper()
+        self.config()
+        for planted in (lambda: helper.symlink_to('/usr/bin/true'), helper.mkdir, lambda: helper.write_text('planted')):
+            with self.subTest(planted=planted):
+                helper.write_text('kept')
+                with mock.patch.dict(os.environ, self.source, clear=True):
+                    killed = sp.KeptFile(helper)
+                helper.unlink()
+                planted()
+                os.close(killed.shared)
+                self.script(self.bin / 'agy', '#!{python}\n')
+                self.assertEqual(self.run_wrapper(str(self.bin / 'agy'), '-p', 'x', family='antigravity'), (0, ''))
+                self.assertFalse(helper.is_symlink())
+                self.assertEqual(helper.read_text(), 'kept')
+                self.assert_clean()
 
     def test_a_signal_that_ends_srt_itself_is_not_a_plain_failure(self):
         self.config()
@@ -808,6 +831,13 @@ class SharedSandboxTest(SandboxFixture):
                     folder.chmod(0o755)
                     if not module.is_symlink():
                         module.chmod(0o644)
+            # A link that leaves the folder and comes back.
+            hop = self.base / 'hop'
+            hop.unlink(missing_ok=True)
+            hop.symlink_to(folder.parent / ('srt' if folder.parent == self.srt.parent else 'desktop.mjs'))
+            module.unlink()
+            module.symlink_to(hop)
+            run()
             module.unlink()
             module.symlink_to(folder.parent / ('srt' if folder.parent == self.srt.parent else 'desktop.mjs'))
         self.assertEqual(self.run_wrapper(str(self.bin / 'node'), str(desktop), family='antigravity'), (3, ''))
@@ -838,13 +868,51 @@ class SharedSandboxTest(SandboxFixture):
                 fields[4] = owner[0]
             return os.stat_result(fields)
         with mock.patch.object(sp.os, 'lstat', side_effect=seen):
-            self.assertEqual(sp.steps(f'{self.base}/alias'), [f'{self.base}/alias', f'{shared}/bin', str(self.bin)])
+            reached = sp.steps(f'{self.base}/alias')
+            self.assertEqual([item for item in reached if item in (f'{self.base}/alias', f'{shared}/bin')],
+                             [f'{self.base}/alias', f'{shared}/bin'])
+            self.assertEqual(reached[-1], str(self.bin))
             owner[0] += 1
             with self.assertRaises(ValueError):
                 sp.steps(f'{self.base}/alias')
-            with self.assertRaises(ValueError):
-                sp.steps(f'{shared}/free/bin')
-        self.assertEqual(sp.steps(f'{shared}/free/bin'), [f'{shared}/free/bin'])
+            (shared / 'own').mkdir()
+            (self.base / 'hop').symlink_to('shared/own/../free')
+            # A free name in it, the same after a `..`, and the shared folder itself as the place to search.
+            for path in (f'{shared}/free/bin', f'{shared}/own/../free/bin', f'{self.base}/hop', str(shared)):
+                with self.subTest(path=path), self.assertRaises(ValueError):
+                    sp.steps(path)
+            sp.steps(f'{shared}/own')
+            # A script straight in it: others can add what the script loads.
+            script = shared / 'srt'
+            self.script(script, '#!{python}\n')
+            with self.assertRaisesRegex(ValueError, 'add a name'):
+                sp.check_file(script, shared, [])
+        self.assertEqual(sp.steps(f'{shared}/free/bin')[-1], f'{shared}/free/bin')
+
+    def test_a_link_of_another_user_in_a_code_folder_is_refused(self):
+        folder = self.base / 'package'
+        folder.mkdir()
+        (folder / 'real.mjs').write_text('')
+        link = folder / 'module.mjs'
+        link.symlink_to('real.mjs')
+        sp.check_tree(folder)
+        lstat = os.lstat
+
+        def seen(path, **kwargs):
+            fields = list(lstat(path, **kwargs))
+            if Path(path) == link:
+                fields[4] = os.getuid() + 1
+            return os.stat_result(fields)
+        with mock.patch.object(sp.os, 'lstat', side_effect=seen), self.assertRaises(ValueError):
+            sp.check_tree(folder)
+
+    def test_a_folder_left_again_with_dots_still_counts(self):
+        (self.base / 'run/sub').mkdir(parents=True)
+        self.source['PATH'] = f'{self.base}/run/sub/../../bin:{self.source["PATH"]}'
+        self.config()
+        self.policy()
+        self.config(f'- Extra writable: {self.base}/run\n')
+        self.assert_refused()
 
     def test_a_program_another_familys_run_could_plant_is_not_run(self):
         self.config()
