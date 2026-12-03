@@ -1761,17 +1761,19 @@ class QuotaTest(unittest.TestCase):
 
     # 0.3.6 follow-ups of PR 418 (owner decision, 01/12/2026).
 
-    def test_legacy_fractions_read_as_their_exact_remainder(self):
-        # A cache 0.3.4 wrote holds `1 - used / 100`: 90% used is 0.09999999999999998. Sweep every used percent to
-        # two places and three places around the 10% threshold, in the Claude (float of a string) and Codex (int or
-        # float) shapes: the old value reads as `remaining(used)`, and a value `remaining` wrote is left unchanged.
+    def test_only_the_legacy_out_threshold_value_is_reread(self):
+        # A cache 0.3.4 wrote holds `1 - used / 100`: 90% used is 0.09999999999999998, read as exactly 10%. Every
+        # other value stays as stored: sweep every used percent to two places, and three places around 90, in the
+        # Claude (float of a string) and Codex (int or float) shapes, for old and current writes alike. Round-1 code
+        # review of PR 440: the current writer's 0.9299999999999999 (7.000000000000001% used) equals the old
+        # conversion of 7% and must keep its value, or a 93% weekly floor loses its reserve.
         used_values = [i / 100 for i in range(10001)] + list(range(101)) + [89 + i / 1000 for i in range(2001)]
         for used in used_values:
-            exact = qp.remaining(used)
-            self.assertEqual(qp.legacy_remaining(1 - float(used) / 100), exact, used)
-            self.assertEqual(qp.legacy_remaining(1 - used / 100), exact, used)
+            exact, old = qp.remaining(used), 1 - float(used) / 100
             self.assertEqual(qp.legacy_remaining(exact), exact, used)
-        self.assertEqual(qp.legacy_remaining(0.09999999999999998), 0.1)
+            self.assertEqual(qp.legacy_remaining(old), 0.1 if used == 90 else old, used)
+            self.assertEqual(qp.legacy_remaining(1 - used / 100), 0.1 if used == 90 else 1 - used / 100, used)
+        self.assertEqual(qp.legacy_remaining(qp.remaining(7.000000000000001)), 0.9299999999999999)
         self.assertEqual(qp.legacy_remaining(0.0999999999999), 0.0999999999999)  # a raw value stays below 10%
 
     def test_a_fresh_legacy_cache_at_ninety_percent_used_is_not_out(self):
@@ -1855,6 +1857,65 @@ class QuotaTest(unittest.TestCase):
                                 "backoffs": {"codex": {"default": {"retry_after": qp.stamp(current), "error": ""}}},
                                 "markers": {}, "config_changed": current - qp.timedelta(days=1), "refused": set()}
                     self.assertTrue(qp.live_out(evidence, "codex"))  # 2% remaining in the first window
+        # Round-1 reviews of PR 440: the parser emits at most two windows, so a cache with a third (here a third
+        # `unknown`) is contradictory evidence and the strict reader refuses it.
+        reset = qp.stamp(current + qp.timedelta(minutes=30))
+        for windows in (("unknown", "unknown", "unknown"), ("unknown", "unknown", "5h"), ("5h", "weekly", "unknown")):
+            with self.subTest(windows=windows):
+                entry = {"measured": qp.stamp(current), "source": "codex-rate-limits",
+                         "groups": [qp.group("codex", w, .02, reset) for w in windows]}
+                with qp.state_folder() as folder:
+                    qp.write_json(folder, "quota.json", {"codex": {"default": entry}})
+                    with self.assertRaises(ValueError):
+                        qp.read_cache(folder, strict=True)
+
+    def test_a_no_limits_reply_is_timed_when_recognized_not_when_published(self):
+        # Round-1 code review of PR 440: a rate limit recorded after the reply was recognized, but before the record
+        # was written under the lock, is newer than the reply and stays in force.
+        self.configure({"claude": self.fake("claude")})
+        self.ready()
+        clock = [MEASURED]
+        recognized = MEASURED + qp.timedelta(seconds=10)
+        limited = MEASURED + qp.timedelta(seconds=20)
+        reply = dict(type="result", subtype="success", is_error=False, num_turns=0, total_cost_usd=0, result="API billing")
+
+        def answer(*args, **kwargs):
+            clock[0] = recognized
+            return json.dumps(reply)
+
+        original = qp.backoff
+
+        def publish(folder, configs, current):
+            if clock[0] == recognized:  # the writer's lock is taken: a StopFailure hook ran in between
+                qp.write_json(folder, "limits.json", {"claude": qp.stamp(limited)})
+                clock[0] = MEASURED + qp.timedelta(seconds=30)
+            return original(folder, configs, current)
+
+        with mock.patch.object(qp, "now", side_effect=lambda: clock[0]), \
+                mock.patch.object(qp, "command", side_effect=answer), mock.patch.object(qp, "backoff", side_effect=publish):
+            qp.read_family("claude")
+            lines = qp.status_lines()
+        with qp.state_folder() as folder:
+            record = qp.read_json(folder, "backoff.json")["claude"]["default"]
+        self.assertEqual(record, dict(error="no-limits", retry_after=qp.stamp(recognized + qp.timedelta(days=7))))
+        self.assertTrue(any("rate-limit marker" in line for line in lines), lines)
+        self.assertEqual(qp.quota_state(lines, "claude", current=clock[0]), "out")
+
+    def test_a_malformed_backoff_never_breaks_the_advisory_status(self):
+        # Round-1 code review of PR 440: with a marker present, a family value that is not a mapping is ignored by the
+        # advisory status, which keeps the marker; the strict read still refuses it through `live_evidence`.
+        self.configure({"claude": self.fake("claude")})
+        self.ready()
+        marked = qp.stamp(MEASURED - qp.timedelta(minutes=10))
+        for value in (["no-limits"], "no-limits", 7, {"default": ["x"]}):
+            with self.subTest(value=value):
+                with qp.state_folder() as folder:
+                    qp.write_json(folder, "limits.json", {"claude": marked})
+                    qp.write_json(folder, "backoff.json", {"claude": value})
+                with mock.patch.object(qp, "now", return_value=MEASURED):
+                    lines = qp.status_lines()
+                self.assertTrue(any("rate-limit marker" in line for line in lines), lines)
+                self.assertEqual(qp.no_limits_since({"claude": value}, "claude", MEASURED), [])
 
 
 class AccountCommandTest(unittest.TestCase):

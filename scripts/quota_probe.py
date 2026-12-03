@@ -89,21 +89,20 @@ def remaining(used):
 
 
 def legacy_remaining(fraction):
-    """A Claude or Codex remaining fraction as `remaining` stores it, also when an older writer (0.3.4 and before)
-    stored `1 - used / 100`, so 90% used reads as exactly 0.1, not 0.09999999999999998. The used percent is the
-    shortest decimal (up to ten places) whose old float conversion gives the stored value exactly; a value no such
-    percent gives, as every value `remaining` writes, is returned unchanged."""
-    used = 100 - Decimal(repr(float(fraction))) * 100
-    for places in range(11):
-        candidate = used.quantize(Decimal(1).scaleb(-places))
-        if 0 <= candidate <= 100 and 1 - float(candidate) / 100 == fraction:
-            return remaining(float(candidate))
+    """A Claude or Codex remaining fraction, read across the 0.3.4 conversion at the out threshold: that release
+    stored `1 - used / 100`, so 90% used was 0.09999999999999998 and read as out at exactly 10%. Only that one value is
+    read as `remaining(100 - OUT_PERCENT)`; every other value is kept as stored, because a float the current writer
+    stores can equal the old conversion of another percent (7.000000000000001% used and 7% used both give
+    0.9299999999999999), and changing it would move a reading across a weekly floor."""
+    if fraction == 1 - (100 - OUT_PERCENT) / 100:
+        return remaining(100 - OUT_PERCENT)
     return fraction
 
 
 def repeated_window(windows):
     """Whether a Codex reading repeats a known window. Durations other than 5 hours and a week are all stored as
-    `unknown`, so distinct ones can share that name; the parser and the cache reader both use this rule."""
+    `unknown`, so distinct ones can share that name; the parser and the cache reader both use this rule (the reader
+    also holds a Codex reading to the parser's two windows, primary and secondary)."""
     known = [window for window in windows if window != "unknown"]
     return len(known) != len(set(known))
 
@@ -646,7 +645,7 @@ def read_cache(folder, repair=False, strict=False):
                 names = [item["name"] for item in entry["groups"]]
                 windows = [item["window"] for item in entry["groups"]]
                 if (agent == "claude" and (names.count("session") > 1 or names.count("week-all") > 1)) \
-                        or (agent == "codex" and repeated_window(windows)):
+                        or (agent == "codex" and (len(windows) > 2 or repeated_window(windows))):
                     raise ValueError("repeated group")
                 if agent in ("claude", "codex"):
                     for item in entry["groups"]:
@@ -955,7 +954,9 @@ def read_family(family, max_age_minutes=15):
                 except PromptError:
                     error, seconds = "prompt", 7 * 86400
                 except NoLimitsError:
-                    error, seconds = "no-limits", 7 * 86400
+                    # The reply's time is when it is recognized, not when the record is published under the lock:
+                    # `no_limits_since` reads it back as `retry_after` minus 7 days against a newer rate-limit marker.
+                    error, retry_after = "no-limits", now() + timedelta(days=7)
                 except ShapeError:
                     failed = now()
                     resets = [timestamp(g["reset_time"]) for g in cache.get(agent, {}).get(label, {}).get("groups", [])
@@ -1042,7 +1043,8 @@ def no_limits_since(backoffs, agent, current):
     `retry_after` 7 days after the reply, and clears that install's cached reading, so the record is the only trace
     of that success. A time in the future, or a record of the wrong shape, gives nothing."""
     times = []
-    for record in ((backoffs or {}).get(agent) or {}).values() if isinstance(backoffs, dict) else ():
+    records = backoffs.get(agent) if isinstance(backoffs, dict) else None
+    for record in records.values() if isinstance(records, dict) else ():
         try:
             if isinstance(record, dict) and record.get("error") == "no-limits":
                 replied = timestamp(record["retry_after"]) - timedelta(days=7)
