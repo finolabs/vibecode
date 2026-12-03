@@ -27,6 +27,7 @@ import run_env
 
 SECTION = '## Sandbox'
 UNAVAILABLE = "delegate_env: shared sandbox unavailable; using the host's own sandbox"
+REFUSED = 'delegate_env: shared sandbox unavailable and this run has no sandbox of its own'
 STATE = 'state/sandbox'
 POLICY = re.compile(r'policy-[0-9a-f]{16}\.json')
 PROBE_SECONDS = 30
@@ -67,7 +68,7 @@ WRITE_DENIED = {
                                                              'plugin_data', 'skills', 'bin', 'builtin',
                                                              'cache/marketplaces'))),
 }
-# Project settings inside the run's worktree: permissions, hooks and servers a later session there would load, some of
+# Project settings anywhere in the run's worktree: permissions, hooks and servers a later session there would load, some of
 # them ignored by git and so absent from the diff the coordinator reads.
 PROJECT_DENIED = ('.claude', '.codex', '.gemini', '.agents', '.antigravity', '.mcp.json')
 DEFAULT_FOLDER = {'claude': '.claude', 'codex': '.codex', 'antigravity': '.gemini'}
@@ -170,21 +171,37 @@ def program_name(argv):
     return None
 
 
+def values(argv, *names):
+    """Every value the command line gives an option, in both spellings."""
+    found = []
+    for index, item in enumerate(argv):
+        if item in names:
+            found.append(argv[index + 1] if index + 1 < len(argv) else '')
+        found += [item[len(name) + 1:] for name in names if name.startswith('--') and item.startswith(name + '=')]
+    return found
+
+
+def options(argv):
+    """The part of the command line before `--`; what follows is text."""
+    return argv[:argv.index('--')] if '--' in argv else argv
+
+
 def covers(family, argv):
-    """Claude Code, Codex and the Antigravity CLI; the Antigravity desktop transport is never wrapped, so its runner
-    counts only when every `--via` it gets says `cli`."""
+    """Claude Code, Codex and the Antigravity CLI. The Antigravity desktop transport is never wrapped, so a runner must
+    say which transport it uses: one that does not could start the CLI on its own default."""
     if family != 'antigravity':
         return family in PROVIDER_HOSTS
-    if program_name(argv) == 'agy':
+    via = set(values(options(argv), '--via'))
+    if program_name(argv) == 'agy' or via == {'cli'}:
         return True
-    via = [argv[i + 1] if i + 1 < len(argv) else '' for i, item in enumerate(argv) if item == '--via']
-    via += [item[6:] for item in argv if item.startswith('--via=')]
-    return bool(via) and set(via) == {'cli'}
+    if via == {'desktop'}:
+        return False
+    raise ValueError('unknown transport')
 
 
-def settings_turn_sandbox_off(value):
-    """True for a Claude Code `--settings` value (inline JSON or a file) that turns its Bash sandbox off, and for one
-    that cannot be read in full here, since the child might still read it."""
+def claude_sandbox(value):
+    """What a Claude Code `--settings` value (inline JSON or a file) says about its Bash sandbox: True when on, None
+    when it says nothing, False when off or when it cannot be read in full here, since the child might still read it."""
     try:
         if not value.lstrip().startswith('{'):
             with open(os.open(value, os.O_RDONLY | os.O_NONBLOCK), 'rb') as stream:
@@ -192,25 +209,36 @@ def settings_turn_sandbox_off(value):
                 if not stat.S_ISREG(info.st_mode) or info.st_size > SETTINGS_LIMIT:
                     raise ValueError('refused settings')
                 value = stream.read().decode()
-        return json.loads(value).get('sandbox', {}).get('enabled', True) is not True
+        enabled = json.loads(value).get('sandbox', {}).get('enabled')
+        return enabled if enabled in (None, True) else False
     except (OSError, ValueError, AttributeError, RecursionError):
-        return True
+        return False
 
 
-def bypasses(argv):
+def bypasses(family, argv):
     """True when an argument turns a host's own sandbox off, which is allowed only inside the shared sandbox."""
     for index, item in enumerate(argv):
-        following = argv[index + 1] if index + 1 < len(argv) else ''
         if item in BYPASS:
             return True
-        if Path(item).name in SHELLS and re.fullmatch(r'-[A-Za-z]*c', following) and index + 2 < len(argv) \
-                and any(flag in argv[index + 2] for flag in BYPASS):
+        if Path(item).name in SHELLS and re.fullmatch(r'-[A-Za-z]*c', ''.join(argv[index + 1:index + 2])) \
+                and any(flag in text for text in argv[index + 2:index + 3] for flag in BYPASS):
             return True
-        if item == '--settings' and settings_turn_sandbox_off(following):
-            return True
-        if item.startswith('--settings=') and settings_turn_sandbox_off(item[11:]):
-            return True
-    return False
+    return family == 'claude' and any(claude_sandbox(value) is False for value in values(argv, '--settings'))
+
+
+def confined(family, argv):
+    """Whether the command line itself turns its host's own sandbox on. After a failed wrap nothing else may run:
+    a setting elsewhere could have turned it off."""
+    if bypasses(family, argv):
+        return False
+    argv = options(argv)
+    if family == 'antigravity':
+        return '--sandbox' in argv
+    if family == 'claude':
+        return {claude_sandbox(value) for value in values(argv, '--settings')} == {True}
+    modes = values(argv, '-s', '--sandbox')
+    return bool(modes) and set(modes) <= {'read-only', 'workspace-write'} \
+        and not any('sandbox_mode' in value for value in values(argv, '-c', '--config'))
 
 
 def config_folder(family, argv, env, home):
@@ -280,8 +308,11 @@ def policy(family, config, settings, home, root, found, temporary):
         # A writable folder replaced by a link in an earlier run would move the write access somewhere else.
         if os.path.realpath(literal(path)) != str(path):
             raise ValueError('refused writable path')
-    for path in (worktree, common, *settings['writable']):
-        if inside(home, path) or inside(root, path) or inside(path, root):
+    own = {root / 'logs', root / 'state/review-posting', dr.default_root() / 'heavy.lock'}
+    for path in write:
+        # The default folder holds the pointer to a moved data root, so it is protected beside the root in use.
+        if inside(home, path) or path not in own and any(inside(folder, path) or inside(path, folder)
+                                                         for folder in (root, dr.default_root())):
             raise ValueError('writable path too wide')
     # What the coordinator's later git commands would trust or run. `worktrees/*` covers every linked worktree on
     # macOS; the run's own files are also named, since Linux expands a pattern only over files that exist.
@@ -290,7 +321,7 @@ def policy(family, config, settings, home, root, found, temporary):
              for name in ('config.worktree', 'commondir', 'gitdir')]
     if git != common:
         deny.append(worktree / '.git')
-    deny += [worktree / name for name in PROJECT_DENIED]
+    deny += [worktree / prefix / name for name in PROJECT_DENIED for prefix in ('', '**')]
     deny += [config / name for name in WRITE_DENIED[family]]
     # `srt` makes these writable for every command; the rule does not.
     shared = Path(os.path.realpath('/tmp')) / 'claude'
@@ -299,16 +330,16 @@ def policy(family, config, settings, home, root, found, temporary):
     deny += [shared, home / '.npm/_logs', home / '.claude.json']
     if config != home / '.claude':
         deny.append(home / '.claude/debug')
-    own = {config, home / '.claude.json'} if config == home / '.claude' else {config}
+    kept = {config, home / '.claude.json'} if config == home / '.claude' else {config}
     agents = [home / name for name in sorted(os.listdir(home)) if name.startswith(AGENT_FOLDERS)]
     if family == 'antigravity':
-        own.update(path for path in agents if path.name.startswith('.antigravity'))
+        kept.update(path for path in agents if path.name.startswith('.antigravity'))
     import quota_probe
     recorded = [Path(folder) for entry in quota_probe.canonical_config(inventory=True).values()
                 for folder in entry['configs'].values() if folder]
     hidden = [home / name for name in READ_DENIED]
     hidden += [literal(path) for path in dict.fromkeys((*(home / name for name in DEFAULT_FOLDER.values()), *agents,
-                                                        *recorded)) if path not in own]
+                                                        *recorded)) if path not in kept]
     hidden += map(Path, settings['read_denied'])
     readable = [path for path in (config, worktree, common, temporary) if any(path != item and item in path.parents
                                                                              for item in hidden)]
@@ -364,8 +395,14 @@ def check_srt(path, writable, search):
         real = os.path.realpath(program)
         info = os.stat(real)
         if (info.st_uid not in (0, os.getuid()) or info.st_mode & 0o002
-                or any(inside(item, folder) for item in (program, real) for folder in writable)):
+                or any(inside(item, folder) for item in (program, real) for folder in writable)
+                or any(in_repository(item) for item in (program, real))):
             raise ValueError('unsafe program')
+
+
+def in_repository(path):
+    """Whether a path lies in a git work tree, which an earlier run could have written. Homebrew's prefix is one."""
+    return any(os.path.lexists(folder / '.git') for folder in Path(path).parents if folder != Path('/opt/homebrew'))
 
 
 def probe(srt, args, env):
@@ -446,21 +483,23 @@ class Run:
 
 
 def prepare(family, argv, env):
-    """A `Run` to launch behind, or None for the host's own sandbox (with one fixed line when the user's sandbox is on
-    but cannot be applied). An Antigravity CLI run has a host sandbox only with `--sandbox`, so without it it is refused
-    then."""
-    settings = configuration() if covers(family, argv) else None
-    if settings is None:
+    """A `Run` to launch behind, or None for the argv as given. When the user's sandbox is on but cannot be applied, one
+    fixed line says so and only an argv that turns its host's own sandbox on may start; any other is refused."""
+    settings = configuration()
+    if settings is None or not covers(family, argv):
         return None
+    if shutil.which(argv[0], path=env.get('PATH')) is None:
+        return None  # `srt` would report a command that does not exist as the child's own exit
     run = Run()
     try:
         run.start(family, argv, env, settings)
         return run
     except Exception:
         run.close()
+        if not confined(family, argv):
+            print(REFUSED, file=sys.stderr, flush=True)
+            raise ValueError('no sandbox') from None
         print(UNAVAILABLE, file=sys.stderr, flush=True)
-        if family == 'antigravity' and '--sandbox' not in argv:
-            raise ValueError('no host sandbox') from None
         return None
     except BaseException:
         run.close()

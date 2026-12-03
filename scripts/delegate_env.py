@@ -234,7 +234,7 @@ def main():
         if sandbox is not None:
             argv = [*sandbox.prefix, *argv]
             env.update(sandbox.env)
-        elif sandbox_policy.bypasses(argv):
+        elif sandbox_policy.bypasses(args.family, argv):
             raise ValueError('bypass outside the shared sandbox')
         # The brief travels in argv; a piped stdin that never closes makes `codex exec` wait for EOF forever.
         guard = load_guard_config.configuration()

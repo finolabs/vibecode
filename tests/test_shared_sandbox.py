@@ -30,6 +30,8 @@ DISPATCH = 'd20261203-101500-abcd'
 VERSION = '0.0.83'
 BYPASS = '--dangerously-bypass-approvals-and-sandbox'
 LINE = "delegate_env: shared sandbox unavailable; using the host's own sandbox\n"
+NO_SANDBOX = ('delegate_env: shared sandbox unavailable and this run has no sandbox of its own\n'
+              'delegate_env: refused\n')
 
 FAKE_SRT = '''#!{python}
 import json, os, stat, sys
@@ -138,6 +140,12 @@ class SharedSandboxTest(unittest.TestCase):
         self.assertFalse(runs[-1]['own'])
         self.assertNotIn('CLAUDE_CODE_TMPDIR', runs[-1]['names'])
         self.assertEqual(len(self.rows('srt')), wrapped)
+        self.assert_clean()
+
+    def assert_refused(self, *command, family='codex'):
+        before = len(self.rows('agent'))
+        self.assertEqual(self.run_wrapper(*command, family=family), (125, NO_SANDBOX))
+        self.assertEqual(len(self.rows('agent')), before)
         self.assert_clean()
 
     def assert_clean(self):
@@ -259,7 +267,7 @@ class SharedSandboxTest(unittest.TestCase):
         for path in (common / 'hooks', common / 'config', common / 'config.worktree', common / 'modules',
                      common / 'commondir', common / 'gitdir', codex / 'auth.json', self.worktree / '.claude',
                      self.worktree / '.codex', self.worktree / '.gemini', self.worktree / '.agents',
-                     self.worktree / '.mcp.json', self.home / '.npm/_logs', self.home / '.claude/debug',
+                     self.worktree / '.mcp.json', self.worktree / '**/.codex', self.worktree / '**/.claude', self.home / '.npm/_logs', self.home / '.claude/debug',
                      Path(os.path.realpath('/tmp')) / 'claude',
                      common / 'worktrees/*/config.worktree', own / 'config.worktree', own / 'commondir',
                      own / 'gitdir', self.worktree / '.git', codex / 'config.toml', codex / 'hooks.json',
@@ -318,7 +326,7 @@ class SharedSandboxTest(unittest.TestCase):
         for cap in (['timeout', '60'], ['gtimeout', '-k', '5', '--signal=TERM', '60m'], ['caffeinate', '-i', '-t', '9'],
                     ['caffeinate', '-i', 'timeout', '--foreground', '60']):
             self.assertEqual(sp.program_name([*cap, 'codex', 'exec']), 'codex')
-        self.assert_falls_back(str(self.bin / 'codexother'), 'exec')
+        self.assert_falls_back(str(self.bin / 'codexother'), 'exec', '-s', 'read-only')
         files = self.policy(options=('--codex-home', str(finos)))['filesystem']
         self.assertIn(str(finos / 'sessions'), files['allowWrite'])
 
@@ -391,23 +399,43 @@ class SharedSandboxTest(unittest.TestCase):
                 refuse.unlink(missing_ok=True)
                 change()
                 self.assert_falls_back()
-                before = len(self.rows('agent'))
-                self.assertEqual(self.run_wrapper(str(self.bin / 'codex'), 'exec', BYPASS),
-                                 (125, LINE + 'delegate_env: refused\n'))
-                self.assertEqual(len(self.rows('agent')), before)
+                self.assert_refused(str(self.bin / 'codex'), 'exec', BYPASS)
 
-    def test_an_antigravity_cli_without_its_sandbox_is_refused_after_a_fallback(self):
-        agy, runner = str(self.bin / 'agy'), str(self.bin / 'runner')
-        self.assertEqual(self.run_wrapper(agy, '-p', 'a brief', family='antigravity'), (3, ''))
+    def test_after_a_failed_wrap_only_an_argv_with_its_own_sandbox_runs(self):
+        agy, runner, codex, claude = (str(self.bin / name) for name in ('agy', 'runner', 'codex', 'claude'))
+        on, off = ('{"sandbox": {"enabled": %s}}' % value for value in ('true', 'false'))
+        refused = [('codex', [codex, 'exec', 'a brief']), ('codex', [codex, 'exec', '-s', 'danger-full-access', 'x']),
+                   ('codex', [codex, 'exec', '-s', 'read-only', '--sandbox=danger-full-access', 'x']),
+                   ('codex', [codex, 'exec', '-s', 'read-only', '-c', 'sandbox_mode="danger-full-access"', 'x']),
+                   ('codex', [codex, 'exec', '--', '-s', 'read-only']),
+                   ('claude', [claude, '-p', 'x']), ('claude', [claude, '-p', 'x', '--settings', '{}']),
+                   ('claude', [claude, '-p', 'x', '--settings', on, '--settings', off]),
+                   ('antigravity', [agy, '-p', 'a brief']), ('antigravity', [runner, '--via', 'cli']),
+                   ('antigravity', [runner, '--via', 'cli', '--', '--sandbox'])]
+        for family, command in refused[:6] + refused[8:]:
+            if off not in command:  # with the shared sandbox off, a launch is as it was
+                self.assertEqual(self.run_wrapper(*command, family=family), (3, ''))
         self.config(srt=self.base / 'tools/none')
-        before = len(self.rows('agent'))
-        for command in ([agy, '-p', 'a brief'], ['timeout', '60', agy, '-p', 'a brief'], [runner, '--via', 'cli']):
+        for family, command in refused:
             with self.subTest(command=command):
-                self.assertEqual(self.run_wrapper(*command, family='antigravity'),
-                                 (125, LINE + 'delegate_env: refused\n'))
-        self.assertEqual(len(self.rows('agent')), before)
+                self.assert_refused(*command, family=family)
+        self.assert_falls_back(codex, 'exec', '--sandbox=workspace-write', 'x')
+        self.assert_falls_back(claude, '-p', 'x', '--settings', on, family='claude')
         self.assert_falls_back(agy, '--sandbox', '-p', 'a brief', family='antigravity')
-        self.assertEqual(self.run_wrapper(runner, '--via', 'desktop', family='antigravity'), (3, ''))
+        self.assert_falls_back(runner, '--via', 'cli', '--sandbox', family='antigravity')
+
+    def test_a_command_that_does_not_exist_is_refused_like_before(self):
+        for change in (lambda: None, self.config):
+            change()
+            self.assertEqual(self.run_wrapper(str(self.base / 'none/codex'), 'exec', '-s', 'read-only'),
+                             (125, 'delegate_env: refused\n'))
+        self.assertEqual(self.rows('srt'), [])
+
+    def test_a_task_text_that_looks_like_settings_is_left_alone(self):
+        command = [str(self.bin / 'runner'), '--via', 'desktop', '--', '--settings=the config file']
+        for change in (lambda: None, self.config):
+            change()
+            self.assertEqual(self.run_wrapper(*command, family='antigravity'), (3, ''))
 
     def test_an_unsafe_srt_is_not_run(self):
         link = self.base / 'tools/link'
@@ -451,6 +479,14 @@ class SharedSandboxTest(unittest.TestCase):
         self.script(planted / 'env', '#!{python}\n')
         self.assert_falls_back()
         (self.bin / 'env').unlink()
+        # Another checkout, which an earlier run could have written.
+        other = self.base / 'other/bin'
+        other.mkdir(parents=True)
+        (self.base / 'other/.git').mkdir()
+        self.script(other / 'env', '#!{python}\n')
+        self.source['PATH'] = f'{other}:{path}'
+        self.assert_falls_back()
+        self.source['PATH'] = path
         self.script(planted / 'bash', '#!{python}\n')
         self.script(self.srt, FAKE_SRT.replace('#!{python}', '#!/usr/bin/env fnl-interpreter'))
         (planted / 'bash').rename(planted / 'fnl-interpreter')
@@ -462,6 +498,18 @@ class SharedSandboxTest(unittest.TestCase):
             with self.subTest(folder=folder):
                 self.config(f'- Extra writable: {folder}\n')
                 self.assert_falls_back()
+
+    def test_a_moved_data_root_and_its_pointer_stay_out_of_reach(self):
+        self.config()
+        self.assert_policy_refused(self.home / '.codex/sessions/data')
+        self.assert_policy_refused(self.home / 'data', writable=[str(self.root)])
+        self.assert_policy_refused(self.home / 'data', writable=[str(self.root.parent)])
+
+    def assert_policy_refused(self, root, writable=()):
+        settings = {**sp.configuration(), 'writable': list(writable)}
+        found = sp.checkout([])
+        with self.assertRaisesRegex(ValueError, 'too wide'):
+            sp.policy('codex', self.home / '.codex', settings, self.home, root, found, self.base / 'temporary')
 
     def test_a_writable_folder_replaced_by_a_link_is_refused(self):
         self.config()
@@ -476,7 +524,7 @@ class SharedSandboxTest(unittest.TestCase):
 
     def test_a_run_outside_a_checkout_or_pointed_at_another_is_not_wrapped(self):
         self.config()
-        self.assert_falls_back(str(self.bin / 'codex'), 'exec', '-C', str(self.main))
+        self.assert_falls_back(str(self.bin / 'codex'), 'exec', '-s', 'read-only', '-C', str(self.main))
         self.assertIn(str(self.worktree), self.policy(
             str(self.bin / 'codex'), 'exec', '-C', str(self.worktree))['filesystem']['allowWrite'])
         os.chdir(self.base)
@@ -485,12 +533,15 @@ class SharedSandboxTest(unittest.TestCase):
     def test_the_antigravity_desktop_transport_and_zcode_are_never_wrapped(self):
         self.config()
         runner = str(self.bin / 'runner')
-        for family, command in (('antigravity', [runner, '--mode', 'read']),
-                                ('antigravity', [runner, '--via', 'desktop']),
-                                ('antigravity', [runner, '--via', 'cli', '--via=desktop']),
+        for family, command in (('antigravity', [runner, '--via', 'desktop']),
+                                ('antigravity', [runner, '--via=desktop', '--', '--via', 'cli']),
                                 ('zcode', [runner])):
             with self.subTest(command=command):
                 self.assertEqual(self.run_wrapper(*command, family=family), (3, ''))
+        # A runner that does not name one transport could start the CLI on its own default.
+        for command in ([runner, '--mode', 'read'], [runner, '--via', 'cli', '--via=desktop'], [runner, '--via', 'auto']):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_wrapper(*command, family='antigravity'), (125, 'delegate_env: refused\n'))
         self.assertEqual(self.rows('srt'), [])
         self.policy(runner, '--via', 'cli', family='antigravity')
 
