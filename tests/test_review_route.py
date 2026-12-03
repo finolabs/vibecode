@@ -576,8 +576,8 @@ class HigherModelRouteTest(unittest.TestCase):
         self.assertEqual({r[0] for r in self.pick(unreached, author=("claude", "codex"), ranks={"claude": (4, True), "codex": (4, True)},
                                                   dispatcher="codex")}, {"codex"})
 
-    def test_no_single_fallback_family_stops_before_dispatch(self):
-        # Antigravity wrote the change alone: its code pool has quota, the pool its UI pin spends has none.
+    def test_a_ui_fallback_spends_the_code_review_pool(self):
+        # A UI review that stays with its authors is run as a code review, so its own pin's spent pool does not matter.
         now = qp.now()
         text = host(("claude", "antigravity")) + self.matrix(
             "claude: levels 1-5", "antigravity: levels 1-5; models claude-opus-5-5 for ui-review; roles code-review, security-review")
@@ -585,11 +585,42 @@ class HigherModelRouteTest(unittest.TestCase):
         lines = [f"Quota agy/default: measured {qp.stamp(now)}; claude-gpt 5h: 2% remaining, resets {reset}; "
                  f"gemini 5h: 80% remaining, resets {reset}", self.quota("claude", "default", 2)]
         self.assertEqual({r[2] for r in self.pick(text, lines, author="antigravity")}, {"same-family-one-run-two-comments"})
+        for ui in ("", "ui-review, "):  # the author family itself may hold the ui role
+            rows = self.pick(text.replace("roles code", f"roles {ui}code"), lines, author="antigravity",
+                             kinds=("code", "security", "ui"))
+            self.assertEqual([(r[0], r[2].split("-one")[0]) for r in rows], [("antigravity", "same-family")] * 3)
+
+    def test_no_single_fallback_family_stops_before_dispatch(self):
+        kinds = ("code", "security", "ui")
+        spent = [self.quota("codex", "default", 2, "codex")]
+        # The only author family has quota, and no line that takes level 4: the picker would list nothing for it.
+        for line, level, stops in (("antigravity: levels 1-3", 4, True), ("antigravity: levels 1-3", 3, False),
+                                   ("antigravity: levels 1-3", None, False), ("antigravity: levels 1-5", 4, False)):
+            text = host(("codex", "antigravity")) + self.matrix("codex: levels 1-5; roles code-review, security-review", line)
+            with self.subTest(line=line, level=level):
+                if stops:
+                    with self.assertRaises(route.NoFallbackFamily):
+                        self.pick(text, spent, author="antigravity", ranks={}, level=level, kinds=kinds)
+                else:
+                    rows = self.pick(text, spent, author="antigravity", ranks={}, level=level, kinds=kinds)
+                    self.assertEqual({r[0] for r in rows}, {"antigravity"})
+        # Nor does a family this coordinator cannot reach.
+        reach = "\n## Coordinators and reach\n\n| Coordinator | Claude Code | Antigravity |\n| --- | --- | --- |\n| Claude Code | — | no |\n"
         with self.assertRaises(route.NoFallbackFamily):
-            self.pick(text, lines, author="antigravity", kinds=("code", "security", "ui"))
-        # With Claude an author too and back in quota, it takes all three.
-        rows = self.pick(text, lines[:1], author=("claude", "antigravity"), kinds=("code", "security", "ui"))
-        self.assertEqual({r[0] for r in rows}, {"claude"})
+            self.pick(text + reach, spent, author="antigravity", ranks={}, kinds=kinds, dispatcher="claude")
+        self.assertTrue(self.pick(text + reach, spent, author="antigravity", ranks={}, kinds=kinds, dispatcher="codex"))
+
+    def test_pins_that_differ_in_their_effort_suffix_are_two_runs(self):
+        def rows(pins):
+            text = host(("claude", "antigravity")) + self.matrix(
+                "claude: levels 1-5", f"antigravity: levels 1-5{pins}; roles code-review, security-review")
+            return {r[2] for r in self.pick(text)}
+        two, one = {"assigned"}, {"assigned-one-run-two-comments"}
+        self.assertEqual(rows("; models gemini-4-neon-high for code-review | gemini-4-neon-low for security-review"), two)
+        self.assertEqual(rows("; models gemini-4-neon-high for code-review"), two)
+        self.assertEqual(rows("; model gemini-4-neon-high"), one)
+        self.assertEqual(rows("; model gemini-4-neon"), one)  # the table gives the effort, so one pin is one run
+        self.assertEqual(rows(""), one)
 
     def test_the_router_names_the_run_the_picker_prints(self):
         """F1: whatever the pin, the family's run is the first line the picker prints for it."""

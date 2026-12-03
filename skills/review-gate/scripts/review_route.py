@@ -749,14 +749,16 @@ def family_run(found, family):
 
 
 def one_run(code, security):
-    """Whether one run can be both reviews: the same install and the same model, whatever the effort. When neither model
-    comes from a pin, the table's security model runs both (owner decision, 04/12/2026)."""
+    """Whether one run can be both reviews: the same install and the same model id. Pins that differ only in their effort
+    suffix are two runs; one pin whose effort the table gives is one. When neither model comes from a pin, the table's
+    security model runs both (owner decision, 04/12/2026)."""
     if code is None or security is None:
         return code is security
     if code.agent != security.agent:
         return False
-    return (run_choice.SUFFIX.sub("", code.model) == run_choice.SUFFIX.sub("", security.model)
-            or not (code.pinned or security.pinned))
+    if code.pinned and security.pinned and code.listed == security.listed:
+        return True
+    return code.model == security.model or not (code.pinned or security.pinned)
 
 
 def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), level=None, configured=None, ranks=None,
@@ -824,13 +826,18 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
     picks = {kind: (own[kind].family, "assigned-higher-model") if kind in own else choose(kind) for kind in kinds}
     if any(reason == "same-family" for _, reason in picks.values()):
         # The merge check accepts one fallback family for the whole pull request and no higher-model review beside it, so
-        # every kind that stays with an author family becomes the fallback of one family with quota for all of them.
+        # every kind that stays with an author family becomes the fallback of one family that can run them all.
         staying = [kind for kind in kinds if picks[kind][1] in ("same-family", "assigned-higher-model")]
-        states = [review_states(text, quota_lines, kind + "-review", level, configured=configured) for kind in staying]
-        usable = [f for f in ORDER if f in authors and f in present and all(state[f] != "out" for state in states)]
-        # First a family the picker lists an install of for every kind at this level, then one not held back by a floor.
-        usable.sort(key=lambda f: (level is not None and any(family_run(runs(kind, level), f) is None for kind in staying),
-                                   any(state[f] == "reserve" for state in states)))
+        # A ui or docs review that stays with the authors is run as a code review (`effective_kind`), on that run's pool.
+        taken = {"code" if kind in ("ui", "docs") else kind for kind in staying}
+        states = [review_states(text, quota_lines, kind + "-review", level, configured=configured) for kind in taken]
+        lined = {config.family_of(agent) for agent in am.parse(text).agents} if matrix == "valid" else set()
+
+        def runnable(family):
+            """Whether the picker has an install for every kind; a family without a line is judged on its quota alone."""
+            return level is None or family not in lined or all(family_run(runs(kind, level), family) for kind in taken)
+        usable = [f for f in ORDER if f in authors and f in present and all(state[f] != "out" for state in states) and runnable(f)]
+        usable.sort(key=lambda f: any(state[f] == "reserve" for state in states))
         if not usable:
             raise NoFallbackFamily(", ".join(staying))
         own = {}
@@ -960,7 +967,7 @@ def main(argv=None):
             print(" ".join((*row[:2], row[2] + scope, *row[3:])))
         return 1 if args.security_trigger and any("same-family" in row[2] for row in rows) else 0
     except NoFallbackFamily as error:
-        print(f"no one author family has quota for every same-family review: {error}; dispatch nothing", file=sys.stderr)
+        print(f"no one author family can run every same-family review: {error}; dispatch nothing", file=sys.stderr)
         return 2
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, UnicodeError, struct.error, zlib.error,
             review_pr.Unknown):

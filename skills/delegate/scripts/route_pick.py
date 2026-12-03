@@ -2,7 +2,7 @@
 """Answer the routing query from the assignment matrix and local state only.
 
 `pick [--kind <kind>] [--type <type>] --level <1-5> [--author <family>] [--coordinator <family>]` prints at most five
-lines: each surviving agent as `<agent> <model> effort=<level> why=<reason>[ reason-required][ quota-fallback]` in
+lines (six when a review role's holder moved up from beyond the fifth): each surviving agent as `<agent> <model> effort=<level> why=<reason>[ reason-required][ quota-fallback]` in
 preference order (`run_choice.runs`, which review routing reads too), then one `drop <agent>: <reason>` line per
 dropped agent. `--kind` (default `implement`) never filters candidates: it chooses the model and effort each candidate would use, and `--kind plan` puts the agent
 holding the `plan` role first (docs/specs/plan-kind.md), and a review kind the holder of that review role when its
@@ -26,7 +26,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import assignments as am
 import review_config as config
 import run_choice
-from run_choice import EXTRA_KINDS, MATRIX, ORCHESTRATOR_CARBON, ORCHESTRATOR_NEON, SUFFIX, choice, install_labels  # noqa: F401
+from run_choice import (EXTRA_KINDS, MATRIX, ORCHESTRATOR_CARBON, ORCHESTRATOR_NEON, SUFFIX, capped, cell, choice,  # noqa: F401
+                        coordinator, install_labels, unreachable)
 
 NO_PREFERENCE = "no preference: use the strength table"
 MAX_LINES = 5
@@ -43,6 +44,7 @@ class Pick:
         self.fallbacks = set()  # survivors whose model is a rule's `then`, chosen because the first was out of quota
         self.drops = []
         self.retry = False
+        self.limit = MAX_LINES  # one more when a review role's holder moved ahead of a full list
         self.emitted = {}  # agent -> (model, effort, why, reason required), the line each survivor prints
 
 
@@ -81,7 +83,11 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
         result.emitted[run.agent] = (run.model, run.effort, run.why, run.reason_required)
         if run.fell_back:
             result.fallbacks.add(run.agent)
-    result.drops.sort(key=lambda drop: list(matrix.agents).index(drop[0]))
+    order = list(matrix.agents)
+    agents = sorted((agent for agent, _ in result.survivors), key=order.index)
+    if kind.endswith("-review") and agents and agents.index(result.survivors[0][0]) >= MAX_LINES:
+        result.limit += 1  # the holder takes no line from an install that was listed before it moved
+    result.drops.sort(key=lambda drop: order.index(drop[0]))
     return result
 
 
@@ -96,7 +102,7 @@ def lines(result):
     if result.state == "invalid":
         answer.append("matrix invalid")
     answer += [f"drop {agent}: {reason}" for agent, reason in result.drops]
-    return answer[:MAX_LINES]
+    return answer[:result.limit]
 
 
 def rank(result, name, model):
@@ -135,7 +141,8 @@ def build_parser():
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("pick", help="ordered candidates for one task", allow_abbrev=False)
     p.add_argument("--kind", default="implement", choices=am.KINDS + EXTRA_KINDS,
-                   help="the kind of work; chooses the model and effort, never the candidates; plan lists the plan role holder first")
+                   help="the kind of work; chooses the model and effort, never the candidates; plan lists the plan role holder first, a review "
+                        "kind the holder of that role when its line pins the model the review runs")
     p.add_argument("--type", choices=am.TYPES, help="the work type; default: every agent line is a candidate")
     p.add_argument("--level", required=True, type=int, choices=range(1, 6))
     p.add_argument("--author", choices=config.FAMILIES)

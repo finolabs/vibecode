@@ -347,6 +347,17 @@ class ModelsTest(unittest.TestCase):
             with self.subTest(pin=pin, kind=kind, level=level):
                 self.assertEqual(order(pin, kind, level), ["claude", "claudework"])
 
+    def test_a_holder_moved_up_from_beyond_the_limit_hides_no_install(self):
+        def printed(pin, kind="security-review"):
+            text = ("## Assignment matrix\n\n- Consent: yes (2026-12-04)\n- Judge: host\n"
+                    + "".join(f"- claude{name}: levels 1-5\n" for name in ("", "a", "b", "c"))
+                    + f"- antigravity: levels 1-5; roles code-review\n- codex: levels 1-5{pin}; roles security-review\n\n")
+            return [line.split()[0] for line in self.rp.lines(self.rp.pick(host(text), None, 4, kind=kind))]
+        listed = ["claude", "claudea", "claudeb", "claudec", "antigravity"]
+        self.assertEqual(printed(""), listed)
+        self.assertEqual(printed("; model gpt-6.2-astra"), ["codex"] + listed)
+        self.assertEqual(printed("; model gpt-6.2-astra", "code-review"), listed)
+
     def test_model_chosen_per_kind_type_and_level(self):
         self.assertIn("antigravity claude-opus-5-5-high", self.lines("implement", level=4))
         self.assertIn("antigravity gemini-4-neon-high", self.lines("code-review", level=2))
