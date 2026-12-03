@@ -1097,7 +1097,8 @@ class JobEventTest(unittest.TestCase):
                 mock.patch.object(heavy, 'resource_wait_kind', lambda config, watch=None: (None, None)), \
                 mock.patch.object(heavy, 'group_alive', lambda group: False), \
                 mock.patch.object(child, 'poll', lambda: next(polls)), \
-                mock.patch.object(heavy.subprocess, 'Popen', return_value=child):
+                mock.patch.object(heavy.subprocess, 'Popen', return_value=child), \
+                mock.patch.object(heavy.signal, 'signal'):  # no handler may signal the stand-in's group later
             self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'pass')[0], 0)
         event = self.only()
         self.assert_event(event, 'ran', 'ok', 'none', run_s=45)

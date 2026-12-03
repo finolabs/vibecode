@@ -426,7 +426,7 @@ class MergeBindingTest(BindingCase):
                     # PR 423 follow-up: the XDG global rewrite and a folder that is not a checkout, as in
                     # MergeBindingTest; a prepare that returns a folder runs both writers there.
                     "xdg-path insteadOf": lambda: ((self.home / ".config/git").mkdir(parents=True, exist_ok=True),
-                                                   (self.home / ".config/git/config").write_text(REWRITE)) and None,
+                                                   (self.home / ".config/git/config").write_text(REWRITE)),
                     "not a checkout": lambda: (self.base / "plain").mkdir(exist_ok=True) or self.base / "plain"}
         for name, prepare in fixtures.items():
             with self.subTest(name):
@@ -434,7 +434,8 @@ class MergeBindingTest(BindingCase):
                 for path in (self.home / ".gitconfig", self.home / ".config/git/config"):
                     if path.exists():
                         path.unlink()
-                cwd = prepare() or self.repo
+                cwd = prepare()
+                cwd = cwd if isinstance(cwd, Path) else self.repo  # a prepare that writes a file returns its size
                 with mock.patch("os.getcwd", return_value=str(cwd)):
                     merge_check.record_gate("acme/demo", "7", True, [], ["code", "security"], "plain",
                                             {"comments": []}, lambda _: True)
