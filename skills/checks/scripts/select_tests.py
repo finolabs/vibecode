@@ -9,8 +9,8 @@ every copy of it: a file of the same name in another `scripts/` or `references/`
 changed test module selects itself. A module that builds paths at run time declares the folders it
 reads with a line `# select-tests: reads <folder>/`; a changed file under that folder selects it.
 A changed file no module names prints as
-`no test names: <path>`. The only command run is `git diff` (the changed names, then each changed
-Python file's text), with a fixed argv and no shell; no test runs. Untracked files are not seen.
+`no test names: <path>`. The only commands run are `git diff --name-only`, `git merge-base` and
+`git cat-file blob`, with a fixed argv and no shell; no test runs. Untracked files are not seen.
 Advisory: the text match is a heuristic, so a module that builds a path at run time can be missed.
 
 When every change that selected a module lies inside at most five functions, the test classes that
@@ -21,6 +21,7 @@ function, another file type) or in which no class names them is only in the list
 """
 import argparse
 import ast
+import difflib
 import os
 import re
 import subprocess
@@ -119,63 +120,78 @@ def selected(root, changed):
     return chosen, unnamed
 
 
-def changed_definitions(base, root, path):
-    """Names of the top-level functions and classes (outside `tests/`, of the methods too) that hold every changed
-    line of a Python file, on both sides of the diff; None when a changed line is outside them or it cannot be read."""
-    if not path.endswith('.py'):
-        return None
-    argv = ['git', '-c', 'diff.suppressBlankEmpty=false', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--unified=1000000',
-            '--merge-base', base, '--', ':(literal)' + path]
+def git_text(root, *argv):
+    """The output of a read-only git command, or None on any failure."""
     try:
-        done = subprocess.run(argv, cwd=root, capture_output=True, text=True, encoding='utf-8', errors='replace',
+        done = subprocess.run(['git', *argv], cwd=root, capture_output=True, text=True, encoding='utf-8', errors='replace',
                               timeout=60, check=False, env=run_env.environment())
     except (OSError, subprocess.SubprocessError):
         return None
-    _, hunk, body = done.stdout.partition('\n@@ ')
-    if done.returncode or not hunk:
+    return done.stdout if done.returncode == 0 else None
+
+
+def changed_definitions(merge_base, root, path):
+    """The (file name, class or '', function) of every function that holds a changed line of a Python file, on both
+    sides of the change; a class in `tests/` counts as one definition. None when a changed line is outside them or
+    the file cannot be read. Both texts are raw (the blob and the file), so no git filter or diff driver runs."""
+    current = Path(root) / path
+    if not path.endswith('.py') or current.is_symlink():
         return None
-    sides = {'-': ([], []), '+': ([], [])}  # side: (its lines, the numbers of its changed lines)
-    for line in body.split('\n')[1:]:
-        for sign, (text, numbers) in sides.items():
-            if line[:1] in (' ', sign):
-                text.append(line[1:])
-                if line[0] == sign and line[1:].strip():
-                    numbers.append(len(text))
-    names = set()
-    for text, numbers in sides.values():
-        try:
-            nodes = [node for node in ast.parse('\n'.join(text)).body if isinstance(node, DEFS)]
-        except (SyntaxError, ValueError):
-            return None
-        for number in numbers:
-            owner = next((node for node in nodes if holds(node, number)), None)
-            if owner is None:
-                return None
-            names.add(owner.name)
-            if isinstance(owner, ast.ClassDef) and not path.startswith('tests/'):
-                names.update(node.name for node in owner.body if isinstance(node, DEFS) and holds(node, number)
-                             and not node.name.startswith('__'))
-    return names
+    before = git_text(root, 'cat-file', 'blob', f'{merge_base}:{path}')
+    try:
+        texts = [before.splitlines(), current.read_text(encoding='utf-8').splitlines()]
+        trees = [ast.parse('\n'.join(text)).body for text in texts]
+    except (AttributeError, OSError, SyntaxError, ValueError):
+        return None
+    found = set()
+    for tag, *spans in difflib.SequenceMatcher(None, *texts, autojunk=False).get_opcodes():
+        for text, tree, span in () if tag == 'equal' else zip(texts, trees, (spans[:2], spans[2:])):
+            for number in range(span[0] + 1, span[1] + 1):
+                if not text[number - 1].strip():
+                    continue
+                owner = holder(tree, number)
+                inner = holder(owner.body, number) if isinstance(owner, ast.ClassDef) and not path.startswith('tests/') else None
+                if owner is None or isinstance(owner, ast.ClassDef) and not (inner or path.startswith('tests/')):
+                    return None
+                found.add((PurePosixPath(path).name, owner.name if inner else '', (inner or owner).name))
+    return found
 
 
-def holds(node, number):
-    return min([node.lineno, *(item.lineno for item in node.decorator_list)]) <= number <= node.end_lineno
+def holder(body, number):
+    """The function or class of `body` that holds line `number`, its decorators included, or None."""
+    return next((node for node in body if isinstance(node, DEFS) and
+                 min([node.lineno, *(item.lineno for item in node.decorator_list)]) <= number <= node.end_lineno), None)
+
+
+def helper_files(tree, folder):
+    """The `tests/` files a test module imports, and {imported name: its local names} of every `from` import."""
+    stems, aliases = set(), {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            stems.update(item.name.split('.')[1] for item in node.names if item.name.startswith('tests.'))
+        elif isinstance(node, ast.ImportFrom):
+            source = (node.module or '').split('.')
+            if node.level == 1 or source[0] == 'tests':
+                inner = source if node.level else source[1:]
+                stems.update([inner[0]] if inner and inner[0] else [item.name for item in node.names])
+            for item in node.names:
+                aliases.setdefault(item.name, set()).add(item.asname or item.name)
+    return [folder / f'{stem}.py' for stem in sorted(stems)], aliases
 
 
 def test_classes(root, module, names):
     """The module's test classes that are in `names` or name one of them, themselves or through a helper or an
     ancestor, or the module itself when all of them do; empty when none does or the module cannot be read."""
     folder = Path(root) / 'tests'
+    helpers, classes = {}, {}
     try:
         text = (folder / f"{module.split('.', 1)[1]}.py").read_text(encoding='utf-8')
-        helpers = [folder / f'{stem}.py' for stem in re.findall(r'^[ \t]*from[ \t]+tests\.(\w+)[ \t]+import', text, re.M)]
-        sources = [text, *(path.read_text(encoding='utf-8') for path in helpers if path.is_file())]
-        functions, classes = {}, {}
-        for source in reversed(sources):  # the module's own definitions win
+        files, aliases = helper_files(ast.parse(text), folder)
+        for source in [*(path.read_text(encoding='utf-8') for path in files if path.is_file()), text]:
             lines = source.split('\n')
             for node in ast.parse(source).body:
                 if isinstance(node, DEFS):
-                    table = classes if isinstance(node, ast.ClassDef) and source is text else functions
+                    table = classes if isinstance(node, ast.ClassDef) and source is text else helpers
                     table[node.name] = (node, '\n'.join(lines[node.lineno - 1:node.end_lineno]))
     except (OSError, SyntaxError, ValueError):
         return []
@@ -185,34 +201,37 @@ def test_classes(root, module, names):
     words, size = set(names), 0
     while len(words) > size:
         size = len(words)
-        words.update(name for name, (_, body) in functions.items() if says(body, words))
+        words.update(name for name, (_, body) in helpers.items() if says(body, words))
+        words.update(*(aliases.get(word, ()) for word in tuple(words)))
 
     def family(name):
-        """The class and its ancestors in this module, or None when it is no test class."""
-        node = classes[name][0]
-        bases = [base.id if isinstance(base, ast.Name) else '<elsewhere>' for base in node.bases]
+        """(the class and its ancestors in this module, whether one has a base from elsewhere, as a test case does)"""
+        bases = [base.id if isinstance(base, ast.Name) else '<elsewhere>' for base in classes[name][0].bases]
         found, test = [name], any(base not in classes and base != 'object' for base in bases)
         for base in bases:
             if base in classes and base != name:
-                more = family(base)
-                found, test = found + (more or [base]), test or more is not None
-        return found if test else None
+                more, outside = family(base)
+                found, test = found + more, test or outside
+        return found, test
     families = {name: family(name) for name in classes}
-    runnable = [name for name, line in families.items() if line]
-    hits = [name for name in runnable if any(says(classes[item][1], words) for item in families[name])]
+    runnable = [name for name, (_, test) in families.items() if test]
+    hits = [name for name in runnable if any(says(classes[item][1], words) for item in families[name][0])]
     return [module] if hits == runnable and hits else [f'{module}.{name}' for name in hits]
 
 
 def class_hints(base, root, reasons):
     """The test names to rerun while fixing, one list per module whose changes touch few functions; empty when that
     is every selected module whole."""
-    touched = {path: changed_definitions(base, root, path) for path in sorted({p for paths in reasons.values() for p in paths})}
+    merge_base = (git_text(root, 'merge-base', base, 'HEAD') or '').split('\n')[0]
+    if not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', merge_base):
+        return []
+    touched = {path: changed_definitions(merge_base, root, path) for path in sorted({p for paths in reasons.values() for p in paths})}
     hints = []
     for module, paths in sorted(reasons.items()):
         found = [touched[path] for path in paths]
-        names = set().union(*(item or () for item in found))
-        if any(item is None for item in found) or not 0 < len(names) <= FEW_FUNCTIONS:
+        if None in found or not 0 < len(set().union(*found)) <= FEW_FUNCTIONS:
             continue
+        names = {name for _, *pair in set().union(*found) for name in pair if name and not name.startswith('__')}
         hints.append(test_classes(root, module, names))
     hints = [names for names in hints if names]
     return [] if hints == [[module] for module in sorted(reasons)] else hints

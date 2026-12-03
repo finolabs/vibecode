@@ -183,10 +183,6 @@ class SelectTestsTest(unittest.TestCase):
                 self.assertEqual(self.hints(),
                                  ['python3 -m unittest tests.test_alpha.ParseTest tests.test_alpha.StrictParseTest'])
                 (self.repo / 'scripts/alpha.py').write_text(self.ALPHA)
-        # A repository setting that strips the blank context lines changes nothing.
-        self.git('config', 'diff.suppressBlankEmpty', 'true')
-        self.edit('    return value\n\n\n@staticmethod', '    return value + value\n\n\n@staticmethod')
-        self.assertIn('tests.test_alpha.ParseTest', self.hints()[0])
 
     def test_a_helper_function_carries_the_name_to_its_callers(self):
         self.classes_fixture()
@@ -204,6 +200,57 @@ class SelectTestsTest(unittest.TestCase):
         self.assertEqual(self.hints(), ['python3 -m unittest tests.test_alpha.RenderTest',
                                         'python3 -m unittest tests.test_other'])
 
+    def test_a_helper_is_followed_through_each_import_form(self):
+        body = 'class StoreTest(unittest.TestCase):\n    def test_c(self):\n        {call}.load()\n'
+        for line, call in (('from tests.alpha_helper import built as make', 'make()'),
+                           ('from .alpha_helper import built as make', 'make()'),
+                           ('from tests import alpha_helper as h', 'h.built()'),
+                           ('from . import alpha_helper', 'alpha_helper.built()'),
+                           ('import tests.alpha_helper as h', 'h.built()'),
+                           ('from alpha import Store as Shop', 'Shop()')):
+            with self.subTest(line=line):
+                self.classes_fixture()
+                self.commit({'tests/test_alpha.py': f'import unittest\nimport alpha\n{line}\n\n\n' + body.format(call=call)
+                             + '\n\nclass OtherTest(unittest.TestCase):\n    def test_d(self):\n        pass\n'})
+                self.edit('return 1', 'return 2')
+                self.assertEqual(self.hints(), ['python3 -m unittest tests.test_alpha.StoreTest'])
+                self.git('reset', '-q', '--hard', 'HEAD~2')
+
+    def test_a_class_inherits_through_every_mixin(self):
+        self.classes_fixture()
+        self.commit({'tests/test_alpha.py': "import unittest\nimport alpha\n\n\nclass Outer:\n    def test_a(self):\n"
+                                            "        alpha.parse('x')\n\n\nclass Inner(Outer):\n    pass\n\n\n"
+                                            "class DeepTest(Inner, unittest.TestCase):\n    pass\n\n\n"
+                                            "class OtherTest(unittest.TestCase):\n    def test_d(self):\n        pass\n"})
+        self.edit('strip', 'rstrip')
+        self.assertEqual(self.hints(), ['python3 -m unittest tests.test_alpha.DeepTest'])
+
+    def test_the_limit_counts_functions_not_names(self):
+        def source(classes, methods, value):
+            return '\n\n'.join(f'class C{c}:\n' + '\n'.join(f'    def m{m}(self):\n        return {value}\n' for m in range(methods))
+                               for c in range(classes))
+        tests = ("import unittest\nimport alpha\n\n\nclass ATest(unittest.TestCase):\n    def test_a(self):\n        alpha.C0()\n"
+                 "\n\nclass BTest(unittest.TestCase):\n    def test_b(self):\n        pass\n")
+        # Four methods in two classes are four functions; six methods of one name are six.
+        for classes, methods, hinted in ((2, 2, True), (5, 1, True), (6, 1, False), (2, 3, False)):
+            with self.subTest(classes=classes, methods=methods):
+                self.commit({'scripts/alpha.py': source(classes, methods, 1), 'tests/test_alpha.py': tests})
+                (self.repo / 'scripts/alpha.py').write_text(source(classes, methods, 2))
+                self.assertEqual(self.hints(), ['python3 -m unittest tests.test_alpha.ATest'] if hinted else [])
+
+    def test_no_configured_git_filter_or_diff_driver_runs_for_the_classes(self):
+        self.classes_fixture()
+        self.edit('strip', 'rstrip')
+        merge_base = self.git('rev-parse', 'HEAD').strip()
+        ran = self.repo / 'ran'
+        (self.repo / '.gitattributes').write_text('*.py filter=spy diff=spy\n')
+        for key in ('filter.spy.clean', 'filter.spy.smudge', 'diff.spy.command', 'diff.spy.textconv'):
+            self.git('config', key, f"touch '{ran}'; cat")
+        with mock.patch.object(select_tests.run_env, 'environment', return_value=self.env):
+            self.assertEqual(select_tests.changed_definitions(merge_base, self.repo, 'scripts/alpha.py'),
+                             {('alpha.py', '', 'parse')})
+        self.assertFalse(ran.exists())
+
     def test_a_changed_test_class_suggests_itself(self):
         self.classes_fixture()
         self.edit("shown(1)", "shown(2)", 'tests/test_alpha.py')
@@ -214,6 +261,7 @@ class SelectTestsTest(unittest.TestCase):
         many = ''.join(f'def f{i}():\n    return 1\n\n\n' for i in range(6))
         cases = {
             'a module constant': ('scripts/alpha.py', self.ALPHA.replace('LIMIT = 1', 'LIMIT = 2')),
+            'a class attribute': ('scripts/alpha.py', self.ALPHA.replace('class Store:\n', 'class Store:\n    size = 1\n\n')),
             'a removed function': ('scripts/alpha.py', self.ALPHA.replace('@staticmethod\ndef render(value):\n    return value', '')),
             'a constant beside a function': ('scripts/alpha.py', self.ALPHA.replace('LIMIT = 1', 'LIMIT = 2').replace('strip', 'rstrip')),
             'a syntax error': ('scripts/alpha.py', self.ALPHA.replace('def parse(text):', 'def parse(text:')),
