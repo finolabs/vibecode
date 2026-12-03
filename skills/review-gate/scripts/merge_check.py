@@ -90,6 +90,13 @@ fallback reviewer line blocks. Anything unknown refuses. The ok line then starts
 with "outside a lease, by the recorded same-family security fallback". Without
 that line, or with `no`, outside a lease the flag refuses.
 
+Review carry (docs/specs/review-carry.md): when a required kind has no counted verdict for the current head, the
+review of an earlier head counts if only base merges that change nothing of the pull request lie between them
+(review_carry.py proves it from the local clone's objects). The newest head with a marker of that kind decides, the
+hosted checks must then have passed on the current head with at least one SUCCESS and no local receipt stands in,
+and a carried marker's posting record is looked up at the head it names. Nothing carries with --fallback-family or
+for an author without write access; an owner's approving review stays bound to the head.
+
 With --ci-context <name> (the repository's merge-check workflow, which posts
 the result as the commit status <name>), the status named <name> is left out of
 the checks, so the check never waits on itself; merge state BLOCKED is accepted,
@@ -147,7 +154,7 @@ SHA = re.compile(r"[0-9a-f]{40}")
 # needs two models of the family. The list `afk.py` in `delegate` kept until 0.3.3, frozen here since its strict
 # classification was removed (docs/specs/afk-one-mode.md).
 ENFORCERS = {'afk.py', 'data_root.py', 'parallel_slots.py', 'secret_patterns.py', 'merge_check.py',
-             'review_config.py', 'review_limits.py', 'review_pr.py', 'review_route.py', 'post_review.py',
+             'review_carry.py', 'review_config.py', 'review_limits.py', 'review_pr.py', 'review_route.py', 'post_review.py',
              'heavy_gate.py', 'run_env.py', 'ledger.py',
              'record.py', 'verify_claim.py', 'git_metadata.py', 'quota_probe.py', 'heavy_run.py', 'delegate_env.py',
              'auto_gate.py', 'mode.py', 'judge.py', 'log_scan.py', 'route_task.py', 'brief_check.py', 'assignments.py',
@@ -419,6 +426,16 @@ def verdicts(pr, can_write):
     return latest
 
 
+def counted_verdicts(pr, can_write, heads):
+    """`verdicts` over the heads a review may name, newest first: the newest head with a counted marker of a kind
+    decides that kind. Each verdict gets its head's place in `heads` as a sixth item."""
+    found = {}
+    for steps, head in enumerate(heads):
+        for kind, verdict in verdicts({**pr, "headRefOid": head}, can_write).items():
+            found.setdefault(kind, (*verdict, steps))
+    return found
+
+
 def metric_rework_rounds(pr, can_write):
     """Count distinct eligible REWORK heads in the comments, capped at the metrics limit of 20."""
     comments = pr.get("comments") if isinstance(pr, dict) else None
@@ -428,11 +445,12 @@ def metric_rework_rounds(pr, can_write):
 
 
 def docs_verdict(found):
-    """The docs kind takes the latest of its own and the code markers: a code review covers docs (decision 5)."""
+    """The docs kind takes the latest of its own and the code markers: a code review covers docs (decision 5). A marker
+    at a newer head goes before any carried one."""
     candidates = [found[kind] for kind in ("docs", "code") if kind in found]
     if not candidates:
         return None
-    return max(candidates, key=lambda item: (item[1], item[0] == "REWORK"))
+    return max(candidates, key=lambda item: (-item[5] if len(item) > 5 else 0, item[1], item[0] == "REWORK"))
 
 
 def owner_review(pr, can_write):
@@ -456,15 +474,20 @@ def owner_review(pr, can_write):
     return approved and not blocked
 
 
-def checks(pr, need_success=False):
+HOSTED_STATUS = "merge-check"  # the name the plugin's docs give the status a hosted run of this check posts
+
+
+def checks(pr, need_success=False, carried=False):
     """(ok, detail) for the status check rollup; no checks at all blocks, and with `need_success` (auto-merge) so
-    does a rollup in which no check concluded SUCCESS (every check skipped or neutral)."""
+    does a rollup in which no check concluded SUCCESS (every check skipped or neutral). For a carried review this
+    gate's own hosted status is no such SUCCESS: it tests nothing of the merged tree."""
     rollup = pr.get("statusCheckRollup") or []
     if not rollup:
         return False, "none reported"
     if need_success and not any((check.get("conclusion") or check.get("state") or "").upper() == "SUCCESS"
-                                for check in rollup):
-        return False, "no check succeeded (auto-merge needs at least one SUCCESS)"
+                                for check in rollup
+                                if not (carried and (check.get("name") or check.get("context")) == HOSTED_STATUS)):
+        return False, "no check succeeded (auto-merge and a carried review need at least one SUCCESS)"
     bad = []
     for check in rollup:
         name = check.get("name") or check.get("context") or "?"
@@ -621,7 +644,8 @@ def independent_families(pr, kinds=("code", "security")):
         posted = {family for _, family in reviews}
         if not authors or any(f not in review_config.FAMILIES for f in (*authors, *posted)):
             raise ValueError("unknown family")
-        return {"authors": tuple(authors), "posted": posted, "reviews": reviews}
+        return {"authors": tuple(authors), "posted": posted, "reviews": reviews,
+                "reviews_at": lambda head: review_route.posted_reviews(head, ledger_text)}
     except (ImportError, OSError, ValueError, KeyError, TypeError, IndexError, struct.error, zlib.error):
         return None
 
@@ -831,9 +855,30 @@ def local_receipt(head, repo):
         return None
 
 
+def at_head(families, named, head):
+    """`families` with the posting records of `named`, the head a counted marker names; none when they cannot be read."""
+    if named == head:
+        return families
+    try:
+        return {**families, "reviews": families["reviews_at"](named)}
+    except (KeyError, TypeError, ValueError):
+        return {**families, "reviews": {}}
+
+
+def carry_heads(pr):
+    """The heads a review of `pr` may name, from the clone in the working folder (`review_carry.carried_heads`)."""
+    def is_docs(name):  # a .txt file can be a tool's input (requirements.txt, CMakeLists.txt)
+        return "docs" in path_class(name)[1] and not name.casefold().endswith(".txt")
+    try:
+        import review_carry
+        return review_carry.carried_heads(Path.cwd(), pr["headRefOid"], pr.get("baseRefOid"), is_docs)
+    except Exception:  # noqa: BLE001 - a broken install or a removed working folder carries nothing
+        return [pr["headRefOid"]], f"{pr['headRefOid'][:12]}: the local clone or review_carry.py could not be read"
+
+
 def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, families=None, local_receipt=None,
              repo=None, fallback_family=None, changed_files=None, blocked_ok=False, ui_adopted=False,
-             required=None, reasons=None, need_success=False):
+             required=None, reasons=None, need_success=False, carry=None):
     """Return (ok, lines). `can_write(login)` answers write access; `lane_ok` and `ui_adopted` are read no
     more (the low-risk lane and the UI opt-in became review kinds, docs/specs/review-kinds.md).
     `required` is the floor of review kinds from `required_kinds` (code + security when None, the floor
@@ -841,7 +886,9 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     `adopted` whether the base commit adopted the gate, which makes the router marker required; a valid
     marker may add kinds, never remove one.
     `local_receipt(head, repo)` is consulted only when the hosted checks are missing or not passing;
-    `repo` is the owner/name the pull request was fetched from."""
+    `repo` is the owner/name the pull request was fetched from.
+    `carry()` gives (the heads a review may name, why the walk stopped); it is asked only when the head lacks a
+    verdict the pull request needs (docs/specs/review-carry.md)."""
     if pr.get("state") != "OPEN":
         raise Unknown(f"pull request is {pr.get('state')}")
     head = pr.get("headRefOid")
@@ -856,7 +903,13 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     lines.append(kinds_line(kinds, list(reasons or [])
                             + ([f"added by the router marker: {','.join(k for k in KIND_ORDER if k in kinds - floor)}"]
                                if kinds - floor else [])))
-    found = verdicts(pr, can_write)
+    heads, stopped = [head], None
+    found = counted_verdicts(pr, can_write, heads)
+    if (carry is not None and fallback_family is None and can_write(login(pr))
+            and any((docs_verdict(found) if kind == "docs" else found.get(kind)) is None for kind in kinds)):
+        heads, stopped = carry()
+        found = counted_verdicts(pr, can_write, heads)
+    carried = False
     for kind in KIND_ORDER:
         if kind not in kinds:
             continue
@@ -872,7 +925,15 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
             ok = False
             lines.append(f"BLOCK {kind} review: took the low-risk lane, which no longer applies; post a full {kind} review")
         else:
-            lines.append(f"ok    {kind} review: APPROVE ({verdict[1]})")
+            steps = verdict[5]
+            carried = carried or steps > 0
+            lines.append(f"ok    {kind} review: APPROVE ({verdict[1]})" + (
+                f" at {heads[steps][:12]}, carried over {steps} base merge{'s' if steps > 1 else ''}" if steps else ""))
+    if stopped:
+        lines.append(f"note  no review carries past {stopped}")
+    if carried:
+        # A carried review never saw the merged tree, so hosted checks must have proved it (review-carry.md D).
+        need_success, local_receipt = True, None
     # Every required kind, ui included, needs an independent reviewer (routing-resolver.md decision 9).
     reviewed = [kind for kind in ("code", "security", "docs", "ui") if kind in kinds]
     if independent:
@@ -900,10 +961,10 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             import review_config
             for kind in reviewed:
-                counted = (docs_verdict(found) if kind == "docs" else found.get(kind)) or ("", "", None, "", None)
-                second, cid = counted[3], counted[4] if len(counted) > 4 else None
+                counted = (docs_verdict(found) if kind == "docs" else found.get(kind)) or ("", "", None, "", None, 0)
+                second, cid, named = counted[3], counted[4], heads[counted[5]]
                 reviewer = reviewer_family(second)
-                _, refusal = tied(families, cid, reviewer, second) if reviewer else (None, None)
+                _, refusal = tied(at_head(families, named, head), cid, reviewer, second) if reviewer else (None, None)
                 if any(second == fallback_line(f) or second.startswith(fallback_line(f) + " ")
                        for f in review_config.FAMILIES):
                     ok = False
@@ -932,7 +993,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     else:
         ok = False
         lines.append("BLOCK author lacks write access and no owner approved this head")
-    passed, detail = checks(pr, need_success)
+    passed, detail = checks(pr, need_success, carried)
     if not passed and local_receipt is not None and checks_pending(pr):
         detail += "; local receipt: not used while hosted checks are still running"
     elif not passed and local_receipt is not None:
@@ -1119,7 +1180,8 @@ def main(argv=None):
                              independent=args.independent, families=families,
                              local_receipt=None if args.ci_context is not None or args.auto_merge else local_receipt,
                              repo=args.repo, fallback_family=args.fallback_family, changed_files=changed_files,
-                             blocked_ok=args.ci_context is not None, need_success=args.auto_merge)
+                             blocked_ok=args.ci_context is not None, need_success=args.auto_merge,
+                             carry=lambda: carry_heads(pr))
         pending = not ok and args.ci_context is not None and checks_pending(pr)
         if not ok and not pending:
             count = rework_rounds(pr["comments"], can_write)
