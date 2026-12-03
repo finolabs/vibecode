@@ -1,6 +1,6 @@
 # Shared sandbox for delegated runs (0.3.6)
 
-Status: accepted; owner decisions 02/12/2026. Part B records the settled decisions, and the owner approved the rule text in part G. Step 1 of part K, the rule pull request, records that text as the fourteenth scoped exception in `CLAUDE.md` and adds the `PRIVACY.md` section "Shared sandbox"; that pull request merged on 03/12/2026. Step 2 adds the policy builder and the wrapper (part E6); `setup` cannot turn the sandbox on before step 3. The items listed as unverified in part D stay unverified until their runs are recorded.
+Status: accepted; owner decisions 02/12/2026. Part B records the settled decisions, and the owner approved the rule text in part G. Step 1 of part K, the rule pull request, records that text as the fourteenth scoped exception in `CLAUDE.md` and adds the `PRIVACY.md` section "Shared sandbox"; that pull request merged on 03/12/2026. Step 2 added the policy builder and the wrapper (part E6); step 3 adds the `setup` question, Check and the confirmed Antigravity desktop command (part I). The items listed as unverified in part D stay unverified until their runs are recorded.
 
 ## A. Why
 
@@ -86,9 +86,9 @@ Concern: it is a pre-1.0 research preview, so a policy file may need changes bet
 | `codex exec` flags (codex-cli 0.169.0) | `--dangerously-bypass-approvals-and-sandbox` exists, and its help says it is meant for runs sandboxed externally |
 | `agy` flags | `--sandbox` is opt-in, so a run without it has no terminal sandbox of its own |
 
-Not verified. Step 2 lands against a fake `srt`; these are needed before step 4 gives a family its launch form (manual test 10):
+Not verified. Steps 2 and 3 are tested against a fake `srt`. On 04/12/2026 the setup preview ran the real `srt` 0.0.83 for its version and the three generated policies around `true`, and they passed; no agent ran. These are needed before step 4 gives a family its launch form (manual test 10):
 
-- the real `srt` binary and its full profile (the check used only the copied rules);
+- an agent's work under the real `srt` profile (the check above used only the copied rules);
 - the network allowlist: only `srt`'s proxy enforces it, so a real run must show that `api.github.com` and each provider work and that everything else is refused;
 - logins inside the sandbox: Claude Code and `gh` read the macOS keychain (the profile allows `com.apple.SecurityServer`), and Codex reads its `auth.json`;
 - what each CLI writes during a run (session files, logs, caches, temporary folders), which sets the writable list in E3;
@@ -111,7 +111,10 @@ A new section in the canonical host config, written only by `setup`:
 - Network: api.github.com
 - Extra writable: <absolute folder>, ...
 - Extra read-denied: <absolute folder>, ...
+- Antigravity desktop: <absolute Node path>, <absolute path of desktop.mjs>
 ```
+
+The last three lines are written only when the user gave a value.
 
 The policy file is generated per run in the data root's private state folder (owner-only, no-follow, atomic) and removed when the run ends. It is never read from the repository: a project-local file could widen its own sandbox.
 
@@ -130,7 +133,7 @@ The policy file is generated per run in the data root's private state folder (ow
 | Codex | `codex exec --dangerously-bypass-approvals-and-sandbox ...` (no `-s`, no `--add-dir`, no network proxy override) | OpenAI API and ChatGPT sign-in hosts |
 | Claude Code | `claude -p ...` with its own Bash sandbox off for the run | Claude API host |
 | Antigravity CLI | `agy -p ...` without `--sandbox`; its allow-rules still apply | Google API and sign-in hosts |
-| Antigravity desktop (`agybird`) | never wrapped: it drives a desktop app through `osascript`, which needs Apple Events. While the shared sandbox is on it is refused until step 3 (E6, part K) | none |
+| Antigravity desktop (`agybird`) | never wrapped: it drives a desktop app through `osascript`, which needs Apple Events. While the shared sandbox is on, only the exact command the user confirmed starts (E6) | none |
 
 `delegate_env.py` refuses a host-sandbox bypass flag in an argv for any run it has not wrapped (decision B2).
 
@@ -138,7 +141,7 @@ The policy file is generated per run in the data root's private state folder (ow
 
 When `srt` is missing, its version differs from the one recorded, or it exits before the child starts because the policy is invalid, `delegate_env.py` prints one fixed line, starts nothing and exits 125 (decision B4). It never runs a child with a bypass flag outside `srt`.
 
-### E6. As built (step 2)
+### E6. As built (steps 2 and 3)
 
 `sandbox_policy.py` builds the policy and checks `srt`; `delegate_env.py` launches. Where this part is narrower than E1 to E5, it governs.
 
@@ -156,10 +159,11 @@ When `srt` is missing, its version differs from the one recorded, or it exits be
 - **Bypass flags.** Refused outside the shared sandbox: Codex's `--dangerously-bypass-approvals-and-sandbox` and its alias `--yolo`, also inside a `sh -c` string, and a Claude Code `--settings` value or file that sets `sandbox.enabled` to anything but the JSON boolean `true` (an explicit `null` or `1` included), or that cannot be read in full (missing, not a regular file, over 256 KiB, not JSON). Text after Claude Code's own `--` is the brief, not an option. Which form runs inside `srt` is step 4's choice.
 - **No fallback.** While the sandbox is on, every covered run is wrapped or refused (exit 125, one fixed line), whatever its command line says about its host's own sandbox. The script does not judge that, because a setting it does not read could have turned it off. `FNL_SHARED_SANDBOX=off` is the user's way back; with it, or with no section, every launch is as it was before, apart from the bypass flags (test 1).
 - **Linux.** Covered runs are refused there (decision B10). `srt` expands a pattern over the files that exist at launch, so the `**` denies for project settings would miss a folder created during the run.
-- **Antigravity.** Wrapped when the command is `agy`, agybird's CLI runner `agybird.mjs` with no `--via`, or a runner whose every `--via` says `cli` (read from the runner's own options, behind a launch wrapper and up to its `--`). While the shared sandbox is on, every other Antigravity command is refused (exit 125), the desktop transport included (owner decision, 03/12/2026): the desktop app stays outside `srt`, but nothing then confines the command that drives it, and two attempts to recognise a trusted runner from its command line failed review. Step 3 replaces the refusal with one exact command the user confirms (part K).
+- **Antigravity.** Wrapped when the command is `agy`, agybird's CLI runner `agybird.mjs` with no `--via`, or a runner whose every `--via` says `cli` (read from the runner's own options, behind a launch wrapper and up to its `--`). While the shared sandbox is on, every other Antigravity command is refused (exit 125), the desktop transport included (owner decision, 03/12/2026): the desktop app stays outside `srt`, but nothing then confines the command that drives it, and two attempts to recognise a trusted runner from its command line failed review. One command is the exception (step 3): the argv begins with exactly the Node path and the `desktop.mjs` path that `## Sandbox` records, with nothing before them, on macOS. `desktop.mjs` is the agybird script that can only drive the desktop app; `companion.mjs` can also start the CLI, so it is never recorded. On every run both must be the files themselves and not links, the script and its folder must pass the `srt` path rules below, and Node and the `git` the script starts by name must pass the rules for programs found on `PATH`. If one fails, the run is refused. The plugin's own update or a Node upgrade changes a path, so the user confirms again.
+- **What another run could have planted.** The path rules count as writable what a run of any family can write (the session, log and cache folders of every default and recorded install, the data root folders, the listed folders), not only what this run's policy makes writable.
 - **Hooks outside the git folder.** A `core.hooksPath` inside the worktree (such as `.githooks`) stays writable, like every other file of the worktree that the coordinator's commands run: tests, build files, package scripts. The coordinator reads the diff before it runs or commits anything there, but a hook folder that git ignores (such as `.husky/_`) does not appear in a diff, so a change there can go unseen. The owner accepted this risk on 03/12/2026: a delegate can already change hooks, tests and build files in its worktree today.
 - **An unreadable `host.md`.** `delegate_env.py` already refuses the run, because it cannot read the approved environment names; the sandbox adds nothing there.
-- **Exit codes.** `srt` 0.0.83 exits 0 when its child ended by SIGTERM or SIGINT, and 1 for any other signal, so the `ended` line of such a run shows 0 or 1 where it showed the signal (a load guard stop still records `load_guard`). `ledger.py stale` then proposes `cancelled` instead of `error` for a 0. No run can be wrapped before step 3; step 4 settles with the owner whether that is accepted or mapped, before a family's first real run.
+- **Exit codes.** `srt` 0.0.83 exits 0 when its child ended by SIGTERM or SIGINT, and 1 for any other signal, so the `ended` line of such a run shows 0 or 1 where it showed the signal (a load guard stop still records `load_guard`). `ledger.py stale` then proposes `cancelled` instead of `error` for a 0. No launch form uses the sandbox before step 4, which settles with the owner whether that is accepted or mapped, before a family's first real run.
 
 ## F. Interaction with existing scoped exceptions
 
@@ -195,10 +199,12 @@ A new section, "Shared sandbox": the plugin writes one policy file per run (the 
 
 ## I. Setup and Check
 
+- As built: `sandbox_setup.py` (`preview --on`, `preview --remove`, `apply --digest <hex> --yes`, `check`) with the plan, digest, 60-minute expiry and backup of the heavy-job gate's setup, and the path rules of `sandbox_policy.py`, which is copied into the skill. The question stays neutral, as every approval question of `setup` is; the recommendation is said beside it.
 - `setup` (delegation section) asks, after the load guard: "Run every delegated agent inside one shared sandbox (`srt`)?", with a preview of `## Sandbox` and of the policy it would generate for the current repository. Recommended answer: on once `srt` is installed and Check passes; off otherwise.
-- When on, `setup` finds `srt` on `PATH`, shows its absolute path and version for confirmation, and refuses a path inside a git work tree or a writable folder. It never installs `srt`; it prints the install command for the user to run.
+- When on, `setup` finds `srt` on `PATH` (npm puts a link there, so it records the link's target) or takes the path the user names, shows its absolute path and version for confirmation, and refuses a named link, a file others can write, and a path inside a git work tree or a writable folder. It never installs `srt`; it prints the install command for the user to run. npm's global folder is often an `nvm` clone or Homebrew's, which the path rules refuse, so the command installs one exact version into a folder of its own (`npm install --prefix`), and the advice says that the `node` it starts must come from outside such a clone too.
+- `setup` shows the Node path and the `desktop.mjs` path of the Antigravity desktop transport and records them after the same yes; with none, desktop runs are refused while the sandbox is on.
 - `setup` asks for extra writable folders and hosts as literal absolute folders and host names, never patterns.
-- Check reports: shared sandbox on or off; `srt` found, and whether its version matches; a dry run of the generated policy (`srt --settings <file> -- true`) passes; for each family, a recorded real run or "unverified".
+- Check reports: shared sandbox on or off; `srt` found, and whether its version matches; a dry run of the generated policy (`srt --settings <file> -- true`) passes; for each family, a recorded real run or "unverified" (`RECORDED_RUNS` in `sandbox_policy.py`, empty until test 10 is recorded). `checkup.py` runs no program, so it repeats only the path checks; `sandbox_setup.py check` compares the version and does the dry run.
 - `--remove` removes the section and leaves `srt` installed.
 
 ## J. Acceptance tests (fake runners, no real load)

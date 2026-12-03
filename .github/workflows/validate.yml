@@ -81,7 +81,7 @@ jobs:
                     ['skills/delegate/scripts/host_limits.py', 'skills/checks/scripts/host_limits.py', 'skills/setup/scripts/host_limits.py'],
                     ['skills/delegate/scripts/pause.py', 'skills/checks/scripts/pause.py'],
                     ['scripts/delegate_env.py', 'skills/delegate/scripts/delegate_env.py'],
-                    ['scripts/sandbox_policy.py', 'skills/delegate/scripts/sandbox_policy.py'],
+                    ['scripts/sandbox_policy.py', 'skills/delegate/scripts/sandbox_policy.py', 'skills/setup/scripts/sandbox_policy.py'],
                     ['scripts/away_lease.py', 'skills/delegate/scripts/away_lease.py', 'skills/review-gate/scripts/away_lease.py', 'skills/setup/scripts/away_lease.py'],
                     ['scripts/afk_overlay.py', 'skills/delegate/scripts/afk_overlay.py', 'skills/setup/scripts/afk_overlay.py'],
                     ['scripts/log_scan.py', 'skills/delegate/scripts/log_scan.py'],
