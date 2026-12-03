@@ -100,7 +100,7 @@ VISUAL_TYPES = ("frontend", "design", "video", "three-d")
 # "Exclusions"); Luna only for mechanical work. A matrix pin of one of these is replaced by the table.
 EXCLUDED = re.compile(r"^(?:gemini-4-argon(?:-|$)|gemini-3\.8-flash(?:-|$)|gpt-oss(?:-|$)|gemini-pro-orchestrator-argon$"
                       r"|codex-auto-review$|gpt-reserve$|gpt-6-sol$|gpt-5\.|gpt-6-astra$)")
-FRONTIER = re.compile(r"(?:^|[-_.])(?:opus|fable|astra|neon|carbon|orchestrator)(?:$|[-_.])")
+FRONTIER = re.compile(r"(?:^|[-_.])(?:opus|fable|mythos|astra|neon|carbon|orchestrator)(?:$|[-_.])")
 SUFFIX = re.compile(r"-(low|medium|high|xhigh|max)$")
 # Effort ceiling (owner direction, 01/12/2026): a first dispatch runs at most `medium` up to level 3 and `high` at levels
 # 4-5; `--retry` (the run at the printed effort fell short) steps one level up, and `xhigh` only after `high`.
