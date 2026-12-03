@@ -94,13 +94,6 @@ def segments(command, literal_seq=False):
     return [part for part in parts if part.strip()]
 
 
-def without_redirections(part):
-    """`part` with its unquoted redirections and their targets taken out: `2>&1` or `> file` is no test module."""
-    import re
-    return re.sub(r"""("[^"]*"|'[^']*')|(?:(?<!\S)[0-9]+|&)?[<>]+[&|]?[ \t]*(?:"[^"]*"|'[^']*'|[^\s<>"'])*""",
-                  lambda match: match[1] or ' ', part)
-
-
 def simple_commands(command, literal_seq=False):
     """The simple commands of a shell command line, each a list of words; Uncertain when not plainly parseable."""
     import shlex
@@ -108,8 +101,6 @@ def simple_commands(command, literal_seq=False):
     for part in segments(command, literal_seq=literal_seq):
         try:
             words = shlex.split(part)
-            if 'unittest' in words:
-                words = shlex.split(without_redirections(part))
         except ValueError:
             raise Uncertain() from None
         if words:
