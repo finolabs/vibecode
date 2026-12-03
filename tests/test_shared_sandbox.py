@@ -659,6 +659,13 @@ class SharedSandboxTest(SandboxFixture):
                     folder.chmod(0o755)
                     if not module.is_symlink():
                         module.chmod(0o644)
+            # A link that leaves the folder and comes back.
+            hop = self.base / 'hop'
+            hop.unlink(missing_ok=True)
+            hop.symlink_to(folder.parent / ('srt' if folder.parent == self.srt.parent else 'desktop.mjs'))
+            module.unlink()
+            module.symlink_to(hop)
+            run()
             module.unlink()
             module.symlink_to(folder.parent / ('srt' if folder.parent == self.srt.parent else 'desktop.mjs'))
         self.assertEqual(self.run_wrapper(str(self.bin / 'node'), str(desktop), family='antigravity'), (3, ''))
@@ -689,13 +696,34 @@ class SharedSandboxTest(SandboxFixture):
                 fields[4] = owner[0]
             return os.stat_result(fields)
         with mock.patch.object(sp.os, 'lstat', side_effect=seen):
-            self.assertEqual(sp.steps(f'{self.base}/alias'), [f'{self.base}/alias', f'{shared}/bin', str(self.bin)])
+            reached = sp.steps(f'{self.base}/alias')
+            self.assertEqual([item for item in reached if item in (f'{self.base}/alias', f'{shared}/bin')],
+                             [f'{self.base}/alias', f'{shared}/bin'])
+            self.assertEqual(reached[-1], str(self.bin))
             owner[0] += 1
             with self.assertRaises(ValueError):
                 sp.steps(f'{self.base}/alias')
-            with self.assertRaises(ValueError):
-                sp.steps(f'{shared}/free/bin')
-        self.assertEqual(sp.steps(f'{shared}/free/bin'), [f'{shared}/free/bin'])
+            (shared / 'own').mkdir()
+            (self.base / 'hop').symlink_to('shared/own/../free')
+            # A free name in it, the same after a `..`, and the shared folder itself as the place to search.
+            for path in (f'{shared}/free/bin', f'{shared}/own/../free/bin', f'{self.base}/hop', str(shared)):
+                with self.subTest(path=path), self.assertRaises(ValueError):
+                    sp.steps(path)
+            sp.steps(f'{shared}/own')
+            # A script straight in it: others can add what the script loads.
+            script = shared / 'srt'
+            self.script(script, '#!{python}\n')
+            with self.assertRaisesRegex(ValueError, 'add a name'):
+                sp.check_file(script, shared, [])
+        self.assertEqual(sp.steps(f'{shared}/free/bin')[-1], f'{shared}/free/bin')
+
+    def test_a_folder_left_again_with_dots_still_counts(self):
+        (self.base / 'run/sub').mkdir(parents=True)
+        self.source['PATH'] = f'{self.base}/run/sub/../../bin:{self.source["PATH"]}'
+        self.config()
+        self.policy()
+        self.config(f'- Extra writable: {self.base}/run\n')
+        self.assert_refused()
 
     def test_a_program_another_familys_run_could_plant_is_not_run(self):
         self.config()
