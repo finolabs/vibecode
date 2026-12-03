@@ -10,6 +10,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Changed
 
+- `select_tests.py` (the `checks` skill and the repository copy) also suggests test classes when every change that selected a module sits inside at most five functions: the classes that name one of them, directly, through a helper function or through an ancestor class. The module list and its commands are unchanged, and stay the only output for any other change. `checks` says to rerun only the failing class while fixing and the modules once at the end.
+- The merge check's tests are split by topic into eight `tests/test_merge_check*.py` modules over one shared fixture file, with the same tests.
 - One reader per host config value: `review_limits.py` alone reads `Rework limit` and `Fix-now cap`, and `load_guard_config.py` alone reads the load guard settings; `host_limits.py` keeps only the heavy-job limits. `/setup doctor` now shows what the enforcers use: its `Fix-now cap` row accepts `0` and more than six digits as brief lint does, and its `Load guard` row is `on` only when delegated runs would be guarded (a duplicate line, a fenced example or an invalid limit or minutes shows `off`).
 
 ### Fixed
