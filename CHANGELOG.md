@@ -10,6 +10,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Changed
 
+- Review carry, rule only ([spec](docs/specs/review-carry.md), owner decisions 03/12/2026): `CLAUDE.md` records that a posted review will also count at a later head when only base merges that change nothing of the pull request lie between, the `CHANGELOG.md` conflict that keeps both sides' entries included. `CLAUDE.md` also says to rerun only the failing test class while fixing. `merge_check.py` is unchanged here and still asks for a review of the exact head.
 - One reader per host config value: `review_limits.py` alone reads `Rework limit` and `Fix-now cap`, and `load_guard_config.py` alone reads the load guard settings; `host_limits.py` keeps only the heavy-job limits. `/setup doctor` now shows what the enforcers use: its `Fix-now cap` row accepts `0` and more than six digits as brief lint does, and its `Load guard` row is `on` only when delegated runs would be guarded (a duplicate line, a fenced example or an invalid limit or minutes shows `off`).
 
 ### Fixed

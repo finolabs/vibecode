@@ -1,6 +1,6 @@
 # Review carry: a base merge that changes nothing of the pull request keeps its reviews
 
-Status: proposed; waiting on the owner's decisions in part B and on the `CLAUDE.md` text in part F; for 0.3.6. No code lands before both are approved.
+Status: accepted; owner decisions 03/12/2026 (part B) and approval of both `CLAUDE.md` texts in part F; for 0.3.6. The code comes in its own pull request after this one merges; until then the check accepts no carried review.
 
 ## A. Why
 
@@ -18,13 +18,13 @@ Measured on the repository's history (the last 45 merged pull requests on 03/12/
 
 So 32 of 59 base merges (54%) asked for reviews of a change that had already been reviewed. In 13 of those 32, both sides had also changed the same code or instruction file in separate places; in 19 they had not.
 
-## B. Decisions for the owner
+## B. Settled decisions (owner, 03/12/2026)
 
-| # | Question | Recommended | Alternative |
+| # | Question | Decision | Not taken |
 | --- | --- | --- | --- |
-| 1 | May a review carry over a base merge that passes part C? | Yes | No: keep one review round per base merge |
-| 2 | When both sides changed the same code or instruction file in separate places, does the review still carry? | No: that merge gets a new review (19 of 59 carry) | Yes: green CI is enough (32 of 59 carry) |
-| 3 | Who gets it? | Every user of `merge_check.py`, with no setting: the check proves the condition itself | Off until turned on in `/setup`, with its own question |
+| 1 | May a review carry over a base merge that passes part C? | Yes, the `CHANGELOG.md` case included | One review round per base merge |
+| 2 | When both sides changed the same code or instruction file in separate places, does the review still carry? | No: that merge gets a new review (19 of 59 carry) | Green CI is enough (32 of 59 carry) |
+| 3 | Who gets it? | Every user of `merge_check.py`, with no setting: the check proves the condition itself | Off until turned on in `/setup` |
 
 ## C. What is compared
 
@@ -60,11 +60,11 @@ The comparison reads objects only. It runs `git merge-tree`, `rev-list`, `merge-
 
 The required hosted status `merge-check` must reach the same answer, or a carried review would never merge. `merge-check.yml` therefore gets the full history of the default branch and fetches the pull request's head as objects only (`refs/pull/<number>/head`); it still checks out and runs only the default branch's code. A repository whose workflow lacks that step keeps today's behavior.
 
-## F. Proposed `CLAUDE.md` text
+## F. `CLAUDE.md` text (approved by the owner, 03/12/2026)
 
 Under "Reviews", after "Independence":
 
-> Review carry (owner decision, DD/MM/2026; design in `docs/specs/review-carry.md`): a posted review also counts at a later head when every commit between the two is a base merge that changes nothing of the pull request: two parents, the second already in the pull request's base, and a tree equal to the one `merge_check.py` computes with `git merge-tree`. The one permitted difference is a conflict in the root `CHANGELOG.md` alone whose `Unreleased` section keeps both sides' entries and nothing else. It does not carry when both sides changed the same code or instruction file, when a newer head has a `REWORK`, with `--fallback-family`, or for an author without write access; an owner's approval stays bound to its head. The hosted checks must have passed on the final head, with no local receipt in their place, and the head must be bound. Any doubt means a new review (enforcer: `merge_check.py`).
+> Review carry (owner decision, 03/12/2026; design in `docs/specs/review-carry.md`): a posted review also counts at a later head when every commit between the two is a base merge that changes nothing of the pull request: two parents, the second already in the pull request's base, and a tree equal to the one `merge_check.py` computes with `git merge-tree`. The one permitted difference is a conflict in the root `CHANGELOG.md` alone whose `Unreleased` section keeps both sides' entries and nothing else. It does not carry when both sides changed the same code or instruction file, when a newer head has a `REWORK`, with `--fallback-family`, or for an author without write access; an owner's approval stays bound to its head. The hosted checks must have passed on the final head, with no local receipt in their place, and the head must be bound. Any doubt means a new review (enforcer: `merge_check.py`).
 
 Under "Checks before committing", in the `select_tests.py` line (this one is independent of the carry):
 
@@ -78,7 +78,7 @@ Under "Checks before committing", in the `select_tests.py` line (this one is ind
 - **Compare the pull request's diff before and after (`patch-id`).** It ignores whitespace and does not prove what the merge put in the rest of the tree. Comparing whole trees does both.
 - **A short delta review by a cheap model.** It still costs a dispatch, a post, a binding and a wait for each base merge.
 
-## H. Work and proof, after approval
+## H. Work and proof
 
 | Part | Change |
 | --- | --- |
