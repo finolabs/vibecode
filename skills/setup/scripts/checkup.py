@@ -1014,14 +1014,19 @@ def load_wrappers(root):
 
 def effective_limits(root):
     import parallel_slots as slots
-    from host_limits import heavy_limits, review_limits
+    from host_limits import heavy_limits
+    from load_guard_config import reading as load_guard_reading
+    from review_limits import review_settings
 
     try:
         text = dr.read_data("host.md").decode("utf-8")
     except (OSError, ValueError):
         text = ""
     heavy, heavy_lines = heavy_limits(text)
-    reviews, review_lines = review_limits(text)
+    reviews, review_lines = review_settings(text)
+    guard, guard_line = load_guard_reading(text)
+    guard_values = {"Load guard": "off" if guard is None else "on"}
+    guard_lines = {} if guard_line is None else {"Load guard": guard_line}
     values = {}
     for label, key, readings, lines in (
             ("Load limit", "load", heavy, heavy_lines),
@@ -1029,7 +1034,7 @@ def effective_limits(root):
             ("Wait cap minutes", "wait_minutes", heavy, heavy_lines),
             ("Rework limit", "Rework limit", reviews, review_lines),
             ("Fix-now cap", "Fix-now cap", reviews, review_lines),
-            ("Load guard", "Load guard", heavy, heavy_lines)):
+            ("Load guard", "Load guard", guard_values, guard_lines)):
         source = f"host config line {lines[key]}" if key in lines else "built-in default"
         values[label] = {"value": readings[key], "source": source}
     try:
