@@ -407,19 +407,15 @@ class CompactNudgeTest(unittest.TestCase):
             self.turn(used)
             self.assertEqual(self.run_hook(), expected, used)
 
-    def test_an_equal_band_stays_silent_when_the_base_changes(self):
-        self.settings("user", {"autoCompactWindow": "auto"})
-        self.snapshot(450000)
-        for used, expected in ((320000, self.assumed(80)), (360000, self.assumed(90)), (405000, "")):
-            self.turn(used)
-            self.assertEqual(self.run_hook(), expected, used)
-
-    def test_a_higher_band_prints_when_the_base_changes(self):
-        self.settings("user", {"autoCompactWindow": "auto"})
-        self.snapshot(450000)
-        for used, expected in ((320000, self.assumed(80)), (405000, message(90, "450K", cn.WINDOW))):
-            self.turn(used)
-            self.assertEqual(self.run_hook(), expected, used)
+    def test_the_mark_at_the_change_of_base(self):
+        # The nine cases of the spec's table: the mark left by the assumed base, then the window's band.
+        for before, expected in ((100000, (None, 83, 93)), (330000, (None, None, 93)), (370000, (None, 83, None))):
+            for window, percent in zip((WINDOW, 480000, 430000), expected):
+                with self.subTest(before=before, window=window):
+                    session = f"{before}-{window}"
+                    printed = [cn.decide(session, used, cn.base({}, [], window, used)[0])
+                               for used in (before, 400000, 400000)]
+                    self.assertEqual(printed[1:], [percent, None])
 
     def test_past_the_assumed_size_with_an_unknown_window_prints_nothing(self):
         self.settings("user", {"autoCompactWindow": "auto"})

@@ -320,7 +320,7 @@ def decide(session, used, limit):
             last = int(raw)
     except FileNotFoundError:
         last = None
-    # A lower band than the stored one means the count dropped (a compaction): reset to 0.
+    # A lower band than the stored one means a compaction or a larger base: reset to 0.
     stored = 0 if last is None or current < last else last
     if current <= stored and (last is None or last == stored):
         return None
