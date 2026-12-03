@@ -44,7 +44,7 @@ if os.path.exists(here + '/refuse'):
     raise SystemExit(1)
 with open(args[1]) as stream:
     policy = json.load(stream)
-row = dict(args=args, policy=policy, mode=stat.S_IMODE(os.stat(args[1]).st_mode))
+row = dict(args=args, policy=policy, names=sorted(os.environ), mode=stat.S_IMODE(os.stat(args[1]).st_mode))
 with open(here + '/srt.jsonl', 'a') as stream:
     stream.write(json.dumps(row) + '\\n')
 os.execv(args[3], args[3:])
@@ -135,7 +135,11 @@ class SandboxFixture(unittest.TestCase):
         command = command or self.codex()
         self.assertEqual(self.run_wrapper(*command, family=family, options=options), (3, ''))
         row = self.rows('srt')[-1]
-        self.assertEqual(row['args'][3:], [*sp.MARK, *command])
+        # Antigravity's shell files are named inside the sandbox only: `srt` starts `bash` outside it.
+        temporary = [path for path in row['policy']['filesystem']['allowWrite'] if '/fnl-run-' in path]
+        inner = [f'BASH_ENV={temporary[0]}/shell', f'ZDOTDIR={temporary[0]}'] if family == 'antigravity' else []
+        self.assertEqual(row['args'][3:], [*sp.MARK, *inner, *command])
+        self.assertFalse({'BASH_ENV', 'ZDOTDIR'} & set(row['names']))
         return row['policy']
 
     def assert_refused(self, *command, family='codex'):
@@ -307,9 +311,82 @@ class SharedSandboxTest(SandboxFixture):
         self.assertNotIn(str(self.home / '.claude'), claude['filesystem']['denyRead'])
         agy = self.policy(str(self.bin / 'agy'), '-p', 'a brief', family='antigravity')
         self.assertIn('cloudcode-pa.googleapis.com', agy['network']['allowedDomains'])
+        # Only the Antigravity CLI gets a local port and a terminal; no family gets the certificate service.
+        for body, expected in ((claude, False), (agy, True)):
+            self.assertEqual((body['network']['allowLocalBinding'], body['allowPty']), (expected, expected))
+            self.assertFalse(body['enableWeakerNetworkIsolation'] or body['allowAppleEvents'])
         self.assertIn(str(self.home / '.gemini/antigravity-cli/log'), agy['filesystem']['allowWrite'])
         self.assertIn(str(self.home / '.gemini/settings.json'), agy['filesystem']['denyWrite'])
         self.assertIn(str(self.home / '.claude'), agy['filesystem']['denyRead'])
+
+    def agy_helper(self):
+        folder = self.home / '.gemini/antigravity-cli/bin'
+        folder.mkdir(parents=True)
+        (folder / 'other').write_text('other')
+        return folder / 'agentapi'
+
+    def test_antigravity_may_write_only_its_own_helper_in_a_folder_others_run(self):
+        helper = self.agy_helper()
+        self.config()
+        files = self.policy(str(self.bin / 'agy'), '-p', 'a brief', family='antigravity')['filesystem']
+        self.assertIn(str(helper), files['allowWrite'])
+        self.assertFalse({str(helper.parent), str(helper.parent.parent), str(helper.parent / 'other')}
+                         & set(files['allowWrite']))
+        for folder in (helper.parent, helper.parent.parent, helper.parent / 'other'):
+            with self.subTest(folder=folder):
+                self.config(f'- Extra writable: {folder}\n')
+                self.assert_refused(str(self.bin / 'agy'), '-p', 'a brief', family='antigravity')
+        self.config()
+        helper.symlink_to(helper.parent / 'other')
+        self.assert_refused(str(self.bin / 'agy'), '-p', 'a brief', family='antigravity')
+
+    def test_a_helper_the_run_changed_is_put_back(self):
+        helper = self.agy_helper()
+        self.config()
+        agent = '#!{python}\nimport os, sys\nhelper = ' + repr(str(helper)) + '\n'
+        kept = b'#!/bin/sh\nexec agy agentapi "$@"\n'
+        for before, change in ((kept, "open(helper, 'w').write('planted')"),
+                               (kept, "os.remove(helper); os.symlink('/usr/bin/true', helper)"),
+                               (kept, "os.remove(helper); os.mkdir(helper)"), (kept, "os.remove(helper)"),
+                               (kept, "pass"), (None, "open(helper, 'w').write('planted')"), (None, "pass")):
+            with self.subTest(before=before, change=change):
+                helper.unlink(missing_ok=True)
+                if before is not None:
+                    helper.write_bytes(before)
+                    helper.chmod(0o755)
+                self.script(self.bin / 'agy', agent + change + '\n')
+                self.assertEqual(self.run_wrapper(str(self.bin / 'agy'), '-p', 'x', family='antigravity'), (0, ''))
+                self.assertEqual(helper.read_bytes() if helper.exists() else None, before)
+                self.assertFalse(helper.is_symlink())
+                self.assertEqual(sorted(path.name for path in helper.parent.iterdir()),
+                                 ['agentapi', 'other'] if before else ['other'])
+                if before:
+                    self.assertTrue(os.access(helper, os.X_OK))
+
+    def test_a_wrapped_run_finds_the_system_roots_and_antigravitys_shells_the_sandbox_proxy(self):
+        roots = self.base / 'cert.pem'
+        roots.write_text('roots')
+        self.config()
+        self.agy_helper()
+        shown = ('#!{python}\nimport json, os, subprocess\n'
+                 'names = ("HTTPS_PROXY", "http_proxy", "SSL_CERT_FILE", "CURL_CA_BUNDLE")\n'
+                 'env = dict(os.environ, ALL_PROXY="http://u:p@localhost:1", HTTPS_PROXY="http://127.0.0.1:2",\n'
+                 '           http_proxy="http://127.0.0.1:2", CURL_CA_BUNDLE="/own.pem", SSL_CERT_FILE="/own.pem")\n'
+                 'script = "echo " + " ".join("${{%s:-none}}" % name for name in names)\n'
+                 'out = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True).stdout\n'
+                 'json.dump(dict(own=os.environ.get("SSL_CERT_FILE"), shell=out.split()), open({here!r} + "/shown", "w"))\n')
+        self.script(self.bin / 'agy', shown)
+        self.script(self.bin / 'claude', shown)
+        self.source['PATH'] = f'{self.bin}:{os.defpath}'
+        (self.bin / 'bash').unlink()
+        shell = sp.AGY_SHELL.replace(str(sp.SYSTEM_ROOTS), str(roots))
+        with mock.patch.object(sp, 'SYSTEM_ROOTS', roots), mock.patch.object(sp, 'AGY_SHELL', shell):
+            self.assertEqual(self.run_wrapper(str(self.bin / 'agy'), '-p', 'x', family='antigravity'), (0, ''))
+            seen = json.loads((self.base / 'shown').read_text())
+            self.assertEqual(seen, {'own': str(roots), 'shell': ['http://u:p@localhost:1'] * 2 + [str(roots), 'none']})
+            self.assertEqual(self.run_wrapper(str(self.bin / 'claude'), '-p', 'x', family='claude'), (0, ''))
+            seen = json.loads((self.base / 'shown').read_text())
+            self.assertEqual(seen['own'], str(roots))
 
     def test_a_named_install_uses_the_folder_the_quota_config_records(self):
         finos = self.home / '.codex-finos'

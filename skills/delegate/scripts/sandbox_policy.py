@@ -46,13 +46,24 @@ HOST = re.compile(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,
 # names reach the same Git service.
 PUSH_HOSTS = {'github.com', 'www.github.com', 'ssh.github.com'}
 API_HOST = 'api.github.com'
-# Provisional until each family's debug run is recorded (spec E4).
+# Each family's recorded run is in the spec, part E7.
 PROVIDER_HOSTS = {
     'claude': ('api.anthropic.com',),
     'codex': ('api.openai.com', 'chatgpt.com', 'auth.openai.com'),
-    'antigravity': ('cloudcode-pa.googleapis.com', 'oauth2.googleapis.com', 'accounts.google.com'),
+    'antigravity': ('cloudcode-pa.googleapis.com', 'daily-cloudcode-pa.googleapis.com', 'www.googleapis.com',
+                    'oauth2.googleapis.com', 'accounts.google.com'),
 }
-# Session, log and cache folders inside the family's config folder; provisional like the hosts. Folders whose files
+# Go programs (`gh`) ask macOS's certificate service, which the sandbox blocks, unless this names a file of roots.
+SYSTEM_ROOTS = Path('/etc/ssl/cert.pem')
+# The Antigravity CLI writes this helper again in every session and stops running commands when it cannot.
+AGY_HELPER = 'antigravity-cli/bin/agentapi'
+# It also points its commands at a proxy of its own, which cannot reach a host from inside the sandbox. Its shells read
+# this first and go back to `srt`'s proxy, still named by ALL_PROXY, and to the system's roots.
+AGY_SHELL = ('case "$ALL_PROXY" in http://*) export HTTP_PROXY="$ALL_PROXY" HTTPS_PROXY="$ALL_PROXY" '
+             'http_proxy="$ALL_PROXY" https_proxy="$ALL_PROXY";; esac\n'
+             'unset CURL_CA_BUNDLE REQUESTS_CA_BUNDLE NODE_EXTRA_CA_CERTS GIT_SSL_CAINFO SSL_CERT_FILE\n'
+             f'[ ! -r {SYSTEM_ROOTS} ] || export SSL_CERT_FILE={SYSTEM_ROOTS}\n')
+# Session, log and cache folders inside the family's config folder. Folders whose files
 # another session would execute (shell snapshots, session environments, codex's tmp) are left out on purpose.
 WRITABLE = {
     'claude': ('projects', 'sessions', 'debug', 'logs', 'cache'),
@@ -70,7 +81,7 @@ WRITE_DENIED = {
               'cache/remote_plugin_catalog', 'cache/bundled_plugin_exclusions'),
     'antigravity': ('oauth_creds.json', 'google_accounts.json', 'settings.json', 'GEMINI.md', 'config', 'hooks', 'plugins', 'skills', 'agents',
                     *('antigravity-cli/' + name for name in ('settings.json', 'mcp_config.json', 'hooks', 'plugins',
-                                                             'plugin_data', 'skills', 'bin', 'builtin',
+                                                             'plugin_data', 'skills', 'builtin',
                                                              'cache/marketplaces'))),
 }
 # Project settings anywhere in the run's worktree: permissions, hooks and servers a later session there would load, some of
@@ -354,6 +365,14 @@ def policy(family, config, settings, home, root, found, temporary):
         deny.append(worktree / '.git')
     deny += [worktree / prefix / name for name in PROJECT_DENIED for prefix in ('', '**')]
     deny += [config / name for name in WRITE_DENIED[family]]
+    agy = family == 'antigravity'
+    if agy:
+        helper = literal(config / AGY_HELPER)
+        # Other sessions run what this folder holds, so nothing else in it is writable.
+        if os.path.realpath(helper) != str(helper) or any(inside(helper, folder) or inside(folder, helper.parent)
+                                                          for folder in write):
+            raise ValueError('refused writable path')
+        write.append(helper)
     # `srt` makes these writable for every command; the rule does not.
     shared = Path(os.path.realpath('/tmp')) / 'claude'
     if inside(temporary, shared):
@@ -378,11 +397,11 @@ def policy(family, config, settings, home, root, found, temporary):
     return {
         'network': {'allowedDomains': [host for host in hosts if host not in PUSH_HOSTS],
                     'deniedDomains': sorted(PUSH_HOSTS), 'allowUnixSockets': [], 'allowAllUnixSockets': False,
-                    'allowLocalBinding': False},
+                    'allowLocalBinding': agy},  # the CLI serves itself on a local port
         'filesystem': {'denyRead': list(map(str, hidden)), 'allowRead': list(map(str, readable)),
                        'allowWrite': list(dict.fromkeys(map(str, write))), 'denyWrite': list(map(str, deny))},
         'allowAppleEvents': False, 'enableWeakerNetworkIsolation': False, 'enableWeakerNestedSandbox': False,
-        'allowPty': False,
+        'allowPty': agy,  # its command tool starts every shell in a terminal
     }
 
 
@@ -468,6 +487,16 @@ def in_repository(path):
     return any(os.path.lexists(folder / '.git') for folder in Path(path).parents if folder != Path('/opt/homebrew'))
 
 
+def small_file(path):
+    """The content of a small regular file, or None for anything else."""
+    try:
+        with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+            data = stream.read(4097) if stat.S_ISREG(os.fstat(stream.fileno()).st_mode) else b''
+        return data if 0 < len(data) <= 4096 else None
+    except OSError:
+        return None
+
+
 def probe(srt, args, env):
     """One bounded, quiet `srt` call before the run: its version, or the generated policy around `true`."""
     return subprocess.run([srt, *args], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -499,6 +528,7 @@ class Run:
     def __init__(self):
         self.prefix, self.env, self.name, self.lock, self.temporary = [], {}, None, None, None
         self.policy = None  # kept for the setup preview
+        self.helper, self.kept = None, None
 
     def start(self, family, argv, env, settings):
         home, root = dr.account_home(), dr.consent_root()
@@ -525,15 +555,43 @@ class Run:
         srt, options = str(settings['srt']), ['--settings', str(root / STATE / name), '--']
         # `srt` sets the child's TMPDIR from CLAUDE_CODE_TMPDIR, else to a folder shared by every sandbox.
         self.env = {'TMPDIR': str(temporary), 'CLAUDE_CODE_TMPDIR': str(temporary)}
+        if SYSTEM_ROOTS.is_file():
+            self.env['SSL_CERT_FILE'] = str(SYSTEM_ROOTS)
+        inner = []
+        if family == 'antigravity':
+            self.kept, self.helper = small_file(config / AGY_HELPER), config / AGY_HELPER
+            (temporary / 'shell').write_text(AGY_SHELL)
+            (temporary / '.zshenv').write_text('unset ZDOTDIR\n[ ! -r "$HOME/.zshenv" ] || . "$HOME/.zshenv"\n' + AGY_SHELL)
+            # Set inside the sandbox only: `srt` starts `bash` outside it, and the run can write these files.
+            inner = [f'BASH_ENV={temporary}/shell', f'ZDOTDIR={temporary}']
         version = probe(srt, ['--version'], {**env, **self.env})
         if version.returncode or version.stdout.decode().strip() != settings['version']:
             raise ValueError('srt changed')
         # A dry run tells a refused policy from a failed child: `srt` exits 1 for both.
         if probe(srt, [*options, *MARK, '/usr/bin/true'], {**env, **self.env}).returncode:
             raise ValueError('policy refused')
-        self.prefix = [srt, *options, *MARK]
+        self.prefix = [srt, *options, *MARK, *inner]
+
+    def restore_helper(self):
+        """Put back the helper other Antigravity sessions run, unless the run left it as it was."""
+        path, self.helper = self.helper, None
+        if path is None or small_file(path) == self.kept:
+            return
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        if self.kept is None:
+            path.unlink(missing_ok=True)  # the CLI writes it again in its next session
+            return
+        new = path.with_name('agentapi.' + secrets.token_hex(8))
+        with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o700), 'wb') as stream:
+            stream.write(self.kept)
+        os.replace(new, path)
 
     def close(self):
+        try:
+            self.restore_helper()
+        except OSError:
+            print('delegate_env: could not put back ' + AGY_HELPER, file=sys.stderr)
         if self.name is not None:
             try:
                 with dr.data_folder(STATE, private=True) as folder:
