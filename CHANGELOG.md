@@ -4,6 +4,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Fixed
+
+- The ledger scorecard no longer raises `OverflowError` for a start within seven days of the latest representable time, and the default Claude account's cached quota (`default`, `claude`) is never copied onto a separate install such as `claudedefault`. The parallel-slots capacity reader refuses a ledger line with a repeated JSON key, and review routing refuses a commit whose optional headers hold a NUL byte (0.3.5 review follow-ups).
+
 ## [0.3.5] - 2026-12-02
 
 ### Added

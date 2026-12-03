@@ -757,13 +757,14 @@ class LedgerTest(unittest.TestCase):
         self.assertRegex(rec["checkout_id"], r"^[0-9a-f]{64}$")
         self.assertEqual(self.run_ledger("open").returncode, 0)
         self.assertNotIn("malformed", self.run_ledger("open").stderr)
-        import review_route
-        ledger = self.path.read_text()
-        self.assertEqual(review_route.author_families(repo, ledger, base=base), ("claude",))
-        # The head is read without starting git (security review of PR 418).
+        # The head is read without starting git (security review of PR 418). Loading the ledger puts its own folder
+        # on the path, so review_route resolves when this test runs alone (round 21 of PR 418).
         spec = importlib.util.spec_from_file_location("bind_ledger", LEDGER)
         ledger_module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(ledger_module)
+        import review_route
+        ledger = self.path.read_text()
+        self.assertEqual(review_route.author_families(repo, ledger, base=base), ("claude",))
         args = ledger_module.build_parser().parse_args(["bind-head", "--agent", "codex", "--checkout", str(repo)])
         with mock.patch.dict(os.environ, self.env), contextlib.redirect_stdout(io.StringIO()) as output, \
                 mock.patch.object(subprocess, "run", side_effect=AssertionError("git forbidden")), \
@@ -1744,7 +1745,9 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
 
     # Effort flag.
     def test_effort_is_stored_for_every_value_refused_outside_and_absent_without_flag(self):
-        for value in self.ledger.EFFORTS:
+        # The spec's eight values, written out so a word dropped from the parser's enum fails here.
+        fixed = ("low", "medium", "high", "xhigh", "max", "planner", "app", "none")
+        for value in fixed:
             self.run_ledger(*START, "--effort", value)
             self.assertEqual(self.records()[-1]["effort"], value)
         refused = self.run_ledger(*START, "--effort", "turbo", check=False)
@@ -1752,7 +1755,7 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         self.assertIn("invalid choice", refused.stderr)
         self.run_ledger(*START)
         self.assertNotIn("effort", self.records()[-1])
-        self.assertEqual(len(self.records()), len(self.ledger.EFFORTS) + 1)
+        self.assertEqual(len(self.records()), len(fixed) + 1)
 
     # Quota snapshots.
     def test_quota_snapshot_per_family_and_none_where_no_single_reading(self):
@@ -1824,6 +1827,16 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
             self.assertEqual(snapshot("claude", "claudework", "m")["pools"]["session/5h"]["remaining"], 0.3)
         with mock.patch.object(self.qp, "configured_labels", side_effect=ValueError):
             self.assertIsNone(snapshot("claude", "claudework", "m"))  # an unreadable config never binds a label
+
+    def test_the_default_accounts_labels_never_bind_another_install(self):
+        # PR 424 round 3: with only the default login's reading cached, `claudedefault` and `claudeclaude` (whose
+        # short labels are the default account's own) get no snapshot; the default account keeps its own.
+        snapshot = self.ledger.quota_snapshot
+        for label in ("default", "claude"):
+            self.cache({"claude": {label: self.claude_entry(0.4)}})
+            with mock.patch.object(self.qp, "configured_labels", return_value={"claude": set()}):
+                self.assertEqual(snapshot("claude", None, "m")["pools"]["session/5h"]["remaining"], 0.4, label)
+                self.assertIsNone(snapshot("claude", "claude" + label, "m"), label)
 
     def test_a_legacy_ledger_others_can_read_gets_no_quota_snapshot(self):
         self.cache({"claude": {"default": self.claude_entry()}})
@@ -2051,6 +2064,14 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         self.assertEqual(sum(r["escalations"] for r in rows), 2)
         low = next(r for r in rows if r["effort"] == "low")
         self.assertEqual((low["runs"], low["escalations"]), (4, 1))
+
+    def test_escalation_near_the_datetime_limit_does_not_overflow(self):
+        # PR 424 review: `begun + 7 days` overflowed for a start within seven days of datetime.max.
+        late = lambda ident, day: {**mstart(ident, effort="low", task="late"), "ts": f"9999-12-{day}T00:00:00+00:00"}
+        self.write([late("d1", 28), {**mfinish("d1"), "ts": "9999-12-28T01:00:00+00:00"},
+                    {**late("e1", 30), "effort": "high"}])
+        rows = self.ledger.scorecard_rows()
+        self.assertEqual([(r["runs"], r["escalations"]) for r in rows], [(1, 1)])
 
     def test_model_and_runner_keys_merge_rows(self):
         self.write([mstart("a", model="claude-opus-5-5-high", install="claudeacme"), mfinish("a"),
