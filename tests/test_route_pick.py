@@ -329,9 +329,23 @@ class ModelsTest(unittest.TestCase):
         return picked(self.rp.pick(host(matrix), work_type, level, quota_lines=list(quota), kind=kind))
 
     def test_security_review_falls_back_when_its_first_pool_is_out(self):
-        self.assertEqual(self.lines("security-review"), ["codex gpt-codex-9", "antigravity claude-opus-5-5-high"])
+        self.assertEqual(self.lines("security-review"), ["antigravity claude-opus-5-5-high", "codex gpt-codex-9"])
         self.assertEqual(self.lines("security-review", quota=agy(claude_gpt=3, gemini=60)),
-                         ["codex gpt-codex-9", "antigravity gemini-4-neon-high quota-fallback"])
+                         ["antigravity gemini-4-neon-high quota-fallback", "codex gpt-codex-9"])
+
+    def test_a_review_role_holder_goes_first_only_with_its_own_pin(self):
+        # docs/specs/higher-model-reviews.md decision 10.
+        def order(pin, kind="security-review", level=4):
+            text = ("## Assignment matrix\n\n- Consent: yes (2026-12-04)\n- Judge: host\n- claude: levels 1-5\n"
+                    f"- claudework: levels 1-5{pin}; roles security-review\n\n")
+            return [agent for agent, _ in self.rp.pick(host(text), None, level, kind=kind).survivors]
+        fable = "; models claude-fable-5-2 for security-review, levels 4-5"
+        self.assertEqual(order(fable), ["claudework", "claude"])
+        self.assertEqual(order("; model claude-opus-5-5"), ["claudework", "claude"])
+        for pin, kind, level in (("", "security-review", 4), (fable, "security-review", 3), (fable, "code-review", 4),
+                                 (fable, "implement", 4), ("; models claude-fable-5-2 for security-review", "security-review", 3)):
+            with self.subTest(pin=pin, kind=kind, level=level):
+                self.assertEqual(order(pin, kind, level), ["claude", "claudework"])
 
     def test_model_chosen_per_kind_type_and_level(self):
         self.assertIn("antigravity claude-opus-5-5-high", self.lines("implement", level=4))
@@ -376,9 +390,9 @@ class ModelsTest(unittest.TestCase):
                 code = self.rp.main(["pick", "--kind", "security-review", "--level", "3"])
         self.assertEqual(code, 0)
         # The pinned -high suffix is held to the level-3 ceiling and printed at medium.
-        self.assertEqual(output.getvalue(), "codex gpt-codex-9 effort=medium why=matrix-model,level-3\n"
-                         "antigravity gemini-4-neon-medium effort=medium why=matrix-model,model-suffix,capped"
-                         " reason-required quota-fallback\n")
+        self.assertEqual(output.getvalue(), "antigravity gemini-4-neon-medium effort=medium why=matrix-model,model-suffix,capped"
+                         " reason-required quota-fallback\n"
+                         "codex gpt-codex-9 effort=medium why=matrix-model,level-3\n")
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             self.rp.main(["pick", "--kind", "reviewing", "--level", "3"])
 

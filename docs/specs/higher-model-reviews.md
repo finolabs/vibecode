@@ -1,6 +1,6 @@
 # A higher model may review a lower model of its own family
 
-Status: parts A to E implemented; owner decisions 03/12/2026; for 0.3.6. Part F (routing follows the review roles) is a draft that waits for the owner's yes.
+Status: implemented; owner decisions 03/12/2026 and, for part F (routing follows the review roles), 04/12/2026; for 0.3.6.
 
 ## A. Why
 
@@ -15,7 +15,7 @@ A review counted only when its family wrote none of the change. The rule compare
 | 3 | What is the order? | By model line, whatever the version. Claude: Haiku, Sonnet, Opus, then Fable and Mythos together. Codex: Luna, Terra, Sol, Astra. Antigravity: Hydrogen, Neon, Carbon. A model not listed has no rank | Order by price or version |
 | 4 | What if the author's model is not recorded? | Claude Fable and Mythos still count, unless one of them is known to have written part of the change. No other model does | Refuse them all |
 | 5 | At which levels may Fable and Mythos run, for any kind of work? | On Claude installs, Fable at levels 4 and 5, Mythos at level 5 only; a pin on another family's install keeps its model and quota pool | Any level the user pins |
-| 6 | Who decides when a family reviews its own change? | The user asks for it. Routing keeps preferring another family; following the review roles of the matrix by itself is cut from this change after two review rounds and is a later change | Let `review_route.py` keep a review on the author's family |
+| 6 | Who decides when a family reviews its own change? (replaced on 04/12/2026 by part F) | The user asks for it. Routing keeps preferring another family; following the review roles of the matrix by itself is cut from this change after two review rounds and is a later change | Let `review_route.py` keep a review on the author's family |
 | 7 | May a lower or equal model review? | Only through the existing same-family fallback, when no other family can review | A normal path |
 
 ## C. Who wrote the change
@@ -27,8 +27,8 @@ A review counted only when its family wrote none of the change. The rule compare
 ## D. Behavior
 
 1. `merge_check.py --independent`: a marker of an author family counts when its second line names a full model id (`Reviewer: claude model=claude-opus-5-5`), the accepted review dispatch that recorded that comment names the same id, and that model ranks above the author's (decisions 1 and 4). Anything else blocks as before. `--fallback-family` is unchanged.
-2. `review_route.py` routes as before: another family first, the author's family only as `same-family`.
-3. `route_pick.py pick --kind <review kind> --author <family> --author-model <id>`: an install of the author's family stays in the list when the model it prints ranks above that model. Without `--author-model` the author's family is dropped as before. The coordinator runs it when the user asks for such a review, and offers one when the router answers `same-family` (advisory, agent judgment).
+2. `review_route.py` routes to another family first and to the author's family only as `same-family`, except as part F says.
+3. `route_pick.py pick --kind <review kind> --author <family> --author-model <id>`: an install of the author's family stays in the list when the model it prints ranks above that model. Without `--author-model` the author's family is dropped as before. The coordinator runs it when the user asks for such a review that the review roles do not already give, and offers one when the router answers `same-family` (advisory, agent judgment).
 4. Levels: for every kind of work, on a Claude install, `route_pick.py` replaces a Fable pin below level 4 and a Mythos pin below level 5, aliases included, by the matrix cell and says `below-level-pin`. `merge_check.py` does not check levels: they limit cost, not trust.
 
 Example for `## Assignment matrix`, Mythos for the hardest security reviews and Fable for the other hard reviews:
@@ -44,7 +44,7 @@ Example for `## Assignment matrix`, Mythos for the hardest security reviews and 
 - Two models of one provider may miss the same kind of defect. No measurement of that exists here.
 - Claude's per-model weekly pool is shown by the quota reading and does not exclude an install (unchanged).
 
-## F. Routing follows the review roles (draft, 04/12/2026; replaces decision 6 and D.2)
+## F. Routing follows the review roles (owner decisions, 04/12/2026; replaces decision 6)
 
 ### Why the first attempt failed
 
@@ -58,13 +58,13 @@ A new module `run_choice.py` (identical copies in `scripts/`, `skills/delegate/s
 - `review_route.route` reads `runs` for the exception, the combined run and the fallback.
 - `review_route.review_pools`, which the merge check's live evidence reads, returns the pools of `runs`. The router's own copy of the rules is deleted. This also closes one difference that exists today: a Luna pin on an Antigravity review line is replaced by the picker, while the fallback evidence still reads the pool of the pin.
 
-### Decisions to confirm
+### Settled decisions
 
-| # | Question | Proposed |
+| # | Question | Decision |
 | --- | --- | --- |
 | 8 | When does a review stay with the author's family? | When all of this holds for that kind's own role: its holder is a line of an author family; the line pins a model for that review (`model` or a `models` rule) and that pin is what would run at `--level` (not replaced as excluded or below its level); it ranks above the author's models as `author_evidence` records them (part C, the merge gate's own rule); the install is reachable, covers the level, and is neither out of quota nor below its weekly floor. It then goes before another family. Without `--level` nothing stays. The matrix cell alone never keeps a review: only a model the owner pinned |
 | 9 | Docs and UI reviews | Judged on their own role only. A docs or UI review without such a holder takes the code route as before, without the code role's exception |
-| 10 | Which install runs a review? | The first one of the chosen family that `route_pick.py` lists, as today. New: for a review kind, the role's holder is listed first when its line pins the model of that review; otherwise the order of the lines is unchanged |
+| 10 | Which install runs a review? | The first one of the chosen family that `route_pick.py` lists, as today. New: for a review kind, the role's holder is listed first when its line pins the model of that review; otherwise the order of the lines is unchanged, and so is the order of the `drop` lines. With no install listed because those with quota are below their weekly floor, the first such line, as today |
 | 11 | When are code and security one run? | Same family, same install and same model. When neither review's model comes from a pin, they stay one run as today, on the model the table gives the security review, never the weaker one (the table differs for Codex at levels 1 and 2 and for Antigravity at 1, 2 and 4). Without `--level`, only when this holds at every level |
 | 12 | `same-family` fallback | One call routes every kind the pull request needs: `--kind` also takes a comma list, such as `--kind code,security,ui`. When one kind falls back to the author's side, every kind that would stay with an author family becomes `same-family`, all on one author family that is not out of quota for any of them. When no one family can take them all, the router exits 2 with one line on stderr and nothing is dispatched. A kind another family can review stays with that family |
 
@@ -78,9 +78,9 @@ claude agent assigned-higher-model claudework claude-fable-5-2 effort=high
 
 `--security-trigger` does not stop on it: the merge gate counts it as independent. `--coordinator <family>` is accepted as in `route_pick.py`, for the same reachability answer.
 
-A matrix that pins no model for a review gives the same rows as before, with one exception: when two families wrote the change and the fallback used to name a different one per kind, it now names one, because the merge gate accepts only one.
+A matrix that pins no model for a review gives the same rows as before. With pins, three more things change: code and security that ran on two pinned models or installs are two runs, a fallback names one family where it named one per kind, and an Antigravity line whose pin is replaced is judged on the Gemini pool it would spend.
 
-### Rule text for `CLAUDE.md`
+### Rule text for `CLAUDE.md` (owner-approved 04/12/2026)
 
 In the Independence paragraph, "Routing keeps preferring another family: such a review is run when the owner asks for it." becomes:
 
@@ -93,10 +93,12 @@ In the Independence paragraph, "Routing keeps preferring another family: such a 
 
 ### Acceptance
 
-- [ ] F1 For every kind, level and pin shape (none, full id, alias, excluded, below level, Luna), the run the router names or combines on equals the first line `route_pick.py` prints for that family.
-- [ ] F2 Claude author on Opus, `claudework` holds `code-review` with a Fable pin: level 4 stays with the install and model printed; level 3, no `--level`, a weekly floor, a depleted install, a Fable author or an excluded pin go to Codex.
-- [ ] F3 The same matrix sends docs and UI reviews to Codex.
-- [ ] F4 Fable for code and Mythos for security, or two installs, give two runs; a matrix without review pins keeps `-one-run-two-comments`.
-- [ ] F5 Code and security on higher pins, UI without one and no other family: `--kind code,security,ui` prints three `same-family` rows on one family. With two author families and none able to take every kind, it exits 2 and prints no row.
-- [ ] F6 Rows for matrices without review pins equal the rows of the version before this change, over a generated set of hosts, quotas and levels.
-- [ ] F7 The fallback evidence for an Antigravity line with a replaced pin reads the Gemini pool.
+- [x] F1 For every kind, level and pin shape (none, full id, alias, excluded, below level, Luna), the run the router names or combines on equals the first line `route_pick.py` prints for that family.
+- [x] F2 Claude author on Opus, `claudework` holds `code-review` with a Fable pin: level 4 stays with the install and model printed; level 3, no `--level`, a weekly floor, a depleted install, a Fable author or an excluded pin go to Codex.
+- [x] F3 The same matrix sends docs and UI reviews to Codex.
+- [x] F4 Fable for code and Mythos for security, or two installs, give two runs; a matrix without review pins keeps `-one-run-two-comments`.
+- [x] F5 Code and security on higher pins, UI without one and no other family: `--kind code,security,ui` prints three `same-family` rows on one family. With two author families and none able to take every kind, it exits 2 and prints no row.
+- [x] F6 Rows, picks and quota pools for matrices without pins equal those of the version before this change, over a generated set of hosts, quotas and levels.
+- [x] F7 The fallback evidence for an Antigravity line with a replaced pin reads the Gemini pool.
+
+Evidence: F1 to F5 and F7 are in `tests/test_review_route.py` (`HigherModelRouteTest`) and `tests/test_route_pick.py`. F6 was one local comparison of the scripts at `f9c8a67b` with the new ones, over 1,500 generated hosts (installs, levels, roles, presence, quota, weekly floors, one or two author families) at every level: 180,000 answers without pins, no difference. With pins, every differing answer was one of the changes named in "Output", decision 10's order or decision 12's stop.

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Route code then security reviews. With --pr, read the pull request's review rounds through gh.
 
-Output is exactly '<family> <form> <reason>' per requested kind. Exit 0 means
+Output is exactly '<family> <form> <reason>' per requested kind, followed by '<install> <model> effort=<effort>' for a
+review that stays with a higher model of the author's family. Exit 0 means
 routed, 1 needs a user decision (round cap or security-trigger same-family), 2 is unavailable
 or invalid input. Quota uses quota_probe's status implementation only, in process.
 The coordinator starts any due quota reading before invoking this script.
@@ -29,6 +30,8 @@ import assignments as am
 import quota_probe
 import review_config as config
 from review_limits import rework_limit
+import run_choice
+from run_choice import below_floor, install_labels, model_state, quota_pool  # noqa: F401
 import review_pr
 import git_metadata as metadata
 
@@ -37,6 +40,7 @@ import git_metadata as metadata
 # A ZCode-authored range does not route yet: `author_families` accepts no ZCode trailer, so it fails closed.
 FORMS = {"claude": "agent", "codex": "headless", "antigravity": "desktop", "zcode": "headless"}
 ORDER = tuple(f for f in config.FAMILIES if f in FORMS)
+KINDS = ("code", "security", "docs", "ui")
 OID = re.compile(r"[0-9a-f]{40}")
 MAX_OBJECT = 16 * 1024 * 1024
 # Cumulative work of every object lookup in one process (the bind and independence paths walk up to 10,000 commits):
@@ -629,19 +633,6 @@ def posted_reviewers(head, ledger_text=None):
     return families
 
 
-def quota_pool(family, model):
-    """The Antigravity pool a model spends, or None when it is unknown (the `app`, unset or `default` model)."""
-    if family != "antigravity" or model in (None, "app", "default"):
-        return None
-    return am.pool(model)
-
-
-def model_state(lines, family, model=None, current=None, labels=None, configured=None):
-    """`quota_probe.quota_state` for one family's run of `model`: the one quota decision (routing-resolver.md)."""
-    return quota_probe.quota_state(lines, family, pool=quota_pool(family, model), labels=labels,
-                                   configured=configured, current=current)
-
-
 def blocked_families(lines, current=None, configured=None):
     """Families out of quota as a whole; a stale or missing reading is unknown, never exclusion."""
     configured = configured or {}
@@ -652,31 +643,6 @@ def model_blocked(lines, family, model, current=None):
     """Whether `model` of `family` is out of quota. Only Antigravity has a reading per model pool (`assignments.pool`);
     its `app`, unset or default model is out only when every pool is."""
     return model_state(lines, family, model, current) == "out"
-
-
-# Models never routed (`delegate` references/models.md "Exclusions"); `route_pick.py` prints the matrix cell in their
-# place. Every Antigravity review cell is a Gemini model, so an unset or excluded Antigravity review model reads the
-# gemini pool.
-EXCLUDED_MODEL = re.compile(r"^(?:gemini-4-argon(?:-|$)|gemini-3\.8-flash(?:-|$)|gpt-oss(?:-|$)"
-                            r"|gemini-pro-orchestrator-argon$|codex-auto-review$|gpt-reserve$|gpt-6-sol$|gpt-5\.|gpt-6-astra$)")
-REVIEW_CELL = "gemini-4-neon"
-
-
-def printed_model(family, model):
-    """The model whose quota a review dispatch spends: the matrix cell in place of an unset or excluded model."""
-    if family != "antigravity" or model == "app":
-        return model
-    return REVIEW_CELL if model is None or EXCLUDED_MODEL.search(model) else model
-
-
-# The lowest work level Claude's strongest models run at (owner decision, 03/12/2026; docs/specs/higher-model-reviews.md).
-LEVEL_FLOOR = {"fable": 4, "mythos": 5}
-
-
-def below_floor(model, level):
-    """Whether the work is too easy for this model of a Claude install, however the pin spells it."""
-    words = re.findall(r"[a-z]+", model.lower()) if isinstance(model, str) else ()
-    return any(level < LEVEL_FLOOR[word] for word in words if word in LEVEL_FLOOR)
 
 
 # The order of one family's models, lowest first, by line and whatever the version (owner decision, 03/12/2026;
@@ -712,35 +678,6 @@ def higher_model(family, model, ranks=None):
     return complete or (family == "claude" and rank == MODEL_RANKS["claude"]["fable"])
 
 
-def review_options(family, entry, kind, work_type=None, level=None):
-    """[(model, fell_back)] the matrix line offers for one review; `then` applies to Antigravity only."""
-    if entry.get("models"):
-        first, fallback, _ = am.choose_model(entry, kind, work_type, level)
-    else:
-        first, fallback = entry.get("model"), None
-    return [(first, False)] + ([(fallback, True)] if fallback and family == "antigravity" else [])
-
-
-def model_for(lines, family, entry, kind, work_type=None, level=None, current=None, configured=None):
-    """(model, fell_back) the matrix line chooses for one review, or None when the model it prints is out of quota."""
-    for model, fell_back in review_options(family, entry, kind, work_type, level):
-        if model_state(lines, family, printed_model(family, model), current, configured=configured) != "out":
-            return model, fell_back
-    return None
-
-
-def install_labels(agent):
-    """The quota labels that speak for one install, or None for the whole family. A Claude install reads only its own
-    label (`claude`: `default` or `claude`; `claude<suffix>`: `<suffix>` or the full name). A Codex install has one
-    key (codex-installs.md): `codex` reads `default`, `codex<suffix>` reads `<suffix>` (`codexdefault` is reserved)."""
-    name = config.family_of(agent)
-    if name == "codex":
-        return ("default",) if agent == "codex" else (agent[len("codex"):],)
-    if name != "claude":
-        return None
-    return ("default", "claude") if agent == "claude" else (agent[len("claude"):], agent)
-
-
 def review_states(text, lines, kind, level=None, current=None, configured=None):
     """{family: state} for one review kind (`code-review`, `security-review`, ...): routing and the merge check's
     fallback evidence both read this (routing-resolver.md decisions 5 and 6).
@@ -753,9 +690,8 @@ def review_states(text, lines, kind, level=None, current=None, configured=None):
     states = {}
     for family in ORDER:
         if family == "antigravity" and "antigravity" in entries:
-            found = [model_state(lines, family, printed_model(family, model), current,
-                                 configured=configured.get(family))
-                     for model, _ in review_options(family, entries["antigravity"], kind, level=level)]
+            found = [model_state(lines, family, option.model, current, configured=configured.get(family))
+                     for option in run_choice.options("antigravity", entries["antigravity"], kind, level)]
             states[family] = min(found, key=quota_probe.STATES.index)
         elif family in ("claude", "codex") and any(config.family_of(a) == family for a in entries):
             # With a matrix in force a Claude or Codex family reviews only through its own matrix lines that fit the
@@ -793,8 +729,7 @@ def review_pools(text, family, kind, level=None):
     entries = matrix.agents if config.usable(matrix) else {}
     if family != "antigravity" or "antigravity" not in entries:
         return [None]
-    return [quota_pool(family, printed_model(family, model))
-            for model, _ in review_options(family, entries["antigravity"], kind + "-review", level=level)]
+    return [option.pool for option in run_choice.options(family, entries["antigravity"], kind + "-review", level)]
 
 
 def review_blocked(text, lines, kind, level=None, current=None):
@@ -802,9 +737,35 @@ def review_blocked(text, lines, kind, level=None, current=None):
     return {f for f, state in review_states(text, lines, kind, level, current).items() if state == "out"}
 
 
-def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), level=None, configured=None):
-    """Rows for each kind. `author` is one family or every author family (`author_families`); none of them reviews
-    independently. A family held back only by its weekly floor (`reserve`) reviews before the authors' own family."""
+class NoFallbackFamily(ValueError):
+    """No one author family can take every review that stays with the authors."""
+
+
+def family_run(found, family):
+    """The run of `found` (`run_choice.runs`) this family's review would be: the first install the picker lists, else the
+    first one held back only by its weekly floor; None without a matrix or an install that could take it."""
+    mine = [run for run in found if run.family == family]
+    return next((run for run in mine if run.drop is None), None) or next((run for run in mine if run.state == "reserve"), None)
+
+
+def one_run(code, security):
+    """Whether one run can be both reviews: the same install and the same model, whatever the effort. When neither model
+    comes from a pin, the table's security model runs both (owner decision, 04/12/2026)."""
+    if code is None or security is None:
+        return code is security
+    if code.agent != security.agent:
+        return False
+    return (run_choice.SUFFIX.sub("", code.model) == run_choice.SUFFIX.sub("", security.model)
+            or not (code.pinned or security.pinned))
+
+
+def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), level=None, configured=None, ranks=None,
+          dispatcher=None):
+    """Rows for each kind. `author` is one family or every author family (`author_families`). None of them reviews
+    independently, except through the install that holds that review's own role with a pinned model ranking above the
+    family's authors (`ranks` from `author_evidence`; docs/specs/higher-model-reviews.md part F): its row also names the
+    install, the model and the effort. A family held back only by its weekly floor (`reserve`) reviews before the
+    authors' own family."""
     authors = {author} if isinstance(author, str) else set(author)
     if not authors or authors - set(ORDER):
         raise ValueError("unverified author")
@@ -815,6 +776,21 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
     if not present:
         raise ValueError("no present family")
     roles, posting = config.read_roles(text), config.read_posting(text)
+    holders, listed = am.parse(text).roles if matrix == "valid" else {}, {}
+
+    def runs(kind, at):
+        if (kind, at) not in listed:
+            listed[kind, at] = run_choice.runs(text, quota_lines, kind + "-review", at, dispatcher=dispatcher, configured=configured)
+        return listed[kind, at]
+
+    def higher(kind):
+        """The run of this review role's own holder when it counts although its family wrote the change, else None."""
+        if level is None:
+            return None
+        run = next((run for run in runs(kind, level) if run.agent == holders.get(kind + "-review")), None)
+        held = run is not None and run.drop is None and run.pinned and run.family in authors and run.family in present
+        return run if held and higher_model(run.family, run.model, ranks) else None
+
     def choose(kind):
         # A ui review (ui-review-gate) goes to its own role's owner when that family is available, else it is
         # routed as a code review (owner decision, 28/11/2026).
@@ -844,13 +820,32 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
         raise ValueError("no available family")
     # The low-risk lane folded into the docs kind (docs/specs/review-kinds.md decision 6): `lane` is one docs review.
     kinds = ("docs",) if lane else kinds
-    picks = {kind: choose(kind) for kind in kinds}
-    combined = set(picks) == {"code", "security"} and picks["code"][0] == picks["security"][0]
+    own = {kind: run for kind in kinds if (run := higher(kind))}
+    picks = {kind: (own[kind].family, "assigned-higher-model") if kind in own else choose(kind) for kind in kinds}
+    if any(reason == "same-family" for _, reason in picks.values()):
+        # The merge check accepts one fallback family for the whole pull request and no higher-model review beside it, so
+        # every kind that stays with an author family becomes the fallback of one family with quota for all of them.
+        staying = [kind for kind in kinds if picks[kind][1] in ("same-family", "assigned-higher-model")]
+        states = [review_states(text, quota_lines, kind + "-review", level, configured=configured) for kind in staying]
+        usable = [f for f in ORDER if f in authors and f in present and all(state[f] != "out" for state in states)]
+        usable.sort(key=lambda f: any(state[f] == "reserve" for state in states))
+        if not usable:
+            raise NoFallbackFamily(", ".join(staying))
+        own = {}
+        picks.update({kind: (usable[0], "same-family") for kind in staying})
+    combined = {"code", "security"} <= set(picks) and picks["code"][0] == picks["security"][0]
+    if combined:
+        # Without a level one run must do at every level, because a pin may hold at some of them only.
+        family = picks["code"][0]
+        combined = all(one_run(family_run(runs("code", at), family), family_run(runs("security", at), family))
+                       for at in ([level] if level else range(1, 6)))
     rows = []
     for kind in kinds:
         family, reason = picks[kind]
-        reason += "-one-run-two-comments" if combined else ""
-        rows.append((family, FORMS[family], reason))
+        both = combined and kind in ("code", "security")
+        reason += "-one-run-two-comments" if both else ""
+        run = own.get("security" if both else kind)
+        rows.append((family, FORMS[family], reason) + ((run.agent, run.model, f"effort={run.effort}") if run else ()))
     return rows
 
 
@@ -912,15 +907,27 @@ def build_packet(checkout, base, head, criteria, decisions, known_consumers):
             "acceptance_criteria": criteria, "decisions": decisions}
 
 
+def kind_list(value):
+    """`--kind`: one kind, `both` (code and security) or a comma list of distinct kinds, in the order rows are printed."""
+    names = ["code", "security"] if value == "both" else value.split(",")
+    if not set(names) <= set(KINDS) or len(set(names)) != len(names):
+        raise argparse.ArgumentTypeError("one or more of " + ", ".join(KINDS) + ", or both")
+    return tuple(kind for kind in KINDS if kind in names)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--kind", choices=("code", "security", "both", "ui", "docs"), default="both",
-                        help="ui and docs route to the ui-review and docs-review roles, else as a code review")
+    parser.add_argument("--kind", type=kind_list, default="both",
+                        help="every review kind the pull request needs, as a comma list (code,security,ui); both is code and "
+                             "security; ui and docs route to the ui-review and docs-review roles, else as a code review")
     parser.add_argument("--base", help="reviewed base ref; missing base cannot route")
     parser.add_argument("--lane", action="store_true", help="alias of --kind docs (the former low-risk lane)")
     parser.add_argument("--security-trigger", action="store_true")
     parser.add_argument("--level", type=int, choices=range(1, 6),
-                        help="the reviewed work's level; picks the model of a level-bound `models` rule")
+                        help="the reviewed work's level; picks the model of a level-bound `models` rule, and without it no "
+                             "review stays with a higher model of the author's family")
+    parser.add_argument("--coordinator", choices=config.FAMILIES,
+                        help="the agent dispatching, as in route_pick.py; default: the one recorded on this machine")
     parser.add_argument("--pr", help="pull request number for the rework round cap")
     parser.add_argument("--repo", help="owner/name of the repository for --pr")
     parser.add_argument("--owner-scope", choices=("delta", "bar"), help="owner's decision to continue at the round cap")
@@ -943,13 +950,16 @@ def main(argv=None):
             if count >= limit and args.owner_scope is None:
                 print(f"round cap: {count}/{limit}")
                 return 1
-        rows = route(author_families(Path.cwd(), base=args.base), text, quota_probe.status_lines(),
-                     lane=args.lane, kinds=("code", "security") if args.kind == "both" else (args.kind,),
-                     level=args.level, configured=quota_probe.configured_labels())
+        authors, ranks = author_evidence(Path.cwd(), base=args.base)
+        rows = route(authors, text, quota_probe.status_lines(), lane=args.lane, kinds=args.kind, level=args.level,
+                     configured=quota_probe.configured_labels(), ranks=ranks, dispatcher=args.coordinator)
         scope = f"-scope={args.owner_scope}" if args.owner_scope else ""
         for row in rows:
-            print(" ".join(row) + scope)
+            print(" ".join((*row[:2], row[2] + scope, *row[3:])))
         return 1 if args.security_trigger and any("same-family" in row[2] for row in rows) else 0
+    except NoFallbackFamily as error:
+        print(f"no one author family has quota for every same-family review: {error}; dispatch nothing", file=sys.stderr)
+        return 2
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, UnicodeError, struct.error, zlib.error,
             review_pr.Unknown):
         return 2

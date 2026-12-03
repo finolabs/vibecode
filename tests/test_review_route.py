@@ -60,15 +60,16 @@ def matrix(judge="host", **roles):
 
 class ReviewConfigTest(unittest.TestCase):
     def test_owned_script_copies_match(self):
-        for name in ("review_route.py", "review_config.py", "post_review.py", "git_metadata.py", "data_root.py", "quota_probe.py"):
+        for name in ("review_route.py", "run_choice.py", "review_config.py", "post_review.py", "git_metadata.py", "data_root.py",
+                     "quota_probe.py"):
             expected = (ROOT / "scripts" / name).read_bytes()
-            skills = ("delegate", "review-gate") if name in {"review_route.py", "review_config.py", "git_metadata.py"} else ("review-gate",)
+            skills = ("delegate", "review-gate") if name in {"review_route.py", "run_choice.py", "review_config.py", "git_metadata.py"} else ("review-gate",)
             for skill in skills:
                 self.assertEqual((ROOT / "skills" / skill / "scripts" / name).read_bytes(), expected)
 
     def test_review_copy_inventory_is_complete_and_listed_in_ci(self):
         ci = (ROOT / ".github/workflows/validate.yml").read_text()
-        for name in ("review_route.py", "review_config.py", "post_review.py", "git_metadata.py"):
+        for name in ("review_route.py", "run_choice.py", "review_config.py", "post_review.py", "git_metadata.py"):
             skills = ("delegate", "review-gate") if name != "post_review.py" else ("review-gate",)
             if name == "git_metadata.py":  # project_store's identity resolver needs it beside every copy
                 skills += ("checks", "setup", "status")
@@ -460,6 +461,161 @@ class ModelQuotaTest(unittest.TestCase):
             route.route("claude", host() + owner().replace("for code-review", "for reviewing"), [])
 
 
+OPUS = {"claude": (3, True)}
+
+
+class HigherModelRouteTest(unittest.TestCase):
+    """docs/specs/higher-model-reviews.md part F: a review role held by a higher model of the author's family."""
+
+    FABLE = "claude-fable-5-2 for code-review, security-review, levels 4-5"
+
+    def matrix(self, *lines):
+        return "## Assignment matrix\n\n- Consent: yes (2026-12-04)\n- Judge: host\n" + "".join(f"- {x}\n" for x in lines)
+
+    def work(self, rules=FABLE, roles="code-review, security-review", *more):
+        more = more or ("codex: levels 1-5; roles ui-review, docs-review",)
+        return host(("claude", "codex")) + self.matrix(
+            "claude: levels 1-5", f"claudework: levels 1-5; models {rules}; roles {roles}", *more)
+
+    def quota(self, agent, label, percent, pool="week-all", floor=""):
+        now = qp.now()
+        return (f"Quota {agent}/{label}: measured {qp.stamp(now)}; {pool} weekly: {percent}% remaining, "
+                f"resets {qp.stamp(now + timedelta(days=2))}{floor}")
+
+    def pick(self, text, lines=(), author="claude", ranks=OPUS, level=4, kinds=("code", "security"), **more):
+        return route.route(author, text, list(lines), ranks=ranks, level=level, kinds=kinds, **more)
+
+    def test_the_holder_stays_and_the_row_names_its_run(self):
+        row = ("claude", "agent", "assigned-higher-model-one-run-two-comments", "claudework", "claude-fable-5-2", "effort=medium")
+        self.assertEqual(self.pick(self.work()), [row, row])
+        self.assertEqual(self.pick(self.work(), kinds=("code",)), [row[:2] + ("assigned-higher-model",) + row[3:]])
+        # No reading is unknown, which excludes nothing; the default install's quota says nothing about the holder.
+        self.assertEqual(self.pick(self.work(), [self.quota("claude", "default", 2)]), [row, row])
+        # Fable counts without complete evidence of the author's model, unless it wrote part of the change.
+        self.assertEqual(self.pick(self.work(), ranks={"claude": (0, False)}), [row, row])
+
+    def test_every_missing_condition_goes_to_another_family(self):
+        reach = ("\n## Coordinators and reach\n\n| Coordinator | Claude Code | Codex | Antigravity |\n| --- | --- | --- | --- |\n"
+                 "| Codex | no | — | yes |\n\n")
+        text = self.work()
+        cases = {
+            "no level": (text, {"level": None}), "level without the rule": (text, {"level": 3}),
+            "below the model's level": (self.work("claude-fable-5-2 for code-review, security-review"), {"level": 3}),
+            "out of quota": (text, {"lines": [self.quota("claude", "work", 2)]}),
+            "below its floor": (text, {"lines": [self.quota("claude", "work", 12, floor="; weekly floor 20%")]}),
+            "same rank": (text, {"ranks": {"claude": (4, True)}}), "no evidence and no Fable": (
+                self.work("claude-opus-5-5 for code-review, security-review"), {"ranks": {"claude": (0, False)}}),
+            "an alias": (self.work("fable for code-review, security-review"), {}),
+            "no pin": (host(("claude", "codex")) + self.matrix("claude: levels 1-5; roles code-review, security-review",
+                                                               "codex: levels 1-5"), {"ranks": {"claude": (2, True)}}),
+            "not the holder": (self.work(self.FABLE, "navigator", "codex: levels 1-5; roles code-review, security-review"), {}),
+            "line outside the level": (text.replace("claudework: levels 1-5", "claudework: levels 1-3"), {}),
+            "unreachable": (text + reach, {"dispatcher": "codex"}),
+        }
+        for name, (text, more) in cases.items():
+            with self.subTest(name):
+                rows = self.pick(text, **more)
+                self.assertEqual({(len(r), r[0], "higher" in r[2]) for r in rows}, {(3, "codex", False)}, rows)
+        # The picker replaces an excluded pin by a lower cell, so the holder would not run a higher model.
+        astra = host(("claude", "codex")) + self.matrix("claude: levels 1-5", "codex: levels 1-5; models gpt-6-astra for "
+                                                        "code-review, security-review; roles code-review, security-review")
+        self.assertEqual({r[0] for r in self.pick(astra, author="codex", ranks={"codex": (3, True)})}, {"claude"})
+        real = astra.replace("gpt-6-astra", "gpt-6.2-astra")
+        self.assertEqual(self.pick(real, author="codex", ranks={"codex": (3, True)})[0][3:], ("codex", "gpt-6.2-astra", "effort=high"))
+
+    def test_docs_and_ui_never_take_the_code_role_s_exception(self):
+        for more in (("codex: levels 1-5; roles ui-review, docs-review",), ("codex: levels 1-5",)):
+            for kind in ("docs", "ui"):
+                with self.subTest(more=more, kind=kind):
+                    self.assertEqual(self.pick(self.work(self.FABLE, "code-review, security-review", *more), kinds=(kind,))[0][0], "codex")
+        own = self.work("claude-fable-5-2 for ui-review", "ui-review", "codex: levels 1-5; roles code-review, security-review")
+        self.assertEqual(self.pick(own, kinds=("code", "ui")), [
+            ("codex", "headless", "assigned"),
+            ("claude", "agent", "assigned-higher-model", "claudework", "claude-fable-5-2", "effort=high")])
+
+    def test_one_run_needs_one_install_and_one_model(self):
+        both = "claude-mythos-5-2 for security-review, levels 5-5 | " + self.FABLE
+        rows = self.pick(self.work(both), level=5)
+        self.assertEqual([r[2:5] for r in rows], [("assigned-higher-model", "claudework", "claude-fable-5-2"),
+                                                  ("assigned-higher-model", "claudework", "claude-mythos-5-2")])
+        self.assertTrue(all(r[2].endswith("two-comments") for r in self.pick(self.work(both), level=4)))
+        # A Codex author: two Claude lines with their own pins, then one line with two pins, are two runs.
+        split = host(("claude", "codex")) + self.matrix(
+            "claude: levels 1-5; models claude-sonnet-5-5 for code-review; roles code-review",
+            "claudework: levels 1-5; models claude-opus-5-5 for security-review; roles security-review", "codex: levels 1-5")
+        line = host(("claude", "codex")) + self.matrix("claude: levels 1-5; models claude-sonnet-5-5 for code-review | claude-opus-5-5 "
+                                                       "for security-review, levels 4-5; roles code-review, security-review")
+        for text in (split, line):
+            for level in (None, 4):
+                rows = self.pick(text, author="codex", ranks={}, level=level)
+                self.assertEqual(rows, [("claude", "agent", "assigned")] * 2)
+        self.assertEqual(self.pick(line, author="codex", ranks={}, level=3)[0][2], "assigned-one-run-two-comments")
+        # Without a pin the table's two models stay one run (owner decision, 04/12/2026).
+        plain = host(("claude", "codex")) + self.matrix("codex: levels 1-5; roles code-review, security-review")
+        for level in (None, 1, 2, 3, 4, 5):
+            self.assertEqual(self.pick(plain, level=level), [("codex", "headless", "assigned-one-run-two-comments")] * 2)
+
+    def test_a_fallback_names_one_family_for_every_kind(self):
+        alone = self.work(self.FABLE, "code-review, security-review", "codex: levels 1-5; roles ui-review")
+        spent = [self.quota("codex", "default", 2, "codex")]
+        rows = self.pick(alone, spent, kinds=("code", "security", "ui"))
+        self.assertEqual([(r[0], r[2].split("-one")[0]) for r in rows], [("claude", "same-family")] * 3)
+        self.assertEqual({len(r) for r in rows}, {3})
+        # Two author families, one kind on a higher pin: one family takes them all, whichever had a role.
+        ranks = {"claude": (4, True), "codex": (3, True)}
+        two = host(("claude", "codex")) + self.matrix(
+            "claude: levels 1-5; roles security-review", "codex: levels 1-5; models gpt-6.2-astra for code-review; roles code-review")
+        rows = self.pick(two, author=("claude", "codex"), ranks=ranks)
+        self.assertEqual({(r[0], len(r)) for r in rows}, {("claude", 3)})
+        self.assertEqual({r[0] for r in self.pick(two, [self.quota("claude", "default", 2)], author=("claude", "codex"), ranks=ranks)},
+                         {"codex"})
+
+    def test_no_single_fallback_family_stops_before_dispatch(self):
+        # Antigravity wrote the change alone: its code pool has quota, the pool its UI pin spends has none.
+        now = qp.now()
+        text = host(("claude", "antigravity")) + self.matrix(
+            "claude: levels 1-5", "antigravity: levels 1-5; models claude-opus-5-5 for ui-review; roles code-review, security-review")
+        reset = qp.stamp(now + timedelta(hours=1))
+        lines = [f"Quota agy/default: measured {qp.stamp(now)}; claude-gpt 5h: 2% remaining, resets {reset}; "
+                 f"gemini 5h: 80% remaining, resets {reset}", self.quota("claude", "default", 2)]
+        self.assertEqual({r[2] for r in self.pick(text, lines, author="antigravity")}, {"same-family-one-run-two-comments"})
+        with self.assertRaises(route.NoFallbackFamily):
+            self.pick(text, lines, author="antigravity", kinds=("code", "security", "ui"))
+        # With Claude an author too and back in quota, it takes all three.
+        rows = self.pick(text, lines[:1], author=("claude", "antigravity"), kinds=("code", "security", "ui"))
+        self.assertEqual({r[0] for r in rows}, {"claude"})
+
+    def test_the_router_names_the_run_the_picker_prints(self):
+        """F1: whatever the pin, the family's run is the first line the picker prints for it."""
+        sys.path.insert(0, str(ROOT / "skills/delegate/scripts"))
+        import route_pick
+        pins = ("", "; model claude-opus-5-5", "; model fable", "; model gpt-6-luna", "; model gpt-6-astra", "; model gpt-6.2-astra",
+                "; model gemini-4-argon-high", "; models claude-fable-5-2 for {}, levels 4-5")
+        for family in ("claude", "codex", "antigravity"):
+            for kind in ("code", "security", "docs", "ui"):
+                for pin in pins:
+                    for level in range(1, 6):
+                        role = kind + "-review"
+                        text = host() + self.matrix(f"{family}: levels 1-5{pin.format(role)}; roles {role}", "zcode: levels 1-5")
+                        run = route.family_run(route.run_choice.runs(text, [], role, level), family)
+                        found = route_pick.lines(route_pick.pick(text, None, level, kind=role))[0].split()
+                        self.assertEqual([run.agent, run.model, f"effort={run.effort}"], found[:3])
+                        if family == "antigravity":
+                            self.assertEqual(route.review_pools(text, family, kind, level), [run.pool])
+                            self.assertEqual(run.pool, route.quota_pool(family, found[1]))
+
+    def test_fallback_evidence_reads_the_pool_of_the_replaced_pin(self):
+        text = host() + self.matrix("codex: levels 1-5", "antigravity: levels 1-5; models gpt-6-luna for code-review; roles code-review")
+        for level in (None, 1, 5):
+            self.assertEqual(route.review_pools(text, "antigravity", "code", level), ["gemini"])
+
+    def test_every_antigravity_review_cell_reads_one_pool(self):
+        # `options` reads a cell as level 3 when the level is unknown.
+        for kind in ("code-review", "security-review", "docs-review", "ui-review"):
+            self.assertEqual({route.quota_pool("antigravity", model) for model, _ in
+                              route.run_choice.MATRIX[kind]["antigravity"].values()}, {"gemini"})
+
+
 class SharedQuotaTest(unittest.TestCase):
     """docs/specs/routing-resolver.md: one quota decision for routing and the merge check's fallback evidence."""
 
@@ -519,7 +675,6 @@ class SharedQuotaTest(unittest.TestCase):
         self.assertTrue(route.model_blocked(partly, "antigravity", "gemini-4-argon-high"))
         spent = agy(argon=3, gemini=2, claude_gpt=1)
         self.assertTrue(route.model_blocked(spent, "antigravity", "app"))
-        self.assertEqual(route.printed_model("antigravity", "app"), "app")
         # The implementation picker reaches the same answer for the same reading.
         sys.path.insert(0, str(ROOT / "skills/delegate/scripts"))
         import route_pick
@@ -1101,6 +1256,29 @@ class LocalEvidenceTest(unittest.TestCase):
              contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             route.main(["--base", self.first, "--level", "9"])
 
+    def test_kind_list_and_scope_on_a_higher_model_row(self):
+        dr.write_data("host.md", host().encode())
+        def run(*args):
+            with mock.patch.object(route.Path, "cwd", return_value=self.checkout), \
+                    contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+                try:
+                    code = route.main(["--base", self.first, *args])
+                except SystemExit as stop:
+                    code = stop.code
+            return code, out.getvalue().splitlines(), err.getvalue()
+        self.assertEqual(run("--kind", "ui,security,code")[1], ["claude agent capability-one-run-two-comments"] * 2 + ["claude agent capability"])
+        for value in ("code,code", "code,other", "", "both,ui"):
+            self.assertEqual(run("--kind", value)[0], 2)
+        row = ("codex", "headless", "assigned-higher-model", "codex", "gpt-6.2-astra", "effort=high")
+        with mock.patch.object(route, "route", return_value=[row]) as routed:
+            code, lines, _ = run("--kind", "code", "--security-trigger", "--level", "4", "--coordinator", "codex")
+        self.assertEqual((code, lines), (0, [" ".join(row)]))
+        self.assertEqual((routed.call_args.kwargs["dispatcher"], set(routed.call_args.kwargs["ranks"])), ("codex", {"codex"}))
+        with mock.patch.object(route, "route", side_effect=route.NoFallbackFamily("code, ui")):
+            code, lines, err = run("--kind", "code,ui")
+        self.assertEqual((code, lines), (2, []))
+        self.assertIn("dispatch nothing", err)
+
     def test_invalid_lane_and_missing_config_fail_without_output(self):
         output = io.StringIO()
         with mock.patch.object(route.Path, "cwd", return_value=self.checkout), contextlib.redirect_stdout(output):
@@ -1122,7 +1300,7 @@ class RoundCapTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         account(self, Path(folder.name) / "account")
-        authors = mock.patch.object(route, "author_families", return_value={"codex"})
+        authors = mock.patch.object(route, "author_evidence", return_value=(("codex",), {"codex": (3, True)}))
         authors.start()
         self.addCleanup(authors.stop)
         self.args = ["--base", HEAD, "--kind", "code", "--pr", "7", "--repo", "owner/demo"]
