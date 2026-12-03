@@ -36,11 +36,11 @@ class EndedLineTest(unittest.TestCase):
         self.logs = base / 'logs'
         self.source = {'PATH': os.defpath, 'HOME': str(self.home), 'LANG': 'C', 'TMPDIR': str(base)}
 
-    def run_wrapper(self, child, dispatch=DISPATCH, prefix=()):
+    def run_wrapper(self, child, dispatch=DISPATCH, prefix=(), family='codex'):
         source = dict(self.source)
         if dispatch is not None:
             source['FNL_DISPATCH_ID'] = dispatch
-        argv = ['delegate_env.py', '--family', 'codex', '--', *prefix, sys.executable, '-I', '-c', child, MARKER]
+        argv = ['delegate_env.py', '--family', family, '--', *prefix, sys.executable, '-I', '-c', child, MARKER]
         with mock.patch.dict(os.environ, source, clear=True), mock.patch.object(sys, 'argv', argv), \
                 mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs):
             return delegate_env.main()
@@ -73,6 +73,28 @@ class EndedLineTest(unittest.TestCase):
             for fd in (saved, read_end, write_end):
                 os.close(fd)
         self.assertEqual(code, 0)
+
+    def test_only_an_antigravity_child_reads_a_brief_file_from_stdin(self):
+        # The `agybird` runner takes its brief from stdin and stops without one.
+        brief = self.home / 'brief.md'
+        brief.write_text('brief')
+        child = 'import sys; sys.exit(0 if sys.stdin.read() == "brief" else 7)'
+        saved = os.dup(0)
+        try:
+            for family, code in (('antigravity', 0), ('codex', 7)):
+                with self.subTest(family), open(brief) as file:
+                    os.dup2(file.fileno(), 0)
+                    self.assertEqual(self.run_wrapper(child, family=family), code)
+            read_end, write_end = os.pipe()
+            os.dup2(read_end, 0)
+            os.close(read_end)
+            try:
+                self.assertEqual(self.run_wrapper(child, family='antigravity'), 7)  # an open pipe stays closed
+            finally:
+                os.close(write_end)
+        finally:
+            os.dup2(saved, 0)
+            os.close(saved)
 
     def test_a_signal_terminated_child_records_its_negative_code(self):
         code = self.run_wrapper('import os, signal; os.kill(os.getpid(), signal.SIGTERM)')
