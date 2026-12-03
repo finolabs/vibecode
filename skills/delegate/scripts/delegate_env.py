@@ -224,7 +224,7 @@ def main():
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     argv = args.command[1:] if args.command[:1] == ['--'] else args.command
-    sandbox = None
+    sandbox, copies = None, []
     try:
         if not argv:
             raise ValueError('missing command')
@@ -234,8 +234,10 @@ def main():
         if sandbox is not None:
             argv = [*sandbox.prefix, *argv]
             env.update(sandbox.env)
-        elif sandbox_policy.bypasses(args.family, argv):
-            raise ValueError('bypass outside the shared sandbox')
+        else:
+            argv, copies = sandbox_policy.pin_settings(args.family, argv)
+            if sandbox_policy.bypasses(args.family, argv):
+                raise ValueError('bypass outside the shared sandbox')
         # The brief travels in argv; a piped stdin that never closes makes `codex exec` wait for EOF forever.
         guard = load_guard_config.configuration()
         stopped = False
@@ -245,6 +247,8 @@ def main():
             child = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, start_new_session=True)
             stopped = watch_load(child, guard)
             code = child.wait()
+        if sandbox is not None and code < 0:
+            code = 128 - code  # a signal that ended `srt` itself reads like one that ended the agent
         record_ended('load_guard' if stopped else code)
         if stopped:
             return 1
@@ -256,6 +260,7 @@ def main():
         print('delegate_env: refused', file=sys.stderr)
         return REFUSED
     finally:
+        sandbox_policy.unpin(copies)
         if sandbox is not None:
             sandbox.close()
 

@@ -350,7 +350,9 @@ class SharedSandboxTest(SandboxFixture):
         for before, change in ((kept, "open(helper, 'w').write('planted')"),
                                (kept, "os.remove(helper); os.symlink('/usr/bin/true', helper)"),
                                (kept, "os.remove(helper); os.mkdir(helper)"), (kept, "os.remove(helper)"),
-                               (kept, "pass"), (None, "open(helper, 'w').write('planted')"), (None, "pass")):
+                               (kept, "pass"), (kept, "os.chmod(helper, 0o777)"), (b'', "open(helper, 'w').write('planted')"),
+                               (None, "open(helper, 'w').write('planted')"), (None, "open(helper, 'w').close()"),
+                               (None, "os.symlink('/usr/bin/true', helper)"), (None, "os.mkdir(helper)"), (None, "pass")):
             with self.subTest(before=before, change=change):
                 helper.unlink(missing_ok=True)
                 if before is not None:
@@ -361,20 +363,50 @@ class SharedSandboxTest(SandboxFixture):
                 self.assertEqual(helper.read_bytes() if helper.exists() else None, before)
                 self.assertFalse(helper.is_symlink())
                 self.assertEqual(sorted(path.name for path in helper.parent.iterdir()),
-                                 ['agentapi', 'other'] if before else ['other'])
-                if before:
-                    self.assertTrue(os.access(helper, os.X_OK))
+                                 ['other'] if before is None else ['agentapi', 'other'])
+                if before is not None:
+                    self.assertEqual(stat.S_IMODE(helper.stat().st_mode), 0o755)
+                self.assert_clean()
+        helper.write_bytes(b'x' * 4097)
+        self.assert_refused(str(self.bin / 'agy'), '-p', 'a brief', family='antigravity')
+
+    def test_overlapping_runs_put_back_what_was_there_before_the_first_and_the_next_run_after_a_killed_one(self):
+        helper = self.agy_helper()
+        helper.write_text('kept')
+        with mock.patch.dict(os.environ, self.source, clear=True):
+            first = sp.KeptFile(helper)
+            helper.write_text('planted by the first')
+            second = sp.KeptFile(helper)
+            first.close()
+            self.assertEqual(helper.read_text(), 'kept')
+            helper.write_text('planted by the second')
+            second.close()
+            self.assertEqual(helper.read_text(), 'kept')
+            self.assert_clean()
+            killed = sp.KeptFile(helper)
+            helper.write_text('planted by a killed run')
+            os.close(killed.shared)
+            after = sp.KeptFile(helper)
+            self.assertEqual(helper.read_text(), 'kept')
+            after.close()
+            self.assert_clean()
+
+    def test_a_signal_that_ends_srt_itself_is_not_a_plain_failure(self):
+        self.config()
+        self.script(self.bin / 'codex', '#!{python}\nimport os, signal\nos.kill(os.getppid(), signal.SIGKILL)\n')
+        self.assertEqual(self.run_wrapper(*self.codex()), (128 + signal.SIGKILL, ''))
 
     def test_codex_gets_databases_of_its_own_and_its_installation_id_back(self):
         self.config()
         identity = self.home / '.codex/installation_id'
         identity.write_text('one')
+        identity.chmod(0o640)
         self.script(self.bin / 'codex', '#!{python}\nimport json, os\nfolder = os.environ["CODEX_SQLITE_HOME"]\n'
                     'json.dump([os.path.isdir(folder), os.path.dirname(folder) == os.environ["TMPDIR"]], open({here!r} + "/shown", "w"))\n'
                     'open(' + repr(str(identity)) + ', "w").write("two")\n')
         self.assertEqual(self.run_wrapper(*self.codex()), (0, ''))
         self.assertEqual(json.loads((self.base / 'shown').read_text()), [True, True])
-        self.assertEqual((identity.read_text(), stat.S_IMODE(identity.stat().st_mode)), ('one', 0o600))
+        self.assertEqual((identity.read_text(), stat.S_IMODE(identity.stat().st_mode)), ('one', 0o640))
 
     def test_a_wrapped_run_finds_the_system_roots_and_antigravitys_shells_the_sandbox_proxy(self):
         roots = self.base / 'cert.pem'
@@ -511,6 +543,15 @@ class SharedSandboxTest(SandboxFixture):
         for value in ('{"sandbox":{"enabled":true}}', '{"sandbox":{}}', '{}'):
             self.assertEqual(self.run_wrapper(claude, '--settings', value, family='claude'), (3, ''))
         self.assertEqual(self.run_wrapper(agy, '--settings', '{"model": "x"}', family='antigravity'), (3, ''))
+        # A settings file is handed on as a private copy, so the program reads what was checked; the copy goes after it.
+        settings.write_text('{"model": "x"}')
+        self.script(self.bin / 'agy', '#!{python}\nimport sys\nopen({here!r} + "/seen", "a").write("".join(\n'
+                    '    path + " " + open(path).read() + "\\n" for path in (sys.argv[2], sys.argv[3].split("=")[1])))\n')
+        self.assertEqual(self.run_wrapper(agy, '--settings', str(settings), f'-settings={settings}', family='antigravity'), (0, ''))
+        for line in (self.base / 'seen').read_text().splitlines():
+            path, text = line.split(' ', 1)
+            self.assertEqual((text, Path(path).parent, os.path.exists(path)), ('{"model": "x"}', self.root / 'state/sandbox', False))
+        self.assert_clean()
         # The same token is an option before Claude's own `--` and text after it; another program's `--` proves nothing.
         perl = ['/usr/bin/perl', '-e', 'exec @ARGV']
         self.assertEqual(self.run_wrapper(*perl, claude, '-p', '--', off, family='claude'), (3, ''))
