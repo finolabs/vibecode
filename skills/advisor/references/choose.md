@@ -8,7 +8,7 @@ Use this mode only for rung 3 of `afk` "Decide", while an away lease is live. He
 2. Otherwise the agent named in the matrix role `advisor` (`## Assignment matrix` in the canonical host config; one agent at most).
 3. Otherwise contrast: a model family other than the one you run on, as in "Picking the advisor" of `SKILL.md`.
 
-Every pick must also fit these limits; a pick that does not is skipped, and the next step is tried (advisory, agent judgment; `afk.py check` reads only the credential floor and the guards, never the family or the model):
+Every pick must also fit these limits; a pick that does not is skipped, and the next step is tried (advisory, agent judgment; under a valid lease `afk.py check` judges a request by the credential floor and the guards, never by the family or the model):
 
 - Its family is among the lease's recorded Hosts and is not yours. It runs through that family's own command-line program. Never a subagent of your own host; a Claude model served through another host counts as Claude.
 - Its model is the family's frontier or strong tier in `delegate` `references/models.md`, the one the decision's difficulty needs, at `medium` effort; `high` only when the decision is very complex, and a frontier model with the reason in the dispatch line (owner decision, 30/11/2026). Nothing below strong: on Antigravity that is Hydrogen at `medium` or above, or a Claude model when you are not Claude; `gemini-4-hydrogen-low` is the fast tier. Choosing the model and passing the effort are advisory (agent judgment).

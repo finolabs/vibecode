@@ -1386,6 +1386,12 @@ class RoundCapTest(unittest.TestCase):
                     dr.write_data("host.md", (host() + configured).encode())
                     self.assertEqual(route.main(self.args + scope), code)
                     self.assertEqual(out.getvalue().splitlines(), [line])
+            # The cap answers before the base is looked at.
+            dr.write_data("host.md", host().encode())
+            bare = [word for index, word in enumerate(self.args) if "--base" not in self.args[max(index - 1, 0):index + 1]]
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(route.main(bare), 1)
+            self.assertEqual(out.getvalue(), "round cap: 2/2\n")
 
     def test_round_cap_refuses_to_route_with_a_full_comment_page(self):
         dr.write_data("host.md", host().encode())

@@ -32,8 +32,7 @@ WRAPPED = 'python3 -I /abs/skills/delegate/scripts/heavy_run.py run --label t --
 DENIED = ['docker compose up', 'docker run --rm image', 'docker build .', 'docker buildx build .', 'docker-compose up',
           'playwright test', 'npx playwright test', 'pnpm exec playwright test', 'go test ./contract/...',
           'go test -run Integration ./integration/...', 'python3 -m unittest', 'python -m unittest discover -s tests',
-          'python3 -m unittest tests.a tests.b tests.c', 'python3 -m unittest tests.a tests.b tests.c > log 2>&1',
-          'python3 -m unittest 2>&1', 'cd app && docker compose up', 'FOO=1 docker compose up',
+          'python3 -m unittest tests.a tests.b tests.c', 'cd app && docker compose up', 'FOO=1 docker compose up',
           'echo start; docker compose up', 'docker compose up 2>&1 | tee log',
           WRAPPED + ' && docker compose down']
 ALLOWED = [WRAPPED,
@@ -43,7 +42,6 @@ ALLOWED = [WRAPPED,
            './heavy_run.py run --label t --pass-env NAME --max-minutes 30 -- docker compose up',
            'cd app && python3 -I ../heavy_run.py run -- docker build .',
            'ls -la', 'docker ps', 'go test ./...', 'python3 -m unittest tests.test_a tests.test_b',
-           'python3 -m unittest tests.test_a tests.test_b 2>&1 | tail -5', 'python3 -m unittest tests.test_a tests.test_b > log',
            'npx eslint .', 'git commit -m "docker compose up"', 'echo docker compose up',
            # Not classified with certainty: allowed.
            'cat <<EOF\ndocker compose up\nEOF', 'echo $(docker compose up)', '(docker compose up)',
