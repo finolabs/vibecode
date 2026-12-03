@@ -190,11 +190,14 @@ class IndependentMergeTest(unittest.TestCase):
              patch.object(review_route, "posted_reviews", return_value={(5, "claude"): (None, "r1")}) as posted, \
              patch.object(review_route, "route", side_effect=AssertionError("routing is not evidence")), \
              patch.object(review_route, "review_states", side_effect=AssertionError("quota is not evidence")):
-            self.assertEqual(mc.independent_families(data), {"authors": ("codex",), "posted": {"claude"},
-                                                             "reviews": {(5, "claude"): (None, "r1")}})
+            answer = mc.independent_families(data)
+            reviews_at = answer.pop("reviews_at")
+            self.assertEqual(answer, {"authors": ("codex",), "posted": {"claude"}, "reviews": {(5, "claude"): (None, "r1")}})
             self.assertEqual(authors.call_args.kwargs, dict(base=BASE, head=HEAD))
             self.assertEqual(authors.call_args.args[1], "SNAPSHOT")
             posted.assert_called_once_with(HEAD, "SNAPSHOT")
+            reviews_at(OLD)  # a carried marker reads the same snapshot at the head it names
+            posted.assert_called_with(OLD, "SNAPSHOT")
         with patch.object(review_route, "author_families", side_effect=ValueError("unverified ledger author")):
             self.assertIsNone(mc.independent_families(data))
         for answer in ((), ("gemini",)):

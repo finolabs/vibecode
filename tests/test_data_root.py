@@ -430,6 +430,12 @@ class DataRootCopiesTest(unittest.TestCase):
                 for node in ast.parse(source).body:
                     if isinstance(node, ast.FunctionDef) and node.name == "parse_section":
                         allowed.update(range(node.lineno, node.end_lineno + 1))
+            if path.name == "review_carry.py":
+                # An empty git repository that lasts one check and holds no plugin data (review-carry.md E).
+                for node in ast.parse(source).body:
+                    if (isinstance(node, ast.FunctionDef) and node.name == "carried_heads"
+                            or isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names)):
+                        allowed.update(range(node.lineno, node.end_lineno + 1))
             for line, text in enumerate(source.splitlines(), 1):
                 if re.search(r"\.finolabs/vibecode|FNL_STATE_DIR|\btempfile\b", text) and line not in allowed:
                     bad.append((str(path.relative_to(ROOT)), line))

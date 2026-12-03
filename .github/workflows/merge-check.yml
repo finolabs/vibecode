@@ -3,8 +3,8 @@ name: Merge check
 # Posts the review gate's merge check (skills/review-gate/scripts/merge_check.py) as the
 # commit status `merge-check` on a pull request's head, so the main branch ruleset can
 # require it. Every trigger here runs the workflow and the script from the default
-# branch: no pull request code is checked out or run, and pull request text is read
-# only by merge_check.py, as data.
+# branch: no pull request code is checked out or run (its commits are fetched as objects,
+# to compare base merges), and pull request text is read only by merge_check.py, as data.
 
 on:
   pull_request_target:
@@ -40,6 +40,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0 # review carry compares base merges with the base branch's history
           persist-credentials: false
       - name: Run the merge check and post its status
         env:
@@ -61,6 +62,9 @@ jobs:
               echo "pull request $number is not open; no status posted"
               continue
             fi
+            # The head's objects only, for review carry (review_carry.py): nothing of it is checked out or run.
+            # Without them the check still runs and no review carries.
+            git fetch --quiet --no-tags --no-recurse-submodules origin "refs/pull/$number/head" || echo "head objects not fetched"
             set +e
             output=$(python3 -I skills/review-gate/scripts/merge_check.py "$number" --repo "$REPO" --ci-context merge-check)
             code=$?
