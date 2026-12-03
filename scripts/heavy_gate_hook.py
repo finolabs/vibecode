@@ -167,11 +167,16 @@ def default_heavy(words):
         # Spec part B: `python3 -m unittest` or `python -m unittest` with no module name, `discover`, or more than two.
         if args[:2] != ['-m', 'unittest']:
             return False
+        import re
         rest, modules, index = args[2:], [], 0
         while index < len(rest):
             word = rest[index]
             if word in ('-k', '--durations', '-p', '-s', '-t'):
                 index += 2
+                continue
+            redirection = re.match(r'(?:[0-9]+|&)?[<>]+[&|]?(.*)', word)
+            if redirection:  # `2>&1` or `> file` is no module
+                index += 1 if redirection.group(1) else 2
                 continue
             if not word.startswith('-'):
                 modules.append(word)
