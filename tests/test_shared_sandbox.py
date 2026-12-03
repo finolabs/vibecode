@@ -78,7 +78,7 @@ class SharedSandboxTest(unittest.TestCase):
             (self.home / name).mkdir(mode=0o700)
         self.bin = self.base / 'bin'
         self.bin.mkdir()
-        for name in ('claude', 'codex', 'codexfinos', 'codexother', 'agy', 'runner'):
+        for name in ('claude', 'codex', 'codexfinos', 'codexother', 'agy', 'runner', 'node', 'agybird', 'agybird.mjs'):
             self.script(self.bin / name, FAKE_AGENT)
         for name in ('env', 'bash', 'bwrap', 'socat', 'rg'):
             self.script(self.bin / name, '#!{python}\n')
@@ -377,8 +377,14 @@ class SharedSandboxTest(unittest.TestCase):
         # A brief that only mentions the flag, and Claude settings that keep the sandbox, run as before.
         brief = f'explain {BYPASS}'
         self.assertEqual(self.run_wrapper(str(self.bin / 'codex'), 'exec', brief), (3, ''))
+        claude, off = str(self.bin / 'claude'), '--settings={"sandbox":{"enabled":1}}'
         for value in ('{"sandbox":{"enabled":true}}', '{"sandbox":{}}', '{}'):
-            self.assertEqual(self.run_wrapper(str(self.bin / 'claude'), '--settings', value, family='claude'), (3, ''))
+            self.assertEqual(self.run_wrapper(claude, '--settings', value, family='claude'), (3, ''))
+        # The same token is an option before Claude's own `--` and text after it; another program's `--` proves nothing.
+        perl = ['/usr/bin/perl', '-e', 'exec @ARGV']
+        self.assertEqual(self.run_wrapper(*perl, claude, '-p', '--', off, family='claude'), (3, ''))
+        for command in ([claude, '-p', off], [claude, '-p', off, '--', 'x'], ['/usr/bin/env', '--', claude, '-p', off]):
+            self.assertEqual(self.run_wrapper(*command, family='claude'), (125, 'delegate_env: refused\n'))
         self.config()
         self.policy(str(self.bin / 'codex'), 'exec', BYPASS, 'a brief')
 
@@ -423,7 +429,7 @@ class SharedSandboxTest(unittest.TestCase):
         self.assertEqual(self.rows('srt'), [])
 
     def test_a_task_text_that_looks_like_settings_is_left_alone(self):
-        command = [str(self.bin / 'runner'), '--via', 'desktop', '--', '--settings=the config file']
+        command = [str(self.bin / 'agybird'), '--via', 'desktop', '--', '--settings=the config file']
         for change in (lambda: None, self.config):
             change()
             self.assertEqual(self.run_wrapper(*command, family='antigravity'), (3, ''))
@@ -523,8 +529,9 @@ class SharedSandboxTest(unittest.TestCase):
 
     def test_the_antigravity_desktop_transport_and_zcode_are_never_wrapped(self):
         self.config()
-        runner = str(self.bin / 'runner')
+        runner, node = str(self.bin / 'agybird'), str(self.bin / 'node')
         for family, command in (('antigravity', [runner, '--via', 'desktop']),
+                                ('antigravity', ['/usr/bin/perl', '-e', 'exec @ARGV', node, runner + '.mjs', '--via', 'desktop']),
                                 ('antigravity', [runner, '--via=desktop', '--', '--via', 'cli']),
                                 ('zcode', [runner])):
             with self.subTest(command=command):
@@ -537,6 +544,16 @@ class SharedSandboxTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(self.run_wrapper(*command, family='antigravity'), (125, 'delegate_env: refused\n'))
         self.assertEqual(self.rows('srt'), [])
+        # Only the installed runner may start without the sandbox, never a program or a copy an earlier run could edit.
+        planted = self.worktree / 'agybird'
+        self.script(planted, FAKE_AGENT)
+        link = self.base / 'agybird'
+        link.symlink_to(planted)
+        for command in ([str(self.bin / 'runner')], [str(planted)], [str(link)], ['./agybird'], [node, str(planted)],
+                        [node, 'agybird'], [node, '-r', str(planted), runner], ['timeout', '--', '60', str(planted)]):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_wrapper(*command, '--via', 'desktop', family='antigravity'),
+                                 (125, 'delegate_env: refused\n'))
         self.policy(runner, '--via', 'cli', family='antigravity')
 
     # 7. Load guard

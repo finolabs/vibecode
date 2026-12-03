@@ -157,7 +157,8 @@ def configuration():
 
 def agent_command(argv):
     """The agent's own command line, its name first, behind the documented launch wrappers (a hard cap by `timeout` or
-    Perl, caffeinate, a zsh function); empty when there is none to see."""
+    Perl, caffeinate, a zsh function), up to its own `--`, since what follows is text; empty when there is none to
+    see."""
     rest = list(argv)
     while rest:
         name = Path(rest[0]).name
@@ -172,10 +173,29 @@ def agent_command(argv):
                 rest = rest[1:]  # the duration
         elif name == 'zsh' and rest[1:2] == ['-ic'] and len(rest) > 2:
             match = re.fullmatch(r'([A-Za-z0-9_-]+) "\$@"', rest[2])
-            return [match[1], *rest[4:]] if match else []
+            return until_text([match[1], *rest[4:]]) if match else []
         else:
-            return [name, *rest[1:]]
+            return until_text(rest)
     return []
+
+
+def until_text(command):
+    return command[:command.index('--')] if '--' in command else command
+
+
+def program_name(argv):
+    return next((Path(item).name for item in agent_command(argv)[:1]), None)
+
+
+def desktop_runner(command):
+    """Whether this is the installed agybird runner, started directly or by Node. A file in a git work tree could have
+    been written by an earlier run, and nothing confines the desktop transport."""
+    files = command[:2] if Path(command[0]).name == 'node' else command[:1]
+    if not Path(files[-1]).name.startswith('agybird'):
+        return False
+    found = [shutil.which(files[0]), *files[1:]]
+    return all(path and os.path.isabs(path) and not in_repository(path) and not in_repository(os.path.realpath(path))
+               for path in found)
 
 
 def values(argv, *names):
@@ -194,12 +214,10 @@ def covers(family, argv):
     if family != 'antigravity':
         return family in PROVIDER_HOSTS
     command = agent_command(argv)
-    if '--' in command:
-        command = command[:command.index('--')]  # what follows is text
     via = set(values(command, '--via'))
-    if command[:1] == ['agy'] or via == {'cli'}:
+    if program_name(argv) == 'agy' or via == {'cli'}:
         return True
-    if via == {'desktop'}:
+    if via == {'desktop'} and desktop_runner(command):
         return False
     raise ValueError('unknown transport')
 
@@ -227,14 +245,18 @@ def bypasses(family, argv):
         if Path(item).name in SHELLS and re.fullmatch(r'-[A-Za-z]*c', ''.join(argv[index + 1:index + 2])) \
                 and any(flag in text for text in argv[index + 2:index + 3] for flag in BYPASS):
             return True
-    return family == 'claude' and any(map(settings_bypass, values(argv, '--settings')))
+    if family != 'claude':
+        return False
+    if (program_name(argv) or '').startswith('claude'):
+        argv = agent_command(argv)  # the brief after its `--` is not an option
+    return any(map(settings_bypass, values(argv, '--settings')))
 
 
 def config_folder(family, argv, env, home):
     """The config folder this run uses: the explicit one, the default install's, or the one the quota config records
     for a `claude<suffix>` or `codex<suffix>` command. An unknown command has no folder, so the run is refused."""
     default = home / DEFAULT_FOLDER[family]
-    name = next(iter(agent_command(argv)), None)
+    name = program_name(argv)
     if family == 'antigravity':
         return default
     explicit = env.get({'claude': 'CLAUDE_CONFIG_DIR', 'codex': 'CODEX_HOME'}[family])
