@@ -31,6 +31,8 @@ MECHANICAL = {
     # The one lookup that sees HOME: the global ignore file, read with a fixed argv.
     ('worktree_sweep.py', 'excludes_file'): ("['git', 'config', '--global', '--null', '--path', '--get', 'core.excludesFile']", 'env'),
     ('worktree_sweep.py', 'run_gh'): ("['gh', *args]", 'env'),
+    # A fixed argv in an empty repository of its own, with an environment built from PATH alone (docs/specs/review-carry.md E).
+    ('review_carry.py', 'run'): ("['git', f'--git-dir={self.folder}', '-c', 'core.commitGraph=false', *argv]", 'self.env'),
     ('restore_point.py', 'run_git'): ("['git', '-c', 'core.quotePath=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-c', 'core.fsmonitor=false', *args]", 'env'),
 }
 OWN_ENV = {'quota_probe.py', 'agent_processes.py'}
