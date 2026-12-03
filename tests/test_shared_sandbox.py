@@ -717,6 +717,23 @@ class SharedSandboxTest(SandboxFixture):
                 sp.check_file(script, shared, [])
         self.assertEqual(sp.steps(f'{shared}/free/bin')[-1], f'{shared}/free/bin')
 
+    def test_a_link_of_another_user_in_a_code_folder_is_refused(self):
+        folder = self.base / 'package'
+        folder.mkdir()
+        (folder / 'real.mjs').write_text('')
+        link = folder / 'module.mjs'
+        link.symlink_to('real.mjs')
+        sp.check_tree(folder)
+        lstat = os.lstat
+
+        def seen(path, **kwargs):
+            fields = list(lstat(path, **kwargs))
+            if Path(path) == link:
+                fields[4] = os.getuid() + 1
+            return os.stat_result(fields)
+        with mock.patch.object(sp.os, 'lstat', side_effect=seen), self.assertRaises(ValueError):
+            sp.check_tree(folder)
+
     def test_a_folder_left_again_with_dots_still_counts(self):
         (self.base / 'run/sub').mkdir(parents=True)
         self.source['PATH'] = f'{self.base}/run/sub/../../bin:{self.source["PATH"]}'

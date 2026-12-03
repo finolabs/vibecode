@@ -124,6 +124,9 @@ def literal(path):
     return path
 
 
+ROW = re.compile(r'- (Shared sandbox|srt|Network|Extra writable|Extra read-denied|Antigravity desktop): (.+)')
+
+
 def reading(text):
     """The `## Sandbox` settings as a dict when on, else None; a malformed section is off."""
     try:
@@ -132,7 +135,7 @@ def reading(text):
         for line in entries.values():
             if not line.strip():
                 continue
-            match = re.fullmatch(r'- (Shared sandbox|srt|Network|Extra writable|Extra read-denied|Antigravity desktop): (.+)', line)
+            match = ROW.fullmatch(line)
             if not match or match[1] in values:
                 raise ValueError('invalid sandbox section')
             values[match[1]] = match[2]
@@ -162,7 +165,8 @@ def malformed(text):
     try:
         heading, entries = load_guard_config.heavy_jobs(text, SECTION)
         states = [line for line in entries.values() if line.startswith('- Shared sandbox:')]
-        present, off = heading is not None, states == ['- Shared sandbox: off']
+        off = states == ['- Shared sandbox: off'] and all(map(ROW.fullmatch, filter(str.strip, entries.values())))
+        present = heading is not None
     except ValueError:
         present, off = re.search(r'^## Sandbox\s*$', text, re.M) is not None, False
     return present and not off and reading(text) is None
