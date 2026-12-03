@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import sys
@@ -391,6 +392,7 @@ class CompactNudgeTest(unittest.TestCase):
             for window in (None, WINDOW):
                 with self.subTest(setting=name, window=window):
                     self.settings("user", data)
+                    shutil.rmtree(self.home / ".finolabs/vibecode/state/context", ignore_errors=True)
                     if window:
                         self.snapshot(window)
                     for used, expected in ((319999, ""), (320000, self.assumed(80)), (350000, ""),
@@ -451,6 +453,15 @@ class CompactNudgeTest(unittest.TestCase):
         # The canonical key also matches the [1m] spelling, as Claude Code documents.
         self.settings("user", {"modelSettings": {"model-a": {"autoCompactWindow": 500000}}})
         self.assertEqual(self.threshold(model="model-a[1m]"), 500000)
+
+    def test_a_rejected_snapshot_leaves_the_window_unknown(self):
+        self.settings("user", {"autoCompactWindow": "auto"})
+        self.snapshot(WINDOW)
+        snapshot, = (self.home / ".finolabs/vibecode/state/context").glob("*.json")
+        snapshot.write_text("{")
+        for used, expected in ((320000, self.assumed(80)), (400000, ""), (800000, "")):
+            self.turn(used)
+            self.assertEqual(self.run_hook(), expected, used)
 
     def test_window_snapshot_of_another_session_is_not_used(self):
         self.settings("user", {})
