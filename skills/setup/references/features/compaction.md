@@ -6,16 +6,16 @@ Every question follows [interview.md](../interview.md): native question tool, ne
 
 ## Native threshold (Claude Code, Codex)
 
-The beginner path and Quick setup open this section too. Before asking, say that without a limit Claude Code's `tidy` nudge has no threshold and stays silent (Codex falls back to 90% of the window).
+The beginner path and Quick setup open this section too. Before asking, say that without a limit, or on `auto`, Claude Code's `tidy` nudge assumes 400K tokens, the size Claude Code 2.1.334 gives `auto` on current 1M models as it rolls out, because no hook can read the real one (Codex falls back to 90% of the window).
 Ask: "Choose when Claude Code or Codex shortens a long conversation to make room?"
 Yes: Choose a limit measured in tokens, small pieces of text, and where it applies; a separate approval follows before host settings change. Preparation stays local.
-No: Leave conversation settings unchanged; Claude Code's reminder to save work before shortening stays silent. Ask later.
+No: Leave conversation settings unchanged; Claude Code's reminder to save work before shortening assumes a limit of 400,000 tokens. Ask later.
 Undo: Cancel before applying; after applying, approve a removal plan.
 Choices: "Yes, choose a limit" / "No, keep current settings".
 After a clear yes, recheck the installed host's documented control from `tidy` "Context pressure". For Claude Code, ask: "Where should this limit apply?" Choices: "Every repository (user scope)" / "This repository only", none preselected. User scope writes the account's settings.json (every repository of that install); this repository writes its untracked `.claude/settings.local.json`, this machine only, overriding the user value there (managed settings win). Codex: user scope only. The answer picks the preview; the save approval still decides (advisory, agent judgment).
 Say the threshold is when it is shortened, not the window; show the "Recommended threshold" row for the session kind, its reason and (Claude Code) the coordinator line from [compaction-details.md](../compaction-details.md), never preselected or prefilled, and ask the token value as free text: "How many tokens should the conversation reach before it is shortened?" This value is for task sessions. On Claude Code ask next, as skippable free text, "Which threshold should coordinator sessions use?", and put it in the launch line.
 Description: Enter a token count to prepare a local plan; nothing sent or applied. Skip to keep settings; choose later or change the number before approval.
-Claude Code allows 100000 to 1000000; Codex 1000 to 10000000. Explain that 1M-window models compact late by default, so a lower value compacts earlier; the user picks the number (advisory, agent judgment). Antigravity docs through 1.5.3 (07/11/2026) show no threshold or off switch, and `/compact` may not exist: skip this, offer the stop below and `/new` or `/fork` (advisory, agent judgment).
+Claude Code allows 100000 to 1000000; Codex 1000 to 10000000. Explain that on `auto` current 1M-window models compact near 400K from Claude Code 2.1.334 (rolling out; before that near 1M), and that Claude Code shortens about 33K below the saved number; the user picks the number (advisory, agent judgment). Antigravity docs through 1.5.3 (07/11/2026) show no threshold or off switch, and `/compact` may not exist: skip this, offer the stop below and `/new` or `/fork` (advisory, agent judgment).
 
 Before the limit approval, follow the native preview procedure in [compaction-details.md](../compaction-details.md).
 "Save the shown limit for shortening future conversations?"

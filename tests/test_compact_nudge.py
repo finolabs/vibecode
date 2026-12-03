@@ -192,9 +192,9 @@ class CompactNudgeTest(unittest.TestCase):
 
     # Threshold resolution
 
-    def threshold(self, env=None, model=None, window=None):
+    def threshold(self, env=None, model=None, window=None, used=WINDOW):
         environ = env or {}
-        found = cn.base(environ, cn.settings_values(cn.settings_files(environ, str(self.repo)), model), window)
+        found = cn.base(environ, cn.settings_values(cn.settings_files(environ, str(self.repo)), model), window, used)
         return found[0] if found is not None else None
 
     def test_threshold_precedence(self):
@@ -366,10 +366,10 @@ class CompactNudgeTest(unittest.TestCase):
     def test_no_user_threshold_uses_the_window_and_the_override_percent(self):
         (self.config / "settings.json").unlink()
         self.assertIsNone(self.threshold())
-        self.assertEqual(cn.base({}, [], WINDOW), (WINDOW, cn.WINDOW))
-        self.assertEqual(cn.base({}, [(None, 700000)], WINDOW), (700000, cn.THRESHOLD))
-        self.assertEqual(cn.base({"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50"}, [], WINDOW), (500000, cn.THRESHOLD))
-        self.assertIsNone(cn.base({"DISABLE_AUTO_COMPACT": "1"}, [], WINDOW))
+        self.assertEqual(cn.base({}, [], WINDOW, 500000), (WINDOW, cn.WINDOW))
+        self.assertEqual(cn.base({}, [(None, 700000)], WINDOW, 1000), (700000, cn.THRESHOLD))
+        self.assertEqual(cn.base({"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50"}, [], WINDOW, 1000), (500000, cn.THRESHOLD))
+        self.assertIsNone(cn.base({"DISABLE_AUTO_COMPACT": "1"}, [], WINDOW, 1000))
 
     def test_owner_case_auto_on_a_1m_window_waits_for_80_percent_of_the_window(self):
         self.settings("user", {"autoCompactWindow": 700000,
@@ -380,6 +380,57 @@ class CompactNudgeTest(unittest.TestCase):
         self.assertEqual(self.run_hook(), "")
         self.turn(800000, model="model-a")
         self.assertEqual(self.run_hook(), message(80, "1M", cn.WINDOW))
+
+    # Assumed base under "auto" (owner decision, 03/12/2026)
+
+    def assumed(self, percent):
+        return message(percent, "400K", cn.ASSUMED)
+
+    def test_auto_prints_before_the_host_compacts_with_the_window_known_or_not(self):
+        for name, data in (("auto", {"autoCompactWindow": "auto"}), ("unset", {})):
+            for window in (None, WINDOW):
+                with self.subTest(setting=name, window=window):
+                    self.settings("user", data)
+                    if window:
+                        self.snapshot(window)
+                    for used, expected in ((319999, ""), (320000, self.assumed(80)), (350000, ""),
+                                           (360000, self.assumed(90)), (366000, ""), (30000, "")):
+                        self.turn(used)
+                        self.assertEqual(self.run_hook(), expected, used)
+
+    def test_a_session_past_the_assumed_size_is_measured_against_its_window(self):
+        self.settings("user", {"autoCompactWindow": "auto"})
+        self.snapshot(WINDOW)
+        for used, expected in ((399999, self.assumed(99)), (400000, ""), (799999, ""),
+                               (800000, message(80, "1M", cn.WINDOW)), (900000, message(90, "1M", cn.WINDOW)),
+                               (50000, ""), (320000, self.assumed(80))):
+            self.turn(used)
+            self.assertEqual(self.run_hook(), expected, used)
+
+    def test_past_the_assumed_size_with_an_unknown_window_prints_nothing(self):
+        self.settings("user", {"autoCompactWindow": "auto"})
+        for used in (400000, 900000):
+            self.turn(used)
+            self.assertEqual(self.run_hook(), "")
+
+    def test_assumed_size_replaces_only_a_larger_or_unknown_window(self):
+        for window, expected in ((200000, (200000, cn.WINDOW)), (400000, (400000, cn.WINDOW)),
+                                 (400001, (400000, cn.ASSUMED)), (None, (400000, cn.ASSUMED))):
+            with self.subTest(window=window):
+                self.assertEqual(cn.base({}, [], window, 100000), expected)
+
+    def test_assumed_size_yields_to_a_threshold_the_percent_and_the_off_switch(self):
+        self.assertEqual(cn.base({}, [(None, 700000)], WINDOW, 100000), (700000, cn.THRESHOLD))
+        self.assertEqual(cn.base({"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "900000"}, [(None, "auto")], WINDOW, 100000),
+                         (900000, cn.THRESHOLD))
+        percent = "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"
+        self.assertEqual(cn.base({percent: "70"}, [(None, "auto")], WINDOW, 100000), (700000, cn.THRESHOLD))
+        self.assertIsNone(cn.base({percent: "70"}, [(None, "auto")], None, 100000))
+        for value in ("0", "101", "x"):
+            with self.subTest(value=value):
+                self.assertEqual(cn.base({percent: value}, [(None, "auto")], WINDOW, 100000), (400000, cn.ASSUMED))
+        self.assertIsNone(cn.base({"DISABLE_AUTO_COMPACT": "1"}, [(None, "auto")], WINDOW, 350000))
+        self.assertIsNone(cn.base({}, [(False, "auto")], WINDOW, 350000))
 
     def test_window_from_a_1m_model_id_and_its_canonical_key(self):
         self.settings("user", {"modelSettings": {"model-a": {"autoCompactWindow": "auto"}}})

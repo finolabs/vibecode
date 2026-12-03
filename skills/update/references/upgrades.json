@@ -722,6 +722,22 @@
           "setup": "/setup delegation"
         }
       ]
+    },
+    {
+      "version": "0.3.6",
+      "items": [
+        {
+          "id": "0.3.6/compaction-nudge-auto",
+          "kind": "setup",
+          "text": "On Claude Code with /autocompact auto or no number saved, the compaction nudge now assumes 400K, so it can come early. To set your own number, use /autocompact <tokens> or /setup compaction.",
+          "setup": "/setup compaction"
+        },
+        {
+          "id": "0.3.6/codex-hook-trust",
+          "kind": "hook",
+          "text": "On Codex, open /hooks in a new session after the refresh and trust the plugin's hooks again; the compaction nudge script changed."
+        }
+      ]
     }
   ]
 }

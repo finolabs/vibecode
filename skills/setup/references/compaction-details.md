@@ -4,13 +4,13 @@ Read the matching section before preparing or applying that feature's change. Ap
 
 ## Recommended threshold
 
-The one place for the suggested numbers; they are advisory (agent judgment), never a default. Show the row that fits the session kind the user describes, with its reason, before the token question; never preselect or prefill a value, and preview only the number the user typed. The nudge prints at 80% and 90% of the threshold, leaving about a fifth of it for the `tidy` handover whatever the user picks.
+The one place for the suggested numbers; they are advisory (agent judgment), never a default. Show the row that fits the session kind the user describes, with its reason, before the token question; never preselect or prefill a value, and preview only the number the user typed. The nudge prints at 80% and 90% of the threshold. Claude Code compacts about 33000 tokens below the saved number (20000 kept for the summary and 13000 more; `/context` shows it as a 33k buffer, checked on 2.1.334, 03/12/2026), so at 400000 it compacts at about 367000: the line at 320000 leaves about 47000 tokens for the `tidy` handover, and the one at 360000 about 7000. At 330000 or less the second line comes too late, and at 165000 or less the first one does too, so say so when the user picks such a number.
 
 | Session kind | Suggested threshold | Reason |
 | --- | --- | --- |
-| Coordinator (many pull requests, a ledger, background reviews) on a 1M-window model | about 300000 to 500000 tokens | Its state lives in the ledger and handover; early compaction keeps the summary small, and the nudge at 240000 to 400000 leaves handover room; the host default (about 967000) compacts very late. |
-| Single-task implementation on a 1M-window model | later, about 600000 to 800000, or the host default with a fresh session per story | One task's context stays relevant longer; `tidy` advises a fresh session per story over a compaction. |
-| A smaller window (for example 200000 tokens, or a Codex model) | about 70% to 80% of the window | Leaves the 80% nudge room for a handover before the host compacts; Claude Code accepts no less than 100000. |
+| Coordinator (many pull requests, a ledger, background reviews) on a 1M-window model | about 300000 to 500000 tokens | Its state lives in the ledger and handover; early compaction keeps the summary small, and the first nudge at 240000 to 400000 leaves 27000 to 67000 tokens of handover room; `auto` is 400000 on current 1M models from 2.1.334 (rolling out), and the nudge can only assume it. |
+| Single-task implementation on a 1M-window model | later, about 600000 to 800000, with a fresh session per story | One task's context stays relevant longer; `tidy` advises a fresh session per story over a compaction. |
+| A smaller window (for example 200000 tokens, or a Codex model) | about 70% to 80% of the window | Codex: leaves the 80% nudge room for a handover. On Claude Code a 200000 window leaves little or none (the 33000 above), so hand over at about 60% yourself; it accepts no less than 100000. |
 
 Settings cannot tell a coordinator from a task session, so save the task row; a Claude Code coordinator opens with `CLAUDE_CODE_AUTO_COMPACT_WINDOW=<tokens> claude`, not `--autocompact`, which hooks miss, so the nudge would come late (2.1.325, 17/11/2026). Desktop-app sessions get the saved value. Setup never sets it (advisory).
 

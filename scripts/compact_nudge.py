@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Compaction nudge (UserPromptSubmit): one fixed line at 80% and 90% of the base.
 
-Claude Code: the base is the user's own auto-compact threshold for the session's model, else
-the model's context window (owner decision, 28/11/2026). Reads only the integer `usage` counts
+Claude Code: the base is the user's own auto-compact threshold for the session's model, else an
+assumed 400,000 tokens while the session is below that size (owner decision, 03/12/2026), else the
+model's context window (owner decision, 28/11/2026). Reads only the integer `usage` counts
 of the latest assistant entry in the session's transcript tail, that entry's model id (only to
 look up its per-model setting and a `[1m]` suffix, never stored, logged or printed), the
 compaction settings and, with no user threshold, the window of this session's own context
@@ -39,6 +40,9 @@ AUTO = "auto"
 ONE_MILLION = "[1m]"
 THRESHOLD = "auto-compact threshold"
 WINDOW = "context window"
+ASSUMED = "assumed auto-compact threshold"
+# What Claude Code 2.1.334 gives "auto" where it lowers it; no hook can read the resolved size.
+ASSUMED_AUTO = 400000
 MESSAGE = ("Context is at {}% of the {} {}. Before the host compacts, run "
            "tidy now: save the handover, write back decisions and lessons, note background runs "
            "and open pull requests, then hand the user a ready /compact line that names the saved "
@@ -244,26 +248,29 @@ def threshold(environ, values):
     return window if type(window) is int else None
 
 
-def base(environ, values, window):
-    """(tokens, THRESHOLD or WINDOW) the bands are measured against, or None when off or unresolved.
+def base(environ, values, window, used):
+    """(tokens, THRESHOLD, ASSUMED or WINDOW) the bands are measured against, or None when off or unresolved.
 
     The user's own threshold, else the context window `window` (None when unknown); a valid
-    CLAUDE_AUTOCOMPACT_PCT_OVERRIDE lowers either to that share, which is then a user threshold."""
+    CLAUDE_AUTOCOMPACT_PCT_OVERRIDE lowers either to that share, which is then a user threshold.
+    With neither a threshold nor a percent, ASSUMED_AUTO replaces a larger or unknown window until
+    `used` reaches it: a session that got there was not compacted at that size."""
     if truthy(environ.get("DISABLE_AUTO_COMPACT")):
         return None
     enabled = next((e for e, _ in values if type(e) is bool), None)
     if enabled is False:
         return None
+    override = environ.get("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE")
+    percent = int(override) if isinstance(override, str) and re.fullmatch(r"[0-9]{1,3}", override.strip()) else 0
     limit, kind = threshold(environ, values), THRESHOLD
     if limit is None:
         limit, kind = window, WINDOW
+        if not 1 <= percent <= 100 and used < ASSUMED_AUTO and (window is None or window > ASSUMED_AUTO):
+            limit, kind = ASSUMED_AUTO, ASSUMED
     if limit is None:
         return None
-    override = environ.get("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE")
-    if isinstance(override, str) and re.fullmatch(r"[0-9]{1,3}", override.strip()):
-        percent = int(override.strip())
-        if 1 <= percent <= 100:
-            limit, kind = limit * percent // 100, THRESHOLD
+    if 1 <= percent <= 100:
+        limit, kind = limit * percent // 100, THRESHOLD
     return (limit, kind) if limit > 0 else None
 
 
@@ -368,7 +375,7 @@ def main(argv=()):
             used, model = found
             values = settings_values(settings_files(environ, event.get("cwd")), model)
             window = context_window(session, model) if threshold(environ, values) is None else None
-            found = base(environ, values, window)
+            found = base(environ, values, window, used)
             if found is None:
                 return 0
             limit, kind = found
