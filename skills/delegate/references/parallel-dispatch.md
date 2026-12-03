@@ -16,4 +16,11 @@ Antigravity also has one machine-wide slot (owner decision, 28/11/2026): the `ag
 
 ## One install of a family at a time
 
-Owner decision, 2026-12-03. When a family has several installs (`codex` and `codex<suffix>`, `claude` and `claude<suffix>`), send all its runs, parallel ones and reviews included, to the first one `route_pick.py` still lists for that work, and never split them across installs to spread quota or gain speed: parallel work is several runs on that one install. Move new runs to the next listed install only when the first is out of quota (the script drops it, or a run stops on its limit), and return to the first once it has reset. Let running work finish where it started. An install the user names for a task wins. Enforcer: `route_pick.py` keeps the order of the matrix lines and drops an install that is out; using one at a time is advisory (agent judgment).
+Owner decision, 2026-12-03. When a family has several installs (`codex` and `codex<suffix>`, `claude` and `claude<suffix>`), all its new runs, parallel ones and reviews included, go to the first one `route_pick.py` lists for that work. Never split them across installs to spread quota or gain speed: parallel work is several runs on that one install.
+
+- **Move on** when the picker no longer lists that install (out of quota, or below its weekly floor), or when a run there stops on its limit. **Go back** as soon as the picker lists it again. Running work finishes where it started.
+- **Claude rate-limit marker**: it covers every Claude install, so the picker drops them all while it holds; go to the next eligible family, not to another Claude install.
+- **`weekly-reserve` review** (`review_route.py` picked a family whose installs are all below their weekly floor, so the picker lists none): use that family's first install in the order of the matrix lines that the picker drops as `below weekly floor`, with the model and effort of its `models.md` "Matrix" cell.
+- An install the user names for a task wins.
+
+Enforcer: `route_pick.py` keeps the order of the matrix lines and drops an install as above; using one at a time is advisory (agent judgment).

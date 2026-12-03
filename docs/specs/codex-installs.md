@@ -10,7 +10,7 @@ An extra Claude Code install (a command such as `claudework`: a shell function t
 
 Treat `codex<suffix>` exactly as `claude<suffix>` is treated, nothing more.
 
-One install at a time (owner decision, 03/12/2026): the runs of a family, parallel ones and reviews included, share the first install that fits in the order of the matrix lines; new runs move to the next only when it is out of quota and return once it has reset. `route_pick.py` already keeps that order and drops an install that is out; the rest is advisory (`skills/delegate/references/parallel-dispatch.md`).
+One install at a time (owner decision, 03/12/2026): the runs of a family, parallel ones and reviews included, share the first install that fits in the order of the matrix lines; new runs move to the next only when it is out of quota or below its weekly floor, and return once the picker lists it again. `route_pick.py` already keeps that order and drops such an install; the rest is advisory (`skills/delegate/references/parallel-dispatch.md`).
 
 ## Acceptance
 
