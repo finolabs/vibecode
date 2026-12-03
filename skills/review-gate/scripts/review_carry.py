@@ -28,6 +28,10 @@ class Stop(Exception):
     """This commit is not a base merge that changes nothing; the text is a fixed reason, never file content."""
 
 
+class Unreadable(Exception):
+    """The walk itself failed, so nothing carries, not even over the merges already proved."""
+
+
 class Objects:
     """The clone's objects, read by git from an empty repository of our own."""
 
@@ -38,7 +42,7 @@ class Objects:
         (folder / "HEAD").write_text("ref: refs/heads/none\n")
         (folder / "config").write_text("[core]\n\trepositoryformatversion = 0\n\tbare = true\n")
         if "\n" in str(objects) or not objects.is_dir():
-            raise Stop("the local clone has no readable objects")
+            raise Unreadable("the local clone has no readable objects")
         (folder / "objects/info/alternates").write_text(f"{objects}\n")
         self.env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(folder), "LC_ALL": "C",
                     "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ATTR_NOSYSTEM": "1",
@@ -51,9 +55,9 @@ class Objects:
                                   cwd=self.folder, env=self.env, stdin=subprocess.DEVNULL, capture_output=True,
                                   timeout=max(0.1, self.until - time.monotonic()), check=False)
         except (OSError, subprocess.SubprocessError):
-            raise Stop("git could not be run") from None
+            raise Unreadable("git could not be run") from None
         if done.returncode not in codes:
-            raise Stop("git could not compare the commits (an object is missing from the local clone, or git is older than 2.38)")
+            raise Unreadable("git could not compare the commits (an object is missing from the local clone, or git is older than 2.38)")
         return done.returncode, done.stdout
 
     def words(self, *argv):
@@ -66,6 +70,10 @@ class Objects:
         """Paths that differ between two trees in content or mode; a rename counts under both names."""
         return {os.fsdecode(name) for name in
                 self.run("diff-tree", "-r", "-z", "--name-only", "--no-renames", old, new)[1].split(b"\0") if name}
+
+    def others(self, tree):
+        """The root entries of a tree, object ids and modes included, without the changelog."""
+        return [entry for entry in self.run("ls-tree", "-z", tree)[1].split(b"\0") if entry.partition(b"\t")[2] != CHANGELOG.encode()]
 
     def is_plain(self, tree, name):
         """Whether `name` is a regular, non-executable file of `tree`, or not there at all."""
@@ -135,7 +143,7 @@ def previous_head(git, commit, base, is_docs):
     merge at all. Raises Stop with the reason when it is another kind of merge."""
     found = git.words("rev-list", "--parents", "--max-count=1", commit)
     if found[:1] != [commit] or not all(SHA.fullmatch(oid) for oid in found):
-        raise Stop("the commit could not be read")
+        raise Unreadable("the commit could not be read")
     parents = found[1:]
     if len(parents) < 2:
         return None
@@ -153,15 +161,14 @@ def previous_head(git, commit, base, is_docs):
     tree, *conflicts = output.rstrip(b"\0").split(b"\0")
     tree = tree.decode("ascii", "replace")
     if not SHA.fullmatch(tree):
-        raise Stop("git gave no merged tree")
-    differs = git.changed(tree, commit)
+        raise Unreadable("git gave no merged tree")
     if code == 0:
-        if conflicts or differs:
+        if conflicts or git.words("rev-parse", "--verify", f"{commit}^{{tree}}") != [tree]:
             raise Stop("it is not the merge git computes: the merge itself changed files")
     else:
         if set(conflicts) != {CHANGELOG.encode()}:
             raise Stop("the merge had conflicts outside CHANGELOG.md")
-        if differs - {CHANGELOG}:
+        if git.others(commit) != git.others(tree):
             raise Stop("it is not the merge git computes: the merge itself changed files")
         if not keeps_both(*(git.changelog(side) for side in (bases[0], ours, theirs, commit))):
             raise Stop("CHANGELOG.md does not keep exactly both sides' entries")
@@ -173,11 +180,11 @@ def previous_head(git, commit, base, is_docs):
 
 def carried_heads(checkout, head, base, is_docs):
     """(heads, reason): the current head, then each earlier head a review may name, newest first. `reason` says why the
-    walk stopped at a merge commit, None when it ended at an ordinary one. `is_docs(path)` is the review floor's."""
+    walk stopped at a merge commit, None when it ended at an ordinary one. An error leaves the current head alone. `is_docs(path)` is the review floor's."""
     heads = [head]
     try:
         if not all(isinstance(oid, str) and SHA.fullmatch(oid) for oid in (head, base)):
-            raise Stop("the pull request's commits are unknown")
+            raise Unreadable("the pull request's commits are unknown")
         _, common = git_metadata.git_dirs(checkout)
         with tempfile.TemporaryDirectory(prefix="fnl-carry-") as folder:
             git = Objects(Path(folder).resolve(), Path(common) / "objects")
@@ -189,5 +196,7 @@ def carried_heads(checkout, head, base, is_docs):
         return heads, None
     except Stop as stop:
         return heads, f"{heads[-1][:12]}: {stop}"
-    except Exception:  # noqa: BLE001 - an unreadable clone carries nothing further
-        return heads, f"{heads[-1][:12]}: the local clone could not be read"
+    except Unreadable as error:
+        return [head], f"{str(head)[:12]}: {error}"
+    except Exception:  # noqa: BLE001 - whatever else fails carries nothing
+        return [head], f"{str(head)[:12]}: the local clone could not be read"

@@ -50,7 +50,7 @@ Before reviewing or writing a review or rework brief, read [convergence.md](refe
 
 ## Pull requests
 
-A pull request merges only when it carries one review comment for its current head commit with the verdict `APPROVE` for each review kind it needs (rule 7):
+A pull request merges only when it carries one review comment for its current head commit (or an earlier one, under rule 2) with the verdict `APPROVE` for each review kind it needs (rule 7):
 - a **code review** by the directly routed code reviewer;
 - a **security review** by the directly routed security reviewer; with no security trigger it still reviews and lists the trust paths it checked;
 - a **docs review** (`kind=docs`), alone, for a docs-only pull request, by the `docs-review` role's owner, else the code reviewer: accuracy against the code, links, generic content, no secret or machine path; and a **UI review** (`kind=ui`) from `ui-review-gate` when UI files change, beside the others.

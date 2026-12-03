@@ -55,7 +55,7 @@ More than one merge base refuses: no single O exists.
 
 ## E. How it fails closed
 
-Any doubt means the review does not carry, and the check answers as it does today (`no counted verdict for this head`). That covers: git missing or older than 2.38, an object not in the local clone, a shallow history, a timeout, an unreadable changelog, an unknown base commit.
+A commit that does not qualify ends the walk. An error, in contrast, cancels it: nothing carries, not even over merges already proved. Any doubt means the review does not carry, and the check answers as it does today (`no counted verdict for this head`). That covers: git missing or older than 2.38, an object not in the local clone, a shallow history, a timeout, an unreadable changelog, an unknown base commit.
 
 The comparison reads objects only. It runs `git merge-tree`, `rev-list`, `merge-base`, `diff-tree` and `cat-file` with fixed argv and no shell, in a temporary bare repository that borrows the clone's objects, so no repository or user configuration, hook, merge driver, attribute, replace ref or graft takes part. Commit ids come from GitHub's answer and must be 40 hex digits. It fetches nothing.
 

@@ -482,7 +482,7 @@ def checks(pr, need_success=False):
         return False, "none reported"
     if need_success and not any((check.get("conclusion") or check.get("state") or "").upper() == "SUCCESS"
                                 for check in rollup):
-        return False, "no check succeeded (auto-merge needs at least one SUCCESS)"
+        return False, "no check succeeded (auto-merge and a carried review need at least one SUCCESS)"
     bad = []
     for check in rollup:
         name = check.get("name") or check.get("context") or "?"
@@ -862,10 +862,12 @@ def at_head(families, named, head):
 
 def carry_heads(pr):
     """The heads a review of `pr` may name, from the clone in the working folder (`review_carry.carried_heads`)."""
-    import review_carry
-
     def is_docs(name):  # a .txt file can be a tool's input (requirements.txt, CMakeLists.txt)
         return "docs" in path_class(name)[1] and not name.casefold().endswith(".txt")
+    try:
+        import review_carry
+    except Exception:  # noqa: BLE001 - a broken install carries nothing
+        return [pr["headRefOid"]], f"{pr['headRefOid'][:12]}: review_carry.py could not be loaded"
     return review_carry.carried_heads(Path.cwd(), pr["headRefOid"], pr.get("baseRefOid"), is_docs)
 
 

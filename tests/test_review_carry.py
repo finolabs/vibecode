@@ -210,6 +210,39 @@ class WalkTest(Repository):
         (self.repo / ".git/objects" / tree[:2] / tree[2:]).unlink()
         self.assert_stops("an object is missing", head)
 
+    def test_an_error_after_a_proved_merge_cancels_the_whole_walk(self):
+        self.commit({"other.py": "changed\n"}, "main")
+        first = self.merge()
+        self.commit({"other.py": "changed again\n"}, "main")
+        head = self.merge()
+        self.assert_carries(head, first, self.reviewed)
+        real = review_carry.previous_head
+        for error in (review_carry.Unreadable("git could not be run"), RuntimeError("synthetic")):
+            def failing(git, commit, *rest, error=error):
+                if commit == first:
+                    raise error
+                return real(git, commit, *rest)
+            with self.subTest(error=error), patch.object(review_carry, "previous_head", failing):
+                heads, stopped = self.walk()
+                self.assertEqual(heads, [head])
+                self.assertTrue(stopped.startswith(head[:12]))
+
+    def tree_with_an_empty_folder(self, commit):
+        """`commit` again, with an empty subtree no file list shows."""
+        empty = self.git("hash-object", "-t", "tree", "-w", "--stdin")
+        listing = self.git("ls-tree", commit) + f"\n040000 tree {empty}\tzz-empty\n"
+        done = subprocess.run(["git", "mktree"], cwd=self.repo, env=self.env, input=listing, capture_output=True, text=True, check=True)
+        parents = [word for parent in self.git("rev-list", "--parents", "-n1", commit).split()[1:] for word in ("-p", parent)]
+        return self.git("commit-tree", done.stdout.strip(), *parents, "-m", "Crafted")
+
+    def test_a_tree_that_differs_without_a_changed_file_stops(self):
+        self.commit({"other.py": "changed\n"}, "main")
+        crafted = self.tree_with_an_empty_folder(self.merge())
+        self.assertEqual(self.git("diff-tree", "-r", "--name-only", crafted, "work"), "")
+        heads, stopped = self.walk(crafted)
+        self.assertEqual(heads, [crafted])
+        self.assertIn("the merge itself changed files", stopped)
+
     def test_an_unknown_base_or_head_names_only_the_head(self):
         self.commit({"other.py": "changed\n"}, "main")
         head = self.merge()
@@ -249,6 +282,7 @@ class WalkTest(Repository):
 
 
 class ChangelogTest(Repository):
+    tree_with_an_empty_folder = WalkTest.tree_with_an_empty_folder
     OURS = "- Our entry\n  in two lines.\n"
 
     def both(self, ours, theirs):
@@ -332,11 +366,19 @@ class ChangelogTest(Repository):
     def test_a_second_file_in_conflict_or_edited_stops(self):
         self.same_group()
         resolved = {"CHANGELOG.md": self.merged(self.OURS + "- Their entry.\n")}
-        self.assert_stops("the merge itself changed files", self.merge({**resolved, "other.py": "edited\n"}))
-        self.git("reset", "-q", "--hard", self.ours)
+        for name in ("other.py", "x\tCHANGELOG.md", "docs/CHANGELOG.md"):
+            self.assert_stops("the merge itself changed files", self.merge({**resolved, name: "edited\n"}))
+            self.git("reset", "-q", "--hard", self.ours)
         self.git("switch", "-q", "main")
         self.commit({"code.py": self.read("code.py").replace("line 2\n", "line deux\n")})
         self.assert_stops("conflicts outside CHANGELOG.md", self.merge({**resolved, "code.py": "x\n"}))
+
+    def test_a_changelog_merge_whose_tree_differs_without_a_changed_file_stops(self):
+        self.same_group()
+        head = self.merge({"CHANGELOG.md": self.merged(self.OURS + "- Their entry.\n")})
+        self.assert_carries(head, self.ours)
+        crafted = self.tree_with_an_empty_folder(head)
+        self.assertEqual(self.walk(crafted)[0], [crafted])
 
     def test_a_changelog_that_is_no_plain_file_stops(self):
         self.same_group()
@@ -459,6 +501,10 @@ class WiringTest(Repository):
         os.chdir(self.repo)
         self.assertEqual(mc.carry_heads({"headRefOid": head, "baseRefOid": base}), ([head, self.reviewed], None))
         self.assertEqual(mc.carry_heads({"headRefOid": head})[0], [head])
+        with patch.dict(sys.modules, {"review_carry": None}):
+            heads, stopped = mc.carry_heads({"headRefOid": head, "baseRefOid": base})
+        self.assertEqual(heads, [head])
+        self.assertIn("could not be loaded", stopped)
 
     def test_a_text_file_changed_by_both_sides_stops(self):
         for name, carries in (("docs/guide.md", True), ("requirements.txt", False)):

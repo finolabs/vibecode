@@ -30,7 +30,7 @@ Rule 2. Design: `docs/specs/review-carry.md` in the plugin's repository. When th
 
 The newest head with a marker of a kind decides that kind, so an older `APPROVE` never outvotes a newer `REWORK`. Hosted checks must have passed on the current head, at least one with `SUCCESS`, and no local receipt stands in: the review never saw the merged tree. Independence reads the posting record of the head the marker names, and the current head must be bound like any other. Nothing carries with `--fallback-family` or for an author without write access, and an owner's approving review stays bound to its head. The ok line ends with `carried over N base merge(s)`; a `note  no review carries past <commit>: <reason>` line says why the walk stopped. Any doubt means a new review.
 
-So resolve a changelog conflict by keeping both sides' entries as they are, and put any other edit in a commit of its own. A hosted workflow carries too when it checks out the default branch with its full history and fetches the pull request's head as objects only (`git fetch origin refs/pull/<number>/head`), never checking it out; without that it asks for a new review.
+So resolve a changelog conflict by keeping both sides' entries as they are, and put any other edit in a commit of its own. A hosted workflow carries too when it checks out the default branch with its full history and fetches the pull request's head as objects only (`git fetch origin refs/pull/<number>/head`), never checking it out; without that it asks for a new review. In a private repository that fetch needs read credentials of its own.
 
 ## Batching
 
