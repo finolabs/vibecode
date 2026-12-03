@@ -28,6 +28,8 @@ MECHANICAL = {
     ('auto_merge.py', 'binding_origin'): ("[git, '-c', 'core.fsmonitor=false', '-C', str(root), 'remote', 'get-url', *mode, '--all', 'origin']", 'env'),
     # The recorded, owner-checked `srt` before a wrapped run, with the run's own allowlisted environment.
     ('sandbox_policy.py', 'probe'): ('[srt, *args]', 'env'),
+    # A fixed system program with an empty environment: no Python call removes a macOS access list.
+    ('sandbox_policy.py', 'unlock'): ("['/bin/chmod', '-h', '-N', str(path)]", '{}'),
     ('agent_scan.py', 'inventory'): ("[executable, '--version']", None),
     ('worktree_sweep.py', 'git'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-c', 'core.untrackedCache=false', *settings, '-C', str(checkout), *args]", 'child_environment()'),
     # The one lookup that sees HOME: the global ignore file, read with a fixed argv.

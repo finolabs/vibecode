@@ -47,6 +47,7 @@ import git_metadata as metadata
 import record
 
 CAP = 64 * 1024
+SYSTEM_ROOTS = "/etc/ssl/cert.pem"
 # The low-risk lane's `lane=yes` was retired with the review kinds (docs/specs/review-kinds.md); no new marker carries it.
 MARKER = re.compile(r"<!-- fnl-review kind=(code|security|docs|ui) head=([0-9a-f]{40}) verdict=(APPROVE|REWORK) -->")
 RUN = re.compile(r"post-[0-9a-f]{32}")
@@ -166,17 +167,25 @@ def body_from_stdin(stream):
     return create_run_folder(data)
 
 
-def sandbox_proxy():
-    """Codex's sandbox network proxy as `HTTPS_PROXY`, or None.
+def shared_sandbox():
+    """Whether `delegate_env.py` started this run inside the shared sandbox (`srt`)."""
+    return os.environ.get("SANDBOX_RUNTIME") == "1" and "FNL_SHARED_SANDBOX_RUN" in os.environ
 
-    Inside a Codex sandbox with its network proxy on, direct connections fail and only Codex's own
-    loopback proxy reaches the allowed hosts. Keep exactly that: `http://` to a loopback address with a
-    port, no credentials, query or path beyond a bare `/`, and no whitespace or control character.
-    TLS still runs end to end through the tunnel.
+
+def sandbox_proxy():
+    """The sandbox's network proxy as `HTTPS_PROXY`, or None.
+
+    Inside a Codex sandbox with its network proxy on, and inside the shared sandbox (`shared_sandbox`),
+    direct connections fail and only the sandbox's own loopback proxy reaches the allowed hosts. Keep
+    exactly that: `http://` to a loopback address with a port, no query or path beyond a bare `/`, no
+    whitespace or control character, and credentials only for the shared sandbox, whose proxy asks for
+    its own per-run ones. TLS still runs end to end through the tunnel.
     """
     value = os.environ.get("HTTPS_PROXY", "")
-    if (not os.environ.get("CODEX_NETWORK_PROXY_ACTIVE") or len(value) > 64
-            or not re.fullmatch(r"[A-Za-z0-9.:/\[\]]+", value)):  # urlsplit strips whitespace; gh would not
+    shared = shared_sandbox()
+    allowed, limit = (r"[A-Za-z0-9.:/\[\]@%_~=-]+", 1024) if shared else (r"[A-Za-z0-9.:/\[\]]+", 64)
+    if (not (shared or os.environ.get("CODEX_NETWORK_PROXY_ACTIVE")) or len(value) > limit
+            or not re.fullmatch(allowed, value)):  # urlsplit strips whitespace; gh would not
         return None
     try:
         parts = urllib.parse.urlsplit(value)
@@ -185,21 +194,23 @@ def sandbox_proxy():
         loopback = host == "localhost" or ipaddress.ip_address(host).is_loopback
     except ValueError:
         return None
-    if (parts.scheme != "http" or not loopback or port is None or parts.username is not None
-            or parts.password is not None or parts.path not in ("", "/") or parts.query or parts.fragment):
+    if (parts.scheme != "http" or not loopback or port is None
+            or not shared and (parts.username is not None or parts.password is not None) or parts.path not in ("", "/") or parts.query or parts.fragment):
         return None
     return value
 
 
 def gh_environment():
     # Only approved github.com token injection and canonical account auth survive.
-    # No ambient host/repo, proxy, socket, config, browser or loader overrides, except Codex's
-    # own sandbox loopback proxy (sandbox_proxy), without which a sandboxed reviewer cannot post.
+    # No ambient host/repo, proxy, socket, config, browser or loader overrides, except the
+    # sandbox's own loopback proxy (sandbox_proxy), without which a sandboxed reviewer cannot post.
     env = {key: os.environ[key] for key in ("GH_TOKEN", "GITHUB_TOKEN", "LANG", "LC_ALL") if key in os.environ}
     env.update(HOME=str(dr.account_home()), PATH="/usr/bin:/bin", GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1")
     proxy = sandbox_proxy()
     if proxy:
         env["HTTPS_PROXY"] = proxy
+        if shared_sandbox() and os.path.isfile(SYSTEM_ROOTS):
+            env["SSL_CERT_FILE"] = SYSTEM_ROOTS  # the sandbox blocks macOS's certificate service
     return env
 
 

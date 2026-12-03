@@ -22,6 +22,10 @@ class SandboxSetupTest(SandboxFixture):
     def setUp(self):
         super().setUp()
         self.host = self.root / 'host.md'
+        # Which agents have a recorded run changes over time; these tests check both words.
+        runs = mock.patch.dict(sp.RECORDED_RUNS, clear=True)
+        runs.start()
+        self.addCleanup(runs.stop)
         (self.bin / 'srt').symlink_to(self.srt)  # as npm installs it
 
     def run_setup(self, *args):
