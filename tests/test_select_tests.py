@@ -303,6 +303,7 @@ class SelectTestsTest(unittest.TestCase):
             'a rebound class': case + '\n\nclass BTest(ATest):\n    pass\n\n\nclass ATest(BTest):\n    pass\n',
             'a class bound again': case + '\n\nSavedTest = ATest\nATest = object\n',
             'an import-time branch': "if __name__ != '__main__':\n" + case.strip('\n').replace('\n', '\n    ').join(['    ', '\n']) + case,
+            'a deep condition': 'if ' + '+'.join(['alpha.parse'] * 400) + ':\n    pass\n' + case,
             'a base nobody defines': self.CASE.format('Somewhere', 'alpha.parse(1)'),
             'a module fixture': '\n\ndef setUpModule():\n    alpha.parse(1)\n',
             'a module statement': 'calls = []\ncalls.append(alpha.parse)\n' + case,

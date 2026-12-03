@@ -185,6 +185,12 @@ def statements(text):
     return [(node, set(re.findall(r'\w+', '\n'.join(lines[first_line(node) - 1:node.end_lineno])))) for node in ast.parse(text).body]
 
 
+def command_line(test):
+    """Whether a condition is exactly `__name__ == '__main__'`."""
+    return (isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq)
+            and getattr(test.left, 'id', None) == '__name__' and getattr(test.comparators[0], 'value', None) == '__main__')
+
+
 def bound(node, words):
     """The names `node`, a statement that mentions one of `words`, makes as good as that word; None when unknown."""
     if isinstance(node, DEFS):
@@ -197,7 +203,7 @@ def bound(node, words):
             return {item.id for item in stores if isinstance(item, ast.Name)}
     if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
         return set()  # a docstring
-    if isinstance(node, ast.If) and not node.orelse and ast.unparse(node.test) == "__name__ == '__main__'":
+    if isinstance(node, ast.If) and not node.orelse and command_line(node.test):
         return set()  # the module's own command line
     return None
 
