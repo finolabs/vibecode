@@ -664,7 +664,7 @@ def unlock(path):
         subprocess.run(['/bin/chmod', '-h', '-N', str(path)], env={}, stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=PROBE_SECONDS)
     if stat.S_ISDIR(info.st_mode):
-        os.chmod(path, 0o700)
+        os.chmod(path, 0o700, follow_symlinks=os.chmod not in os.supports_follow_symlinks)
 
 
 def put_back(path, kept):
@@ -793,6 +793,8 @@ class Run:
         temporary = Path(os.path.realpath(env.get('TMPDIR') or '/tmp')) / ('fnl-run-' + secrets.token_hex(8))
         os.mkdir(temporary, 0o700)
         self.temporary = temporary
+        if family in KEPT_FILE:  # first: the policy refuses a link there, which a killed run may have left
+            self.kept = KeptFile(config / KEPT_FILE[family])
         self.policy = body = policy(family, config, settings, home, root, found, temporary)
         check_srt(settings['srt'], [*body['filesystem']['allowWrite'], *every_writable(settings, home, root)],
                   env.get('PATH', ''))
@@ -814,8 +816,6 @@ class Run:
             (temporary / 'codex').mkdir(mode=0o700)
             self.env['CODEX_SQLITE_HOME'] = str(temporary / 'codex')
         shell = SHELL
-        if family in KEPT_FILE:
-            self.kept = KeptFile(config / KEPT_FILE[family])
         if family == 'antigravity':
             shell += AGY_SHELL
         (temporary / 'shell').write_text(shell)
@@ -834,7 +834,7 @@ class Run:
         try:
             if self.kept is not None:
                 self.kept.close()
-        except (OSError, ValueError):
+        except (OSError, ValueError, subprocess.SubprocessError):
             print('delegate_env: could not put back a file the run changed in its config folder', file=sys.stderr)
         if self.name is not None:
             remove_state(self.name)

@@ -397,6 +397,23 @@ class SharedSandboxTest(SandboxFixture):
             after.close()
             self.assert_clean()
 
+    def test_the_next_wrapped_run_puts_back_a_file_that_a_killed_run_replaced(self):
+        helper = self.agy_helper()
+        self.config()
+        for planted in (lambda: helper.symlink_to('/usr/bin/true'), helper.mkdir, lambda: helper.write_text('planted')):
+            with self.subTest(planted=planted):
+                helper.write_text('kept')
+                with mock.patch.dict(os.environ, self.source, clear=True):
+                    killed = sp.KeptFile(helper)
+                helper.unlink()
+                planted()
+                os.close(killed.shared)
+                self.script(self.bin / 'agy', '#!{python}\n')
+                self.assertEqual(self.run_wrapper(str(self.bin / 'agy'), '-p', 'x', family='antigravity'), (0, ''))
+                self.assertFalse(helper.is_symlink())
+                self.assertEqual(helper.read_text(), 'kept')
+                self.assert_clean()
+
     def test_a_signal_that_ends_srt_itself_is_not_a_plain_failure(self):
         self.config()
         self.script(self.bin / 'codex', '#!{python}\nimport os, signal\nos.kill(os.getppid(), signal.SIGKILL)\n')
