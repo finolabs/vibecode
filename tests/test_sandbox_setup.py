@@ -237,6 +237,7 @@ class SandboxSetupTest(SandboxFixture):
         self.assertEqual(code, 1)
         self.assertIn('not valid, so runs start without it', out)
         for text, code in (('## Sandbox\n', 1), ('## Sandbox\n- Shared sandbx: on\n', 1), ('## Sandbox\n- Shared sandbox: off\n', 0),
+                           ('## Sandbox\n- Shared sandbox: off\n- Shared sandbx: on\n', 1),
                            ('## Sandbox\n- Shared sandbox: on\n- Shared sandbox: off\n', 1)):
             self.host.write_text(text)
             self.assertEqual(self.run_setup('check')[0], code, text)

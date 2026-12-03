@@ -149,6 +149,9 @@ def literal(path):
     return path
 
 
+ROW = re.compile(r'- (Shared sandbox|srt|Network|Extra writable|Extra read-denied|Antigravity desktop): (.+)')
+
+
 def reading(text):
     """The `## Sandbox` settings as a dict when on, else None; a malformed section is off."""
     try:
@@ -157,7 +160,7 @@ def reading(text):
         for line in entries.values():
             if not line.strip():
                 continue
-            match = re.fullmatch(r'- (Shared sandbox|srt|Network|Extra writable|Extra read-denied|Antigravity desktop): (.+)', line)
+            match = ROW.fullmatch(line)
             if not match or match[1] in values:
                 raise ValueError('invalid sandbox section')
             values[match[1]] = match[2]
@@ -187,7 +190,8 @@ def malformed(text):
     try:
         heading, entries = load_guard_config.heavy_jobs(text, SECTION)
         states = [line for line in entries.values() if line.startswith('- Shared sandbox:')]
-        present, off = heading is not None, states == ['- Shared sandbox: off']
+        off = states == ['- Shared sandbox: off'] and all(map(ROW.fullmatch, filter(str.strip, entries.values())))
+        present = heading is not None
     except ValueError:
         present, off = re.search(r'^## Sandbox\s*$', text, re.M) is not None, False
     return present and not off and reading(text) is None
@@ -499,6 +503,7 @@ def check_file(path, package, writable):
         raise ValueError('not a regular file that only its owner can write')
     if any(inside(path, folder) or inside(folder, package) for folder in writable):
         raise ValueError('inside a folder a run can write')
+    steps(package)
     check_tree(package)
     return first, info
 
@@ -513,36 +518,41 @@ def open_to_others(info):
 
 
 def steps(path):
-    """Each link that leads to a path, and the path without links. ValueError when another ordinary user can change one
-    of them or a folder above, or could create it in a shared temporary folder while it is missing."""
-    rest, current, shared, links = list(Path(path).parts[1:]), '/', False, []
+    """Everything a lookup of this path goes through: each folder and link entered, also before a `..`, then the path
+    without links. ValueError when another ordinary user can change one of them, or add a name at the end of it."""
+    def shared(folder):
+        # A root-owned sticky folder, as /tmp is: others add names there but change only their own.
+        info = os.lstat(folder)
+        return stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)
+
+    rest, current, passed, links = list(Path(path).parts[1:]), '/', [], 0
     while rest:
         name = rest.pop(0)
         if name == '..':
             current = os.path.dirname(current)
             continue
         item = os.path.join(current, name)
+        passed.append(item)
         try:
             info = os.lstat(item)
         except (FileNotFoundError, NotADirectoryError):
-            if shared:
+            if shared(current):
                 raise ValueError('another user could create it') from None
-            return [*links, os.path.join(item, *rest)]
+            return [*passed, os.path.join(item, *rest)]
         if stat.S_ISLNK(info.st_mode):
-            if info.st_uid not in (0, os.getuid()) or len(links) > 40:
+            links += 1
+            if info.st_uid not in (0, os.getuid()) or links > 40:
                 raise ValueError('another user can write it')
-            links.append(item)
             target = Path(os.readlink(item))
             rest = [*(target.parts[1:] if target.is_absolute() else target.parts), *rest]
-            if target.is_absolute():
-                current, shared = '/', False
+            current = '/' if target.is_absolute() else current
             continue
-        # What is in a shared temporary folder is checked on its own.
-        shared = stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)
-        if not shared and open_to_others(info):
+        if open_to_others(info) and not shared(item):
             raise ValueError('another user can write it')
         current = item
-    return [*links, current]
+    if shared(current):
+        raise ValueError('another user can add a name in it')
+    return [*passed, current]
 
 
 def check_tree(package):
@@ -558,7 +568,10 @@ def check_tree(package):
             if count > TREE_LIMIT:
                 raise ValueError('its folder holds too many files to check')
             if stat.S_ISLNK(info.st_mode):
-                if package not in Path(os.path.realpath(item)).parents:
+                # Every hop stays in the folder; an absolute target enters it through the folders above.
+                *hops, end = map(Path, steps(item))
+                if package not in end.parents or any(package not in (hop, *hop.parents) and hop not in package.parents
+                                                     for hop in hops):
                     raise ValueError('a link in its folder leads out of it')
             elif open_to_others(info):
                 raise ValueError('another user can write a file in its folder')
@@ -566,7 +579,7 @@ def check_tree(package):
 
 def check_programs(names, writable, search):
     """Refuse a search path with a folder a sandboxed run can write, and a program it would find that such a run, or
-    another user, could have written. Every link on the way counts."""
+    another user, could have written. Every folder and link on the way counts."""
     for entry in search.split(os.pathsep):
         try:
             reached = steps(entry)
