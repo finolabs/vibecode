@@ -18,7 +18,7 @@ Route by tier first, then by agent. A tier names what the work needs; the agent 
 
 | Tier | Claude Code | Codex | Antigravity | ZCode |
 | --- | --- | --- | --- | --- |
-| frontier | Opus 5.5; Fable 5.1 when Opus has already fallen short | `gpt-6.2-astra` | `gemini-4-carbon-*`, `gemini-4-neon-*`, the orchestrators | unverified |
+| frontier | Opus 5.5; Fable 5.2 when Opus has already fallen short; Mythos 5.2 only where the organization has access | `gpt-6.2-astra` | `gemini-4-carbon-*`, `gemini-4-neon-*`, the orchestrators | unverified |
 | strong | Sonnet 5.5 | `gpt-6.2-sol`; `gpt-6.1-sol` when 6.2 Sol is out of quota | `gemini-4-hydrogen-*` | unverified |
 | fast | Haiku 5.5 | `gpt-6.1-terra`; `gpt-6-luna` for mechanical work only | `gemini-4-hydrogen-low` | unverified |
 
@@ -34,8 +34,9 @@ Capability order when two choices fit equally, for code: **Claude Code, then Cod
 
 Recheck: `claude --help`, `/model` in a session, and the [model overview](https://platform.claude.com/docs/en/about-claude/models/choosing-a-model).
 
-- Models: Fable 5.1, Opus 5.5, Sonnet 5.5, Haiku 5.5; 1M context each. Effort `low`, `medium`, `high`, `xhigh`, `max`; `ultracode` is not a level but a session setting (`/effort`, or `--effort ultracode`, which also sets `xhigh`) that makes Claude plan dynamic subagent workflows on its own, so routing never picks it. Pin full model IDs in headless runs: aliases such as `opus` map to different models on different providers.
-- Strengths: long-running agentic coding and terminal work (Opus 5.5), the strongest reasoning for hard cases (Fable 5.1, at about 2.5 times Opus's price), speed with good judgement (Sonnet 5.5), cheap high-volume subtasks (Haiku 5.5).
+- Models: Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5; 1M context each. Effort `low`, `medium`, `high`, `xhigh`, `max`; `ultracode` is not a level but a session setting (`/effort`, or `--effort ultracode`, which also sets `xhigh`) that makes Claude plan dynamic subagent workflows on its own, so routing never picks it. Pin full model IDs in headless runs: aliases such as `opus` map to different models on different providers.
+- Strengths: long-running agentic coding and terminal work (Opus 5.5), the strongest reasoning for hard cases (Fable 5.2, at about twice Opus's price), speed with good judgement (Sonnet 5.5), cheap high-volume subtasks (Haiku 5.5).
+- Restricted: Mythos 5.2 (`claude-mythos-5-2`) is Fable 5.2 for organizations verified through Anthropic's programs, such as the Cyber Verification Program, with the same specifications and price ([model page](https://platform.claude.com/docs/en/models/mythos-5-2/overview), read 2026-12-03). The matrix never picks it by itself. An organization with access pins it on the install signed in to that account, for example for security reviews: `claude: levels 1-5; models claude-mythos-5-2 for security-review` (`/setup delegation`). Work sent to that install must be work the organization's access covers (advisory, agent judgment).
 - Quota: plan limits or API billing. A rate limit shows as a `system/api_retry` event with `rate_limit` in `stream-json` output.
 
 ## Codex
