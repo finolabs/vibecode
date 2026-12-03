@@ -2,7 +2,7 @@
 """Preview, apply, check or remove the opt-in shared sandbox (docs/specs/shared-sandbox.md part I).
 
 `preview --on` checks the `srt` it finds (or `--srt`) and the Antigravity desktop command, runs `srt` for its version
-and one dry run per installed family, shows the `## Sandbox` section and the policy for the current repository, and
+and one dry run per install, shows the `## Sandbox` section and the policy for the current repository, and
 stores a plan with a digest. `preview --remove` shows the section going away. `apply --digest <hex> --yes` writes the
 stored plan to canonical host.md and keeps a backup. `check` reports the recorded setup and repeats the dry runs. The
 path rules are `sandbox_policy.py`'s, the ones every run applies. It never installs `srt`.
@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compact_setup as common
 import data_root as dr
 import load_guard_config
+import quota_probe
 import run_env
 import sandbox_policy as sp
 
@@ -150,12 +151,24 @@ def host_change(raw, new):
     return result
 
 
-def trial(family, settings, env):
-    """(the policy a run of this family would get here, None), or (None, why such a run would be refused). Runs
+def installs(env):
+    """{(family, its name in the output): command} for each default command on PATH and each install the quota config
+    records under a name of its own."""
+    found = {(family, NAMES[family]): command for family, command in COMMANDS.items()
+             if shutil.which(command, path=env.get('PATH', ''))}
+    for family, entry in quota_probe.canonical_config(inventory=True).items():
+        if family in ('claude', 'codex'):
+            found.update({(family, f'{NAMES[family]} {label}'): family + label
+                          for label, folder in entry['configs'].items() if label != 'default' and folder})
+    return found
+
+
+def trial(family, command, settings, env):
+    """(the policy a run of this install would get here, None), or (None, why such a run would be refused). Runs
     `srt --version` and the policy around `true`; the policy file is removed."""
     run = sp.Run()
     try:
-        run.start(family, [COMMANDS[family]], env, settings)
+        run.start(family, [command], env, settings)
         return json.loads(json.dumps(run.policy).replace(run.temporary.name, 'fnl-run-<random>')), None
     except (OSError, ValueError, sp.subprocess.SubprocessError) as error:
         return None, reason(error)
@@ -164,39 +177,38 @@ def trial(family, settings, env):
 
 
 def trials(settings, env):
-    return {family: trial(family, settings, env) for family in COMMANDS
-            if shutil.which(COMMANDS[family], path=env.get('PATH', ''))}
+    return {install: trial(install[0], command, settings, env) for install, command in installs(env).items()}
 
 
 def family_lines(results):
     lines = []
-    for family, command in COMMANDS.items():
-        problem = results[family][1] if family in results else None
-        state = (f'no dry run ({command} is not on PATH, or srt could not run)' if family not in results else
-                 'dry run passed' if problem is None else f'every run would be refused: {problem}')
-        lines.append(f'{NAMES[family]}: {state}; real run: {sp.RECORDED_RUNS.get(family, "unverified")}')
+    for family in COMMANDS:
+        real = f'; real run: {sp.RECORDED_RUNS.get(family, "unverified")}'
+        own = [f'{name}: ' + ('dry run passed' if problem is None else f'every run would be refused: {problem}') + real
+               for (item, name), (_, problem) in results.items() if item == family]
+        lines += own or [f'{NAMES[family]}: no dry run{real}']
     return lines
 
 
 def show_policy(results):
-    """What all families share once, then what each adds."""
-    bodies = {family: body for family, (body, _) in results.items() if body is not None}
+    """What all installs share once, then what each adds."""
+    bodies = {name: body for (_, name), (body, _) in results.items() if body is not None}
     groups = (('May write', 'filesystem', 'allowWrite'), ('May never write', 'filesystem', 'denyWrite'),
               ('May not read', 'filesystem', 'denyRead'),
               ('May read all the same, inside those', 'filesystem', 'allowRead'), ('May connect to', 'network', 'allowedDomains'),
               ('May never connect to', 'network', 'deniedDomains'))
     for title, part, key in groups:
-        values = {family: body[part][key] for family, body in bodies.items()}
+        values = {name: body[part][key] for name, body in bodies.items()}
         if not any(values.values()):
             continue
         shared = [item for item in next(iter(values.values())) if all(item in found for found in values.values())]
         print(f'{title}:')
         for item in shared:
             print('  ' + item)
-        for family, found in values.items():
+        for name, found in values.items():
             for item in found:
                 if item not in shared:
-                    print(f'  {item} ({NAMES[family]})')
+                    print(f'  {item} ({name})')
 
 
 def preview(args):
@@ -221,7 +233,7 @@ def preview(args):
         if not results:
             raise Refusal('no claude, codex or agy command is on PATH')
         if all(body is None for body, _ in results.values()):
-            raise Refusal('no family passed its dry run\n' + '\n'.join(family_lines(results)))
+            raise Refusal('no agent passed its dry run\n' + '\n'.join(family_lines(results)))
     new = section(settings) if args.on else []
     if args.on and sp.reading('\n'.join(new)) != settings:
         raise Refusal('host.md would not read back as shown')
@@ -241,7 +253,7 @@ def preview(args):
         else:
             print('Antigravity desktop: none, so every desktop run is refused while the sandbox is on')
         print('\n'.join(family_lines(results)))
-        print('\nPolicy for this repository, default installs (an extra install gets the same with its own folder):')
+        print('\nPolicy for this repository:')
         show_policy(results)
         print('\nWhile it is on, a Codex, Claude Code or Antigravity command-line run started by delegate_env.py runs '
               'inside this policy or is refused; it never starts without it. FNL_SHARED_SANDBOX=off turns it off.')
@@ -321,7 +333,7 @@ def apply(value, yes):
 
 
 def check():
-    """0 when off, or when every installed family passes; 1 when some run would be refused."""
+    """0 when off, or when every install found passes; 1 when some run would be refused."""
     try:
         text = dr.read_data('host.md', load_guard_config.LIMIT).decode()
     except (OSError, ValueError):
@@ -347,7 +359,9 @@ def check():
           f'; recorded {settings["version"]}, so every covered run is refused until /setup delegation records it again'))
     results = trials(settings, env)
     print('\n'.join(family_lines(results)))
-    failed = version != settings['version'] or any(body is None for body, _ in results.values())
+    if not results:
+        print('No agent command is on PATH, so no policy was tried.')
+    failed = version != settings['version'] or not results or any(body is None for body, _ in results.values())
     try:
         check_desktop(settings, root, env)
         print('Antigravity desktop: ' + ('the confirmed command may start outside the sandbox' if settings['desktop'] else

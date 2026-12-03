@@ -111,6 +111,7 @@ READ_DENIED = (
     '.config/vivaldi', '.config/opera',
 )
 
+TREE_LIMIT = 20000
 SYSTEM_GROUPS = {0, 1, 80}  # macOS: wheel, daemon and admin
 
 BYPASS = {'--dangerously-bypass-approvals-and-sandbox', '--yolo'}
@@ -182,7 +183,8 @@ def malformed(text):
     it."""
     try:
         heading, entries = load_guard_config.heavy_jobs(text, SECTION)
-        present, off = heading is not None, '- Shared sandbox: off' in entries.values()
+        states = [line for line in entries.values() if line.startswith('- Shared sandbox:')]
+        present, off = heading is not None, states == ['- Shared sandbox: off']
     except ValueError:
         present, off = re.search(r'^## Sandbox\s*$', text, re.M) is not None, False
     return present and not off and reading(text) is None
@@ -308,6 +310,8 @@ def config_folder(family, argv, env, home):
         if len(found) != 1:
             raise ValueError('unknown install')
         folder = Path(found.pop())
+        if explicit and Path(explicit) != folder:
+            raise ValueError('another install')
     else:
         raise ValueError('unknown command')
     run_env.checked_config_dir(folder)
@@ -449,47 +453,92 @@ def check_file(path, package, writable):
         raise ValueError('not a regular file that only its owner can write')
     if any(inside(path, folder) or inside(folder, package) for folder in writable):
         raise ValueError('inside a folder a run can write')
+    check_tree(package)
     return first, info
 
 
-def protected(path):
-    """Whether no other ordinary user can change a path or a folder above it. On macOS the groups of root and of the
-    admins may: Homebrew's folders, `/Applications` and `/var/run` belong to them, and their members can act as
-    root."""
-    for item in (Path(path), *Path(path).parents):
-        try:
-            info = os.stat(item)
-        except FileNotFoundError:
+def open_to_others(info):
+    """Whether another ordinary user can change this file or folder. On macOS the groups of root and of the admins may:
+    Homebrew's folders, `/Applications` and `/var/run` belong to them, and their members can act as root."""
+    others = info.st_mode & 0o022
+    if sys.platform == 'darwin' and info.st_gid in SYSTEM_GROUPS:
+        others &= 0o002
+    return bool(others) or info.st_uid not in (0, os.getuid())
+
+
+def steps(path):
+    """Each link that leads to a path, and the path without links. ValueError when another ordinary user can change one
+    of them or a folder above, or could create it in a shared temporary folder while it is missing."""
+    rest, current, shared, links = list(Path(path).parts[1:]), '/', False, []
+    while rest:
+        name = rest.pop(0)
+        if name == '..':
+            current = os.path.dirname(current)
             continue
-        others = info.st_mode & 0o022
-        if sys.platform == 'darwin' and info.st_gid in SYSTEM_GROUPS:
-            others &= 0o002
-        if stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and info.st_mode & stat.S_ISVTX:
-            others = 0  # a shared temporary folder: what is in it is checked on its own
-        if others or info.st_uid not in (0, os.getuid()):
-            return False
-    return True
+        item = os.path.join(current, name)
+        try:
+            info = os.lstat(item)
+        except (FileNotFoundError, NotADirectoryError):
+            if shared:
+                raise ValueError('another user could create it') from None
+            return [*links, os.path.join(item, *rest)]
+        if stat.S_ISLNK(info.st_mode):
+            if info.st_uid not in (0, os.getuid()) or len(links) > 40:
+                raise ValueError('another user can write it')
+            links.append(item)
+            target = Path(os.readlink(item))
+            rest = [*(target.parts[1:] if target.is_absolute() else target.parts), *rest]
+            if target.is_absolute():
+                current, shared = '/', False
+            continue
+        # What is in a shared temporary folder is checked on its own.
+        shared = stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)
+        if not shared and open_to_others(info):
+            raise ValueError('another user can write it')
+        current = item
+    return [*links, current]
+
+
+def check_tree(package):
+    """Refuse a package folder with anything another user can change or a link that leaves it: the script loads its
+    code from there."""
+    def stop(error):
+        raise error
+    count = 0
+    for folder, names, files in os.walk(package, onerror=stop):
+        for name in (*names, *files):
+            item, count = Path(folder, name), count + 1
+            info = os.lstat(item)
+            if count > TREE_LIMIT:
+                raise ValueError('its folder holds too many files to check')
+            if stat.S_ISLNK(info.st_mode):
+                if package not in Path(os.path.realpath(item)).parents:
+                    raise ValueError('a link in its folder leads out of it')
+            elif open_to_others(info):
+                raise ValueError('another user can write a file in its folder')
 
 
 def check_programs(names, writable, search):
     """Refuse a search path with a folder a sandboxed run can write, and a program it would find that such a run, or
-    another user, could have written."""
+    another user, could have written. Every link on the way counts."""
     for entry in search.split(os.pathsep):
-        if not os.path.isabs(entry) or any(inside(item, folder) for item in (entry, os.path.realpath(entry))
-                                           for folder in writable):
+        try:
+            reached = steps(entry)
+        except ValueError:
+            raise ValueError('another user can write a PATH entry') from None
+        if not os.path.isabs(entry) or any(inside(item, folder) for item in reached for folder in writable):
             raise ValueError('a PATH entry is relative or inside a folder a run can write')
-        if not all(map(protected, (entry, os.path.realpath(entry)))):
-            raise ValueError('another user can write a PATH entry')
     for name in names:
         program = shutil.which(name, path=search)
         if program is None or not os.path.isabs(program):
             raise ValueError(f'{Path(name).name} was not found')
-        real = os.path.realpath(program)
-        if not all(map(protected, (program, real))):
-            raise ValueError(f'another user can write {Path(name).name}')
-        if any(inside(item, folder) for item in (program, real) for folder in writable):
+        try:
+            reached = steps(program)
+        except ValueError:
+            raise ValueError(f'another user can write {Path(name).name}') from None
+        if any(inside(item, folder) for item in reached for folder in writable):
             raise ValueError(f'{Path(name).name} is inside a folder a run can write')
-        if any(in_repository(item) for item in (program, real)):
+        if any(map(in_repository, reached)):
             raise ValueError(f'{Path(name).name} is inside a git work tree')
 
 
