@@ -95,7 +95,7 @@ jobs:
                     ["scripts/quota_probe.py", "skills/setup/scripts/quota_probe.py", "skills/delegate/scripts/quota_probe.py", "skills/update/scripts/quota_probe.py", "skills/review-gate/scripts/quota_probe.py", "skills/tidy/scripts/quota_probe.py"],
                     ["scripts/review_route.py", "skills/delegate/scripts/review_route.py", "skills/review-gate/scripts/review_route.py"],
                     ["scripts/review_config.py", "skills/delegate/scripts/review_config.py", "skills/review-gate/scripts/review_config.py"],
-                    ["scripts/review_limits.py", "skills/delegate/scripts/review_limits.py", "skills/handoff/scripts/review_limits.py", "skills/review-gate/scripts/review_limits.py"],
+                    ["scripts/review_limits.py", "skills/delegate/scripts/review_limits.py", "skills/handoff/scripts/review_limits.py", "skills/review-gate/scripts/review_limits.py", "skills/setup/scripts/review_limits.py"],
                     ["scripts/review_pr.py", "skills/delegate/scripts/review_pr.py", "skills/review-gate/scripts/review_pr.py"],
                     ["scripts/git_metadata.py", "skills/delegate/scripts/git_metadata.py", "skills/review-gate/scripts/git_metadata.py", "skills/checks/scripts/git_metadata.py", "skills/setup/scripts/git_metadata.py", "skills/status/scripts/git_metadata.py"],
                     ["scripts/post_review.py", "skills/review-gate/scripts/post_review.py"],

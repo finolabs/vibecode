@@ -368,10 +368,8 @@ LOG_REFUSED = ("ledger: log refused: --log-path must name a regular file you own
 def rework_limit():
     """Effective Rework limit under Reviews in the canonical host config."""
     try:
-        import review_config
-        from host_limits import review_limits
-        values, _ = review_limits(review_config.host_text())
-        return values['Rework limit']
+        import review_limits
+        return review_limits.rework_limit(review_limits.host_text())
     except Exception:
         return 2
 

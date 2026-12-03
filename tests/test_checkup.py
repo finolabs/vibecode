@@ -340,6 +340,20 @@ class CheckupTest(unittest.TestCase):
             rendered = format(value, "g") if isinstance(value, (int, float)) else value
             self.assertIn(f"{name}={rendered} ({reading['source']})", text)
 
+    def test_load_guard_row_comes_from_the_dispatch_reader(self):
+        # The doctor shows what delegate_env.py would do with the same text.
+        for text, reading in (
+                ("## Heavy jobs\n- Load guard: off\n", {"value": "off", "source": "host config line 2"}),
+                ("## Heavy jobs\n- Load guard: on\n- Load guard: on\n", {"value": "off", "source": "built-in default"}),
+                ("## Heavy jobs\n- Load guard: on\n- Load guard limit: 0\n",
+                 {"value": "off", "source": "built-in default"}),
+                ("## Heavy jobs\n```md\n- Load guard: on\n```\n", {"value": "off", "source": "built-in default"}),
+                ("# Host\n## Heavy jobs\n\n- Load guard: on\n- Load guard minutes: 2\n",
+                 {"value": "on", "source": "host config line 4"})):
+            with self.subTest(text=text):
+                self.write(self.home / ".finolabs/vibecode/host.md", text)
+                self.assertEqual(self.data()["limits"]["values"]["Load guard"], reading)
+
     def test_only_approved_in_checkout_check_scripts_can_warn_of_a_load_gate(self):
         import checks_list as cl
         import project_store as store
@@ -767,12 +781,21 @@ class CheckupTest(unittest.TestCase):
         self.assertIn('load guard=off', self.setup_item('effective settings')['reason'])
         root = self.home / '.finolabs/vibecode'
         self.write(root / 'host.md', '## Heavy jobs\n- Load guard: on\n')
-        self.assertIn('load guard=on', self.setup_item('effective settings')['reason'])
-        self.env['FNL_LOAD_GUARD'] = 'off'
-        self.assertIn('load guard=off', self.setup_item('effective settings')['reason'])
+        on, off = {"value": "on", "source": "host config line 2"}, {"value": "off", "source": "built-in default"}
+        # The limits row and the effective settings row come from the same reader and never disagree.
+        for env, state, row in (({}, 'on', on), ({'FNL_LOAD_GUARD': 'OFF'}, 'off', off)):
+            with self.subTest(env=env):
+                self.env.pop('FNL_LOAD_GUARD', None)
+                self.env.update(env)
+                data = self.data()
+                reason = next(item for item in data['setup'] if item['check'] == 'effective settings')['reason']
+                self.assertIn(f'load guard={state}', reason)
+                self.assertEqual(data['limits']['values']['Load guard'], row)
         del self.env['FNL_LOAD_GUARD']
         self.write(root / 'root.json', '{}')
-        self.assertIn('load guard=off', self.setup_item('effective settings')['reason'])
+        data = self.data()
+        self.assertIn('load guard=off', next(item for item in data['setup'] if item['check'] == 'effective settings')['reason'])
+        self.assertEqual(data['limits']['values']['Load guard'], off)
 
     def test_unverified_runtime_never_becomes_ok(self):
         self.install_claude()

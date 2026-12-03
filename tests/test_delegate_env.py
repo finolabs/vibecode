@@ -180,6 +180,26 @@ class EndedLineTest(unittest.TestCase):
                 _, samples, calls, signals, _, launches, cores = self.guarded_run(lambda _: 999, TimeoutError(), config=config)
                 self.assertEqual((samples, calls, signals, launches, cores), ([], [], [], [False], 0))
 
+    def test_invalid_load_guard_overrides_take_the_existing_launch_path(self):
+        for extra in ('- Load guard limit: 0\n', '- Load guard limit: -2\n', '- Load guard limit: nan\n',
+                      '- Load guard limit: inf\n', '- Load guard limit: 1e400\n', '- Load guard limit: high\n',
+                      '- Load guard limit:\n', '- Load guard minutes: 0\n', '- Load guard minutes: -1\n',
+                      '- Load guard minutes: nan\n', '- Load guard minutes: soon\n',
+                      '- Load guard limit: 3\n- Load guard limit: 4\n', '- Load guard: on\n',
+                      '- Load guard: off\n'):
+            with self.subTest(extra=extra):
+                _, samples, calls, signals, _, launches, cores = self.guarded_run(
+                    lambda _: 999, TimeoutError(), config='- Load guard: on\n' + extra)
+                self.assertEqual((samples, calls, signals, launches, cores), ([], [], [], [False], 0))
+
+    def test_load_guard_leaves_the_child_alone_under_a_non_default_sigchld(self):
+        # A handler the caller installed may reap the child; the guard must then never signal its group.
+        previous = signal.signal(signal.SIGCHLD, lambda *_: None)
+        self.addCleanup(signal.signal, signal.SIGCHLD, previous)
+        _, samples, calls, signals, _, launches, cores = self.guarded_run(lambda _: 999, TimeoutError())
+        self.assertEqual((samples, calls, signals, launches, cores), ([], [], [], [True], 0))
+        self.assertEqual(self.lines()[-1]['exit'], -signal.SIGKILL)
+
     @unittest.skipUnless(Path('/usr/bin/perl').is_file(), 'requires the Perl hard-cap wrapper')
     def test_load_guard_leaves_the_hard_cap_in_effect(self):
         (self.ledger.parent / 'host.md').write_text('## Heavy jobs\n- Load guard: on\n')
