@@ -8,6 +8,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 - Shared sandbox for delegated runs, rule only ([spec](docs/specs/shared-sandbox.md), owner decisions 02/12/2026): `CLAUDE.md` records a fourteenth scoped exception, the opt-in shared sandbox in `delegate_env.py`, which runs every delegated Codex, Claude Code or Antigravity CLI child inside one `srt` policy with its host's own sandbox off, and `PRIVACY.md` describes it in "Shared sandbox". The Codex "Unsandboxed review and posting" rule stays in force, unchanged, for every run outside the shared sandbox; the family argv pull request updates it for wrapped runs only. No code for it is in this entry.
 
+### Fixed
+
+- The ledger scorecard no longer raises `OverflowError` for a start within seven days of the latest representable time, and the default Claude account's cached quota (`default`, `claude`) is never copied onto a separate install such as `claudedefault`. The parallel-slots capacity reader refuses a ledger line with a repeated JSON key, and review routing refuses a commit whose optional headers hold a NUL byte (0.3.5 review follow-ups).
+
 ## [0.3.5] - 2026-12-02
 
 ### Added
