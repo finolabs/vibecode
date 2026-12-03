@@ -185,6 +185,12 @@ def statements(text):
     return [(node, set(re.findall(r'\w+', '\n'.join(lines[first_line(node) - 1:node.end_lineno])))) for node in ast.parse(text).body]
 
 
+def command_line(test):
+    """Whether a condition is exactly `__name__ == '__main__'`."""
+    return (isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq)
+            and getattr(test.left, 'id', None) == '__name__' and getattr(test.comparators[0], 'value', None) == '__main__')
+
+
 def bound(node, words):
     """The names `node`, a statement that mentions one of `words`, makes as good as that word; None when unknown."""
     if isinstance(node, DEFS):
@@ -197,7 +203,7 @@ def bound(node, words):
             return {item.id for item in stores if isinstance(item, ast.Name)}
     if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
         return set()  # a docstring
-    if isinstance(node, ast.If) and not node.orelse and ast.unparse(node.test) == "__name__ == '__main__'":
+    if isinstance(node, ast.If) and not node.orelse and command_line(node.test):
         return set()  # the module's own command line
     return None
 
@@ -228,7 +234,7 @@ def test_classes(root, module, names):
     folder = Path(root) / 'tests'
     files = {}
     for path in sorted(folder.rglob('*.py')):
-        if path.is_file() and not path.is_symlink():
+        if not path.is_symlink() and path.is_file():
             files.setdefault(path.parent.name if path.stem == '__init__' else path.stem, []).append(path)
     start = folder / f"{module.split('.', 1)[1]}.py"
     sources, pending = {}, [start]
@@ -315,7 +321,10 @@ def main(argv=None):
         print()
         for group in groups(modules):
             print('python3 -m unittest ' + ' '.join(group))
-    hints = class_hints(args.base, root, reasons)
+    try:
+        hints = class_hints(args.base, root, reasons)
+    except Exception:  # noqa: BLE001 - the suggestion is optional: whatever stops it leaves the module list as the answer
+        hints = []
     if hints:
         print()
         print('While fixing, rerun only the classes that name the changed functions; run the modules once at the end:')

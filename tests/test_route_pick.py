@@ -330,6 +330,24 @@ class ModelsTest(unittest.TestCase):
         self.assertEqual(self.lines("implement", "design", 4), ["antigravity gemini-4-hydrogen-high"])
         self.assertIn("antigravity default", self.lines("implement", level=2))
 
+    def test_a_literal_default_pin_is_judged_like_the_app_model(self):
+        # PR 418 follow-up: a literal `default` Antigravity pin got an effort suffix (`default-medium`), read the
+        # `other` pool and was offered with every pool depleted. Sweep every mix of spent pools: the pin is dropped
+        # only when every pool is out, and it prints with no suffix.
+        import itertools
+        matrix = OWNER.replace("transcription; models", "transcription; model default; models")
+        for spent in itertools.product((3, 60), repeat=3):
+            with self.subTest(spent=spent):
+                quota = agy(gemini=spent[0], claude_gpt=spent[1], argon=spent[2])
+                result = self.rp.pick(host(matrix), None, 3, quota_lines=quota, kind="advisor")
+                if all(percent < 10 for percent in spent):
+                    self.assertIn(("antigravity", "out of quota"), result.drops)
+                else:
+                    self.assertIn("antigravity default effort=none why=matrix-model,no-effort-flag",
+                                  self.rp.lines(result))
+        self.assertEqual(self.rp.choice("antigravity", "default", "implement", 3),
+                         ("default", "none", "matrix-model,no-effort-flag", False))
+
     def test_kindless_rules_never_pick_for_another_kind(self):
         self.assertIn("antigravity default", self.lines("advisor", level=3))
         self.assertIn("antigravity default", self.lines("navigator", level=4))

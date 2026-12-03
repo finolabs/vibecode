@@ -2,7 +2,9 @@
 
 import importlib.util
 import io
+from decimal import Decimal
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -733,6 +735,36 @@ class RefreshTest(unittest.TestCase):
         # review of PR 418).
         self.assertEqual(marks['codex'], [('codex / weekly', 40, True), ('codex / 5h', None, False)])
         self.assertEqual(marks['agy'], [('gemini / weekly', 40, False)])  # its reset has passed
+
+    def test_quota_floor_mark_matches_routing_for_values_at_the_floor(self):
+        # PR 418 follow-up: the dashboard rounded to eight places, so 0.199999999 showed at a 20% floor while
+        # routing counted reserve. Round-1 code review of PR 440: sweep every floor `setup` accepts (10 to 95), with
+        # what the current writer stores at, just above and just below the floor's used percent; the expected mark
+        # comes from that original fraction, and routing (quota_probe.install_state) agrees.
+        module = self.running_module()
+        spec = importlib.util.spec_from_file_location('floor_quota_probe', module.QUOTA_PROBE)
+        qp = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(qp)
+        at = self.at
+        reset = (at + timedelta(days=1)).isoformat()
+        folder = self.dir / 'quota'
+        folder.mkdir(parents=True, mode=0o700)
+        for floor in range(10, 96):
+            used = 100 - floor
+            for spent in (used, used + 1e-9, math.nextafter(used, 101), used - 1e-9, math.nextafter(used, -1)):
+                value = qp.remaining(spent)
+                with self.subTest(floor=floor, used=spent):
+                    entry = dict(measured=at.isoformat(), groups=[
+                        dict(name='codex', window='weekly', remaining_fraction=value, reset_time=reset)])
+                    (folder / 'quota.json').write_text(json.dumps(dict(codex=dict(default=entry))))
+                    with mock.patch.dict(os.environ, self.env), mock.patch.object(module.fm, 'now', return_value=at), \
+                            mock.patch.object(module, 'weekly_floors', return_value={'codex/default': floor}):
+                        pool = module.quota_meters()[1]['pools'][0]
+                    expected = Decimal(repr(value)) * 100 < floor
+                    self.assertEqual(pool['below_floor'], expected, value)
+                    line = f"codex weekly: {qp.percent_text(value)} remaining, resets {reset}; weekly floor {floor}%"
+                    routing = qp.install_state(line, at.isoformat(), 'codex', current=at)
+                    self.assertEqual(routing in ('reserve', 'out'), expected, (value, routing))
 
     def test_weekly_floors_are_empty_without_the_delegate_parser(self):
         module = self.running_module()
