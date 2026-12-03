@@ -35,8 +35,8 @@ class IndependentMergeTest(unittest.TestCase):
         self.assertIn("BLOCK independent code review: same family as the pull request author", lines)
         self.assertTrue(self.evaluate(fam("claude", "antigravity", posted={"codex"}))[0])
 
-    def test_fable_and_mythos_review_security_for_every_author(self):
-        # docs/specs/security-review-models.md
+    def test_fable_and_mythos_review_every_kind_for_every_author(self):
+        # docs/specs/any-author-reviewers.md
         def run(model, recorded="same", kind="security", authors=("claude",), family="claude"):
             other = {"code": "security", "security": "code"}[kind]
             mine = comment(marker(kind, "APPROVE") + f"\nReviewer: {family}" + (f" model={model}" if model else ""), cid=1)
@@ -46,12 +46,13 @@ class IndependentMergeTest(unittest.TestCase):
             return self.evaluate(families, data)
         for model in ("claude-fable-5-2", "claude-mythos-5-2", "claude-fable-6"):
             for authors in (("claude",), ("claude", "codex")):
-                ok, lines = run(model, authors=authors)
-                self.assertTrue(ok, lines)
-                self.assertIn(f"ok    independent security review: {model} reviews every author", lines)
+                for kind in ("code", "security"):
+                    ok, lines = run(model, authors=authors, kind=kind)
+                    self.assertTrue(ok, lines)
+                    self.assertIn(f"ok    independent {kind} review: {model} reviews every author", lines)
         refused = [run("claude-opus-5-5"), run("claude-sonnet-5-5"), run("fable"), run("claude-fable-5-2x"),
                    run("claude-fable-5-2", recorded=None), run(None, recorded="claude-fable-5-2"),
-                   run("claude-fable-5-2", kind="code"),
+                   run("claude-opus-5-5", kind="code"),
                    run("claude-fable-5-2", authors=("codex",), family="codex")]
         for ok, lines in refused:
             self.assertFalse(ok)

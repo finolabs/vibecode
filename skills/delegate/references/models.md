@@ -18,7 +18,7 @@ Route by tier first, then by agent. A tier names what the work needs; the agent 
 
 | Tier | Claude Code | Codex | Antigravity | ZCode |
 | --- | --- | --- | --- | --- |
-| frontier | Opus 5.5; Fable 5.2 when Opus has already fallen short; Mythos 5.2 only where the organization has access | `gpt-6.2-astra` | `gemini-4-carbon-*`, `gemini-4-neon-*`, the orchestrators | unverified |
+| frontier | Opus 5.5; Fable 5.2 at levels 4-5 when Opus has already fallen short; Mythos 5.2 at level 5, only where the organization has access | `gpt-6.2-astra` | `gemini-4-carbon-*`, `gemini-4-neon-*`, the orchestrators | unverified |
 | strong | Sonnet 5.5 | `gpt-6.2-sol`; `gpt-6.1-sol` when 6.2 Sol is out of quota | `gemini-4-hydrogen-*` | unverified |
 | fast | Haiku 5.5 | `gpt-6.1-terra`; `gpt-6-luna` for mechanical work only | `gemini-4-hydrogen-low` | unverified |
 
@@ -36,7 +36,8 @@ Recheck: `claude --help`, `/model` in a session, and the [model overview](https:
 
 - Models: Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5; 1M context each. Effort `low`, `medium`, `high`, `xhigh`, `max`; `ultracode` is not a level but a session setting (`/effort`, or `--effort ultracode`, which also sets `xhigh`) that makes Claude plan dynamic subagent workflows on its own, so routing never picks it. Pin full model IDs in headless runs: aliases such as `opus` map to different models on different providers.
 - Strengths: long-running agentic coding and terminal work (Opus 5.5), the strongest reasoning for hard cases (Fable 5.2, at about twice Opus's price), speed with good judgement (Sonnet 5.5), cheap high-volume subtasks (Haiku 5.5).
-- Restricted: Mythos 5.2 (`claude-mythos-5-2`) is Fable 5.2 for organizations verified through Anthropic's programs, such as the Cyber Verification Program, with the same specifications and price ([model page](https://platform.claude.com/docs/en/models/mythos-5-2/overview), read 2026-12-03). The matrix never picks it by itself. A security review by Fable or Mythos counts whoever wrote the change (`review-gate` "Who reviews"), at about twice Opus's price, so keep it for levels 4 and 5 unless you want it on every change. An organization with access pins it on the install signed in to that account, for example for security reviews: `claude: levels 1-5; models claude-mythos-5-2 for security-review` (`/setup delegation`). Work sent to that install must be work the organization's access covers (advisory, agent judgment).
+- Restricted: Mythos 5.2 (`claude-mythos-5-2`) is Fable 5.2 for organizations verified through Anthropic's programs, such as the Cyber Verification Program, with the same specifications and price ([model page](https://platform.claude.com/docs/en/models/mythos-5-2/overview), read 2026-12-03). The matrix never picks it by itself. A review by Fable or Mythos counts whoever wrote the change (`review-gate` "Who reviews"), at about twice Opus's price. An organization with access pins it on the install signed in to that account, for example for security reviews: `claude: levels 1-5; models claude-mythos-5-2 for security-review, levels 5-5 | claude-fable-5-2 for security-review, levels 4-4` (`/setup delegation`). Work sent to that install must be work the organization's access covers (advisory, agent judgment).
+- Levels (owner decision, 03/12/2026): Fable runs only on work of levels 4 and 5, Mythos only on level 5. `route_pick.py` replaces a pin of either on easier work by the matrix cell (`why=below-level-pin`).
 - Quota: plan limits or API billing. A rate limit shows as a `system/api_retry` event with `rate_limit` in `stream-json` output.
 
 ## Codex
@@ -67,7 +68,7 @@ Read from ZCode's own CLI documentation on 12/11/2026 (`agents/zcode.md` "ZCode"
 
 ## Matrix
 
-Owner decision, 01/12/2026: the model and effort for each kind of work, by level (1 trivial to 5 very hard; `grade.md`), inside the family that routing chose. Reviews stay with a family other than the author's (`review-gate`), except a security review by Fable or Mythos, which counts for every author. `route_pick.py` holds the same table (`MATRIX`) and prints the cell; keep the two in step. A model the assignment matrix pins for an install (for example Opus for an install's main implementation) stays, and its effort still comes from the cell; a pinned model listed under "Exclusions" is replaced by the cell. Cells are model / effort; C is Claude Code, X Codex, A Antigravity, whose models take the effort as their suffix.
+Owner decision, 01/12/2026: the model and effort for each kind of work, by level (1 trivial to 5 very hard; `grade.md`), inside the family that routing chose. Reviews stay with a family other than the author's (`review-gate`), except a review by Fable or Mythos, which counts for every author. `route_pick.py` holds the same table (`MATRIX`) and prints the cell; keep the two in step. A model the assignment matrix pins for an install (for example Opus for an install's main implementation) stays, and its effort still comes from the cell; a pinned model listed under "Exclusions", or pinned on work below its level (Fable 4, Mythos 5), is replaced by the cell. Cells are model / effort; C is Claude Code, X Codex, A Antigravity, whose models take the effort as their suffix.
 
 **implement**
 

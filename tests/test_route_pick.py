@@ -487,21 +487,37 @@ class ModelsTest(unittest.TestCase):
     def test_mythos_pinned_for_security_review_needs_a_reason(self):
         text = ("## Assignment matrix\n\n- Consent: yes (2026-12-03)\n- Judge: host\n"
                 "- claude: levels 1-5; models claude-mythos-5-2 for security-review\n\n")
-        lines = self.rp.lines(self.rp.pick(host(text), None, 3, kind="security-review"))
-        self.assertEqual(lines, ["claude claude-mythos-5-2 effort=medium why=matrix-model,level-3 reason-required"])
+        lines = self.rp.lines(self.rp.pick(host(text), None, 5, kind="security-review"))
+        self.assertEqual(lines, ["claude claude-mythos-5-2 effort=high why=matrix-model,level-5 reason-required"])
         lines = self.rp.lines(self.rp.pick(host(text), None, 3, kind="code-review"))
         self.assertEqual(lines, ["claude claude-sonnet-5-5 effort=medium why=matrix-code-review-3,level-3"])
 
-    def test_the_author_family_keeps_only_a_fable_or_mythos_security_review(self):
-        # docs/specs/security-review-models.md
+    def test_the_author_family_keeps_only_fable_or_mythos_reviews(self):
+        # docs/specs/any-author-reviewers.md
         text = ("## Assignment matrix\n\n- Consent: yes (2026-12-03)\n- Judge: host\n"
-                "- claude: levels 1-5; models claude-mythos-5-2 for security-review, code-review, levels 4-5\n\n")
+                "- claude: levels 1-5; models claude-mythos-5-2 for security-review, levels 5-5 | "
+                "claude-fable-5-2 for security-review, code-review, levels 4-5\n\n")
         def lines(kind, level):
             return self.rp.lines(self.rp.pick(host(text), None, level, author="claude", kind=kind))
-        self.assertEqual(lines("security-review", 4),
-                         ["claude claude-mythos-5-2 effort=medium why=matrix-model,level-4 reason-required"])
-        for kind, level in (("security-review", 3), ("code-review", 4), ("implement", 4)):
+        for kind, level, model, effort in (("security-review", 5, "mythos", "high"), ("code-review", 5, "fable", "high"),
+                                           ("security-review", 4, "fable", "medium"), ("code-review", 4, "fable", "medium")):
+            self.assertEqual(lines(kind, level), [f"claude claude-{model}-5-2 effort={effort} why=matrix-model,"
+                                                  f"level-{level} reason-required"])
+        for kind, level in (("security-review", 3), ("code-review", 3), ("implement", 4)):
             self.assertIn("drop claude: author family", lines(kind, level))
+
+    def test_fable_runs_from_level_4_and_mythos_at_5_whatever_the_pin(self):
+        c = self.rp.choice
+        for model, floor in (("claude-fable-5-2", 4), ("claude-mythos-5-2", 5)):
+            for kind in ("implement", "security-review", "plan"):
+                for level in range(1, 6):
+                    found = c("claudework", model, kind, level)
+                    if level >= floor:
+                        self.assertEqual(found[0], model)
+                    else:
+                        self.assertEqual(found[0], c("claudework", None, kind, level)[0])
+                        self.assertTrue(found[2].startswith(f"below-level-pin,matrix-{kind}-{level}"), found)
+        self.assertEqual(c("claude", "claude-opus-5-5", "implement", 1)[0], "claude-opus-5-5")
 
     def test_exclusions_cover_every_accepted_alias(self):
         c = self.rp.choice

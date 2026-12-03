@@ -55,9 +55,8 @@ counted marker's second line must name its reviewing family (`Reviewer: <family>
 the local ledger must hold an accepted review dispatch of that family whose
 `reviewed_head` is the head and whose finish recorded `review_posted`, on every
 required kind (ui included), and that family must be none of the author families.
-One exception (docs/specs/security-review-models.md): a security review by Claude Fable
-or Mythos counts for every author when the marker and its dispatch both name that full
-model id. Code, docs and ui reviews have no exception.
+One exception (docs/specs/any-author-reviewers.md): a review of any kind by Claude Fable or
+Mythos counts for every author when the marker and its dispatch both name that full model id.
 No family is inferred from a GitHub login (agents may share a login), a PR body, a
 comment's prose or the family routing would pick now, so quota recovery or a role
 change never flips the verdict for an unchanged comment. Missing or conflicting
@@ -981,8 +980,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
                     ok = False
                     lines.append(f"BLOCK independent {kind} review: {refusal}"
                                  + (" in the local ledger for this marker" if refusal.startswith("no ") else ""))
-                elif (reviewer in authors and kind == "security"
-                      and review_route.any_author_security(reviewer, marker_model(second)[0])
+                elif (reviewer in authors and review_route.any_author_reviewer(reviewer, marker_model(second)[0])
                       and tied(at_head(families, named, head), cid, reviewer, second, model_required=True)[1] is None):
                     lines.append(f"ok    independent {kind} review: {marker_model(second)[0]} reviews every author")
                 elif reviewer in authors:
