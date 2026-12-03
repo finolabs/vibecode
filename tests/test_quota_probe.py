@@ -1759,6 +1759,182 @@ class QuotaTest(unittest.TestCase):
         self.assertEqual(qp.checked_executable("agy", entry), [entry["interpreter"], entry["executable"]])
 
 
+    # 0.3.6 follow-ups of PR 418 (owner decision, 01/12/2026).
+
+    def test_a_newer_no_limits_reply_overrides_the_rate_limit_marker(self):
+        # Round-10 security review of PR 418: a Claude marker ten minutes old, then a successful "no plan limits"
+        # reply (which clears the cached reading): Claude is reachable, so it is neither out for routing nor
+        # fallback evidence. A reply older than the marker leaves the marker in force.
+        self.configure({"claude": self.fake("claude")})
+        self.ready()
+        current = MEASURED
+        marked = qp.stamp(current - qp.timedelta(minutes=10))
+        for replied, expected in ((5, False), (20, True), (10, True)):
+            with self.subTest(replied_minutes_ago=replied):
+                retry = qp.stamp(current - qp.timedelta(minutes=replied) + qp.timedelta(days=7))
+                backoffs = {"claude": {"default": {"retry_after": retry, "error": "no-limits"}}}
+                with qp.state_folder() as folder:
+                    qp.write_json(folder, "limits.json", {"claude": marked})
+                    qp.write_json(folder, "backoff.json", backoffs)
+                    qp.write_json(folder, "quota.json", {})
+                with mock.patch.object(qp, "now", return_value=current):
+                    lines = qp.status_lines(strict=True)
+                self.assertEqual(any("rate-limit marker" in line for line in lines), expected, lines)
+                self.assertEqual(qp.quota_state(lines, "claude", current=current) == "out", expected)
+                evidence = {"current": current, "configs": {"claude": {"configs": {"default": None}}}, "cache": {},
+                            "backoffs": backoffs, "markers": {"claude": marked},
+                            "config_changed": current - qp.timedelta(days=1), "refused": set()}
+                self.assertIs(qp.live_out(evidence, "claude"), expected)
+
+    def test_codex_windows_the_parser_accepts_the_strict_reader_accepts(self):
+        # Round-11 code review of PR 418: two distinct Codex durations (60 and 90 minutes) both store as `unknown`,
+        # and the strict reader refused the cache. Sweep every pair of durations: the parser and the strict reader
+        # agree, and a repeated known window is refused by both.
+        self.ready()
+        current = MEASURED
+        durations = (1, 60, 90, 300, 1440, 10080, 20000)
+
+        def bucket(minutes, used):
+            return {"usedPercent": used, "windowDurationMins": minutes,
+                    "resetsAt": int((current + qp.timedelta(minutes=min(minutes, 30))).timestamp())}
+
+        for first in durations:
+            for second in (None, *durations):
+                with self.subTest(first=first, second=second):
+                    reply = {"result": {"rateLimits": {"primary": bucket(first, 98),
+                                                       "secondary": bucket(second, 21) if second else None}}}
+                    known = [{300: "5h", 10080: "weekly"}.get(m) for m in (first, second) if m]
+                    repeated = len([k for k in known if k]) != len({k for k in known if k})
+                    try:
+                        groups = qp.parse("codex", json.dumps(reply), current)
+                    except qp.ShapeError:
+                        self.assertTrue(repeated)
+                        continue
+                    self.assertFalse(repeated)
+                    entry = {"measured": qp.stamp(current), "source": "codex-rate-limits", "groups": groups}
+                    with qp.state_folder() as folder:
+                        qp.write_json(folder, "quota.json", {"codex": {"default": entry}})
+                        read = qp.read_cache(folder, strict=True)
+                    self.assertEqual(read["codex"]["default"], entry)
+                    evidence = {"current": current, "configs": {"codex": {"configs": {"default": None}}}, "cache": read,
+                                "backoffs": {"codex": {"default": {"retry_after": qp.stamp(current), "error": ""}}},
+                                "markers": {}, "config_changed": current - qp.timedelta(days=1), "refused": set()}
+                    self.assertTrue(qp.live_out(evidence, "codex"))  # 2% remaining in the first window
+        # Round-1 reviews of PR 440: the parser emits at most two windows, so a cache with a third (here a third
+        # `unknown`) is contradictory evidence and the strict reader refuses it.
+        reset = qp.stamp(current + qp.timedelta(minutes=30))
+        for windows in (("unknown", "unknown", "unknown"), ("unknown", "unknown", "5h"), ("5h", "weekly", "unknown")):
+            with self.subTest(windows=windows):
+                entry = {"measured": qp.stamp(current), "source": "codex-rate-limits",
+                         "groups": [qp.group("codex", w, .02, reset) for w in windows]}
+                with qp.state_folder() as folder:
+                    qp.write_json(folder, "quota.json", {"codex": {"default": entry}})
+                    with self.assertRaises(ValueError):
+                        qp.read_cache(folder, strict=True)
+
+    def test_a_no_limits_reply_is_timed_when_recognized_not_when_published(self):
+        # Round-1 code review of PR 440: a rate limit recorded after the reply was recognized, but before the record
+        # was written under the lock, is newer than the reply and stays in force.
+        self.configure({"claude": self.fake("claude")})
+        self.ready()
+        clock = [MEASURED]
+        recognized = MEASURED + qp.timedelta(seconds=10)
+        limited = MEASURED + qp.timedelta(seconds=20)
+        reply = dict(type="result", subtype="success", is_error=False, num_turns=0, total_cost_usd=0, result="API billing")
+
+        def answer(*args, **kwargs):
+            clock[0] = recognized
+            return json.dumps(reply)
+
+        original = qp.backoff
+
+        def publish(folder, configs, current):
+            if clock[0] == recognized:  # the writer's lock is taken: a StopFailure hook ran in between
+                qp.write_json(folder, "limits.json", {"claude": qp.stamp(limited)})
+                clock[0] = MEASURED + qp.timedelta(seconds=30)
+            return original(folder, configs, current)
+
+        with mock.patch.object(qp, "now", side_effect=lambda: clock[0]), \
+                mock.patch.object(qp, "command", side_effect=answer), mock.patch.object(qp, "backoff", side_effect=publish):
+            qp.read_family("claude")
+            lines = qp.status_lines()
+        with qp.state_folder() as folder:
+            record = qp.read_json(folder, "backoff.json")["claude"]["default"]
+        self.assertEqual(record, dict(error="no-limits", retry_after=qp.stamp(recognized + qp.timedelta(days=7))))
+        self.assertTrue(any("rate-limit marker" in line for line in lines), lines)
+        self.assertEqual(qp.quota_state(lines, "claude", current=clock[0]), "out")
+
+    def test_a_malformed_backoff_never_breaks_the_advisory_status(self):
+        # Round-1 code review of PR 440: with a marker present, a family value that is not a mapping is ignored by the
+        # advisory status, which keeps the marker; the strict read still refuses it through `live_evidence`.
+        self.configure({"claude": self.fake("claude")})
+        self.ready()
+        marked = qp.stamp(MEASURED - qp.timedelta(minutes=10))
+        for value in (["no-limits"], "no-limits", 7, {"default": ["x"]}):
+            with self.subTest(value=value):
+                with qp.state_folder() as folder:
+                    qp.write_json(folder, "limits.json", {"claude": marked})
+                    qp.write_json(folder, "backoff.json", {"claude": value})
+                with mock.patch.object(qp, "now", return_value=MEASURED):
+                    lines = qp.status_lines()
+                self.assertTrue(any("rate-limit marker" in line for line in lines), lines)
+                self.assertEqual(qp.no_limits_since({"claude": value}, "claude", MEASURED), [])
+
+    def test_a_no_limits_deadline_before_any_reply_is_refused_not_raised(self):
+        # Round-2 code review of PR 440: `retry_after` less than 7 days after the earliest time has no reply time, and
+        # the subtraction overflowed out of both readers. The advisory status ignores it and keeps the marker; the
+        # strict evidence raises the ValueError the merge check turns into a refusal. Sweep that week and its edges.
+        self.configure({"claude": self.fake("claude")})
+        self.ready()
+        marked = qp.stamp(MEASURED - qp.timedelta(minutes=10))
+        first = qp.datetime.min.replace(tzinfo=qp.timezone.utc)
+        week = qp.timedelta(days=7)
+        second = qp.timedelta(seconds=1)
+        for deadline, valid in (*((first + qp.timedelta(hours=h), False) for h in range(0, 168, 6)),
+                                (first + week - second, False), (first + week, True), (first + week + second, True)):
+            with self.subTest(deadline=deadline):
+                record = {"error": "no-limits", "retry_after": deadline.isoformat().replace("+00:00", "Z")}
+                with qp.state_folder() as folder:
+                    qp.write_json(folder, "limits.json", {"claude": marked})
+                    qp.write_json(folder, "backoff.json", {"claude": {"default": record}})
+                with mock.patch.object(qp, "now", return_value=MEASURED):
+                    self.assertTrue(any("rate-limit marker" in line for line in qp.status_lines()))
+                    if valid:
+                        self.assertTrue(qp.live_out(qp.live_evidence(MEASURED), "claude"))
+                    else:
+                        with self.assertRaises(ValueError):
+                            qp.live_evidence(MEASURED)
+
+    def test_every_reader_refuses_the_same_malformed_backoff_records(self):
+        # Round-3 code review of PR 440: each reader of `backoff.json` checked the record shape its own way, so a
+        # `no-limits` record with an extra key suppressed a valid marker. One check (`backoff_record`) now serves all.
+        self.configure({"claude": self.fake("claude")})
+        self.ready()
+        marked = qp.stamp(MEASURED - qp.timedelta(minutes=10))
+        good = {"error": "no-limits", "retry_after": qp.stamp(MEASURED - qp.timedelta(minutes=5) + qp.timedelta(days=7))}
+        bad = [{**good, "extra": 1}, {"error": "no-limits"}, {"retry_after": good["retry_after"]}, {}, [], None, "x", 7,
+               *({**good, "retry_after": value} for value in (None, 7, [], "", "x", "2026-11-12T09:00:00",
+                                                              "2026-11-12T09:00:00+07:00", "0001-01-01T00:00:00Z")),
+               *({**good, "error": value} for value in (None, 7, [], {}, "other"))]
+        for label, record, valid in (("default", good, True), ("bad label!", good, False),
+                                     *(("default", record, False) for record in bad)):
+            with self.subTest(label=label, record=record):
+                backoffs = {"claude": {label: record}}
+                with qp.state_folder() as folder:
+                    qp.write_json(folder, "limits.json", {"claude": marked})
+                    qp.write_json(folder, "backoff.json", backoffs)
+                self.assertEqual(bool(qp.no_limits_since(backoffs, "claude", MEASURED)), valid)
+                with mock.patch.object(qp, "now", return_value=MEASURED):
+                    lines = qp.status_lines()
+                    self.assertEqual(any("rate-limit marker" in line for line in lines), not valid, lines)
+                    self.assertEqual(any("no plan limits" in line for line in lines), valid, lines)
+                    if valid:
+                        self.assertFalse(qp.live_out(qp.live_evidence(MEASURED), "claude"))
+                    else:
+                        with self.assertRaises(ValueError):
+                            qp.live_evidence(MEASURED)
+
+
 class AccountCommandTest(unittest.TestCase):
     def test_bootstrap_never_prefixes_an_absolute_interpreter(self):
         with tempfile.TemporaryDirectory() as temporary, mock.patch.object(subprocess, "run") as runner:

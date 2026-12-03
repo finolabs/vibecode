@@ -88,6 +88,14 @@ def remaining(used):
     return float((100 - Decimal(repr(number(used, 100)))) / 100)
 
 
+def repeated_window(windows):
+    """Whether a Codex reading repeats a known window. Durations other than 5 hours and a week are all stored as
+    `unknown`, so distinct ones can share that name; the parser and the cache reader both use this rule (the reader
+    also holds a Codex reading to the parser's two windows, primary and secondary)."""
+    known = [window for window in windows if window != "unknown"]
+    return len(known) != len(set(known))
+
+
 def group(name, window, fraction, reset):
     if window not in {"5h", "weekly", "unknown"}:
         raise ShapeError("window")
@@ -198,6 +206,8 @@ def parse_codex(data, measured=None):
         result.append(group("codex", {300: "5h", 10080: "weekly"}.get(minutes, "unknown"),
                             remaining(bucket["usedPercent"]),
                             stamp(datetime.fromtimestamp(epoch, timezone.utc))))
+    if repeated_window([item["window"] for item in result]):
+        raise ShapeError("repeated window")
     return bounded_resets(result, measured)
 
 
@@ -619,18 +629,30 @@ def read_cache(folder, repair=False, strict=False):
                         raise ValueError("group")
                     group(item["name"], item["window"], item["remaining_fraction"], item["reset_time"])
                 # What each parser guarantees, so a cache that breaks it is contradictory evidence: Claude has one
-                # `session` and one `week-all` pool (`week-model` may repeat); Codex has one pool per window.
-                # Antigravity repeats a pool name across its buckets by design.
+                # `session` and one `week-all` pool (`week-model` may repeat); Codex has one pool per known window
+                # (`repeated_window`). Antigravity repeats a pool name across its buckets by design.
                 names = [item["name"] for item in entry["groups"]]
                 windows = [item["window"] for item in entry["groups"]]
                 if (agent == "claude" and (names.count("session") > 1 or names.count("week-all") > 1)) \
-                        or (agent == "codex" and len(windows) != len(set(windows))):
+                        or (agent == "codex" and (len(windows) > 2 or repeated_window(windows))):
                     raise ValueError("repeated group")
         return data
     except (ValueError, TypeError, KeyError, AttributeError) as error:
         if strict:
             raise ValueError("cache shape") from error
         return {}  # content that fails validation counts as no reading; the next reading replaces it
+
+
+def backoff_record(label, entry):
+    """One install's backoff record, or ValueError: the one shape check every reader of `backoff.json` uses. A
+    `no-limits` record's deadline must lie 7 days after a representable reply time."""
+    if (not LABEL.fullmatch(label) or not isinstance(entry, dict) or set(entry) != {"retry_after", "error"}
+            or not isinstance(entry["error"], str) or entry["error"] not in BACKOFF_ERRORS):
+        raise ValueError("backoff")
+    timestamp(entry["retry_after"])
+    if entry["error"] == "no-limits":
+        replied_at(entry)
+    return entry
 
 
 def backoff(folder, configs, current):
@@ -642,11 +664,7 @@ def backoff(folder, configs, current):
             if not isinstance(labels, dict) or len(labels) > 4:
                 raise ValueError("labels")
             for label, entry in labels.items():
-                if not LABEL.fullmatch(label) or set(entry) != {"retry_after", "error"}:
-                    raise ValueError("entry")
-                timestamp(entry["retry_after"])
-                if entry["error"] not in {"", "unfinished", "unverified", "no-limits", "prompt", "timeout", "output-limit", "execution"}:
-                    raise ValueError("error")
+                backoff_record(label, entry)
         return data
     except (OSError, ValueError, TypeError, KeyError):
         # A brand-new probe has no failed attempt to back off from. Missing
@@ -930,7 +948,9 @@ def read_family(family, max_age_minutes=15):
                 except PromptError:
                     error, seconds = "prompt", 7 * 86400
                 except NoLimitsError:
-                    error, seconds = "no-limits", 7 * 86400
+                    # The reply's time is when it is recognized, not when the record is published under the lock:
+                    # `no_limits_since` reads it back as `retry_after` minus 7 days against a newer rate-limit marker.
+                    error, retry_after = "no-limits", now() + timedelta(days=7)
                 except ShapeError:
                     failed = now()
                     resets = [timestamp(g["reset_time"]) for g in cache.get(agent, {}).get(label, {}).get("groups", [])
@@ -1012,12 +1032,40 @@ def limit_markers(folder):
     return values
 
 
-def limited_until(agent, marked, cache, current):
+def replied_at(record):
+    """When a `no-limits` record's reply came: 7 days before its `retry_after`. A time with no such reply raises
+    ValueError."""
+    try:
+        return timestamp(record["retry_after"]) - timedelta(days=7)
+    except OverflowError as error:
+        raise ValueError("reply time") from error
+
+
+def no_limits_since(backoffs, agent, current):
+    """The times of an agent's successful "no plan limits" replies, from their backoff records: the writer sets
+    `retry_after` 7 days after the reply, and clears that install's cached reading, so the record is the only trace
+    of that success. A time in the future, or a record of the wrong shape, gives nothing."""
+    times = []
+    records = backoffs.get(agent) if isinstance(backoffs, dict) else None
+    for label, record in records.items() if isinstance(records, dict) else ():
+        try:
+            if backoff_record(label, record)["error"] == "no-limits":
+                replied = replied_at(record)
+                if replied <= current:
+                    times.append(replied)
+        except ValueError:
+            continue
+    return times
+
+
+def limited_until(agent, marked, cache, current, backoffs=None):
     started = timestamp(marked)
     if started > current:
         return None
     entries = list(cache.get(agent, {}).values())
-    if any(timestamp(e["measured"]) > started for e in entries):
+    # A newer successful reading of the family overrides the marker, a "no plan limits" reply included.
+    if any(timestamp(e["measured"]) > started for e in entries) \
+            or any(replied > started for replied in no_limits_since(backoffs, agent, current)):
         return None
     # Only depleted pools supply a reset; unrelated weekly pools cannot extend it.
     # The parsers store a used percent's remainder exactly (`remaining`), so the raw fraction is compared as is.
@@ -1044,8 +1092,7 @@ def no_limits(folder):
         current = now()
         labels = set()
         for label, record in entries.items():
-            if (label in configured and LABEL.fullmatch(label) and set(record) == {"error", "retry_after"}
-                    and record["error"] == "no-limits"
+            if (label in configured and backoff_record(label, record)["error"] == "no-limits"
                     and timestamp(record["retry_after"]) > current):
                 labels.add(label)
         return labels
@@ -1187,10 +1234,7 @@ def live_evidence(current=None):
             if not isinstance(labels, dict):
                 raise ValueError("backoff")
             for label, entry in labels.items():
-                if (not LABEL.fullmatch(label) or not isinstance(entry, dict)
-                        or set(entry) != {"retry_after", "error"} or entry["error"] not in BACKOFF_ERRORS):
-                    raise ValueError("backoff")
-                timestamp(entry["retry_after"])
+                backoff_record(label, entry)
         markers = limit_markers(folder)
     try:
         with dr.data_folder(".") as root:
@@ -1212,7 +1256,7 @@ def live_out(evidence, family, pool=None, installs=()):
     Anything else is not out."""
     agent, current = _agent(family), evidence["current"]
     marked = evidence["markers"].get(agent)
-    if marked and limited_until(agent, marked, evidence["cache"], current):
+    if marked and limited_until(agent, marked, evidence["cache"], current, evidence["backoffs"]):
         return True
     labels = (evidence["configs"].get(agent) or {}).get("configs") or {}
     changed = evidence["config_changed"]
@@ -1277,9 +1321,17 @@ def status_lines(strict=False):
             cache = read_cache(folder, strict=strict)
             limits = limit_markers(folder)
             unlimited = no_limits(folder)
+            try:
+                backoffs = read_json(folder, "backoff.json") if limits else {}
+            except FileNotFoundError:
+                backoffs = {}
+            except (OSError, ValueError, OverflowError):
+                if strict:
+                    raise
+                backoffs = {}
         lines = [f"Quota claude/{label}: no plan limits (no reading)" for label in sorted(unlimited)]
         for agent, marked in limits.items():
-            end = limited_until(agent, marked, cache, now())
+            end = limited_until(agent, marked, cache, now(), backoffs)
             if end:
                 lines.append(f"Quota {agent}: rate-limit marker {marked}; out of quota until {stamp(end)} (advisory)")
         floors = weekly_floors()
