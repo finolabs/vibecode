@@ -22,8 +22,8 @@ esac
 """
 
 
-def pull(number, sha=A, ref="topic", repo="owner/project", base="main", state="open"):
-    return {"number": number, "state": state, "base": {"ref": base},
+def pull(number, sha=A, ref="topic", repo="owner/project", base="main", state="open", body="text"):
+    return {"number": number, "state": state, "draft": False, "body": body, "base": {"ref": base},
             "head": {"sha": sha, "ref": ref, "repo": repo and {"full_name": repo}}}
 
 
@@ -76,15 +76,18 @@ class HostedMergeCheck(unittest.TestCase):
                 self.assertEqual(self.selected(pulls, EVENT="issue_comment", NUMBER=number), f"numbers={expected}\n")
         self.assertEqual(self.run_step(0, pulls, EVENT="workflow_dispatch", NUMBER="1/files").returncode, 1)
 
-    def posted(self, pulls, code=0):
+    def posted(self, pulls, code=0, later=None):
+        """The status posted for pull request 1; `later` is what GitHub holds once the check has read it."""
+        (self.base / "posted").unlink(missing_ok=True)
+        (self.base / "later.json").write_text(json.dumps(later or pulls))
         self.tool("git", "#!/bin/sh\n")
         real = shutil.which("python3")
         self.tool("python3", f'#!/bin/sh\ncase "$2" in -c) exec {real} "$@";; esac\n'
-                             f"printf 'head {A}\\n::error::from a file name\\n'; exit {code}\n")
+                             f"cp {self.base}/later.json {self.base}/pulls.json; printf 'head {A}\\n::error::from a file name\\n'; exit {code}\n")
         result = self.run_step(1, pulls, number="1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.output = result.stdout.splitlines()
-        return (self.base / "posted").read_text()
+        return (self.base / "posted").read_text() if (self.base / "posted").exists() else None
 
     def test_each_result_posts_its_state_on_the_head(self):
         for code, state in ((0, "success"), (1, "failure"), (2, "error"), (3, "pending")):
@@ -95,6 +98,14 @@ class HostedMergeCheck(unittest.TestCase):
 
     def test_a_head_shared_by_two_pull_requests_is_never_a_success(self):
         self.assertIn("state=error\n", self.posted([pull(1), pull(2, repo="someone/project")]))
+
+    def test_a_pull_request_that_changed_during_its_check_is_never_a_success(self):
+        for later in (pull(1, body="other text"), pull(1, sha=B)):
+            with self.subTest(later=later):
+                self.assertIn("state=pending\n", self.posted([pull(1)], later=[later]))
+        for later in (pull(1, base="release"), pull(1, state="closed")):
+            with self.subTest(later=later):
+                self.assertIsNone(self.posted([pull(1)], later=[later]))
 
     def test_the_output_cannot_act_as_a_workflow_command(self):
         self.posted([pull(1)])
