@@ -95,7 +95,15 @@ jobs:
           number: ${{ matrix.number }}
         run: |
           set -eu
-          seen() { gh api "repos/$REPO/pulls/$number" --jq '[.state, .base.ref, .head.sha, .draft, .body] | tojson'; }
+          # The edit time and the number of base changes also show a change that was undone while the check ran.
+          seen() {
+            gh api graphql -F number="$number" -f owner="${REPO%/*}" -f name="${REPO#*/}" -f query='
+              query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
+                pullRequest(number: $number) { state baseRefName headRefOid isDraft body lastEditedAt
+                  timelineItems(itemTypes: [BASE_REF_CHANGED_EVENT]) { filteredCount } } } }' \
+              --jq '.data.repository.pullRequest | [.state, .baseRefName, .headRefOid, .isDraft, .body, .lastEditedAt,
+                .timelineItems.filteredCount] | tojson'
+          }
           before=$(seen)
           # The head's objects only, for review carry (review_carry.py): nothing of it is checked out or run.
           # Without them the check still runs and no review carries.
@@ -125,7 +133,7 @@ jobs:
             state=error; description="Two open pull requests share this head: close one"
           fi
           after=$(seen)
-          if [ "$(printf '%s' "$after" | jq -r '.[0] + " " + .[1]')" != "open $BASE" ]; then
+          if [ "$(printf '%s' "$after" | jq -r '.[0] + " " + .[1]')" != "OPEN $BASE" ]; then
             echo "pull request $number is closed or has another base; no status posted"
             exit 0
           fi

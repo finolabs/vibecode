@@ -5,7 +5,7 @@ name: Pull request text
 
 on:
   pull_request:
-    types: [edited, ready_for_review]
+    types: [edited, ready_for_review, converted_to_draft]
 
 permissions: {}
 

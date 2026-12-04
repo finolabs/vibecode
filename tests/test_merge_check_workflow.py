@@ -14,6 +14,11 @@ GH = """#!/bin/sh
 # gh api [--paginate] <path> --jq <filter>: the filter over a fixture; a status post is recorded
 [ "$2" != --paginate ] || shift
 case "$2" in
+  graphql)
+    for last; do :; done
+    jq '{data: {repository: {pullRequest: (.[] | select(.number == 1) | {state: (.state | ascii_upcase), baseRefName: .base.ref,
+      headRefOid: .head.sha, isDraft: .draft, body, lastEditedAt: .edited, timelineItems: {filteredCount: .moves}})}}}' \
+      "$FIXTURES/pulls.json" | jq -r "$last";;
   */statuses/*) printf '%s\\n' "$@" > "$FIXTURES/posted";;
   *'/pulls?state=open&per_page=100') jq -r "$4" "$FIXTURES/pulls.json";;
   */pulls/*) jq --argjson n "${2##*/}" '.[] | select(.number == $n)' "$FIXTURES/pulls.json" | jq -r "$4";;
@@ -22,8 +27,8 @@ esac
 """
 
 
-def pull(number, sha=A, ref="topic", repo="owner/project", base="main", state="open", body="text"):
-    return {"number": number, "state": state, "draft": False, "body": body, "base": {"ref": base},
+def pull(number, sha=A, ref="topic", repo="owner/project", base="main", state="open", body="text", edited=None, moves=0):
+    return {"number": number, "state": state, "draft": False, "body": body, "edited": edited, "moves": moves, "base": {"ref": base},
             "head": {"sha": sha, "ref": ref, "repo": repo and {"full_name": repo}}}
 
 
@@ -100,7 +105,8 @@ class HostedMergeCheck(unittest.TestCase):
         self.assertIn("state=error\n", self.posted([pull(1), pull(2, repo="someone/project")]))
 
     def test_a_pull_request_that_changed_during_its_check_is_never_a_success(self):
-        for later in (pull(1, body="other text"), pull(1, sha=B)):
+        # The last two were undone before the second read.
+        for later in (pull(1, body="other text"), pull(1, sha=B), pull(1, edited="2026-12-04T01:00:00Z"), pull(1, moves=2)):
             with self.subTest(later=later):
                 self.assertIn("state=pending\n", self.posted([pull(1)], later=[later]))
         for later in (pull(1, base="release"), pull(1, state="closed")):
