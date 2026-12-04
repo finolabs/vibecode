@@ -74,6 +74,9 @@ class BadInput(Exception):
     """Input the script cannot judge: it exits 2 and names the key."""
 TAG = re.compile(r"<(img|source|a)\b([^>]*)>", re.I)
 ATTR = re.compile(r"([a-zA-Z-]+)\s*=\s*(\"[^\"]*\"|'[^']*')")
+# `owner/name`, or its whole GitHub address; only an https one may end in a release tag
+INSTALL_ADDRESS = re.compile(r"(?:https://github\.com/([\w.-]+/[\w.-]+?)(?:\.git|/tree/v\d+\.\d+\.\d+)?"
+                             r"|(?:git@github\.com:)?([\w.-]+/[\w.-]+?)(?:\.git)?)", re.I | re.A)
 SLUG = re.compile(r"github\.com[/:]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$")
 
 
@@ -492,9 +495,8 @@ class Check:
             for verb, value in re.findall(r"\b(plugin install|plugin add|marketplace add|skills add)\s+(\S+)", line):
                 value = value.strip("'\"").rstrip("/")
                 if verb == "marketplace add" or verb == "skills add" or value.startswith("http"):
-                    address = re.sub(r"/tree/v\d+\.\d+\.\d+$", "", value)  # a release tag of the same repository
-                    slug = repo_slug(address) or address.lower()
-                    if slug.lower() not in sources:
+                    address = INSTALL_ADDRESS.fullmatch(value)
+                    if not address or (address[1] or address[2]).lower() not in sources:
                         self.fail("H2", f"line {i + 1}: {verb} {value} is neither this repository nor the catalog")
                     continue
                 plugin, _, market = value.partition("@")

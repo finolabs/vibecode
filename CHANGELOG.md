@@ -19,7 +19,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 - A Codex run that saves its session started nothing inside the shared sandbox (`failed to initialize thread persistence`): only `--ephemeral` runs worked. The folder where Codex keeps its session locks is now writable.
 - The example hosted merge check no longer names `pull_request_target`: since December 2026 GitHub blocks that trigger on public repositories by default and the run ends in `startup_failure`. A repository that copied it should start the check from `workflow_run` of its own checks and of a small workflow on `pull_request` `edited`, as this repository now does. The workflow there also finds a fork's pull request, checks only pull requests into the default branch, runs one check at a time for each, and posts an error when two of them share a head.
-- `readme_check.py` accepts an install address that ends in a release tag (`…/tree/vX.Y.Z`) for this repository or its catalog.
+- `readme_check.py` accepts an install address that ends in a release tag (`…/tree/vX.Y.Z`) for this repository or its catalog, and refuses an address on another host whose path only looks like it.
 
 ## [0.3.6] - 2026-12-04
 
