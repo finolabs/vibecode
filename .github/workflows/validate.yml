@@ -31,9 +31,12 @@ jobs:
           # the commit attribution and example.com placeholders. Prints file and
           # line only, so a match never lands in the public log.
           pattern='/Users/[A-Za-z]|/home/[a-z][a-z0-9_-]*/|C:\\Users\\[A-Za-z]|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}'
-          found=$(git grep -n -I -E "$pattern" -- . \
-            | sed -E 's/finos@finolabs\.io|noreply@anthropic\.com|[A-Za-z0-9._%+-]+@example\.com//g' \
-            | grep -E "$pattern" | cut -d: -f1,2 || true)
+          # GitHub's SSH remotes pass too. Each filter ends its own pipeline, so the step fails when one does;
+          # grep's status 1 only means no match.
+          lines=$(git grep -n -I -E "$pattern" -- . || [ $? -eq 1 ])
+          lines=$(printf '%s\n' "$lines" | sed -E 's#finos@finolabs\.io|noreply@anthropic\.com|(^|[^A-Za-z0-9._%+-])git@github\.com[:/]|[A-Za-z0-9._%+-]+@example\.com#\1#g')
+          lines=$(printf '%s\n' "$lines" | grep -E "$pattern") || [ $? -eq 1 ]
+          found=$(printf '%s' "$lines" | cut -d: -f1,2)
           if [ -n "$found" ]; then
             printf 'Personal paths or addresses at:\n%s\n' "$found"
             exit 1

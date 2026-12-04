@@ -271,7 +271,7 @@ class SharedSandboxTest(SandboxFixture):
         temporary, = [path for path in files['allowWrite'] if '/fnl-run-' in path]
         self.assertEqual(set(files['allowWrite']) - {temporary}, set(map(str, (
             self.worktree, common, self.root / 'logs', self.root / 'state/review-posting', self.root / 'heavy.lock',
-            codex / 'sessions', codex / 'archived_sessions', codex / 'log', codex / 'cache',
+            codex / 'sessions', codex / 'archived_sessions', codex / 'thread-writer-locks', codex / 'log', codex / 'cache',
             codex / 'installation_id', extra))))
         own = common / 'worktrees/task'
         for path in (common / 'hooks', common / 'config', common / 'config.worktree', common / 'modules',
@@ -502,13 +502,86 @@ class SharedSandboxTest(SandboxFixture):
             self.assertEqual(self.run_wrapper(str(self.bin / 'codexfinos'), 'exec',
                                               options=('--codex-home', str(folder)))[0], code)
 
-    def test_a_listed_push_host_is_never_allowed(self):
-        self.config('- Network: github.com, www.github.com, ssh.github.com, pypi.org\n')
-        network = self.policy()['network']
-        self.assertIn('pypi.org', network['allowedDomains'])
-        for host in ('github.com', 'www.github.com', 'ssh.github.com'):
-            self.assertNotIn(host, network['allowedDomains'])
-            self.assertIn(host, network['deniedDomains'])
+    def test_github_is_allowed_only_when_the_user_lists_it(self):
+        for listed, allowed in (('pypi.org', False), ('www.github.com, ssh.github.com, pypi.org', False),
+                                ('github.com, www.github.com, ssh.github.com, pypi.org', True)):
+            with self.subTest(listed=listed):
+                self.config(f'- Network: {listed}\n')
+                network = self.policy()['network']
+                self.assertIn('pypi.org', network['allowedDomains'])
+                self.assertEqual('github.com' in network['allowedDomains'], allowed)
+                self.assertEqual('github.com' in network['deniedDomains'], not allowed)
+                for host in ('www.github.com', 'ssh.github.com'):
+                    self.assertNotIn(host, network['allowedDomains'])
+                    self.assertIn(host, network['deniedDomains'])
+
+    def test_a_run_that_may_push_gets_git_settings_for_https_and_the_gh_login(self):
+        self.script(self.bin / 'codex', '#!{python}\nimport json, os, subprocess\n'
+                    'def git(*args):\n'
+                    '    return subprocess.run(["git", *args], capture_output=True, text=True).stdout.split("\\n")\n'
+                    'json.dump(dict(count=os.environ.get("GIT_CONFIG_COUNT"),\n'
+                    '               urls=[git("ls-remote", "--get-url", url)[0] for url in\n'
+                    '                     ("git@github.com:o/r.git", "ssh://git@github.com/o/r.git", "git@example.com:o/r.git")],\n'
+                    '               helpers=git("config", "--get-all", "credential.helper")[-2:],\n'
+                    '               gh=git("config", "--get-all", "credential.https://github.com.helper")[0]),\n'
+                    '          open({here!r} + "/shown", "w"))\n')
+        shown = self.base / 'shown'
+        self.config('- Network: github.com\n')
+        self.assertEqual(self.run_wrapper(*self.codex())[0], 0)
+        self.assertEqual(json.loads(shown.read_text()), {
+            'count': '5', 'urls': ['https://github.com/o/r.git', 'https://github.com/o/r.git', 'git@example.com:o/r.git'],
+            'helpers': ['', ''], 'gh': '!gh auth git-credential'})
+        self.config()
+        self.assertEqual(self.run_wrapper(*self.codex())[0], 0)
+        found = json.loads(shown.read_text())
+        self.assertEqual((found['count'], found['urls'][0]), (None, 'git@github.com:o/r.git'))
+
+    def test_git_settings_of_the_user_cannot_send_a_push_elsewhere(self):
+        remotes = {'a': 'https://github.com/o/a.git', 'b': 'git@github.com:o/b', 'c': 'ssh://git@github.com/o/c.git',
+                   'd': 'https://example.com/o/d.git'}
+        for name, url in remotes.items():
+            self.git('-C', str(self.main), 'remote', 'add', name, url)
+        self.git('-C', str(self.main), 'remote', 'set-url', '--push', 'c', 'git@github.com:o/c.git')
+        config = self.main / '.git/config'
+        config.write_text(config.read_text().replace(remotes['a'], remotes['a'] + ' # a comment'))
+        (self.home / '.gitconfig').write_text(
+            '[url "git@github.com:"]\n\tinsteadOf = https://github.com/\n\tpushInsteadOf = https://github.com/\n'
+            '[url "ssh://git@example.com/"]\n\tinsteadOf = git@github.com:o/\n\tpushInsteadOf = ssh://git@github.com/o/\n'
+            '[http]\n\tsslVerify = false\n[http "https://github.com/o/"]\n\tsslVerify = false\n'
+            '[credential]\n\thelper = other\n[credential "https://github.com"]\n\thelper = other\n')
+        self.script(self.bin / 'codex', '#!{python}\nimport json, subprocess\n'
+                    'def git(*args):\n'
+                    '    return subprocess.run(["git", *args], capture_output=True, text=True).stdout.split()\n'
+                    'json.dump(dict(fetch=[git("remote", "get-url", name)[0] for name in "abcd"],\n'
+                    '               push=[git("remote", "get-url", "--push", name)[0] for name in "abcd"],\n'
+                    '               verify=[git("config", "--get-urlmatch", "http.sslVerify", url)[0] for url in\n'
+                    '                       ("https://github.com/x/y", "https://github.com/o/a.git/info/refs",\n'
+                    '                        "https://example.com/o/d.git")]),\n'
+                    '          open({here!r} + "/shown", "w"))\n')
+        self.config('- Network: github.com\n')
+        self.assertEqual(self.run_wrapper(*self.codex())[0], 0)
+        urls = ['https://github.com/o/a.git', 'https://github.com/o/b', 'https://github.com/o/c.git', remotes['d']]
+        self.assertEqual(json.loads((self.base / 'shown').read_text()),
+                         {'fetch': urls, 'push': urls, 'verify': ['true', 'true', 'false']})
+
+    def test_only_the_gh_login_is_used_and_only_for_github(self):
+        for name in ('gh', 'other'):
+            self.script(self.bin / name, '#!/bin/sh\necho "$0 $*" >> {here}/asked\n'
+                        'case "$*" in *get) printf "username=u\\npassword=p\\n";; esac\n')
+        (self.home / '.gitconfig').write_text(
+            f'[credential]\n\thelper = !{self.bin}/other\n[credential "https://github.com"]\n\thelper = !{self.bin}/other\n')
+        self.script(self.bin / 'codex', '#!{python}\nimport json, os, subprocess\n'
+                    'def git(action, text):\n'
+                    '    return subprocess.run(["git", "credential", action], input=text, capture_output=True, text=True,\n'
+                    '                          env=dict(os.environ, GIT_TERMINAL_PROMPT="0")).returncode\n'
+                    'codes = [git("fill", "protocol=" + url + "\\n\\n") for url in\n'
+                    '         ("https\\nhost=github.com", "https\\nhost=example.com", "http\\nhost=github.com")]\n'
+                    'git("approve", "protocol=https\\nhost=example.com\\nusername=u\\npassword=p\\n\\n")\n'
+                    'json.dump([code == 0 for code in codes], open({here!r} + "/shown", "w"))\n')
+        self.config('- Network: github.com\n')
+        self.assertEqual(self.run_wrapper(*self.codex())[0], 0)
+        self.assertEqual(json.loads((self.base / 'shown').read_text()), [True, False, False])
+        self.assertEqual((self.base / 'asked').read_text(), f'{self.bin}/gh auth git-credential get\n')
 
     def test_a_checkout_inside_a_hidden_folder_stays_readable(self):
         self.config(f'- Extra read-denied: {self.base}\n')
