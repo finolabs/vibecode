@@ -536,6 +536,29 @@ class SharedSandboxTest(SandboxFixture):
         found = json.loads(shown.read_text())
         self.assertEqual((found['count'], found['urls'][0]), (None, 'git@github.com:o/r.git'))
 
+    def test_the_rules_name_exactly_the_github_addresses_git_reads(self):
+        config = self.main / '.git/config'
+        head = config.read_text()
+        one, two = 'git@github.com:o/one', 'https://github.com/o/two.git'
+        cases = {f'url = {one}\n': [one], f'url = {one} # c \\\npushurl = {two}\n': [one, two],
+                 f'# c \\\nurl = {one}\n': [one], f'; c \\\nurl = {one}\n': [one],
+                 f'receivepack = C:\\\\\nurl = {one}\n': [one], f'receivepack = "a # b"\nurl = "{one}"\n': [one],
+                 'url = git@github.com:\\\no/one\n': [one], 'url = git@git\\\nhub.com:o/o\\\nne': [one],
+                 f'receivepack = x \\\nurl = {one}\n': [], 'receivepack = x \\\nurl = git@github.com:\\\no/one\n': [],
+                 f'receivepack = "x \\\nurl = {one}"\n': [], f'url = {one}\\\\\npushurl = {two}\n': [two],
+                 'url = git@g\u0131thub.com:o/one\n': [], 'url = git@g\u0131t\\\nhub.com:o/one\n': [],
+                 'url = https://github.com.example.com/o/one\n': []}
+        for text, expected in cases.items():
+            for ending in ('\n', '\r\n'):
+                with self.subTest(text=text, ending=ending):
+                    config.write_bytes((head + '[remote "x"]\n' + text).replace('\n', ending).encode())
+                    read = subprocess.run(['git', 'config', '--file', str(config), '-z', '--get-regexp',
+                                           r'^remote\.x\.(push)?url$'], capture_output=True, text=True).stdout
+                    read = [entry.partition('\n')[2] for entry in read.split('\0')]
+                    self.assertEqual([url for url in read if url in (one, two)], expected)
+                    rules = sp.push_config(self.main / '.git')[len(sp.PUSH_CONFIG):]
+                    self.assertEqual([url for key, url in rules if key.endswith('.insteadOf')], expected)
+
     def test_git_settings_of_the_user_cannot_send_a_push_elsewhere(self):
         remotes = {'a': 'https://github.com/o/a.git', 'b': 'git@github.com:o/b', 'c': 'ssh://git@github.com/o/c.git',
                    'd': 'https://example.com/o/d.git'}
@@ -545,9 +568,6 @@ class SharedSandboxTest(SandboxFixture):
         config = self.main / '.git/config'
         config.write_text(config.read_text().replace(remotes['a'], remotes['a'] + ' # a comment')
                           .replace(remotes['b'], 'git@github.com:\\\no/b'))
-        # Neither ending continues a line for Git, so the address after it is read as usual.
-        for text in ('# a note \\', 'receivepack = C:\\\\'):
-            config.write_text(config.read_text().replace(f'\turl = {remotes["c"]}', f'\t{text}\n\turl = {remotes["c"]}'))
         (self.home / '.gitconfig').write_text(
             '[url "git@github.com:"]\n\tinsteadOf = https://github.com/\n\tpushInsteadOf = https://github.com/\n'
             '[url "ssh://git@example.com/"]\n\tinsteadOf = git@github.com:o/\n\tpushInsteadOf = ssh://git@github.com/o/\n'

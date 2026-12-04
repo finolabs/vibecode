@@ -63,9 +63,9 @@ PUSH_CONFIG = (('url.https://github.com/.insteadOf', 'git@github.com:'),
                ('credential.helper', ''),  # others would also save the login of `srt`'s proxy
                ('credential.https://github.com.helper', '!gh auth git-credential'))
 PUSH_URL = re.compile(r'^[ \t]*(?:push)?url[ \t]*=[ \t]*"?((?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)'
-                      r'([A-Za-z0-9-]+/[A-Za-z0-9_.-]+/?))"?[ \t]*(?:[;#].*)?$', re.I | re.M)
-# An address continued on the next line: a comment or a doubled backslash does not continue one.
-PUSH_SPLIT = re.compile(r'^[ \t]*(?:push)?url[ \t]*=(?:[^#;\\\n]*\\\n)+', re.I | re.M)
+                      r'([A-Za-z0-9-]+/[A-Za-z0-9_.-]+/?))"?[ \t]*(?:[;#].*)?$', re.I | re.A)
+# One entry as Git reads it: a backslash at the end of a line continues it, but not in a comment or after another one.
+CONFIG_LINE = re.compile(r'(?:\\[\s\S]|"(?:\\[\s\S]|[^"\\\n])*"|[^"\\#;\n])*(?:[#;][^\n]*)?(?:\n|\Z)')
 API_HOST = 'api.github.com'
 # Each family's recorded run is in the spec, part E7.
 PROVIDER_HOSTS = {
@@ -400,7 +400,10 @@ def push_config(common):
     found, rules = {}, []
     with contextlib.suppress(OSError, ValueError):  # the general rules are enough for most
         config = git_metadata.bounded(Path(common) / 'config', 1 << 20).decode().replace('\r\n', '\n')
-        found = dict(PUSH_URL.findall(PUSH_SPLIT.sub(lambda match: match[0].replace('\\\n', ''), config)))
+        at = 0
+        while at < len(config) and (line := CONFIG_LINE.match(config, at)):  # Git refuses a file that stops this early
+            at = line.end()
+            found.update(PUSH_URL.findall(line[0].replace('\\\n', '')))
     for url, name in found.items():
         target = 'https://github.com/' + name
         rules += [(f'url.{target}.insteadOf', url), (f'url.{target}.pushInsteadOf', url),
