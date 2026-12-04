@@ -492,7 +492,8 @@ class Check:
             for verb, value in re.findall(r"\b(plugin install|plugin add|marketplace add|skills add)\s+(\S+)", line):
                 value = value.strip("'\"").rstrip("/")
                 if verb == "marketplace add" or verb == "skills add" or value.startswith("http"):
-                    slug = repo_slug(value) or value.lower()
+                    address = re.sub(r"/tree/v\d+\.\d+\.\d+$", "", value)  # a release tag of the same repository
+                    slug = repo_slug(address) or address.lower()
                     if slug.lower() not in sources:
                         self.fail("H2", f"line {i + 1}: {verb} {value} is neither this repository nor the catalog")
                     continue

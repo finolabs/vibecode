@@ -225,6 +225,17 @@ class ReadmeCheckTest(unittest.TestCase):
         code, lines = self.run_check()
         self.assertEqual(code, 0, lines)
 
+    def test_an_install_address_may_name_a_release_tag(self):
+        old = "claude plugin marketplace add example-org/demo-plugin"
+        new = "npx skills add https://github.com/%s/tree/%s"
+        self.edit(old, new % ("example-org/demo-plugin", "v1.2.3"))
+        code, lines = self.run_check()
+        self.assertEqual(code, 0, lines)
+        self.edit(new % ("example-org/demo-plugin", "v1.2.3"), new % ("example-org/demo-plugin", "main"))
+        self.fails("H2")
+        self.edit(new % ("example-org/demo-plugin", "main"), new % ("other-org/demo-plugin", "v1.2.3"))
+        self.fails("H2")
+
     def test_descriptions_agree(self):
         self.write(".claude-plugin/marketplace.json", json.dumps(
             {"name": "demo-plugin", "plugins": [{"name": "demo-plugin", "description": "Other words."}]}))
