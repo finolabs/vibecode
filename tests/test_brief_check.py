@@ -14,13 +14,26 @@ import brief_check
 
 class BriefCheckTest(unittest.TestCase):
     def brief(self):
-        return '\n'.join('## ' + name + '\n' + (brief_check.ENV_RULE if name == 'Constraints' else 'none')
-                         for name in brief_check.HEADINGS)
+        body = {'Constraints': brief_check.ENV_RULE, 'Tests to run': 'Level: 1'}
+        return '\n'.join('## ' + name + '\n' + body.get(name, 'none') for name in brief_check.HEADINGS)
 
     def test_missing_heading_and_rule_refuse(self):
         self.assertEqual(brief_check.lint(self.brief()), [])
         self.assertIn(('rule_1_heading', 1), brief_check.lint(self.brief().replace('## Task', 'Task')))
         self.assertIn('rule_1_environment', [e[0] for e in brief_check.lint(self.brief().replace('never print', 'print'))])
+
+    def test_tests_to_run_names_one_level(self):
+        why = '\nQuestion: does the agent update the page?\nCost: 1 USD\nStop: after one pass'
+        for tests, accepted in (
+            ('Level: 0', True), ('Level: 2\npython3 -m unittest tests.test_a', True),
+            ('Level: 3' + why, True), ('Level: 4' + why, True),
+            ('none', False), ('Level: 5', False), ('Level: high', False), ('Level: 1\nLevel: 2', False),
+            ('```\nLevel: 1\n```', False), ('Level: 3', False),
+            ('Level: 3' + why.replace('1 USD', ''), False), ('Level: 4' + why.split('\nStop')[0], False),
+        ):
+            with self.subTest(tests=tests):
+                found = [rule for rule, _ in brief_check.lint(self.brief().replace('Level: 1', tests))]
+                self.assertEqual(found, [] if accepted else ['rule_7_test_level'])
 
     def check_file(self, name, text, host):
         with tempfile.TemporaryDirectory() as folder:

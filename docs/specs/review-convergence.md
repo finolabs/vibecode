@@ -1,6 +1,6 @@
 # Review convergence and proportion
 
-Status: implemented; in 0.3.5 (428 to 434); owner decisions 02/12/2026; the `CLAUDE.md` load-guard rule (part D) approved by the owner as written on 02/12/2026; ships in 0.3.5.
+Status: implemented; in 0.3.5 (428 to 434); owner decisions 02/12/2026; the `CLAUDE.md` load-guard rule (part D) approved by the owner as written on 02/12/2026; ships in 0.3.5; the test levels of 04/12/2026 are implemented for 0.3.8.
 
 ## Why
 
@@ -76,6 +76,15 @@ This section goes in a new `references/convergence.md`, because `SKILL.md` is at
 - **Browsers.** One browser, unless the change depends on the browser engine.
 - **Fixtures.** Fixtures use personal scale (about 1,000 items). Larger scales run only when the owner asks.
 - **A wait that gives up is not a test result.** Report it as "no test ran" (B4).
+
+### `checks`: test levels (owner decision, 04/12/2026; for 0.3.8)
+
+The rules above bound how tests run while code is written. None made an agent judge how much testing to propose. On 04/12/2026 a coordinator put 39 paid evals (20 to 38 USD) and a manual trial before a release. Asked whether they were needed, it cut them to 3 single runs for about 3 USD: it could judge, but nothing had asked it to before it proposed.
+
+- `skills/checks/references/proportion.md` (section "Test levels") holds the five levels and their rules, for tests, evals, real runs and trials alike. The agent takes the lowest level that answers an open question.
+- The session-start text names the step, because a proposal is often made in a session that is not coding.
+- `brief_check.py` requires one `Level: <0 to 4>` line in `## Tests to run`, and `Question:`, `Cost:` and `Stop:` from level 3 up (`rule_7_test_level`).
+- Enforcer: the script for the brief's lines; agent judgment for the level itself and for a proposal in conversation (advisory). No hook reads what an agent proposes.
 
 ### `coding-router`
 

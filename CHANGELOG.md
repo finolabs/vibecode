@@ -4,6 +4,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Added
+
+- Test levels (owner decision 04/12/2026): before an agent runs, proposes or briefs a test, a paid eval or a trial by the user, `checks` has it take the lowest of five levels that answers an open question, and say the question, the cost and the stop from level 3 up. `brief_check.py` now refuses a brief whose `## Tests to run` has no `Level: <0 to 4>` line (`rule_7_test_level`); add the line to briefs you keep.
+
 ## [0.3.7] - 2026-12-04
 
 ### Added

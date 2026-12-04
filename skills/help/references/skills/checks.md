@@ -4,12 +4,13 @@ Typed by the user, or loaded by the agent when the task matches.
 
 **What it does.** Verifies before work is claimed or accepted: chooses the targeted tests, reads the evidence, binds proof to the exact revision, and checks a delegated run's report before the coordinator accepts it. It also runs a repository's stored check list locally.
 
-**When to use it.** Before saying work is done, fixed or passing; when you ask "is it done?" or "is it ready to merge?"; when choosing which tests to run; when CI is red, slow or out of minutes.
+**When to use it.** Before saying work is done, fixed or passing; when you ask "is it done?" or "is it ready to merge?"; before choosing or proposing a test, an eval or a trial; when CI is red, slow or out of minutes.
 
 **Type:** Claude Code `/finolabs-vibecode:checks` or `/checks`; Codex `$checks`; Antigravity `/checks`.
 
 ## Tips
 
+- It picks a test level first, 0 (nothing more) to 4 (repeats or a full suite), and takes the lowest that answers an open question. From level 3 up the agent tells you the question, the cost and when it stops. A paid run or a trial by you does not hold a release unless the risk is high or you say so. If a proposal looks too big, ask for its level.
 - It runs targeted tests for the changed code and its consumers; a full suite runs only when you ask for one.
 - While a fix is in progress only the failing test class reruns; `select_tests.py` suggests classes when a change sits inside at most five functions, and lists whole modules otherwise.
 - Cover each new behavior or fixed defect once. Sweep a class of inputs in one property test when the defect applies to a class.
