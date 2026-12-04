@@ -564,6 +564,25 @@ class SharedSandboxTest(SandboxFixture):
         self.assertEqual(json.loads((self.base / 'shown').read_text()),
                          {'fetch': urls, 'push': urls, 'verify': ['true', 'true', 'false']})
 
+    def test_only_the_gh_login_is_used_and_only_for_github(self):
+        for name in ('gh', 'other'):
+            self.script(self.bin / name, '#!/bin/sh\necho "$0 $*" >> {here}/asked\n'
+                        'case "$*" in *get) printf "username=u\\npassword=p\\n";; esac\n')
+        (self.home / '.gitconfig').write_text(
+            f'[credential]\n\thelper = !{self.bin}/other\n[credential "https://github.com"]\n\thelper = !{self.bin}/other\n')
+        self.script(self.bin / 'codex', '#!{python}\nimport json, os, subprocess\n'
+                    'def git(action, text):\n'
+                    '    return subprocess.run(["git", "credential", action], input=text, capture_output=True, text=True,\n'
+                    '                          env=dict(os.environ, GIT_TERMINAL_PROMPT="0")).returncode\n'
+                    'codes = [git("fill", "protocol=" + url + "\\n\\n") for url in\n'
+                    '         ("https\\nhost=github.com", "https\\nhost=example.com", "http\\nhost=github.com")]\n'
+                    'git("approve", "protocol=https\\nhost=example.com\\nusername=u\\npassword=p\\n\\n")\n'
+                    'json.dump([code == 0 for code in codes], open({here!r} + "/shown", "w"))\n')
+        self.config('- Network: github.com\n')
+        self.assertEqual(self.run_wrapper(*self.codex())[0], 0)
+        self.assertEqual(json.loads((self.base / 'shown').read_text()), [True, False, False])
+        self.assertEqual((self.base / 'asked').read_text(), f'{self.bin}/gh auth git-credential get\n')
+
     def test_a_checkout_inside_a_hidden_folder_stays_readable(self):
         self.config(f'- Extra read-denied: {self.base}\n')
         files = self.policy()['filesystem']
