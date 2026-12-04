@@ -43,4 +43,4 @@ Never put response text into a shell command: versions must match `v?X.Y.Z` with
 
 ## Privacy and off switch
 
-The automatic check makes one fixed HTTPS GET to the GitHub `/releases/latest` endpoint at most once a day and sends nothing about the user; nothing in this skill adds a network call. `FNL_UPDATE_CHECK=off` stops the check, the notices and these helper commands. Details are in `references/hosts.md` and PRIVACY.md.
+The automatic check makes one fixed HTTPS GET to the GitHub `/releases/latest` endpoint at most once a day and sends nothing about the user; this skill adds no automatic call: only your own `/update` can run `gh release view`, with your `gh` login, to confirm a release. `FNL_UPDATE_CHECK=off` stops the check, the notices and these helper commands. Details are in `references/hosts.md` and PRIVACY.md.

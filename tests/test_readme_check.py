@@ -231,10 +231,22 @@ class ReadmeCheckTest(unittest.TestCase):
         self.edit(old, new % ("example-org/demo-plugin", "v1.2.3"))
         code, lines = self.run_check()
         self.assertEqual(code, 0, lines)
-        self.edit(new % ("example-org/demo-plugin", "v1.2.3"), new % ("example-org/demo-plugin", "main"))
-        self.fails("H2")
-        self.edit(new % ("example-org/demo-plugin", "main"), new % ("other-org/demo-plugin", "v1.2.3"))
-        self.fails("H2")
+        good = new % ("example-org/demo-plugin", "v1.2.3")
+        for form in ("example-org/demo-plugin", "github.com/example-org/demo-plugin",
+                     "https://github.com/example-org/demo-plugin.git", "git@github.com:example-org/demo-plugin.git",
+                     "ssh://git@github.com/example-org/demo-plugin.git"):
+            with self.subTest(form=form):
+                self.edit(good, "claude plugin marketplace add " + form)
+                self.assertEqual(self.run_check()[0], 0)
+                self.edit("claude plugin marketplace add " + form, good)
+        for bad in (new % ("example-org/demo-plugin", "main"), new % ("other-org/demo-plugin", "v1.2.3"),
+                    "npx skills add https://evil.example/github.com/example-org/demo-plugin/tree/v1.2.3",
+                    "npx skills add https://evil.example/github.com/example-org/demo-plugin",
+                    "npx skills add https://evilgithub.com/example-org/demo-plugin"):
+            with self.subTest(bad=bad):
+                self.edit(good, bad)
+                self.fails("H2")
+                self.edit(bad, good)
 
     def test_descriptions_agree(self):
         self.write(".claude-plugin/marketplace.json", json.dumps(
