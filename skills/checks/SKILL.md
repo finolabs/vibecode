@@ -1,6 +1,6 @@
 ---
 name: checks
-description: Verify before claiming or accepting work. Use before saying done, fixed or passing; on "is it done?", "did the tests pass?" or "is it ready to merge?"; before accepting a delegated run; when picking tests; before heavy container or e2e runs; when CI fails, is slow or out of quota, or checks need setup locally or in CI.
+description: Verify before claiming or accepting work. Use before saying done, fixed or passing; on "is it done?", "did the tests pass?" or "is it ready to merge?"; before accepting a delegated run; before proposing tests; before container or e2e runs; when CI fails, is slow or out of quota, or checks need setup locally or in CI.
 ---
 
 # Checks
@@ -13,6 +13,7 @@ Pairs with `tdd` and `diagnosing-bugs` from [mattpocock/skills](https://github.c
 
 **Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged.
 
+- **Pick the level first.** Before you run, propose or brief any test, eval or manual trial, take the lowest level of [Test levels](references/proportion.md#test-levels) that answers a question the evidence does not already answer. Level 1 is the default; from level 3 up, say the question, the cost and the stop before you ask. Advisory (agent judgment); in a brief, `handoff`'s `brief_check.py` requires the line.
 - Run the **targeted tests** at checkpoints, not after every edit: those covering the changed code and its traced consumers, plus the project's lint and unit checks for those packages. Pick them from the diff (packages, test name patterns, the end-to-end suite only when the user-facing path changed). Say when no test covers the change; when that change alters runtime behavior, name the gap and propose a test rather than skip it. Advisory (agent judgment): `<this skill folder>/scripts/select_tests.py [--base <ref>]` lists the test modules that name a changed file.
 - **While fixing**, rerun only the failing test class (or the classes `select_tests.py` suggests when the change sits inside a few functions) after each edit; run the selected modules once when the fix is done, and leave the rest to CI. Advisory (agent judgment).
 - Run a **full suite** only when the owner asks. Gates and pull requests use targeted tests; CI runs the rest after an authorized push. When the change touches widely shared code whose consumers you cannot trace in full, propose a full suite and wait for the owner's yes.

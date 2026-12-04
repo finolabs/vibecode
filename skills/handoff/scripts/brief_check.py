@@ -17,6 +17,9 @@ HEADING = re.compile(r'^#{1,6}[ \t]+')
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
 REVIEW = re.compile(r'(?<![a-z0-9])review(?![a-z0-9])', re.I)
 DISPOSITION = re.compile(r'^(?:#{3,6}[ \t]+)?(?:\*\*)?(fix[ -]now|defer|reject):?(?:\*\*)?:?$', re.I)
+# Reported, never refused: a brief written before 0.3.8 has no level line (docs/specs/review-convergence.md).
+WARNINGS = {'rule_7_test_level'}
+LEVEL = re.compile(r'Level:[ \t]*(.*?)[ \t]*')
 LIST_ITEM = re.compile(r'^( {0,3})(?:[-+*]|[0-9]+[.)])[ \t]+\S')
 
 
@@ -52,6 +55,20 @@ def fix_now_count(lines):
     return count
 
 
+def test_level_ok(lines):
+    """One `Level: 0` to `Level: 4` line in "Tests to run"; levels 3 and 4 also say why, at what cost and until when."""
+    section = []
+    for line in lines[lines.index('## Tests to run') + 1:]:
+        if re.match(r'#{1,2}[ \t]', line):
+            break
+        section.append(line)
+    levels = [m[1] for line in section if (m := LEVEL.fullmatch(line))]
+    if len(levels) != 1 or levels[0] not in ('0', '1', '2', '3', '4'):
+        return False
+    return levels[0] < '3' or all(any(re.match(name + r':[ \t]*\S', line) for line in section)
+                                  for name in ('Question', 'Cost', 'Stop'))
+
+
 def lint(text, filename=''):
     hits = sp.findings(text)
     text = text.removeprefix('\ufeff')
@@ -73,6 +90,8 @@ def lint(text, filename=''):
                 errors.append(('rule_5_dispositions', index))
     if (rework or REVIEW.search(title) or REVIEW.search(filename)) and '## Proportion' not in lines:
         errors.append(('rule_6_proportion', 1))
+    if '## Tests to run' in lines and not test_level_ok(lines):
+        errors.append(('rule_7_test_level', lines.index('## Tests to run') + 1))
     errors.extend(('rule_4_secret', hit['line']) for hit in hits)
     return sorted(set(errors), key=lambda e: (e[1], e[0]))
 
@@ -90,8 +109,8 @@ def main():
     except (OSError, ValueError, UnicodeError):
         errors = [('rule_1_unreadable', 1)]
     for rule, line in errors:
-        print(f'{rule} line={line}')
-    return 1 if errors else 0
+        print(f"{'warning ' if rule in WARNINGS else ''}{rule} line={line}")
+    return 1 if any(rule not in WARNINGS for rule, _ in errors) else 0
 
 
 if __name__ == '__main__':

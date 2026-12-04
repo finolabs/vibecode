@@ -15,4 +15,5 @@ Typed by the user, or loaded by `delegate` or on session wrap-up.
 - The brief keeps your intent: investigate-only says "Do not edit files"; a refactor says "refactor, not rewrite".
 - Review and rework briefs carry `## Proportion` with the blocking rule, the rule against adding a layer and the test limits, plus `## Out of scope` with hardening and deferred items. A rework brief also carries `## Dispositions`.
 - `rule_6_proportion` means a review or rework brief needs `## Proportion`. `rule_5_dispositions` means a rework brief needs `## Dispositions` or its fix-now list exceeds `Fix-now cap` (default 5).
+- `warning rule_7_test_level` does not refuse the brief: `## Tests to run` should have one `Level: <0 to 4>` line, and from level 3 up a `Question:`, a `Cost:` and a `Stop:` line.
 - Dispatch needs `delegate` installed beside it and Resume needs `tidy`; a missing one is named with its install command.

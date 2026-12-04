@@ -786,6 +786,16 @@
           "text": "If you copied the hosted merge check, replace its pull_request_target trigger: GitHub blocks it on public repositories by default. See references/merge-check.md in review-gate."
         }
       ]
+    },
+    {
+      "version": "0.3.8",
+      "items": [
+        {
+          "id": "0.3.8/brief-test-level",
+          "kind": "info",
+          "text": "Add one line 'Level: <0 to 4>' under '## Tests to run' in delegation briefs you keep; brief_check.py warns without it. The levels are in checks, 'Test levels'."
+        }
+      ]
     }
   ]
 }

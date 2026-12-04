@@ -4,6 +4,15 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Added
+
+- Test levels (owner decision 04/12/2026): before an agent runs, proposes or briefs a test, a paid eval or a trial by the user, `checks` has it take the lowest of five levels that answers an open question, and say the question, the cost and the stop from level 3 up. `brief_check.py` warns about a brief whose `## Tests to run` has no `Level: <0 to 4>` line (`warning rule_7_test_level`) and still accepts it; add the line to briefs you keep, because the next MINOR release may refuse them.
+
+### Fixed
+
+- The skills that name a missing companion skill give an install command with a release tag; the old one installed the development `main`.
+- The help map says that `/update` installs the official release by default and the development build only on request.
+
 ## [0.3.7] - 2026-12-04
 
 ### Added
