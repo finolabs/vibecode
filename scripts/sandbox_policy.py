@@ -397,7 +397,8 @@ def push_config(common):
     GitHub remote of this repository is a rule of its own, above every rule of the user's for a host or an owner."""
     found, rules = {}, []
     with contextlib.suppress(OSError, ValueError):  # the general rules are enough for most
-        found = dict(PUSH_URL.findall(git_metadata.bounded(Path(common) / 'config', 1 << 20).decode()))
+        config = git_metadata.bounded(Path(common) / 'config', 1 << 20).decode()
+        found = dict(PUSH_URL.findall(re.sub(r'\\\r?\n', '', config)))
     for url, name in found.items():
         target = 'https://github.com/' + name
         rules += [(f'url.{target}.insteadOf', url), (f'url.{target}.pushInsteadOf', url),

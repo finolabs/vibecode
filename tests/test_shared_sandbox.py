@@ -543,7 +543,8 @@ class SharedSandboxTest(SandboxFixture):
             self.git('-C', str(self.main), 'remote', 'add', name, url)
         self.git('-C', str(self.main), 'remote', 'set-url', '--push', 'c', 'git@github.com:o/c.git')
         config = self.main / '.git/config'
-        config.write_text(config.read_text().replace(remotes['a'], remotes['a'] + ' # a comment'))
+        config.write_text(config.read_text().replace(remotes['a'], remotes['a'] + ' # a comment')
+                          .replace(remotes['b'], 'git@github.com:\\\no/b'))
         (self.home / '.gitconfig').write_text(
             '[url "git@github.com:"]\n\tinsteadOf = https://github.com/\n\tpushInsteadOf = https://github.com/\n'
             '[url "ssh://git@example.com/"]\n\tinsteadOf = git@github.com:o/\n\tpushInsteadOf = ssh://git@github.com/o/\n'
@@ -576,12 +577,14 @@ class SharedSandboxTest(SandboxFixture):
                     '                          env=dict(os.environ, GIT_TERMINAL_PROMPT="0")).returncode\n'
                     'codes = [git("fill", "protocol=" + url + "\\n\\n") for url in\n'
                     '         ("https\\nhost=github.com", "https\\nhost=example.com", "http\\nhost=github.com")]\n'
-                    'git("approve", "protocol=https\\nhost=example.com\\nusername=u\\npassword=p\\n\\n")\n'
+                    'for host in ("example.com", "github.com"):\n'
+                    '    codes.append(git("approve", "protocol=https\\nhost=" + host + "\\nusername=u\\npassword=p\\n\\n"))\n'
                     'json.dump([code == 0 for code in codes], open({here!r} + "/shown", "w"))\n')
         self.config('- Network: github.com\n')
         self.assertEqual(self.run_wrapper(*self.codex())[0], 0)
-        self.assertEqual(json.loads((self.base / 'shown').read_text()), [True, False, False])
-        self.assertEqual((self.base / 'asked').read_text(), f'{self.bin}/gh auth git-credential get\n')
+        self.assertEqual(json.loads((self.base / 'shown').read_text()), [True, False, False, True, True])
+        self.assertEqual((self.base / 'asked').read_text(),
+                         f'{self.bin}/gh auth git-credential get\n{self.bin}/gh auth git-credential store\n')
 
     def test_a_checkout_inside_a_hidden_folder_stays_readable(self):
         self.config(f'- Extra read-denied: {self.base}\n')
