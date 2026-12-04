@@ -13,6 +13,7 @@ All run as `python3 -I <update_check.py> <command>` and print nothing when the u
 | `onboard first` | `onboard.json` `last_seen` = the installed release, only when neither `host.md` nor `onboard.json` exists (a fresh data root) | nothing |
 | `onboard skip <id>` | adds the id to `onboard.json` `skipped` (at most 200; only ids the notes name) | nothing; the item then shows as skipped and is not offered again |
 | `target` | nothing | `target <version> latest <direction>` from the cached latest stable tag, or `refused: no cached latest release` |
+| `target dev` | nothing | `target main dev`: the development build, only when the user typed `/update dev` |
 | `target <version> --evidence <file>` | nothing | `target <version> chosen <direction>`, or `refused: <reason>` |
 | `pin <version>` / `unpin` | `update-state.json` `pinned` | nothing; `status` shows `pinned` while set |
 

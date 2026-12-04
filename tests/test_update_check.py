@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 from pathlib import Path
 from tests.data_root_fixture import account
 import stat
@@ -550,6 +551,19 @@ class OnboardTest(unittest.TestCase):
         (self.folder / 'update-check.json').unlink()
         self.assertEqual(self.call('target'), 'refused: no cached latest release\n')
         self.transport.assert_not_called()
+
+    def test_the_development_build_is_a_target_only_when_named(self):
+        self.cache('v0.1.8')
+        for installed, direction in (('0.1.9-dev', 'rollback'), ('0.1.8-dev', 'upgrade'), ('0.1.7', 'upgrade')):
+            with self.subTest(installed=installed), mock.patch.object(u, 'installed_version', return_value=installed):
+                self.assertEqual(self.call('target').splitlines()[0], f'target 0.1.8 latest {direction}')
+                self.assertEqual(self.call('target', 'dev'), 'target main dev\n')
+
+    def test_the_readme_installs_the_documented_release_on_antigravity(self):
+        text = (ROOT / 'README.md').read_text()
+        documented = re.search(r'Release documented here: \*\*([0-9.]+)\*\*', text)[1]
+        commands = re.findall(r'agy plugin install (https://github\.com/finolabs/vibecode\S*?)(?=`|\s)', text)
+        self.assertEqual(set(commands), {f'https://github.com/finolabs/vibecode/tree/v{documented}'})
 
     def test_target_version_needs_matching_published_stable_evidence(self):
         with mock.patch.object(u, 'installed_version', return_value='0.1.7'):

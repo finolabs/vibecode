@@ -63,9 +63,10 @@ The skill folders and their purposes match the README.
 | Stopping or switching and wanting the work continued later by a new session or another agent | `handoff` (Resume mode: writes a handover note and launches nothing) | |
 | How the practice is working for you: router coverage, skill use, load cost, delegated runs, review outcomes | `/finolabs-vibecode:status` (opens the usage dashboard) | |
 | Deleting the recorded usage data, or stopping the recording | `/finolabs-vibecode:status purge` (asks before deleting) | |
-| Checking for a plugin update, skipping a release, or stopping update notices | `/update` (shows versions, asks before updating, then offers each open setup step of the new version) | |
+| Checking for a plugin update (official releases), skipping a release, or stopping update notices | `/update` (shows versions, asks before updating, then offers each open setup step of the new version) | |
 | Seeing what a new version changed or asks of you, without changing anything | `/update whats-new` (`update_check.py whats-new`; read-only checklist) | |
 | Updating to, or rolling back to, one exact released version | `/update <version>` (`update_check.py target <version> --evidence <file>` from `gh release view`) | |
+| Using the development build (the tip of `main`) instead of the official release | `/update dev`; plain `/update` goes back to the release | |
 | Holding the plugin on a version so newer-release notices stop | `/update pin <version>`, then `/update unpin` (`update_check.py pin` / `unpin`) | |
 | Want a second opinion | `advisor` (proposed first and waits for your yes; spends quota) | |
 | Stuck or looping on fixes | `advisor` committee procedure (proposed first and waits for your yes; spends two families' quota) | |

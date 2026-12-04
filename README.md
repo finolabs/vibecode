@@ -75,7 +75,7 @@ codex plugin add finolabs-vibecode@finolabs
 **Antigravity** (in a terminal):
 
 ```bash
-agy plugin install https://github.com/finolabs/vibecode
+agy plugin install https://github.com/finolabs/vibecode/tree/v0.3.6
 ```
 
 ## How a change flows
@@ -134,7 +134,7 @@ You were given this repository's link to install it for the user. Follow these s
    | --- | --- |
    | Claude Code | `claude plugin marketplace add finolabs/plugins`, then `claude plugin install finolabs-vibecode@finolabs` |
    | Codex | `codex plugin marketplace add finolabs/plugins`, then `codex plugin add finolabs-vibecode@finolabs` |
-   | Antigravity | `agy plugin install https://github.com/finolabs/vibecode` |
+   | Antigravity | `agy plugin install https://github.com/finolabs/vibecode/tree/v0.3.6` |
    | Other agents | `npx skills add finolabs/vibecode -a <agent>` |
 
 5. **Verify** that `claude plugin list`, `codex plugin list` or `agy plugin list` shows `finolabs-vibecode`. Report the command output to the user, and report any failure as it is.
@@ -229,7 +229,7 @@ Antigravity takes delegated work and code and security reviews through the opt-i
 
 Every install path ships the same `skills/` folder. Install the whole plugin on a host, or pick single skills with [skills.sh](https://skills.sh). Choose one way per agent, because both together list every skill twice.
 
-Claude Code and Codex install the plugin from the [FINOLABS catalog](https://github.com/finolabs/plugins), marketplace `finolabs`, which groups the FINOLABS plugins together. This repository also remains its own marketplace (`finolabs-vibecode@finolabs-vibecode`) for existing installs. The catalog selects the installed ref: on both hosts it pins the latest release tag, moved by a catalog pull request after each release. Direct installs from this repository track `main`, which carries the next `-dev` version between releases. Releases are the `vX.Y.Z` tags, with notes in `CHANGELOG.md` and on GitHub.
+Claude Code and Codex install the plugin from the [FINOLABS catalog](https://github.com/finolabs/plugins), marketplace `finolabs`, which groups the FINOLABS plugins together. This repository also remains its own marketplace (`finolabs-vibecode@finolabs-vibecode`) for existing installs. The catalog selects the installed ref: on both hosts it pins the latest release tag, moved by a catalog pull request after each release. Installs from this repository's own marketplace, or on Antigravity from its address without `/tree/v<version>`, track `main`, the development build with the next `-dev` version between releases. `/update` installs the official release, and only `/update dev` the development build. Releases are the `vX.Y.Z` tags, with notes in `CHANGELOG.md` and on GitHub.
 
 ### Claude Code
 
@@ -255,7 +255,7 @@ Codex runs a plugin's hooks only after you trust them: open `/hooks` once in a n
 ### Antigravity
 
 ```bash
-agy plugin install https://github.com/finolabs/vibecode
+agy plugin install https://github.com/finolabs/vibecode/tree/v0.3.6
 ```
 
 The following distinguishes shipped support from live delivery; local tests do not prove a host ran a hook.
@@ -271,7 +271,7 @@ The following distinguishes shipped support from live delivery; local tests do n
 | Merge notice and dispatch nudge | `PostToolUse` line after `gh pr merge`, which also starts the background worktree cleanup; `UserPromptSubmit` line for this session's runs with no outcome | No declaration | No declaration |
 | Compaction handover re-injection | Declared on compact SessionStart; live order unverified | Declared on compact SessionStart; live order unverified | No automatic re-injection |
 | Auto gate / rate-limit marker | Opt-in auto gate and quota StopFailure marker; live delivery unverified | Neither declared | Neither declared |
-| Update check / update command | Startup check/notice verified; native `plugin update` help checked | Check/notice and update procedure unverified; recheck hook trust after updates | No automatic check hook; update procedure unverified |
+| Update check / update command | Startup check/notice verified; native `plugin update` help checked | Check/notice and update procedure unverified; recheck hook trust after updates | No automatic check hook; update command checked in an empty profile |
 
 See [context snapshot](docs/specs/context-snapshot.md), [compaction delivery](docs/specs/compaction-steward.md#2-re-injection), [quota](docs/specs/quota-on-demand.md) and [update limits](skills/update/references/hosts.md) for the recorded contracts and remaining live checks.
 

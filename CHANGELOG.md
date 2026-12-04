@@ -9,6 +9,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - Pushing from inside the shared sandbox ([spec](docs/specs/shared-sandbox.md) decision B7, owner decision 04/12/2026): `github.com` is an allowed host when the user lists it, and `/setup delegation` asks for that on its own. A run then pushes over HTTPS with the login `gh` already holds, also when the remote has an SSH address, to any repository that login can write. Until now the host was refused even when listed.
 - `post_review.py <PR> --body-brief <file name>` posts a report from the worktree's `.finolabs/briefs/`. The Antigravity CLI denies a command with a redirection even when an allow-rule names it, so `--body-stdin < file` never posted there; briefs for Antigravity reviewers should use the new form.
 
+### Changed
+
+- `/update` installs the official release on every host. A plugin installed from a source that follows `main` (this repository's own marketplace, or its plain address on Antigravity) used to get the `-dev` build being worked on; it is now switched to the release source, and a `-dev` version afterwards counts as a failed update. The development build is a choice of its own, `/update dev`. The Antigravity install command in the README names the release tag, and Antigravity has an update command.
+
 ### Fixed
 
 - A Codex run that saves its session started nothing inside the shared sandbox (`failed to initialize thread persistence`): only `--ephemeral` runs worked. The folder where Codex keeps its session locks is now writable.

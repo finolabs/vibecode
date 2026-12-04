@@ -2,17 +2,30 @@
 
 These are observations of each host's CLI and of real refreshes, not proof that a given update completed. A verified procedure still needs the user's yes to its concrete command, and the result is checked with the host's own plugin listing afterwards.
 
-| Host | Status | Allowed update action after yes |
+`/update` installs the official release; `/update dev`, typed by the user, installs the development build (the tip of `main`, a `-dev` version). Where the plugin comes from decides which of the two a host delivers:
+
+| Host | Release source | Development source |
 | --- | --- | --- |
-| Claude Code | **Verified** (CLI help, 2026-11-04): `claude plugin --help` lists `list` and `update`; `claude plugin update --help` confirms `update <plugin>` and that a restart is required. | `claude plugin update <installed-plugin-identifier>`; use the identifier the host lists, not a guessed catalog or scope. Keep the host's own confirmation if it asks about an install command. Tell the user to restart Claude Code. |
-| Codex | **Verified** (2026-11-09, used for the 0.2.2 and 0.2.3 refreshes). | 1. `codex plugin marketplace upgrade <catalog>` to refresh the catalog snapshot. 2. `codex plugin remove <plugin>` and then `codex plugin add <plugin>` with the identifiers the host lists. 3. In a new session, open `/hooks` and trust the plugin's hooks again, because every change of hook content makes Codex ask again. A catalog refresh alone does not update the installed plugin. The reinstall takes the `ref` the catalog entry pins, or the default branch (a `-dev` version) when the entry has none (Codex plugin docs; verified 17/11/2026 on codex-cli 0.169.0: a reinstall from a catalog pinning `ref` v0.3.2 on a `url` source installed 0.3.2). |
-| Antigravity | **Unverified**: `agy plugin --help` and `agy plugin help` list `list`, `install`, `uninstall`, `enable`, `disable`, `import`, `validate`, `link`; no update command. | Updating an existing install with `install` is unverified. Explain the gap and leave the update pending until a native procedure is verified the same way. |
+| Claude Code, Codex | `finolabs-vibecode@finolabs`, from the catalog `finolabs/plugins`, which pins the latest release tag | `finolabs-vibecode@finolabs-vibecode`, this repository's own catalog, which follows `main` (or the local checkout it was added from) |
+| Antigravity | `https://github.com/finolabs/vibecode/tree/v<version>` | `https://github.com/finolabs/vibecode` |
+
+Read the installed identifier from the host's listing first. Already on the source the target needs: run the update row. On the other source: run the switch row, which installs the wanted source and removes the other, because two installs list every skill twice. The plugin's own data and settings stay in the data root either way.
+
+| Host | Update, same source | Switch to the release | Switch to the development build |
+| --- | --- | --- | --- |
+| Claude Code | `claude plugin marketplace update <catalog>`, then `claude plugin update <identifier>` | `claude plugin marketplace add finolabs/plugins`, `claude plugin install finolabs-vibecode@finolabs`, `claude plugin uninstall finolabs-vibecode@finolabs-vibecode` | `claude plugin marketplace add finolabs/vibecode`, `claude plugin install finolabs-vibecode@finolabs-vibecode`, `claude plugin uninstall finolabs-vibecode@finolabs` |
+| Codex | `codex plugin marketplace upgrade <catalog>`, then `codex plugin remove <identifier>` and `codex plugin add <identifier>` | `codex plugin marketplace add finolabs/plugins`, `codex plugin remove finolabs-vibecode@finolabs-vibecode`, `codex plugin add finolabs-vibecode@finolabs` | `codex plugin marketplace add finolabs/vibecode`, `codex plugin remove finolabs-vibecode@finolabs`, `codex plugin add finolabs-vibecode@finolabs-vibecode` |
+| Antigravity | `agy plugin install https://github.com/finolabs/vibecode/tree/v<version>` for a release (it replaces the installed copy) | the same command | `agy plugin install https://github.com/finolabs/vibecode` |
+
+- **Verified** on 04/12/2026 in empty config folders (Claude Code 2.1.334, codex-cli 0.173.0, Antigravity CLI 1.5.23): the development source installed 0.3.7-dev on all three hosts, and each switch to the release then listed 0.3.6 and, on Claude Code and Codex, only that install. The switch back to the development build was run on all three too.
+- Skip a `marketplace add` for a catalog the host already lists. When the catalog named `finolabs-vibecode` is a local folder, it is the user's own checkout: for `/update dev` the user updates that checkout (`git pull`), and nothing is added.
+- Keep the host's own confirmation if it asks about an install command. Restart Claude Code afterwards. On Codex, open `/hooks` in a new session and trust the plugin's hooks again: every change of hook content makes Codex ask. A catalog refresh alone does not update the plugin on Codex.
 
 Recheck the relevant host's help if it differs from these observations. Host-native installation may use its own network and provider policies; the automatic check is separate.
 
 ## An exact version
 
-`/update <version>` needs each host's command for an exact version verified on its installed CLI before it is offered. None is verified yet: for a chosen version, report the accepted target and leave the host step to the user, naming the gap. The latest release goes through the table above.
+`/update <version>` needs each host's command for an exact version verified on its installed CLI before it is offered. Antigravity's is the install from `/tree/v<version>` above. On Claude Code and Codex none is verified yet: for a chosen version other than the one the catalog pins, report the accepted target and leave the host step to the user, naming the gap.
 
 ## Privacy of the automatic check
 

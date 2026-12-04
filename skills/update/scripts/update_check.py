@@ -316,6 +316,9 @@ def evidence_refusal(wanted, path):
 
 
 def target(argv, installed):
+    if argv == ["dev"]:  # only when the user typed it: the default branch, not a release
+        print("target main dev")
+        return
     if not argv:
         saved = cache()
         if saved is None:
