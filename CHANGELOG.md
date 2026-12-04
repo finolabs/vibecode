@@ -4,6 +4,14 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Added
+
+- `post_review.py <PR> --body-brief <file name>` posts a report from the worktree's `.finolabs/briefs/`. The Antigravity CLI denies a command with a redirection even when an allow-rule names it, so `--body-stdin < file` never posted there; briefs for Antigravity reviewers should use the new form.
+
+### Fixed
+
+- The example hosted merge check no longer names `pull_request_target`: since December 2026 GitHub blocks that trigger on public repositories by default and the run ends in `startup_failure`. A repository that copied it should start the check from `workflow_run` of its own checks and of a small workflow on `pull_request` `edited`, as this repository now does.
+
 ## [0.3.6] - 2026-12-04
 
 ### Added

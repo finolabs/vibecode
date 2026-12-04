@@ -4,9 +4,10 @@
 Usage: post_review.py PR creates a private run folder and an empty body.md and
 prints its absolute filename. Fill that file, then run post_review.py PR
 --body-file FILE. An agent that cannot write outside its workspace runs
-post_review.py PR --body-stdin < FILE instead: the bounded body is read from
-stdin into a fresh private run and posted the same way. PR is the only
-positional argument. A relayed review adds
+post_review.py PR --body-brief NAME instead: the bounded body is read from
+.finolabs/briefs/NAME in the working folder into a fresh private run and posted
+the same way. --body-stdin reads it from stdin; a command with a redirection
+does not match an Antigravity allow-rule. PR is the only positional argument. A relayed review adds
 --relay-reviewer FAMILY --relayed-by FAMILY --relay-authority RECORD, all three or
 none; its second line must say it was relayed. No repository argument, browser,
 editing or generic gh command is allowed.
@@ -51,6 +52,7 @@ SYSTEM_ROOTS = "/etc/ssl/cert.pem"
 # The low-risk lane's `lane=yes` was retired with the review kinds (docs/specs/review-kinds.md); no new marker carries it.
 MARKER = re.compile(r"<!-- fnl-review kind=(code|security|docs|ui) head=([0-9a-f]{40}) verdict=(APPROVE|REWORK) -->")
 RUN = re.compile(r"post-[0-9a-f]{32}")
+BRIEF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.md")
 ROOT = Path("state/review-posting")
 REASONS = {"no-cli", "no-network", "no-auth", "no-permission", "other"}
 
@@ -156,11 +158,22 @@ def read_body(path):
     return text
 
 
-def body_from_stdin(stream):
-    """A bounded, marked UTF-8 body from stdin, written to a fresh private run (owner decision, 28/11/2026).
+def body_from_brief(checkout, name):
+    """The report an agent wrote in its worktree's briefs folder, as `body_from_data` takes it; no link is followed."""
+    if not BRIEF.fullmatch(name):
+        raise ValueError("a file name in .finolabs/briefs required")
+    fd = os.open(checkout, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with dr.descend(fd, ".finolabs/briefs") as folder:
+            return body_from_data(dr.read_file(folder, name, CAP))
+    finally:
+        os.close(fd)
+
+
+def body_from_data(data):
+    """A bounded, marked UTF-8 body, written to a fresh private run (owner decision, 28/11/2026).
 
     Checked before any folder is created, so a refused body leaves nothing behind."""
-    data = stream.read(CAP + 1)
     if not data or len(data) > CAP:
         raise ValueError("bounded body required")
     marker_line(data.decode("utf-8"))
@@ -387,6 +400,7 @@ def main(argv=None):
     parser.add_argument("pr", type=positive_pr)
     parser.add_argument("--body-file")
     parser.add_argument("--body-stdin", action="store_true")
+    parser.add_argument("--body-brief", metavar="NAME")
     parser.add_argument("--relay-reviewer")
     parser.add_argument("--relayed-by")
     parser.add_argument("--relay-authority")
@@ -394,11 +408,13 @@ def main(argv=None):
     relay = (args.relay_reviewer, args.relayed_by, args.relay_authority)
     if any(relay) and (not all(relay) or args.body_file is None):
         parser.error("a relay needs --body-file and all three relay options")
-    if args.body_stdin and args.body_file is not None:
-        parser.error("--body-stdin and --body-file exclude each other")
+    if args.body_stdin + (args.body_file is not None) + (args.body_brief is not None) > 1:
+        parser.error("--body-stdin, --body-brief and --body-file exclude each other")
     try:
-        if args.body_stdin:
-            receipt = post(args.pr, body_from_stdin(sys.stdin.buffer), Path.cwd())
+        if args.body_stdin or args.body_brief is not None:
+            body = (body_from_data(sys.stdin.buffer.read(CAP + 1)) if args.body_stdin
+                    else body_from_brief(Path.cwd(), args.body_brief))
+            receipt = post(args.pr, body, Path.cwd())
             print("posted" + ("; relay receipt recorded" if receipt else ""))
         elif args.body_file is None:
             checkout_remote(Path.cwd())
