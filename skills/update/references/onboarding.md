@@ -25,7 +25,7 @@ A check's exit status decides the state: 0 done, 1 open, 3 not applicable, anyth
 
 ## A chosen version
 
-Run the user's own `gh release view <version> --repo finolabs/vibecode --json tagName,isDraft,isPrerelease,url` (always the plugin's repository, whichever project the user is in; another host uses its equivalent bound to the same repository), save its output to a temporary file and pass it with `--evidence`.
+Run the user's own `gh release view <version> --repo finolabs/vibecode --json tagName,isDraft,isPrerelease,url` (always the plugin's repository, whichever project the user is in; another host uses its equivalent bound to the same repository), save its output to a file in a private folder (`mktemp -d`), pass it with `--evidence` and delete the folder afterwards.
 
 For plain `/update` after `refused: no fresh latest release`, run the same command without `<version>`: it returns the repository's latest release. Then run `target <its tagName> --evidence <file>`. When `gh` is missing or fails, say that the latest release could not be confirmed, point to https://github.com/finolabs/vibecode/releases/latest and stop.
 
