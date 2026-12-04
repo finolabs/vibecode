@@ -65,7 +65,7 @@ PUSH_CONFIG = (('url.https://github.com/.insteadOf', 'git@github.com:'),
 PUSH_URL = re.compile(r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)'
                       r'([A-Za-z0-9-]+/[A-Za-z0-9_.-]+/?)', re.I | re.A)
 # One entry of a Git configuration file, as Git reads it: a section header, a name with its raw value, or both.
-CONFIG_ENTRY = re.compile(r'[ \t]*(?:\[(?:"(?:\\[^\n]|[^"\\\n])*"|[^]"\n])*\][ \t]*)*'
+CONFIG_ENTRY = re.compile(r'[ \t\r]*(?:\[(?:"(?:\\[^\n]|[^"\\\n])*"|[^]"\n])*\][ \t\r]*)*'
                           r'(?:([A-Za-z][A-Za-z0-9-]*)[ \t]*(?:=((?:\\[btn"\\\n]|"(?:\\[btn"\\\n]|[^"\\\n])*"|[^"\\#;\n])*)'
                           r'(?:[#;][^\n]*)?)?|[#;][^\n]*)?(?:\n|\Z)')
 API_HOST = 'api.github.com'
@@ -397,19 +397,19 @@ def checkout(argv):
 
 
 def config_value(raw):
-    """A raw value as Git reads it, with NUL for any space or control character in it: no address has one."""
+    """A raw value as Git reads it, with a space for any space or escaped control character in it: no address has one."""
     value, quoted, space = '', False, False
     for item in re.findall(r'\\[\s\S]|[\s\S]', raw):
-        if item in ' \t' and not quoted:
+        if item in ' \t\r' and not quoted:
             space = value != ''  # dropped at the start and at the end
             continue
-        value += '\0' if space else ''
+        value += ' ' if space else ''
         space = False
         if item == '"':
             quoted = not quoted
         elif item != '\\\n':
-            value += item[1] if item in ('\\"', '\\\\') else item if len(item) == 1 and item not in ' \t' else '\0'
-    return value
+            value += item[1] if item in ('\\"', '\\\\') else item if len(item) == 1 and item not in ' \t\r' else ' '
+    return value.partition('\0')[0]  # where Git's own string ends
 
 
 def push_config(common):
@@ -418,7 +418,7 @@ def push_config(common):
     found, rules = {}, []
     with contextlib.suppress(OSError, ValueError):  # the general rules are enough for most
         config = git_metadata.bounded(Path(common) / 'config', 1 << 20)
-        config, at = config.decode('utf-8-sig', 'replace').replace('\r\n', '\n'), 0
+        config, at = config.decode('utf-8-sig', 'replace').replace('\r\n', '\n') + '\n', 0  # Git ends a file so too
         while at < len(config) and (entry := CONFIG_ENTRY.match(config, at)):  # Git refuses a file that stops this early
             at = entry.end()
             if (entry[1] or '').lower() in ('url', 'pushurl') and (url := PUSH_URL.fullmatch(config_value(entry[2] or ''))):
