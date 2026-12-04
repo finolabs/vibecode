@@ -542,6 +542,8 @@ class SharedSandboxTest(SandboxFixture):
         for name, url in remotes.items():
             self.git('-C', str(self.main), 'remote', 'add', name, url)
         self.git('-C', str(self.main), 'remote', 'set-url', '--push', 'c', 'git@github.com:o/c.git')
+        config = self.main / '.git/config'
+        config.write_text(config.read_text().replace(remotes['a'], remotes['a'] + ' # a comment'))
         (self.home / '.gitconfig').write_text(
             '[url "git@github.com:"]\n\tinsteadOf = https://github.com/\n\tpushInsteadOf = https://github.com/\n'
             '[url "ssh://git@example.com/"]\n\tinsteadOf = git@github.com:o/\n\tpushInsteadOf = ssh://git@github.com/o/\n'

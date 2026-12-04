@@ -63,7 +63,7 @@ PUSH_CONFIG = (('url.https://github.com/.insteadOf', 'git@github.com:'),
                ('credential.helper', ''),  # others would also save the login of `srt`'s proxy
                ('credential.https://github.com.helper', '!gh auth git-credential'))
 PUSH_URL = re.compile(r'^[ \t]*(?:push)?url[ \t]*=[ \t]*"?((?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)'
-                      r'([A-Za-z0-9-]+/[A-Za-z0-9_.-]+/?))"?[ \t]*$', re.I | re.M)
+                      r'([A-Za-z0-9-]+/[A-Za-z0-9_.-]+/?))"?[ \t]*(?:[;#].*)?$', re.I | re.M)
 API_HOST = 'api.github.com'
 # Each family's recorded run is in the spec, part E7.
 PROVIDER_HOSTS = {
@@ -394,7 +394,7 @@ def checkout(argv):
 
 def push_config(common):
     """Git settings for a run that may push. Git applies the longest matching address rule, so the whole address of each
-    GitHub remote of this repository is a rule of its own, which no rule in the user's configuration outranks."""
+    GitHub remote of this repository is a rule of its own, above every rule of the user's for a host or an owner."""
     found, rules = {}, []
     with contextlib.suppress(OSError, ValueError):  # the general rules are enough for most
         found = dict(PUSH_URL.findall(git_metadata.bounded(Path(common) / 'config', 1 << 20).decode()))
