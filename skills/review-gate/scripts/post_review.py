@@ -121,6 +121,25 @@ def create_run_folder(content=b""):
     return root / ROOT / name / "body.md"
 
 
+def read_regular(folder, name, safe):
+    """One bounded regular file of this user in an open folder, judged by `safe` on its open descriptor."""
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > CAP or not safe(info):
+            raise ValueError("private bounded body required")
+        chunks, size = [], 0
+        while size <= CAP:
+            chunk = os.read(fd, min(4096, CAP + 1 - size))
+            if not chunk:
+                return b"".join(chunks)
+            chunks.append(chunk)
+            size += len(chunk)
+        raise ValueError("body too large")
+    finally:
+        os.close(fd)
+
+
 def read_body(path):
     """Resolve-check and then descriptor-walk with no-follow on every component."""
     root = dr.consent_root()
@@ -135,37 +154,21 @@ def read_body(path):
         raise ValueError("redirected body")
     with dr.data_folder(ROOT, private=True) as parent:
         with dr.descend(parent, relative.parts[0], private=True) as folder:
-            fd = os.open("body.md", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
-            try:
-                info = os.fstat(fd)
-                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                        or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > CAP):
-                    raise ValueError("private bounded body required")
-                chunks, size = [], 0
-                while size <= CAP:
-                    chunk = os.read(fd, min(4096, CAP + 1 - size))
-                    if not chunk:
-                        break
-                    chunks.append(chunk)
-                    size += len(chunk)
-                if size > CAP:
-                    raise ValueError("body too large")
-                body = b"".join(chunks)
-            finally:
-                os.close(fd)
+            body = read_regular(folder, "body.md", lambda info: stat.S_IMODE(info.st_mode) == 0o600)
     text = body.decode("utf-8")
     marker_line(text)
     return text
 
 
 def body_from_brief(checkout, name):
-    """The report an agent wrote in its worktree's briefs folder, as `body_from_data` takes it; no link is followed."""
+    """The report an agent wrote in its worktree's briefs folder, as `body_from_data` takes it; no link is followed, and a
+    hard link to another file is refused."""
     if not BRIEF.fullmatch(name):
         raise ValueError("a file name in .finolabs/briefs required")
     fd = os.open(checkout, os.O_RDONLY | os.O_DIRECTORY)
     try:
         with dr.descend(fd, ".finolabs/briefs") as folder:
-            return body_from_data(dr.read_file(folder, name, CAP))
+            return body_from_data(read_regular(folder, name, lambda info: not info.st_mode & 0o022 and info.st_nlink == 1))
     finally:
         os.close(fd)
 
@@ -406,7 +409,7 @@ def main(argv=None):
     parser.add_argument("--relay-authority")
     args = parser.parse_args(argv)
     relay = (args.relay_reviewer, args.relayed_by, args.relay_authority)
-    if any(relay) and (not all(relay) or args.body_file is None):
+    if any(value is not None for value in relay) and (not all(relay) or args.body_file is None):
         parser.error("a relay needs --body-file and all three relay options")
     if args.body_stdin + (args.body_file is not None) + (args.body_brief is not None) > 1:
         parser.error("--body-stdin, --body-brief and --body-file exclude each other")

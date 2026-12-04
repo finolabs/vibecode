@@ -164,15 +164,19 @@ else:
         briefs.mkdir(parents=True)
         (self.checkout / "outside.md").write_text(BODY)
         (briefs / "link.md").symlink_to(self.checkout / "outside.md")
+        os.link(self.checkout / "outside.md", briefs / "hard.md")
         (briefs / "plain.md").write_text("no marker here\n")
         (briefs / "large.md").write_text(BODY + "x" * post.CAP)
         before = self.run_folders()
-        for name in ("../outside.md", str(self.checkout / "outside.md"), "link.md", "plain.md", "large.md", "missing.md",
+        for name in ("../outside.md", str(self.checkout / "outside.md"), "link.md", "hard.md", "plain.md", "large.md", "missing.md",
                      "notes.txt", ""):
             with self.subTest(name=name):
                 self.assertEqual(self.main(["31", "--body-brief", name])[0], 2)
-        for other in (["--body-stdin"], ["--body-file", str(self.body)]):
-            self.assertEqual(self.main(["31", "--body-brief", "plain.md", *other])[0], 2)
+        (briefs / "review-code.md").write_text(BODY)
+        for other in (["--body-stdin"], ["--body-file", str(self.body)], ["--relay-reviewer", ""], ["--relayed-by", ""],
+                      ["--relay-authority", ""]):
+            with self.subTest(other=other):
+                self.assertEqual(self.main(["31", "--body-brief", "review-code.md", *other])[0], 2)
         linked = self.base / "linked"
         linked.mkdir()
         (linked / "review-code.md").write_text(BODY)
