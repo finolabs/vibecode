@@ -2,17 +2,17 @@ name: Merge check
 
 # Posts the review gate's merge check (skills/review-gate/scripts/merge_check.py) as the
 # commit status `merge-check` on a pull request's head, so the main branch ruleset can
-# require it. Every trigger here runs the workflow and the script from the default
+# require it. GitHub blocks `pull_request_target` on public repositories by default, so a
+# push to a pull request reaches this through the end of Validate, and an edit of its text
+# through Pull request text. Every trigger here runs the workflow and the script from the default
 # branch: no pull request code is checked out or run (its commits are fetched as objects,
 # to compare base merges), and pull request text is read only by merge_check.py, as data.
 
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, edited, ready_for_review]
   issue_comment:
     types: [created, edited, deleted]
   workflow_run:
-    workflows: [Validate]
+    workflows: [Validate, Pull request text]
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -26,7 +26,7 @@ permissions:
   statuses: write
 
 concurrency:
-  group: merge-check-${{ github.event.pull_request.number || github.event.issue.number || github.event.inputs.pr || github.event.workflow_run.head_sha }}
+  group: merge-check-${{ github.event.issue.number || github.event.inputs.pr || github.event.workflow_run.head_sha }}
   cancel-in-progress: true
 
 jobs:
@@ -47,7 +47,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
-          PR_FROM_EVENT: ${{ github.event.pull_request.number || github.event.issue.number || github.event.inputs.pr }}
+          PR_FROM_EVENT: ${{ github.event.issue.number || github.event.inputs.pr }}
           RUN_PRS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
         run: |
           set -eu

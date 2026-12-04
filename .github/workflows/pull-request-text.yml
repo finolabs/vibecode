@@ -1,0 +1,16 @@
+name: Pull request text
+
+# Does nothing itself: its end starts Merge check, which reads the router marker in the
+# pull request's text again after an edit.
+
+on:
+  pull_request:
+    types: [edited, ready_for_review]
+
+permissions: {}
+
+jobs:
+  edited:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Merge check runs next."
