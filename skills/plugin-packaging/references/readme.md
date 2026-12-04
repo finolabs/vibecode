@@ -73,7 +73,7 @@ Run `python3 -I <this skill folder>/scripts/readme_check.py [repository root]`. 
 ### Hosts and install
 
 - **H1** (script) Every host is named in the header and in the heading of `Install` or of one of its subsections, and every host the override's `hosts` lists has its manifest.
-- **H2** (script) Every `plugin install`, `plugin add`, `marketplace add`, `agy plugin install` and `skills add` command in Install at a glance, For AI agents and Install names the manifest `name`, the repository, its own marketplace or the catalog set in the override.
+- **H2** (script) Every `plugin install`, `plugin add`, `marketplace add`, `agy plugin install` and `skills add` command in Install at a glance, For AI agents and Install names the manifest `name`, the repository, its own marketplace or the catalog set in the override. An address may end in a release tag (`/tree/vX.Y.Z`).
 - **H3** (agent) Each install command still matches the host's current `--help`, and the "For AI agents" host table matches the per-host install sections.
 - **H4** (agent) Since the last release tag, every added, removed or renamed skill, agent, command or host is reflected in the README tables, counts, badges and install sections: `git diff --name-status <last tag>..HEAD -- skills agents commands '.*-plugin'`.
 

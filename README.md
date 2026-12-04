@@ -75,7 +75,7 @@ codex plugin add finolabs-vibecode@finolabs
 **Antigravity** (in a terminal):
 
 ```bash
-agy plugin install https://github.com/finolabs/vibecode/tree/v0.3.6
+agy plugin install https://github.com/finolabs/vibecode/tree/v0.3.7
 ```
 
 ## How a change flows
@@ -134,8 +134,8 @@ You were given this repository's link to install it for the user. Follow these s
    | --- | --- |
    | Claude Code | `claude plugin marketplace add finolabs/plugins`, then `claude plugin install finolabs-vibecode@finolabs` |
    | Codex | `codex plugin marketplace add finolabs/plugins`, then `codex plugin add finolabs-vibecode@finolabs` |
-   | Antigravity | `agy plugin install https://github.com/finolabs/vibecode/tree/v0.3.6` |
-   | Other agents | `npx skills add https://github.com/finolabs/vibecode/tree/v0.3.6 -a <agent>` |
+   | Antigravity | `agy plugin install https://github.com/finolabs/vibecode/tree/v0.3.7` |
+   | Other agents | `npx skills add https://github.com/finolabs/vibecode/tree/v0.3.7 -a <agent>` |
 
 5. **Verify** that `claude plugin list`, `codex plugin list` or `agy plugin list` shows `finolabs-vibecode`. Report the command output to the user, and report any failure as it is.
 6. **Hand over to the user.** Plugins load when a session starts. Tell the user, in one message and in this order: open a new session; type `/finolabs-vibecode:help` (`$help` on Codex); then `/setup` and choose Quick (`$setup` on Codex). Only the user can start these, because setup interviews them before it writes host config and instructions. Tell them `/setup instructions` (choose user scope for their working contract) comes after their first result, except on Codex, where it comes right after setup.
@@ -179,7 +179,7 @@ The agent loads `handoff` directly through `delegate`, proposes `advisor` for on
 | `plugin-packaging` | Packaging skills as a plugin for Claude Code, Codex and Antigravity from one repository: layout, manifests, the README standard and checklist, icon, marketplaces, checks. |
 | `setup` | Configure user scope, project scope or both: Quick confirms inert defaults and asks companion choices; Advanced interviews each companion and offers widening features. `/setup <feature>` opens one feature, `doctor` changes no setting, `scan` refreshes inventory, `mode` manages Delegation mode and Routing, and `instructions` drafts instruction files with approval per file, after listing lines in your existing files that would stop `afk` or `delegate`; setup installs nothing. |
 | `status` | Opening the local dashboard with `overview` and `now` tabs in the terminal title bar. Overview includes a compact review gate and bottom tables for delegation, kept/handed-off counts, Judge receipts and Reviews. Now stacks running-agent lanes, slots and quota above named projects active in the last 24 hours, with compact Spec Kit or repository-state pipelines, task/package bricks and ledger outcome strips; a heavy-jobs pane between them shows 14 days of runs and give-ups, waits and queue length. Overview adds a model x effort heatmap of first-pass acceptance by level, merge-gate outcomes (block reasons, review rework rounds per pull request, approve-to-merge time and overrides) and quota spent per dispatch. Running status there with consent registers the local folder name. Refresh retains five repository snapshots and recognises Spec Kit artefacts before work records, repository indexes/status lines and packages, then exact-project ledger runs, skipping `specs/archive`; unrecognised projects retain their simple activity row and a searched-sources tooltip. `FNL_AGENT_SNAPSHOT=off` disables the opt-in process snapshot; `FNL_PROGRESS=off` disables progress. |
-| `update` | Showing installed and cached available versions, updating through the host after a clear yes, then walking a checklist of what the new version adds; `whats-new` only shows that list. Also targets or pins a chosen version, skips a release, or stops update notices. |
+| `update` | Showing installed and cached available versions, updating to the latest official release through the host after a clear yes (`dev` for the development build), then walking a checklist of what the new version adds; `whats-new` only shows that list. Also targets or pins a chosen version, skips a release, or stops update notices. |
 | `help` | Plugin help: you are new and do not know where to start, want to know what the plugin holds, or have a question about a skill, agent or script; it gives the first steps, lists the contents, explains the piece you name, or maps your situation to the next command, including companion skills from other packs. It answers questions; it does not ask another agent. |
 | `ask` | Older name for `help`, kept as an alias; follows the same procedure and arguments. |
 | `session-hygiene` | Older name for `tidy`, kept as an alias; follows the same procedure and arguments. |
@@ -255,7 +255,7 @@ Codex runs a plugin's hooks only after you trust them: open `/hooks` once in a n
 ### Antigravity
 
 ```bash
-agy plugin install https://github.com/finolabs/vibecode/tree/v0.3.6
+agy plugin install https://github.com/finolabs/vibecode/tree/v0.3.7
 ```
 
 The following distinguishes shipped support from live delivery; local tests do not prove a host ran a hook.
@@ -278,7 +278,7 @@ See [context snapshot](docs/specs/context-snapshot.md), [compaction delivery](do
 ### Single skills, any agent
 
 ```bash
-npx skills add https://github.com/finolabs/vibecode/tree/v0.3.6
+npx skills add https://github.com/finolabs/vibecode/tree/v0.3.7
 ```
 
 The installer lists the skills to choose from; `--skill <name>` takes one directly and `-a <agent>` picks the agent. It copies editable files into your project (or, with `-g`, for every project); to move to a newer release, run the command again with its tag. The plugin path also carries the agents, the session hook and the Antigravity rule, which single-skill installs leave out.
@@ -293,7 +293,7 @@ The features `/setup <feature>` opens:
 
 | Feature | What it sets |
 | --- | --- |
-| `delegation` | Which helpers take work (with no matrix set, first a recommended assignment to preview and save; otherwise one multiple-choice question built from the scan, then one picker each for code review, security review, the navigator, the advisor, the UI reviewer, the docs reviewer and the planner), the parallel limit per project, and the assignment matrix: levels, types of work, models per kind of work, type or level, and effort per dispatch (`models` rules, an Antigravity quota fallback) and roles per agent, plus a fixed `Judge: host` line, written in one pass to `## Assignment matrix` (an extra Claude Code or Codex command, such as `claudework` or `codexwork`, is a helper of its own); an opt-in load guard on macOS and Linux, an opt-in shared sandbox for delegated runs on macOS (you install `srt` yourself), and on Claude Code an opt-in heavy-job gate, each with its own question and preview |
+| `delegation` | Which helpers take work (with no matrix set, first a recommended assignment to preview and save; otherwise one multiple-choice question built from the scan, then one picker each for code review, security review, the navigator, the advisor, the UI reviewer, the docs reviewer and the planner), the parallel limit per project, and the assignment matrix: levels, types of work, models per kind of work, type or level, and effort per dispatch (`models` rules, an Antigravity quota fallback) and roles per agent, plus a fixed `Judge: host` line, written in one pass to `## Assignment matrix` (an extra Claude Code or Codex command, such as `claudework` or `codexwork`, is a helper of its own); an opt-in load guard on macOS and Linux, an opt-in shared sandbox for delegated runs on macOS (you install `srt` yourself) with a separate choice whether those runs may push to GitHub, and on Claude Code an opt-in heavy-job gate, each with its own question and preview |
 | `afk` | The away mandate: its two guards (third-party instructions, default branch), the apps and the lease hours, with the quota floor and the separate consent for precedent excerpts at their defaults unless you change them, and, on Claude Code, native deny rules for the credential floor; it first asks whether the rules are for your account or only this repository, and for a repository asks only which guard differs there. It asks no mode, Merge, limit or category question: afk has one mode since 0.3.3, and a host deny rule forbids anything else |
 | `auto-merge` | Optional authority to merge passing pull requests for your account or one repository, off by default; requires independent review and passing hosted checks |
 | `checks` | A repository's check list, read from its scripts and CI without running them, saved in its own folder after a yes, each check marked light or heavy, with optional per-head local receipts, a pre-push hook and a cheaper CI workflow |
@@ -464,6 +464,12 @@ The trigger cases check that each skill fires on a representative prompt and tha
 One engineering practice for AI coding agents, packaged as a single plugin with a focused skill set. It tells an agent how to route a change, how deep to go, how to delegate to other agents and accept their work, how to commit, version and release, and which review and verification gates a change must pass.
 
 The [0.2.0 changes](CHANGELOG.md#020---2026-11-08) include [review roles, the navigator and verification receipts](docs/specs/agent-roles.md), [setup modes and companions](docs/specs/setup-restructure.md), [run hygiene](docs/specs/run-hygiene.md), [work records](docs/specs/work-tracking.md), [quota on demand](docs/specs/quota-on-demand.md) and [parallel slots](docs/specs/parallel-instances.md). [`route_task.py`](scripts/route_task.py) prints the delegation matrix's tier, effort, budget and family order; the coordinator still selects an available allowed model.
+
+Release 0.3.7 ([release record](docs/specs/release-0.3.7.md)):
+
+- **`/update` installs the official release.** Until now a plugin installed from a source that follows `main` got the build still being worked on. `/update` now switches it to the release: on Claude Code and Codex once the catalog pins it, and until then the installed plugin stays as it is; on Antigravity straight from the release tag. Type `/update dev` when you want the development build.
+- **Helpers can push from the sandbox.** Answer yes to that question in `/setup delegation` and a run in the shared sandbox pushes by itself, with the login `gh` already holds. Codex runs that save their session also start there now.
+- **Antigravity posts its own reviews.** `post_review.py --body-brief` reads the report from a file, without the redirection the Antigravity command line refuses.
 
 Release 0.3.6 ([release record](docs/specs/release-0.3.6.md)):
 
@@ -671,7 +677,7 @@ Start any of them with `/setup` (on Codex, also `$setup instructions` right afte
 
 Published by [FINOLABS](https://github.com/finolabs) and listed in its plugin catalog, [finolabs/plugins](https://github.com/finolabs/plugins). Maintained by [Fioenix](https://github.com/fioenix).
 
-It targets Claude Code, Codex and Antigravity from one `skills/` folder, and can hand tasks to ZCode. Release documented here: **0.3.6** (phase 0; see `versioning` and the [release record](docs/specs/release-0.3.6.md)). Published releases are listed on [GitHub](https://github.com/finolabs/vibecode/releases); after this release, `main` moves to `0.3.7-dev`.
+It targets Claude Code, Codex and Antigravity from one `skills/` folder, and can hand tasks to ZCode. Release documented here: **0.3.7** (phase 0; see `versioning` and the [release record](docs/specs/release-0.3.7.md)). Published releases are listed on [GitHub](https://github.com/finolabs/vibecode/releases); after this release, `main` moves to `0.3.8-dev`.
 
 <p align="center">
   <picture>

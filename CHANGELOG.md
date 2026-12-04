@@ -4,6 +4,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+## [0.3.7] - 2026-12-04
+
 ### Added
 
 - Pushing from inside the shared sandbox ([spec](docs/specs/shared-sandbox.md) decision B7, owner decision 04/12/2026): `github.com` is an allowed host when the user lists it, and `/setup delegation` asks for that on its own. A run then pushes over HTTPS with the login `gh` already holds, also when the remote has an SSH address, to any repository that login can write. Until now the host was refused even when listed.
@@ -17,6 +19,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 - A Codex run that saves its session started nothing inside the shared sandbox (`failed to initialize thread persistence`): only `--ephemeral` runs worked. The folder where Codex keeps its session locks is now writable.
 - The example hosted merge check no longer names `pull_request_target`: since December 2026 GitHub blocks that trigger on public repositories by default and the run ends in `startup_failure`. A repository that copied it should start the check from `workflow_run` of its own checks and of a small workflow on `pull_request` `edited`, as this repository now does. The workflow there also finds a fork's pull request, checks only pull requests into the default branch, runs one check at a time for each, and posts an error when two of them share a head.
+- `readme_check.py` accepts an install address that ends in a release tag (`…/tree/vX.Y.Z`) for this repository or its catalog, and refuses an address on another host whose path only looks like it.
 
 ## [0.3.6] - 2026-12-04
 
@@ -908,7 +911,8 @@ First public release.
 - Privacy notice, terms of use, issue and pull request templates, Dependabot and a validate workflow.
 - MIT license, contributing guide, security policy, Contributor Covenant 2.1 code of conduct, and contributor agent context in `CLAUDE.md`.
 
-[Unreleased]: https://github.com/finolabs/vibecode/compare/v0.3.6...HEAD
+[Unreleased]: https://github.com/finolabs/vibecode/compare/v0.3.7...HEAD
+[0.3.7]: https://github.com/finolabs/vibecode/compare/v0.3.6...v0.3.7
 [0.3.6]: https://github.com/finolabs/vibecode/compare/v0.3.5...v0.3.6
 [0.3.5]: https://github.com/finolabs/vibecode/compare/v0.3.4...v0.3.5
 [0.3.4]: https://github.com/finolabs/vibecode/compare/v0.3.3...v0.3.4

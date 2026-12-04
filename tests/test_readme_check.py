@@ -225,6 +225,29 @@ class ReadmeCheckTest(unittest.TestCase):
         code, lines = self.run_check()
         self.assertEqual(code, 0, lines)
 
+    def test_an_install_address_may_name_a_release_tag(self):
+        old = "claude plugin marketplace add example-org/demo-plugin"
+        new = "npx skills add https://github.com/%s/tree/%s"
+        self.edit(old, new % ("example-org/demo-plugin", "v1.2.3"))
+        code, lines = self.run_check()
+        self.assertEqual(code, 0, lines)
+        good = new % ("example-org/demo-plugin", "v1.2.3")
+        for form in ("example-org/demo-plugin", "github.com/example-org/demo-plugin",
+                     "https://github.com/example-org/demo-plugin.git", "git@github.com:example-org/demo-plugin.git",
+                     "ssh://git@github.com/example-org/demo-plugin.git"):
+            with self.subTest(form=form):
+                self.edit(good, "claude plugin marketplace add " + form)
+                self.assertEqual(self.run_check()[0], 0)
+                self.edit("claude plugin marketplace add " + form, good)
+        for bad in (new % ("example-org/demo-plugin", "main"), new % ("other-org/demo-plugin", "v1.2.3"),
+                    "npx skills add https://evil.example/github.com/example-org/demo-plugin/tree/v1.2.3",
+                    "npx skills add https://evil.example/github.com/example-org/demo-plugin",
+                    "npx skills add https://evilgithub.com/example-org/demo-plugin"):
+            with self.subTest(bad=bad):
+                self.edit(good, bad)
+                self.fails("H2")
+                self.edit(bad, good)
+
     def test_descriptions_agree(self):
         self.write(".claude-plugin/marketplace.json", json.dumps(
             {"name": "demo-plugin", "plugins": [{"name": "demo-plugin", "description": "Other words."}]}))
