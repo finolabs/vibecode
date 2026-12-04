@@ -76,7 +76,8 @@ TAG = re.compile(r"<(img|source|a)\b([^>]*)>", re.I)
 ATTR = re.compile(r"([a-zA-Z-]+)\s*=\s*(\"[^\"]*\"|'[^']*')")
 # `owner/name`, or its whole GitHub address; only an https one may end in a release tag
 INSTALL_ADDRESS = re.compile(r"(?:https://github\.com/([\w.-]+/[\w.-]+?)(?:\.git|/tree/v\d+\.\d+\.\d+)?"
-                             r"|(?:git@github\.com:)?([\w.-]+/[\w.-]+?)(?:\.git)?)", re.I | re.A)
+                             r"|(?:(?:http://|ssh://git@)?github\.com/|git@github\.com:)?([\w.-]+/[\w.-]+?)(?:\.git)?)",
+                             re.I | re.A)
 SLUG = re.compile(r"github\.com[/:]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$")
 
 

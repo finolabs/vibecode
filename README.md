@@ -467,7 +467,7 @@ The [0.2.0 changes](CHANGELOG.md#020---2026-11-08) include [review roles, the na
 
 Release 0.3.7 ([release record](docs/specs/release-0.3.7.md)):
 
-- **`/update` installs the official release.** Until now a plugin installed from a source that follows `main` got the build still being worked on. `/update` now switches it to the release once the catalog pins it, and changes nothing installed before that. Type `/update dev` when you want the development build.
+- **`/update` installs the official release.** Until now a plugin installed from a source that follows `main` got the build still being worked on. `/update` now switches it to the release: on Claude Code and Codex once the catalog pins it, and until then the installed plugin stays as it is; on Antigravity straight from the release tag. Type `/update dev` when you want the development build.
 - **Helpers can push from the sandbox.** Answer yes to that question in `/setup delegation` and a run in the shared sandbox pushes by itself, with the login `gh` already holds. Codex runs that save their session also start there now.
 - **Antigravity posts its own reviews.** `post_review.py --body-brief` reads the report from a file, without the redirection the Antigravity command line refuses.
 

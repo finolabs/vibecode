@@ -778,7 +778,7 @@
         {
           "id": "0.3.7/release-channel",
           "kind": "info",
-          "text": "/update now installs the official release and switches a plugin that follows main, once the catalog pins that release (Antigravity installs from its tag). Type /update dev for the development build."
+          "text": "/update now installs the official release: on Claude Code and Codex once the catalog pins it, on Antigravity straight from its tag. It also moves a plugin off main. /update dev: development build."
         },
         {
           "id": "0.3.7/hosted-merge-check",
