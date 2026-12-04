@@ -793,7 +793,7 @@
         {
           "id": "0.3.8/brief-test-level",
           "kind": "info",
-          "text": "Add one line 'Level: <0 to 4>' under '## Tests to run' in delegation briefs you keep; brief_check.py warns without it. The levels are in checks, 'Test levels'."
+          "text": "Add 'Level: <0 to 4>' under '## Tests to run' in briefs you keep, and 'Question:', 'Cost:' and 'Stop:' at 3 and 4; brief_check.py warns without them. See checks, 'Test levels'."
         }
       ]
     }

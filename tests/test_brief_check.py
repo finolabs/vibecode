@@ -27,7 +27,7 @@ class BriefCheckTest(unittest.TestCase):
         for tests, accepted in (
             ('Level: 0', True), ('Level: 2\npython3 -m unittest tests.test_a', True),
             ('Level: 3' + why, True), ('Level: 4' + why, True),
-            ('none', False), ('Level: 5', False), ('Level: high', False), ('Level: 1\nLevel: 2', False),
+            ('none', False), ('Level: 5', False), ('Level: high', False), ('Level: 1\nLevel: 2', False), ('Level: 1\nLevel: 2 at most', False),
             ('```\nLevel: 1\n```', False), ('Level: 3', False),
             ('Level: 3' + why.replace('1 USD', ''), False), ('Level: 4' + why.split('\nStop')[0], False),
         ):

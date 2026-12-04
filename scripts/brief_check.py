@@ -19,7 +19,6 @@ REVIEW = re.compile(r'(?<![a-z0-9])review(?![a-z0-9])', re.I)
 DISPOSITION = re.compile(r'^(?:#{3,6}[ \t]+)?(?:\*\*)?(fix[ -]now|defer|reject):?(?:\*\*)?:?$', re.I)
 # Reported, never refused: a brief written before 0.3.8 has no level line (docs/specs/review-convergence.md).
 WARNINGS = {'rule_7_test_level'}
-LEVEL = re.compile(r'Level:[ \t]*(.*?)[ \t]*')
 LIST_ITEM = re.compile(r'^( {0,3})(?:[-+*]|[0-9]+[.)])[ \t]+\S')
 
 
@@ -62,7 +61,7 @@ def test_level_ok(lines):
         if re.match(r'#{1,2}[ \t]', line):
             break
         section.append(line)
-    levels = [m[1] for line in section if (m := LEVEL.fullmatch(line))]
+    levels = [line[len('Level:'):].strip() for line in section if line.startswith('Level:')]
     if len(levels) != 1 or levels[0] not in ('0', '1', '2', '3', '4'):
         return False
     return levels[0] < '3' or all(any(re.match(name + r':[ \t]*\S', line) for line in section)
