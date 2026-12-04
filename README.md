@@ -75,7 +75,7 @@ codex plugin add finolabs-vibecode@finolabs
 **Antigravity** (in a terminal):
 
 ```bash
-agy plugin install https://github.com/finolabs/vibecode
+agy plugin install https://github.com/finolabs/vibecode/tree/v0.3.6
 ```
 
 ## How a change flows
@@ -134,8 +134,8 @@ You were given this repository's link to install it for the user. Follow these s
    | --- | --- |
    | Claude Code | `claude plugin marketplace add finolabs/plugins`, then `claude plugin install finolabs-vibecode@finolabs` |
    | Codex | `codex plugin marketplace add finolabs/plugins`, then `codex plugin add finolabs-vibecode@finolabs` |
-   | Antigravity | `agy plugin install https://github.com/finolabs/vibecode` |
-   | Other agents | `npx skills add finolabs/vibecode -a <agent>` |
+   | Antigravity | `agy plugin install https://github.com/finolabs/vibecode/tree/v0.3.6` |
+   | Other agents | `npx skills add https://github.com/finolabs/vibecode/tree/v0.3.6 -a <agent>` |
 
 5. **Verify** that `claude plugin list`, `codex plugin list` or `agy plugin list` shows `finolabs-vibecode`. Report the command output to the user, and report any failure as it is.
 6. **Hand over to the user.** Plugins load when a session starts. Tell the user, in one message and in this order: open a new session; type `/finolabs-vibecode:help` (`$help` on Codex); then `/setup` and choose Quick (`$setup` on Codex). Only the user can start these, because setup interviews them before it writes host config and instructions. Tell them `/setup instructions` (choose user scope for their working contract) comes after their first result, except on Codex, where it comes right after setup.
@@ -229,7 +229,7 @@ Antigravity takes delegated work and code and security reviews through the opt-i
 
 Every install path ships the same `skills/` folder. Install the whole plugin on a host, or pick single skills with [skills.sh](https://skills.sh). Choose one way per agent, because both together list every skill twice.
 
-Claude Code and Codex install the plugin from the [FINOLABS catalog](https://github.com/finolabs/plugins), marketplace `finolabs`, which groups the FINOLABS plugins together. This repository also remains its own marketplace (`finolabs-vibecode@finolabs-vibecode`) for existing installs. The catalog selects the installed ref: on both hosts it pins the latest release tag, moved by a catalog pull request after each release. Direct installs from this repository track `main`, which carries the next `-dev` version between releases. Releases are the `vX.Y.Z` tags, with notes in `CHANGELOG.md` and on GitHub.
+Claude Code and Codex install the plugin from the [FINOLABS catalog](https://github.com/finolabs/plugins), marketplace `finolabs`, which groups the FINOLABS plugins together. This repository also remains its own marketplace (`finolabs-vibecode@finolabs-vibecode`) for existing installs. The catalog selects the installed ref: on both hosts it pins the latest release tag, moved by a catalog pull request after each release. Installs from this repository's own marketplace, or on Antigravity from its address without `/tree/v<version>`, track `main`, the development build with the next `-dev` version between releases. `/update` installs the official release, and only `/update dev` the development build. Releases are the `vX.Y.Z` tags, with notes in `CHANGELOG.md` and on GitHub.
 
 ### Claude Code
 
@@ -255,7 +255,7 @@ Codex runs a plugin's hooks only after you trust them: open `/hooks` once in a n
 ### Antigravity
 
 ```bash
-agy plugin install https://github.com/finolabs/vibecode
+agy plugin install https://github.com/finolabs/vibecode/tree/v0.3.6
 ```
 
 The following distinguishes shipped support from live delivery; local tests do not prove a host ran a hook.
@@ -271,17 +271,17 @@ The following distinguishes shipped support from live delivery; local tests do n
 | Merge notice and dispatch nudge | `PostToolUse` line after `gh pr merge`, which also starts the background worktree cleanup; `UserPromptSubmit` line for this session's runs with no outcome | No declaration | No declaration |
 | Compaction handover re-injection | Declared on compact SessionStart; live order unverified | Declared on compact SessionStart; live order unverified | No automatic re-injection |
 | Auto gate / rate-limit marker | Opt-in auto gate and quota StopFailure marker; live delivery unverified | Neither declared | Neither declared |
-| Update check / update command | Startup check/notice verified; native `plugin update` help checked | Check/notice and update procedure unverified; recheck hook trust after updates | No automatic check hook; update procedure unverified |
+| Update check / update command | Startup check/notice verified; native `plugin update` help checked | Check/notice unverified; update commands run in an empty profile; recheck hook trust after updates | No automatic check hook; update command run in an empty profile |
 
 See [context snapshot](docs/specs/context-snapshot.md), [compaction delivery](docs/specs/compaction-steward.md#2-re-injection), [quota](docs/specs/quota-on-demand.md) and [update limits](skills/update/references/hosts.md) for the recorded contracts and remaining live checks.
 
 ### Single skills, any agent
 
 ```bash
-npx skills add finolabs/vibecode
+npx skills add https://github.com/finolabs/vibecode/tree/v0.3.6
 ```
 
-The installer lists the skills to choose from; `--skill <name>` takes one directly and `-a <agent>` picks the agent. It copies editable files into your project (or, with `-g`, for every project); update them with `npx skills update`. The plugin path also carries the agents, the session hook and the Antigravity rule, which single-skill installs leave out.
+The installer lists the skills to choose from; `--skill <name>` takes one directly and `-a <agent>` picks the agent. It copies editable files into your project (or, with `-g`, for every project); to move to a newer release, run the command again with its tag. The plugin path also carries the agents, the session hook and the Antigravity rule, which single-skill installs leave out.
 
 Single-skill installs keep each folder self-contained, with these dependencies: setup’s `scan` subcommand uses the `delegate` tier table (or leaves models unverified without it); for dispatch and advice, `handoff` Dispatch and `advisor` need `delegate` beside them; headless dispatch also needs `handoff`'s brief linter; `handoff` Resume needs `tidy`; `status` shows the usage events without it and adds the dispatch ledger when it is there. Other skills mention their neighbors by name and work without them. A sensible first pick: `coding-router`, `checks`, `review-gate`, `commit-messages`, plus `setup` to configure them.
 
@@ -363,7 +363,7 @@ Hook and command events are best effort. Dispatch effort and available quota sna
 
 On by default, independently of usage metrics consent. The check and startup notice are verified on Claude Code and unverified on Codex and Antigravity; Codex ships a hook, while Antigravity has no automatic update hook. A startup hook reads a local cache and starts a detached worker when it is missing or at least 24 hours old. The update worker makes one network call: one HTTPS GET to `https://api.github.com/repos/finolabs/vibecode/releases/latest` with generic User-Agent `finolabs-vibecode-update-check`. It sends nothing about the user, repository, session or installed version. GitHub sees the connection's source IP. Only a timestamp and validated stable release tag are cached; no response text is displayed. Failures stay silent and the session continues.
 
-A newer stable version prompts the agent to let the user know they can type `/update` (on Codex `$update`), at most once per session. That skill shows the installed and cached available versions, asks for a clear yes before a native update, and records “skip this version” or “never ask” when requested. Claude Code needs a restart after updating; Codex hooks may require renewed trust through `/hooks`, including after bundled script changes (0.167.0 vendor source, 07/11/2026). The Codex refresh (catalog upgrade, remove and add the plugin, then trust its hooks again) was verified on 2026-11-09; the Antigravity procedure is still unverified, and the skill explains that limit. After an update, `/update` walks a checklist of what the new version adds; `/update whats-new` only shows it. The first carrying stable release gives no notice of itself. Set `FNL_UPDATE_CHECK=off` to stop requests and notices; “never ask” suppresses notices only. Antigravity has the skill but no automatic update hook. See [PRIVACY.md](PRIVACY.md) and the [spec](docs/specs/update-check.md).
+A newer stable version prompts the agent to let the user know they can type `/update` (on Codex `$update`), at most once per session. That skill shows the installed and cached available versions, asks for a clear yes before a native update, and records “skip this version” or “never ask” when requested. Claude Code needs a restart after updating; Codex hooks may require renewed trust through `/hooks`, including after bundled script changes (0.167.0 vendor source, 07/11/2026). On Codex the update is a catalog upgrade and `codex plugin add`, which replaces the installed copy (verified in an empty profile on 2026-12-04), then trust its hooks again; the Antigravity one (an install from the release tag replaces the old copy) was verified in an empty profile on 2026-12-04. After an update, `/update` walks a checklist of what the new version adds; `/update whats-new` only shows it. The first carrying stable release gives no notice of itself. Set `FNL_UPDATE_CHECK=off` to stop requests and notices; “never ask” suppresses notices only. Antigravity has the skill but no automatic update hook. See [PRIVACY.md](PRIVACY.md) and the [spec](docs/specs/update-check.md).
 
 ## Where the plugin keeps its files
 

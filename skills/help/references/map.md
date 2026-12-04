@@ -63,9 +63,10 @@ The skill folders and their purposes match the README.
 | Stopping or switching and wanting the work continued later by a new session or another agent | `handoff` (Resume mode: writes a handover note and launches nothing) | |
 | How the practice is working for you: router coverage, skill use, load cost, delegated runs, review outcomes | `/finolabs-vibecode:status` (opens the usage dashboard) | |
 | Deleting the recorded usage data, or stopping the recording | `/finolabs-vibecode:status purge` (asks before deleting) | |
-| Checking for a plugin update, skipping a release, or stopping update notices | `/update` (shows versions, asks before updating, then offers each open setup step of the new version) | |
+| Checking for a plugin update (official releases), skipping a release, or stopping update notices | `/update` (shows versions, asks before updating, then offers each open setup step of the new version) | |
 | Seeing what a new version changed or asks of you, without changing anything | `/update whats-new` (`update_check.py whats-new`; read-only checklist) | |
 | Updating to, or rolling back to, one exact released version | `/update <version>` (`update_check.py target <version> --evidence <file>` from `gh release view`) | |
+| Using the development build (the tip of `main`) instead of the official release | `/update dev`; plain `/update` goes back to the release | |
 | Holding the plugin on a version so newer-release notices stop | `/update pin <version>`, then `/update unpin` (`update_check.py pin` / `unpin`) | |
 | Want a second opinion | `advisor` (proposed first and waits for your yes; spends quota) | |
 | Stuck or looping on fixes | `advisor` committee procedure (proposed first and waits for your yes; spends two families' quota) | |
@@ -165,6 +166,7 @@ Paths below are relative to the full plugin root. There are three agent definiti
 | `scripts/session_start.py` | Read-only Claude Code/Codex reminder and fixed state summary, with advisory slots, a fixed warning when the main checkout is off its default branch, a validated session id line, under a live lease the away line asking the session to run `afk.py goal` and to run lease commands in the plain form, and optional context/handover. |
 | `scripts/statusline_setup.py` | Previews/applies/removes the opt-in context recorder; existing status lines get a manual recipe. |
 | `scripts/update_check.py` | Cached update status, skip/never/pin preferences, the detached fixed-endpoint release check, the upgrade-notes checklist (`whats-new`, `onboard seen`/`skip`) and evidence-checked `target`. |
+| `skills/update/scripts/update_plan.py` | Read-only: the exact commands that bring a host to a release or the development build, and the checks of the catalog's source, of the new copy before another is removed, and of the result (`plan`, `ready`, `installed`, `done`). |
 | `skills/setup/scripts/upgrade_state.py` | Read-only checks behind the upgrade-notes checklist and `setup doctor`: whether each note's legacy host settings or approved files are still present, so a done step shows as done. |
 | `scripts/verify_claim.py` | Checks head, scope and targeted tests, writes verification metadata and prepares host-judge evidence; grants no acceptance. |
 | `scripts/select_tests.py` | Lists the test modules that name a file changed since a base, treating shared copies as one and selecting a module whose `# select-tests: reads <folder>/` line covers the file, with commands of at most two modules; when a change sits inside at most five functions it also suggests the test classes that name them; runs no test. |

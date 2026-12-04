@@ -774,6 +774,11 @@
           "kind": "setup",
           "text": "If the shared sandbox is on, rerun /setup delegation and answer yes to letting delegated runs push to GitHub by themselves, with your gh login. Otherwise they commit and the coordinator pushes.",
           "setup": "/setup delegation"
+        },
+        {
+          "id": "0.3.7/release-channel",
+          "kind": "info",
+          "text": "/update now installs the official release on every host and switches a plugin installed from a source that follows main; type /update dev to use the development build."
         }
       ]
     }
