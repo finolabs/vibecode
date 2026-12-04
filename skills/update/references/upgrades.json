@@ -772,7 +772,7 @@
         {
           "id": "0.3.7/sandbox-push",
           "kind": "setup",
-          "text": "If the shared sandbox is on, rerun /setup delegation to let delegated runs push to GitHub by themselves with your gh login. Until then they commit and the coordinator pushes.",
+          "text": "If the shared sandbox is on, rerun /setup delegation and answer yes to letting delegated runs push to GitHub by themselves, with your gh login. Otherwise they commit and the coordinator pushes.",
           "setup": "/setup delegation"
         }
       ]

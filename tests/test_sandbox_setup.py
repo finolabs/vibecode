@@ -76,9 +76,9 @@ class SandboxSetupTest(SandboxFixture):
         self.assertEqual(self.rows('agent'), [])
         self.assertEqual({tuple(row['args'][3:]) for row in self.rows('srt')}, {(*sp.MARK, '/usr/bin/true')})
 
-    def test_a_preview_moves_github_to_the_allowed_hosts_when_it_is_named(self):
+    def test_a_preview_moves_github_to_the_allowed_hosts_when_runs_may_push(self):
         denied, _ = self.preview('--on')
-        allowed, _ = self.preview('--on', '--network', 'github.com')
+        allowed, _ = self.preview('--on', '--push')
         self.assertGreater(denied.index('  github.com\n'), denied.index('May never connect to'))
         self.assertLess(allowed.index('  github.com\n'), allowed.index('May never connect to'))
         self.assertIn('+- Network: api.github.com, github.com\n', allowed)
@@ -192,8 +192,8 @@ class SandboxSetupTest(SandboxFixture):
         self.assert_refused('preview', '--on', says='does not report a version')
 
     def test_values_that_could_widen_the_policy_are_refused(self):
-        for args, says in ((('--network', '*.example.com'), 'literal host'), (('--network', 'www.github.com'), 'name github.com itself'),
-                           (('--network', 'ssh.github.com'), 'name github.com itself'),
+        for args, says in ((('--network', '*.example.com'), 'literal host'), (('--network', 'github.com'), 'use --push'), (('--network', 'www.github.com'), 'use --push'),
+                           (('--network', 'ssh.github.com'), 'use --push'),
                            (('--extra-writable', '/*'), 'literal absolute'), (('--extra-read-denied', '~/x'), 'literal absolute'),
                            (('--extra-writable', '/a, /b'), 'literal absolute'),
                            # What host.md would read back as something else.

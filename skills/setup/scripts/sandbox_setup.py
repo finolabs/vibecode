@@ -215,9 +215,9 @@ def preview(args):
     root, env = checked_root(args.on), run_env.environment()
     if args.on:
         for host in args.network:
-            if not sp.HOST.fullmatch(host) or host in sp.PUSH_HOSTS - {sp.PUSH_HOST}:
-                raise Refusal('--network takes one literal host name; to let runs push, name github.com itself')
-        settings = {'hosts': list(dict.fromkeys((sp.API_HOST, *args.network))), 'writable': args.extra_writable,
+            if not sp.HOST.fullmatch(host) or host in sp.PUSH_HOSTS:
+                raise Refusal('--network takes one literal host name; to let runs push, use --push')
+        settings = {'hosts': list(dict.fromkeys((sp.API_HOST, *args.network, *[sp.PUSH_HOST] * args.push))), 'writable': args.extra_writable,
                     'read_denied': args.extra_read_denied,
                     'desktop': desktop_paths(args.desktop_script, args.desktop_node, env)}
         try:
@@ -379,6 +379,7 @@ def main(argv=None):
     choice = pre.add_mutually_exclusive_group(required=True)
     choice.add_argument('--on', action='store_true')
     choice.add_argument('--remove', action='store_true')
+    pre.add_argument('--push', action='store_true')
     pre.add_argument('--srt')
     pre.add_argument('--desktop-script')
     pre.add_argument('--desktop-node')

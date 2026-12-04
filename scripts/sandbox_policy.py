@@ -59,8 +59,11 @@ PUSH_HOSTS = {PUSH_HOST, 'www.github.com', 'ssh.github.com'}
 # A run cannot read ~/.ssh, so git reaches GitHub over HTTPS whatever address the remote has.
 PUSH_CONFIG = (('url.https://github.com/.insteadOf', 'git@github.com:'),
                ('url.https://github.com/.insteadOf', 'ssh://git@github.com/'),
+               ('http.https://github.com/.sslVerify', 'true'),  # the login goes there
                ('credential.helper', ''),  # others would also save the login of `srt`'s proxy
                ('credential.https://github.com.helper', '!gh auth git-credential'))
+PUSH_URL = re.compile(r'^[ \t]*(?:push)?url[ \t]*=[ \t]*"?((?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)'
+                      r'([A-Za-z0-9-]+/[A-Za-z0-9_.-]+/?))"?[ \t]*$', re.I | re.M)
 API_HOST = 'api.github.com'
 # Each family's recorded run is in the spec, part E7.
 PROVIDER_HOSTS = {
@@ -387,6 +390,19 @@ def checkout(argv):
         if target is not None and git_metadata.checkout_dirs(target)[0] != found[0]:
             raise ValueError('another checkout')
     return found
+
+
+def push_config(common):
+    """Git settings for a run that may push. Git applies the longest matching address rule, so the whole address of each
+    GitHub remote of this repository is a rule of its own, which no rule in the user's configuration outranks."""
+    found, rules = {}, []
+    with contextlib.suppress(OSError, ValueError):  # the general rules are enough for most
+        found = dict(PUSH_URL.findall(git_metadata.bounded(Path(common) / 'config', 1 << 20).decode()))
+    for url, name in found.items():
+        target = 'https://github.com/' + name
+        rules += [(f'url.{target}.insteadOf', url), (f'url.{target}.pushInsteadOf', url),
+                  (f'http.{target}.sslVerify', 'true')]
+    return (*PUSH_CONFIG, *rules)
 
 
 def inside(path, folder):
@@ -820,8 +836,9 @@ class Run:
         if SYSTEM_ROOTS.is_file():
             self.env['SSL_CERT_FILE'] = str(SYSTEM_ROOTS)
         if PUSH_HOST in body['network']['allowedDomains']:
-            self.env['GIT_CONFIG_COUNT'] = str(len(PUSH_CONFIG))
-            for number, (key, value) in enumerate(PUSH_CONFIG):
+            rules = push_config(found[2])
+            self.env['GIT_CONFIG_COUNT'] = str(len(rules))
+            for number, (key, value) in enumerate(rules):
                 self.env.update({f'GIT_CONFIG_KEY_{number}': key, f'GIT_CONFIG_VALUE_{number}': value})
         if family == 'codex':
             # Its databases hold what later sessions read (memories, goals, a queue), so each run gets its own.

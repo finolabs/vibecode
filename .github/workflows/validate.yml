@@ -32,7 +32,7 @@ jobs:
           # line only, so a match never lands in the public log.
           pattern='/Users/[A-Za-z]|/home/[a-z][a-z0-9_-]*/|C:\\Users\\[A-Za-z]|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}'
           found=$(git grep -n -I -E "$pattern" -- . \
-            | sed -E 's/finos@finolabs\.io|noreply@anthropic\.com|git@github\.com|[A-Za-z0-9._%+-]+@example\.com//g' \
+            | sed -E 's/finos@finolabs\.io|noreply@anthropic\.com|git@github\.com:|ssh://git@github\.com/|[A-Za-z0-9._%+-]+@example\.com//g' \
             | grep -E "$pattern" | cut -d: -f1,2 || true)
           if [ -n "$found" ]; then
             printf 'Personal paths or addresses at:\n%s\n' "$found"

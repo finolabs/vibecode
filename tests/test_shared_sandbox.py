@@ -529,12 +529,38 @@ class SharedSandboxTest(SandboxFixture):
         self.config('- Network: github.com\n')
         self.assertEqual(self.run_wrapper(*self.codex())[0], 0)
         self.assertEqual(json.loads(shown.read_text()), {
-            'count': '4', 'urls': ['https://github.com/o/r.git', 'https://github.com/o/r.git', 'git@example.com:o/r.git'],
+            'count': '5', 'urls': ['https://github.com/o/r.git', 'https://github.com/o/r.git', 'git@example.com:o/r.git'],
             'helpers': ['', ''], 'gh': '!gh auth git-credential'})
         self.config()
         self.assertEqual(self.run_wrapper(*self.codex())[0], 0)
         found = json.loads(shown.read_text())
         self.assertEqual((found['count'], found['urls'][0]), (None, 'git@github.com:o/r.git'))
+
+    def test_git_settings_of_the_user_cannot_send_a_push_elsewhere(self):
+        remotes = {'a': 'https://github.com/o/a.git', 'b': 'git@github.com:o/b', 'c': 'ssh://git@github.com/o/c.git',
+                   'd': 'https://example.com/o/d.git'}
+        for name, url in remotes.items():
+            self.git('-C', str(self.main), 'remote', 'add', name, url)
+        self.git('-C', str(self.main), 'remote', 'set-url', '--push', 'c', 'git@github.com:o/c.git')
+        (self.home / '.gitconfig').write_text(
+            '[url "git@github.com:"]\n\tinsteadOf = https://github.com/\n\tpushInsteadOf = https://github.com/\n'
+            '[url "ssh://git@example.com/"]\n\tinsteadOf = git@github.com:o/\n\tpushInsteadOf = ssh://git@github.com/o/\n'
+            '[http]\n\tsslVerify = false\n[http "https://github.com/o/"]\n\tsslVerify = false\n'
+            '[credential]\n\thelper = other\n[credential "https://github.com"]\n\thelper = other\n')
+        self.script(self.bin / 'codex', '#!{python}\nimport json, subprocess\n'
+                    'def git(*args):\n'
+                    '    return subprocess.run(["git", *args], capture_output=True, text=True).stdout.split()\n'
+                    'json.dump(dict(fetch=[git("remote", "get-url", name)[0] for name in "abcd"],\n'
+                    '               push=[git("remote", "get-url", "--push", name)[0] for name in "abcd"],\n'
+                    '               verify=[git("config", "--get-urlmatch", "http.sslVerify", url)[0] for url in\n'
+                    '                       ("https://github.com/x/y", "https://github.com/o/a.git/info/refs",\n'
+                    '                        "https://example.com/o/d.git")]),\n'
+                    '          open({here!r} + "/shown", "w"))\n')
+        self.config('- Network: github.com\n')
+        self.assertEqual(self.run_wrapper(*self.codex())[0], 0)
+        urls = ['https://github.com/o/a.git', 'https://github.com/o/b', 'https://github.com/o/c.git', remotes['d']]
+        self.assertEqual(json.loads((self.base / 'shown').read_text()),
+                         {'fetch': urls, 'push': urls, 'verify': ['true', 'true', 'false']})
 
     def test_a_checkout_inside_a_hidden_folder_stays_readable(self):
         self.config(f'- Extra read-denied: {self.base}\n')
