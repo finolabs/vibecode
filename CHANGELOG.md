@@ -4,6 +4,14 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Added
+
+- Pushing from inside the shared sandbox ([spec](docs/specs/shared-sandbox.md) decision B7, owner decision 04/12/2026): `github.com` is an allowed host when the user lists it, and `/setup delegation` asks for that on its own. A run then pushes over HTTPS with the login `gh` already holds, also when the remote has an SSH address, to any repository that login can write. Until now the host was refused even when listed.
+
+### Fixed
+
+- A Codex run that saves its session started nothing inside the shared sandbox (`failed to initialize thread persistence`): only `--ephemeral` runs worked. The folder where Codex keeps its session locks is now writable.
+
 ## [0.3.6] - 2026-12-04
 
 ### Added
