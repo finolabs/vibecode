@@ -5,7 +5,7 @@ description: Security review for changes that cross a sensitive boundary. Use wh
 
 # Security review gate
 
-Works beside `review-gate`, which holds the pull request protocol, reviewer independence, the two review rings and finding dispositions; install both (`npx skills add finolabs/vibecode --skill review-gate`).
+Works beside `review-gate`, which holds the pull request protocol, reviewer independence, the two review rings and finding dispositions; install both (`npx skills add https://github.com/finolabs/vibecode/tree/<release tag> --skill review-gate`).
 
 ## Triggers
 

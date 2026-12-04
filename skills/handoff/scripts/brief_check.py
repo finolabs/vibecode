@@ -17,6 +17,8 @@ HEADING = re.compile(r'^#{1,6}[ \t]+')
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
 REVIEW = re.compile(r'(?<![a-z0-9])review(?![a-z0-9])', re.I)
 DISPOSITION = re.compile(r'^(?:#{3,6}[ \t]+)?(?:\*\*)?(fix[ -]now|defer|reject):?(?:\*\*)?:?$', re.I)
+# Reported, never refused: a brief written before 0.3.8 has no level line (docs/specs/review-convergence.md).
+WARNINGS = {'rule_7_test_level'}
 LEVEL = re.compile(r'Level:[ \t]*(.*?)[ \t]*')
 LIST_ITEM = re.compile(r'^( {0,3})(?:[-+*]|[0-9]+[.)])[ \t]+\S')
 
@@ -107,8 +109,8 @@ def main():
     except (OSError, ValueError, UnicodeError):
         errors = [('rule_1_unreadable', 1)]
     for rule, line in errors:
-        print(f'{rule} line={line}')
-    return 1 if errors else 0
+        print(f"{'warning ' if rule in WARNINGS else ''}{rule} line={line}")
+    return 1 if any(rule not in WARNINGS for rule, _ in errors) else 0
 
 
 if __name__ == '__main__':

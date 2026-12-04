@@ -35,6 +35,11 @@ class BriefCheckTest(unittest.TestCase):
                 found = [rule for rule, _ in brief_check.lint(self.brief().replace('Level: 1', tests))]
                 self.assertEqual(found, [] if accepted else ['rule_7_test_level'])
 
+    def test_missing_level_warns_and_still_accepts(self):
+        old = self.brief().replace('Level: 1', 'none')
+        self.assertEqual(self.check_file('brief.md', old, ''), (0, ['warning']))
+        self.assertEqual(self.check_file('brief.md', old.replace('## Task', 'Task'), ''), (1, ['rule_1_heading', 'warning']))
+
     def check_file(self, name, text, host):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / name

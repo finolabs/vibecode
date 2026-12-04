@@ -83,7 +83,7 @@ The rules above bound how tests run while code is written. None made an agent ju
 
 - `skills/checks/references/proportion.md` (section "Test levels") holds the five levels and their rules, for tests, evals, real runs and trials alike. The agent takes the lowest level that answers an open question.
 - The session-start text names the step, because a proposal is often made in a session that is not coding.
-- `brief_check.py` requires one `Level: <0 to 4>` line in `## Tests to run`, and `Question:`, `Cost:` and `Stop:` from level 3 up (`rule_7_test_level`).
+- `brief_check.py` expects one `Level: <0 to 4>` line in `## Tests to run`, and `Question:`, `Cost:` and `Stop:` from level 3 up. Otherwise it prints `warning rule_7_test_level` and still exits 0: refusing briefs that passed before would be a breaking change, so a refusal waits for a MINOR release.
 - Enforcer: the script for the brief's lines; agent judgment for the level itself and for a proposal in conversation (advisory). No hook reads what an agent proposes.
 
 ### `coding-router`
