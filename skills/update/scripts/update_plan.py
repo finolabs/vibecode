@@ -5,13 +5,16 @@ Read-only: it runs no command, writes nothing and uses no network. A catalog nam
 label on the user's machine, so every source must equal one of the fixed forms below, and an
 unknown form is refused.
 
-    update_plan.py plan  --host claude|codex|antigravity --target <X.Y.Z>|dev [--plugins F --catalogs F]
-    update_plan.py ready --host claude|codex --target <X.Y.Z>|dev --catalogs F
-    update_plan.py done  --host claude|codex --target <X.Y.Z>|dev --plugins F
+    update_plan.py plan      --host claude|codex|antigravity --target <X.Y.Z>|dev [--plugins F --catalogs F]
+    update_plan.py ready     --host claude|codex --target <X.Y.Z>|dev --catalogs F --now F
+    update_plan.py installed --host claude|codex --target <X.Y.Z>|dev --plugins F --now F
+    update_plan.py done      --host claude|codex --target <X.Y.Z>|dev --plugins F --now F
 
 F holds the output of the host's `plugin list --json` (--plugins) or `plugin marketplace list
---json` (--catalogs). `plan` prints the commands for the user's yes, `ready` checks after the
-refresh what the catalog delivers, `done` checks the result. Exit 0, or 1 with one `refused:` line.
+--json` (--catalogs), both saved before the question; --now is the same listing, saved again.
+`plan` prints the commands for the user's yes. `ready` checks after the refresh that the source is
+the one the user saw and what it delivers, `installed` that the wanted copy is in everywhere
+before another one is removed, `done` the result. Exit 0, or 1 with one `refused:` line.
 """
 
 import argparse
@@ -126,9 +129,16 @@ def delivers(host, channel, target, folder):
         raise Refused("the catalog has not moved to %s yet" % target)
 
 
+def places(found):
+    """The scopes and project folders the plugin is installed in."""
+    return sorted({(scope, project or "") for _, scope, project, _ in found})
+
+
 def plan(host, channel, target, plugins, catalogs):
     if host == "antigravity":
-        return ["run: agy plugin install " + URL % REPO + ("" if channel == "dev" else "/tree/v" + target)]
+        return ["run: agy plugin install " + URL % REPO + ("" if channel == "dev" else "/tree/v" + target),
+                "check: `agy plugin list` shows %s at %s" % (
+                    PLUGIN, "the development version" if channel == "dev" else "exactly " + target)]
     name, repo = CHANNELS[channel]
     wanted, found = PLUGIN + "@" + name, installs(host, plugins)
     if not found:
@@ -142,7 +152,8 @@ def plan(host, channel, target, plugins, catalogs):
     else:
         lines = ["run: %s plugin marketplace %s %s" % (host, "update" if host == "claude" else "upgrade", name)]
     lines.append("check: update_plan.py ready")
-    for scope, project in sorted({(scope, project or "") for _, scope, project, _ in found}):
+    removals = []
+    for scope, project in places(found):
         here = [row[0] for row in found if (row[1], row[2] or "") == (scope, project)]
         cd = "cd %s && " % shlex.quote(project) if project else ""
         flag = " --scope " + scope if host == "claude" else ""
@@ -151,27 +162,45 @@ def plan(host, channel, target, plugins, catalogs):
         # `codex plugin add` replaces an installed copy, so nothing is removed before the new one is in.
         verb = "add" if host == "codex" else "update" if wanted in here else "install"
         lines.append("run: %s%s plugin %s %s%s" % (cd, host, verb, wanted, flag))
-        lines += ["run: %s%s plugin %s %s%s" % (cd, host, "remove" if host == "codex" else "uninstall", old, flag)
-                  for old in sorted(set(here) - {wanted})]
+        removals += ["run: %s%s plugin %s %s%s" % (cd, host, "remove" if host == "codex" else "uninstall", old, flag)
+                     for old in sorted(set(here) - {wanted})]
+    if removals:
+        lines += ["check: update_plan.py installed", *removals]
     return lines + ["check: update_plan.py done"]
 
 
-def done(host, channel, target, plugins):
-    wanted, found = PLUGIN + "@" + CHANNELS[channel][0], installs(host, plugins)
-    if not found or any(row[0] != wanted for row in found):
-        raise Refused("the listing does not show %s alone" % wanted)
-    if channel == "release" and any(row[3] != target for row in found):
+def ready(host, channel, target, catalogs, now):
+    before, after = catalog(host, channel, catalogs), catalog(host, channel, now)
+    if after is None:
+        raise Refused("the catalog is not registered")
+    # A catalog the plan adds is the official one; any other must be the one the user saw.
+    if after[1] if before is None else after != before:
+        raise Refused("the catalog's source changed after the preview; plan again")
+    delivers(host, channel, target, after[0])
+    return ["ok: the catalog delivers " + target]
+
+
+def result(host, channel, target, plugins, now, alone):
+    wanted = PLUGIN + "@" + CHANNELS[channel][0]
+    before, after = installs(host, plugins), installs(host, now)
+    copies = [row for row in after if row[0] == wanted]
+    if not before or places(copies) != places(before):
+        raise Refused("%s is not in exactly the places of the preview" % wanted)
+    if channel == "release" and any(row[3] != target for row in copies):
         raise Refused("an install is not at %s" % target)
+    if alone and len(copies) != len(after):
+        raise Refused("the listing does not show %s alone" % wanted)
     return ["ok: %s%s" % (wanted, "" if channel == "dev" else " " + target)]
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("step", choices=("plan", "ready", "done"))
+    parser.add_argument("step", choices=("plan", "ready", "installed", "done"))
     parser.add_argument("--host", required=True, choices=("claude", "codex", "antigravity"))
     parser.add_argument("--target", required=True)
     parser.add_argument("--plugins")
     parser.add_argument("--catalogs")
+    parser.add_argument("--now")
     args = parser.parse_args(argv)
     channel = "dev" if args.target == "dev" else "release"
     try:
@@ -182,13 +211,9 @@ def main(argv=None):
         elif args.host == "antigravity":
             raise Refused("Antigravity has no catalog; read `agy plugin list`")
         elif args.step == "ready":
-            registered = catalog(args.host, channel, args.catalogs)
-            if registered is None:
-                raise Refused("the catalog is not registered")
-            delivers(args.host, channel, args.target, registered[0])
-            lines = ["ok: the catalog delivers " + args.target]
+            lines = ready(args.host, channel, args.target, args.catalogs, args.now)
         else:
-            lines = done(args.host, channel, args.target, args.plugins)
+            lines = result(args.host, channel, args.target, args.plugins, args.now, args.step == "done")
     except Refused as error:
         print("refused: %s" % error)
         return 1

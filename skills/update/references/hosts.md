@@ -18,12 +18,12 @@ A catalog name is only a label on the user's machine, and a refreshed catalog ca
    - `run:` a command to run after the yes, exactly as printed. It covers every scope and project the plugin is installed in, installs the wanted copy before it removes another one, and needs no restore step.
    - `local:` the development source is the user's own checkout. They update it themselves (`git pull`); show them the folder.
    - `note:` something to tell the user with the question.
-   - `check:` a step of this script, below.
-3. **At `check: update_plan.py ready`**, after the catalog was added or refreshed and before anything is installed: save the catalog listing again and run `ready --host <host> --target <target> --catalogs <file>`. It accepts the registered source and the catalog's one entry only in the exact official form: for a release the tag `v<version>` of `finolabs/vibecode`, for the development build the catalog's own folder.
-4. **At `check: update_plan.py done`**: save the plugin listing again and run `done --host <host> --target <target> --plugins <file>`. For a release every install must be at exactly that version. On Antigravity read `agy plugin list` instead.
-5. Delete the folder.
+   - `check:` a step of this script, below; on Antigravity, what `agy plugin list` must show.
+3. **At `check: update_plan.py ready`**, after the catalog was added or refreshed and before anything is installed: save the catalog listing to a new file and run `ready --host <host> --target <target> --catalogs <the file of step 1> --now <the new file>`. The source must still be the one in the preview, and the catalog's one entry is accepted only in the exact official form: for a release the tag `v<version>` of `finolabs/vibecode`, for the development build the catalog's own folder.
+4. **At `check: update_plan.py installed`**, before another copy is removed, **and at `check: update_plan.py done`**: save the plugin listing to a new file and run `installed` or `done` with `--host <host> --target <target> --plugins <the file of step 1> --now <the new file>`. The wanted copy must be in every scope and project of the preview, for a release at exactly that version; `done` also wants it alone.
+5. Delete the folder, also after a refusal, a failed command or a no.
 
-A `refused:` line or a failed command ends the update: report it and what was already run, and go no further. The same applies to a refusal for the older Codex catalog `Finolabs`, which shares a cache folder with `finolabs`: the user does the [migration](https://github.com/finolabs/plugins#codex) first. `the catalog has not moved to <version> yet` means the release is out but its catalog pin is not; the installed copy is untouched.
+A `refused:` line or a failed command ends the update: report it and what was already run, and run no further command of the plan. The same applies to a refusal for the older Codex catalog `Finolabs`, which shares a cache folder with `finolabs`: the user does the [migration](https://github.com/finolabs/plugins#codex) first. `the catalog has not moved to <version> yet` means the release is out but its catalog pin is not; the installed copy is untouched.
 
 The plugin's own data and settings stay in the data root whatever is installed or removed.
 

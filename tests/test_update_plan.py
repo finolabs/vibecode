@@ -51,9 +51,12 @@ class UpdatePlanTest(unittest.TestCase):
                'marketplaceSource': source or {'sourceType': 'git', 'source': GIT % repo}}
         return self.save('catalogs.json', {'marketplaces': [row, *extra]})
 
-    def call(self, step, host, target, plugins=None, catalogs=None):
+    def call(self, step, host, target, plugins=None, catalogs=None, now=None):
+        """Without `now` the listing is the same before and after."""
         out = io.StringIO()
         args = [step, '--host', host, '--target', target]
+        now = now or {'ready': catalogs, 'installed': plugins, 'done': plugins}.get(step)
+        args += ['--now', now] if now else []
         args += ['--plugins', plugins] if plugins else []
         args += ['--catalogs', catalogs] if catalogs else []
         with contextlib.redirect_stdout(out):
@@ -92,9 +95,14 @@ class UpdatePlanTest(unittest.TestCase):
         self.assertEqual(self.runs('plan', 'claude', '0.3.7', found, self.catalogs('claude'))[1:], [
             f'cd /c && claude plugin update {RELEASE} --scope local',
             f"cd '/a b' && claude plugin install {RELEASE} --scope project",
-            f"cd '/a b' && claude plugin uninstall {DEV} --scope project",
             f'claude plugin update {RELEASE} --scope user',
+            f"cd '/a b' && claude plugin uninstall {DEV} --scope project",
             f'claude plugin uninstall {DEV} --scope user'])
+        lines = self.call('plan', 'claude', '0.3.7', found, str(self.dir / 'catalogs.json'))
+        self.assertLess(max(i for i, line in enumerate(lines) if ' update ' in line or ' install ' in line),
+                        lines.index('check: update_plan.py installed'))
+        self.assertGreater(min(i for i, line in enumerate(lines) if ' uninstall ' in line),
+                           lines.index('check: update_plan.py installed'))
         self.assertEqual(sum('team shares' in line for line in
                              self.call('plan', 'claude', '0.3.7', found, str(self.dir / 'catalogs.json'))), 1)
 
@@ -117,6 +125,8 @@ class UpdatePlanTest(unittest.TestCase):
                          ['agy plugin install https://github.com/finolabs/vibecode/tree/v0.3.7'])
         self.assertEqual(self.runs('plan', 'antigravity', 'dev'),
                          ['agy plugin install https://github.com/finolabs/vibecode'])
+        self.assertEqual(self.call('plan', 'antigravity', '0.3.7')[1],
+                         'check: `agy plugin list` shows finolabs-vibecode at exactly 0.3.7')
         self.refused('done', 'antigravity', '0.3.7')
 
     def test_a_catalog_from_another_source_is_refused(self):
@@ -161,6 +171,40 @@ class UpdatePlanTest(unittest.TestCase):
                 for bad in ('./other', {'source': 'local', 'path': '../x'},
                             {'source': 'github', 'repo': 'finolabs/vibecode'}):
                     self.refused('ready', host, 'dev', None, self.catalogs(host, 'finolabs-vibecode', entry=bad))
+
+    def test_ready_refuses_a_source_the_user_did_not_see(self):
+        for host, entry in (('claude', './'), ('codex', {'source': 'local', 'path': './'})):
+            folder = str(self.dir / 'finolabs-vibecode')
+            local = ({'source': 'directory', 'path': folder} if host == 'claude'
+                     else {'sourceType': 'local', 'source': folder})
+            official = json.loads(Path(self.catalogs(host, 'finolabs-vibecode', entry=entry)).read_text())
+            checkout = self.catalogs(host, 'finolabs-vibecode', local, entry)
+            absent = self.save('absent.json', [] if host == 'claude' else {'marketplaces': []})
+            moved = self.save('moved.json', json.loads(Path(checkout).read_text().replace(folder, folder + '-2')))
+            with self.subTest(host=host):
+                official = self.save('official.json', official)
+                for before in (official, absent, moved):
+                    self.refused('ready', host, 'dev', None, before, checkout, says='changed after the preview')
+                self.refused('ready', host, 'dev', None, checkout, official, says='changed after the preview')
+                self.assertEqual(self.call('ready', host, 'dev', None, checkout), ['ok: the catalog delivers dev'])
+                self.assertEqual(self.call('ready', host, 'dev', None, absent, official), ['ok: the catalog delivers dev'])
+
+    def test_installed_comes_before_a_removal(self):
+        def listing(name, *found):
+            return Path(self.plugins('claude', *found)).rename(self.dir / name).as_posix()
+        before = listing('before.json', (DEV, 'user', None, '0.3.7-dev'), (RELEASE, 'project', '/c', '0.3.6'))
+        both = [(DEV, 'user', None, '0.3.7-dev'), (RELEASE, 'user', None, '0.3.7'), (RELEASE, 'project', '/c', '0.3.7')]
+        self.assertEqual(self.call('installed', 'claude', '0.3.7', before, None, listing('now.json', *both)),
+                         [f'ok: {RELEASE} 0.3.7'])
+        self.refused('done', 'claude', '0.3.7', before, None, listing('now.json', *both), says='alone')
+        self.assertEqual(self.call('done', 'claude', '0.3.7', before, None, listing('now.json', *both[1:])),
+                         [f'ok: {RELEASE} 0.3.7'])
+        for step in ('installed', 'done'):
+            for missing in (both[1:2], both[2:], [*both[1:], (RELEASE, 'local', '/d', '0.3.7')]):
+                with self.subTest(step=step, missing=missing):
+                    self.refused(step, 'claude', '0.3.7', before, None, listing('now.json', *missing), says='places')
+            self.refused(step, 'claude', '0.3.7', before, None,
+                         listing('now.json', both[1], (RELEASE, 'project', '/c', '0.3.6')), says='not at 0.3.7')
 
     def test_unknown_installs_and_the_older_catalog_are_refused(self):
         self.refused('plan', 'codex', '0.3.7', self.plugins('codex', 'finolabs-vibecode@Finolabs'),
