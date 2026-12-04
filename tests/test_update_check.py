@@ -548,8 +548,10 @@ class OnboardTest(unittest.TestCase):
     def test_target_defaults_to_cached_latest(self):
         self.cache('v0.1.8')
         self.assertEqual(self.call('target'), 'target 0.1.8 latest upgrade\n')
+        self.cache('v0.1.8', at=200000 - u.MAX_AGE)
+        self.assertEqual(self.call('target'), 'refused: no fresh latest release\n')
         (self.folder / 'update-check.json').unlink()
-        self.assertEqual(self.call('target'), 'refused: no cached latest release\n')
+        self.assertEqual(self.call('target'), 'refused: no fresh latest release\n')
         self.transport.assert_not_called()
 
     def test_the_development_build_is_a_target_only_when_named(self):
@@ -559,10 +561,10 @@ class OnboardTest(unittest.TestCase):
                 self.assertEqual(self.call('target').splitlines()[0], f'target 0.1.8 latest {direction}')
                 self.assertEqual(self.call('target', 'dev'), 'target main dev\n')
 
-    def test_the_readme_installs_the_documented_release_on_antigravity(self):
+    def test_the_readme_installs_the_documented_release(self):
         text = (ROOT / 'README.md').read_text()
         documented = re.search(r'Release documented here: \*\*([0-9.]+)\*\*', text)[1]
-        commands = re.findall(r'agy plugin install (https://github\.com/finolabs/vibecode\S*?)(?=`|\s)', text)
+        commands = re.findall(r'(?:agy plugin install|npx skills add) (\S*finolabs/vibecode\S*?)(?=`|\s)', text)
         self.assertEqual(set(commands), {f'https://github.com/finolabs/vibecode/tree/v{documented}'})
 
     def test_target_version_needs_matching_published_stable_evidence(self):

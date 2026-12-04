@@ -11,7 +11,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Changed
 
-- `/update` installs the official release on every host. A plugin installed from a source that follows `main` (this repository's own marketplace, or its plain address on Antigravity) used to get the `-dev` build being worked on; it is now switched to the release source, and a `-dev` version afterwards counts as a failed update. The development build is a choice of its own, `/update dev`. The Antigravity install command in the README names the release tag, and Antigravity has an update command.
+- `/update` installs the official release on every host. A plugin installed from a source that follows `main` (this repository's own marketplace, or its plain address on Antigravity) used to get the `-dev` build being worked on; it is now switched to the release source, and a `-dev` version afterwards counts as a failed update. The development build is a choice of its own, `/update dev`. It checks that the marketplace behind the name is the official one, and what it delivers, before it changes the install. With no latest release checked in the last 24 hours it asks your own `gh`. The README's Antigravity and single-skill install commands name the release tag, and Antigravity has an update command.
 
 ### Fixed
 

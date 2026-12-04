@@ -59,6 +59,8 @@ Owner decision, 04/12/2026: `/update` installs the official release by default, 
 
 - `/update` targets the cached latest stable release, `/update <version>` a published one, and only `/update dev`, typed by the user, the tip of `main`. `target dev` prints `target main dev`.
 - `skills/update/references/hosts.md` names the release source and the development source of each host and the commands that update in place or switch between them. A `-dev` version after an update to a release is a failed update.
-- The README's Antigravity command names the release tag; a test ties it to the release the README documents.
+- `target` refuses a missing cache and one at least 24 hours old. Plain `/update` then takes the latest release from the user's own `gh release view`, checked as evidence like a chosen version. The plugin's own network call stays the startup check; without `gh` the update stops and names the release page.
+- A catalog name proves nothing about its source. The skill compares the registered source of each catalog with the official repository before the question, and the refreshed catalog's entry (repository and `ref`) with the target before it changes the install.
+- The README's Antigravity and single-skill commands name the release tag; a test ties them to the release the README documents.
 - This repository's own catalog keeps following `main`: it is the development source.
 - Enforcer: the script for the targets; running the matching commands and comparing the result is agent judgment, advisory.

@@ -96,6 +96,10 @@ def cache():
     return data
 
 
+def stale(saved):
+    return saved is None or fm.now().timestamp() - saved["checked_at"] >= MAX_AGE
+
+
 def stored_choices():
     """Keep invalid choices distinct so the hook stays silent until repaired."""
     data = read_json("update-state.json", {"skipped": [], "never_ask": False})
@@ -321,8 +325,8 @@ def target(argv, installed):
         return
     if not argv:
         saved = cache()
-        if saved is None:
-            print("refused: no cached latest release")
+        if stale(saved):
+            print("refused: no fresh latest release")
             return
         wanted, source = saved["tag"].removeprefix("v"), "latest"
     else:
@@ -435,16 +439,15 @@ def run(argv):
         return
     installed, saved = installed_version(), cache()
     state = choices() if argv == ["status"] else stored_choices()
-    stale = saved is None or fm.now().timestamp() - saved["checked_at"] >= MAX_AGE
     available = saved["tag"].removeprefix("v") if saved else None
     newer = bool(installed and available and version(available) > version(installed))
     if argv == ["status"]:
         print(json.dumps({"installed": installed, "available": available, "newer": newer,
-                          "stale": stale, **state}, separators=(",", ":")))
+                          "stale": stale(saved), **state}, separators=(",", ":")))
         return
     if installed is None:
         return
-    if stale:
+    if stale(saved):
         start_fetch()  # no wait; this invocation only uses the cache read above
     if (newer and state is not None and not state["never_ask"] and "pinned" not in state
             and available not in [tag.removeprefix("v") for tag in state["skipped"]]):

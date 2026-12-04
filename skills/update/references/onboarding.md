@@ -12,7 +12,7 @@ All run as `python3 -I <update_check.py> <command>` and print nothing when the u
 | `onboard seen <version>` | `onboard.json` `last_seen` | nothing; verify with `whats-new` |
 | `onboard first` | `onboard.json` `last_seen` = the installed release, only when neither `host.md` nor `onboard.json` exists (a fresh data root) | nothing |
 | `onboard skip <id>` | adds the id to `onboard.json` `skipped` (at most 200; only ids the notes name) | nothing; the item then shows as skipped and is not offered again |
-| `target` | nothing | `target <version> latest <direction>` from the cached latest stable tag, or `refused: no cached latest release` |
+| `target` | nothing | `target <version> latest <direction>` from the cached latest stable tag, or `refused: no fresh latest release` when there is none or it is at least 24 hours old |
 | `target dev` | nothing | `target main dev`: the development build, only when the user typed `/update dev` |
 | `target <version> --evidence <file>` | nothing | `target <version> chosen <direction>`, or `refused: <reason>` |
 | `pin <version>` / `unpin` | `update-state.json` `pinned` | nothing; `status` shows `pinned` while set |
@@ -26,6 +26,8 @@ A check's exit status decides the state: 0 done, 1 open, 3 not applicable, anyth
 ## A chosen version
 
 Run the user's own `gh release view <version> --repo finolabs/vibecode --json tagName,isDraft,isPrerelease,url` (always the plugin's repository, whichever project the user is in; another host uses its equivalent bound to the same repository), save its output to a temporary file and pass it with `--evidence`.
+
+For plain `/update` after `refused: no fresh latest release`, run the same command without `<version>`: it returns the repository's latest release. Then run `target <its tagName> --evidence <file>`. When `gh` is missing or fails, say that the latest release could not be confirmed, point to https://github.com/finolabs/vibecode/releases/latest and stop.
 
 The target is accepted only when the file (at most 64 KB) holds exactly those four fields, names exactly that tag, is neither a draft nor a prerelease, and its `url` is `https://github.com/finolabs/vibecode/releases/tag/<tag>`. A `-dev` version, missing evidence or any mismatch is refused; never assume a target.
 
