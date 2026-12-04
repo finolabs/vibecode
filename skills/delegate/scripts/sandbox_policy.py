@@ -64,6 +64,8 @@ PUSH_CONFIG = (('url.https://github.com/.insteadOf', 'git@github.com:'),
                ('credential.https://github.com.helper', '!gh auth git-credential'))
 PUSH_URL = re.compile(r'^[ \t]*(?:push)?url[ \t]*=[ \t]*"?((?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)'
                       r'([A-Za-z0-9-]+/[A-Za-z0-9_.-]+/?))"?[ \t]*(?:[;#].*)?$', re.I | re.M)
+# An address continued on the next line: a comment or a doubled backslash does not continue one.
+PUSH_SPLIT = re.compile(r'^[ \t]*(?:push)?url[ \t]*=(?:[^#;\\\n]*\\\n)+', re.I | re.M)
 API_HOST = 'api.github.com'
 # Each family's recorded run is in the spec, part E7.
 PROVIDER_HOSTS = {
@@ -397,8 +399,8 @@ def push_config(common):
     GitHub remote of this repository is a rule of its own, above every rule of the user's for a host or an owner."""
     found, rules = {}, []
     with contextlib.suppress(OSError, ValueError):  # the general rules are enough for most
-        config = git_metadata.bounded(Path(common) / 'config', 1 << 20).decode()
-        found = dict(PUSH_URL.findall(re.sub(r'\\\r?\n', '', config)))
+        config = git_metadata.bounded(Path(common) / 'config', 1 << 20).decode().replace('\r\n', '\n')
+        found = dict(PUSH_URL.findall(PUSH_SPLIT.sub(lambda match: match[0].replace('\\\n', ''), config)))
     for url, name in found.items():
         target = 'https://github.com/' + name
         rules += [(f'url.{target}.insteadOf', url), (f'url.{target}.pushInsteadOf', url),

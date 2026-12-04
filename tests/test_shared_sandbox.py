@@ -545,6 +545,9 @@ class SharedSandboxTest(SandboxFixture):
         config = self.main / '.git/config'
         config.write_text(config.read_text().replace(remotes['a'], remotes['a'] + ' # a comment')
                           .replace(remotes['b'], 'git@github.com:\\\no/b'))
+        # Neither ending continues a line for Git, so the address after it is read as usual.
+        for text in ('# a note \\', 'receivepack = C:\\\\'):
+            config.write_text(config.read_text().replace(f'\turl = {remotes["c"]}', f'\t{text}\n\turl = {remotes["c"]}'))
         (self.home / '.gitconfig').write_text(
             '[url "git@github.com:"]\n\tinsteadOf = https://github.com/\n\tpushInsteadOf = https://github.com/\n'
             '[url "ssh://git@example.com/"]\n\tinsteadOf = git@github.com:o/\n\tpushInsteadOf = ssh://git@github.com/o/\n'
