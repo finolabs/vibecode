@@ -779,6 +779,11 @@
           "id": "0.3.7/release-channel",
           "kind": "info",
           "text": "/update now installs the official release on every host and switches a plugin installed from a source that follows main; type /update dev to use the development build."
+        },
+        {
+          "id": "0.3.7/hosted-merge-check",
+          "kind": "info",
+          "text": "If you copied the hosted merge check, replace its pull_request_target trigger: GitHub blocks it on public repositories by default. See references/merge-check.md in review-gate."
         }
       ]
     }
