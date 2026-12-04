@@ -62,10 +62,12 @@ PUSH_CONFIG = (('url.https://github.com/.insteadOf', 'git@github.com:'),
                ('http.https://github.com/.sslVerify', 'true'),  # the login goes there
                ('credential.helper', ''),  # others would also save the login of `srt`'s proxy
                ('credential.https://github.com.helper', '!gh auth git-credential'))
-PUSH_URL = re.compile(r'^[ \t]*(?:push)?url[ \t]*=[ \t]*"?((?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)'
-                      r'([A-Za-z0-9-]+/[A-Za-z0-9_.-]+/?))"?[ \t]*(?:[;#].*)?$', re.I | re.A)
-# One entry as Git reads it: a backslash at the end of a line continues it, but not in a comment or after another one.
-CONFIG_LINE = re.compile(r'(?:\\[\s\S]|"(?:\\[\s\S]|[^"\\\n])*"|[^"\\#;\n])*(?:[#;][^\n]*)?(?:\n|\Z)')
+PUSH_URL = re.compile(r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)'
+                      r'([A-Za-z0-9-]+/[A-Za-z0-9_.-]+/?)', re.I | re.A)
+# One entry of a Git configuration file, as Git reads it: a section header, a name with its raw value, or both.
+CONFIG_ENTRY = re.compile(r'[ \t]*(?:\[(?:"(?:\\[^\n]|[^"\\\n])*"|[^]"\n])*\][ \t]*)*'
+                          r'(?:([A-Za-z][A-Za-z0-9-]*)[ \t]*(?:=((?:\\[btn"\\\n]|"(?:\\[btn"\\\n]|[^"\\\n])*"|[^"\\#;\n])*)'
+                          r'(?:[#;][^\n]*)?)?|[#;][^\n]*)?(?:\n|\Z)')
 API_HOST = 'api.github.com'
 # Each family's recorded run is in the spec, part E7.
 PROVIDER_HOSTS = {
@@ -394,16 +396,33 @@ def checkout(argv):
     return found
 
 
+def config_value(raw):
+    """A raw value as Git reads it, with NUL for any space or control character in it: no address has one."""
+    value, quoted, space = '', False, False
+    for item in re.findall(r'\\[\s\S]|[\s\S]', raw):
+        if item in ' \t' and not quoted:
+            space = value != ''  # dropped at the start and at the end
+            continue
+        value += '\0' if space else ''
+        space = False
+        if item == '"':
+            quoted = not quoted
+        elif item != '\\\n':
+            value += item[1] if item in ('\\"', '\\\\') else item if len(item) == 1 and item not in ' \t' else '\0'
+    return value
+
+
 def push_config(common):
     """Git settings for a run that may push. Git applies the longest matching address rule, so the whole address of each
     GitHub remote of this repository is a rule of its own, above every rule of the user's for a host or an owner."""
     found, rules = {}, []
     with contextlib.suppress(OSError, ValueError):  # the general rules are enough for most
-        config = git_metadata.bounded(Path(common) / 'config', 1 << 20).decode().replace('\r\n', '\n')
-        at = 0
-        while at < len(config) and (line := CONFIG_LINE.match(config, at)):  # Git refuses a file that stops this early
-            at = line.end()
-            found.update(PUSH_URL.findall(line[0].replace('\\\n', '')))
+        config = git_metadata.bounded(Path(common) / 'config', 1 << 20)
+        config, at = config.decode('utf-8-sig', 'replace').replace('\r\n', '\n'), 0
+        while at < len(config) and (entry := CONFIG_ENTRY.match(config, at)):  # Git refuses a file that stops this early
+            at = entry.end()
+            if (entry[1] or '').lower() in ('url', 'pushurl') and (url := PUSH_URL.fullmatch(config_value(entry[2] or ''))):
+                found[url[0]] = url[1]
     for url, name in found.items():
         target = 'https://github.com/' + name
         rules += [(f'url.{target}.insteadOf', url), (f'url.{target}.pushInsteadOf', url),

@@ -547,7 +547,11 @@ class SharedSandboxTest(SandboxFixture):
                  f'receivepack = x \\\nurl = {one}\n': [], 'receivepack = x \\\nurl = git@github.com:\\\no/one\n': [],
                  f'receivepack = "x \\\nurl = {one}"\n': [], f'url = {one}\\\\\npushurl = {two}\n': [two],
                  'url = git@g\u0131thub.com:o/one\n': [], 'url = git@g\u0131t\\\nhub.com:o/one\n': [],
-                 'url = https://github.com.example.com/o/one\n': []}
+                 'url = https://github.com.example.com/o/one\n': [], f'[b] [remote "x"] url = {one}\n': [one],
+                 '[remote "x"] url = git@github.com:\\\no/one # c\n': [one], f'url = "{one};x"\n': [],
+                 'url = "git@github.com:\\\no/one;x"\n': [], f'url = " {one}"\n': [], f'url = {one} x\n': [],
+                 f'url = git@"github".com:o/one\nPushURL={two}\n': [one, two], f'url = x\\q\nurl = {one}\n': [],
+                 f'url\nurl = {one}\n': [one], f'a = "x\\"y" # " \\\nurl = {one}\n': [one], f'a = "x\nurl = {one}\n': []}
         for text, expected in cases.items():
             for ending in ('\n', '\r\n'):
                 with self.subTest(text=text, ending=ending):
