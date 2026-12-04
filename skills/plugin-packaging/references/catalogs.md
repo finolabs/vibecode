@@ -20,7 +20,7 @@ Checked 2026-11-02 against Claude Code 2.1.316, codex-cli 0.166.0 and agy 1.4.12
 | --- | --- | --- | --- |
 | Claude Code | Add catalog, then `<plugin>@<catalog>` | `claude plugin marketplace update <catalog>` | `claude plugin list` |
 | Codex | Add catalog, then `<plugin>@<catalog>` | `codex plugin marketplace upgrade <catalog>` | `codex plugin list` |
-| Antigravity | `agy plugin install https://github.com/<owner>/<repo>` | — | `agy plugin list` |
+| Antigravity | `agy plugin install https://github.com/<owner>/<repo>/tree/<release tag>` (without `/tree/...` it installs the default branch) | — | `agy plugin list` |
 
 Antigravity 1.4 resolves `plugin@marketplace` only for its official marketplace (`antigravity-plugins-official`); `agy plugin install <plugin>@<other catalog>` answers "unknown marketplace", so plugins install from their repository URL.
 

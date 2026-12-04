@@ -2,17 +2,39 @@
 
 These are observations of each host's CLI and of real refreshes, not proof that a given update completed. A verified procedure still needs the user's yes to its concrete command, and the result is checked with the host's own plugin listing afterwards.
 
-| Host | Status | Allowed update action after yes |
+`/update` installs the official release; `/update dev`, typed by the user, installs the development build (the tip of `main`, a `-dev` version). Where the plugin comes from decides which of the two a host delivers:
+
+| Host | Release source | Development source |
 | --- | --- | --- |
-| Claude Code | **Verified** (CLI help, 2026-11-04): `claude plugin --help` lists `list` and `update`; `claude plugin update --help` confirms `update <plugin>` and that a restart is required. | `claude plugin update <installed-plugin-identifier>`; use the identifier the host lists, not a guessed catalog or scope. Keep the host's own confirmation if it asks about an install command. Tell the user to restart Claude Code. |
-| Codex | **Verified** (2026-11-09, used for the 0.2.2 and 0.2.3 refreshes). | 1. `codex plugin marketplace upgrade <catalog>` to refresh the catalog snapshot. 2. `codex plugin remove <plugin>` and then `codex plugin add <plugin>` with the identifiers the host lists. 3. In a new session, open `/hooks` and trust the plugin's hooks again, because every change of hook content makes Codex ask again. A catalog refresh alone does not update the installed plugin. The reinstall takes the `ref` the catalog entry pins, or the default branch (a `-dev` version) when the entry has none (Codex plugin docs; verified 17/11/2026 on codex-cli 0.169.0: a reinstall from a catalog pinning `ref` v0.3.2 on a `url` source installed 0.3.2). |
-| Antigravity | **Unverified**: `agy plugin --help` and `agy plugin help` list `list`, `install`, `uninstall`, `enable`, `disable`, `import`, `validate`, `link`; no update command. | Updating an existing install with `install` is unverified. Explain the gap and leave the update pending until a native procedure is verified the same way. |
+| Claude Code, Codex | `finolabs-vibecode@finolabs`, from the catalog `finolabs/plugins`, which pins the latest release tag | `finolabs-vibecode@finolabs-vibecode`, this repository's own catalog, which follows `main` (or the local checkout it was added from) |
+| Antigravity | `https://github.com/finolabs/vibecode/tree/v<version>` | `https://github.com/finolabs/vibecode` |
+
+## The plan script
+
+A catalog name is only a label on the user's machine, and a refreshed catalog can deliver something else than expected. `scripts/update_plan.py` (read-only: it runs nothing, writes nothing, uses no network) compares the host's own listings with the official sources and prints the commands; never write them yourself (running it and only its commands is agent judgment, advisory).
+
+1. Make a private folder with `mktemp -d`, and copy `update_plan.py` into it: the update can remove the copy you are reading from. Save the listings there. Claude Code: `claude plugin list --json` and `claude plugin marketplace list --json`. Codex: `codex plugin list --json` and `codex plugin marketplace list --json`. Antigravity needs neither.
+2. **Before the question**, run `python3 -I <folder>/update_plan.py plan --host <claude|codex|antigravity> --target <version>|dev --plugins <file> --catalogs <file>`. `<version>` is the one `target` accepted. The output is the preview, complete and in order:
+   - `run:` a command to run after the yes, exactly as printed. It covers every scope and project the plugin is installed in, installs the wanted copy before it removes another one, and needs no restore step.
+   - `local:` the development source is the user's own checkout. They update it themselves (`git pull`); show them the folder.
+   - `note:` something to tell the user with the question.
+   - `check:` a step of this script, below; on Antigravity, what `agy plugin list` must show.
+3. **At `check: update_plan.py ready`**, after the catalog was added or refreshed and before anything is installed: save the catalog listing to a new file and run `ready --host <host> --target <target> --catalogs <the file of step 1> --now <the new file>`. The source must still be the one in the preview, and the catalog's one entry is accepted only in the exact official form: for a release the tag `v<version>` of `finolabs/vibecode`, for the development build the catalog's own folder.
+4. **At `check: update_plan.py installed`**, before another copy is removed, **and at `check: update_plan.py done`**: save the plugin listing to a new file and run `installed` or `done` with `--host <host> --target <target> --plugins <the file of step 1> --now <the new file>`. The wanted copy must be in every scope and project of the preview, for a release at exactly that version; `done` also wants it alone.
+5. Delete the folder, also after a refusal, a failed command or a no.
+
+A `refused:` line or a failed command ends the update: report it and what was already run, and run no further command of the plan. The same applies to a refusal for the older Codex catalog `Finolabs`, which shares a cache folder with `finolabs`: the user does the [migration](https://github.com/finolabs/plugins#codex) first. `the catalog has not moved to <version> yet` means the release is out but its catalog pin is not; the installed copy is untouched.
+
+The plugin's own data and settings stay in the data root whatever is installed or removed.
+
+- **Verified** on 04/12/2026 (Claude Code 2.1.334, codex-cli 0.173.0, Antigravity CLI 1.5.23): in empty config folders, installs from the development source, the switch to the release and the switch back on all three hosts; on Codex also `codex plugin add` over an installed older version, which replaced 0.3.5 with 0.3.6; on Claude Code an install and uninstall in the `project` scope. The script was run on real listings of Claude Code and Codex. Not run: the whole sequence in one session on a user's machine, the `local` scope, and a catalog that was added by its full address on Claude Code.
+- Keep the host's own confirmation if it asks about an install command. Restart Claude Code afterwards. On Codex, open `/hooks` in a new session and trust the plugin's hooks again: every change of hook content makes Codex ask. A catalog refresh alone does not update the plugin on Codex.
 
 Recheck the relevant host's help if it differs from these observations. Host-native installation may use its own network and provider policies; the automatic check is separate.
 
 ## An exact version
 
-`/update <version>` needs each host's command for an exact version verified on its installed CLI before it is offered. None is verified yet: for a chosen version, report the accepted target and leave the host step to the user, naming the gap. The latest release goes through the table above.
+`/update <version>` needs each host's command for an exact version verified on its installed CLI before it is offered. Antigravity's is the install from `/tree/v<version>` above. On Claude Code and Codex none is verified yet: for a chosen version other than the one the catalog pins, report the accepted target and leave the host step to the user, naming the gap.
 
 ## Privacy of the automatic check
 

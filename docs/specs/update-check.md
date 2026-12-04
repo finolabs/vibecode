@@ -43,7 +43,7 @@ Composition probes on 2026-11-04, all exit 0, no updates executed:
 
 - `claude plugin --help`: native `list` and `update`. `claude plugin update --help`: `update <plugin>`, restart required. Syntax verified; successful update execution unverified.
 - `codex plugin --help`: `add`, `list`, `marketplace`, `remove`, no update subcommand. `codex plugin marketplace --help`: `upgrade` refreshes marketplace snapshots; installed-plugin update behavior unverified. Both commands warn that PATH aliases could not be created (`Operation not permitted`), but print help successfully. Codex hooks require trust again after an update through `/hooks`.
-- `agy plugin --help` and `agy plugin help`: no update subcommand. Install-over-existing behavior unverified, so the skill does not prescribe it as an update.
+- `agy plugin --help` and `agy plugin help`: no update subcommand. On 04/12/2026 (Antigravity CLI 1.5.23, an empty profile) `agy plugin install https://github.com/finolabs/vibecode/tree/v0.3.6` installed that tag and replaced an installed `-dev` copy, so the skill uses it as the update.
 
 ## Failure behavior and limits
 
@@ -52,3 +52,16 @@ Malformed cache or choices, unreadable state, unsupported installed version, mis
 ## Targeted verification
 
 `tests/test_update_check.py` uses mocked transports and `Popen`: numeric version precedence, development/release ordering, bootstrap, equal/older suppression, hostile response types/text, request destination/method/headers, timeout and read bounds, no redirects/proxies, cache age and invalid-cache recovery, invalid-choice defaults and replacement, manifests over 4 KB, detached POSIX and mocked Windows process options, private file modes, off, skip, never, status, silent error handling, and both hosts' synchronous startup commands including a real shell run with a missing script. `tests/test_metrics.py` pins both copied helpers byte for byte. No real GitHub request or host update is part of validation. Live Codex hook loading remains unverified as documented in the usage-metrics spec.
+
+## Release by default (0.3.7)
+
+Owner decision, 04/12/2026: `/update` installs the official release by default, and whoever wants the development build chooses it. Before, the skill ran the host's update command for whatever source the plugin was installed from; this repository's own catalog and its plain address on Antigravity follow `main`, so those users got the `-dev` build being worked on.
+
+- `/update` targets the cached latest stable release, `/update <version>` a published one, and only `/update dev`, typed by the user, the tip of `main`. `target dev` prints `target main dev`.
+- `skills/update/references/hosts.md` names the release source and the development source of each host. A `-dev` version after an update to a release is a failed update.
+- `target` refuses a missing cache and one at least 24 hours old. Plain `/update` then takes the latest release from the user's own `gh release view`, checked as evidence like a chosen version. The plugin's own network call stays the startup check; without `gh` the update stops and names the release page.
+- A catalog name proves nothing about its source, and the first two review rounds showed that a written procedure leaves gaps there. `skills/update/scripts/update_plan.py` is the one authority: from the host's saved listings it prints the exact commands (`plan`), checks the refreshed catalog's source and entry before anything is installed (`ready`), the new copy before another one is removed (`installed`) and the result (`done`). Each check compares with the listing the preview was made from, so a source or a place that changed after the yes is refused. Every source must equal a fixed official form; an unknown form, scope or catalog is refused. The script runs nothing, writes nothing and uses no network.
+- The wanted copy is installed before another one is removed, on Codex too (`codex plugin add` replaces an installed copy), so a failure never leaves the host without the plugin.
+- The README's Antigravity and single-skill commands name the release tag; a test ties them to the release the README documents.
+- This repository's own catalog keeps following `main`: it is the development source.
+- Enforcer: the scripts for the target, the sources, the commands and the result (`tests/test_update_plan.py`); running them, and only the printed commands, is agent judgment, advisory.
