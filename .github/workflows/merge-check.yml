@@ -2,17 +2,25 @@ name: Merge check
 
 # Posts the review gate's merge check (skills/review-gate/scripts/merge_check.py) as the
 # commit status `merge-check` on a pull request's head, so the main branch ruleset can
-# require it. Every trigger here runs the workflow and the script from the default
+# require it. GitHub blocks `pull_request_target` on public repositories by default, so a
+# push to a pull request reaches this through the end of Validate, and an edit of its text
+# through Pull request text. Every trigger here runs the workflow and the script from the default
 # branch: no pull request code is checked out or run (its commits are fetched as objects,
 # to compare base merges), and pull request text is read only by merge_check.py, as data.
+#
+# A commit status belongs to a commit, not to a pull request. So only pull requests into the
+# default branch are checked, one run at a time for each, and a head that two of them share
+# gets an error. A finished workflow names its pull request by repository, branch and head:
+# GitHub's own list of them is empty for a fork. A pull request whose base, head or text changed during
+# its check gets `pending`, and the change starts the next one. A second pull request at a head that
+# already passed shows that status until its own check ends, so `merge_check.py` run right before the
+# merge stays the gate.
 
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, edited, ready_for_review]
   issue_comment:
     types: [created, edited, deleted]
   workflow_run:
-    workflows: [Validate]
+    workflows: [Validate, Pull request text]
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -20,22 +28,59 @@ on:
         description: Pull request number
         required: true
 
-permissions:
-  contents: read
-  pull-requests: read
-  statuses: write
-
-concurrency:
-  group: merge-check-${{ github.event.pull_request.number || github.event.issue.number || github.event.inputs.pr || github.event.workflow_run.head_sha }}
-  cancel-in-progress: true
+permissions: {}
 
 jobs:
-  merge-check:
+  select:
     # A comment counts only from a writer (merge_check.py checks that again), so only those re-run it.
     if: >-
-      github.event_name != 'issue_comment' || (github.event.issue.pull_request &&
-      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association))
+      (github.event_name != 'issue_comment' || (github.event.issue.pull_request &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association))) &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request')
     runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      numbers: ${{ steps.find.outputs.numbers }}
+    steps:
+      - name: Find the open pull request into the default branch
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ github.event.repository.default_branch }}
+          EVENT: ${{ github.event_name }}
+          NUMBER: ${{ github.event.issue.number || github.event.inputs.pr }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -eu
+          if [ "$EVENT" = workflow_run ]; then
+            found=$(gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" --jq '.[] | select(.base.ref == env.BASE
+              and .head.sha == env.HEAD_SHA and .head.ref == env.HEAD_BRANCH and .head.repo.full_name == env.HEAD_REPO) | .number')
+          else
+            case "$NUMBER" in ''|*[!0-9]*) echo "not a pull request number"; exit 1;; esac
+            found=$(gh api "repos/$REPO/pulls/$NUMBER" --jq 'select(.state == "open" and .base.ref == env.BASE) | .number')
+          fi
+          [ -n "$found" ] || echo "no open pull request into $BASE at this head; no status posted"
+          echo "numbers=$(printf '%s' "$found" | jq -cs .)" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: select
+    if: needs.select.outputs.numbers != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    strategy:
+      fail-fast: false
+      matrix:
+        number: ${{ fromJSON(needs.select.outputs.numbers) }}
+    concurrency: # whatever started it: the newest run reads the newest text and reviews, and its status stands
+      group: merge-check-${{ matrix.number }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,43 +91,55 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          EVENT: ${{ github.event_name }}
-          PR_FROM_EVENT: ${{ github.event.pull_request.number || github.event.issue.number || github.event.inputs.pr }}
-          RUN_PRS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
+          BASE: ${{ github.event.repository.default_branch }}
+          number: ${{ matrix.number }}
         run: |
           set -eu
-          if [ "$EVENT" = workflow_run ]; then
-            numbers=$(printf '%s' "$RUN_PRS" | python3 -I -c 'import json, sys; print(" ".join(str(p["number"]) for p in json.load(sys.stdin) or []))')
-          else
-            numbers=$PR_FROM_EVENT
+          # The edit time and the number of base changes also show a change that was undone while the check ran.
+          seen() {
+            gh api graphql -F number="$number" -f owner="${REPO%/*}" -f name="${REPO#*/}" -f query='
+              query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
+                pullRequest(number: $number) { state baseRefName headRefOid isDraft body lastEditedAt
+                  timelineItems(itemTypes: [BASE_REF_CHANGED_EVENT]) { filteredCount } } } }' \
+              --jq '.data.repository.pullRequest | [.state, .baseRefName, .headRefOid, .isDraft, .body, .lastEditedAt,
+                .timelineItems.filteredCount] | tojson'
+          }
+          before=$(seen)
+          # The head's objects only, for review carry (review_carry.py): nothing of it is checked out or run.
+          # Without them the check still runs and no review carries.
+          git fetch --quiet --no-tags --no-recurse-submodules origin "refs/pull/$number/head" || echo "head objects not fetched"
+          set +e
+          output=$(python3 -I skills/review-gate/scripts/merge_check.py "$number" --repo "$REPO" --ci-context merge-check)
+          code=$?
+          set -e
+          # The output can hold a pull request's file names, which must not act as workflow commands.
+          mark=$(python3 -I -c 'import secrets; print(secrets.token_hex(16))')
+          printf '::stop-commands::%s\n%s\n::%s::\n' "$mark" "$output" "$mark"
+          head=$(printf '%s\n' "$output" | sed -n 's/^head \([0-9a-f]\{40\}\)$/\1/p' | head -n 1)
+          if [ -z "$head" ]; then
+            head=$(gh pr view "$number" --repo "$REPO" --json headRefOid --jq .headRefOid)
           fi
-          for number in $numbers; do
-            case "$number" in ''|*[!0-9]*) echo "not a pull request number"; exit 1;; esac
-            if [ "$(gh pr view "$number" --repo "$REPO" --json state --jq .state)" != OPEN ]; then
-              echo "pull request $number is not open; no status posted"
-              continue
-            fi
-            # The head's objects only, for review carry (review_carry.py): nothing of it is checked out or run.
-            # Without them the check still runs and no review carries.
-            git fetch --quiet --no-tags --no-recurse-submodules origin "refs/pull/$number/head" || echo "head objects not fetched"
-            set +e
-            output=$(python3 -I skills/review-gate/scripts/merge_check.py "$number" --repo "$REPO" --ci-context merge-check)
-            code=$?
-            set -e
-            printf '%s\n' "$output"
-            head=$(printf '%s\n' "$output" | sed -n 's/^head \([0-9a-f]\{40\}\)$/\1/p' | head -n 1)
-            if [ -z "$head" ]; then
-              head=$(gh pr view "$number" --repo "$REPO" --json headRefOid --jq .headRefOid)
-            fi
-            case "$head" in *[!0-9a-f]*|'') echo "no head commit"; exit 1;; esac
-            [ ${#head} -eq 40 ] || { echo "no head commit"; exit 1; }
-            case "$code" in
-              0) state=success; description="Reviews, checks and marker pass at this head" ;;
-              3) state=pending; description="Waiting for hosted checks" ;;
-              1) state=failure; description="Blocked: see the merge-check run" ;;
-              *) state=error; description="Could not tell: see the merge-check run" ;;
-            esac
-            gh api "repos/$REPO/statuses/$head" -f state="$state" -f context=merge-check \
-              -f description="$description" -f target_url="$GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID" >/dev/null
-            echo "merge-check: $state at $head"
-          done
+          case "$head" in *[!0-9a-f]*|'') echo "no head commit"; exit 1;; esac
+          [ ${#head} -eq 40 ] || { echo "no head commit"; exit 1; }
+          case "$code" in
+            0) state=success; description="Reviews, checks and marker pass at this head" ;;
+            3) state=pending; description="Waiting for hosted checks" ;;
+            1) state=failure; description="Blocked: see the merge-check run" ;;
+            *) state=error; description="Could not tell: see the merge-check run" ;;
+          esac
+          sharing=$(HEAD="$head" gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" \
+            --jq '.[] | select(.base.ref == env.BASE and .head.sha == env.HEAD) | .number')
+          if [ "$(printf '%s\n' "$sharing" | wc -l)" -gt 1 ]; then
+            state=error; description="Two open pull requests share this head: close one"
+          fi
+          after=$(seen)
+          if [ "$(printf '%s' "$after" | jq -r '.[0] + " " + .[1]')" != "OPEN $BASE" ]; then
+            echo "pull request $number is closed or has another base; no status posted"
+            exit 0
+          fi
+          if [ "$after" != "$before" ] || [ "$(printf '%s' "$after" | jq -r '.[2]')" != "$head" ]; then
+            state=pending; description="The pull request changed during its check"
+          fi
+          gh api "repos/$REPO/statuses/$head" -f state="$state" -f context=merge-check \
+            -f description="$description" -f target_url="$GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID" >/dev/null
+          echo "merge-check: $state at $head"

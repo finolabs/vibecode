@@ -149,6 +149,44 @@ else:
                                           "--relay-authority", "standing-code"], BODY.encode())[0], 2)
         self.assertEqual(self.calls(), [])
 
+    def test_a_report_in_the_briefs_folder_posts_without_a_redirection(self):
+        """Antigravity's allow-rules refuse a command with `< file`, so the report is named instead."""
+        briefs = self.checkout / ".finolabs/briefs"
+        briefs.mkdir(parents=True)
+        (briefs / "review-code.md").write_text(BODY)
+        before = self.run_folders()
+        self.assertEqual(self.main(["31", "--body-brief", "review-code.md"])[:2], (0, "posted\n"))
+        self.assertEqual(json.loads((self.base / "comments.json").read_text())[0]["body"], BODY)
+        self.assertEqual(self.run_folders(), before)
+
+    def test_a_report_name_never_leaves_the_briefs_folder(self):
+        briefs = self.checkout / ".finolabs/briefs"
+        briefs.mkdir(parents=True)
+        (self.checkout / "outside.md").write_text(BODY)
+        (briefs / "link.md").symlink_to(self.checkout / "outside.md")
+        os.link(self.checkout / "outside.md", briefs / "hard.md")
+        (briefs / "plain.md").write_text("no marker here\n")
+        (briefs / "large.md").write_text(BODY + "x" * post.CAP)
+        before = self.run_folders()
+        for name in ("../outside.md", str(self.checkout / "outside.md"), "link.md", "hard.md", "plain.md", "large.md", "missing.md",
+                     "notes.txt", ""):
+            with self.subTest(name=name):
+                self.assertEqual(self.main(["31", "--body-brief", name])[0], 2)
+        (briefs / "review-code.md").write_text(BODY)
+        for other in (["--body-stdin"], ["--body-file", str(self.body)], ["--relay-reviewer", ""], ["--relayed-by", ""],
+                      ["--relay-authority", ""]):
+            with self.subTest(other=other):
+                self.assertEqual(self.main(["31", "--body-brief", "review-code.md", *other])[0], 2)
+        linked = self.base / "linked"
+        linked.mkdir()
+        (linked / "review-code.md").write_text(BODY)
+        for path in sorted(briefs.iterdir()):
+            path.unlink()
+        briefs.rmdir()
+        briefs.symlink_to(linked)
+        self.assertEqual(self.main(["31", "--body-brief", "review-code.md"])[0], 2)
+        self.assertEqual((self.run_folders(), self.calls()), (before, []))
+
     def test_only_supported_option_and_positive_pr_number(self):
         for args in (["31", "--repo", "other/repo"], ["31", "--web"], ["31", "--edit-last"],
                      ["31", "--help"], ["31", "extra"], ["0"], ["-1"], ["https://github.com/sample-owner/sample-repository/pull/31"],

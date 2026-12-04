@@ -574,7 +574,9 @@ class WiringTest(Repository):
     def test_the_hosted_workflow_has_the_history_and_runs_only_the_default_branch(self):
         text = (SCRIPT.parents[3] / ".github/workflows/merge-check.yml").read_text()
         self.assertIn("ref: ${{ github.event.repository.default_branch }}\n          fetch-depth: 0", text)
-        self.assertEqual(re.findall(r"git [a-z]+[^\n]*", text.split("run: |")[1]),
+        self.assertNotIn("pull_request_target:", text)  # GitHub blocks it on public repositories by default
+        self.assertIn("workflows: [Validate, Pull request text]", text)
+        self.assertEqual(re.findall(r"git [a-z]+[^\n]*", text.split("run: |")[2]),
                          ['git fetch --quiet --no-tags --no-recurse-submodules origin "refs/pull/$number/head" || echo "head objects not fetched"'])
 
 
