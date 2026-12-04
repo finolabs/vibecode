@@ -215,8 +215,8 @@ def preview(args):
     root, env = checked_root(args.on), run_env.environment()
     if args.on:
         for host in args.network:
-            if not sp.HOST.fullmatch(host) or host in sp.PUSH_HOSTS:
-                raise Refusal('--network takes one literal host name, never github.com: pushing stays with the coordinator')
+            if not sp.HOST.fullmatch(host) or host in sp.PUSH_HOSTS - {sp.PUSH_HOST}:
+                raise Refusal('--network takes one literal host name; to let runs push, name github.com itself')
         settings = {'hosts': list(dict.fromkeys((sp.API_HOST, *args.network))), 'writable': args.extra_writable,
                     'read_denied': args.extra_read_denied,
                     'desktop': desktop_paths(args.desktop_script, args.desktop_node, env)}

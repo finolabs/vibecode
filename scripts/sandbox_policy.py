@@ -52,9 +52,15 @@ RECORDED_RUNS = {
 }
 
 HOST = re.compile(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]')
-# Pushing stays with the coordinator (spec decision B7): never allowed, even when the user lists it. The other two
-# names reach the same Git service.
-PUSH_HOSTS = {'github.com', 'www.github.com', 'ssh.github.com'}
+# Allowed only when the user lists it (spec decision B7): a run can then push. The other two names reach the same Git
+# service and stay denied, so there is one way there, with `gh`'s login.
+PUSH_HOST = 'github.com'
+PUSH_HOSTS = {PUSH_HOST, 'www.github.com', 'ssh.github.com'}
+# A run cannot read ~/.ssh, so git reaches GitHub over HTTPS whatever address the remote has.
+PUSH_CONFIG = (('url.https://github.com/.insteadOf', 'git@github.com:'),
+               ('url.https://github.com/.insteadOf', 'ssh://git@github.com/'),
+               ('credential.helper', ''),  # others would also save the login of `srt`'s proxy
+               ('credential.https://github.com.helper', '!gh auth git-credential'))
 API_HOST = 'api.github.com'
 # Each family's recorded run is in the spec, part E7.
 PROVIDER_HOSTS = {
@@ -79,9 +85,10 @@ AGY_SHELL = ('case "$ALL_PROXY" in http://*) export HTTP_PROXY="$ALL_PROXY" HTTP
              f'[ ! -r {SYSTEM_ROOTS} ] || export SSL_CERT_FILE={SYSTEM_ROOTS}\n')
 # Session, log and cache folders inside the family's config folder. Folders whose files
 # another session would execute (shell snapshots, session environments, codex's tmp) are left out on purpose.
+# Codex holds a lock in `thread-writer-locks` for every session it saves, and starts none without it.
 WRITABLE = {
     'claude': ('projects', 'sessions', 'debug', 'logs', 'cache'),
-    'codex': ('sessions', 'archived_sessions', 'log', 'cache'),
+    'codex': ('sessions', 'archived_sessions', 'thread-writer-locks', 'log', 'cache'),
     'antigravity': tuple('antigravity-cli/' + name for name in ('conversations', 'brain', 'log', 'cache')),
 }
 # Settings, hooks, plugins, skills and instructions stay denied even when a folder the user listed covers them.
@@ -474,9 +481,10 @@ def policy(family, config, settings, home, root, found, temporary):
     readable = [path for path in (config, worktree, common, temporary) if any(path != item and item in path.parents
                                                                              for item in hidden)]
     hosts = dict.fromkeys((API_HOST, *PROVIDER_HOSTS[family], *settings['hosts']))
+    denied = PUSH_HOSTS - ({PUSH_HOST} & set(hosts))
     return {
-        'network': {'allowedDomains': [host for host in hosts if host not in PUSH_HOSTS],
-                    'deniedDomains': sorted(PUSH_HOSTS), 'allowUnixSockets': [], 'allowAllUnixSockets': False,
+        'network': {'allowedDomains': [host for host in hosts if host not in denied],
+                    'deniedDomains': sorted(denied), 'allowUnixSockets': [], 'allowAllUnixSockets': False,
                     'allowLocalBinding': True},  # tests start local servers; the Antigravity CLI is one
         'filesystem': {'denyRead': list(map(str, hidden)), 'allowRead': list(map(str, readable)),
                        'allowWrite': list(dict.fromkeys(map(str, write))), 'denyWrite': list(map(str, deny))},
@@ -811,6 +819,10 @@ class Run:
                     'TMPPREFIX': str(temporary / 'zsh')}  # zsh keeps here documents in /tmp otherwise
         if SYSTEM_ROOTS.is_file():
             self.env['SSL_CERT_FILE'] = str(SYSTEM_ROOTS)
+        if PUSH_HOST in body['network']['allowedDomains']:
+            self.env['GIT_CONFIG_COUNT'] = str(len(PUSH_CONFIG))
+            for number, (key, value) in enumerate(PUSH_CONFIG):
+                self.env.update({f'GIT_CONFIG_KEY_{number}': key, f'GIT_CONFIG_VALUE_{number}': value})
         if family == 'codex':
             # Its databases hold what later sessions read (memories, goals, a queue), so each run gets its own.
             (temporary / 'codex').mkdir(mode=0o700)
