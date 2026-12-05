@@ -19,6 +19,8 @@ Depth routing, cross-agent delegation and review gates for Claude Code, Codex an
   <a href="#antigravity"><img src="https://img.shields.io/badge/Antigravity-plugin-7FE2CE" alt="Antigravity plugin"></a>
 </p>
 
+<p align="center"><strong><a href="https://finolabs.io/finolabs/vibecode/">vibecode on finolabs.io</a></strong> · more from <a href="https://finolabs.io/">FINOLABS</a></p>
+
 <p align="center">
   <img src="assets/banner.png" alt="Banner: Vibecode, make your coding agents work like a senior team, automatically. A request to add rate limiting to the login endpoint leads to a router receipt with depth NORMAL, an approved code review, an approved security review and MERGE OK." width="920">
 </p>
