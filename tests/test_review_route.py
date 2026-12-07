@@ -501,8 +501,8 @@ class HigherModelRouteTest(unittest.TestCase):
         cases = {
             "no level": (text, {"level": None}), "level without the rule": (text, {"level": 3}),
             "below the model's level": (self.work("claude-fable-5-2 for code-review, security-review"), {"level": 3}),
-            "out of quota": (text, {"lines": [self.quota("claude", "work", 2)]}),
-            "below its floor": (text, {"lines": [self.quota("claude", "work", 12, floor="; weekly floor 20%")]}),
+            "out of quota": (text, {"lines": [self.quota("claude", "alt", 2)]}),
+            "below its floor": (text, {"lines": [self.quota("claude", "alt", 12, floor="; weekly floor 20%")]}),
             "same rank": (text, {"ranks": {"claude": (4, True)}}), "no evidence and no Fable": (
                 self.work("claude-opus-5-5 for code-review, security-review"), {"ranks": {"claude": (0, False)}}),
             "an alias": (self.work("fable for code-review, security-review"), {}),

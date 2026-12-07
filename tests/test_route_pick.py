@@ -618,7 +618,7 @@ class PlanKindTest(unittest.TestCase):
     def test_holder_dropped_falls_back_to_line_order(self):
         self.assertEqual(self.lines(level=2), ["claude default", "codex default", "drop claudealt: level 2 outside 3-5"])
         current = datetime.now(timezone.utc)
-        work = [f"Quota claude/work: measured {stamp(current - timedelta(minutes=5))}; "
+        work = [f"Quota claude/alt: measured {stamp(current - timedelta(minutes=5))}; "
                 f"week-all 7d: 3% remaining, resets {stamp(current + timedelta(days=2))}"]
         self.assertEqual(self.lines(quota=work), ["claude default", "codex default", "drop claudealt: out of quota"])
 
