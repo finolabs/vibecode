@@ -788,25 +788,25 @@
       ]
     },
     {
-      "version": "0.3.8",
+      "version": "0.4.0",
       "items": [
         {
-          "id": "0.3.8/brief-test-level",
+          "id": "0.4.0/brief-test-level",
           "kind": "info",
           "text": "Add 'Level: <0 to 4>' under '## Tests to run' in briefs you keep, and 'Question:', 'Cost:' and 'Stop:' at 3 and 4; brief_check.py warns without them. See checks, 'Test levels'."
         },
         {
-          "id": "0.3.8/removed-aliases",
+          "id": "0.4.0/removed-aliases",
           "kind": "rename",
           "text": "The older names were removed with no alias: type help instead of ask, afk instead of brb, and tidy instead of session-hygiene. /setup doctor lists instruction files that still name them."
         },
         {
-          "id": "0.3.8/removed-pause",
+          "id": "0.4.0/removed-pause",
           "kind": "removed",
           "text": "The pause skill and gtg were removed. heavy_run.py still honours a pause marker: use pause.py start or resume from the delegate scripts. /setup doctor lists files that name them."
         },
         {
-          "id": "0.3.8/removed-restore-point",
+          "id": "0.4.0/removed-restore-point",
           "kind": "removed",
           "text": "restore-point was removed. Points saved earlier stay under refs/finolabs/restore/ until you delete them (git for-each-ref lists, git update-ref -d removes). Never push refs/finolabs/*."
         }

@@ -17,7 +17,7 @@ HEADING = re.compile(r'^#{1,6}[ \t]+')
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
 REVIEW = re.compile(r'(?<![a-z0-9])review(?![a-z0-9])', re.I)
 DISPOSITION = re.compile(r'^(?:#{3,6}[ \t]+)?(?:\*\*)?(fix[ -]now|defer|reject):?(?:\*\*)?:?$', re.I)
-# Reported, never refused: a brief written before 0.3.8 has no level line (docs/specs/review-convergence.md).
+# Reported, never refused: a brief written before 0.4.0 has no level line (docs/specs/review-convergence.md).
 WARNINGS = {'rule_7_test_level'}
 LIST_ITEM = re.compile(r'^( {0,3})(?:[-+*]|[0-9]+[.)])[ \t]+\S')
 
