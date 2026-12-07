@@ -1,6 +1,10 @@
 """The three host manifests agree, and the plugin description meets the catalog standard."""
 import json
+import os
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -46,8 +50,8 @@ class ManifestTest(unittest.TestCase):
                         if "\ndisable-model-invocation: true\n" in path.read_text().split("---", 2)[1])
         total, model = len(skills), len(skills) - user_only
         for path, doc in zip(MANIFESTS, self.docs):
-            found = re.findall(r"\b(\d+) skills\b", doc["description"])
-            self.assertEqual(found, [str(total)], str(path))
+            found = re.findall(r"\b(\d+) skills the model calls, (\d+) commands you type\b", doc["description"])
+            self.assertEqual(found, [(str(model), str(user_only))], str(path))
         readme = (ROOT / "README.md").read_text()
         self.assertEqual(re.findall(r"\b(\d+) skill folders\b", readme), [str(total)])
         self.assertIn(f"**{total} skill folders**: {model} model-invoked skills and {user_only} marked user-only",
@@ -83,10 +87,8 @@ class ManifestTest(unittest.TestCase):
         readme = (ROOT / "README.md").read_text()
         ask = (ROOT / "skills/help/references/map.md").read_text()
         display = (ROOT / "agents/openai.yaml").read_text()
-        for doc in self.docs:
-            self.assertIn("skills and 3 agents", doc["description"])
         for agent in agents:
-            for public_text in (readme, ask, display, *(doc["description"] for doc in self.docs)):
+            for public_text in (readme, ask, display):
                 self.assertIn(agent, public_text)
 
     def test_afk_is_the_user_only_away_skill_and_autopilot_is_gone(self):
@@ -170,6 +172,40 @@ class ManifestTest(unittest.TestCase):
             line = next(l for l in head.splitlines() if l.startswith("description: "))
             with self.subTest(skill=path.parent.name):
                 self.assertLessEqual(len(line[len("description: "):]), 320)
+
+    def test_session_start_load_is_measured_from_the_files(self):
+        # The product philosophy (05/12/2026) publishes the load at session start, not a skill count:
+        # model-invocable skill descriptions, agent descriptions and the default session-start text,
+        # characters / 4, rounded to hundreds, as the manifests and README state it.
+        chars = 0
+        for path in [*sorted((ROOT / "skills").glob("*/SKILL.md")), *sorted((ROOT / "agents").glob("*.md"))]:
+            head = path.read_text().split("---", 2)[1]
+            if "\ndisable-model-invocation: true\n" in head:
+                continue
+            line = next(l for l in head.splitlines() if l.startswith("description: "))
+            chars += len(line[len("description: "):].strip('"'))
+        # The hook finds account state through the password database, not HOME, so the child sees an empty
+        # account only when that lookup points at the temporary folder too (review of PR 467).
+        child = ("import pwd, runpy, sys\n"
+                 "home, scripts, script = sys.argv[1:4]\n"
+                 "real = pwd.getpwuid\n"
+                 "pwd.getpwuid = lambda uid: pwd.struct_passwd((*real(uid)[:5], home, real(uid)[6]))\n"
+                 "sys.path.insert(0, scripts)\n"
+                 "sys.argv = [script]\n"
+                 "runpy.run_path(script, run_name='__main__')\n")
+        with tempfile.TemporaryDirectory() as home:
+            env = {"HOME": home, "PATH": os.environ.get("PATH", ""), "CLAUDE_PLUGIN_ROOT": str(ROOT)}
+            done = subprocess.run([sys.executable, "-I", "-c", child, home, str(ROOT / "scripts"),
+                                   str(ROOT / "scripts/session_start.py")], input="{}",
+                                  capture_output=True, text=True, env=env, cwd=home, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        out = done.stdout
+        self.assertTrue(out.strip())
+        tokens = round((chars + len(out)) / 4, -2)
+        stated = f"about {int(tokens):,} tokens at session start"
+        for path, doc in zip(MANIFESTS, self.docs):
+            self.assertIn(stated, doc["description"], str(path))
+        self.assertIn(f"On Claude Code, at session start it loads about {int(tokens):,} tokens", (ROOT / "README.md").read_text())
 
     def test_description_length_fits_the_catalog_standard(self):
         # The shared catalog (finolabs/plugins) lists 120-160 characters and repeats them exactly.

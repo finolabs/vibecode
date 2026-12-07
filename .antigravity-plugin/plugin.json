@@ -3,7 +3,7 @@
   "name": "finolabs-vibecode",
   "displayName": "Finolabs Vibecode",
   "version": "0.3.8-dev",
-  "description": "26 skills and 3 agents (reviewer, security-reviewer, navigator) for review routing, verification, setup, run hygiene and quota on demand.",
+  "description": "Review gates, delegation and verification for AI coding agents: 15 skills the model calls, 11 commands you type, about 2,400 tokens at session start.",
   "logo": "assets/icon.svg",
   "author": {
     "name": "FINOLABS",

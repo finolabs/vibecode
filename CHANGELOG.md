@@ -11,6 +11,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 ### Changed
 
 - Example install names are synthetic (`claudealt`, `claudelite`, `codexalt`, `codexspare`) across the docs, references and tests; `check-references.py` refuses a tracked text file that names a listed real install, matching SHA-256 digests only, and reports the file and line without the word.
+- The plugin description states what loads at session start on Claude Code (about 2,400 tokens: 15 skill descriptions the model can call, 3 agent descriptions and the session-start note; 11 commands load only when typed) instead of a skill count, and a test computes the figure from the files (owner decision 05/12/2026).
 
 ### Fixed
 
