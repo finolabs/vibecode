@@ -296,7 +296,7 @@ class UpdateTest(unittest.TestCase):
             # Use the real shell with an absent plugin root: interpreter errors stay silent.
             env = {**os.environ, 'CLAUDE_PLUGIN_ROOT': str(self.folder), 'PLUGIN_ROOT': str(self.folder), 'CODEX_PLUGIN_ROOT': str(self.folder)}
             with mock.patch.object(subprocess, 'Popen', REAL_POPEN):
-                result = subprocess.run(['sh', '-c', hook['command']], env=env, capture_output=True, timeout=3)
+                result = subprocess.run(['sh', '-c', hook['command']], env=env, capture_output=True, timeout=hook['timeout'])
             self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'', b''))
             metric_hooks = [h for groups in data['hooks'].values() for g in groups for h in g['hooks'] if 'metrics_hook.py' in h['command']]
             self.assertEqual(len(metric_hooks), 4 if host == 'claude' else 3)
