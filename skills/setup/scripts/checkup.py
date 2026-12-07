@@ -36,16 +36,32 @@ RENAMED = {"fnl-" + name: target for name, target in (
     ("status", "status"), ("update", "update"), ("versioning", "versioning"))}
 # Skills renamed again in 0.2.5: session-hygiene stays a user-only alias of tidy; autopilot was dropped for afk,
 # so it and its fnl- name no longer load at all.
-RENAMED.update({"session-hygiene": "tidy", "autopilot": "afk"})
+RENAMED.update({"autopilot": "afk"})
 # The agents lost the prefix in 0.3.2; a brief or instruction file naming an old one points at nothing.
 RENAMED.update({"fnl-" + name: name for name in ("reviewer", "security-reviewer", "navigator")})
+# The aliases removed in 0.4.0: the plain `ask` stays out (see below); brb and session-hygiene name their skill.
+RENAMED.update({"brb": "afk", "session-hygiene": "tidy"})
+# Skills removed in 0.4.0 with no successor: a file naming one, or its fnl- name, points at nothing. The plain
+# `pause` stays out for the same reason as `ask`.
+GONE = "removed in 0.4.0"
+RENAMED.update({name: GONE for name in ("gtg", "restore-point")})
+RENAMED.update({name: GONE for name, target in RENAMED.items() if target in ("pause", "restore-point")})
 # The plain older names `verification` and `ask` stay out: they are ordinary words in prose, so matching them would
 # flag most instruction files; their fnl- forms above are mapped.
-TYPED_ONLY = {"session-hygiene"}  # the one old name above that still loads, when the user types it
+# `ask` and `pause` count only as an explicit command: `/name`, `$name` or the plugin-qualified form, not inside a
+# path, a URL or a longer word.
+COMMANDS = {"ask": "help", "pause": GONE}
+COMMAND_USE = re.compile(r"(?:(?<![\w./$:-])[/$](?:finolabs-vibecode:)?|(?<![\w./$:-])finolabs-vibecode:)("
+                         + "|".join(COMMANDS) + r")(?![\w-]|\.\w)")
+
+
+def successor(name):
+    return RENAMED[name] if name in RENAMED else COMMANDS[name]
 
 
 def renamed_in(line):
-    return [name for name in RENAMED if re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", line)]
+    found = [name for name in RENAMED if re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", line)]
+    return found + sorted({match.group(1) for match in COMMAND_USE.finditer(line)})
 
 
 def open_safe(path, directory=False):
@@ -379,10 +395,13 @@ def renamed_evidence(paths, reader=read):
                     for line in text.splitlines() if len(line) <= 2000 for name in renamed_in(line)})
     if not found:
         return []
-    return [item("old skill names", "missing", ", ".join(name + " -> " + RENAMED[name] for name in found) +
-                 "; instruction files must use the new names (" +
-                 "; ".join((["the other old names no longer load"] if set(found) - TYPED_ONLY else []) +
-                           (["session-hygiene loads only when typed"] if TYPED_ONLY & set(found) else [])) + ")")]
+    named = [name for name in found if successor(name) != GONE]
+    gone = [name for name in found if successor(name) == GONE]
+    advice = ["instruction files must use the new names"] if named else []
+    advice += ["remove the entries removed in 0.4.0: they have no replacement"] if gone else []
+    return [item("old skill names", "missing", ", ".join(
+        [name + " -> " + successor(name) for name in named] + [name + ": " + GONE for name in gone]) +
+        "; " + "; ".join(advice) + " (old names no longer load)")]
 
 
 # The instruction scan has its own bounded, in-memory evidence set. Reports contain
@@ -722,7 +741,7 @@ def instruction_scan(home, codex, root, cwd, git, common_git=None, claude=None):
                 if re.search(r"(?<![\w-])fnl-" + suffix + r"(?![\w-])", line):
                     add("I14", "warn", path, number, "retired-skill", "retired skill pointer")
             for name in renamed_in(line):
-                add("I14", "warn", path, number, "old-skill-name", name + ": use " + RENAMED[name])
+                add("I14", "warn", path, number, "old-skill-name", name + (": " if successor(name) == GONE else ": use ") + successor(name))
         try:
             fd = open_safe(path)
             try:

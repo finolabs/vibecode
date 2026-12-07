@@ -489,7 +489,7 @@ class CheckupTest(unittest.TestCase):
         self.assertEqual(row["status"], "missing")
         for pair in ("fnl-coding-router -> coding-router", "fnl-ask -> help"):
             self.assertIn(pair, row["reason"])
-        self.assertIn("instruction files must use the new names (the other old names no longer load)", row["reason"])
+        self.assertIn("instruction files must use the new names (old names no longer load)", row["reason"])
         self.assertNotIn("fnl-review ", row["reason"])
         rows = [r for r in self.instruction_rows("I14") if r["pattern"] == "old-skill-name"]
         self.assertEqual(sorted((r["file"], r["line"], r["status"]) for r in rows),
@@ -502,13 +502,20 @@ class CheckupTest(unittest.TestCase):
     def test_renamed_names_cover_every_removed_alias(self):
         # The fnl- aliases were removed in 0.3.2; every older name still maps to the skill files must use.
         self.assertEqual(list((ROOT / "skills").glob("fnl-*")), [])
-        self.assertEqual(len(checkup.RENAMED), 28)
-        self.assertTrue({"fnl-setup", "fnl-ask", "fnl-gtg", "session-hygiene", "autopilot"} <= set(checkup.RENAMED))
+        self.assertEqual(len(checkup.RENAMED), 31)
+        self.assertTrue({"fnl-setup", "fnl-ask", "fnl-gtg", "session-hygiene", "autopilot", "brb"} <= set(checkup.RENAMED))
+        # Skills removed in 0.4.0 have no successor; plain ask and pause stay out as everyday words.
+        for gone in ("gtg", "restore-point", "fnl-gtg", "fnl-pause", "fnl-restore-point"):
+            self.assertEqual(checkup.RENAMED[gone], checkup.GONE)
+        self.assertNotIn("ask", checkup.RENAMED)
+        self.assertNotIn("pause", checkup.RENAMED)
         self.assertEqual(checkup.RENAMED["fnl-security-reviewer"], "security-reviewer")
         self.assertTrue((ROOT / "agents/security-reviewer.md").is_file())
         self.assertEqual((checkup.RENAMED["session-hygiene"], checkup.RENAMED["fnl-session-hygiene"]), ("tidy", "tidy"))
         self.assertEqual((checkup.RENAMED["autopilot"], checkup.RENAMED["fnl-autopilot"]), ("afk", "afk"))
         for old, new in checkup.RENAMED.items():
+            if new == checkup.GONE:
+                continue
             self.assertTrue((ROOT / "skills" / new / "SKILL.md").is_file() or (ROOT / "agents" / (new + ".md")).is_file(), new)
 
     def test_session_hygiene_and_autopilot_are_listed_with_tidy_and_afk(self):
@@ -517,12 +524,39 @@ class CheckupTest(unittest.TestCase):
         self.assertEqual(row["status"], "missing")
         for pair in ("session-hygiene -> tidy", "fnl-session-hygiene -> tidy", "autopilot -> afk"):
             self.assertIn(pair, row["reason"])
-        self.assertIn("the other old names no longer load; session-hygiene loads only when typed", row["reason"])
+        self.assertIn("instruction files must use the new names (old names no longer load)", row["reason"])
         rows = {r["reason"] for r in self.instruction_rows("I14") if r["pattern"] == "old-skill-name"}
         self.assertEqual(rows, {"session-hygiene: use tidy", "fnl-session-hygiene: use tidy", "autopilot: use afk"})
+        # A skill removed in 0.4.0 is listed with no replacement.
+        self.write(self.repo / "AGENTS.md", "Type /gtg before a restart; run /restore-point first.\n")
+        rows = {r["reason"] for r in self.instruction_rows("I14") if r["pattern"] == "old-skill-name"}
+        self.assertEqual(rows, {"gtg: removed in 0.4.0", "restore-point: removed in 0.4.0"})
         # tidy and afk themselves are not old names.
         self.write(self.repo / "AGENTS.md", "Invoke tidy; type /afk start.\n")
         self.assertFalse([r for r in self.data()["setup"] if r["check"] == "old skill names"])
+
+    def test_an_explicit_retired_ask_or_pause_command_is_listed_in_both_views(self):
+        self.write(self.repo / "AGENTS.md", "Run /pause before a restart.\nUse $ask for plugin help.\n"
+                   "Type /finolabs-vibecode:pause. Then $finolabs-vibecode:ask.\n")
+        row = self.setup_item("old skill names")
+        self.assertEqual(row["status"], "missing")
+        self.assertIn("ask -> help", row["reason"])
+        self.assertIn("pause: removed in 0.4.0", row["reason"])
+        self.assertIn("instruction files must use the new names", row["reason"])
+        self.assertIn("remove the entries removed in 0.4.0: they have no replacement", row["reason"])
+        rows = sorted((r["line"], r["reason"]) for r in self.instruction_rows("I14") if r["pattern"] == "old-skill-name")
+        self.assertEqual(rows, [(1, "pause: removed in 0.4.0"), (2, "ask: use help"),
+                                (3, "ask: use help"), (3, "pause: removed in 0.4.0")])
+        # With only removed skills, the summary asks for removal, not new names.
+        self.write(self.repo / "AGENTS.md", "Run /pause before a restart.\n")
+        reason = self.setup_item("old skill names")["reason"]
+        self.assertNotIn("must use the new names", reason)
+        self.assertIn("remove the entries removed in 0.4.0: they have no replacement", reason)
+        # Ordinary prose that uses the words is not a command.
+        self.write(self.repo / "AGENTS.md", "Ask before you pause a job. Pause, then ask; and/or ask. See docs/ask and "
+                   "scripts/pause.py, https://example.com/ask, a /paused run and $asking.\n")
+        self.assertFalse([r for r in self.data()["setup"] if r["check"] == "old skill names"])
+        self.assertFalse([r for r in self.instruction_rows("I14") if r["pattern"] == "old-skill-name"])
 
     def test_delegation_never_set_up_is_reported_not_failed(self):
         config = self.home / ".finolabs/vibecode/host.md"
