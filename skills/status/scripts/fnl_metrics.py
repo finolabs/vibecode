@@ -65,13 +65,15 @@ TASK_ID = re.compile(r"^T[0-9]{1,4}\Z")
 NAME = re.compile(r"^fnl-[a-z][a-z-]{0,39}\Z")  # skill names stored before 0.2.5, agent names stored before 0.3.2
 # The plugin's skill names: a closed set, so a name from another plugin is never recorded.
 # An older `fnl-` name (an alias until 0.3.2), typed or in a stored line, is recorded under the name here.
-SKILLS = ("advisor", "afk", "ask", "brb", "brief-review", "checks", "coding-router",
-          "commit-messages", "delegate", "gtg", "handoff", "help", "open-source-review", "pause",
+SKILLS = ("advisor", "afk", "brief-review", "checks", "coding-router",
+          "commit-messages", "delegate", "handoff", "help", "open-source-review",
           "plugin-packaging",
-          "restore-point", "review-gate", "security-review-gate", "setup", "shape", "status", "tidy",
+          "review-gate", "security-review-gate", "setup", "shape", "status", "tidy",
           "ui-review-gate", "update", "versioning")
 # Skills renamed in 0.2.5 after the prefix drop (and the verification alias removed in 0.3.1): the older name, typed, called or in a stored line, counts as the new one.
 RENAMED = {"autopilot": "afk", "session-hygiene": "tidy", "verification": "checks"}
+# Skills and aliases removed in 0.4.0: a new line never holds one; a line stored before then keeps its own name.
+RETIRED = ("ask", "brb", "gtg", "pause", "restore-point")
 # The plugin's agent names: a closed set. They lost the `fnl-` prefix in 0.3.2; a stored older name counts as the new one.
 AGENTS = ("navigator", "reviewer", "security-reviewer")
 REPO = re.compile(r"^[0-9a-f]{8}\Z")
@@ -96,6 +98,12 @@ def skill_name(v):
     return name if name in SKILLS else None
 
 
+def stored_skill_name(v):
+    """The name a stored skill line counts under: `skill_name`, or a retired name under its own label; else None."""
+    name = v[len("fnl-"):] if isinstance(v, str) and v.startswith("fnl-") else v
+    return name if isinstance(name, str) and name in RETIRED else skill_name(v)
+
+
 def agent_name(v):
     """The current name of one of the plugin's agents, given that name or its older `fnl-` name; else None."""
     if not isinstance(v, str):
@@ -111,7 +119,7 @@ def _agent(v):
 
 def _skill(v):
     # A current name, a renamed one, or an `fnl-` name in a line stored before 0.2.5 (shown under its current name).
-    return skill_name(v) == v or v in RENAMED or _name(v)
+    return stored_skill_name(v) == v or v in RENAMED or _name(v)
 
 
 def _tasks(v):

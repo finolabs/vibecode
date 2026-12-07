@@ -10,7 +10,7 @@
     {
       "name": "finolabs-vibecode",
       "source": "./",
-      "description": "Review gates, delegation and verification for AI coding agents: 15 skills the model calls, 11 commands you type, about 2,400 tokens at session start.",
+      "description": "Review gates, delegation and verification for AI coding agents: 15 skills the model calls, 5 commands you type, about 2,400 tokens at session start.",
       "homepage": "https://github.com/finolabs/vibecode",
       "repository": "https://github.com/finolabs/vibecode",
       "license": "MIT",
