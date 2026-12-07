@@ -4,6 +4,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Changed
+
+- New runs are spread across a family's installs (owner decision 07/12/2026, replacing one install at a time of 03/12/2026): when `codex` and `codex<suffix>`, or `claude` and `claude<suffix>`, have the same matrix line apart from their roles, `route_pick.py` lists first the install with the most 5-hour quota left in its cached reading, then the one with fewer open dispatches in the ledger, then line order; a missing or stale reading sorts after known ones. A role stays with its install until that install is out of quota, then passes to the next install with an identical line. No new reading or network call.
+
 ### Added
 
 - Test levels (owner decision 04/12/2026): before an agent runs, proposes or briefs a test, a paid eval or a trial by the user, `checks` has it take the lowest of five levels that answers an open question, and say the question, the cost and the stop from level 3 up. `brief_check.py` warns about a brief whose `## Tests to run` has no `Level: <0 to 4>` line, or at levels 3 and 4 no `Question:`, `Cost:` and `Stop:` (`warning rule_7_test_level`), and still accepts it; add the line to briefs you keep, because the next MINOR release may refuse them.

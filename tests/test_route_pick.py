@@ -3,6 +3,7 @@
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import socket
 import subprocess
@@ -161,14 +162,73 @@ class PickTest(unittest.TestCase):
         result = self.pick(text=host(matrix=matrix), author="codex")
         self.assertEqual(result.drops, [("codex", "author family"), ("codexfinos", "author family")])
 
-    def test_installs_of_one_family_keep_the_order_of_their_lines(self):
+    def test_installs_with_different_lines_keep_the_order_of_their_lines(self):
         matrix = MATRIX.replace("- codex:", "- codexfinos: levels 1-4; works on frontend\n- codex:")
-        current = datetime.now(timezone.utc)
-        fresh = [f"Quota codex/{label}: measured {stamp(current - timedelta(minutes=5))}; "
-                 f"5h 5h: {left}% remaining, resets {stamp(current + timedelta(hours=2))}"
-                 for label, left in (("default", 90), ("finos", 40))]
-        result = self.pick(text=host(matrix=matrix), quota=fresh)
+        result = self.pick(text=host(matrix=matrix), quota=self.five_hours(default=90, finos=40))
         self.assertEqual([a for a, _ in result.survivors], ["claude", "claudework", "codexfinos", "codex"])
+
+    # Spread runs across a family's installs (owner decision, 07/12/2026).
+    TWIN = MATRIX.replace("- antigravity:", "- codexalt: levels 1-4; works on image-generation, transcription, "
+                                            "frontend\n- antigravity:")
+
+    def five_hours(self, stale=(), **left):
+        current = datetime.now(timezone.utc)
+        return [f"Quota codex/{label}: measured {stamp(current - timedelta(minutes=5))}; "
+                f"5h 5h: {percent}% remaining, resets {stamp(current + timedelta(hours=2))}"
+                + (" (unverified: reset passed or future measurement)" if label in stale else "")
+                for label, percent in left.items()]
+
+    def spread(self, quota=(), open_runs=None, kind="implement", text=None, work_type="frontend"):
+        result = self.rp.pick(host(text or self.TWIN), work_type, 3, quota_lines=list(quota), kind=kind,
+                              open_runs=lambda: open_runs or {})
+        return [a for a, _ in result.survivors]
+
+    def test_the_install_with_more_five_hour_quota_goes_first(self):
+        self.assertEqual(self.spread(self.five_hours(default=40, alt=90)), ["claude", "claudework", "codexalt", "codex"])
+        self.assertEqual(self.spread(self.five_hours(default=90, alt=40)), ["claude", "claudework", "codex", "codexalt"])
+
+    def test_equal_quota_goes_to_the_install_with_fewer_open_dispatches(self):
+        quota = self.five_hours(default=60, alt=60)
+        self.assertEqual(self.spread(quota, {"codex": 2, "codexalt": 1}), ["claude", "claudework", "codexalt", "codex"])
+        self.assertEqual(self.spread(quota, {"codex": 1, "codexalt": 1}), ["claude", "claudework", "codex", "codexalt"])
+        self.assertEqual(self.spread(quota), ["claude", "claudework", "codex", "codexalt"])
+
+    def test_an_out_of_quota_install_is_skipped(self):
+        result = self.rp.pick(host(self.TWIN), "frontend", 3, quota_lines=self.five_hours(default=95, alt=3),
+                              open_runs=lambda: {"codexalt": 0, "codex": 5})
+        self.assertEqual([a for a, _ in result.survivors], ["claude", "claudework", "codex"])
+        self.assertEqual(result.drops, [("codexalt", "out of quota")])
+
+    def test_unknown_or_stale_readings_sort_after_known_ones(self):
+        self.assertEqual(self.spread(self.five_hours(alt=20), {"codexalt": 3}),
+                         ["claude", "claudework", "codexalt", "codex"])
+        self.assertEqual(self.spread(self.five_hours(stale=("default",), default=90, alt=20)),
+                         ["claude", "claudework", "codexalt", "codex"])
+
+    def test_a_role_stays_with_its_holder_until_it_is_out_of_quota(self):
+        text = self.TWIN.replace("- codex: levels 1-4; works on image-generation, transcription, frontend",
+                                 "- codex: levels 1-4; works on image-generation, transcription, frontend; roles plan")
+        self.assertEqual(self.spread(self.five_hours(default=30, alt=90), kind="plan", text=text, work_type=None)[0],
+                         "codex")
+        self.assertEqual(self.spread(self.five_hours(default=3, alt=90), kind="plan", text=text, work_type=None)[0],
+                         "codexalt")
+        # Other work still spreads across the holder and its twin.
+        self.assertEqual(self.spread(self.five_hours(default=30, alt=90), text=text)[2:], ["codexalt", "codex"])
+
+    def test_open_dispatches_are_counted_per_install_across_projects(self):
+        now = datetime.now(timezone.utc)
+        records = [{"event": "start", "id": "a", "agent": "codex", "project": "one", "ts": now.isoformat()},
+                   {"event": "start", "id": "b", "agent": "codex", "install": "codexalt", "project": "two",
+                    "ts": now.isoformat()},
+                   {"event": "start", "id": "c", "agent": "codex", "install": "codexalt", "ts": now.isoformat()},
+                   {"event": "finish", "id": "c"},
+                   {"event": "start", "id": "d", "agent": "claude-session", "ts": now.isoformat()},
+                   {"event": "start", "id": "e", "agent": "codex", "budget_min": 10,
+                    "ts": (now - timedelta(hours=2)).isoformat()},
+                   {"event": "ended", "id": "a"}]
+        raw = "\n".join(json.dumps(record) for record in records).encode()
+        self.assertEqual(self.rp.open_counts(raw, now), {"codex": 1, "codexalt": 1, "claude": 1})
+        self.assertEqual(self.rp.open_counts(b"not json", now), {})
 
     def test_codex_quota_keys_are_unambiguous(self):
         self.assertEqual(self.rp.install_labels("codex"), ("default",))

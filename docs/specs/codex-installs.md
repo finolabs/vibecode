@@ -10,7 +10,7 @@ An extra Claude Code install (a command such as `claudework`: a shell function t
 
 Treat `codex<suffix>` exactly as `claude<suffix>` is treated, nothing more.
 
-One install at a time (owner decision, 03/12/2026): the runs of a family, parallel ones and reviews included, share one install, in the order of the matrix lines. When to move to the next and when to return is stated only in the delegate rule (`skills/delegate/references/parallel-dispatch.md`, last section); `route_pick.py` already keeps the order, and the rest is advisory.
+Spread runs across installs (owner decision, 07/12/2026, replacing the decision of 03/12/2026 that the runs of a family share one install in the order of the matrix lines): new runs of a family, parallel ones and reviews included, are spread across its installs whose matrix lines match apart from their roles, so each stays under its 5-hour limit. Each new run goes to the install with the most 5-hour quota left in its cached reading, then the one with fewer open dispatches in the ledger, then line order; a missing or stale reading sorts after known ones. An install out of quota, below its weekly floor or under a confirmed limit stop is skipped; running work finishes where it started; an install the user names wins; a role stays with its holder unless that install is out of quota, and then passes to the next install of the family with an identical line. The full rule is stated only in the delegate rule (`skills/delegate/references/parallel-dispatch.md`, last section). Enforcer: `route_pick.py` orders the candidates from cached state only (no new reading, no network call); dispatching in that order is advisory.
 
 ## Acceptance
 
