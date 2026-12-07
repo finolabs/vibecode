@@ -10,7 +10,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Changed
 
-- The plugin description states what loads at session start (about 2,400 tokens: 15 skill descriptions the model can call, 3 agent descriptions and the session-start note; 11 commands load only when typed) instead of a skill count, and a test computes the figure from the files (owner decision 05/12/2026).
+- The plugin description states what loads at session start on Claude Code (about 2,400 tokens: 15 skill descriptions the model can call, 3 agent descriptions and the session-start note; 11 commands load only when typed) instead of a skill count, and a test computes the figure from the files (owner decision 05/12/2026).
 
 ### Fixed
 
