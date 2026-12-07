@@ -67,7 +67,7 @@ Run `python3 -I <this skill folder>/scripts/readme_check.py [repository root]`. 
 ### Counts and tables
 
 - **C1** (script) Every "N skills", "N skill folders", "N agents" and "N commands" in the README and the manifests' descriptions equals the shipped count. A number that counts something else (skills of one kind, or another repository's) is reworded, for example "13 of the skills", or recorded in the release pull request as a false positive.
-- **C2** (script) Every shipped skill, agent and command appears as a table row `` | `name` | ``, and every row in the Skills, Agents and Commands tables names one that ships. A first cell may name several, each in its own backticks (`` | `pause`, `gtg` | ``), and may carry the `/plugin:` or `$` prefix the host types.
+- **C2** (script) Every shipped skill, agent and command appears as a table row `` | `name` | ``, and every row in the Skills, Agents and Commands tables names one that ships. A first cell may name several, each in its own backticks (`` | `status`, `update` | ``), and may carry the `/plugin:` or `$` prefix the host types.
 - **C3** (agent) Each row's "Use it when" agrees with that skill's `description` or that agent's or command's frontmatter.
 
 ### Hosts and install
