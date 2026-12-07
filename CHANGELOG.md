@@ -20,6 +20,10 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 
 - Test levels (owner decision 04/12/2026): before an agent runs, proposes or briefs a test, a paid eval or a trial by the user, `checks` has it take the lowest of five levels that answers an open question, and say the question, the cost and the stop from level 3 up. `brief_check.py` warns about a brief whose `## Tests to run` has no `Level: <0 to 4>` line, or at levels 3 and 4 no `Question:`, `Cost:` and `Stop:` (`warning rule_7_test_level`), and still accepts it; add the line to briefs you keep, because the next MINOR release may refuse them.
 
+### Changed
+
+- The plugin description states what loads at session start on Claude Code (about 2,400 tokens: 15 skill descriptions the model can call, 3 agent descriptions and the session-start note; 5 commands load only when typed) instead of a skill count, and a test computes the figure from the files (owner decision 05/12/2026).
+
 ### Fixed
 
 - The skills that name a missing companion skill give an install command with a release tag; the old one installed the development `main`.
