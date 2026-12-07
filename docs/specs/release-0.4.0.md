@@ -195,7 +195,7 @@ The drift walk is pending (to be checked at release for every pull request merge
 ## Owner decisions
 
 - 08/12/2026: Version 0.4.0: The next release is 0.4.0, not 0.3.8, because breaking removals in `Unreleased` require a MINOR bump under phase-0 SemVer; the release ships three complete pillars with nothing half-shipped.
-- 08/12/2026: The three pillars: A. Decision matrix (main change); B. Applying Anthropic's published vibe-coding lessons; C. Token cost of using the plugin; with pillar D (Review rounds, first slice) conditionally included if ready before scope freeze.
+- 08/12/2026: The three pillars: A. Decision matrix (main change); B. Applying Anthropic's published vibe-coding lessons; C. Token cost of using the plugin; with pillar D (Review rounds, first slice) conditional: open question O4 decides at the scope freeze whether it holds the release or is deferred (see "Scope freeze", Pillar D disposition).
 - 08/12/2026: Decision matrix answers Q1 to Q9:
   - Q1: Approved project settings may override only `implement.*` and `plan` rows by reordering or removing candidates, never adding an install or touching `review.*`; doctor shows the effective grid per repository, and guard covers the project file.
   - Q2: First-dispatch effort ceiling applies to default cells only; user-confirmed cells run at stated effort with `reason-required` and one setup warning.
@@ -212,7 +212,7 @@ The drift walk is pending (to be checked at release for every pull request merge
 - **O1 Source of Anthropic lessons:** The specific document, post, or repository holding Anthropic's published vibe-coding lessons for Pillar B.
 - **O2 Token targets:** The target token ceilings for session start and task execution, to be determined after Pillar C baseline measurements.
 - **O3 Scope freeze date:** The exact calendar date for freezing scope and evaluating pillar completion.
-- **O4 Review rounds inclusion:** Whether Pillar D (review rounds, PR 474) must ship in 0.4.0 or may slip to a subsequent minor or patch release.
+- **O4 Review rounds inclusion:** Whether Pillar D (review rounds, PR 483) must ship in 0.4.0 or may slip to a subsequent minor or patch release.
 
 ## Known follow-ups
 
