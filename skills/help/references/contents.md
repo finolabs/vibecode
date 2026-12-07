@@ -1,6 +1,6 @@
 # Contents
 
-The user asks what is in the plugin, or what exists for a purpose. Read [map.md](map.md) and list the skills, agents and scripts grouped by purpose, in three groups: typed by the user only (`restore-point`, `afk` and its older alias `brb`, `session-hygiene` (the older name of `tidy`), `pause` and its short name `gtg`, `setup` (including `/setup <feature>`, `instructions`, `doctor`, `scan` and `mode`), `status`, `update`, `help` and its older name `ask`); typed by the user or loaded by the agent (`handoff`, loaded by `delegate` or on session wrap-up; `advisor` (one opinion or a committee), proposed first and waiting for the user's yes; `shape`, the interview for brainstorming, discussing or stress-testing an idea, plan or design; `brief-review`, the tech reading of a brief, PRD, spec or vibebiz package); and loaded by the agent when the task matches (the rest). When the installed folder differs from the map, trust the folder: list the skill folders beside this one and the plugin root's `agents/*.md` with each file's one-line description, and fall back to the map when neither can be listed. State a count only after counting it in the folder; when the folder cannot be listed, say the list comes from the map and give no totals.
+The user asks what is in the plugin, or what exists for a purpose. Read [map.md](map.md) and list the skills, agents and scripts in two groups, as the map does. **Skills you type**: `setup` (including `/setup <feature>`, `instructions`, `doctor`, `scan` and `mode`), `update`, `status`, `help` and `afk`, which only the user can start; and `advisor` (one opinion or a committee, proposed first and waiting for the user's yes), `shape` (the interview for brainstorming, discussing or stress-testing an idea, plan or design), `tidy`, `handoff` (also loaded by `delegate` or on session wrap-up) and `brief-review` (the tech reading of a brief, PRD, spec or vibebiz package), which the agent may also load. **Skills agents use on their own**: the rest, loaded when the task matches. The grouping is documentation only; no skill's invocation changes. When the installed folder differs from the map, trust the folder: list the skill folders beside this one and the plugin root's `agents/*.md` with each file's one-line description, and fall back to the map when neither can be listed. State a count only after counting it in the folder; when the folder cannot be listed, say the list comes from the map and give no totals.
 
 The current agent set is `reviewer`, `security-reviewer` and `navigator`. When explaining automation, distinguish fixed session-start state from observed live-host behavior, optional on-demand quota from a background timer, and verification receipts from the coordinator’s acceptance decision.
 
@@ -12,23 +12,17 @@ One short page per skill: what it does, when to use it, the command on each host
 
 - [`advisor`](skills/advisor.md)
 - [`afk`](skills/afk.md)
-- [`ask`](skills/ask.md)
-- [`brb`](skills/brb.md)
 - [`brief-review`](skills/brief-review.md)
 - [`checks`](skills/checks.md)
 - [`coding-router`](skills/coding-router.md)
 - [`commit-messages`](skills/commit-messages.md)
 - [`delegate`](skills/delegate.md)
-- [`gtg`](skills/gtg.md)
 - [`handoff`](skills/handoff.md)
 - [`help`](skills/help.md)
 - [`open-source-review`](skills/open-source-review.md)
-- [`pause`](skills/pause.md)
 - [`plugin-packaging`](skills/plugin-packaging.md)
-- [`restore-point`](skills/restore-point.md)
 - [`review-gate`](skills/review-gate.md)
 - [`security-review-gate`](skills/security-review-gate.md)
-- [`session-hygiene`](skills/session-hygiene.md)
 - [`setup`](skills/setup.md)
 - [`shape`](skills/shape.md)
 - [`status`](skills/status.md)

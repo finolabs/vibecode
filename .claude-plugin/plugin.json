@@ -7,8 +7,8 @@
   "supportUrl": "https://github.com/finolabs/vibecode/issues",
   "privacyPolicyUrl": "https://github.com/finolabs/vibecode/blob/main/PRIVACY.md",
   "termsOfServiceUrl": "https://github.com/finolabs/vibecode/blob/main/TERMS.md",
-  "version": "0.3.8-dev",
-  "description": "26 skills and 3 agents (reviewer, security-reviewer, navigator) for review routing, verification, setup, run hygiene and quota on demand.",
+  "version": "0.4.0-dev",
+  "description": "Review gates, delegation and verification for AI coding agents: 15 skills the model calls, 5 commands you type, about 2,400 tokens at session start.",
   "author": {
     "name": "FINOLABS",
     "url": "https://github.com/finolabs"

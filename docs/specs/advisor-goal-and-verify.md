@@ -1,0 +1,114 @@
+# Fewer names: `advisor goal`, `verify`, and the unused skills and old names leave
+
+Status: accepted; owner decisions 05/12/2026 in part B; for 0.4.0.
+
+## Goal and acceptance
+- [ ] AC1 `/advisor goal` (and a plain question such as "are we still on track for the goal?") runs the course check the navigator agent ran: `nav_state.py collect`, a screened judge payload, `check-report`, and the same report schema.
+- [ ] AC2 No `agents/navigator.md` ships; the three manifests, `agents/openai.yaml` and `check-references.py` list two agents (`reviewer`, `security-reviewer`).
+- [ ] AC3 The assignment matrix has no `navigator` role. A matrix line that still names `navigator` is read as `advisor` and reported once as retired; the matrix stays valid.
+- [ ] AC4 The skill `checks` is renamed `verify` (folder, `name`, every reference); `/setup checks` becomes `/setup verify`. No `checks` skill or alias ships.
+- [ ] AC5 Stored data keeps its names: `.finolabs/vibecode/checks.json`, `state/checks-approved`, `state/checks-receipts` and the other `checks-*` state folders, and receipts written before the upgrade still count.
+- [ ] AC6 No `restore-point`, `pause`, `ask`, `brb`, `gtg` or `session-hygiene` skill ships; `check-references.py` and `tests/test_manifests.py` refuse each removed name, as they refuse the `fnl-` names.
+- [ ] AC7 `heavy_run.py` behaves as before: `pause.py` and the pause state it reads stay.
+- [ ] AC8 `README.md` and `help` list skills in two groups: the ones a user types and the ones agents use on their own.
+- [ ] AC9 An upgrade note in `upgrades.json` for each removed or renamed name gives its replacement or says it has none; `/setup doctor` lists old names it finds in instruction files.
+- [ ] AC10 Every surface in the "Docs that describe the product" list that these changes touch is updated in the same pull request.
+
+## A. Why
+
+The plugin ships 26 skills and 3 agents, listed side by side. Users mix up the ones that sound alike (`advisor`, the `navigator` agent, `afk` "Decide"), forget what others do, and see names that no one uses. `checks` reads as "run the tests", while the skill is the proof step before anyone says work is done: choosing the test level, running it, reading the output and accepting delegated runs.
+
+Use on one machine (Claude Code transcripts in the default and one extra config folder, November to 05/12/2026: sessions that invoked the skill through the Skill tool or a typed command, or called the agent; one user, so a signal, not a census):
+
+| Name | Sessions | Last |
+| --- | --- | --- |
+| `reviewer` agent | 68 | 05/12/2026 |
+| `security-reviewer` agent | 63 | 05/12/2026 |
+| `afk` | 26 | 05/12/2026 |
+| `advisor`, `versioning` | 18 each | 05/12/2026 |
+| `commit-messages` | 13 | 05/12/2026 |
+| `navigator` agent | 4 | 28/11/2026 |
+| `plugin-packaging`, `open-source-review`, `ask` | 4 each | 05/12/2026 |
+| `session-hygiene` | 4 | 26/11/2026 |
+| `shape` | 1 | 05/12/2026 |
+| `restore-point`, `pause`, `brb`, `gtg` | 0 | never |
+
+The navigator and the advisor are the same act (another model reads the situation, read-only, and reports; the user decides) with a different question: "what should we do?" against "are we drifting from the goal?". The assignment matrix already routes them alike: `run_choice.py` sets `MATRIX["navigator"] = MATRIX["advisor"]`. An agent file also runs only on Claude Code, while the `navigator` role points at any family. "Decide" is not something a user invokes: it runs inside a live afk lease.
+
+## B. Settled decisions (owner, 05/12/2026)
+
+| # | Question | Decision | Not taken |
+| --- | --- | --- | --- |
+| 1 | Keep the navigator as its own name? | No: fold it into `advisor` as a mode | Keep the agent; make it a separate skill |
+| 2 | Name of the mode | `goal` (`/advisor goal`); a plain question about staying on track also selects it | `course`, `drift`, `on-track`, `goals` |
+| 3 | `reviewer` and `security-reviewer` | Keep both | Remove them |
+| 4 | New name for `checks` | `verify`, and `/setup verify` | `proof`; keeping `checks` |
+| 5 | "Decide" | Unchanged; the docs describe it only as a step inside `afk` | A user-facing command |
+| 6 | Old names kept as aliases (`ask`, `brb`, `gtg`, `session-hygiene`) | Remove all; no alias for `checks` either | Keep them as thin user-only aliases |
+| 7 | `restore-point` and `pause` | Remove both skills | Keep them |
+| 8 | `shape` | Keep: it interviews the user, the advisor asks another model, and `coding-router` uses it to clarify requirements | Fold it into `advisor`; remove it |
+| 9 | Merge `commit-messages`, `versioning`, `plugin-packaging`, `open-source-review` | No: agents invoke each in its own context, and each installs alone through skills.sh | One release skill |
+| 10 | How users find skills | `README.md` and `help` list the skills a user types apart from the ones agents use | One flat list |
+| 11 | Version | `0.4.0`: in phase 0 these breaking changes bump MINOR (`versioning`), carrying the 0.3.8 test levels with them | Ship as 0.3.8 |
+| 12 | `judge.py`'s `navigator` site | Renamed `goal`, same limits | Folded into the `advisor` site |
+| 13 | Script names in the renamed folder | Kept (`checks.py`, `checks_setup.py`, `verify_claim.py`, `heavy_run.py`): they name the stored checks list, and other tools call them by path | Renamed to `verify*.py` |
+
+## C. Part 1: `advisor goal`
+
+1. `skills/advisor/references/goal.md` holds the navigator procedure: inputs (anchors file, `--since`, `--repo`, `--project`), the five drift kinds, the four steps and the output schema, carried over from `agents/navigator.md` with the stale sentence about `judge.py` "from the verification package" removed.
+2. `SKILL.md` gains one routing line beside the committee and choose lines: load `references/goal.md` for `goal`, or when the question asks whether the work is on track for its goal or criteria. Its `description` adds that trigger (a trigger check per "Checks before committing").
+3. The check runs read-only as the advisor does: routed to the matrix's `advisor` helper of another family, else a fresh subagent of the host. The host's hard tool denial (`disallowedTools`) is lost; read-only stays advisory, as for every advisor run, and a run inside the shared sandbox keeps writes to its worktree.
+4. `nav_state.py` moves into `skills/advisor/scripts/` (the skill must be self-contained) with `judge.py`, which other skills already copy; CI's copy check covers the new copies. `tests/test_nav_state.py` follows the move.
+5. The report may still list up to three options with costs: in this mode they are the advisor's recommendation, and the user decides.
+6. `versioning`'s pre-release drift review and `coding-router`'s story close point to `/advisor goal` where they named the navigator.
+
+## D. Part 2: the navigator role and agent leave
+
+1. `ROLES` in every copy of `assignments.py` drops `navigator`; a line naming it is read as `advisor` and reported once as retired, like `Judge: jev` in 0.3.4. `matrix_setup.py` stops asking for it. `review_config.py` and `session_start.py` stop printing "navigator".
+2. `run_choice.py` drops its `navigator` alias row; `judge.py`'s `navigator` site becomes `goal` (decision 12).
+3. `agents/navigator.md` is deleted; manifests, `openai.yaml`, `check-references.py` and `tests/test_manifests.py` list two agents.
+4. Usage metrics: `AGENTS` in `fnl_metrics.py` drops `navigator`; events already recorded keep the value, and the dashboard still reads them. `SCHEMA`, `docs/specs/usage-metrics.md` and `PRIVACY.md` change only by removing the name from the allowed list, with no new field.
+
+## E. Part 3: `checks` becomes `verify`
+
+1. `git mv skills/checks skills/verify`; `name: verify`; every reference to the skill (`checks` in backticks, `skills/checks/`, `$checks`, `finolabs-vibecode:checks`) becomes `verify` across skills, hooks' printed text, the README, help, specs that describe current behavior, CI and tests. Released records (`CHANGELOG.md` entries under released versions, `release-*.md`) keep the old name.
+2. `/setup checks` becomes `/setup verify`: `skills/setup/references/features/checks.md` moves to `verify.md`, and the menu, `setup_features.py` and doctor follow.
+3. Script names inside the folder stay (decision 13). Data names stay (AC5).
+4. A path recorded outside the repository (a user's host config or instructions naming `skills/checks/scripts/...`) breaks; the upgrade note and `/setup doctor` say so.
+
+## F. Part 4: unused skills and old names leave
+
+1. Delete `skills/restore-point/` (with `restore_point.py` and `tests/test_restore_point.py`) and `skills/pause/`. `pause.py` stays in `delegate` and `verify`, because `heavy_run.py` reads the pause state; with no skill to set it, the state can still be written by `pause.py` itself, and the help map says so.
+2. Delete the alias folders `skills/ask/`, `skills/brb/`, `skills/gtg/` and `skills/session-hygiene/`, and their help pages (`skills/help/references/skills/gtg.md` and the others).
+3. `USER_ONLY` in `session_start.py` and the skill lists in every copy of `fnl_metrics.py` drop the removed names; events already recorded keep them, and the dashboard still reads them.
+4. `check-references.py` and `tests/test_manifests.py` add the removed names to the refused list.
+
+## G. Part 5: two groups in the docs
+
+1. `README.md`'s skill table and `help`'s contents split into **Skills you type** (`setup`, `update`, `status`, `help`, `afk`, `advisor`, `shape`, `tidy`, `handoff`, `brief-review`) and **Skills agents use on their own** (the rest). The grouping is documentation only; no skill's invocation changes.
+2. `docs/diagrams/skills-architecture-*.html` drop the removed names and the navigator.
+
+## H. Rules this touches
+
+No `CLAUDE.md` scoped exception changes. The `CLAUDE.md` line on agent names ("The agents lose the prefix too (`reviewer`, `security-reviewer`, `navigator`)") drops `navigator` with a dated note; its "Agent skills" block says `verify` where it says `checks`. Both edits are instruction-file changes and need code and security reviews.
+
+## Plan
+
+Three pull requests, in order, each with its docs (AC10), upgrade notes and targeted tests:
+
+1. Parts 4 and 5: removals and the two-group docs (deletions, smallest risk).
+2. Part 3: `verify` (mechanical and widest).
+3. Parts 1 and 2: the navigator into `advisor goal`.
+
+## Tasks
+### US1 fewer skills
+- [ ] T1 Delete `restore-point`, `pause` and the four aliases; refuse the names; metrics lists; upgrade notes.
+- [ ] T2 Split the README and help skill lists into two groups; update the diagrams.
+### US2 verify
+- [ ] T3 Move the skill and setup feature, update references, CI and tests; upgrade note.
+### US3 advisor goal
+- [ ] T4 Add `references/goal.md`, move `nav_state.py`, route and describe the mode.
+- [ ] T5 Retire the agent and the role with the read-as-advisor fallback; metrics list; upgrade note.
+
+## Evidence
+Pending.

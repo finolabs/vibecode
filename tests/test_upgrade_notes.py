@@ -77,7 +77,7 @@ class NotesSchemaTest(unittest.TestCase):
 
     def test_shipped_notes_backfill_020_to_023_with_setup_steps_and_checks(self):
         parsed = u.parse_notes(json.loads(NOTES.read_text()))
-        self.assertEqual([entry['version'] for entry in parsed], ['0.2.0', '0.2.1', '0.2.2', '0.2.3', '0.2.4', '0.2.5', '0.2.6', '0.3.0', '0.3.1', '0.3.2', '0.3.3', '0.3.4', '0.3.5', '0.3.6', '0.3.7', '0.3.8'])
+        self.assertEqual([entry['version'] for entry in parsed], ['0.2.0', '0.2.1', '0.2.2', '0.2.3', '0.2.4', '0.2.5', '0.2.6', '0.3.0', '0.3.1', '0.3.2', '0.3.3', '0.3.4', '0.3.5', '0.3.6', '0.3.7', '0.4.0'])
         items = {item['id']: item for entry in parsed for item in entry['items']}
         state = 'skills/setup/scripts/upgrade_state.py'
         expected = {
@@ -208,6 +208,18 @@ class NotesSchemaTest(unittest.TestCase):
         for phrase in ('/setup afk', 'account', 'this repository', 'want different'):
             self.assertIn(phrase, items['0.2.6/afk-scope']['text'])
 
+    def test_040_restore_point_cleanup_warns_about_hooks_and_retained_objects(self):
+        items = {item['id']: item for entry in u.parse_notes(json.loads(NOTES.read_text()))
+                 for item in entry['items']}
+        text = items['0.4.0/removed-restore-point']['text'] + ' ' + items['0.4.0/restore-point-cleanup']['text']
+        for phrase in ('git -c core.hooksPath=/dev/null update-ref -d', 'hooks', 'objects', 'mirrors', 'bundles',
+                       'Never push refs/finolabs/*'):
+            self.assertIn(phrase, text)
+        privacy = (ROOT / 'PRIVACY.md').read_text().split('## Restore points', 1)[1].split('\n## ', 1)[0]
+        for phrase in ('git -c core.hooksPath=/dev/null update-ref -d', 'configured hooks', 'only the reference',
+                       'objects', 'mirror clones and bundles', 'metrics purge', 'Never push `refs/finolabs/*`'):
+            self.assertIn(phrase, privacy)
+
     def test_031_names_the_agent_levels_retirement_and_its_conversion(self):
         items = {item['id']: item for entry in u.parse_notes(json.loads(NOTES.read_text()))
                  for item in entry['items']}
@@ -281,8 +293,9 @@ class NotesSchemaTest(unittest.TestCase):
         self.assertFalse(u.missing_release_entry('0.3.5', released))
         self.assertFalse(u.missing_release_entry('0.3.6', released))
         self.assertFalse(u.missing_release_entry('0.3.7', released))
-        self.assertFalse(u.missing_release_entry('0.3.8', released))
-        self.assertTrue(u.missing_release_entry('0.3.9', released))
+        self.assertTrue(u.missing_release_entry('0.3.8', released))
+        self.assertFalse(u.missing_release_entry('0.4.0', released))
+        self.assertTrue(u.missing_release_entry('0.4.1', released))
         self.assertFalse(u.missing_release_entry('0.2.5-dev', released))
         manifest = json.loads((ROOT / '.claude-plugin/plugin.json').read_text())['version']
         self.assertFalse(u.missing_release_entry(manifest, released),

@@ -693,6 +693,15 @@ class HookTest(unittest.TestCase):
         got = [e["name"] for e in self.events()]
         self.assertEqual(got, ["setup", "checks", "delegate", "setup", "help", "review-gate", "handoff", "versioning"])
 
+    def test_a_retired_skill_name_typed_or_called_is_not_recorded(self):
+        self.consent()
+        for text in ("/restore-point list", "/ask", "/brb back soon", "/gtg", "/pause", "/finolabs-vibecode:pause",
+                     "/fnl-ask", "/finolabs-vibecode:restore-point"):
+            self.prompt(text)
+        for skill in ("ask", "brb", "finolabs-vibecode:gtg", "finolabs-vibecode:pause", "restore-point"):
+            self.post("Skill", {"skill": skill})
+        self.assertEqual(self.events(), [])
+
     def test_a_typed_command_that_is_not_a_plugin_skill_or_prose_is_not_recorded(self):
         self.consent()
         for text in ("/compact", "/grilling setup", "please run /setup", " /setup", "/fnl-Setup",

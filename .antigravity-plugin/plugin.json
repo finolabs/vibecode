@@ -2,8 +2,8 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "finolabs-vibecode",
   "displayName": "Finolabs Vibecode",
-  "version": "0.3.8-dev",
-  "description": "26 skills and 3 agents (reviewer, security-reviewer, navigator) for review routing, verification, setup, run hygiene and quota on demand.",
+  "version": "0.4.0-dev",
+  "description": "Review gates, delegation and verification for AI coding agents: 15 skills the model calls, 5 commands you type, about 2,400 tokens at session start.",
   "logo": "assets/icon.svg",
   "author": {
     "name": "FINOLABS",
