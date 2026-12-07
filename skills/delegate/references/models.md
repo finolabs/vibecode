@@ -2,6 +2,8 @@
 
 Checked 2026-12-01. Review by 2026-12-31.
 
+Benchmark figures below are BenchLM's (benchlm.ai, data as of 2026-12-06, read 2026-12-07): its BenchAlign surface scores on a 0-100 scale, with 90% intervals of about ±7 points that BenchLM marks unvalidated, so a gap of a few points ranks models only loosely.
+
 Codex and Antigravity lineups come from `codex debug models` (codex-cli 0.169.0) and `agy models` (agy 1.5.20), their tiers from the providers' model pages.
 
 This tier table is seed data. The machine's user-confirmed `Agents on this machine` section in host config wins for presence, coordinator family and allowed models; `unverified` is not permission to probe or dispatch. Refresh it with `/setup scan`.
@@ -18,8 +20,8 @@ Route by tier first, then by agent. A tier names what the work needs; the agent 
 
 | Tier | Claude Code | Codex | Antigravity | ZCode |
 | --- | --- | --- | --- | --- |
-| frontier | Opus 5.5; Fable 5.2 at levels 4-5 when Opus has already fallen short; Mythos 5.2 at level 5, only where the organization has access | `gpt-6.2-astra` | `gemini-4-carbon-*`, `gemini-4-neon-*`, the orchestrators | unverified |
-| strong | Sonnet 5.5 | `gpt-6.2-sol`; `gpt-6.1-sol` when 6.2 Sol is out of quota | `gemini-4-hydrogen-*` | unverified |
+| frontier | Opus 5.5; Fable 5.2 at levels 4-5 when Opus has already fallen short; Mythos 5.2 at level 5, only where the organization has access | `gpt-6.2-astra` | `gemini-4-neon-*` for general work; `gemini-4-carbon-*` for vision-grounded and UI work and security; the orchestrators | unverified |
+| strong | Sonnet 5.5 | `gpt-6.2-sol` (a weaker coder than Sonnet 5.5, kept for quota and price); `gpt-6.1-sol` when 6.2 Sol is out of quota | `gemini-4-hydrogen-*` | unverified |
 | fast | Haiku 5.5 | `gpt-6.1-terra`; `gpt-6-luna` for mechanical work only | `gemini-4-hydrogen-low` | unverified |
 
 The tier says what the work needs; the "Matrix" below fixes the model and effort for each kind and level, and `route_pick.py` prints them.
@@ -28,14 +30,14 @@ The model places the work in a tier; effort is a separate choice. **Choose the m
 
 Each agent's own scale (checked 04/11/2026 with its CLI): Claude Code `low`, `medium`, `high`, `xhigh`, `max`; Codex the same five plus `ultra` (maximum reasoning with automatic task delegation; `gpt-6-luna` has no `ultra`); Antigravity `low`, `medium`, `high`, and `xhigh` on Neon and Hydrogen (agy 1.5.20), written as the model name's suffix. Use one five-level scale across agents, `low`, `medium`, `high`, `xhigh`, `max`, and map it to the agent in hand: an agent that lacks a level takes the nearest one below it (Antigravity has nothing above `xhigh`, and Carbon nothing above `high`). Routing never picks Codex's `ultra` or Claude Code's `ultracode`: both delegate on their own, and delegation stays with the coordinator.
 
-Capability order when two choices fit equally, for code: **Claude Code, then Codex, then Antigravity**. For plain content writing (documentation, prose and copy with no code change) the order is **Codex, then Claude Code, then Antigravity**.
+Capability order when two choices fit equally, for code: **Claude Code, then Codex, then Antigravity**. For plain content writing (documentation, prose and copy with no code change) the order is **Codex, then Claude Code, then Antigravity**. These orders are defaults: a host config's assignment matrix overrides them. Benchmarks alone no longer put Claude first for code (BenchLM coding, 2026-12-06: Gemini 4 Carbon 91.8, Gemini 4 Neon 91.6, GPT-6.2 Astra 88.3, Claude Opus 5.5 88.1, with only Claude Fable 5.2 ahead at 92.3 and twice Opus's price); the order also weighs the quota each family's plans give.
 
 ## Claude Code
 
 Recheck: `claude --help`, `/model` in a session, and the [model overview](https://platform.claude.com/docs/en/about-claude/models/choosing-a-model).
 
 - Models: Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5; 1M context each. Effort `low`, `medium`, `high`, `xhigh`, `max`; `ultracode` is not a level but a session setting (`/effort`, or `--effort ultracode`, which also sets `xhigh`) that makes Claude plan dynamic subagent workflows on its own, so routing never picks it. Pin full model IDs in headless runs: aliases such as `opus` map to different models on different providers.
-- Strengths: long-running agentic coding and terminal work (Opus 5.5), the strongest reasoning for hard cases (Fable 5.2, at about twice Opus's price), speed with good judgement (Sonnet 5.5), cheap high-volume subtasks (Haiku 5.5).
+- Strengths: long-running agentic coding and terminal work (Opus 5.5), frontend work (Opus 5.5 is second on BenchLM's frontend surface, 83.2), the strongest reasoning and coding for hard cases (Fable 5.2: BenchLM coding 92.3, first; at twice Opus's price, so it stays at levels 4-5 after Opus has fallen short), speed with good judgement (Sonnet 5.5), cheap high-volume subtasks (Haiku 5.5).
 - Restricted: Mythos 5.2 (`claude-mythos-5-2`) is Fable 5.2 for organizations verified through Anthropic's programs, such as the Cyber Verification Program, with the same specifications and price ([model page](https://platform.claude.com/docs/en/models/mythos-5-2/overview), read 2026-12-03). The matrix never picks it by itself. A review by Fable or Mythos counts on a change Opus, Sonnet or Haiku wrote (`review-gate` "Who reviews"), at about twice Opus's price. An organization with access pins it on the install signed in to that account, for example for security reviews: `claude: levels 1-5; models claude-mythos-5-2 for security-review, levels 5-5 | claude-fable-5-2 for security-review, levels 4-4` (`/setup delegation`). Work sent to that install must be work the organization's access covers (advisory, agent judgment).
 - Levels (owner decision, 03/12/2026): on Claude installs, Fable runs only on work of levels 4 and 5, Mythos only on level 5. `route_pick.py` replaces a pin of either on easier work by the matrix cell (`why=below-level-pin`).
 - Quota: plan limits or API billing. A rate limit shows as a `system/api_retry` event with `rate_limit` in `stream-json` output.
@@ -45,6 +47,7 @@ Recheck: `claude --help`, `/model` in a session, and the [model overview](https:
 Recheck: `codex debug models`, `codex exec --help`, and the [models page](https://developers.openai.com/codex/models).
 
 - Models (codex-cli 0.169.0, [models page](https://learn.chatgpt.com/docs/models), read 2026-12-01): `gpt-6.2-astra` and `gpt-6-astra` (most capable, for the most demanding work), `gpt-6.2-sol` (everyday coding at fewer credits than Astra, 500k context; the models page's example configuration) and `gpt-6.1-sol` (close to Astra at lower cost), `gpt-6.1-terra` (fast; UI, vision, computer use), `gpt-6-luna` (most efficient, high-volume focused tasks). Not routed: `gpt-6-sol` (the page gives it no role), the older `gpt-5.6-sol`, `-terra` and `-luna`, and the hidden `gpt-reserve` and `codex-auto-review`. Effort `low`…`max`, plus `ultra`, which fans out to subagents by itself. Codex's own default effort is `low` for most Sol, Astra and Terra models, so always pass `-c model_reasoning_effort=<level>`.
+- Benchmarks (BenchLM, 2026-12-06): `gpt-6.2-astra` coding 88.3, agentic 92.7, multimodal grounded 90.8 (first); `gpt-6.2-sol` coding 80.9 (agentic 86.6), below Sonnet 5.5 (86.3) and above Antigravity's Hydrogen (78.2): it stays the strong-tier and review default for its quota and price ($2/$10 per million tokens, a quarter of Astra's), and work that needs more goes to level 4-5 cells or another family.
 - Weak spot: Luna often fails to disclose a broken tool in OpenAI's own tests. Keep it off work where a silent tool failure would pass unnoticed.
 - Quota: per model per 5 hours on Plus and Business, and Astra runs out roughly ten times sooner than Luna. There is no headless quota query: a `turn.failed` or `error` event in `--json` output, or a usage-limit message in the log, means `quota`.
 
@@ -53,6 +56,7 @@ Recheck: `codex debug models`, `codex exec --help`, and the [models page](https:
 Recheck: `agy models`, `agy --help`, and `agy -p /usage --output-format json`.
 
 - Models (agy 1.5.20, [models page](https://antigravity.google/docs/models) and the [Hydrogen announcement](https://antigravity.google/blog/gemini-4-hydrogen-in-google-antigravity), read 2026-12-01): `gemini-4-neon-{low,medium,high,xhigh}` (the default, deepest reasoning) and `gemini-4-carbon-{low,medium,high}` (frontier reasoning); `gemini-4-hydrogen-{low,medium,high,xhigh}` (fast everyday coding and the default executor, on every plan, scoring at Argon's level); `gemini-4-argon-{low,medium,high}`, `gemini-3.8-flash-{low,medium,high}` and `gpt-oss-120b-medium`, which Google removed on 30/11/2026 although `agy models` 1.5.20 still lists them (never routed); the `gemini-pro-orchestrator` models (`gemini-pro-orchestrator` with a Carbon planner, `-neon`, `-argon`), which pair a planner that plans and reviews with Hydrogen as executor, used for level 4 and 5 implementation (they set their own effort); and Anthropic models served through Antigravity (`claude-opus-5-5-*`, `claude-sonnet-5-5-*`, on paid plans; their tier through Antigravity is unverified). The suffix and `--effort` set the same level.
+- Frontier choice (BenchLM, 2026-12-06): Neon first for general work (agentic 92.3 against Carbon's 88.9, reasoning 93.9 against 89.1, coding 91.6 against 91.8); Carbon for vision-grounded and UI work (multimodal grounded 85.7 against 82.6) and security, where BenchLM puts it first on cybersecurity (90.9, an estimate, not a supported score). The matrix cells below are unchanged by this note.
 - Strengths: 1M context on Hydrogen with image, video, audio and PDF input: inputs above 512K tokens, long logs, recordings and large documents go to Hydrogen; Neon's context in Antigravity is 512K (unverified against the API page, which says 1M). Hydrogen `low` is the cheapest model for trivial work.
 - Weak spots: terminal-heavy work (third-party reports put Gemini behind Opus 5.5). Headless runs soft-deny every shell command outside the allow-rules.
 - Quota: separate pools for the Gemini models and for the Claude and GPT models (the plugin's quota reader still names an Argon pool from before the removal); each pool has a 5-hour and a weekly limit. `/usage` in JSON gives `remaining_fraction` and `reset_time` per bucket. One empty pool leaves the others usable.
