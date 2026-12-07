@@ -45,8 +45,11 @@ SETUP_RETIRED = {"fnl-" + old: "/setup " + new for old, new in (
 # They stay only in the changelog, the specs, the upgrade notes, code that maps old names and a line saying "removed in 0.4.0".
 REMOVED_SKILLS = ("ask", "brb", "gtg", "pause", "restore-point", "session-hygiene")
 REMOVED_ALLOWED = ("CHANGELOG.md", "skills/update/references/upgrades.json")
-REMOVED_USE = re.compile(r"(?:`|(?<![\w.-])[/$]|skills/|finolabs-vibecode:)(" + "|".join(
-    re.escape(name) for name in REMOVED_SKILLS) + r")(?:`|(?![\w.-]))")
+# A name used as code, a command or a skill path (sentence punctuation may follow, a longer name or a file suffix may
+# not, so `pause.py` passes), or a removed skill's help page path.
+REMOVED_NAMES = "(" + "|".join(re.escape(name) for name in REMOVED_SKILLS) + ")"
+REMOVED_USE = re.compile(r"(?:`|(?<![\w.-])[/$]|skills/|finolabs-vibecode:)" + REMOVED_NAMES + r"(?:`|(?![\w-]|\.\w))"
+                         r"|references/skills/" + REMOVED_NAMES + r"\.md")
 SETUP_HISTORY = {
     "docs/specs/agent-roles.md", "docs/specs/agent-scan-and-consolidation.md",
     "docs/specs/release-0.1.8.md", "docs/specs/setup-restructure.md",
@@ -328,7 +331,7 @@ def check_skill_inventory(root, problems):
             if (not relative.startswith(("tests/", "docs/specs/")) and not relative.endswith(".py")
                     and relative not in REMOVED_ALLOWED):
                 for found in ([] if "removed in 0.4.0" in line else REMOVED_USE.finditer(line)):
-                    problems.append(f"{relative}:{n}: removed skill name {found.group(1)}")
+                    problems.append(f"{relative}:{n}: removed skill name {found.group(1) or found.group(2)}")
             if not relative.startswith("tests/"):
                 for old, new in SETUP_RETIRED.items():
                     if not re.search(r"(?<![\w-])" + re.escape(old) + r"(?![\w-])", line):

@@ -182,6 +182,28 @@ class CheckReferencesTest(unittest.TestCase):
                 self.assertTrue(module.REMOVED_USE.search("Use `" + name + "` here."))
                 self.assertTrue(module.REMOVED_USE.search("Run /" + name + " first."))
                 self.assertFalse(module.REMOVED_USE.search("Use `" + name + "-later` or " + name + " in prose."))
+                self.assertTrue(module.REMOVED_USE.search("Run /finolabs-vibecode:" + name + "."))
+                self.assertTrue(module.REMOVED_USE.search("Then type /" + name + ", or $" + name + "!"))
+                self.assertTrue(module.REMOVED_USE.search("See `skills/help/references/skills/" + name + ".md`."))
+                self.assertFalse(module.REMOVED_USE.search("Keep `" + name + ".py` and scripts/" + name + ".py; see "
+                                                           "example.com/" + name + " or the " + name + "d run."))
+
+    def test_removed_command_before_punctuation_and_help_page_path_are_refused(self):
+        path = self.root / "skills/advisor/SKILL.md"
+        path.write_text(path.read_text() + "\nRun /finolabs-vibecode:pause.\n"
+                        "Read `skills/help/references/skills/restore-point.md` first.\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("SKILL.md:", result.stdout)
+        self.assertIn("removed skill name pause", result.stdout)
+        self.assertIn("removed skill name restore-point", result.stdout)
+
+    def test_ordinary_prose_with_removed_words_passes(self):
+        path = self.root / "skills/advisor/SKILL.md"
+        path.write_text(path.read_text() + "\nAsk before you pause. Run `pause.py start` from scripts/pause.py, "
+                        "then ask/answer; see https://example.com/ask and a restore-point-like snapshot.\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_each_removed_skill_folder_is_refused(self):
         for name in REMOVED:
