@@ -129,7 +129,9 @@ When requested, `verify_claim.py --requests-out` also writes an owner-only local
 
 ## Restore points
 
-The restore point skill was removed in 0.4.0 and the plugin no longer writes `refs/finolabs/restore/`. Snapshots it made earlier stay in each repository's git object store, with the same contents as before (tracked and non-ignored untracked files, which can include `.env`), until you delete them: `git for-each-ref refs/finolabs/restore/` lists them and `git update-ref -d <ref>` removes one. Never push `refs/finolabs/*`.
+The restore point skill was removed in 0.4.0 and the plugin no longer writes `refs/finolabs/restore/`. Snapshots it made earlier stay in each repository's git object store, with the same contents as before (tracked and non-ignored untracked files, which can include `.env`). The private ref never isolated those objects from someone who can read or copy the repository; mirror clones and bundles can carry them. Never push `refs/finolabs/*`.
+
+Cleanup is your own action on the exact refs you choose; the plugin runs nothing. `git for-each-ref refs/finolabs/restore/` lists them. Plain Git runs configured hooks, so `git update-ref -d <ref>` can start a `reference-transaction` hook from the repository's hooks folder or `core.hooksPath`. Where your local policy allows it, `git -c core.hooksPath=/dev/null update-ref -d <ref>` deletes the ref with hooks off for that one command and changes no configuration; otherwise follow your trusted procedure for that repository. Deleting a ref removes only the reference: the snapshot objects stay in the object store, and reflogs, clones, mirrors and bundles already made keep their copies. The plugin does not prune objects, and metrics purge does not touch refs or objects.
 
 ## Update check
 

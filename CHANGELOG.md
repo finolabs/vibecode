@@ -9,7 +9,7 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 ### Removed
 
 - **Breaking.** The aliases `ask`, `brb`, `gtg` and `session-hygiene` are gone, with no alias: type `help`, `afk` and `tidy`. `/setup doctor` lists instruction files that still name them, and `check-references.py` refuses them on current surfaces.
-- **Breaking.** The `pause` and `restore-point` skills are gone. `heavy_run.py` still honours a pause marker, which `pause.py start` and `pause.py resume` in the `delegate` scripts write. The plugin no longer writes `refs/finolabs/restore/`; snapshots saved earlier stay in each repository until you delete them (`PRIVACY.md`, "Restore points").
+- **Breaking.** The `pause` and `restore-point` skills are gone. `heavy_run.py` still honours a pause marker, which `pause.py start` and `pause.py resume` in the `delegate` scripts write. The plugin no longer writes `refs/finolabs/restore/`; snapshots saved earlier stay in each repository, and deleting their refs does not erase the objects or copies already made; `PRIVACY.md` ("Restore points") gives a cleanup that skips Git hooks.
 - Usage metrics no longer list the removed skills; events recorded before keep their names and the dashboard still reads them.
 
 ### Changed

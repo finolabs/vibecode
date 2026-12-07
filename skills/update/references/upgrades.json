@@ -808,7 +808,12 @@
         {
           "id": "0.4.0/removed-restore-point",
           "kind": "removed",
-          "text": "restore-point was removed. Points saved earlier stay under refs/finolabs/restore/ until you delete them (git for-each-ref lists, git update-ref -d removes). Never push refs/finolabs/*."
+          "text": "restore-point was removed. Earlier points stay under refs/finolabs/restore/ (git for-each-ref lists them); clones, mirrors and bundles can carry them. Never push refs/finolabs/*."
+        },
+        {
+          "id": "0.4.0/restore-point-cleanup",
+          "kind": "info",
+          "text": "Plain git update-ref -d runs configured hooks; where policy allows, git -c core.hooksPath=/dev/null update-ref -d <ref> skips them. It deletes the ref only: objects and copies already made stay."
         }
       ]
     }

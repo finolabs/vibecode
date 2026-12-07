@@ -208,6 +208,18 @@ class NotesSchemaTest(unittest.TestCase):
         for phrase in ('/setup afk', 'account', 'this repository', 'want different'):
             self.assertIn(phrase, items['0.2.6/afk-scope']['text'])
 
+    def test_040_restore_point_cleanup_warns_about_hooks_and_retained_objects(self):
+        items = {item['id']: item for entry in u.parse_notes(json.loads(NOTES.read_text()))
+                 for item in entry['items']}
+        text = items['0.4.0/removed-restore-point']['text'] + ' ' + items['0.4.0/restore-point-cleanup']['text']
+        for phrase in ('git -c core.hooksPath=/dev/null update-ref -d', 'hooks', 'objects', 'mirrors', 'bundles',
+                       'Never push refs/finolabs/*'):
+            self.assertIn(phrase, text)
+        privacy = (ROOT / 'PRIVACY.md').read_text().split('## Restore points', 1)[1].split('\n## ', 1)[0]
+        for phrase in ('git -c core.hooksPath=/dev/null update-ref -d', 'configured hooks', 'only the reference',
+                       'objects', 'mirror clones and bundles', 'metrics purge', 'Never push `refs/finolabs/*`'):
+            self.assertIn(phrase, privacy)
+
     def test_031_names_the_agent_levels_retirement_and_its_conversion(self):
         items = {item['id']: item for entry in u.parse_notes(json.loads(NOTES.read_text()))
                  for item in entry['items']}
