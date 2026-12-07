@@ -62,24 +62,13 @@ class ManifestTest(unittest.TestCase):
         # The fnl- aliases of the renamed skills were removed in 0.3.2 (owner decision, 16/11/2026).
         self.assertEqual(sorted(p.name for p in (ROOT / "skills").glob("fnl-*")), [])
 
-    def test_aliases_load_their_final_target_and_never_call_a_user_only_one_through_the_skill_tool(self):
-        # The Skill tool refuses a skill with disable-model-invocation, so an alias of one tells the agent to read it.
+    def test_no_alias_or_removed_skill_ships(self):
+        # Owner decision 05/12/2026 (docs/specs/advisor-goal-and-verify.md): the four alias names and the unused
+        # pause and restore-point skills were removed in 0.4.0, with no alias.
         aliases = [p.parent.name for p in (ROOT / "skills").glob("*/SKILL.md") if alias_target(p.parent.name)]
-        self.assertTrue({"ask", "brb", "gtg", "session-hygiene"} == set(aliases))
-        for name in aliases:
-            target = alias_target(name)
-            body = (ROOT / "skills" / name / "SKILL.md").read_text().split("---", 2)[2]
-            with self.subTest(alias=name):
-                self.assertIsNone(alias_target(target), "no two-hop alias chains")
-                if user_only(target):
-                    self.assertIn(f"Dependency: `{target}`. `{target}` is user-only (`disable-model-invocation: true`), "
-                                  "so the Skill tool refuses it: read "
-                                  f"`{target}`'s `SKILL.md` in this plugin's skills folder and follow it with the same "
-                                  "arguments; never call the Skill tool for it", body)
-                    self.assertNotIn("Load and follow it", body)
-                else:
-                    self.assertIn(f"Dependency: `{target}`. Load and follow it with the same arguments", body)
-                    self.assertNotIn("user-only", body)
+        self.assertEqual(aliases, [])
+        for gone in ("ask", "brb", "gtg", "session-hygiene", "pause", "restore-point"):
+            self.assertFalse((ROOT / "skills" / gone).exists(), gone)
 
     def test_agents_match_the_folders(self):
         agents = {p.stem for p in (ROOT / "agents").glob("*.md")}
@@ -100,49 +89,11 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(fields["argument-hint"], '"[start [hours]|stop]"')
         self.assertIsNone(alias_target("afk"))
         self.assertIn("scripts/afk.py", body)
-        # The old name is dropped, with no alias; brb loads afk.
-        for gone in ("autopilot", "fnl-autopilot", "fnl-afk", "fnl-brb"):
+        # The old names are dropped, with no alias.
+        for gone in ("autopilot", "fnl-autopilot", "fnl-afk", "fnl-brb", "brb"):
             self.assertFalse((ROOT / "skills" / gone / "SKILL.md").exists(), gone)
-        self.assertEqual(alias_target("brb"), "afk")
 
-    def test_session_hygiene_is_a_user_only_thin_alias_of_tidy(self):
-        main = (ROOT / "skills/tidy/SKILL.md").read_text().split("---", 2)[1]
-        self.assertIn("\nname: tidy\n", main)
-        self.assertNotIn("disable-model-invocation", main)
-        for alias in ("session-hygiene",):
-            with self.subTest(alias=alias):
-                self.assertTrue(user_only(alias))
-                self.assertEqual(alias_target(alias), "tidy")
-                body = (ROOT / "skills" / alias / "SKILL.md").read_text().split("---", 2)[2]
-                self.assertIn("Dependency: `tidy`. Load and follow it with the same arguments", body)
-
-    def test_gtg_is_a_user_only_thin_alias_of_pause(self):
-        main = ROOT / "skills/pause/SKILL.md"
-        alias = ROOT / "skills/gtg/SKILL.md"
-        fields = {}
-        for path in (main, alias):
-            _, frontmatter, body = path.read_text().split("---", 2)
-            fields[path.parent.name] = dict(line.split(": ", 1) for line in frontmatter.strip().splitlines())
-            self.assertEqual(fields[path.parent.name]["name"], path.parent.name)
-            self.assertEqual(fields[path.parent.name]["disable-model-invocation"], "true")
-        self.assertEqual(fields["pause"]["argument-hint"], fields["gtg"]["argument-hint"])
-        self.assertLess(len(main.read_text().splitlines()), 70)
-        self.assertIn("Dependency: `pause`", alias.read_text())
-
-    def test_ask_is_a_user_only_thin_alias_of_help(self):
-        main = ROOT / "skills/help/SKILL.md"
-        alias = ROOT / "skills/ask/SKILL.md"
-        fields = {}
-        for path in (main, alias):
-            _, frontmatter, _ = path.read_text().split("---", 2)
-            fields[path.parent.name] = dict(line.split(": ", 1) for line in frontmatter.strip().splitlines())
-            self.assertEqual(fields[path.parent.name]["name"], path.parent.name)
-            self.assertEqual(fields[path.parent.name]["disable-model-invocation"], "true")
-        body = alias.read_text().split("---", 2)[2]
-        self.assertIn("Dependency: `help`", body)
-        self.assertIn("This alias holds no rules of its own.", body)
-        self.assertFalse((alias.parent / "references").exists())
-        self.assertIn("answers questions about this plugin", fields["help"]["description"])
+    def test_help_has_no_older_name_in_the_readme_intro(self):
         intro = (ROOT / "README.md").read_text().split("## Skills", 1)[0]
         for spelled in ("`ask`", "/ask", "$ask"):
             self.assertNotIn(spelled, intro)
@@ -154,9 +105,9 @@ class ManifestTest(unittest.TestCase):
         self.assertIn("name: checks", main)
         self.assertNotIn("disable-model-invocation", main)
 
-    def test_new_alias_and_pause_descriptions_are_valid_yaml_scalars(self):
+    def test_afk_and_help_descriptions_are_valid_yaml_scalars(self):
         # A plain YAML scalar cannot contain ": "; the unquoted descriptions that already ship are older.
-        for name in ("afk", "gtg", "pause", "help", "ask"):
+        for name in ("afk", "help"):
             text = (ROOT / "skills" / name / "SKILL.md").read_text()
             line = next(l for l in text.split("---", 2)[1].splitlines() if l.startswith("description: "))
             value = line[len("description: "):]

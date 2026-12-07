@@ -1,6 +1,6 @@
 # tidy
 
-Typed by the user, or loaded by the agent when the task matches. `session-hygiene` is its older name.
+Typed by the user, or loaded by the agent when the task matches.
 
 **What it does.** Keeps sessions healthy: names and renames sessions, watches context pressure, saves handovers before a compaction or a fresh session, and remembers or recalls decisions, lessons and project state in one shared knowledge base. It reports and prepares; it never runs a compaction itself.
 

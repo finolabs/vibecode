@@ -124,8 +124,8 @@ class SessionStartTest(SyntheticStateTest):
                            if not p.parent.name.startswith("fnl-")
                            and "\ndisable-model-invocation: true\n" in p.read_text().split("---", 2)[1])
         self.assertEqual(sorted(hook.USER_ONLY), user_only)
-        # The session-hygiene alias of tidy is user-only; autopilot is gone, afk holds the away skill.
-        self.assertIn("session-hygiene", hook.USER_ONLY)
+        # The aliases were removed in 0.4.0; autopilot is gone, afk holds the away skill.
+        self.assertNotIn("session-hygiene", hook.USER_ONLY)
         self.assertNotIn("tidy", hook.USER_ONLY)
         self.assertNotIn("autopilot", hook.USER_ONLY)
         for routing in ("on", "off"):
