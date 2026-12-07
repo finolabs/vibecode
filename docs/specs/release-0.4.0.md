@@ -73,7 +73,7 @@ Each verification case states that its expected install alias, model and effort,
 | 3. Code review | `review.code` level 3 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `codexalt gpt-6.2-sol medium`, independent candidate eligible, author is `claudealt`) | to be recorded | pending |
 | 4. Security review | `review.security` level 3 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `codexalt gpt-6.2-sol medium`, independent candidate eligible, author is `claudealt`) | to be recorded | pending |
 | 5. Standard advisor | `advisor` level 2 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `codexalt gpt-6.2-sol medium`, advisor candidate eligible, coordinator is `claudealt`) | to be recorded | pending |
-| 6. Choose-mode advisor | `advisor.choose` level 4 | Point to `docs/specs/decision-matrix.md` §J3 named case (level-4 choose tuple `codexalt gpt-6.2-sol medium`, never Sol at `high`; retry answers next distinct eligible tuple) | to be recorded | pending |
+| 6. Choose-mode advisor | `advisor.choose` level 4 | Expected alias, model, effort, eligibility and quota for `advisor.choose` at level 4, read from the owner's converted matrix and recorded before the run. The controlled retry follows the named case in `docs/specs/decision-matrix.md` §J3. | to be recorded | pending |
 | 7. Planning | `plan` level 5 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `claudealt claude-opus-5-5 high`, plan candidate eligible, full quota) | to be recorded | pending |
 
 ### B. Applying Anthropic's published vibe-coding lessons
@@ -116,10 +116,10 @@ Measure the token overhead introduced by the plugin across host environments and
 
 ### D. Review rounds, first slice
 
-Under the settled owner decisions of 08/12/2026 ("Base movement between rounds" and "Workflow-integrity control"), maker family and design reviews move to their own specs. Whether Pillar D ships in 0.4.0 or slips to a subsequent release is governed by open question O4. It lowers review cost for the other pillars, so it goes first. It is included in 0.4.0 only if its spec merges and its code passes before the scope freeze, and it does not ship in part.
+Under the settled owner decisions of 08/12/2026 ("Base movement between rounds" and "Workflow-integrity control"), maker family and design reviews move to their own specs. Whether Pillar D ships in 0.4.0 or slips to a subsequent release is governed by open question O4. It lowers review cost for the other pillars, so it goes first. At the scope freeze, O4 decides whether the release holds for Pillar D or defers it to a later release.
 
 #### Acceptance criteria
-- [ ] All acceptance criteria and tests of `docs/specs/review-rounds.md` pass as merged before the scope freeze, including the finding-id reconciliation tests (a wrong id with a matching count is rejected).
+- [ ] If O4 holds the release, every acceptance criterion and test of `docs/specs/review-rounds.md` as merged (including the finding-id reconciliation tests) must pass before tagging, even when that is after the freeze; if O4 defers it, Pillar D ships in no part of 0.4.0.
   - *Checked by:* git history on `origin/main` and the automated test suite specified in `docs/specs/review-rounds.md` §12.
 
 ## Scope freeze
@@ -164,7 +164,7 @@ Executed after creating and pushing the tag `v0.4.0` on the default branch (`ski
 - [ ] **Authorized GitHub release:** With explicit owner authority, publish the GitHub release for `v0.4.0` with release body taken from the dated `[0.4.0]` changelog section (`skills/versioning/SKILL.md:49, 56`).
 - [ ] **Three-host tag install verification:** Clean direct install from the published `v0.4.0` tag on Claude Code, Codex, and Antigravity, verifying each host loads the tagged release; direct tag installs run separately from the catalog upgrade.
 - [ ] **Catalog follow-up and metadata sync:** With explicit owner authority, open the follow-up pull request in the catalog repository (`finolabs/plugins`), updating pinned tag `ref` to `v0.4.0` and syncing name, description, and keywords with default-branch manifests (`skills/versioning/SKILL.md:51`). Open separate follow-up PR on main bumping manifests to `0.4.1-dev` (`skills/versioning/SKILL.md:27`).
-- [ ] **Real upgrade verification:** Verified real upgrade from `v0.3.7` to `v0.4.0` via `/update`. The real upgrade proof runs only after the GitHub release, and on Claude Code and Codex only after its catalog prerequisites have landed (`skills/update/references/onboarding.md:28–32` and `hosts.md:9, 22`); until the owner-authorized catalog pull request lands, the official upgrade proof stays pending. Verifies that `skills/update/references/upgrades.json` entry is presented and applied.
+- [ ] **Real upgrade verification:** Verified real upgrade from `v0.3.7` to `v0.4.0` via `/update`. The real upgrade proof runs only after the GitHub release (`skills/update/references/onboarding.md:28–32` and `hosts.md:9, 22`). Antigravity's official upgrade proof may run once the GitHub release is published, without waiting for the catalog pull request, and on Claude Code and Codex the proof stays pending until the owner-authorized catalog pull request lands. Verifies that `skills/update/references/upgrades.json` entry is presented and applied.
 - [ ] **Session wrap:** Invoke `tidy` to record release decisions and lessons (`skills/versioning/SKILL.md:52`).
 
 ## Drift review
