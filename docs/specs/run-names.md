@@ -1,6 +1,6 @@
 # Run names: the label a delegated run carries, enforced
 
-Status: accepted; owner decision 07/12/2026. This pull request records the rule (the fifteenth scoped exception in `CLAUDE.md`, the eighth that may deny), this spec and the `PRIVACY.md` section "Run-name gate". No code lands before it is merged; parts A to C are the scope of the code pull request.
+Status: accepted; owner decision 07/12/2026. This pull request records the rule (the fifteenth scoped exception in `CLAUDE.md`, the eighth that may deny or stop work), this spec and the `PRIVACY.md` section "Run-name gate". No code lands before it is merged; parts A to D are the scope of the code pull request.
 
 ## Why
 
@@ -8,14 +8,14 @@ A delegated run must carry the label `ledger.py start` builds (`<runner>: <proje
 
 ## Owner decision (07/12/2026)
 
-- `ledger.py start` prints everything the coordinator needs on stdout: the id, the label, a slug and the log prefix.
+- `ledger.py start` gives the coordinator everything it needs: the id, the label, a slug and the log prefix.
 - `delegate_env.py` puts the label into the `claude -p` name flag itself.
 - On Claude Code, a `PreToolUse` hook denies a dispatch whose Bash `description` or stdout log name does not match the ledger record. On by default, off with `FNL_RUN_NAME_GATE=off`.
 - Codex and Antigravity coordinators are not covered by the hook; parts A and B still apply to every coordinator.
 
 ## A. `ledger.py start` output
 
-After the id, which stays the first line of stdout, `start` prints three more lines on stdout:
+Stdout stays the id alone by default: tests and callers take its whole value as the id (`tests/test_ledger.py`, `tests/test_ledger_worktree_clean.py`, and callers outside this repository that cannot be traced). A new option, `--details`, prints three more lines after the id:
 
 ```text
 d20261207-101500-a1b2
@@ -24,75 +24,121 @@ slug: pr-7-code-review
 log: /abs/main-checkout/.finolabs/logs/d20261207-101500-a1b2-pr-7-code-review
 ```
 
-- `label:` is `run_label(agent, model, project, task)`, unchanged. The existing stderr `label:` line stays for compatibility.
+- Without `--details` stdout and stderr are unchanged; the existing stderr `label:` line stays in both modes.
+- `label:` is `run_label(agent, model, project, task)`, unchanged.
 - `slug:` is derived from `--task`: lowercased, every run of characters outside `a-z0-9` replaced by one `-`, leading and trailing `-` removed, cut to 40 characters and stripped of a trailing `-` again; an empty result becomes `run`. It is ASCII only, as `tidy` "Titles" requires.
-- `log:` is the prefix for the run's files: `<prefix>.json`, `<prefix>.err` and `<prefix>.log`. The folder is the main checkout's `.finolabs/logs/`, the run-log folder `log_scan.run_log_folders` already accepts (resolved from `--checkout`, else the working folder, through git's common dir). When no main checkout resolves, `start` prints no `log:` line; the gate's log check does not need the folder (part C).
-- The start record gains one field, `slug`, so the gate can rebuild the label and the log file name from the record alone. No path is stored in the ledger.
-- Consumers: every caller that takes the whole of `start`'s stdout as the id (tests, docs and scripts) is traced and made to take the first line. `references/loop.md` step 4 and `host-template.md` change from "copy the stderr label" to "copy the `label:` and `log:` lines", and the headless templates write the printed prefix literally in their redirects.
+- `log:` is the stem of the run's files. The stdout file is `<stem>.json` for a Claude Code or Antigravity run with JSON output and `<stem>.log` for any other run; stderr goes to `<stem>.err` or follows stdout with `2>&1`. The folder is the main checkout's `.finolabs/logs/` (resolved from `--checkout`, else the working folder, through git's common dir), one of the folders `log_scan.run_log_folders` accepts. When no main checkout resolves, `start` prints no `log:` line.
+- The start record gains two fields: `slug`, and `log`, a boolean that is true only when a `log:` line could be printed and the canonical host config records the migration line of part D. No path is stored in the ledger.
+- Docs and templates: `references/loop.md` step 4, `host-template.md` and `agents/claude-code.md` change from "copy the stderr label" to "run `start --details` and copy the `label:` and `log:` lines", and every headless form writes the printed stem literally in its stdout redirect (`> "<log stem>.json"`), never through a shell variable, so the gate can compare it.
 
 ## B. `delegate_env.py` name flag
 
-- Applies when `FNL_DISPATCH_ID` holds a well-formed id (`d<YYYYMMDD>-<HHMMSS>-<4 hex>`) with an open start record (a `start` line and no `finish` or `ended` line for that id) and the child is a `claude -p` run (`--family claude`, after the hard-cap wrapper the executable's base name is `claude` and `-p` or `--print` is present).
-- With no `-n` or `--name` in the child's argv, it inserts the two words `-n` and `<label>` right after the executable, before every other argument.
-- With `-n`/`--name` already present and equal to the label, it leaves the argv as is. With a different value, it refuses the run before starting anything, with one fixed line (`delegate_env: refused: the run name differs from the ledger label`), exit 64, and records no `ended` line.
-- Without a valid id, an open record or a readable ledger, it changes nothing (the run starts as today).
+- Applies when `FNL_DISPATCH_ID` holds a well-formed id (`d<YYYYMMDD>-<HHMMSS>-<4 hex>`) with an open start record (a `start` line and no `finish` or `ended` line for that id), `--family claude`, and the child, after the hard-cap wrapper, is one of these launch forms:
+  1. Direct: the executable's base name is `claude`.
+  2. Declared program: the executable's base name equals a `claude<suffix>` command declared in `## Assignment matrix` of the canonical host config (for example `claudealt`).
+  3. Declared shell function: exactly `<absolute zsh> -ic '<name> "$@"' <name> <arguments>`, the form `agents/claude-code.md` prescribes, where `<name>` is a declared `claude<suffix>` command.
+- The Claude arguments are the words after the executable (forms 1 and 2) or after the repeated `<name>` (form 3). They are read only up to the first `--`, with a fixed table of the options that take a value (`--model`, `--effort`, `--output-format`, `--max-turns`, `--max-budget-usd`, `--allowedTools`, `--permission-mode`, `--settings`, `-n`, `--name`, and the others the code pull request lists from `claude --help`); the word after such an option is its value and is never read as a flag, and the prompt is one positional word. `-p` or `--print` must be present as a flag. An option outside the table means the arguments cannot be read with certainty, and nothing changes.
+- With no `-n`, `--name` or `--name=<value>`, it inserts the two words `-n` and `<label>` at the start of the Claude arguments (in form 3, right after the repeated `<name>`, so they become the function's first arguments).
+- With a name already present and equal to the label, it leaves the argv as is. With a different value, it refuses the run before starting anything, with one fixed line (`delegate_env: refused: the run name differs from the ledger label`), exit 64, and records no `ended` line.
+- Any other launch form (an undeclared command, another wrapper, a function form that differs by one word) changes nothing and keeps the manual naming contract: the coordinator passes `-n "<label>"` itself (agent judgment, advisory). The gate still checks its description and log name.
+- Without a valid id, an open record, a readable ledger or a readable host config (for forms 2 and 3), it changes nothing (the run starts as today).
 - Codex and Antigravity have no name flag; nothing changes for them. The shared sandbox wraps the argv after this insertion.
 
 ## C. The run-name gate (Claude Code only)
 
-A `PreToolUse` hook on the `Bash` tool, in its own group of the Claude Code manifest (`python3 -I scripts/run_name_gate.py; exit 0`), never in the metrics group. On by default; `FNL_RUN_NAME_GATE=off` disables it.
+A `PreToolUse` hook on the `Bash` tool, in its own group of the Claude Code manifest, never in the metrics group. On by default; `FNL_RUN_NAME_GATE=off` disables it.
+
+### Launch
+
+- The script is named by an absolute path under the plugin root, `"${CLAUDE_PLUGIN_ROOT}/scripts/run_name_gate.py"`, quoted, as the neighbouring gates name theirs (`.claude-plugin/hooks.json`, the auto gate and away gate entries); never by a relative path, which the host would resolve from the session's working folder.
+- The interpreter is never looked up through `PATH`, which project settings can change. The command tries a fixed list of absolute paths in order (`/opt/homebrew/bin/python3`, `/usr/local/bin/python3`, then `/usr/bin/python3`, the last on macOS only when the Command Line Tools are installed, so the system stub never prompts) and runs the first executable one with `-I`. If none is found the hook does not run, which is no decision.
+- The hook uses the host's exec form (an argument array, no shell) where the supported Claude Code version accepts it; otherwise the shell form the neighbouring hooks use, with every expansion quoted, stderr sent to `/dev/null` and `exit 0`.
+- At start the script checks that its own real path lies inside the real path of `CLAUDE_PLUGIN_ROOT`; otherwise it exits with no decision.
 
 ### When it denies
 
 It may deny one Bash call only when all of these hold:
 
-1. The hook input's `tool_input.command` holds exactly one distinct `FNL_DISPATCH_ID=<id>` assignment (the value bare or in one pair of quotes) with a well-formed id.
-2. The command runs `delegate_env.py`: a word whose base name is `delegate_env.py`, outside quotes.
+1. The hook input's `tool_input.command` parses within the grammar below and holds exactly one dispatch: one simple command that runs `delegate_env.py`.
+2. That simple command carries exactly one prefix assignment `FNL_DISPATCH_ID=<id>` (the value bare or in one pair of quotes) with a well-formed id.
 3. The ledger holds an open start record for that id (as in part B).
-4. Either the call's `tool_input.description` is not exactly the label rebuilt from that record (`run_label` of its `agent`, `model`, `project` and `task`), a missing description included; or the record has a `slug` and the command's stdout redirect target fails the log check: its parent folder must end in `.finolabs/logs` and its base name must start with `<id>-<slug>` (the last two parts of the printed `log:` prefix, so the gate needs no checkout path).
+4. `tool_input.description` is present and is a string.
+5. Either the description is not exactly the label rebuilt from that record (`run_label` of its `agent`, `model`, `project` and `task`); or the record has `slug` and `log: true`, and the dispatch's effective stdout fails the log check below.
 
-The stdout redirect target is the word after the last `>` or `>>` (or `1>`, `1>>`, `&>`) outside quotes, with one pair of surrounding quotes removed; `2>`, a duplication such as `2>&1` or `>&2`, and `<` are not stdout redirects. A target that holds `$`, `` ` ``, `~` or `*` cannot be compared with certainty, so the log check passes. A command with no stdout redirect fails the log check, because the run then has no log file to name. A start record without `slug` (written before the code pull request) gets the description check only.
+### The command grammar
+
+The gate reads the command lexically and never expands, evaluates or runs any part of it.
+
+- **Words and quotes.** Single quotes, double quotes, backslash escapes, and `$(...)` and backticks as balanced units inside a word (so `"$(cat "$B")"` is one argument word). An unclosed quote or unbalanced substitution is no decision.
+- **Simple commands.** The command splits into simple commands at unquoted `;`, `&&`, `||`, `&`, `|` and newlines. Setup statements before the dispatch and epilogue statements after it are other simple commands; their redirects never count for the dispatch.
+- **The dispatch.** A simple command whose words are: prefix assignments, then an interpreter word (base name `python3` or `python`, bare, absolute or quoted) with its options, then a script word whose base name is `delegate_env.py` (bare or quoted, so a quoted path with spaces counts). A `delegate_env.py` word in any other position, two dispatches, or a dispatch inside a subshell `( )`, a brace group `{ }`, a compound statement (`if`, `while`, `for`, `case`), a function body, a here-document, `eval`, `exec`, `sh -c` or `zsh -c` text is no decision. The shell-function form of part B is not affected: there the dispatch is the `delegate_env.py` command itself, and the `zsh -ic` text is one of its argument words.
+- **Effective stdout.** Only the dispatch's own redirect words count, applied left to right while tracking file descriptors 1 and 2, as the shell does: `>f`, `1>f`, `>>f`, `1>>f`, `&>f` and `>&f` (a non-digit `f`) send stdout to `f`; `2>f` and `2>>f` send stderr to `f`; `2>&1` copies stdout's target to stderr; `>&2` and `1>&2` copy stderr's current target to stdout. So `> f 2>&1` and `2>&1 > f` both log stdout to `f`, and `2> e >&2` logs stdout to `e`. A redirect of another file descriptor into fd 1 or 2, a `<>` or `>|` on them, or a dispatch that is not the last element of a pipeline (its stdout then goes to the pipe) is no decision for the log check.
+
+### The log check
+
+A lexical naming check, not scanner eligibility:
+
+- The target word, with one pair of surrounding quotes removed, must have the parent folder's last two components exactly `.finolabs/logs` and a base name exactly `<id>-<slug>.json` or `<id>-<slug>.log`; a longer slug or another suffix fails.
+- A target that holds `$`, `` ` ``, `~`, `*`, `?` or `[` cannot be compared with certainty: the log check makes no decision, and only the description is enforced for that call. This is partial enforcement, accepted so the gate never evaluates shell text; the templates write the stem literally (part A).
+- A dispatch with no stdout redirect fails the log check when the record has `log: true`, because the run then has no log file to name. When the record has `log: false` (no main checkout resolved, or the host config not yet migrated, part D) or no `slug` (written before the code pull request), only the description is checked.
+- Whether the folder is one the finish scan accepts (`log_scan.log_root` compares the full parent with the current, named and main checkout roots) needs checkout paths the hook does not read. That check stays with the existing path-aware consumer: `ledger.py finish` and the log scan refuse a log outside their roots, as today.
 
 ### What it never does
 
-- The command is matched in memory only. Its text is never stored, logged, printed or sent; the denial holds no part of it.
+- The command is matched in memory only. Its text is never stored, logged, printed or sent; the denial holds no part of it. Redirect targets are data only: the gate never opens, stats or resolves them.
 - It never edits or runs the command, never denies another tool, a prompt, a session start or the user's own stop, records no metrics event and sends nothing anywhere.
+- It never returns `permissionDecision: "allow"`, which could skip the host's own permission prompt. Every path except a denial prints nothing.
 
 ### The denial
 
-One fixed message followed by the expected label and log file name, both built from ledger fields:
+One structured `PreToolUse` response with `permissionDecision: "deny"`, written only after every check has completed. Its reason is one fixed message, followed by the expected label and log file name, built from ledger fields:
 
 ```text
-Run-name gate: a delegated run must carry its ledger label as the Bash description and write its log under the ledger log prefix (delegate references/loop.md step 4). Expected description: <label>. Expected log: .finolabs/logs/<id>-<slug>.
+Run-name gate: a delegated run must carry its ledger label as the Bash description and write its log under the ledger log stem (delegate references/loop.md step 4). Expected description: <label>. Expected log: .finolabs/logs/<id>-<slug>.json or .log.
 ```
 
-When the record has no `slug` the last sentence is left out.
+The label is caller-supplied ledger data, so it is shown only when it is at most 120 characters of printable ASCII; otherwise the reason ends after the fixed sentence. When the record has no `slug` or `log: false`, the last sentence is left out. The host shows the reason to the agent as model context, which the host may keep in its transcript; the plugin controls neither.
 
 ### What it reads and stores
 
-- From the hook input: only `tool_name`, `tool_input.command` and `tool_input.description`.
-- From the ledger (`<data root>/ledger.jsonl`, the canonical data root, opened no-follow, at most its last 4 MiB): only the records of that one id, and from the start record only `agent`, `model`, `project`, `task` and `slug`. No repository file, no git metadata and no other ledger record is read.
-- It stores nothing and writes no file.
+- From the hook input (stdin, at most 64 KiB, else no decision): only `tool_name`, `tool_input.command` and `tool_input.description`.
+- The canonical data root, resolved as `data_root.py` does (which may read the data root's pointer and identity file on a relocated install).
+- The ledger, `<data root>/ledger.jsonl`: opened relative to the owner-checked data root descriptor, no-follow and nonblocking, and read only when the opened file is a regular file owned by the user, not group- or world-writable, with one link, and at most 4 MiB. A larger ledger is no decision; the gate never reads a partial tail. The scan reads every line's bytes to find the records of that one id and keeps only those; from the start record it keeps only `agent`, `model`, `project`, `task`, `slug` and `log`. A malformed line of that id is no decision.
+- No repository file, no git metadata, no host config and no redirect target is read.
+- It stores nothing and writes no file. Its whole decision runs within 1 second, inside the manifest's 5-second limit; when that bound passes it exits with no decision.
 
 ### Failure rule
 
-It allows on any error, a missing, unreadable or oversized ledger, an unresolved data root, an unknown or closed id, malformed hook input, a command it cannot classify with certainty (an unclosed quote, two different ids, an id that is not well formed) and every tool other than `Bash`. It always exits 0.
+No decision (nothing printed, exit 0) on any error, a timeout, a missing, unsafe, unreadable, oversized or malformed ledger, an unresolved data root, an unknown or closed id, malformed or oversized hook input, a missing or non-string `description`, a command it cannot classify with certainty (outside the grammar, two dispatches, two different ids, an id that is not well formed) and every tool other than `Bash`. Errors never print input-bearing text. The host's own handling of a hook that fails to start, times out or prints malformed output must also be no decision; the code pull request verifies this on the supported Claude Code modes and keeps the hook out of the manifest where it cannot establish that.
 
 ### Coverage
 
-Claude Code coordinators only. It does not cover Codex or Antigravity coordinators, a run started by another tool, or a run whose command does not name `delegate_env.py`; those rely on parts A and B and on agent judgment.
+Claude Code coordinators only. It does not cover Codex or Antigravity coordinators, a run started by another tool, or a run whose command does not name `delegate_env.py` within the grammar; those rely on parts A and B and on agent judgment.
+
+## D. Saved host configurations
+
+`setup delegation` writes the host template's headless forms into the canonical host config, which users then edit (`skills/setup/references/features/delegation.md`). Saved Claude Code and Antigravity forms have no stdout redirect today, so the gate's log check must not apply to them until they are migrated.
+
+- **Check.** `setup` Check (`references/check.md`) lists every headless form in `## Claude Code`, `## Codex` and `## Antigravity` of the canonical host config whose dispatch has no literal stdout redirect to `<log stem>.json` or `<log stem>.log`, by section and line, never by content.
+- **Migrate.** `setup delegation` offers, with its own question and a preview of each changed line, to change only the stdout redirect of each listed form: it appends ` > "<log stem>.json"` (or `.log`) or replaces a redirect target that holds a variable, and leaves every other word of the form, a custom command included, as it was. A form it cannot parse with certainty is listed for the user to edit by hand, never rewritten. A backup of the previous file is kept.
+- **Readiness.** When no listed form remains, `setup` writes `- Run log names: migrated (YYYY-MM-DD)` under `## Dispatch marker`. Only then does `ledger.py start` record `log: true`; until then the gate checks the description alone. The hook itself never reads the host config.
+- **A saved form with no redirect** after migration (a form the user edited by hand later) is denied by the log check, with the expected log name, for a record with `log: true`.
 
 ## Tests to write with the code
 
-- `ledger.py start`: stdout holds the id, then `label:`, `slug:` and `log:` lines; stderr keeps `label:`; slug derivation (mixed case, punctuation, Vietnamese letters, over 40 characters, empty); no `log:` line outside a checkout; the record carries `slug` and no path.
-- `delegate_env.py`: `-n "<label>"` inserted for `claude -p` without a name; an equal `-n` kept; a different `-n` or `--name` refused with the fixed line and exit 64; no change for Codex, Antigravity, a missing or malformed id, a closed record or an unreadable ledger.
-- Gate, synthetic payloads in-process with a synthetic ledger: denied for a wrong description, a missing description, a wrong log name, a log outside a `.finolabs/logs` folder and no redirect; allowed for the matching description and target, a target with `$`, a closed or unknown id, two ids, an unclosed quote, a command without `delegate_env.py`, another tool, `FNL_RUN_NAME_GATE=off`, a missing ledger and malformed input. The denial holds the fixed text, label and log name and nothing from the command; the hook writes no file and exits 0 on every path.
-- Manifest: the hook sits in its own group, not in the metrics group, Claude Code manifest only.
+- `ledger.py start`: without `--details`, stdout is the id alone and stderr keeps `label:`; with it, the id then `label:`, `slug:` and `log:` lines; slug derivation (mixed case, punctuation, Vietnamese letters, over 40 characters, empty); no `log:` line outside a checkout; the record carries `slug` and `log` and no path; `log` is false without the migration line. Every traced caller of the id still works through a real downstream call.
+- Scanner round trip: the printed `log:` stem from a linked worktree, with each suffix, is accepted by `log_scan.log_root` with that worktree as the checkout; a correctly named log under an unrelated root's `.finolabs/logs` passes the gate's naming check and is refused by `log_root`.
+- `delegate_env.py`: `-n "<label>"` inserted for the direct form, a capped form (`perl -e 'alarm 5400; exec @ARGV' claude ...`), a declared program (`claudealt`) and the declared shell-function form (after the repeated name); an equal `-n`, `--name` or `--name=` kept; a different one refused with the fixed line and exit 64; a prompt word that reads `-n x` or `--name` after `-p` is not read as a flag; an unknown option, an undeclared `claude<suffix>` and a function form that differs by one word change nothing; no change for Codex (`codex`, `codexalt`), Antigravity, a missing or malformed id, a closed record, an unreadable ledger or host config.
+- Gate grammar fixtures: setup statements before the dispatch and an epilogue with its own redirect after it (`; echo "$T=$?" > other.txt`); a `brief_check.py ... &&` chain; a quoted executable path with spaces; `> f 2>&1`, `2>&1 > f`, `&> f`, `2> e >&2` and `>&2` with stderr not redirected; a dispatch piped to `tee`; a dispatch in a subshell, brace group, `if`, `eval` and `sh -c` text; the part B shell-function form as an argument; two dispatches.
+- Gate decisions, synthetic payloads in-process with a synthetic ledger: denied for a wrong description, a wrong slug, a longer slug, another suffix, a log outside a `.finolabs/logs` folder and no redirect (record with `log: true`); no decision for the matching description and target, a target with `$`, a record with `log: false` or no `slug` and the right description, a missing or non-string description, a closed or unknown id, two ids, an unclosed quote, a command without a dispatch, another tool, `FNL_RUN_NAME_GATE=off`, a missing, symlinked, FIFO, group-writable, hard-linked, oversized or truncated ledger, a malformed record of that id, oversized stdin, a timeout and malformed input. The denial is the structured deny response with the fixed text, a bounded label and the log name and nothing from the command; a label over 120 characters or with non-ASCII characters is left out; no path prints `allow`; the hook writes no file and exits 0 on every path.
+- Manifest and launcher: the hook sits in its own group, not in the metrics group, Claude Code manifest only; its command names the script under `${CLAUDE_PLUGIN_ROOT}` and an absolute interpreter, never `PATH`. Run through the manifest command with the working folder in a temporary repository that holds its own `scripts/run_name_gate.py` and a `python3` in a `PATH` entry, each writing a marker: neither runs, and the plugin's script makes the decision. A script copy outside the plugin root makes no decision. Startup failure, timeout and malformed output of the hook leave the host's normal permission flow.
+- Setup: Check lists unmigrated forms by section and line; migration changes only the redirect, keeps custom commands, refuses an unparsable form, keeps a backup and writes the readiness line only when none remains.
 
 ## Code pull request scope
 
-Parts A to C with their tests; the hook entry in `.claude-plugin/plugin.json` (or its hooks file); `references/loop.md` step 4, `host-template.md`, `agents/claude-code.md` and `tidy` `references/titles.md` updated to the printed lines; `skills/setup/references/check.md` and the help references for the new hook; `CHANGELOG.md`. `PRIVACY.md` already carries the text from this pull request.
+Parts A to D with their tests; the hook entry in `.claude-plugin/hooks.json`; `references/loop.md` step 4, `host-template.md` (literal stdout redirects in every headless form, the Codex form's `-codex.log` renamed to `.log`, the readiness line under `## Dispatch marker`), `agents/claude-code.md` and `tidy` `references/titles.md` updated to the printed lines; the `tidy` skill's "Background runs and agents" paragraph, whose closing sentence changes from advisory to enforced by the gate on Claude Code and by `delegate_env.py`; `skills/setup/references/check.md`, `skills/setup/references/features/delegation.md` and the help references for the new hook and the migration; `CHANGELOG.md`. `PRIVACY.md` already carries the text from this pull request.
 
-## Unverified
+## Verify on the host before shipping
 
-- Whether Claude Code passes `description` to `PreToolUse` for every Bash call, background ones included; a call without it is denied, so a host that drops the field would deny every dispatch until `FNL_RUN_NAME_GATE=off`.
+- Claude Code documents `description` as an optional field of the Bash tool input ([Hooks reference](https://code.claude.com/docs/en/hooks#bash)). A call without it is no decision, so a host that drops it only weakens the gate. The code pull request records a real foreground and background dispatch and whether each carried the field.
+- Whether the supported Claude Code version accepts the exec form for a plugin hook, and how it treats a hook that fails to start, times out or prints malformed output; `FNL_RUN_NAME_GATE=off` and removing the hook must restore dispatching after a restart.
