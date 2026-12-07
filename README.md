@@ -618,7 +618,7 @@ Claude Code and Codex, on by default: the compaction nudge, a `UserPromptSubmit`
 
 ### Who takes which work: an example
 
-[An example assignment matrix](docs/diagrams/assignment-matrix-light.html) ([dark](docs/diagrams/assignment-matrix-dark.html)) shows one configuration, not a rule or a default: rows of work against the agent families, each cell the model and effort that family runs, and whether it is the main choice, a backup or overflow, a specialist, or the coordinator alone. Your own `## Assignment matrix`, written by `/setup delegation`, decides who takes what on your machine.
+[An example assignment matrix](docs/diagrams/assignment-matrix-light.html) ([dark](docs/diagrams/assignment-matrix-dark.html)) shows one configuration, not a rule or a default: rows of work against the agent families, each cell the model and effort that family runs, and whether it is the main choice, a backup or overflow, a specialist, or the coordinator alone. Your own `## Assignment matrix`, written by `/setup delegation`, decides who takes what on your machine. [A worked assignment matrix](docs/assignment-matrix-example.md) shows one user's real section behind such a table, line by line, with what `route_pick.py` prints for a few tasks and where those lines differ from `models.md`.
 
 <p align="center">
   <picture>
