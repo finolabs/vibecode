@@ -18,14 +18,13 @@ Installs of one family whose matrix lines match apart from their roles share new
 replacing the decision of 03/12/2026): among them, the install with the most 5-hour quota left in its fresh cached
 reading goes first, then the one with fewer open dispatches in the ledger, then line order; a missing or stale
 reading sorts after known ones. A role's holder stays first for its role until it is out of quota (or below its weekly
-floor); then the first of those twins takes its place.
+floor); then the first of those twins takes its place. `run_choice.spread` computes that order, which review routing
+reads too.
 It reads the canonical host config, the cached quota status and the canonical ledger, runs no program, reads no
 repository, makes no network call and prints no path. A preference never blocks and never grants anything.
 """
 import argparse
-import json
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -53,7 +52,6 @@ class Pick:
         self.retry = False
         self.limit = MAX_LINES  # one more when a review role's holder moved ahead of a full list
         self.emitted = {}  # agent -> (model, effort, why, reason required), the line each survivor prints
-        self.pinned = set()  # survivors whose line pins the model this work runs
 
 
 def family(agent):
@@ -70,97 +68,8 @@ def reviews_own_family(agent, kind, model, author_model):
     return kind.endswith("-review") and rank is not None and review_route.higher_model(name, model, {name: (rank, True)})
 
 
-def line_of(entry):
-    """A matrix line without its roles: two installs of one family with the same line take the same work."""
-    return json.dumps({key: value for key, value in entry.items() if key != "roles"}, sort_keys=True)
-
-
-def five_hours_left(lines, agent):
-    """The lowest 5-hour remaining percent in this install's own fresh cached reading, or None when unknown."""
-    import quota_probe
-    labels, name = install_labels(agent), family(agent)
-    if labels is None:
-        return None
-    found = None
-    for line in lines:
-        match = quota_probe.READING.fullmatch(line)
-        if not match or match[1] != quota_probe._agent(name) or match[2] not in labels:
-            continue
-        if quota_probe.install_state(match[4], match[3], name) == "unknown":
-            continue  # stale, from the future or unparsable
-        for part in match[4].split("; "):
-            pool = quota_probe.POOL.fullmatch(part)
-            if pool and pool[2] == "5h":
-                found = float(pool[3]) if found is None else min(found, float(pool[3]))
-    return found
-
-
-def spread(result, matrix, quota_lines, open_runs):
-    """Reorder twins (same family, same line apart from roles) among the slots they already hold: most 5-hour quota
-    left first, unknown after known, then fewer open dispatches, then line order. The first survivor stays when it is
-    a role's holder that `run_choice.runs` moved up; when that holder is out, its first twin moves up instead."""
-    order = list(matrix.agents)
-    holder = matrix.roles.get(result.kind) if result.kind == "plan" or result.kind.endswith("-review") else None
-    names = [agent for agent, _ in result.survivors]
-    groups = {}
-    for agent in names:
-        groups.setdefault((family(agent), line_of(matrix.agents[agent])), []).append(agent)
-    dropped = dict(result.drops)
-    out = dropped.get(holder) in ("out of quota", "below weekly floor")
-    if not out and not any(len(group) > 1 for group in groups.values()):
-        return False  # nothing to spread: the ledger is not read
-    counts = open_runs() or {}
-    left = {agent: five_hours_left(quota_lines, agent) for agent in names}
-
-    def key(agent):
-        return left[agent] is None, -(left[agent] or 0), counts.get(agent, 0), order.index(agent)
-
-    fixed = names[0] if names[0] == holder and (result.kind == "plan" or names[0] in result.pinned) else None
-    by_agent = dict(result.survivors)
-    ordered = list(names)
-    for group in groups.values():
-        members = [agent for agent in group if agent != fixed]
-        slots = [index for index, agent in enumerate(names) if agent in members]
-        for index, agent in zip(slots, sorted(members, key=key)):
-            ordered[index] = agent
-    handed = False
-    if out:
-        twins = [agent for agent in ordered if family(agent) == family(holder)
-                 and line_of(matrix.agents[agent]) == line_of(matrix.agents[holder])
-                 and (result.kind == "plan" or agent in result.pinned)]
-        if twins:
-            ordered.remove(twins[0])
-            ordered.insert(0, twins[0])
-            handed = True
-    result.survivors = [(agent, by_agent[agent]) for agent in ordered]
-    return handed
-
-
-def open_counts(raw, now=None):
-    """Open dispatches per install across every project (an install's quota is shared by all of them): the start's
-    `install`, else its agent's family name; a stale start (`parallel_slots._stale`) is left out. {} when unreadable."""
-    import parallel_slots as slots
-    now = now or datetime.now(timezone.utc)
-    starts, finished = {}, set()
-    try:
-        for line in raw.decode("utf-8").split("\n"):
-            if not line.strip():
-                continue
-            record = json.loads(line)
-            event = record.get("event")
-            if event == "finish":
-                finished.add(record["id"])
-            elif event == "start":
-                install = record.get("install") or slots.AGENTS[record["agent"]]
-                if not slots._stale(record, now):
-                    starts[record["id"]] = install
-    except (ValueError, TypeError, KeyError, AttributeError):
-        return {}
-    counts = {}
-    for identity, install in starts.items():
-        if identity not in finished:
-            counts[install] = counts.get(install, 0) + 1
-    return counts
+# Open dispatches per install, the input `run_choice.spread` breaks ties on (shared with review routing).
+open_counts = run_choice.open_counts
 
 
 def ledger_counts():
@@ -168,7 +77,7 @@ def ledger_counts():
     try:
         import data_root as dr
         import parallel_slots as slots
-        return open_counts(dr.read_data("ledger.jsonl", slots.LEDGER_LIMIT))
+        return run_choice.open_counts(dr.read_data("ledger.jsonl", slots.LEDGER_LIMIT))
     except (OSError, ValueError):
         return {}
 
@@ -183,20 +92,19 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
     result.retry = retry
     if state != "valid":
         return result
-    for run in run_choice.runs(text, quota_lines, kind, level, work_type, dispatcher, retry):
+    handed = False
+    for run in run_choice.runs(text, quota_lines, kind, level, work_type, dispatcher, retry, open_runs=open_runs):
         result.listed.append(run.agent)
         if run.drop is None and run.family == author and not reviews_own_family(run.agent, kind, run.model, author_model):
             run.drop = "author family"
         if run.drop is not None:
             result.drops.append((run.agent, run.drop))
             continue
+        handed = handed or (run.handed and not result.survivors)
         result.survivors.append((run.agent, run.listed))
         result.emitted[run.agent] = (run.model, run.effort, run.why, run.reason_required)
-        if run.pinned:
-            result.pinned.add(run.agent)
         if run.fell_back:
             result.fallbacks.add(run.agent)
-    handed = bool(result.survivors) and spread(result, matrix, quota_lines, open_runs)
     order = list(matrix.agents)
     agents = sorted((agent for agent, _ in result.survivors), key=order.index)
     if (kind.endswith("-review") or handed) and agents and agents.index(result.survivors[0][0]) >= MAX_LINES:

@@ -14,7 +14,7 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 
 ### Changed
 
-- New runs are spread across a family's installs (owner decision 07/12/2026, replacing one install at a time of 03/12/2026): when `codex` and `codex<suffix>`, or `claude` and `claude<suffix>`, have the same matrix line apart from their roles, `route_pick.py` lists first the install with the most 5-hour quota left in its cached reading, then the one with fewer open dispatches in the ledger, then line order; a missing or stale reading sorts after known ones. A role stays with its install until that install is out of quota, then passes to the next install with an identical line. No new reading or network call.
+- New runs are spread across a family's installs (owner decision 07/12/2026, replacing one install at a time of 03/12/2026): when `codex` and `codex<suffix>`, or `claude` and `claude<suffix>`, have the same matrix line apart from their roles, `route_pick.py` lists first the install with the most 5-hour quota left in its cached reading, then the one with fewer open dispatches in the ledger, then line order; a missing or stale reading sorts after known ones. A role stays with its install until that install is out of quota, then passes to the next install with an identical line. `review_route.py` reads the same order, so it combines a code and a security review into one run only when both go to one install. No new reading or network call.
 - `README.md` and `help` list the skills in two groups: the ones you type (`setup`, `update`, `status`, `help`, `afk`, `advisor`, `shape`, `tidy`, `handoff`, `brief-review`) and the ones agents use on their own. The grouping changes no skill's invocation. The skills architecture diagram follows.
 
 ### Added

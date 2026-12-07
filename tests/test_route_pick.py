@@ -230,6 +230,17 @@ class PickTest(unittest.TestCase):
         self.assertEqual(self.rp.open_counts(raw, now), {"codex": 1, "codexalt": 1, "claude": 1})
         self.assertEqual(self.rp.open_counts(b"not json", now), {})
 
+    def test_the_copied_stale_rule_matches_parallel_slots(self):
+        import parallel_slots
+        now = datetime.now(timezone.utc)
+        for budget, minutes in ((10, 19), (10, 21), (60, 79), (60, 81), (0, 999), ("9", 999), (None, 999)):
+            record = {"budget_min": budget, "ts": (now - timedelta(minutes=minutes)).isoformat()}
+            with self.subTest(budget=budget, minutes=minutes):
+                self.assertEqual(self.rp.run_choice.stale_start(record, now), parallel_slots._stale(record, now))
+        for started in ("not a time", "2026-12-01T00:00:00", 5):
+            record = {"budget_min": 10, "ts": started}
+            self.assertEqual(self.rp.run_choice.stale_start(record, now), parallel_slots._stale(record, now))
+
     def test_codex_quota_keys_are_unambiguous(self):
         self.assertEqual(self.rp.install_labels("codex"), ("default",))
         self.assertEqual(self.rp.install_labels("codexfinos"), ("finos",))

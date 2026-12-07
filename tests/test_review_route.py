@@ -673,6 +673,22 @@ class SharedQuotaTest(unittest.TestCase):
                 f"{qp.stamp(now + timedelta(hours=2))}; codex weekly: {weekly}% remaining, resets "
                 f"{qp.stamp(now + timedelta(days=3))}" + (f"; weekly floor {floor}%" if floor else "")]
 
+    def test_a_depleted_role_holder_hands_its_review_to_the_same_twin_the_picker_lists(self):
+        # Code review of PR 470: `codex` holds code review and is out, `codexalt` holds security review with 20% left and
+        # `codexthird` has 90%. The picker hands code review to `codexthird`, so the two reviews are two runs.
+        now = qp.now()
+        lines = [f"Quota codex/{label}: measured {qp.stamp(now)}; codex 5h: {left}% remaining, resets "
+                 f"{qp.stamp(now + timedelta(hours=2))}" for label, left in (("default", 3), ("alt", 20), ("third", 90))]
+        pin = "levels 1-5; model gpt-6.2-sol"
+        text = host(("claude", "codex")) + (
+            "## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: host\n- claude: levels 1-5; roles navigator\n"
+            f"- codex: {pin}; roles code-review\n- codexalt: {pin}; roles security-review\n- codexthird: {pin}\n")
+        rows = route.route("claude", text, lines, level=3)
+        self.assertEqual(rows, [("codex", "headless", "assigned")] * 2)
+        firsts = {kind: next(run.agent for run in route.run_choice.runs(text, lines, kind + "-review", 3)
+                             if run.drop is None) for kind in ("code", "security")}
+        self.assertEqual(firsts, {"code": "codexthird", "security": "codexalt"})
+
     def test_one_spent_window_puts_codex_out_and_routing_goes_same_family(self):
         # AC1: 5h 79% / weekly 2% is out (any pool the run spends), so a Claude author falls back to its own family.
         lines = self.codex(79, 2)
