@@ -647,7 +647,7 @@
         {
           "id": "0.3.5/work-types",
           "kind": "setup",
-          "text": "A work preference written as prose in host.md (for example design goes to claudework first) is not read by routing. Record it as the helper's work types in setup.",
+          "text": "A work preference written as prose in host.md (for example design goes to claudealt first) is not read by routing. Record it as the helper's work types in setup.",
           "setup": "/setup roles"
         },
         {

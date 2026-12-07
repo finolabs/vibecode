@@ -15,11 +15,14 @@
 - Every relative Markdown link points to an existing file.
 - Every ledger subcommand a skill cites exists in ledger.py, with its own flags and allowed values.
 - Every flag in a host config command is described in that agent's contract under agents/.
+- No tracked text file names a real user's install (`claude<suffix>` or `codex<suffix>`); only
+  digests of those names are kept here, and a failure names the file and line, never the word.
 
 Usage: scripts/check-references.py [repository root]
 Prints one line per broken reference and exits 1 when there are any.
 """
 
+import hashlib
 import importlib.util
 import re
 import subprocess
@@ -76,6 +79,17 @@ SPAN = re.compile(r"`([^`\n]+)`")
 FLAG = re.compile(r"(?<![\w-])--([a-zA-Z][\w-]*)(?:[ =]([A-Za-z0-9][\w.-]*))?")
 SUBCOMMAND = re.compile(r'(?:ledger\.py|\$\{?L\}?)[">]?\s+([a-z][\w-]*)')
 SHORT_FLAG = re.compile(r"(?<![\w-])(-[a-zA-Z])\b")
+INSTALL_WORD = re.compile(r"(?i)\b(?:claude|codex)[a-z0-9]+\b")
+# SHA-256 of real install names that must never appear; examples use synthetic names.
+PRIVATE_INSTALL_DIGESTS = frozenset({
+    "9eeb815fb110de4a11b1115a7682573c2e4a5487db581d019779f675b29f408e",
+    "bbcf75c39cb6a83e707662d21222e4bdaaeefeb45e6c98811e865e78df2d55e9",
+    "47548df21c3ec997e48538d4b4f5e414b00f498c5ec2c03f4b3f26be9bcec401",
+    "b3e236a9ec34c5beb976bf11c48529c630b1b0731be5323299be58a047b5a20f",
+    "75b1dd34a234169636e55d90a45be63c96406d32caccc463b4b4da6cd1af6045",
+    "e12058be5293ec405b7195ff339324d8b5ce1ca3333035043cb44bce02a335ee",
+    "eaf298b89fc5273ca1ceeb5c1bbae6dec19bf681cf3e44365b33045950d0eca4",
+})
 
 
 def headings(path):
@@ -351,6 +365,25 @@ def check_skill_inventory(root, problems):
                     problems.append(f"{relative}:{n}: retired skill name {old}")
 
 
+def check_install_names(root, problems):
+    result = subprocess.run(["git", "ls-files", "--cached", "-z"], cwd=root,
+                            capture_output=True, check=False)
+    if result.returncode:
+        problems.append("cannot list tracked files for install name check")
+        return
+    for relative in result.stdout.decode().split("\0"):
+        path = root / relative
+        if not relative or not path.is_file():
+            continue
+        data = path.read_bytes()
+        if b"\0" in data:
+            continue  # binary
+        for n, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
+            if any(hashlib.sha256(word.lower().encode()).hexdigest() in PRIVATE_INSTALL_DIGESTS
+                   for word in INSTALL_WORD.findall(line)):
+                problems.append(f"{relative}:{n}: a real install name; use a synthetic one")
+
+
 def main():
     root = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent)
     docs = documents(root)
@@ -362,6 +395,7 @@ def main():
     check_review_by(root, problems)
     check_mode_copies(root, problems)
     check_skill_inventory(root, problems)
+    check_install_names(root, problems)
     print("\n".join(problems) or f"references ok ({len(docs)} files)")
     sys.exit(1 if problems else 0)
 

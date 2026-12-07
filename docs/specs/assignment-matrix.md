@@ -10,7 +10,7 @@ Three questions about the same helpers live in three places: how hard a task eac
 reviews and judgments each owns (`## Agent roles`), and, new, which kind of work suits each. The owner reads that as
 one matrix, "who does what", and wants to set and see it once. On 2026-11-09 the owner also gave a first example of the
 third kind: frontend code, design, video made with remotion, motion or hyperframes and 3D with three.js go to `claude` or
-`claudework` on `claude-opus-5-5`; image generation goes to `antigravity` or `codex`, which are also preferred when
+`claudealt` on `claude-opus-5-5`; image generation goes to `antigravity` or `codex`, which are also preferred when
 content must be transcribed from images, video or audio.
 
 ## Owner decisions (2026-11-09)
@@ -105,7 +105,7 @@ answer and makes deviation visible, without turning a preference into a block.
 | Agent | Levels | Works on | Model | Roles |
 | --- | --- | --- | --- | --- |
 | claude | 1-5 | frontend, design, video, three-d | claude-opus-5-5 | none |
-| claudework | 3-5 | frontend, design, video, three-d | claude-opus-5-5 | none |
+| claudealt | 3-5 | frontend, design, video, three-d | claude-opus-5-5 | none |
 | codex | 1-4 | image-generation, transcription | | security-review |
 | antigravity | 1-3 | image-generation, transcription | | code-review, navigator |
 
@@ -160,9 +160,9 @@ model with the printed one, so following the second word never puts a dispatch o
 ## Compliance and token cost
 
 - Install identity: the ledger's `--agent` accepts only `claude`, `claude-session`, `codex`, `antigravity` and `subagent`,
-  so `claudework` cannot be recorded as itself today. `ledger.py start` gains an optional `--install <name>` (the same
+  so `claudealt` cannot be recorded as itself today. `ledger.py start` gains an optional `--install <name>` (the same
   name pattern as the matrix agents, local ledger only) recorded on the start line; the comparison uses the install when
-  given and the agent otherwise, so a legitimate `claudework` dispatch compares as `claudework`.
+  given and the agent otherwise, so a legitimate `claudealt` dispatch compares as `claudealt`.
 - `ledger.py start` accepts `--work-type <type>` (the closed list, local ledger only) and `--level <1-5>`, the numeric
   level of the grade (the existing `--grade` names stay as they are). With both given it runs the same pick and records
   `pick_rank`: the 1-based position of the chosen install and model among the survivors, or 0 when it is not among them.

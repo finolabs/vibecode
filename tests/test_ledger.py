@@ -640,20 +640,20 @@ class LedgerTest(unittest.TestCase):
 
     def test_install_is_compared_in_place_of_the_agent(self):
         self.write_matrix_host()
-        result = self.start_picked("claude-session", "claude-opus-5-5", "--install", "claudework")
+        result = self.start_picked("claude-session", "claude-opus-5-5", "--install", "claudealt")
         self.assertEqual(result.stderr, "off the preferred order: rank 2\nlabel: claude opus: demo add page\n")
         rec = self.records()[-1]
-        self.assertEqual((rec["agent"], rec["install"], rec["pick_rank"]), ("claude-session", "claudework", 2))
-        other = self.start_picked("claude", "claude-sonnet-5-5", "--install", "claudework")
-        self.assertEqual(other.stderr.splitlines()[0], "off the preferred set: model not listed for claudework")
+        self.assertEqual((rec["agent"], rec["install"], rec["pick_rank"]), ("claude-session", "claudealt", 2))
+        other = self.start_picked("claude", "claude-sonnet-5-5", "--install", "claudealt")
+        self.assertEqual(other.stderr.splitlines()[0], "off the preferred set: model not listed for claudealt")
         self.assertEqual(self.records()[-1]["pick_rank"], 0)
 
     def test_a_codex_install_is_recorded(self):
-        result = self.start_picked("codex", "gpt-5.5", "--install", "codexfinos")
+        result = self.start_picked("codex", "gpt-5.5", "--install", "codexalt")
         self.assertEqual(result.returncode, 0)
         rec = self.records()[-1]
-        self.assertEqual((rec["agent"], rec["install"]), ("codex", "codexfinos"))
-        bad = self.run_ledger(*START, "--install", "codex-finos", check=False)
+        self.assertEqual((rec["agent"], rec["install"]), ("codex", "codexalt"))
+        bad = self.run_ledger(*START, "--install", "codex-alt", check=False)
         self.assertEqual(bad.returncode, 2)
 
     def test_pick_rank_uses_the_dispatching_coordinator(self):
@@ -831,14 +831,14 @@ class LedgerTest(unittest.TestCase):
     def test_summary_shows_rank_shares_over_ranked_dispatches_only(self):
         self.write_starts([("codex", {"pick_rank": 1}), ("codex", {"pick_rank": 1}), ("codex", {"pick_rank": 2}),
                            ("codex", {"pick_rank": 0}), ("codex", {}), ("codex", {"work_type": "frontend"}),
-                           ("claude-session", {"install": "claudework", "pick_rank": 1}),
+                           ("claude-session", {"install": "claudealt", "pick_rank": 1}),
                            ("antigravity", {}), ("antigravity", {})])
         output = self.run_ledger("summary").stdout.splitlines()
         self.assertEqual(output[0], "ledger: no finished dispatches match")
         start = output.index("preferred order (shares over dispatches with a pick rank)")
         rows = {line.split()[0]: line.split()[1:] for line in output[start + 2:]}
         self.assertEqual(rows["codex"], ["4", "50%", "25%", "25%", "2"])
-        self.assertEqual(rows["claudework"], ["1", "100%", "0%", "0%", "0"])
+        self.assertEqual(rows["claudealt"], ["1", "100%", "0%", "0%", "0"])
         self.assertEqual(rows["antigravity"], ["0", "-", "-", "-", "2"])
         self.assertEqual(self.run_ledger("summary", "--json").stdout, "[]\n")
 
@@ -1034,7 +1034,7 @@ class StaleLedgerTest(unittest.TestCase):
         self.path = self.home / ".finolabs/vibecode/ledger.jsonl"
         self.path.parent.mkdir(parents=True, mode=0o700)
         self.home.joinpath(".finolabs").chmod(0o700)
-        self.logs = base / "work" / ".finolabs" / "logs"
+        self.logs = base / "alt" / ".finolabs" / "logs"
         spec = importlib.util.spec_from_file_location("stale_ledger", LEDGER)
         self.ledger = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.ledger)
@@ -1783,14 +1783,14 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         agy = self.entry("agy-usage", [("gemini", "5h", 0.5, "2026-11-10T05:00:00Z"),
                                        ("claude-gpt", "weekly", 0.9, "2026-11-14T00:00:00Z")])
         codex = self.entry("codex-rate-limits", [("codex", "5h", 0.3, "2026-11-10T04:00:00Z")])
-        self.cache({"claude": {"default": self.claude_entry(), "work": self.claude_entry(0.1)},
+        self.cache({"claude": {"default": self.claude_entry(), "alt": self.claude_entry(0.1)},
                     "codex": {"default": codex}, "agy": {"default": agy}})
         snapshot = self.ledger.quota_snapshot
         self.assertEqual(snapshot("claude", None, "m"), {
             "measured": "2026-11-10T00:59:00Z",
             "pools": {"session/5h": {"remaining": 0.62, "reset": "2026-11-10T05:00:00Z"},
                       "week-all/weekly": {"remaining": 0.8, "reset": "2026-11-14T00:00:00Z"}}})
-        self.assertEqual(snapshot("subagent", "claudework", "m")["pools"]["session/5h"]["remaining"], 0.1)
+        self.assertEqual(snapshot("subagent", "claudealt", "m")["pools"]["session/5h"]["remaining"], 0.1)
         self.assertEqual(snapshot("codex", None, "m")["pools"], {"codex/5h": {"remaining": 0.3,
                                                                               "reset": "2026-11-10T04:00:00Z"}})
         self.assertEqual(set(snapshot("antigravity", None, "gemini-4-hydrogen")["pools"]),
@@ -1802,16 +1802,16 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
     def test_codex_named_install_reads_only_its_own_label(self):
         snapshot = self.ledger.quota_snapshot
         default = self.entry("codex-rate-limits", [("codex", "5h", 0.3, "2026-11-10T04:00:00Z")])
-        eggs = self.entry("codex-rate-limits", [("codex", "5h", 0.7, "2026-11-10T04:30:00Z")])
-        self.cache({"codex": {"default": default, "eggs": eggs}})
+        spare = self.entry("codex-rate-limits", [("codex", "5h", 0.7, "2026-11-10T04:30:00Z")])
+        self.cache({"codex": {"default": default, "spare": spare}})
         self.assertEqual(snapshot("codex", None, "m")["pools"]["codex/5h"]["remaining"], 0.3)
         self.assertEqual(snapshot("codex", "codex", "m")["pools"]["codex/5h"]["remaining"], 0.3)
-        self.assertEqual(snapshot("codex", "codexeggs", "m")["pools"]["codex/5h"],
+        self.assertEqual(snapshot("codex", "codexspare", "m")["pools"]["codex/5h"],
                          {"remaining": 0.7, "reset": "2026-11-10T04:30:00Z"})
         self.cache({"codex": {"default": default}})
-        self.assertIsNone(snapshot("codex", "codexeggs", "m"))  # never the default login's reading
+        self.assertIsNone(snapshot("codex", "codexspare", "m"))  # never the default login's reading
         self.assertEqual(self.ledger.quota_labels("codex", "codexdefault"), ())
-        self.assertNotEqual(self.ledger.quota_account("codex", "codexeggs"), self.ledger.quota_account("codex", None))
+        self.assertNotEqual(self.ledger.quota_account("codex", "codexspare"), self.ledger.quota_account("codex", None))
 
     def test_quota_snapshot_is_none_for_an_unsafe_or_corrupt_cache(self):
         self.cache({"claude": {"default": self.claude_entry()}})
@@ -1828,26 +1828,26 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
             self.cache({"claude": {label: self.claude_entry(0.4)}})
             self.assertEqual(snapshot("claude", None, "m")["pools"]["session/5h"]["remaining"], 0.4, label)
             self.assertEqual(snapshot("claude", "claude", "m")["pools"]["session/5h"]["remaining"], 0.4, label)
-        for label in ("work", "claudework"):
+        for label in ("alt", "claudealt"):
             self.cache({"claude": {label: self.claude_entry(0.3)}})
-            self.assertEqual(snapshot("claude-session", "claudework", "m")["pools"]["session/5h"]["remaining"], 0.3)
+            self.assertEqual(snapshot("claude-session", "claudealt", "m")["pools"]["session/5h"]["remaining"], 0.3)
         self.cache({"claude": {"default": self.claude_entry(), "claude": self.claude_entry()}})
         self.assertIsNone(snapshot("claude", None, "m"))
-        self.cache({"claude": {"work": self.claude_entry(), "claudework": self.claude_entry()}})
-        self.assertIsNone(snapshot("claude", "claudework", "m"))
+        self.cache({"claude": {"alt": self.claude_entry(), "claudealt": self.claude_entry()}})
+        self.assertIsNone(snapshot("claude", "claudealt", "m"))
 
     def test_a_label_two_installs_can_own_gives_neither_a_snapshot(self):
-        # `claudework` is install claudework's full name and install claudeclaudework's short alias.
+        # `claudealt` is install claudealt's full name and install claudeclaudealt's short alias.
         snapshot = self.ledger.quota_snapshot
-        configured = {"claude": {"claudework", "claudeclaudework"}}
-        self.cache({"claude": {"claudework": self.claude_entry(0.3)}})  # only the other install has a reading
+        configured = {"claude": {"claudealt", "claudeclaudealt"}}
+        self.cache({"claude": {"claudealt": self.claude_entry(0.3)}})  # only the other install has a reading
         with mock.patch.object(self.qp, "configured_labels", return_value=configured):
-            self.assertIsNone(snapshot("claude", "claudeclaudework", "m"))
-            self.assertIsNone(snapshot("claude", "claudework", "m"))
-        with mock.patch.object(self.qp, "configured_labels", return_value={"claude": {"claudework"}}):
-            self.assertEqual(snapshot("claude", "claudework", "m")["pools"]["session/5h"]["remaining"], 0.3)
+            self.assertIsNone(snapshot("claude", "claudeclaudealt", "m"))
+            self.assertIsNone(snapshot("claude", "claudealt", "m"))
+        with mock.patch.object(self.qp, "configured_labels", return_value={"claude": {"claudealt"}}):
+            self.assertEqual(snapshot("claude", "claudealt", "m")["pools"]["session/5h"]["remaining"], 0.3)
         with mock.patch.object(self.qp, "configured_labels", side_effect=ValueError):
-            self.assertIsNone(snapshot("claude", "claudework", "m"))  # an unreadable config never binds a label
+            self.assertIsNone(snapshot("claude", "claudealt", "m"))  # an unreadable config never binds a label
 
     def test_the_default_accounts_labels_never_bind_another_install(self):
         # PR 424 round 3: with only the default login's reading cached, `claudedefault` and `claudeclaude` (whose
@@ -2134,8 +2134,8 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         self.assertEqual(self.ledger.quota_rows()["rows"][0]["pool"], "gemini/5h")
 
     def test_overlap_by_account_and_with_finished_neighbours(self):
-        mine = measured_pair("m", install="claudework")
-        self.assertEqual(self.reasons(mine + [mstart("o", "01:10", install="claudework")]), (0, {"overlap": 1}))
+        mine = measured_pair("m", install="claudealt")
+        self.assertEqual(self.reasons(mine + [mstart("o", "01:10", install="claudealt")]), (0, {"overlap": 1}))
         self.assertEqual(self.reasons(mine + [mstart("o", "01:10")]), (1, {}))
         self.assertEqual(self.reasons(mine + [mstart("o", "01:10", agent="codex")]), (1, {}))
         base = measured_pair("m")
@@ -2146,14 +2146,14 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         self.assertEqual(self.reasons(base + [mstart("o", "01:25"), mfinish("o", "01:28")]), (1, {"no_snapshot": 1}))
 
     def test_claude_aliases_overlap_by_account_not_label(self):
-        # Two claudework starts whose readings came from the `work` and the `claudework` label are one account.
-        self.cache({"claude": {"work": self.claude_entry()}})
-        first = self.ledger.quota_snapshot("claude", "claudework", "m")
-        self.cache({"claude": {"claudework": self.claude_entry(0.5, "2026-11-10T01:20:00Z")}})
-        last = self.ledger.quota_snapshot("claude", "claudework", "m")
-        pair = [mstart("m", install="claudework", quota_start=first), mfinish("m", quota_finish=last)]
+        # Two claudealt starts whose readings came from the `alt` and the `claudealt` label are one account.
+        self.cache({"claude": {"alt": self.claude_entry()}})
+        first = self.ledger.quota_snapshot("claude", "claudealt", "m")
+        self.cache({"claude": {"claudealt": self.claude_entry(0.5, "2026-11-10T01:20:00Z")}})
+        last = self.ledger.quota_snapshot("claude", "claudealt", "m")
+        pair = [mstart("m", install="claudealt", quota_start=first), mfinish("m", quota_finish=last)]
         self.assertEqual(self.reasons(pair), (1, {}))
-        self.assertEqual(self.reasons(pair + [mstart("o", "01:10", install="claudework")]), (0, {"overlap": 1}))
+        self.assertEqual(self.reasons(pair + [mstart("o", "01:10", install="claudealt")]), (0, {"overlap": 1}))
         self.assertEqual(self.reasons(pair + [mstart("o", "01:10", install="claude")]), (1, {}))
 
     def test_drops_negative_kept_and_even_median(self):

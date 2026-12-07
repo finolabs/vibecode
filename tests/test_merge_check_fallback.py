@@ -524,15 +524,15 @@ class SameFamilyFallbackTest(unittest.TestCase):
         from datetime import timedelta
         import review_config
         matrix = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n- claude: levels 1-5\n"
-                  "- codex: levels 1-5; roles code-review, security-review\n- codexfinos: levels 1-5\n"
+                  "- codex: levels 1-5; roles code-review, security-review\n- codexalt: levels 1-5\n"
                   "- antigravity: levels 1-5\n")
         with patch.object(review_config, "host_text", return_value=RECORDED_FALLBACK + matrix):
             ok, lines = self.evaluate()  # only the default is recorded and measured
             self.assertFalse(ok)
             self.assertIn("BLOCK same-family review: no evidence that codex is out", lines)
-            self.installs["codex"] = {"configs": {"default": None, "finos": "/synthetic/finos"}}
-            self.assertFalse(self.evaluate()[0])  # recorded, but no reading of finos
-            self.out.append(f"Quota codex/finos: measured {self.iso(timedelta(minutes=-5))}; week 7d: 3% remaining, "
+            self.installs["codex"] = {"configs": {"default": None, "alt": "/synthetic/alt"}}
+            self.assertFalse(self.evaluate()[0])  # recorded, but no reading of alt
+            self.out.append(f"Quota codex/alt: measured {self.iso(timedelta(minutes=-5))}; week 7d: 3% remaining, "
                             f"resets {self.iso(timedelta(days=1))}")
             ok, lines = self.evaluate()  # both installs depleted
             self.assertTrue(ok, lines)
@@ -643,7 +643,7 @@ class RecordedSecurityFallbackTest(unittest.TestCase):
         # that it is out (`review_config.review_families`); a listed family with no review role still needs it.
         import review_config
         matrix = ("## Assignment matrix\n\n- Consent: yes (2026-11-19)\n- Judge: host\n"
-                  "- codex: levels 1-5; roles code-review, security-review\n- claudework: levels 1-5\n")
+                  "- codex: levels 1-5; roles code-review, security-review\n- claudealt: levels 1-5\n")
         self.outside(self.RECORDED + matrix)
         self.out = [self.quota[0]]  # only codex is out; antigravity has no evidence
         with patch.object(review_config, "present_families", return_value={"claude", "codex", "antigravity"}):
