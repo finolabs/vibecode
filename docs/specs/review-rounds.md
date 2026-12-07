@@ -109,7 +109,7 @@ A later report has one ruling per open id under `### Earlier findings`. Each lin
 
 The packet carries the round, actual head, source comment ids and links, and either the baseline SHA, shared base and D comparison or the whole-review reason. The coordinator copies the open findings into `## Earlier findings` in the brief, including for whole reviews. A narrowed brief includes `Reviewed head:`, `Shared base:` and `## Delta`; a whole brief has `Scope: whole (<reason>)`. Both have `Round:` and the threshold in `## Proportion`.
 
-The report separates earlier rulings, numbered blocking findings and Deferrable notes. Its coverage line says whether it read the whole change or the delta and its impact set. `brief_check.py` checks the brief's fields; a missing `Round:` warns and uses round 1 for mixed versions.
+The report separates earlier rulings, numbered blocking findings and Deferrable notes. The first whole review is established from the round-1 counted marker alone; no report text is checked for coverage. `brief_check.py` checks the brief's fields; a missing `Round:` warns and uses round 1 for mixed versions.
 
 ## 6. C: stop rule
 
