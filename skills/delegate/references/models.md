@@ -21,7 +21,7 @@ Route by tier first, then by agent. A tier names what the work needs; the agent 
 | Tier | Claude Code | Codex | Antigravity | ZCode |
 | --- | --- | --- | --- | --- |
 | frontier | Opus 5.5; Fable 5.2 at levels 4-5 when Opus has already fallen short; Mythos 5.2 at level 5, only where the organization has access | `gpt-6.2-astra` | `gemini-4-neon-*` for general work; `gemini-4-carbon-*` for vision-grounded and UI work and security; the orchestrators | unverified |
-| strong | Sonnet 5.5 | `gpt-6.2-sol` (the weakest strong-tier coder, kept for quota and price); `gpt-6.1-sol` when 6.2 Sol is out of quota | `gemini-4-hydrogen-*` | unverified |
+| strong | Sonnet 5.5 | `gpt-6.2-sol` (a weaker coder than Sonnet 5.5, kept for quota and price); `gpt-6.1-sol` when 6.2 Sol is out of quota | `gemini-4-hydrogen-*` | unverified |
 | fast | Haiku 5.5 | `gpt-6.1-terra`; `gpt-6-luna` for mechanical work only | `gemini-4-hydrogen-low` | unverified |
 
 The tier says what the work needs; the "Matrix" below fixes the model and effort for each kind and level, and `route_pick.py` prints them.
@@ -47,7 +47,7 @@ Recheck: `claude --help`, `/model` in a session, and the [model overview](https:
 Recheck: `codex debug models`, `codex exec --help`, and the [models page](https://developers.openai.com/codex/models).
 
 - Models (codex-cli 0.169.0, [models page](https://learn.chatgpt.com/docs/models), read 2026-12-01): `gpt-6.2-astra` and `gpt-6-astra` (most capable, for the most demanding work), `gpt-6.2-sol` (everyday coding at fewer credits than Astra, 500k context; the models page's example configuration) and `gpt-6.1-sol` (close to Astra at lower cost), `gpt-6.1-terra` (fast; UI, vision, computer use), `gpt-6-luna` (most efficient, high-volume focused tasks). Not routed: `gpt-6-sol` (the page gives it no role), the older `gpt-5.6-sol`, `-terra` and `-luna`, and the hidden `gpt-reserve` and `codex-auto-review`. Effort `low`…`max`, plus `ultra`, which fans out to subagents by itself. Codex's own default effort is `low` for most Sol, Astra and Terra models, so always pass `-c model_reasoning_effort=<level>`.
-- Benchmarks (BenchLM, 2026-12-06): `gpt-6.2-astra` coding 88.3, agentic 92.7, multimodal grounded 90.8 (first); `gpt-6.2-sol` coding 80.9 (agentic 86.6), the weakest coder of any family's strong-tier default here: it stays the strong-tier and review default for its quota and price ($2/$10 per million tokens, a quarter of Astra's), and work that needs more goes to level 4-5 cells or another family.
+- Benchmarks (BenchLM, 2026-12-06): `gpt-6.2-astra` coding 88.3, agentic 92.7, multimodal grounded 90.8 (first); `gpt-6.2-sol` coding 80.9 (agentic 86.6), below Sonnet 5.5 (86.3) and above Antigravity's Hydrogen (78.2): it stays the strong-tier and review default for its quota and price ($2/$10 per million tokens, a quarter of Astra's), and work that needs more goes to level 4-5 cells or another family.
 - Weak spot: Luna often fails to disclose a broken tool in OpenAI's own tests. Keep it off work where a silent tool failure would pass unnoticed.
 - Quota: per model per 5 hours on Plus and Business, and Astra runs out roughly ten times sooner than Luna. There is no headless quota query: a `turn.failed` or `error` event in `--json` output, or a usage-limit message in the log, means `quota`.
 

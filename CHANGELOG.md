@@ -15,7 +15,7 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 ### Changed
 
 - `README.md` and `help` list the skills in two groups: the ones you type (`setup`, `update`, `status`, `help`, `afk`, `advisor`, `shape`, `tidy`, `handoff`, `brief-review`) and the ones agents use on their own. The grouping changes no skill's invocation. The skills architecture diagram follows.
-- `models.md` names Neon as Antigravity's general frontier model and Carbon for vision-grounded, UI and security work, says that `gpt-6.2-sol` is the weakest strong-tier coder, kept for quota and price, and records BenchLM's scores of 06/12/2026. The capability order for code stays Claude Code, then Codex, then Antigravity, as a default the assignment matrix overrides; the routing matrix cells are unchanged.
+- `models.md` names Neon as Antigravity's general frontier model and Carbon for vision-grounded, UI and security work, says that `gpt-6.2-sol` codes below Sonnet 5.5 and above Hydrogen and is kept for quota and price, and records BenchLM's scores of 06/12/2026. The capability order for code stays Claude Code, then Codex, then Antigravity, as a default the assignment matrix overrides; the routing matrix cells are unchanged.
 
 ### Added
 
