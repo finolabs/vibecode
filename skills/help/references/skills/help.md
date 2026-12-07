@@ -6,7 +6,7 @@ Typed by the user only.
 
 **When to use it.** You are new and do not know where to start, want to know what the plugin holds, or have a question about one piece of it.
 
-**Type:** Claude Code `/finolabs-vibecode:help` (the plain `/help` opens Claude Code's own help); Codex `$help`; Antigravity `/help`. `ask` is its older name.
+**Type:** Claude Code `/finolabs-vibecode:help` (the plain `/help` opens Claude Code's own help); Codex `$help`; Antigravity `/help`.
 
 ## Tips
 

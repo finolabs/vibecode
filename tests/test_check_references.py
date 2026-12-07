@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# The skills and aliases removed in 0.4.0 (docs/specs/advisor-goal-and-verify.md part F).
+REMOVED = ("ask", "brb", "gtg", "pause", "restore-point", "session-hygiene")
 CHECKER = "scripts/check-references.py"
 
 # (file, text to replace, replacement, expected message fragment)
@@ -170,6 +172,65 @@ class CheckReferencesTest(unittest.TestCase):
         result = self.check()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("skills/fnl-pause: the fnl- aliases were removed in 0.3.2", result.stdout)
+
+    def test_removed_skill_list_names_each_removed_skill(self):
+        spec = importlib.util.spec_from_file_location("references", ROOT / CHECKER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(set(module.REMOVED_SKILLS), set(REMOVED))
+        for name in REMOVED:
+            with self.subTest(name=name):
+                self.assertTrue(module.REMOVED_USE.search("Use `" + name + "` here."))
+                self.assertTrue(module.REMOVED_USE.search("Run /" + name + " first."))
+                self.assertFalse(module.REMOVED_USE.search("Use `" + name + "-later` or " + name + " in prose."))
+                self.assertTrue(module.REMOVED_USE.search("Run /finolabs-vibecode:" + name + "."))
+                self.assertTrue(module.REMOVED_USE.search("Then type /" + name + ", or $" + name + "!"))
+                self.assertTrue(module.REMOVED_USE.search("See `skills/help/references/skills/" + name + ".md`."))
+                self.assertFalse(module.REMOVED_USE.search("Keep `" + name + ".py` and scripts/" + name + ".py; see "
+                                                           "example.com/" + name + " or the " + name + "d run."))
+
+    def test_removed_command_before_punctuation_and_help_page_path_are_refused(self):
+        path = self.root / "skills/advisor/SKILL.md"
+        path.write_text(path.read_text() + "\nRun /finolabs-vibecode:pause.\n"
+                        "Read `skills/help/references/skills/restore-point.md` first.\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("SKILL.md:", result.stdout)
+        self.assertIn("removed skill name pause", result.stdout)
+        self.assertIn("removed skill name restore-point", result.stdout)
+
+    def test_ordinary_prose_with_removed_words_passes(self):
+        path = self.root / "skills/advisor/SKILL.md"
+        path.write_text(path.read_text() + "\nAsk before you pause. Run `pause.py start` from scripts/pause.py, "
+                        "then ask/answer; see https://example.com/ask and a restore-point-like snapshot.\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_each_removed_skill_folder_is_refused(self):
+        for name in REMOVED:
+            folder = self.root / "skills" / name
+            folder.mkdir()
+            (folder / "SKILL.md").write_text("---\nname: " + name + "\n---\nGone.\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        for name in REMOVED:
+            self.assertIn(f"skills/{name}: removed in 0.4.0", result.stdout)
+
+    def test_each_removed_skill_name_is_refused_in_current_docs(self):
+        path = self.root / "skills/advisor/SKILL.md"
+        path.write_text(path.read_text() + "".join("\nUse `" + name + "` here.\n" for name in REMOVED))
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        for name in REMOVED:
+            self.assertIn("removed skill name " + name, result.stdout)
+
+    def test_removed_skill_names_pass_when_marked_removed_or_in_prose(self):
+        path = self.root / "skills/advisor/SKILL.md"
+        path.write_text(path.read_text() + "".join(
+            "\nThe `" + name + "` skill was removed in 0.4.0.\nUse `" + name + "-later` or " + name + " in prose.\n"
+            for name in REMOVED))
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_skill_lists_match_folders(self):
         for relative in ("README.md", "skills/help/references/map.md"):
