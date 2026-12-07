@@ -4,6 +4,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Changed
+
+- The capability order for code is Codex, then Antigravity, then Claude Code (was Claude Code first), from BenchLM's coding scores of 06/12/2026 and to keep the coordinator's own quota for coordinating; `route_task.py` prints the new order. Review fallback order is unchanged. `models.md` now names Neon as Antigravity's general frontier model and Carbon for vision-grounded, UI and security work, and says that `gpt-6.2-sol` is the weakest strong-tier coder, kept for quota and price. The routing matrix cells are unchanged.
+
 ### Added
 
 - Test levels (owner decision 04/12/2026): before an agent runs, proposes or briefs a test, a paid eval or a trial by the user, `checks` has it take the lowest of five levels that answers an open question, and say the question, the cost and the stop from level 3 up. `brief_check.py` warns about a brief whose `## Tests to run` has no `Level: <0 to 4>` line, or at levels 3 and 4 no `Question:`, `Cost:` and `Stop:` (`warning rule_7_test_level`), and still accepts it; add the line to briefs you keep, because the next MINOR release may refuse them.
