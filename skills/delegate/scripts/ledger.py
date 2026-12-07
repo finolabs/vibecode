@@ -1294,7 +1294,7 @@ def claude_label_owners(label):
 
 def claude_label_owned(account, labels, entries, qp):
     """True when the one label a Claude account found binds to that account alone. A label can be two installs'
-    alias (`claudework` is install `claudework`'s full name and install `claudeclaudework`'s short one): it is
+    alias (`claudealt` is install `claudealt`'s full name and install `claudeclaudealt`'s short one): it is
     ambiguous when this account's other label, or another owner's other label, is recorded in the quota config or
     the cache. The default account's labels (`default`, `claude`) bind only to it: install `claudedefault` never
     reads the default login's reading. A config that cannot be read raises, so the caller omits the snapshot."""
