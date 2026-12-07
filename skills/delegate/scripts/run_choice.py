@@ -2,9 +2,9 @@
 """The one answer to "what would this install really run": model, effort, quota pool and quota state per assignment line.
 
 `route_pick.py` prints `runs`, `review_route.py` routes reviews on it and `merge_check.py`'s fallback evidence reads its
-quota pools, so none of them predicts another (docs/specs/higher-model-reviews.md part F). Pure: it works on the host
-text, the cached quota status lines and the ledger counts it is given, reads no file, runs no program and makes no
-network call.
+quota pools, so none of them predicts another (docs/specs/higher-model-reviews.md part F). Pure apart from
+`ledger_counts`: it works on the host text, the cached quota status lines and the ledger counts it is given, reads no
+other file, runs no program and makes no network call.
 """
 import json
 import re
@@ -347,6 +347,20 @@ def open_counts(raw, now=None):
             counts[install] = counts.get(install, 0) + 1
     return counts
 
+
+# The ledger bound every routing count reads (`parallel_slots.LEDGER_LIMIT`, copied so every copy of this file stands
+# alone): the picker and review routing must see the same counts, or tied twins split differently (PR 470).
+LEDGER_LIMIT = 4 * 1024 * 1024
+
+
+def ledger_counts():
+    """`open_counts` of the canonical ledger, read once up to `LEDGER_LIMIT`; {} when it is missing, too large or cannot
+    be read, so every install ties on this key. The one routing-count reader of `route_pick.py` and `review_route.py`."""
+    try:
+        import data_root as dr
+        return open_counts(dr.read_data("ledger.jsonl", LEDGER_LIMIT))
+    except (OSError, ValueError):
+        return {}
 
 def spread(found, matrix, kind, lines, open_runs):
     """Reorder twins (same family, same line apart from roles) among the slots they already hold: most 5-hour quota

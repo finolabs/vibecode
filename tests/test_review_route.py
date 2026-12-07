@@ -1301,6 +1301,44 @@ class LocalEvidenceTest(unittest.TestCase):
         path.symlink_to(self.checkout / "sample.txt")
         self.assertEqual(config.host_text(), "")
 
+    def test_both_clis_read_the_same_bounded_ledger_counts(self):
+        # Round-2 code review of PR 470: over a 5 MiB ledger the router counted the open `codexthird` run while the
+        # picker, capped at 4 MiB, tied the twins, so with tied quota the two could split the reviews differently.
+        sys.path.insert(0, str(ROOT / "skills/delegate/scripts"))
+        import route_pick
+        now = qp.now()
+        lines = [f"Quota codex/{label}: measured {qp.stamp(now)}; codex 5h: {left}% remaining, resets "
+                 f"{qp.stamp(now + timedelta(hours=2))}" for label, left in (("default", 3), ("alt", 60), ("third", 60))]
+        pin = "levels 1-5; model gpt-6.2-sol"
+        dr.write_data("host.md", (host(("claude", "codex")) + (
+            "## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: host\n- claude: levels 1-5; roles navigator\n"
+            f"- codex: {pin}; roles code-review\n- codexthird: {pin}\n- codexalt: {pin}; roles security-review\n")).encode())
+        pad = json.dumps({"event": "decision", "id": "pad", "note": "x" * 1000})
+        start = json.dumps({"event": "start", "id": "open", "agent": "codex", "install": "codexthird"})
+        dr.write_data("ledger.jsonl", ("\n".join([start] + [pad] * 5200) + "\n").encode())
+        seen = {}
+        runs = route.run_choice.runs
+
+        def record(caller):
+            def wrapped(*args, open_runs=dict, **kwargs):
+                seen.setdefault(caller, []).append(open_runs())
+                return runs(*args, open_runs=open_runs, **kwargs)
+            return wrapped
+
+        with mock.patch.object(qp, "status_lines", return_value=lines), \
+             mock.patch.object(qp, "configured_labels", return_value=None), \
+             mock.patch.object(route, "author_evidence", return_value=(("claude",), {})), \
+             contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch.object(route.run_choice, "runs", record("router")):
+                self.assertEqual(route.main(["--base", self.first, "--level", "3"]), 0)
+            for kind in ("code-review", "security-review"):
+                with mock.patch.object(route_pick.run_choice, "runs", record("picker")):
+                    self.assertEqual(route_pick.main(["pick", "--level", "3", "--kind", kind, "--author", "claude"]), 0)
+        import parallel_slots
+        self.assertEqual(route.run_choice.LEDGER_LIMIT, parallel_slots.LEDGER_LIMIT)
+        self.assertTrue(seen["router"] and seen["picker"])
+        self.assertEqual({str(counts) for counts in seen["router"] + seen["picker"]}, {"{}"})
+
     def test_main_no_process_no_socket_no_model_and_exact_lines(self):
         dr.write_data("host.md", host().encode())
         output = io.StringIO()

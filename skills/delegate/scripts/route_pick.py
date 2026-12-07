@@ -72,14 +72,8 @@ def reviews_own_family(agent, kind, model, author_model):
 open_counts = run_choice.open_counts
 
 
-def ledger_counts():
-    """`open_counts` of the canonical ledger; {} when it cannot be read, so every install ties on this key."""
-    try:
-        import data_root as dr
-        import parallel_slots as slots
-        return run_choice.open_counts(dr.read_data("ledger.jsonl", slots.LEDGER_LIMIT))
-    except (OSError, ValueError):
-        return {}
+# The bounded reader review routing uses too, so both see the same counts.
+ledger_counts = run_choice.ledger_counts
 
 
 def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, kind="implement", retry=False,

@@ -969,7 +969,7 @@ def main(argv=None):
         authors, ranks = author_evidence(Path.cwd(), base=args.base)
         rows = route(authors, text, quota_probe.status_lines(), lane=args.lane, kinds=args.kind, level=args.level,
                      configured=quota_probe.configured_labels(), ranks=ranks, dispatcher=args.coordinator,
-                     open_runs=lambda: run_choice.open_counts(read_ledger()))
+                     open_runs=run_choice.ledger_counts)
         scope = f"-scope={args.owner_scope}" if args.owner_scope else ""
         for row in rows:
             print(" ".join((*row[:2], row[2] + scope, *row[3:])))
