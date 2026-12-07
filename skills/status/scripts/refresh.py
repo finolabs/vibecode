@@ -669,8 +669,8 @@ def build(days=WEEKS * 7, cwd=None):
     consent = fm.read_consent()
     recorded_events = fm.read_events()[0]
     # Command-written events stay out of every session-based number; only their own views read them.
-    # A skill or agent line stored under its older `fnl-` name counts under the current name.
-    events = [{**e, "name": fm.skill_name(e["name"])} if e["event"] == "skill" and fm.skill_name(e["name"]) else
+    # A skill or agent line stored under its older `fnl-` name counts under the current name; a retired skill keeps its own.
+    events = [{**e, "name": fm.stored_skill_name(e["name"])} if e["event"] == "skill" and fm.stored_skill_name(e["name"]) else
               {**e, "name": fm.agent_name(e["name"])} if e["event"] == "agent" and fm.agent_name(e["name"]) else e
               for e in recorded_events if e["event"] not in SESSIONLESS and local_date(e["ts"]) >= start]
     by_sid = defaultdict(list)

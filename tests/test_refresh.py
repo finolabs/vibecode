@@ -1003,6 +1003,19 @@ class RefreshTest(unittest.TestCase):
         self.refresh('run')
         self.assertEqual(self.data()['accepted_unverified'], [])
 
+    def test_lines_stored_under_a_retired_skill_name_keep_their_own_label(self):
+        self.consent()
+        start = {"host": "claude", "dispatch": None, "source": "startup"}
+        self.write_events([self.event(60, "a", X, "session_start", **start)] + [
+            self.event(50 - i, "a", X, "skill", name=name)
+            for i, name in enumerate(("ask", "brb", "gtg", "pause", "restore-point", "help", "afk", "fnl-ask"))])
+        self.refresh("run")
+        d = self.data()
+        self.assertEqual({(u["kind"], u["name"], u["count"]) for u in d["use"]},
+                         {("skill", "ask", 2), ("skill", "brb", 1), ("skill", "gtg", 1), ("skill", "pause", 1),
+                          ("skill", "restore-point", 1), ("skill", "help", 1), ("skill", "afk", 1)})
+        self.assertEqual(d["errors"], 0)
+
     def test_the_metrics_match_a_hand_computation(self):
         self.consent()
         self.fixture_store()
