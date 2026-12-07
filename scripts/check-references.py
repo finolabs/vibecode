@@ -10,6 +10,7 @@
   changelog, the release spec that renamed the skills, or a line that says "alias" or "older name".
 - Every `<skill>` or `<agent>` "Heading" names a heading in that skill or agent.
 - No `skills/fnl-<name>/` folder exists: the fnl- aliases were removed in 0.3.2.
+- No skill removed in 0.4.0 ships, and current surfaces do not name one as a skill.
 - Every `file.md` "Heading" or [file.md](file.md) "Heading" names a heading in that file, in the same skill.
 - Every relative Markdown link points to an existing file.
 - Every ledger subcommand a skill cites exists in ledger.py, with its own flags and allowed values.
@@ -40,6 +41,12 @@ RETIRED_AGENTS = {"fnl-" + old: new for old, new in (
 # decisions in these specs; current surfaces must use the replacement commands.
 SETUP_RETIRED = {"fnl-" + old: "/setup " + new for old, new in (
     ("setup-instructions", "instructions"), ("scan-agents", "scan"), ("set-mode", "mode"))}
+# Skills and aliases removed in 0.4.0 with no alias (owner decision, 05/12/2026; docs/specs/advisor-goal-and-verify.md).
+# They stay only in the changelog, the specs, the upgrade notes, code that maps old names and a line saying "removed in 0.4.0".
+REMOVED_SKILLS = ("ask", "brb", "gtg", "pause", "restore-point", "session-hygiene")
+REMOVED_ALLOWED = ("CHANGELOG.md", "skills/update/references/upgrades.json")
+REMOVED_USE = re.compile(r"(?:`|(?<![\w.-])[/$]|skills/|finolabs-vibecode:)(" + "|".join(
+    re.escape(name) for name in REMOVED_SKILLS) + r")(?:`|(?![\w.-]))")
 SETUP_HISTORY = {
     "docs/specs/agent-roles.md", "docs/specs/agent-scan-and-consolidation.md",
     "docs/specs/release-0.1.8.md", "docs/specs/setup-restructure.md",
@@ -287,6 +294,9 @@ def check_skill_inventory(root, problems):
     folders = {name for name in every if not name.startswith("fnl-")}
     for name in sorted(every - folders):
         problems.append(f"skills/{name}: the fnl- aliases were removed in 0.3.2; name the skill without the prefix")
+    for name in REMOVED_SKILLS:
+        if (root / "skills" / name).exists():
+            problems.append(f"skills/{name}: removed in 0.4.0; no skill or alias of that name ships")
     for relative in ("README.md", "skills/help/references/map.md"):
         path = root / relative
         # The canonical skill table lives under Skills, before the next heading.
@@ -315,6 +325,10 @@ def check_skill_inventory(root, problems):
                 heading = line
             # Check every tracked consumer, including manifests and HTML labels.
             # Test fixtures may define retired names as input data.
+            if (not relative.startswith(("tests/", "docs/specs/")) and not relative.endswith(".py")
+                    and relative not in REMOVED_ALLOWED):
+                for found in ([] if "removed in 0.4.0" in line else REMOVED_USE.finditer(line)):
+                    problems.append(f"{relative}:{n}: removed skill name {found.group(1)}")
             if not relative.startswith("tests/"):
                 for old, new in SETUP_RETIRED.items():
                     if not re.search(r"(?<![\w-])" + re.escape(old) + r"(?![\w-])", line):

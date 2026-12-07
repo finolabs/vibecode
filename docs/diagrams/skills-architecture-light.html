@@ -24,7 +24,7 @@ svg { width: 100%; min-width: 900px; display: block; }
 <p class="sub">Setup is one skill with Quick, Advanced and subcommands. The hook points the agent at the router; the router hands work to delegation (parallel pools), gates, and session and git skills; the commands you type keep the machine's config and logs current, start an away lease or drain work before a restart.</p>
 <svg viewBox="0 0 1280 1152" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="skills-architecture-light-title skills-architecture-light-desc">
 <title id="skills-architecture-light-title">How the finolabs-vibecode skills work together</title>
-<desc id="skills-architecture-light-desc">Architecture of the skill set for release 0.3.3: a session-start hook reminds the agent to use the coding router, which sends an open idea to shape to settle its decisions before building and hands work to delegation (route_pick over the assignment matrix, parallel pools, log_scan, the advisor's choose mode), gates (verify_claim with judge, review_route, post_review, merge_check, and the security and UI review gates), and session and git skills (context snapshots, navigator). The commands you type manage configuration and logs on the user machine: setup (with the assignment matrix in add delegation), status, restore-point, help (alias ask), update, afk (alias brb, loading afk) for the away lease and its decision ladder, and pause (alias gtg) to drain work before a restart.</desc>
+<desc id="skills-architecture-light-desc">Architecture of the skill set for release 0.3.3: a session-start hook reminds the agent to use the coding router, which sends an open idea to shape to settle its decisions before building and hands work to delegation (route_pick over the assignment matrix, parallel pools, log_scan, the advisor's choose mode), gates (verify_claim with judge, review_route, post_review, merge_check, and the security and UI review gates), and session and git skills (context snapshots, navigator). The commands you type manage configuration and logs on the user machine: setup (with the assignment matrix in add delegation), status, help, update and afk for the away lease and its decision ladder, beside advisor, shape, tidy, handoff and brief-review, which agents also load on their own. The aliases and the restore-point and pause skills were removed in 0.4.0.</desc>
 <defs>
 <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#5B5B79"/></marker>
 <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#14627A"/></marker>
@@ -204,13 +204,13 @@ svg { width: 100%; min-width: 900px; display: block; }
 <text x="640.0" y="939" fill="#5B5B79" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">repos · quota pools</text>
 <rect x="732" y="880" width="148" height="72" rx="8" fill="#F7F7FB"/>
 <rect x="732" y="880" width="148" height="72" rx="8" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.35)" stroke-width="1" stroke-dasharray="4,3"/>
-<text x="806.0" y="912" fill="#0B0B17" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">restore-point</text>
-<text x="806.0" y="927" fill="#5B5B79" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">save &amp; restore git ref</text>
-<text x="806.0" y="939" fill="#5B5B79" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">safe tree before edits</text>
+<text x="806.0" y="912" fill="#0B0B17" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">advisor · shape</text>
+<text x="806.0" y="927" fill="#5B5B79" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">second opinion · committee</text>
+<text x="806.0" y="939" fill="#5B5B79" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">interview before building</text>
 <rect x="898" y="880" width="148" height="72" rx="8" fill="#F7F7FB"/>
 <rect x="898" y="880" width="148" height="72" rx="8" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.35)" stroke-width="1" stroke-dasharray="4,3"/>
 <text x="972.0" y="914" fill="#0B0B17" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">help</text>
-<text x="972.0" y="930" fill="#5B5B79" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">alias ask · what fits</text>
+<text x="972.0" y="930" fill="#5B5B79" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">first steps · what fits</text>
 <text x="972.0" y="942" fill="#5B5B79" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">plain language register</text>
 <rect x="1064" y="880" width="148" height="72" rx="8" fill="#F7F7FB"/>
 <rect x="1064" y="880" width="148" height="72" rx="8" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.35)" stroke-width="1" stroke-dasharray="4,3"/>
@@ -224,11 +224,11 @@ svg { width: 100%; min-width: 900px; display: block; }
 <text x="142.0" y="1027" fill="#5B5B79" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">decision ladder · gate</text>
 <rect x="234" y="968" width="148" height="72" rx="8" fill="#F7F7FB"/>
 <rect x="234" y="968" width="148" height="72" rx="8" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.35)" stroke-width="1" stroke-dasharray="4,3"/>
-<text x="308.0" y="1000" fill="#0B0B17" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">pause</text>
-<text x="308.0" y="1015" fill="#5B5B79" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">drain before a restart</text>
-<text x="308.0" y="1027" fill="#5B5B79" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">handovers · --in &lt;min&gt;</text>
-<text x="410" y="1000" fill="#5B5B79" font-size="13" font-style="italic" font-family="'Space Grotesk', system-ui, sans-serif">Short aliases follow the same procedure:</text>
-<text x="410" y="1020" fill="#5B5B79" font-size="13" font-style="italic" font-family="'Space Grotesk', system-ui, sans-serif">brb → afk, gtg → pause, ask → help.</text>
+<text x="308.0" y="1000" fill="#0B0B17" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">tidy · handoff</text>
+<text x="308.0" y="1015" fill="#5B5B79" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">titles · handovers</text>
+<text x="308.0" y="1027" fill="#5B5B79" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">brief-review: tech read</text>
+<text x="410" y="1000" fill="#5B5B79" font-size="13" font-style="italic" font-family="'Space Grotesk', system-ui, sans-serif">Typed by you, and loaded by agents too:</text>
+<text x="410" y="1020" fill="#5B5B79" font-size="13" font-style="italic" font-family="'Space Grotesk', system-ui, sans-serif">advisor, shape, tidy, handoff, brief-review.</text>
 <line x1="40" y1="1096" x2="1240" y2="1096" stroke="rgba(11,11,23,0.12)" stroke-width="0.8"/>
 <text x="40" y="1116" fill="#5B5B79" font-size="8" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
 <rect x="40" y="1128" width="24" height="12" rx="4" fill="#EDDFF7" stroke="#4B1E73" stroke-width="1.2"/>

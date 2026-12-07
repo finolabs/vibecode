@@ -4,6 +4,18 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+The next release is 0.4.0: in phase 0 the removals below are breaking, so they bump MINOR, and the 0.3.8 work ships with them ([spec](docs/specs/advisor-goal-and-verify.md), owner decisions 05/12/2026).
+
+### Removed
+
+- **Breaking.** The aliases `ask`, `brb`, `gtg` and `session-hygiene` are gone, with no alias: type `help`, `afk` and `tidy`. `/setup doctor` lists instruction files that still name them, and `check-references.py` refuses them on current surfaces.
+- **Breaking.** The `pause` and `restore-point` skills are gone. `heavy_run.py` still honours a pause marker, which `pause.py start` and `pause.py resume` in the `delegate` scripts write. The plugin no longer writes `refs/finolabs/restore/`; snapshots saved earlier stay in each repository until you delete them (`PRIVACY.md`, "Restore points").
+- Usage metrics no longer list the removed skills; events recorded before keep their names and the dashboard still reads them.
+
+### Changed
+
+- `README.md` and `help` list the skills in two groups: the ones you type (`setup`, `update`, `status`, `help`, `afk`, `advisor`, `shape`, `tidy`, `handoff`, `brief-review`) and the ones agents use on their own. The grouping changes no skill's invocation. The skills architecture diagram follows.
+
 ### Added
 
 - Test levels (owner decision 04/12/2026): before an agent runs, proposes or briefs a test, a paid eval or a trial by the user, `checks` has it take the lowest of five levels that answers an open question, and say the question, the cost and the stop from level 3 up. `brief_check.py` warns about a brief whose `## Tests to run` has no `Level: <0 to 4>` line, or at levels 3 and 4 no `Question:`, `Cost:` and `Stop:` (`warning rule_7_test_level`), and still accepts it; add the line to briefs you keep, because the next MINOR release may refuse them.
