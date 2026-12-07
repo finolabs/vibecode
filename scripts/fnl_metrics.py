@@ -70,11 +70,10 @@ SKILLS = ("advisor", "afk", "brief-review", "checks", "coding-router",
           "plugin-packaging",
           "review-gate", "security-review-gate", "setup", "shape", "status", "tidy",
           "ui-review-gate", "update", "versioning")
-# Skills renamed in 0.2.5 after the prefix drop (and the verification alias removed in 0.3.1), and the aliases removed
-# in 0.4.0: the older name, typed, called or in a stored line, counts as the new one.
-RENAMED = {"autopilot": "afk", "session-hygiene": "tidy", "verification": "checks", "ask": "help", "brb": "afk"}
-# Skills removed in 0.4.0 with no successor: lines stored before then still count under their own name.
-REMOVED = ("gtg", "pause", "restore-point")
+# Skills renamed in 0.2.5 after the prefix drop (and the verification alias removed in 0.3.1): the older name, typed, called or in a stored line, counts as the new one.
+RENAMED = {"autopilot": "afk", "session-hygiene": "tidy", "verification": "checks"}
+# Skills and aliases removed in 0.4.0: a new line never holds one; a line stored before then keeps its own name.
+RETIRED = ("ask", "brb", "gtg", "pause", "restore-point")
 # The plugin's agent names: a closed set. They lost the `fnl-` prefix in 0.3.2; a stored older name counts as the new one.
 AGENTS = ("navigator", "reviewer", "security-reviewer")
 REPO = re.compile(r"^[0-9a-f]{8}\Z")
@@ -96,7 +95,13 @@ def skill_name(v):
         return None
     name = v[len("fnl-"):] if v.startswith("fnl-") else v
     name = RENAMED.get(name, name)
-    return name if name in SKILLS or name in REMOVED else None
+    return name if name in SKILLS else None
+
+
+def stored_skill_name(v):
+    """The name a stored skill line counts under: `skill_name`, or a retired name under its own label; else None."""
+    name = v[len("fnl-"):] if isinstance(v, str) and v.startswith("fnl-") else v
+    return name if isinstance(name, str) and name in RETIRED else skill_name(v)
 
 
 def agent_name(v):
@@ -114,7 +119,7 @@ def _agent(v):
 
 def _skill(v):
     # A current name, a renamed one, or an `fnl-` name in a line stored before 0.2.5 (shown under its current name).
-    return skill_name(v) == v or v in RENAMED or _name(v)
+    return stored_skill_name(v) == v or v in RENAMED or _name(v)
 
 
 def _tasks(v):

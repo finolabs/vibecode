@@ -106,10 +106,17 @@ class MetricsTest(unittest.TestCase):
         folders = {d.name for d in (ROOT / "skills").iterdir() if (d / "SKILL.md").is_file() and not d.name.startswith("fnl-")}
         self.assertEqual(set(m.SKILLS), folders - set(m.RENAMED))
         self.assertIn("shape", m.SKILLS)
-        # A removed skill has no folder and no successor; its old lines still count under its own name.
-        self.assertFalse(set(m.REMOVED) & folders)
-        for gone in m.REMOVED:
-            self.assertEqual(m.skill_name(gone), gone)
+        # A skill or alias removed in 0.4.0 has no folder; a new line never holds it, an old line keeps its own name.
+        self.assertFalse(set(m.RETIRED) & folders)
+        self.assertEqual(set(m.RETIRED), {"ask", "brb", "gtg", "pause", "restore-point"})
+        self.assertFalse(set(m.RETIRED) & set(m.RENAMED))
+        for gone in m.RETIRED:
+            with self.subTest(gone=gone):
+                self.assertIsNone(m.skill_name(gone))
+                self.assertIsNone(m.skill_name("fnl-" + gone))
+                self.assertEqual(m.stored_skill_name(gone), gone)
+                self.assertTrue(m.valid_event({**good, "name": gone}))
+                self.assertFalse(self.record(name=gone))
         # A new line holds the current name.
         self.assertTrue(self.record(name="session-hygiene"))
         self.assertEqual(self.events()[-1]["name"], "tidy")
