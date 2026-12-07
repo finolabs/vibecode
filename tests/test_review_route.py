@@ -23,7 +23,7 @@ from tests.data_root_fixture import account
 
 HEAD = "a" * 40
 MATRIX = ("## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: jev\n"
-          "- codex: levels 1-5; roles code-review\n- claudework: levels 3-5; roles navigator\n"
+          "- codex: levels 1-5; roles code-review\n- claudealt: levels 3-5; roles navigator\n"
           "- antigravity: levels 1-3; roles advisor\n")
 
 
@@ -329,8 +329,8 @@ class RouteTest(unittest.TestCase):
     def test_every_recorded_codex_install_needs_fresh_depletion(self):
         now = qp.now()
         low = f"Quota codex/default: measured {qp.stamp(now)}; primary 5h: 1% remaining, resets {qp.stamp(now + timedelta(hours=1))}"
-        stale = f"Quota codex/finos: measured {qp.stamp(now + timedelta(hours=1))}; primary 5h: 1% remaining, resets {qp.stamp(now + timedelta(hours=2))}"
-        both = {"codex": {"default", "finos"}}
+        stale = f"Quota codex/alt: measured {qp.stamp(now + timedelta(hours=1))}; primary 5h: 1% remaining, resets {qp.stamp(now + timedelta(hours=2))}"
+        both = {"codex": {"default", "alt"}}
         self.assertEqual(route.blocked_families([low], now, {"codex": {"default"}}), {"codex"})
         self.assertEqual(route.blocked_families([low], now, both), set())
         self.assertEqual(route.blocked_families([low, stale], now, both), set())
@@ -352,15 +352,15 @@ class RouteTest(unittest.TestCase):
             return (f"Quota codex/{label}: measured {qp.stamp(now)}; codex weekly: {remaining}% remaining, "
                     f"resets {qp.stamp(now + timedelta(days=1))}")
         only_extra = ("## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: host\n"
-                      "- claude: levels 1-5\n- codexfinos: levels 1-5; roles code-review\n")
-        both = only_extra.replace("- codexfinos:", "- codex: levels 1-5\n- codexfinos:")
+                      "- claude: levels 1-5\n- codexalt: levels 1-5; roles code-review\n")
+        both = only_extra.replace("- codexalt:", "- codex: levels 1-5\n- codexalt:")
         # The only Codex matrix line is depleted; a healthy, unassigned default home does not make Codex available.
-        self.assertIn("codex", route.review_blocked(host() + only_extra, [line("default", 80), line("finos", 2)],
+        self.assertIn("codex", route.review_blocked(host() + only_extra, [line("default", 80), line("alt", 2)],
                                                     "code-review", current=now))
         # A healthy eligible extra keeps Codex available while the default home is depleted.
-        self.assertNotIn("codex", route.review_blocked(host() + both, [line("default", 2), line("finos", 80)],
+        self.assertNotIn("codex", route.review_blocked(host() + both, [line("default", 2), line("alt", 80)],
                                                        "code-review", current=now))
-        self.assertIn("codex", route.review_blocked(host() + both, [line("default", 2), line("finos", 2)],
+        self.assertIn("codex", route.review_blocked(host() + both, [line("default", 2), line("alt", 2)],
                                                     "code-review", current=now))
 
     def test_multiple_claude_installs_week_all_and_threshold(self):
@@ -475,7 +475,7 @@ class HigherModelRouteTest(unittest.TestCase):
     def work(self, rules=FABLE, roles="code-review, security-review", *more):
         more = more or ("codex: levels 1-5; roles ui-review, docs-review",)
         return host(("claude", "codex")) + self.matrix(
-            "claude: levels 1-5", f"claudework: levels 1-5; models {rules}; roles {roles}", *more)
+            "claude: levels 1-5", f"claudealt: levels 1-5; models {rules}; roles {roles}", *more)
 
     def quota(self, agent, label, percent, pool="week-all", floor=""):
         now = qp.now()
@@ -486,7 +486,7 @@ class HigherModelRouteTest(unittest.TestCase):
         return route.route(author, text, list(lines), ranks=ranks, level=level, kinds=kinds, **more)
 
     def test_the_holder_stays_and_the_row_names_its_run(self):
-        row = ("claude", "agent", "assigned-higher-model-one-run-two-comments", "claudework", "claude-fable-5-2", "effort=medium")
+        row = ("claude", "agent", "assigned-higher-model-one-run-two-comments", "claudealt", "claude-fable-5-2", "effort=medium")
         self.assertEqual(self.pick(self.work()), [row, row])
         self.assertEqual(self.pick(self.work(), kinds=("code",)), [row[:2] + ("assigned-higher-model",) + row[3:]])
         # No reading is unknown, which excludes nothing; the default install's quota says nothing about the holder.
@@ -501,15 +501,15 @@ class HigherModelRouteTest(unittest.TestCase):
         cases = {
             "no level": (text, {"level": None}), "level without the rule": (text, {"level": 3}),
             "below the model's level": (self.work("claude-fable-5-2 for code-review, security-review"), {"level": 3}),
-            "out of quota": (text, {"lines": [self.quota("claude", "work", 2)]}),
-            "below its floor": (text, {"lines": [self.quota("claude", "work", 12, floor="; weekly floor 20%")]}),
+            "out of quota": (text, {"lines": [self.quota("claude", "alt", 2)]}),
+            "below its floor": (text, {"lines": [self.quota("claude", "alt", 12, floor="; weekly floor 20%")]}),
             "same rank": (text, {"ranks": {"claude": (4, True)}}), "no evidence and no Fable": (
                 self.work("claude-opus-5-5 for code-review, security-review"), {"ranks": {"claude": (0, False)}}),
             "an alias": (self.work("fable for code-review, security-review"), {}),
             "no pin": (host(("claude", "codex")) + self.matrix("claude: levels 1-5; roles code-review, security-review",
                                                                "codex: levels 1-5"), {"ranks": {"claude": (2, True)}}),
             "not the holder": (self.work(self.FABLE, "navigator", "codex: levels 1-5; roles code-review, security-review"), {}),
-            "line outside the level": (text.replace("claudework: levels 1-5", "claudework: levels 1-3"), {}),
+            "line outside the level": (text.replace("claudealt: levels 1-5", "claudealt: levels 1-3"), {}),
             "unreachable": (text + reach, {"dispatcher": "codex"}),
         }
         for name, (text, more) in cases.items():
@@ -531,18 +531,18 @@ class HigherModelRouteTest(unittest.TestCase):
         own = self.work("claude-fable-5-2 for ui-review", "ui-review", "codex: levels 1-5; roles code-review, security-review")
         self.assertEqual(self.pick(own, kinds=("code", "ui")), [
             ("codex", "headless", "assigned"),
-            ("claude", "agent", "assigned-higher-model", "claudework", "claude-fable-5-2", "effort=high")])
+            ("claude", "agent", "assigned-higher-model", "claudealt", "claude-fable-5-2", "effort=high")])
 
     def test_one_run_needs_one_install_and_one_model(self):
         both = "claude-mythos-5-2 for security-review, levels 5-5 | " + self.FABLE
         rows = self.pick(self.work(both), level=5)
-        self.assertEqual([r[2:5] for r in rows], [("assigned-higher-model", "claudework", "claude-fable-5-2"),
-                                                  ("assigned-higher-model", "claudework", "claude-mythos-5-2")])
+        self.assertEqual([r[2:5] for r in rows], [("assigned-higher-model", "claudealt", "claude-fable-5-2"),
+                                                  ("assigned-higher-model", "claudealt", "claude-mythos-5-2")])
         self.assertTrue(all(r[2].endswith("two-comments") for r in self.pick(self.work(both), level=4)))
         # A Codex author: two Claude lines with their own pins, then one line with two pins, are two runs.
         split = host(("claude", "codex")) + self.matrix(
             "claude: levels 1-5; models claude-sonnet-5-5 for code-review; roles code-review",
-            "claudework: levels 1-5; models claude-opus-5-5 for security-review; roles security-review", "codex: levels 1-5")
+            "claudealt: levels 1-5; models claude-opus-5-5 for security-review; roles security-review", "codex: levels 1-5")
         line = host(("claude", "codex")) + self.matrix("claude: levels 1-5; models claude-sonnet-5-5 for code-review | claude-opus-5-5 "
                                                        "for security-review, levels 4-5; roles code-review, security-review")
         for text in (split, line):
@@ -672,6 +672,22 @@ class SharedQuotaTest(unittest.TestCase):
         return [f"Quota codex/default: measured {qp.stamp(now)}; codex 5h: {five}% remaining, resets "
                 f"{qp.stamp(now + timedelta(hours=2))}; codex weekly: {weekly}% remaining, resets "
                 f"{qp.stamp(now + timedelta(days=3))}" + (f"; weekly floor {floor}%" if floor else "")]
+
+    def test_a_depleted_role_holder_hands_its_review_to_the_same_twin_the_picker_lists(self):
+        # Code review of PR 470: `codex` holds code review and is out, `codexalt` holds security review with 20% left and
+        # `codexthird` has 90%. The picker hands code review to `codexthird`, so the two reviews are two runs.
+        now = qp.now()
+        lines = [f"Quota codex/{label}: measured {qp.stamp(now)}; codex 5h: {left}% remaining, resets "
+                 f"{qp.stamp(now + timedelta(hours=2))}" for label, left in (("default", 3), ("alt", 20), ("third", 90))]
+        pin = "levels 1-5; model gpt-6.2-sol"
+        text = host(("claude", "codex")) + (
+            "## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: host\n- claude: levels 1-5; roles navigator\n"
+            f"- codex: {pin}; roles code-review\n- codexalt: {pin}; roles security-review\n- codexthird: {pin}\n")
+        rows = route.route("claude", text, lines, level=3)
+        self.assertEqual(rows, [("codex", "headless", "assigned")] * 2)
+        firsts = {kind: next(run.agent for run in route.run_choice.runs(text, lines, kind + "-review", 3)
+                             if run.drop is None) for kind in ("code", "security")}
+        self.assertEqual(firsts, {"code": "codexthird", "security": "codexalt"})
 
     def test_one_spent_window_puts_codex_out_and_routing_goes_same_family(self):
         # AC1: 5h 79% / weekly 2% is out (any pool the run spends), so a Claude author falls back to its own family.
@@ -1284,6 +1300,44 @@ class LocalEvidenceTest(unittest.TestCase):
         path.unlink()
         path.symlink_to(self.checkout / "sample.txt")
         self.assertEqual(config.host_text(), "")
+
+    def test_both_clis_read_the_same_bounded_ledger_counts(self):
+        # Round-2 code review of PR 470: over a 5 MiB ledger the router counted the open `codexthird` run while the
+        # picker, capped at 4 MiB, tied the twins, so with tied quota the two could split the reviews differently.
+        sys.path.insert(0, str(ROOT / "skills/delegate/scripts"))
+        import route_pick
+        now = qp.now()
+        lines = [f"Quota codex/{label}: measured {qp.stamp(now)}; codex 5h: {left}% remaining, resets "
+                 f"{qp.stamp(now + timedelta(hours=2))}" for label, left in (("default", 3), ("alt", 60), ("third", 60))]
+        pin = "levels 1-5; model gpt-6.2-sol"
+        dr.write_data("host.md", (host(("claude", "codex")) + (
+            "## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: host\n- claude: levels 1-5; roles navigator\n"
+            f"- codex: {pin}; roles code-review\n- codexthird: {pin}\n- codexalt: {pin}; roles security-review\n")).encode())
+        pad = json.dumps({"event": "decision", "id": "pad", "note": "x" * 1000})
+        start = json.dumps({"event": "start", "id": "open", "agent": "codex", "install": "codexthird"})
+        dr.write_data("ledger.jsonl", ("\n".join([start] + [pad] * 5200) + "\n").encode())
+        seen = {}
+        runs = route.run_choice.runs
+
+        def record(caller):
+            def wrapped(*args, open_runs=dict, **kwargs):
+                seen.setdefault(caller, []).append(open_runs())
+                return runs(*args, open_runs=open_runs, **kwargs)
+            return wrapped
+
+        with mock.patch.object(qp, "status_lines", return_value=lines), \
+             mock.patch.object(qp, "configured_labels", return_value=None), \
+             mock.patch.object(route, "author_evidence", return_value=(("claude",), {})), \
+             contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch.object(route.run_choice, "runs", record("router")):
+                self.assertEqual(route.main(["--base", self.first, "--level", "3"]), 0)
+            for kind in ("code-review", "security-review"):
+                with mock.patch.object(route_pick.run_choice, "runs", record("picker")):
+                    self.assertEqual(route_pick.main(["pick", "--level", "3", "--kind", kind, "--author", "claude"]), 0)
+        import parallel_slots
+        self.assertEqual(route.run_choice.LEDGER_LIMIT, parallel_slots.LEDGER_LIMIT)
+        self.assertTrue(seen["router"] and seen["picker"])
+        self.assertEqual({str(counts) for counts in seen["router"] + seen["picker"]}, {"{}"})
 
     def test_main_no_process_no_socket_no_model_and_exact_lines(self):
         dr.write_data("host.md", host().encode())

@@ -3,6 +3,7 @@
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import socket
 import subprocess
@@ -54,7 +55,7 @@ MATRIX = """## Assignment matrix
 - Consent: yes (2026-11-09)
 - Judge: host
 - claude: levels 1-5; works on frontend, design
-- claudework: levels 3-5; works on frontend; model claude-opus-5-5
+- claudealt: levels 3-5; works on frontend; model claude-opus-5-5
 - codex: levels 1-4; works on image-generation, transcription, frontend
 - antigravity: levels 1-3; works on image-generation, transcription
 
@@ -93,11 +94,11 @@ class PickTest(unittest.TestCase):
 
     def test_ordering_follows_matrix_lines_and_models(self):
         result = self.pick()
-        self.assertEqual(result.survivors, [("claude", None), ("claudework", "claude-opus-5-5"), ("codex", None)])
-        self.assertEqual(picked(result), ["claude default", "claudework claude-opus-5-5", "codex default"])
+        self.assertEqual(result.survivors, [("claude", None), ("claudealt", "claude-opus-5-5"), ("codex", None)])
+        self.assertEqual(picked(result), ["claude default", "claudealt claude-opus-5-5", "codex default"])
         self.assertEqual(self.rp.lines(result), [
             "claude claude-opus-5-5 effort=medium why=matrix-implement-3,level-3 reason-required",
-            "claudework claude-opus-5-5 effort=medium why=matrix-model,level-3 reason-required",
+            "claudealt claude-opus-5-5 effort=medium why=matrix-model,level-3 reason-required",
             "codex gpt-6.2-sol effort=medium why=matrix-implement-3,level-3"])
 
     def test_only_agents_listing_the_type_are_candidates(self):
@@ -116,7 +117,7 @@ class PickTest(unittest.TestCase):
 
     def test_level_outside_range_is_dropped_with_reason(self):
         result = self.pick(level=5)
-        self.assertEqual([a for a, _ in result.survivors], ["claude", "claudework"])
+        self.assertEqual([a for a, _ in result.survivors], ["claude", "claudealt"])
         self.assertEqual(result.drops, [("codex", "level 5 outside 1-4")])
         self.assertIn("drop codex: level 5 outside 1-4", self.rp.lines(result))
 
@@ -127,7 +128,7 @@ class PickTest(unittest.TestCase):
 
     def test_out_of_quota_is_dropped(self):
         result = self.pick(quota=depleted("codex"))
-        self.assertEqual([a for a, _ in result.survivors], ["claude", "claudework"])
+        self.assertEqual([a for a, _ in result.survivors], ["claude", "claudealt"])
         self.assertEqual(result.drops, [("codex", "out of quota")])
 
     def week(self, label, percent):
@@ -136,45 +137,115 @@ class PickTest(unittest.TestCase):
         return f"Quota claude/{label}: measured {measured}; week-all 7d: {percent}% remaining, resets {reset}"
 
     def test_a_depleted_install_is_dropped_and_the_healthy_one_stays(self):
-        result = self.pick(quota=[self.week("default", 3), self.week("work", 80)])
-        self.assertEqual([a for a, _ in result.survivors], ["claudework", "codex"])
+        result = self.pick(quota=[self.week("default", 3), self.week("alt", 80)])
+        self.assertEqual([a for a, _ in result.survivors], ["claudealt", "codex"])
         self.assertEqual(result.drops, [("claude", "out of quota")])
-        self.assertEqual(self.rp.rank(result, "claudework", "claude-opus-5-5"), (1, None))
+        self.assertEqual(self.rp.rank(result, "claudealt", "claude-opus-5-5"), (1, None))
         self.assertEqual(self.rp.rank(result, "claude", "default"), (0, "claude: out of quota"))
 
     def test_an_install_with_no_reading_does_not_borrow_another_installs_quota(self):
-        result = self.pick(quota=[self.week("work", 3)])
+        result = self.pick(quota=[self.week("alt", 3)])
         self.assertEqual([a for a, _ in result.survivors], ["claude", "codex"])
-        self.assertEqual(result.drops, [("claudework", "out of quota")])
+        self.assertEqual(result.drops, [("claudealt", "out of quota")])
 
     def test_a_codex_install_reads_only_its_own_label(self):
-        matrix = MATRIX.replace("- antigravity:", "- codexfinos: levels 1-4; works on frontend\n- antigravity:")
+        matrix = MATRIX.replace("- antigravity:", "- codexalt: levels 1-4; works on frontend\n- antigravity:")
         current = datetime.now(timezone.utc)
-        low = [f"Quota codex/finos: measured {stamp(current - timedelta(minutes=5))}; "
+        low = [f"Quota codex/alt: measured {stamp(current - timedelta(minutes=5))}; "
                f"5h 5h: 3% remaining, resets {stamp(current + timedelta(hours=2))}"]
         result = self.pick(text=host(matrix=matrix), quota=low)
-        self.assertEqual(self.rp.family("codexfinos"), "codex")
-        self.assertEqual([a for a, _ in result.survivors], ["claude", "claudework", "codex"])
-        self.assertEqual(result.drops, [("codexfinos", "out of quota")])
+        self.assertEqual(self.rp.family("codexalt"), "codex")
+        self.assertEqual([a for a, _ in result.survivors], ["claude", "claudealt", "codex"])
+        self.assertEqual(result.drops, [("codexalt", "out of quota")])
         result = self.pick(text=host(matrix=matrix), quota=depleted("codex"))
-        self.assertEqual([a for a, _ in result.survivors], ["claude", "claudework", "codexfinos"])
+        self.assertEqual([a for a, _ in result.survivors], ["claude", "claudealt", "codexalt"])
         result = self.pick(text=host(matrix=matrix), author="codex")
-        self.assertEqual(result.drops, [("codex", "author family"), ("codexfinos", "author family")])
+        self.assertEqual(result.drops, [("codex", "author family"), ("codexalt", "author family")])
 
-    def test_installs_of_one_family_keep_the_order_of_their_lines(self):
-        matrix = MATRIX.replace("- codex:", "- codexfinos: levels 1-4; works on frontend\n- codex:")
+    def test_installs_with_different_lines_keep_the_order_of_their_lines(self):
+        matrix = MATRIX.replace("- codex:", "- codexalt: levels 1-4; works on frontend\n- codex:")
+        result = self.pick(text=host(matrix=matrix), quota=self.five_hours(default=90, alt=40))
+        self.assertEqual([a for a, _ in result.survivors], ["claude", "claudealt", "codexalt", "codex"])
+
+    # Spread runs across a family's installs (owner decision, 07/12/2026).
+    TWIN = MATRIX.replace("- antigravity:", "- codexalt: levels 1-4; works on image-generation, transcription, "
+                                            "frontend\n- antigravity:")
+
+    def five_hours(self, stale=(), **left):
         current = datetime.now(timezone.utc)
-        fresh = [f"Quota codex/{label}: measured {stamp(current - timedelta(minutes=5))}; "
-                 f"5h 5h: {left}% remaining, resets {stamp(current + timedelta(hours=2))}"
-                 for label, left in (("default", 90), ("finos", 40))]
-        result = self.pick(text=host(matrix=matrix), quota=fresh)
-        self.assertEqual([a for a, _ in result.survivors], ["claude", "claudework", "codexfinos", "codex"])
+        return [f"Quota codex/{label}: measured {stamp(current - timedelta(minutes=5))}; "
+                f"5h 5h: {percent}% remaining, resets {stamp(current + timedelta(hours=2))}"
+                + (" (unverified: reset passed or future measurement)" if label in stale else "")
+                for label, percent in left.items()]
+
+    def spread(self, quota=(), open_runs=None, kind="implement", text=None, work_type="frontend"):
+        result = self.rp.pick(host(text or self.TWIN), work_type, 3, quota_lines=list(quota), kind=kind,
+                              open_runs=lambda: open_runs or {})
+        return [a for a, _ in result.survivors]
+
+    def test_the_install_with_more_five_hour_quota_goes_first(self):
+        self.assertEqual(self.spread(self.five_hours(default=40, alt=90)), ["claude", "claudealt", "codexalt", "codex"])
+        self.assertEqual(self.spread(self.five_hours(default=90, alt=40)), ["claude", "claudealt", "codex", "codexalt"])
+
+    def test_equal_quota_goes_to_the_install_with_fewer_open_dispatches(self):
+        quota = self.five_hours(default=60, alt=60)
+        self.assertEqual(self.spread(quota, {"codex": 2, "codexalt": 1}), ["claude", "claudealt", "codexalt", "codex"])
+        self.assertEqual(self.spread(quota, {"codex": 1, "codexalt": 1}), ["claude", "claudealt", "codex", "codexalt"])
+        self.assertEqual(self.spread(quota), ["claude", "claudealt", "codex", "codexalt"])
+
+    def test_an_out_of_quota_install_is_skipped(self):
+        result = self.rp.pick(host(self.TWIN), "frontend", 3, quota_lines=self.five_hours(default=95, alt=3),
+                              open_runs=lambda: {"codexalt": 0, "codex": 5})
+        self.assertEqual([a for a, _ in result.survivors], ["claude", "claudealt", "codex"])
+        self.assertEqual(result.drops, [("codexalt", "out of quota")])
+
+    def test_unknown_or_stale_readings_sort_after_known_ones(self):
+        self.assertEqual(self.spread(self.five_hours(alt=20), {"codexalt": 3}),
+                         ["claude", "claudealt", "codexalt", "codex"])
+        self.assertEqual(self.spread(self.five_hours(stale=("default",), default=90, alt=20)),
+                         ["claude", "claudealt", "codexalt", "codex"])
+
+    def test_a_role_stays_with_its_holder_until_it_is_out_of_quota(self):
+        text = self.TWIN.replace("- codex: levels 1-4; works on image-generation, transcription, frontend",
+                                 "- codex: levels 1-4; works on image-generation, transcription, frontend; roles plan")
+        self.assertEqual(self.spread(self.five_hours(default=30, alt=90), kind="plan", text=text, work_type=None)[0],
+                         "codex")
+        self.assertEqual(self.spread(self.five_hours(default=3, alt=90), kind="plan", text=text, work_type=None)[0],
+                         "codexalt")
+        # Other work still spreads across the holder and its twin.
+        self.assertEqual(self.spread(self.five_hours(default=30, alt=90), text=text)[2:], ["codexalt", "codex"])
+
+    def test_open_dispatches_are_counted_per_install_across_projects(self):
+        now = datetime.now(timezone.utc)
+        records = [{"event": "start", "id": "a", "agent": "codex", "project": "one", "ts": now.isoformat()},
+                   {"event": "start", "id": "b", "agent": "codex", "install": "codexalt", "project": "two",
+                    "ts": now.isoformat()},
+                   {"event": "start", "id": "c", "agent": "codex", "install": "codexalt", "ts": now.isoformat()},
+                   {"event": "finish", "id": "c"},
+                   {"event": "start", "id": "d", "agent": "claude-session", "ts": now.isoformat()},
+                   {"event": "start", "id": "e", "agent": "codex", "budget_min": 10,
+                    "ts": (now - timedelta(hours=2)).isoformat()},
+                   {"event": "ended", "id": "a"}]
+        raw = "\n".join(json.dumps(record) for record in records).encode()
+        self.assertEqual(self.rp.open_counts(raw, now), {"codex": 1, "codexalt": 1, "claude": 1})
+        self.assertEqual(self.rp.open_counts(b"not json", now), {})
+
+    def test_the_copied_stale_rule_matches_parallel_slots(self):
+        import parallel_slots
+        now = datetime.now(timezone.utc)
+        for budget, minutes in ((10, 19), (10, 21), (60, 79), (60, 81), (0, 999), ("9", 999), (None, 999)):
+            record = {"budget_min": budget, "ts": (now - timedelta(minutes=minutes)).isoformat()}
+            with self.subTest(budget=budget, minutes=minutes):
+                self.assertEqual(self.rp.run_choice.stale_start(record, now), parallel_slots._stale(record, now))
+        for started in ("not a time", "2026-12-01T00:00:00", 5):
+            record = {"budget_min": 10, "ts": started}
+            self.assertEqual(self.rp.run_choice.stale_start(record, now), parallel_slots._stale(record, now))
 
     def test_codex_quota_keys_are_unambiguous(self):
         self.assertEqual(self.rp.install_labels("codex"), ("default",))
-        self.assertEqual(self.rp.install_labels("codexfinos"), ("finos",))
+        self.assertEqual(self.rp.install_labels("codexalt"), ("alt",))
         self.assertEqual(self.rp.install_labels("claude"), ("default", "claude"))
-        self.assertEqual(self.rp.install_labels("claudework"), ("work", "claudework"))
+        self.assertEqual(self.rp.install_labels("claudealt"), ("alt", "claudealt"))
         self.assertIsNone(self.rp.install_labels("antigravity"))
 
     def test_a_rate_limit_marker_covers_every_claude_install(self):
@@ -183,7 +254,7 @@ class PickTest(unittest.TestCase):
         until = (now + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
         result = self.pick(quota=[f"Quota claude: rate-limit marker {marked}; out of quota until {until} (advisory)"])
         self.assertEqual(result.survivors, [("codex", None)])
-        self.assertEqual(result.drops, [("claude", "out of quota"), ("claudework", "out of quota")])
+        self.assertEqual(result.drops, [("claude", "out of quota"), ("claudealt", "out of quota")])
 
     def test_the_dispatching_coordinator_decides_reachability(self):
         for own, kept in (("codex", True), ("claude", False), (None, False)):
@@ -194,7 +265,7 @@ class PickTest(unittest.TestCase):
     def test_author_rule_drops_the_author_family(self):
         result = self.pick(author="claude")
         self.assertEqual(result.survivors, [("codex", None)])
-        self.assertEqual(result.drops, [("claude", "author family"), ("claudework", "author family")])
+        self.assertEqual(result.drops, [("claude", "author family"), ("claudealt", "author family")])
 
     def test_nothing_survives_means_no_preference(self):
         result = self.pick(level=5, author="claude")
@@ -214,7 +285,7 @@ class PickTest(unittest.TestCase):
 
     def test_legacy_agent_levels_without_matrix_means_no_preference(self):
         # Retired in 0.3.1: `## Agent levels` sets no levels for routing; only `matrix_setup.py migrate` reads it.
-        legacy = "## Agent levels\n\n- Consent: yes (2026-10-01)\n- claudework: levels 3-5\n- codex: levels 1-4\n"
+        legacy = "## Agent levels\n\n- Consent: yes (2026-10-01)\n- claudealt: levels 3-5\n- codex: levels 1-4\n"
         result = self.pick(text=MACHINE + REACH.format(agy="yes") + legacy)
         self.assertEqual(result.state, "absent")
         self.assertEqual(result.survivors, [])
@@ -240,8 +311,8 @@ class PickTest(unittest.TestCase):
     def test_rank_compares_install_and_model(self):
         result = self.pick()
         self.assertEqual(self.rp.rank(result, "claude", "any"), (1, None))
-        self.assertEqual(self.rp.rank(result, "claudework", "claude-opus-5-5"), (2, None))
-        self.assertEqual(self.rp.rank(result, "claudework", "other-model"), (0, "model not listed for claudework"))
+        self.assertEqual(self.rp.rank(result, "claudealt", "claude-opus-5-5"), (2, None))
+        self.assertEqual(self.rp.rank(result, "claudealt", "other-model"), (0, "model not listed for claudealt"))
         self.assertEqual(self.rp.rank(result, "antigravity", "m"), (0, "antigravity not listed for frontend"))
         dropped = self.pick(level=5)
         self.assertEqual(self.rp.rank(dropped, "codex", "m"), (0, "codex: level 5 outside 1-4"))
@@ -259,7 +330,7 @@ class PickTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(output.getvalue(),
                          "claude claude-opus-5-5 effort=medium why=matrix-implement-3,level-3 reason-required\n"
-                         "claudework claude-opus-5-5 effort=medium why=matrix-model,level-3 reason-required\n"
+                         "claudealt claude-opus-5-5 effort=medium why=matrix-model,level-3 reason-required\n"
                          "codex gpt-6.2-sol effort=medium why=matrix-implement-3,level-3\n")
         self.assertNotIn("subprocess", SCRIPT.read_text())
         self.assertNotIn("socket", SCRIPT.read_text())
@@ -292,7 +363,7 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout,
                          "claude claude-opus-5-5 effort=high why=matrix-implement-5,level-5 reason-required\n"
-                         "claudework claude-opus-5-5 effort=high why=matrix-model,level-5 reason-required\n"
+                         "claudealt claude-opus-5-5 effort=high why=matrix-model,level-5 reason-required\n"
                          "drop codex: level 5 outside 1-4\n")
         self.assertNotIn(self.dir.name, result.stdout + result.stderr)
 
@@ -337,15 +408,15 @@ class ModelsTest(unittest.TestCase):
         # docs/specs/higher-model-reviews.md decision 10.
         def order(pin, kind="security-review", level=4):
             text = ("## Assignment matrix\n\n- Consent: yes (2026-12-04)\n- Judge: host\n- claude: levels 1-5\n"
-                    f"- claudework: levels 1-5{pin}; roles security-review\n\n")
+                    f"- claudealt: levels 1-5{pin}; roles security-review\n\n")
             return [agent for agent, _ in self.rp.pick(host(text), None, level, kind=kind).survivors]
         fable = "; models claude-fable-5-2 for security-review, levels 4-5"
-        self.assertEqual(order(fable), ["claudework", "claude"])
-        self.assertEqual(order("; model claude-opus-5-5"), ["claudework", "claude"])
+        self.assertEqual(order(fable), ["claudealt", "claude"])
+        self.assertEqual(order("; model claude-opus-5-5"), ["claudealt", "claude"])
         for pin, kind, level in (("", "security-review", 4), (fable, "security-review", 3), (fable, "code-review", 4),
                                  (fable, "implement", 4), ("; models claude-fable-5-2 for security-review", "security-review", 3)):
             with self.subTest(pin=pin, kind=kind, level=level):
-                self.assertEqual(order(pin, kind, level), ["claude", "claudework"])
+                self.assertEqual(order(pin, kind, level), ["claude", "claudealt"])
 
     def test_a_holder_moved_up_from_beyond_the_limit_hides_no_install(self):
         def printed(pin, kind="security-review"):
@@ -431,7 +502,7 @@ class ModelsTest(unittest.TestCase):
 
     def test_without_rules_behavior_is_unchanged(self):
         self.assertEqual(picked(self.rp.pick(host(), "frontend", 3, kind="security-review")),
-                         ["claude default", "claudework claude-opus-5-5", "codex default"])
+                         ["claude default", "claudealt claude-opus-5-5", "codex default"])
 
     def test_model_and_effort_come_from_the_owner_matrix(self):
         # Owner decision, 01/12/2026 (models.md "Matrix"): the cell of kind, family and level; a pin keeps its model
@@ -440,7 +511,7 @@ class ModelsTest(unittest.TestCase):
         self.assertEqual(c("claude", None, "implement", 1), ("claude-haiku-5-5", "low", "matrix-implement-1,level-1", False))
         self.assertEqual(c("claude", None, "implement", 2)[:2], ("claude-sonnet-5-5", "medium"))
         self.assertEqual(c("claude", None, "implement", 3, "frontend")[:2], ("claude-opus-5-5", "medium"))
-        self.assertEqual(c("claudework", "claude-opus-5-5", "implement", 2),
+        self.assertEqual(c("claudealt", "claude-opus-5-5", "implement", 2),
                          ("claude-opus-5-5", "medium", "matrix-model,level-2", True))
         self.assertEqual(c("claude", None, "implement", 5)[:2], ("claude-opus-5-5", "high"))
         self.assertEqual(c("codex", None, "implement", 2), ("gpt-6.2-sol", "low", "matrix-implement-2,level-2", False))
@@ -503,9 +574,9 @@ class ModelsTest(unittest.TestCase):
         lines = self.rp.lines(self.rp.pick(host(PLAN), None, 2, kind="plan"))
         self.assertEqual(lines, ["claude claude-sonnet-5-5 effort=medium why=matrix-plan-2,level-2",
                                  "codex gpt-6.2-sol effort=low why=matrix-plan-2,level-2",
-                                 "drop claudework: level 2 outside 3-5"])
+                                 "drop claudealt: level 2 outside 3-5"])
         lines = self.rp.lines(self.rp.pick(host(PLAN), None, 3, kind="plan"))
-        self.assertEqual(lines, ["claudework claude-opus-5-5 effort=medium why=matrix-model,level-3 reason-required",
+        self.assertEqual(lines, ["claudealt claude-opus-5-5 effort=medium why=matrix-model,level-3 reason-required",
                                  "claude claude-opus-5-5 effort=medium why=matrix-plan-3,level-3 reason-required",
                                  "codex gpt-6.2-sol effort=medium why=matrix-plan-3,level-3"])
 
@@ -544,11 +615,11 @@ class ModelsTest(unittest.TestCase):
         for model, floor in (("claude-fable-5-2", 4), ("claude-mythos-5-2", 5)):
             for kind in ("implement", "security-review", "plan"):
                 for level in range(1, 6):
-                    found = c("claudework", model, kind, level)
+                    found = c("claudealt", model, kind, level)
                     if level >= floor:
                         self.assertEqual(found[0], model)
                     else:
-                        self.assertEqual(found[0], c("claudework", None, kind, level)[0])
+                        self.assertEqual(found[0], c("claudealt", None, kind, level)[0])
                         self.assertTrue(found[2].startswith(f"below-level-pin,matrix-{kind}-{level}"), found)
         self.assertTrue(c("claude", "fable", "implement", 1)[2].startswith("below-level-pin"))
         # Another family's install keeps the pin, and so its quota pool (round 3 of PR 450).
@@ -594,7 +665,7 @@ class ModelsTest(unittest.TestCase):
 
 PLAN = ("## Assignment matrix\n\n- Consent: yes (2026-11-30)\n- Judge: host\n"
         "- claude: levels 1-5\n"
-        "- claudework: levels 3-5; model claude-opus-5-5; models claude-opus-5-5 then claude-sonnet-5-5 for plan; "
+        "- claudealt: levels 3-5; model claude-opus-5-5; models claude-opus-5-5 then claude-sonnet-5-5 for plan; "
         "roles plan\n"
         "- codex: levels 1-5; roles code-review\n\n")
 
@@ -609,22 +680,22 @@ class PlanKindTest(unittest.TestCase):
         return picked(self.rp.pick(host(matrix), None, level, quota_lines=list(quota), kind=kind))
 
     def test_holder_goes_first_with_its_plan_model(self):
-        self.assertEqual(self.lines(), ["claudework claude-opus-5-5", "claude default", "codex default"])
+        self.assertEqual(self.lines(), ["claudealt claude-opus-5-5", "claude default", "codex default"])
 
     def test_other_kinds_keep_line_order(self):
-        self.assertEqual(self.lines("implement"), ["claude default", "claudework claude-opus-5-5", "codex default"])
-        self.assertEqual(self.lines("code-review"), ["claude default", "claudework claude-opus-5-5", "codex default"])
+        self.assertEqual(self.lines("implement"), ["claude default", "claudealt claude-opus-5-5", "codex default"])
+        self.assertEqual(self.lines("code-review"), ["claude default", "claudealt claude-opus-5-5", "codex default"])
 
     def test_holder_dropped_falls_back_to_line_order(self):
-        self.assertEqual(self.lines(level=2), ["claude default", "codex default", "drop claudework: level 2 outside 3-5"])
+        self.assertEqual(self.lines(level=2), ["claude default", "codex default", "drop claudealt: level 2 outside 3-5"])
         current = datetime.now(timezone.utc)
-        work = [f"Quota claude/work: measured {stamp(current - timedelta(minutes=5))}; "
+        work = [f"Quota claude/alt: measured {stamp(current - timedelta(minutes=5))}; "
                 f"week-all 7d: 3% remaining, resets {stamp(current + timedelta(days=2))}"]
-        self.assertEqual(self.lines(quota=work), ["claude default", "codex default", "drop claudework: out of quota"])
+        self.assertEqual(self.lines(quota=work), ["claude default", "codex default", "drop claudealt: out of quota"])
 
     def test_without_holder_line_order(self):
         self.assertEqual(self.lines(matrix=PLAN.replace("; roles plan", "")),
-                         ["claude default", "claudework claude-opus-5-5", "codex default"])
+                         ["claude default", "claudealt claude-opus-5-5", "codex default"])
 
     def test_command_line_accepts_plan(self):
         with mock.patch.object(self.rp, "host_text", return_value=host(PLAN)), \
@@ -632,7 +703,7 @@ class PlanKindTest(unittest.TestCase):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--kind", "plan", "--level", "4"])
-        self.assertEqual((code, output.getvalue()), (0, "claudework claude-opus-5-5 effort=medium why=matrix-model,level-4 reason-required\n"
+        self.assertEqual((code, output.getvalue()), (0, "claudealt claude-opus-5-5 effort=medium why=matrix-model,level-4 reason-required\n"
                             "claude claude-opus-5-5 effort=medium why=matrix-plan-4,level-4 reason-required\n"
                             "codex gpt-6.2-sol effort=high why=matrix-plan-4,level-4 reason-required\n"))
 
