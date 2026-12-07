@@ -191,9 +191,12 @@ class RunEnvironmentTest(unittest.TestCase):
                 build(config)
 
     def test_child_exit_is_distinct_from_wrapper_refusal(self):
+        # Keep host sandbox and load-guard settings out of this mocked launch.
         for child, expected in ((0, 0), (2, 2), (125, 1), (-9, 1)):
             output = io.StringIO()
-            with mock.patch.object(delegate_env, 'environment', return_value={}), \
+            with mock.patch.dict(os.environ, {}, clear=True), \
+                    mock.patch.object(delegate_env.dr, 'read_data', side_effect=FileNotFoundError), \
+                    mock.patch.object(delegate_env, 'environment', return_value={}), \
                     mock.patch.object(delegate_env, 'prepare_logs'), \
                     mock.patch.object(delegate_env.subprocess, 'call', return_value=child), \
                     mock.patch.object(sys, 'argv', ['delegate_env.py', '--family', 'codex', '--', 'synthetic']), \
