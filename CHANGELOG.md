@@ -6,7 +6,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Changed
 
-- The capability order for code is Codex, then Antigravity, then Claude Code (was Claude Code first), from BenchLM's coding scores of 06/12/2026 and to keep the coordinator's own quota for coordinating; `route_task.py` prints the new order. Review fallback order is unchanged. `models.md` now names Neon as Antigravity's general frontier model and Carbon for vision-grounded, UI and security work, and says that `gpt-6.2-sol` is the weakest strong-tier coder, kept for quota and price. The routing matrix cells are unchanged.
+- `models.md` names Neon as Antigravity's general frontier model and Carbon for vision-grounded, UI and security work, says that `gpt-6.2-sol` is the weakest strong-tier coder, kept for quota and price, and records BenchLM's scores of 06/12/2026. The capability order for code stays Claude Code, then Codex, then Antigravity, as a default the assignment matrix overrides; the routing matrix cells are unchanged.
 
 ### Added
 
