@@ -172,7 +172,7 @@ Checked against `main` at `a695ee56` plus this branch, for 388, 389 and this pul
   5. `check` keeps accounting, approvals and "Where it must stop" and drops its syntax allowlist and general argv classification. Parked on 19/11/2026 and left out of 0.3.3, because it redefines `strict` mode and the rules a live lease runs on;
   6. `setup` offers native deny rules for the credential floor; `afk start` warns when the host has none.
 - 18/11/2026: the UI review gate is advisory in 0.3.3 (no `merge_check.py` change), runs read-only measurement snippets, adds axe-core only when the repository declares it or the user agrees, blocks below 24 px target size, reports only by default, and targets 0.3.3 (spec decisions 4 to 7).
-- 19/11/2026: routing stops using an install below a weekly floor, starting with the `claudework` install at 85% of its week used (365).
+- 19/11/2026: routing stops using an install below a weekly floor, starting with the `claudealt` install at 85% of its week used (365).
 - 23/11/2026: finish the whole backlog in 0.3.3, then run the drift review and the full test suite before the tag.
 - 23/11/2026: the default heavy-job load limit is 25, not 12 (384).
 - 23/11/2026: relay receipts count every relay (385).
