@@ -2,14 +2,14 @@
 
 Status: draft, spec only (no code); owner decisions 07/12/2026; proposed for 0.4.0. The parts marked "Proposed" and the "Open questions" wait for the owner.
 
-This spec replaces, once its code lands, the routing parts of [assignment-matrix.md](assignment-matrix.md), [matrix-models.md](matrix-models.md) and [plan-kind.md](plan-kind.md), and the per-line choice of [higher-model-reviews.md](higher-model-reviews.md) part F. It keeps the quota decision of [routing-resolver.md](routing-resolver.md), the review kinds of [review-kinds.md](review-kinds.md), the install names of [codex-installs.md](codex-installs.md) and the independence rules of `CLAUDE.md` "Reviews" unchanged.
+This spec replaces, once its code lands, the routing parts of [assignment-matrix.md](assignment-matrix.md), [matrix-models.md](matrix-models.md) and [plan-kind.md](plan-kind.md), and the per-line choice of [higher-model-reviews.md](higher-model-reviews.md) part F. It keeps the quota decision of [routing-resolver.md](routing-resolver.md), the review kinds of [review-kinds.md](review-kinds.md), the install names of [codex-installs.md](codex-installs.md) and the independence rules of [CLAUDE.md](../../CLAUDE.md) "Reviews" unchanged.
 
 ## A. Why
 
 Which helper, model and effort a dispatch uses is decided in at least five places that drift apart (part C lists every one):
 
 1. `## Assignment matrix` in the host config: per-helper lines with levels, work types, a model, `models` rules and roles. The only order is line order.
-2. `MATRIX` in `run_choice.py` (kind, family, level to model and effort), copied by hand into `delegate` `references/models.md` "Matrix" ("this table must match").
+2. `MATRIX` in `run_choice.py` (kind, family, level to model and effort), copied by hand into `delegate` [`references/models.md`](../../skills/delegate/references/models.md) "Matrix" ("this table must match").
 3. Constants in code: the first-dispatch effort ceiling, the Fable and Mythos level floor, the visual-work rule at level 3, the transcription rule, the planning order, `FORMS` in `review_route.py`.
 4. Two entry scripts with their own filters: `route_pick.py`, and `review_route.py`, whose `review_states` filters review families by the matrix line's implementation levels and adds the higher-model logic.
 5. Prose in `route.md`, `models.md`, `grade.md` and the `advisor` references that agents apply by judgment.
@@ -30,7 +30,7 @@ Settled. Everything outside this part is a proposal.
 4. **Scope.** The table covers every place the plugin picks a helper, a model or an effort. Roles are not a separate mechanism: a role is the candidate list for that row.
 5. **Method inputs.** The user's installs with their models and efforts; public evidence, weighed standardized harness above independent measurement above vendor-reported; the user's own ledger (`ledger.py summary --scorecard`), with a minimum sample before it overrides public evidence; the fixed rules (review independence by author family, the review kinds a pull request needs, no high effort for volume work, plan split at the top level).
 6. **Rules the method applies.** Never high effort for volume shapes (`mechanical`, `migrate`). At the top level, planning is split from implementation: the `plan` row plans and the row's own cell executes. `--retry` raises effort one step on the same install, then moves up one model in the family, then goes to the next candidate. Each family has its own effort words (for example Codex `light` is about `low`), normalized by the resolver.
-7. **One resolver.** Exactly one module resolves a (work kind, shape, level) row into its ordered candidates. `route_pick.py`, `review_route.py`, `run_choice.py`, the advisor and committee pickers, the ledger's rank check, `setup` (recommend and preview) and doctor call it. None keeps its own table, filter or effort rule. After resolution the only filters are quota (with the spread between installs of a family from pull request 470), reachability, and the review independence rules of `CLAUDE.md` "Reviews" (author families, higher-model exception), which stay unchanged.
+7. **One resolver.** Exactly one module resolves a (work kind, shape, level) row into its ordered candidates. `route_pick.py`, `review_route.py`, `run_choice.py`, the advisor and committee pickers, the ledger's rank check, `setup` (recommend and preview) and doctor call it. None keeps its own table, filter or effort rule. After resolution the only filters are quota (with the spread between installs of a family from pull request 470), reachability, and the review independence rules of [CLAUDE.md](../../CLAUDE.md) "Reviews" (author families, higher-model exception), which stay unchanged.
 8. **Prose points, never restates.** Skill and reference text tells the agent to run the resolver and use what it prints; it never lists models, efforts or orders. Any table a user reads (the setup grid, the doctor view) is rendered from the resolver.
 9. **A guard.** A test in `tests/`, run by CI, fails when a model id, an effort word tied to a level, or a routing order appears outside the resolver and its defaults file, with a short allowlist for docs that only describe the grammar.
 10. **Acceptance.** Change one cell, and every consumer (pick, review route, advisor, ledger check, doctor) reflects it with no other edit; the code pull requests prove it with one end-to-end test.
@@ -51,7 +51,7 @@ Searched: `skills/`, `scripts/`, `agents/`, `hooks/`, `docs/`, the three plugin 
 | --- | --- | --- | --- |
 | 1 | Host config `## Assignment matrix`; parsed by `assignments.parse`, `choose_model`, `render` (copies in `scripts/`, `skills/{checks,delegate,review-gate,setup,tidy}/scripts/`) | Install order, levels per install, `works on`, `model`, `models` rules with `then`, roles, `Judge`, `Consent` | `decision-matrix.json` (part E). Line order becomes `installs` order; levels become the install's default levels (part E4); a pin becomes cells; roles become rows; `Judge` is dropped (retired); `Consent` moves to the file. `assignments.py` stays only as the migration reader |
 | 2 | `run_choice.MATRIX`, `cell`, `_row` (copies in `scripts/`, `skills/delegate/scripts/`, `skills/review-gate/scripts/`) | Model and effort per kind, family and level | Default rows in the defaults file (part E6) |
-| 3 | `delegate` `references/models.md` "Matrix" | Hand copy of item 2 | Generated from the defaults file (part G3); hand edits fail CI |
+| 3 | `delegate` [`references/models.md`](../../skills/delegate/references/models.md) "Matrix" | Hand copy of item 2 | Generated from the defaults file (part G3); hand edits fail CI |
 | 4 | `run_choice.VISUAL_TYPES` and the level-3 branch of `cell` | Visual work on Claude takes Opus medium at level 3 | Default `ui` modifier (part E5) |
 | 5 | Transcription branch of `run_choice.cell` | Codex transcription: Terra low to level 3, Sol medium from 4 | Default `media` modifier (Proposed P4) |
 | 6 | `run_choice.EXCLUDED`, the Luna test in `choice` | Models never routed; Luna only for mechanical work | Column rule in the defaults catalog: `unavailable` (product rule) and `dominated` (default) (Proposed P3); Luna's restriction stays a product rule |
@@ -68,12 +68,12 @@ Searched: `skills/`, `scripts/`, `agents/`, `hooks/`, `docs/`, the three plugin 
 | 17 | `review_route.one_run` | Whether code and security share one run | Unchanged logic over resolved candidates |
 | 18 | `merge_check.py` (`skills/review-gate/scripts/`) through `review_pools` | Which pools the fallback evidence reads | Reads the resolved review rows at every level |
 | 19 | `route_task.py` `MATRIX`, `RETRY_EFFORT`, `CODE_ORDER` | Grade to tier, effort, budget, run form; capability order | Effort and order: resolver. Budget and run form stay (they are not model choices) |
-| 20 | `delegate` `references/grade.md` "Decision matrix" and "Model and effort fit the work" | Tier and effort per grade, prose | Pointer; budget and run form stay |
+| 20 | `delegate` [`references/grade.md`](../../skills/delegate/references/grade.md) "Decision matrix" and "Model and effort fit the work" | Tier and effort per grade, prose | Pointer; budget and run form stay |
 | 21 | `delegate` `references/route.md` steps 1, 2, 3 and 5, "Planning phases", "Reviews" | Tier, preference, capability order, effort | Pointer |
-| 22 | `delegate` `references/models.md` "Tiers", "Strength overrides", capability order, escalation, exclusions, the agent sections' lineups | Tiers, overrides, orders, lineups | Generated from the catalog (part G3); strength overrides become rows or modifiers (Proposed P5) |
-| 23 | `delegate` `references/dispatch.md` "Quota fallback" | Move up a tier needs the user's yes | Product rule; text points to the resolver for the next candidate |
-| 24 | `delegate` `references/host-template.md` "Effort preference"; `setup/scripts/checkup.py` (optional section) | A user-wide effort override | Converted into cells at migration (Proposed P6) |
-| 25 | `advisor` `SKILL.md` "Picking the advisor" | Advisor role holder, else first other-family pick, else contrast; tier by difficulty | Rows `advisor`, `advisor.goal`; the other-family filter stays a product rule |
+| 22 | `delegate` [`references/models.md`](../../skills/delegate/references/models.md) "Tiers", "Strength overrides", capability order, escalation, exclusions, the agent sections' lineups | Tiers, overrides, orders, lineups | Generated from the catalog (part G3); strength overrides become rows or modifiers (Proposed P5) |
+| 23 | `delegate` [`references/dispatch.md`](../../skills/delegate/references/dispatch.md) "Quota fallback" | Move up a tier needs the user's yes | Product rule; text points to the resolver for the next candidate |
+| 24 | `delegate` [`references/host-template.md`](../../skills/delegate/references/host-template.md) "Effort preference"; `setup/scripts/checkup.py` (optional section) | A user-wide effort override | Converted into cells at migration (Proposed P6) |
+| 25 | `advisor` [`SKILL.md`](../../skills/advisor/SKILL.md) "Picking the advisor" | Advisor role holder, else first other-family pick, else contrast; tier by difficulty | Rows `advisor`, `advisor.goal`; the other-family filter stays a product rule |
 | 26 | `advisor` `references/choose.md` | Choose-mode advisor: other family in the lease's Hosts, strong or frontier, medium, high only when very complex | Row `advisor.choose`; the lease-host and other-family filters stay product rules |
 | 27 | `advisor` `references/committee.md` | Two members of different families, one of the coordinator's; high reasoning, frontier when stuck | Row `committee` (seats, part E3) |
 | 28 | `agents/navigator.md`, `agents/reviewer.md`, `agents/security-reviewer.md` frontmatter `model: inherit`, `effort: medium` | Claude Code subagent defaults | Cannot be a row (part H) |
@@ -85,7 +85,7 @@ Searched: `skills/`, `scripts/`, `agents/`, `hooks/`, `docs/`, the three plugin 
 | 34 | `ledger.py start` rank (`route_pick.answer`, `rank`), `--pick-kind`, the effort choices | The preferred-order rank of a dispatch | Resolver query and rank |
 | 35 | `help` `references/map.md`, `references/skills/delegate.md`, `references/skills/review-gate.md` | Effort and model mentions | Pointer |
 | 36 | `update` `references/upgrades.json` | One note naming a model | Unchanged (a dated record); the new note of part J |
-| 37 | `CLAUDE.md` "Reviews" (model ladder, Fable and Mythos levels) | Owner-approved rule text | Stays; a test checks it against the catalog (part G4) |
+| 37 | [CLAUDE.md](../../CLAUDE.md) "Reviews" (model ladder, Fable and Mythos levels) | Owner-approved rule text | Stays; a test checks it against the catalog (part G4) |
 | 38 | `evals/*/prompt.md` (three files) | Fixture prompts naming models | Allowlisted fixtures |
 
 ## D. The method: how a cell's candidates are derived
@@ -132,7 +132,7 @@ Each family's words map onto one common scale, `low`, `medium`, `high`, `xhigh`,
 2. then the next model up the family's ladder on the same install, at the cell's effort;
 3. then the cell's next candidate.
 
-Product rules still hold: `mechanical` and `implement.mechanical` are never escalated (today's rule), `implement.migrate` never goes above `medium`, and moving up a tier still needs the user's yes as `dispatch.md` "Quota fallback" says. Enforcer: the resolver prints the step; the coordinator passes it (advisory, agent judgment). The caller names the run that fell short (`--retry-from <install> <model> <effort>`), because the resolver keeps no state.
+Product rules still hold: `mechanical` and `implement.mechanical` are never escalated (today's rule), `implement.migrate` never goes above `medium`, and moving up a tier still needs the user's yes as [`dispatch.md`](../../skills/delegate/references/dispatch.md) "Quota fallback" says. Enforcer: the resolver prints the step; the coordinator passes it (advisory, agent judgment). The caller names the run that fell short (`--retry-from <install> <model> <effort>`), because the resolver keeps no state.
 
 ## E. Schema of `decision-matrix.json`
 
@@ -199,7 +199,7 @@ Unknown keys at any level are refused, and so is the whole file.
 
 - `levels`: the install's default level range, used only for rows the file does not state (part E6); never for review rows (decision B14).
 - `works_on`: domain work types (today's closed list), at most four.
-- `gateway` (only on a `claude<suffix>` install): the model ids the gateway serves, 1 to 8. A gateway install takes no default cell: it is a candidate only where a row names it. Its ids match `[A-Za-z0-9][A-Za-z0-9._:/-]{0,95}` (Proposed P8), are passed to the program only as one argv element, never through a shell, and are printed only as the second word of a resolver line. A gateway id has no rank: the higher-model rule never counts a review by it, and as an author's model it counts as not recorded (`CLAUDE.md` "Independence").
+- `gateway` (only on a `claude<suffix>` install): the model ids the gateway serves, 1 to 8. A gateway install takes no default cell: it is a candidate only where a row names it. Its ids match `[A-Za-z0-9][A-Za-z0-9._:/-]{0,95}` (Proposed P8), are passed to the program only as one argv element, never through a shell, and are printed only as the second word of a resolver line. A gateway id has no rank: the higher-model rule never counts a review by it, and as an author's model it counts as not recorded ([CLAUDE.md](../../CLAUDE.md) "Reviews", "Independence").
 
 A **candidate** is one object:
 
@@ -256,7 +256,7 @@ The resolver refuses the whole file, prints `matrix invalid: <class>` once, and 
 
 | Rule | Why it is not a cell | Enforcer |
 | --- | --- | --- |
-| Review independence by author family and the higher-model exception (`CLAUDE.md` "Reviews") | Owner-approved merge rule; routing must not loosen it | `review_route.py` on resolved rows; `merge_check.py --independent` |
+| Review independence by author family and the higher-model exception ([CLAUDE.md](../../CLAUDE.md) "Reviews") | Owner-approved merge rule; routing must not loosen it | `review_route.py` on resolved rows; `merge_check.py --independent` |
 | The review kinds a pull request needs | Computed from the changed files | `merge_check.py --kinds` |
 | Fable from level 4, Mythos at level 5, on Claude installs | Owner decision 03/12/2026 in `CLAUDE.md` | Resolver drops the candidate (`why=below-level-pin`); `matrix_setup.py` refuses to write such a cell |
 | No `high` or above for `implement.mechanical`, `implement.migrate` and `mechanical` | Owner decision B6 | Resolver caps; `matrix_setup.py` refuses the cell |
@@ -312,7 +312,7 @@ For a cell with a plan reference it prints a `plan` line first. Other commands: 
 
 ### G3. Prose points, never restates
 
-After the change, `route.md` steps 1, 2 and 5, `grade.md`'s effort column and prose, `models.md` "Matrix", "Tiers" table, "Escalation", "Exclusions" and "Strength overrides", the `advisor` references, `host-template.md` "Effort preference", and the help pages say one thing: run `decision_matrix.py resolve` (or `route_pick.py pick`) and use what it prints. The parts of `models.md` that list lineups, tiers and efforts become a generated block between two fixed marker lines, rendered by `decision_matrix.py render-models` from the catalog; the recheck commands and source links stay as prose. A CI test fails when the committed block differs from the render. Enforcer: the guard test (G4) and the review gate.
+After the change, `route.md` steps 1, 2 and 5, `grade.md`'s effort column and prose, [`models.md`](../../skills/delegate/references/models.md) "Matrix", "Tiers" table, "Escalation", "Exclusions" and "Strength overrides", the `advisor` references, [`host-template.md`](../../skills/delegate/references/host-template.md) "Effort preference", and the help pages say one thing: run `decision_matrix.py resolve` (or `route_pick.py pick`) and use what it prints. The parts of `models.md` that list lineups, tiers and efforts become a generated block between two fixed marker lines, rendered by `decision_matrix.py render-models` from the catalog; the recheck commands and source links stay as prose. A CI test fails when the committed block differs from the render. Enforcer: the guard test (G4) and the review gate.
 
 ### G4. The guard test
 
@@ -327,7 +327,7 @@ Allowlist (each entry with its reason in the test; a new entry is a reviewed cha
 - the resolver, its defaults file and their copies;
 - the generated block of `models.md` (checked by G3 instead);
 - `docs/specs/**` and `CHANGELOG.md` (dated design and release records);
-- `CLAUDE.md` "Reviews" (owner-approved rule text; a second test checks that its model ladder and the Fable and Mythos levels equal the catalog's);
+- [CLAUDE.md](../../CLAUDE.md) "Reviews" (owner-approved rule text; a second test checks that its model ladder and the Fable and Mythos levels equal the catalog's);
 - `delegate` `references/agents/*.md` command forms (grammar with placeholders: a match there must be inside a placeholder or a recheck command);
 - `PRIVACY.md` (describes the compaction nudge's model id pattern, not a choice);
 - `tests/**`, `evals/**` (fixtures);
