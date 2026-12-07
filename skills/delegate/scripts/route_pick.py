@@ -14,8 +14,14 @@ decisions, 30/11/2026 and 01/12/2026): both come from `MATRIX`, the owner's tabl
 below its level (on a Claude install, Fable from 4, Mythos from 5; `why=` then says `below-level-pin`), and its effort still comes from the cell; a model id that carries its own effort suffix (`-low` ... `-xhigh`) runs at that suffix,
 and Antigravity's app model at `app`. `why=` names where both came from; `reason-required` marks an effort above
 `medium` or a frontier-tier model, whose dispatch line and ledger label must say why.
-It reads the canonical host config and the cached quota status, runs no program, reads no repository,
-makes no network call and prints no path. A preference never blocks and never grants anything.
+Installs of one family whose matrix lines match apart from their roles share new runs (owner decision, 07/12/2026,
+replacing the decision of 03/12/2026): among them, the install with the most 5-hour quota left in its fresh cached
+reading goes first, then the one with fewer open dispatches in the ledger, then line order; a missing or stale
+reading sorts after known ones. A role's holder stays first for its role until it is out of quota (or below its weekly
+floor); then the first of those twins takes its place. `run_choice.spread` computes that order, which review routing
+reads too.
+It reads the canonical host config, the cached quota status and the canonical ledger, runs no program, reads no
+repository, makes no network call and prints no path. A preference never blocks and never grants anything.
 """
 import argparse
 import sys
@@ -62,8 +68,16 @@ def reviews_own_family(agent, kind, model, author_model):
     return kind.endswith("-review") and rank is not None and review_route.higher_model(name, model, {name: (rank, True)})
 
 
+# Open dispatches per install, the input `run_choice.spread` breaks ties on (shared with review routing).
+open_counts = run_choice.open_counts
+
+
+# The bounded reader review routing uses too, so both see the same counts.
+ledger_counts = run_choice.ledger_counts
+
+
 def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, kind="implement", retry=False,
-         author_model=None):
+         author_model=None, open_runs=dict):
     if kind not in am.KINDS + EXTRA_KINDS:
         raise ValueError("kind")
     matrix = am.parse(text)
@@ -72,20 +86,22 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
     result.retry = retry
     if state != "valid":
         return result
-    for run in run_choice.runs(text, quota_lines, kind, level, work_type, dispatcher, retry):
+    handed = False
+    for run in run_choice.runs(text, quota_lines, kind, level, work_type, dispatcher, retry, open_runs=open_runs):
         result.listed.append(run.agent)
         if run.drop is None and run.family == author and not reviews_own_family(run.agent, kind, run.model, author_model):
             run.drop = "author family"
         if run.drop is not None:
             result.drops.append((run.agent, run.drop))
             continue
+        handed = handed or (run.handed and not result.survivors)
         result.survivors.append((run.agent, run.listed))
         result.emitted[run.agent] = (run.model, run.effort, run.why, run.reason_required)
         if run.fell_back:
             result.fallbacks.add(run.agent)
     order = list(matrix.agents)
     agents = sorted((agent for agent, _ in result.survivors), key=order.index)
-    if kind.endswith("-review") and agents and agents.index(result.survivors[0][0]) >= MAX_LINES:
+    if (kind.endswith("-review") or handed) and agents and agents.index(result.survivors[0][0]) >= MAX_LINES:
         result.limit += 1  # the holder takes no line from an install that was listed before it moved
     result.drops.sort(key=lambda drop: order.index(drop[0]))
     return result
@@ -133,7 +149,7 @@ def quota_lines():
 
 def answer(work_type, level, author=None, dispatcher=None, kind="implement", retry=False, author_model=None):
     return pick(host_text(), work_type, level, author=author, quota_lines=quota_lines(), dispatcher=dispatcher,
-                kind=kind, retry=retry, author_model=author_model)
+                kind=kind, retry=retry, author_model=author_model, open_runs=ledger_counts)
 
 
 def build_parser():
