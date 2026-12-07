@@ -2,11 +2,14 @@
 """The one answer to "what would this install really run": model, effort, quota pool and quota state per assignment line.
 
 `route_pick.py` prints `runs`, `review_route.py` routes reviews on it and `merge_check.py`'s fallback evidence reads its
-quota pools, so none of them predicts another (docs/specs/higher-model-reviews.md part F). Pure: it works on the host
-text and the cached quota status lines it is given, reads no file, runs no program and makes no network call.
+quota pools, so none of them predicts another (docs/specs/higher-model-reviews.md part F). Pure apart from
+`ledger_counts`: it works on the host text, the cached quota status lines and the ledger counts it is given, reads no
+other file, runs no program and makes no network call.
 """
+import json
 import re
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -244,7 +247,7 @@ class Run:
     def __init__(self, agent):
         self.agent, self.family = agent, config.family_of(agent)
         self.listed = self.model = self.effort = self.why = self.pool = self.state = self.drop = None
-        self.reason_required = self.fell_back = self.pinned = False
+        self.reason_required = self.fell_back = self.pinned = self.handed = False
 
 
 def options(agent, entry, kind, level, work_type=None, retry=False):
@@ -275,10 +278,138 @@ def option_state(lines, run, configured=None):
         return "unknown"
 
 
-def runs(text, lines, kind, level, work_type=None, dispatcher=None, retry=False, configured=None):
+def line_of(entry):
+    """A matrix line without its roles: two installs of one family with the same line take the same work."""
+    return json.dumps({key: value for key, value in entry.items() if key != "roles"}, sort_keys=True)
+
+
+def five_hours_left(lines, agent):
+    """The lowest 5-hour remaining percent in this install's own fresh cached reading, or None when unknown."""
+    labels, name = install_labels(agent), config.family_of(agent)
+    if labels is None:
+        return None
+    found = None
+    for line in lines:
+        match = quota_probe.READING.fullmatch(line)
+        if not match or match[1] != quota_probe._agent(name) or match[2] not in labels:
+            continue
+        if quota_probe.install_state(match[4], match[3], name) == "unknown":
+            continue  # stale, from the future or unparsable
+        for part in match[4].split("; "):
+            pool = quota_probe.POOL.fullmatch(part)
+            if pool and pool[2] == "5h":
+                found = float(pool[3]) if found is None else min(found, float(pool[3]))
+    return found
+
+
+# The ledger's agent names (`ledger.py` AGENTS) and the install each counts for when a start names none.
+LEDGER_INSTALL = {"claude": "claude", "claude-session": "claude", "subagent": "claude", "codex": "codex",
+                  "antigravity": "antigravity", "zcode": "zcode"}
+
+
+def stale_start(record, now):
+    """A start older than its hard cap (budget plus a third, at least 10 minutes); unknown stays counted. The same rule
+    as `parallel_slots._stale`, copied here so that every copy of this file stands alone."""
+    budget, started = record.get("budget_min"), record.get("ts")
+    if type(budget) is not int or budget <= 0 or not isinstance(started, str):
+        return False
+    try:
+        begun = datetime.fromisoformat(started)
+    except ValueError:
+        return False
+    if begun.tzinfo is None:
+        return False
+    return (now - begun).total_seconds() / 60 > max(budget * 4 / 3, budget + 10)
+
+
+def open_counts(raw, now=None):
+    """Open dispatches per install across every project (an install's quota is shared by all of them) in the ledger's
+    text or bytes: the start's `install`, else its agent's family name; a stale start is left out. {} when unreadable."""
+    now = now or datetime.now(timezone.utc)
+    starts, finished = {}, set()
+    try:
+        for line in (raw.decode("utf-8") if isinstance(raw, bytes) else raw).split("\n"):
+            if not line.strip():
+                continue
+            record = json.loads(line)
+            event = record.get("event")
+            if event == "finish":
+                finished.add(record["id"])
+            elif event == "start":
+                install = record.get("install") or LEDGER_INSTALL[record["agent"]]
+                if not stale_start(record, now):
+                    starts[record["id"]] = install
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return {}
+    counts = {}
+    for identity, install in starts.items():
+        if identity not in finished:
+            counts[install] = counts.get(install, 0) + 1
+    return counts
+
+
+# The ledger bound every routing count reads (`parallel_slots.LEDGER_LIMIT`, copied so every copy of this file stands
+# alone): the picker and review routing must see the same counts, or tied twins split differently (PR 470).
+LEDGER_LIMIT = 4 * 1024 * 1024
+
+
+def ledger_counts():
+    """`open_counts` of the canonical ledger, read once up to `LEDGER_LIMIT`; {} when it is missing, too large or cannot
+    be read, so every install ties on this key. The one routing-count reader of `route_pick.py` and `review_route.py`."""
+    try:
+        import data_root as dr
+        return open_counts(dr.read_data("ledger.jsonl", LEDGER_LIMIT))
+    except (OSError, ValueError):
+        return {}
+
+def spread(found, matrix, kind, lines, open_runs):
+    """Reorder twins (same family, same line apart from roles) among the slots they already hold: most 5-hour quota
+    left first, unknown after known, then fewer open dispatches (`open_runs()`, read only when needed), then line
+    order. The first run stays when it is the role's holder that `runs` moved up; when that holder is out of quota or
+    below its weekly floor, its first twin that could hold the role moves up instead and is marked `handed`. The
+    dropped runs follow the others in line order."""
+    order = list(matrix.agents)
+    holder = matrix.roles.get(kind) if kind == "plan" or kind.endswith("-review") else None
+    left_runs = [run for run in found if run.drop is None]
+    names = [run.agent for run in left_runs]
+    groups = {}
+    for agent in names:
+        groups.setdefault((config.family_of(agent), line_of(matrix.agents[agent])), []).append(agent)
+    out = any(run.agent == holder and run.drop in ("out of quota", "below weekly floor") for run in found)
+    if not names or (not out and not any(len(group) > 1 for group in groups.values())):
+        return found  # nothing to spread: the ledger is not read
+    counts = open_runs() or {}
+    left = {agent: five_hours_left(lines, agent) for agent in names}
+
+    def key(agent):
+        return left[agent] is None, -(left[agent] or 0), counts.get(agent, 0), order.index(agent)
+
+    by_agent = {run.agent: run for run in left_runs}
+    fixed = names[0] if names[0] == holder and (kind == "plan" or by_agent[holder].pinned) else None
+    ordered = list(names)
+    for group in groups.values():
+        members = [agent for agent in group if agent != fixed]
+        slots = [index for index, agent in enumerate(names) if agent in members]
+        for index, agent in zip(slots, sorted(members, key=key)):
+            ordered[index] = agent
+    if out:
+        twins = [agent for agent in ordered if config.family_of(agent) == config.family_of(holder)
+                 and line_of(matrix.agents[agent]) == line_of(matrix.agents[holder])
+                 and (kind == "plan" or by_agent[agent].pinned)]
+        if twins:
+            ordered.remove(twins[0])
+            ordered.insert(0, twins[0])
+            by_agent[twins[0]].handed = True
+    return [by_agent[agent] for agent in ordered] + [run for run in found if run.drop is not None]
+
+
+def runs(text, lines, kind, level, work_type=None, dispatcher=None, retry=False, configured=None, open_runs=dict):
     """One `Run` per assignment line (those that list `work_type`, when given), in preference order: the order of the
     lines, except that the holder of the `plan` role goes first for `plan`, and the holder of a review role goes first
-    for that review when its line pins the model the review runs. [] without a usable matrix."""
+    for that review when its line pins the model the review runs; installs of one family whose lines match apart from
+    their roles then share the work, and an out holder hands its role to a twin (`spread`; owner decision, 07/12/2026).
+    When it reorders, the runs that cannot take the work follow the others. `open_runs` returns the open dispatches per install
+    (`open_counts`). The picker and review routing both read this order. [] without a usable matrix."""
     matrix = am.parse(text)
     if not config.usable(matrix):
         return []
@@ -305,4 +436,4 @@ def runs(text, lines, kind, level, work_type=None, dispatcher=None, retry=False,
         found.append(run)
     holder = matrix.roles.get(kind) if kind == "plan" or kind.endswith("-review") else None
     found.sort(key=lambda run: not (run.agent == holder and run.drop is None and (kind == "plan" or run.pinned)))
-    return found
+    return spread(found, matrix, kind, lines, open_runs)
