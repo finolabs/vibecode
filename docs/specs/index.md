@@ -81,3 +81,4 @@
 | [Review rounds, blocking threshold and stops](review-rounds.md) | draft; spec only (no code); owner decisions 07/12/2026 and 08/12/2026; proposed for 0.4.0: qualifying later rounds review the delta and its impact set at the Critical/High threshold, with a whole review otherwise; exact earlier-finding rulings and a sticky, visible stop that does not block merge. |
 | [Maker family for review independence](maker-family.md) | draft; spec only (no code); separate follow-up: maker family regardless of install, per-commit bindings and fail-closed unknown models. |
 | [Cross-family design review](design-review.md) | draft; spec only (no code); depends on maker-family: exact-head PR design verdicts that never carry and advisory DEEP pre-PR reviews. |
+| [Plugin token budget](token-budget.md) | draft; baseline measured 08/12/2026; targets open |
