@@ -76,11 +76,11 @@ class SandboxFixture(unittest.TestCase):
         self.ledger = self.root / 'ledger.jsonl'
         self.ledger.write_text(json.dumps({'event': 'start', 'id': DISPATCH}) + '\n')
         self.ledger.chmod(0o600)
-        for name in ('.claude', '.codex', '.codex-finos', '.gemini', '.ssh'):
+        for name in ('.claude', '.codex', '.codex-alt', '.gemini', '.ssh'):
             (self.home / name).mkdir(mode=0o700)
         self.bin = self.base / 'bin'
         self.bin.mkdir()
-        for name in ('claude', 'codex', 'codexfinos', 'codexother', 'agy', 'runner', 'node'):
+        for name in ('claude', 'codex', 'codexalt', 'codexother', 'agy', 'runner', 'node'):
             self.script(self.bin / name, FAKE_AGENT)
         self.agybird = self.base / 'agybird/0.4.8/scripts'
         self.agybird.mkdir(parents=True)
@@ -283,7 +283,7 @@ class SharedSandboxTest(SandboxFixture):
                      own / 'gitdir', self.worktree / '.git', codex / 'config.toml', codex / 'hooks.json',
                      codex / 'hooks', codex / 'plugins', codex / 'skills', codex / 'AGENTS.md'):
             self.assertIn(str(path), files['denyWrite'])
-        for path in ('.ssh', '.aws', '.gnupg', '.claude', '.gemini', '.codex-finos'):
+        for path in ('.ssh', '.aws', '.gnupg', '.claude', '.gemini', '.codex-alt'):
             self.assertIn(str(self.home / path), files['denyRead'])
         self.assertIn(str(hidden), files['denyRead'])
         self.assertNotIn(str(codex), files['denyRead'])
@@ -470,36 +470,36 @@ class SharedSandboxTest(SandboxFixture):
             self.assertTrue(all(path.startswith(folder + '/') for path in made), made)
 
     def test_a_named_install_uses_the_folder_the_quota_config_records(self):
-        finos = self.home / '.codex-finos'
+        alt_home = self.home / '.codex-alt'
         quota = ('## Quota probe\n\n- Quota probe: on\n- Date: 2026-12-03\n- Agents: codex\n'
-                 f'- Codex home: default: {self.home}/.codex\n- Codex home: finos: {finos}\n\n')
+                 f'- Codex home: default: {self.home}/.codex\n- Codex home: alt: {alt_home}\n\n')
         self.config(before=quota)
-        for command in ([str(self.bin / 'codexfinos'), 'exec'],
-                        ['/usr/bin/perl', '-e', 'exec @ARGV', str(self.bin / 'codexfinos'), 'exec']):
+        for command in ([str(self.bin / 'codexalt'), 'exec'],
+                        ['/usr/bin/perl', '-e', 'exec @ARGV', str(self.bin / 'codexalt'), 'exec']):
             with self.subTest(command=command[0]):
                 self.run_wrapper(*command)
                 files = self.rows('srt')[-1]['policy']['filesystem']
-                self.assertIn(str(finos / 'sessions'), files['allowWrite'])
+                self.assertIn(str(alt_home / 'sessions'), files['allowWrite'])
                 self.assertNotIn(str(self.home / '.codex/sessions'), files['allowWrite'])
                 self.assertIn(str(self.home / '.codex'), files['denyRead'])
-                self.assertNotIn(str(finos), files['denyRead'])
-        self.assertEqual(sp.agent_command(['/bin/zsh', '-ic', 'codexfinos "$@"', 'codexfinos', 'exec']),
-                         ['codexfinos', 'exec'])
+                self.assertNotIn(str(alt_home), files['denyRead'])
+        self.assertEqual(sp.agent_command(['/bin/zsh', '-ic', 'codexalt "$@"', 'codexalt', 'exec']),
+                         ['codexalt', 'exec'])
         self.assertEqual(sp.agent_command(['/bin/zsh', '-ic', 'codex exec', 'codex']), [])
         for cap in (['timeout', '60'], ['gtimeout', '-k', '5', '--signal=TERM', '60m'], ['caffeinate', '-i', '-t', '9'],
                     ['timeout', '-s', 'TERM', '--', '60'], ['caffeinate', '-i', 'timeout', '--foreground', '60']):
             self.assertEqual(sp.agent_command([*cap, 'codex', 'exec']), ['codex', 'exec'])
         self.assert_refused(str(self.bin / 'codexother'), 'exec', '-s', 'read-only')
-        files = self.policy(options=('--codex-home', str(finos)))['filesystem']
-        self.assertIn(str(finos / 'sessions'), files['allowWrite'])
+        files = self.policy(options=('--codex-home', str(alt_home)))['filesystem']
+        self.assertIn(str(alt_home / 'sessions'), files['allowWrite'])
         # A folder the quota config does not record would be writable without the path checks knowing it.
         other = self.home / 'other-home'
         other.mkdir(mode=0o700)
         self.assert_refused(*self.codex(), options=('--codex-home', str(other)))
         self.assert_refused('claude', '-p', family='claude', options=('--claude-config-dir', str(other)))
         # A named install with another home: the policy would be for one and the child would use the other.
-        for folder, code in ((self.home / '.codex', 125), (finos, 3)):
-            self.assertEqual(self.run_wrapper(str(self.bin / 'codexfinos'), 'exec',
+        for folder, code in ((self.home / '.codex', 125), (alt_home, 3)):
+            self.assertEqual(self.run_wrapper(str(self.bin / 'codexalt'), 'exec',
                                               options=('--codex-home', str(folder)))[0], code)
 
     def test_github_is_allowed_only_when_the_user_lists_it(self):

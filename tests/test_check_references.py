@@ -1,5 +1,6 @@
 """Tests for scripts/check-references.py: a clean tree passes, each planted break is caught."""
 
+import hashlib
 import importlib.util
 import shutil
 import subprocess
@@ -320,6 +321,21 @@ class CheckReferencesTest(unittest.TestCase):
                 (self.root / "local-context.md").write_text("`fnl-" + "committee`\n")
                 result = self.check()
                 self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_a_listed_install_name_is_refused_without_echoing_it(self):
+        spec = importlib.util.spec_from_file_location("references", ROOT / CHECKER)
+        checker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(checker)
+        word = "claudeexample"
+        (self.root / "notes.md").write_text("Use `claudealt`.\nRun `ClaudeExample --x` or codexalt.\n")
+        subprocess.run(["git", "add", "notes.md"], cwd=self.root, check=True, capture_output=True)
+        problems = []
+        checker.check_install_names(self.root, problems)
+        self.assertEqual(problems, [])
+        checker.PRIVATE_INSTALL_DIGESTS = frozenset({hashlib.sha256(word.encode()).hexdigest()})
+        checker.check_install_names(self.root, problems)
+        self.assertEqual(problems, ["notes.md:2: a real install name; use a synthetic one"])
+        self.assertNotIn(word, problems[0].lower())
 
     def test_each_break_is_caught(self):
         for rel, old, new, message in BREAKS + [FENCED_HEADING]:

@@ -18,7 +18,7 @@ A = load()
 HEAD = '## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: jev\n'
 FULL = (HEAD
         + '- claude: levels 1-5; works on frontend, design, video, three-d; model claude-opus-5-5; roles none\n'
-        + '- claudework: levels 3-5; works on frontend; model claude-opus-5-5\n'
+        + '- claudealt: levels 3-5; works on frontend; model claude-opus-5-5\n'
         + '- codex: levels 1-4; works on image-generation, transcription; roles security-review\n'
         + '- antigravity: levels 1-3; roles code-review, navigator\n')
 
@@ -40,15 +40,15 @@ class ConstantsTest(unittest.TestCase):
 
     def test_plan_role_and_rules(self):
         self.assertIn('plan', A.KINDS)
-        m = A.parse(HEAD + '- claude: levels 1-5\n- claudework: levels 3-5; model claude-opus-5-5; '
+        m = A.parse(HEAD + '- claude: levels 1-5\n- claudealt: levels 3-5; model claude-opus-5-5; '
                     'models claude-opus-5-5 then claude-sonnet-5-5 for plan; roles plan\n')
-        self.assertEqual((m.state, m.roles), ('valid', {'plan': 'claudework'}))
-        entry = m.agents['claudework']
+        self.assertEqual((m.state, m.roles), ('valid', {'plan': 'claudealt'}))
+        entry = m.agents['claudealt']
         self.assertEqual(A.choose_model(entry, 'plan'), ('claude-opus-5-5', 'claude-sonnet-5-5', True))
         self.assertEqual(A.choose_model(entry, 'implement'), ('claude-opus-5-5', None, False))
         A.validate(m.to_values())
         self.assertIn('roles plan', A.render(m.to_values()))
-        m = A.parse(HEAD + '- claude: levels 1-5; roles plan\n- claudework: levels 3-5; roles plan\n')
+        m = A.parse(HEAD + '- claude: levels 1-5; roles plan\n- claudealt: levels 3-5; roles plan\n')
         self.assertEqual((m.state, m.problems), ('invalid', ['duplicate role']))
 
     def test_advisor_role_names_one_agent_at_most(self):
@@ -69,19 +69,19 @@ class CodexInstallTest(unittest.TestCase):
     """An extra Codex install, `codex<suffix>`, is accepted like `claude<suffix>` (docs/specs/codex-installs.md AC1, AC2)."""
 
     def test_codex_suffix_is_a_valid_agent_of_the_codex_family(self):
-        m = A.parse(HEAD + '- claude: levels 1-5\n- codexfinos: levels 2-4; roles code-review\n')
-        self.assertEqual((m.state, m.problems, m.roles), ('valid', [], {'code-review': 'codexfinos'}))
+        m = A.parse(HEAD + '- claude: levels 1-5\n- codexalt: levels 2-4; roles code-review\n')
+        self.assertEqual((m.state, m.problems, m.roles), ('valid', [], {'code-review': 'codexalt'}))
         import sys
         sys.path.insert(0, str(ROOT / 'scripts'))  # review_config lives in scripts/, not in setup's folder
         import review_config
-        self.assertEqual(review_config.family_of('codexfinos'), 'codex')
+        self.assertEqual(review_config.family_of('codexalt'), 'codex')
         self.assertEqual(review_config.read_roles('# Host\n' + HEAD + '- claude: levels 1-5\n'
-                                                  '- codexfinos: levels 2-4; roles code-review\n')['code review'], 'codex')
+                                                  '- codexalt: levels 2-4; roles code-review\n')['code review'], 'codex')
 
     def test_an_invalid_codex_suffix_still_makes_the_matrix_invalid(self):
         m = A.parse(HEAD + '- claude: levels 1-5\n- codex' + 'a' * 20 + ': levels 1-5\n')
         self.assertEqual(m.state, 'valid')  # 20 characters: the longest quota label
-        for name in ('codex-finos', 'codexFinos', 'codex' + 'a' * 21, 'codexfinos!', 'codexdefault'):
+        for name in ('codex-alt', 'codexAlt', 'codex' + 'a' * 21, 'codexalt!', 'codexdefault'):
             with self.subTest(name=name):
                 m = A.parse(HEAD + f'- claude: levels 1-5\n- {name}: levels 1-5\n')
                 self.assertEqual(m.state, 'invalid')
@@ -92,7 +92,7 @@ class ParseValidTest(unittest.TestCase):
         m = A.parse('# Host\n\n' + FULL + '\n## Other\nkeep\n')
         self.assertEqual((m.state, m.problems), ('valid', []))
         self.assertEqual((m.consent, m.date, m.judge), ('yes', '2026-11-09', 'jev'))
-        self.assertEqual(list(m.agents), ['claude', 'claudework', 'codex', 'antigravity'])
+        self.assertEqual(list(m.agents), ['claude', 'claudealt', 'codex', 'antigravity'])
         self.assertEqual(m.agents['claude'], {'levels': (1, 5), 'works': ['frontend', 'design', 'video', 'three-d'],
                                               'model': 'claude-opus-5-5', 'models': [], 'roles': []})
         self.assertEqual(m.agents['antigravity'], {'levels': (1, 3), 'works': [], 'model': None, 'models': [],
@@ -116,7 +116,7 @@ class ParseValidTest(unittest.TestCase):
 
     def test_legacy_agent_levels_alone_gives_no_levels(self):
         # Retired in 0.3.1: without a matrix a legacy levels section sets no agent and no level.
-        m = A.parse('# Host\n## Agent levels\n- Consent: yes (2026-10-01)\n- claudework: levels 3-5\n- codex: levels 1-4\n')
+        m = A.parse('# Host\n## Agent levels\n- Consent: yes (2026-10-01)\n- claudealt: levels 3-5\n- codex: levels 1-4\n')
         self.assertEqual((m.state, dict(m.agents), m.roles), ('absent', {}, {}))
 
     def test_heading_inside_fence_is_ignored(self):
