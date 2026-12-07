@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Assignment Matrix</title>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+body{background:#F7F7FB;color:#0B0B17;font-family:'Space Grotesk', system-ui, sans-serif;padding:3rem 2rem}
+.frame{max-width:1280px;margin:0 auto}
+.eyebrow{font-family:'JetBrains Mono', ui-monospace, monospace;font-size:.66rem;font-weight:500;letter-spacing:.18em;text-transform:uppercase;color:#5B5B79;margin-bottom:.5rem}
+h1{font-family:'Anton', Impact, sans-serif;font-size:1.75rem;font-weight:400;text-transform:uppercase;letter-spacing:-.01em;margin-bottom:.75rem}
+.sub{color:#5B5B79;font-size:.95rem;margin-bottom:1.5rem;max-width:72ch}
+svg{width:100%;min-width:900px;display:block}
+@media(max-width:1000px){.frame{overflow-x:auto}}
+</style></head><body><div class="frame">
+<p class="eyebrow">Example configuration · finolabs-vibecode</p>
+<h1>Example assignment matrix: who takes which work</h1>
+<p class="sub">One example of an assignment matrix in host.md, not a rule or a default: your own matrix decides who takes what. Each cell is model · effort.</p>
+<svg viewBox="0 0 1280 940" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="assignment-matrix-light-title" aria-describedby="assignment-matrix-light-desc">
+<title id="assignment-matrix-light-title">Example assignment matrix: who takes which work</title>
+<desc id="assignment-matrix-light-desc">An example assignment matrix, not a rule: rows of work against the agent families claude, codex and antigravity. Code L1–2: claude claude-sonnet-5-5 · medium (main); antigravity gemini-4-hydrogen · medium (overflow). Code L3: claude claude-opus-5-5 · medium (main); codex gpt-6.2-sol · medium (backup); antigravity gemini-4-neon · medium (overflow). Code L4–5: claude claude-opus-5-5 · medium (main); codex gpt-6.2-astra · medium (backup); antigravity gemini-4-neon · medium (overflow). Frontend, design, video, 3D: claude claude-opus-5-5 · medium (main). Image generation: codex gpt-6.2-sol · medium (specialist). Planning (Spec Kit): claude claude-opus-5-5 · medium (specialist). Code review: codex gpt-6.2-sol / astra · medium (main); antigravity when codex is out of quota (fallback). Security review (same as code review): codex gpt-6.2-sol / astra · medium (main); antigravity when codex is out of quota (fallback). Navigator, advisor: codex gpt-6.2-sol / astra · medium (main). Docs review: codex gpt-6.2-sol · low (main). UI review: antigravity gemini-4-carbon · medium (specialist · headless CLI). Coordination (grade, route, accept, merge): claude the coordinator session only (coordinator only). In this example every run starts at medium and steps up to high on a retry (route_pick.py --retry); the standard level 4–5 routes may start at high. A family that is out of quota is skipped, and the work goes to the next one that fits. Reviews go to a family that did not write the change, unless a higher model of that family holds the role (review_route.py).</desc>
+<rect width="100%" height="100%" fill="#F7F7FB"/>
+<text x="40" y="32" fill="#5B5B79" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.14em">EXAMPLE CONFIGURATION, NOT A RULE · YOUR OWN ASSIGNMENT MATRIX DECIDES</text>
+<text x="40" y="76" fill="#5B5B79" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.14em">WORK</text>
+<text x="512" y="76" fill="#0B0B17" font-size="14" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">claude</text>
+<text x="800" y="76" fill="#0B0B17" font-size="14" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">codex</text>
+<text x="1088" y="76" fill="#0B0B17" font-size="14" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">antigravity</text>
+<rect x="40" y="100" width="1200" height="48" rx="8" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.14)" stroke-width="1"/>
+<text x="56" y="129" fill="#0B0B17" font-size="15" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Code L1–2</text>
+<rect x="376" y="104" width="272" height="40" rx="6" fill="#DCF3E8" stroke="#156B58" stroke-width="1"/>
+<text x="512" y="121" fill="#0B0B17" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">claude-sonnet-5-5 · medium</text>
+<text x="512" y="137" fill="#5B5B79" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">main</text>
+<text x="800" y="129" fill="#5B5B79" font-size="14" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">—</text>
+<rect x="952" y="104" width="272" height="40" rx="6" fill="#FFFFFF" stroke="rgba(11,11,23,0.70)" stroke-width="1"/>
+<text x="1088" y="121" fill="#0B0B17" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">gemini-4-hydrogen · medium</text>
+<text x="1088" y="137" fill="#5B5B79" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">overflow</text>
+<rect x="40" y="156" width="1200" height="48" rx="8" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.14)" stroke-width="1"/>
+<text x="56" y="185" fill="#0B0B17" font-size="15" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Code L3</text>
+<rect x="376" y="160" width="272" height="40" rx="6" fill="#DCF3E8" stroke="#156B58" stroke-width="1"/>
+<text x="512" y="177" fill="#0B0B17" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">claude-opus-5-5 · medium</text>
+<text x="512" y="193" fill="#5B5B79" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">main</text>
+<rect x="664" y="160" width="272" height="40" rx="6" fill="#FFFFFF" stroke="rgba(11,11,23,0.70)" stroke-width="1"/>
+<text x="800" y="177" fill="#0B0B17" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">gpt-6.2-sol · medium</text>
+<text x="800" y="193" fill="#5B5B79" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">backup</text>
+<rect x="952" y="160" width="272" height="40" rx="6" fill="#FFFFFF" stroke="rgba(11,11,23,0.70)" stroke-width="1"/>
+<text x="1088" y="177" fill="#0B0B17" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">gemini-4-neon · medium</text>
+<text x="1088" y="193" fill="#5B5B79" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">overflow</text>
+<rect x="40" y="212" width="1200" height="48" rx="8" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.14)" stroke-width="1"/>
+<text x="56" y="241" fill="#0B0B17" font-size="15" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Code L4–5</text>
+<rect x="376" y="216" width="272" height="40" rx="6" fill="#DCF3E8" stroke="#156B58" stroke-width="1"/>
+<text x="512" y="233" fill="#0B0B17" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">claude-opus-5-5 · medium</text>
+<text x="512" y="249" fill="#5B5B79" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">main</text>
+<rect x="664" y="216" width="272" height="40" rx="6" fill="#FFFFFF" stroke="rgba(11,11,23,0.70)" stroke-width="1"/>
+<text x="800" y="233" fill="#0B0B17" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">gpt-6.2-astra · medium</text>
+<text x="800" y="249" fill="#5B5B79" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">backup</text>
+<rect x="952" y="216" width="272" height="40" rx="6" fill="#FFFFFF" stroke="rgba(11,11,23,0.70)" stroke-width="1"/>
+<text x="1088" y="233" fill="#0B0B17" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">gemini-4-neon · medium</text>
+<text x="1088" y="249" fill="#5B5B79" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">overflow</text>
+<rect x="40" y="268" width="1200" height="48" rx="8" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.14)" stroke-width="1"/>
+<text x="56" y="289" fill="#0B0B17" font-size="15" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Frontend, design,</text>
+<text x="56" y="307" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">video, 3D</text>
+<rect x="376" y="272" width="272" height="40" rx="6" fill="#DCF3E8" stroke="#156B58" stroke-width="1"/>
+<text x="512" y="289" fill="#0B0B17" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">claude-opus-5-5 · medium</text>
+<text x="512" y="305" fill="#5B5B79" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">main</text>
+<text x="800" y="297" fill="#5B5B79" font-size="14" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">—</text>
+<text x="1088" y="297" fill="#5B5B79" font-size="14" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">—</text>
+<rect x="40" y="324" width="1200" height="48" rx="8" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.14)" stroke-width="1"/>
+<text x="56" y="353" fill="#0B0B17" font-size="15" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Image generation</text>
+<text x="512" y="353" fill="#5B5B79" font-size="14" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">—</text>
+<rect x="664" y="328" width="272" height="40" rx="6" fill="#EDDFF7" stroke="#4B1E73" stroke-width="1"/>
+<text x="800" y="345" fill="#0B0B17" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">gpt-6.2-sol · medium</text>
+<text x="800" y="361" fill="#5B5B79" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">specialist</text>
+<text x="1088" y="353" fill="#5B5B79" font-size="14" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">—</text>
+<rect x="40" y="380" width="1200" height="48" rx="8" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.14)" stroke-width="1"/>
+<text x="56" y="401" fill="#0B0B17" font-size="15" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Planning</text>
+<text x="56" y="419" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">Spec Kit</text>
+<rect x="376" y="384" width="272" height="40" rx="6" fill="#EDDFF7" stroke="#4B1E73" stroke-width="1"/>
+<text x="512" y="401" fill="#0B0B17" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">claude-opus-5-5 · medium</text>
+<text x="512" y="417" fill="#5B5B79" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">specialist</text>
+<text x="800" y="409" fill="#5B5B79" font-size="14" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">—</text>
+<text x="1088" y="409" fill="#5B5B79" font-size="14" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">—</text>
+<rect x="40" y="436" width="1200" height="48" rx="8" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.14)" stroke-width="1"/>
+<text x="56" y="465" fill="#0B0B17" font-size="15" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Code review</text>
+<text x="512" y="465" fill="#5B5B79" font-size="14" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">—</text>
+<rect x="664" y="440" width="272" height="40" rx="6" fill="#DCF3E8" stroke="#156B58" stroke-width="1"/>
+<text x="800" y="457" fill="#0B0B17" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">gpt-6.2-sol / astra · medium</text>
+<text x="800" y="473" fill="#5B5B79" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">main</text>
+<rect x="952" y="440" width="272" height="40" rx="6" fill="#FFFFFF" stroke="rgba(11,11,23,0.70)" stroke-width="1"/>
+<text x="1088" y="457" fill="#0B0B17" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">when codex is out of quota</text>
+<text x="1088" y="473" fill="#5B5B79" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">fallback</text>
+<rect x="40" y="492" width="1200" height="48" rx="8" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.14)" stroke-width="1"/>
+<text x="56" y="513" fill="#0B0B17" font-size="15" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Security review</text>
+<text x="56" y="531" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">same as code review</text>
+<text x="512" y="521" fill="#5B5B79" font-size="14" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">—</text>
+<rect x="664" y="496" width="272" height="40" rx="6" fill="#DCF3E8" stroke="#156B58" stroke-width="1"/>
+<text x="800" y="513" fill="#0B0B17" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">gpt-6.2-sol / astra · medium</text>
+<text x="800" y="529" fill="#5B5B79" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">main</text>
+<rect x="952" y="496" width="272" height="40" rx="6" fill="#FFFFFF" stroke="rgba(11,11,23,0.70)" stroke-width="1"/>
+<text x="1088" y="513" fill="#0B0B17" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">when codex is out of quota</text>
+<text x="1088" y="529" fill="#5B5B79" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">fallback</text>
+<rect x="40" y="548" width="1200" height="48" rx="8" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.14)" stroke-width="1"/>
+<text x="56" y="577" fill="#0B0B17" font-size="15" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Navigator, advisor</text>
+<text x="512" y="577" fill="#5B5B79" font-size="14" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">—</text>
+<rect x="664" y="552" width="272" height="40" rx="6" fill="#DCF3E8" stroke="#156B58" stroke-width="1"/>
+<text x="800" y="569" fill="#0B0B17" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">gpt-6.2-sol / astra · medium</text>
+<text x="800" y="585" fill="#5B5B79" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">main</text>
+<text x="1088" y="577" fill="#5B5B79" font-size="14" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">—</text>
+<rect x="40" y="604" width="1200" height="48" rx="8" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.14)" stroke-width="1"/>
+<text x="56" y="633" fill="#0B0B17" font-size="15" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Docs review</text>
+<text x="512" y="633" fill="#5B5B79" font-size="14" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">—</text>
+<rect x="664" y="608" width="272" height="40" rx="6" fill="#DCF3E8" stroke="#156B58" stroke-width="1"/>
+<text x="800" y="625" fill="#0B0B17" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">gpt-6.2-sol · low</text>
+<text x="800" y="641" fill="#5B5B79" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">main</text>
+<text x="1088" y="633" fill="#5B5B79" font-size="14" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">—</text>
+<rect x="40" y="660" width="1200" height="48" rx="8" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.14)" stroke-width="1"/>
+<text x="56" y="689" fill="#0B0B17" font-size="15" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">UI review</text>
+<text x="512" y="689" fill="#5B5B79" font-size="14" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">—</text>
+<text x="800" y="689" fill="#5B5B79" font-size="14" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">—</text>
+<rect x="952" y="664" width="272" height="40" rx="6" fill="#EDDFF7" stroke="#4B1E73" stroke-width="1"/>
+<text x="1088" y="681" fill="#0B0B17" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">gemini-4-carbon · medium</text>
+<text x="1088" y="697" fill="#5B5B79" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">specialist · headless CLI</text>
+<rect x="40" y="716" width="1200" height="48" rx="8" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.14)" stroke-width="1"/>
+<text x="56" y="737" fill="#0B0B17" font-size="15" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Coordination</text>
+<text x="56" y="755" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">grade, route, accept, merge</text>
+<rect x="376" y="720" width="272" height="40" rx="6" fill="rgba(91,91,121,0.10)" stroke="#8B8BA6" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="512" y="737" fill="#0B0B17" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">the coordinator session only</text>
+<text x="512" y="753" fill="#5B5B79" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">coordinator only</text>
+<text x="800" y="745" fill="#5B5B79" font-size="14" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">—</text>
+<text x="1088" y="745" fill="#5B5B79" font-size="14" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">—</text>
+<text x="40" y="800" fill="#0B0B17" font-size="14" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">In this example every run starts at medium and steps up to high on a retry (route_pick.py --retry); the standard level 4–5 routes may start at high.</text>
+<text x="40" y="822" fill="#0B0B17" font-size="14" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">A family that is out of quota is skipped, and the work goes to the next one that fits.</text>
+<text x="40" y="844" fill="#0B0B17" font-size="14" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Reviews go to a family that did not write the change, unless a higher model of that family holds the role (review_route.py).</text>
+<line x1="40" y1="876" x2="1240" y2="876" stroke="rgba(11,11,23,0.12)" stroke-width="0.8"/>
+<text x="40" y="908" fill="#5B5B79" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.14em">LEGEND</text>
+<rect x="160" y="896" width="32" height="16" rx="4" fill="#DCF3E8" stroke="#156B58" stroke-width="1"/>
+<text x="204" y="908" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">main</text>
+<rect x="292" y="896" width="32" height="16" rx="4" fill="#FFFFFF" stroke="rgba(11,11,23,0.70)" stroke-width="1"/>
+<text x="336" y="908" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">backup or overflow</text>
+<rect x="536" y="896" width="32" height="16" rx="4" fill="#EDDFF7" stroke="#4B1E73" stroke-width="1"/>
+<text x="580" y="908" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">specialist</text>
+<rect x="716" y="896" width="32" height="16" rx="4" fill="rgba(91,91,121,0.10)" stroke="#8B8BA6" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="760" y="908" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">coordinator only</text>
+<text x="1240" y="908" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="end">— no work of this kind</text>
+</svg>
+</div></body></html>
