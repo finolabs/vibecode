@@ -34,7 +34,7 @@ A review counted only when its family wrote none of the change. The rule compare
 Example for `## Assignment matrix`, Mythos for the hardest security reviews and Fable for the other hard reviews:
 
 ```text
-- claudework: levels 1-5; models claude-mythos-5-2 for security-review, levels 5-5 | claude-fable-5-2 for code-review, security-review, levels 4-5
+- claudealt: levels 1-5; models claude-mythos-5-2 for security-review, levels 5-5 | claude-fable-5-2 for code-review, security-review, levels 4-5
 ```
 
 ## E. Limits
@@ -73,7 +73,7 @@ A new module `run_choice.py` (identical copies in `scripts/`, `skills/delegate/s
 Rows are unchanged, except the new one, which names the run so that nobody has to work it out again:
 
 ```text
-claude agent assigned-higher-model claudework claude-fable-5-2 effort=high
+claude agent assigned-higher-model claudealt claude-fable-5-2 effort=high
 ```
 
 For Antigravity the form of that row is `headless` (its command line) instead of `desktop`: the desktop transport takes no model, and the merge gate counts such a review only for the model it names.
@@ -96,7 +96,7 @@ In the Independence paragraph, "Routing keeps preferring another family: such a 
 ### Acceptance
 
 - [x] F1 For every kind, level and pin shape (none, full id, alias, excluded, below level, Luna), the run the router names or combines on equals the first line `route_pick.py` prints for that family.
-- [x] F2 Claude author on Opus, `claudework` holds `code-review` with a Fable pin: level 4 stays with the install and model printed; level 3, no `--level`, a weekly floor, a depleted install, a Fable author or an excluded pin go to Codex.
+- [x] F2 Claude author on Opus, `claudealt` holds `code-review` with a Fable pin: level 4 stays with the install and model printed; level 3, no `--level`, a weekly floor, a depleted install, a Fable author or an excluded pin go to Codex.
 - [x] F3 The same matrix sends docs and UI reviews to Codex.
 - [x] F4 Fable for code and Mythos for security, or two installs, give two runs; a matrix without review pins keeps `-one-run-two-comments`.
 - [x] F5 Code and security on higher pins, UI without one and no other family: `--kind code,security,ui` prints three `same-family` rows on one family. With two author families and none able to take every kind, it exits 2 and prints no row.

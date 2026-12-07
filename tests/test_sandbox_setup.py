@@ -274,14 +274,14 @@ class SandboxSetupTest(SandboxFixture):
         with absent:
             self.assertEqual(self.run_setup('check')[0], 1)
             self.config(before='## Quota probe\n\n- Quota probe: on\n- Date: 2026-12-03\n- Agents: codex\n'
-                               f'- Codex home: default: {self.home}/.codex\n- Codex home: finos: {self.home}/.codex-finos\n\n')
+                               f'- Codex home: default: {self.home}/.codex\n- Codex home: alt: {self.home}/.codex-alt\n\n')
             code, out, _ = self.run_setup('check')
             self.assertEqual(code, 0, out)
-            self.assertIn('Codex finos: dry run passed; real run: unverified\n', out)
-            (self.home / '.codex-finos').chmod(0o777)
+            self.assertIn('Codex alt: dry run passed; real run: unverified\n', out)
+            (self.home / '.codex-alt').chmod(0o777)
             code, out, _ = self.run_setup('check')
             self.assertEqual(code, 1)
-            self.assertIn('Codex finos: every run would be refused', out)
+            self.assertIn('Codex alt: every run would be refused', out)
         self.srt.chmod(0o775)
         code, out, _ = self.run_setup('check')
         self.assertEqual(code, 1)

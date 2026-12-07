@@ -2,7 +2,7 @@
 
 Status: implemented; retired in 0.3.1 (owner decision, 15/11/2026, breaking). No reader takes levels from `## Agent levels` any more: the assignment matrix ([assignment-matrix.md](assignment-matrix.md)) is the only source of levels, and without a valid matrix no levels are set. `levels_setup.py` and `skills/setup/references/levels.md` are removed; the strict reader and the `candidates` command live on in `matrix_setup.py`, whose `migrate` is the only code that still reads this section, to carry the levels into the matrix. `/setup doctor` and the `0.3.1/agent-levels-retired` update note report a leftover section with the fix `/setup delegation`. The text below records the original design, with the command names of its time (#189, #191).
 
-Owner decisions, 2026-11-09: the declaration belongs to `delegation` setup. When the user adds an agent, setup asks which of five difficulty levels it can take and saves the answer in the host config so delegation routes well later. A Claude Code command the user already has, such as `claudework` or `claudeomni`, is declared the same way, by its command name and levels; nothing else is asked per command. The user confirms once, at setup, that task briefs and repository files may go to the account each listed command is logged into (it can belong to another organization); routing then uses the agent inside its level range without asking again per task. A declared agent is preferred to the default `claude` install for a task in its range while it has quota; otherwise the default install takes the task.
+Owner decisions, 2026-11-09: the declaration belongs to `delegation` setup. When the user adds an agent, setup asks which of five difficulty levels it can take and saves the answer in the host config so delegation routes well later. A Claude Code command the user already has, such as `claudealt` or `claudelite`, is declared the same way, by its command name and levels; nothing else is asked per command. The user confirms once, at setup, that task briefs and repository files may go to the account each listed command is logged into (it can belong to another organization); routing then uses the agent inside its level range without asking again per task. A declared agent is preferred to the default `claude` install for a task in its range while it has quota; otherwise the default install takes the task.
 
 Levels are the grades of `delegate`: 1 easy, 2 medium, 3 hard, 4 very hard, 5 ultra hard.
 
@@ -22,8 +22,8 @@ Levels are the grades of `delegate`: 1 easy, 2 medium, 3 hard, 4 very hard, 5 ul
 ## Agent levels
 
 - Consent: yes (2026-11-09)
-- claudework: levels 3-5
-- claudeomni: levels 1-2
+- claudealt: levels 3-5
+- claudelite: levels 1-2
 - codex: levels 1-5
 ```
 

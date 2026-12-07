@@ -21,7 +21,7 @@ LINES = ('--line', 'claude: levels 1-5; works on frontend, design; model claude-
          '--line', 'codex: levels 1-4; works on image-generation; roles security-review',
          '--line', 'antigravity: levels 1-3; roles code-review, navigator')
 LEGACY = (b'## Agent roles\r\n\r\n- code review: antigravity\r\n- security review: codex\r\n- navigator: claude\r\n- judge: jev\r\n\r\n'
-          b'## Agent levels\r\n\r\n- Consent: yes (2026-10-01)\r\n- claudework: levels 3-5\r\n- codex: levels 1-4\r\n')
+          b'## Agent levels\r\n\r\n- Consent: yes (2026-10-01)\r\n- claudealt: levels 3-5\r\n- codex: levels 1-4\r\n')
 
 
 def load(name, path):
@@ -322,7 +322,7 @@ class MatrixSetupTest(unittest.TestCase):
         self.host.write_bytes(PREFIX + LEGACY)
         out, _ = self.migrate()
         self.assertIn('- Judge: jev', out)
-        self.assertIn('- claudework: levels 3-5', out)
+        self.assertIn('- claudealt: levels 3-5', out)
         self.assertIn('- codex: levels 1-4; roles security-review', out)
         self.assertIn('- claude: levels 1-5; roles navigator', out)
         self.assertIn('- antigravity: levels 1-5; roles code-review', out)
@@ -348,7 +348,7 @@ class MatrixSetupTest(unittest.TestCase):
         self.assertEqual(self.backups()[0].read_bytes(), before)
         code, out, _ = self.cli('show')
         self.assertEqual(code, 0)
-        self.assertIn('| claudework | 3-5 |  |  | none |', out)
+        self.assertIn('| claudealt | 3-5 |  |  | none |', out)
         self.assertIn('Judge: jev', out)
 
     def test_migrate_lists_dropped_lines_and_refuses_without_ack(self):
@@ -380,7 +380,7 @@ class MatrixSetupTest(unittest.TestCase):
         self.assertNotIn(secret.encode(), self.plan.read_bytes())
 
     def test_migrate_unreadable_levels_section_is_dropped(self):
-        self.host.write_bytes(PREFIX + b'## Agent levels\n- Consent: yes (2026-10-01)\n- claudework: levels 9-9\n')
+        self.host.write_bytes(PREFIX + b'## Agent levels\n- Consent: yes (2026-10-01)\n- claudealt: levels 9-9\n')
         out, digest = self.migrate()
         self.assertIn('dropped: Agent levels section unreadable', out)
         self.assertEqual(self.cli('apply', '--digest', digest, '--consent', 'yes')[0], 3)
@@ -388,12 +388,12 @@ class MatrixSetupTest(unittest.TestCase):
     def test_migrate_reads_legacy_levels_strictly(self):
         """`migrate` is the only reader of `## Agent levels` left (0.3.1); anything ambiguous is dropped, never guessed."""
         cases = (
-            b'## Agent levels\n- Consent: yes (2026-11-09)\n- claudework: levels 3-5\n## Agent levels\n- Consent: no\n',
-            b'## Agent levels\n- Consent: yes (2026-11-09)\n- claudework: levels 3-5\n- claudework: levels 1-2\n',
-            b'## Agent levels\n- claudework: levels 3-5\n',
-            b'## Agent levels\n- Consent: yes (2026-11-09)\n- claudework: levels 5-3\n',
+            b'## Agent levels\n- Consent: yes (2026-11-09)\n- claudealt: levels 3-5\n## Agent levels\n- Consent: no\n',
+            b'## Agent levels\n- Consent: yes (2026-11-09)\n- claudealt: levels 3-5\n- claudealt: levels 1-2\n',
+            b'## Agent levels\n- claudealt: levels 3-5\n',
+            b'## Agent levels\n- Consent: yes (2026-11-09)\n- claudealt: levels 5-3\n',
             b'## Agent levels\n- Consent: yes (2026-11-09)\n- extra: note\n',
-            b'## Agent levels\n- Consent: no\n- claudework: levels 3-5\n',
+            b'## Agent levels\n- Consent: no\n- claudealt: levels 3-5\n',
         )
         for raw in cases:
             with self.subTest(raw=raw):
@@ -403,7 +403,7 @@ class MatrixSetupTest(unittest.TestCase):
                     self.assertIn('dropped: Agent levels section unreadable', out)
                 else:
                     self.assertEqual(code, 1)
-                self.assertNotIn('claudework', out)
+                self.assertNotIn('claudealt', out)
 
     def test_migrate_skips_a_fenced_legacy_levels_heading(self):
         self.host.write_bytes(PREFIX + b'```text\n```md\n## Agent levels\n- Consent: no\n```\n\n'
@@ -528,19 +528,19 @@ class MatrixSetupTest(unittest.TestCase):
     def test_candidates_lists_names_only_and_runs_nothing(self):
         bin_dir = self.home / 'bin'
         bin_dir.mkdir()
-        for name, mode in (('claudework', 0o755), ('claudeomni', 0o755), ('claudenox', 0o644), ('claude', 0o755),
-                           ('codexfinos', 0o755), ('codex', 0o755), ('other', 0o755)):
+        for name, mode in (('claudealt', 0o755), ('claudelite', 0o755), ('claudenox', 0o644), ('claude', 0o755),
+                           ('codexalt', 0o755), ('codex', 0o755), ('other', 0o755)):
             (bin_dir / name).write_text('#!/bin/sh\n')
             (bin_dir / name).chmod(mode)
-        (self.home / '.claude-work').mkdir()
-        (self.home / '.codex-finos').mkdir()
+        (self.home / '.claude-alt').mkdir()
+        (self.home / '.codex-alt').mkdir()
         with mock.patch.dict(os.environ, {'PATH': f'{bin_dir}:relative/bin'}), \
                 mock.patch('subprocess.run', side_effect=AssertionError('command run')), \
                 mock.patch('subprocess.Popen', side_effect=AssertionError('command run')):
             code, out, _ = self.cli('candidates')
         self.assertEqual(code, 0)
-        self.assertEqual(json.loads(out), {'commands': ['claudeomni', 'claudework', 'codexfinos'], 'folders': ['work'],
-                                            'codex_folders': ['finos']})
+        self.assertEqual(json.loads(out), {'commands': ['claudealt', 'claudelite', 'codexalt'], 'folders': ['alt'],
+                                            'codex_folders': ['alt']})
         self.assertNotIn(str(self.home), out)
 
     def inventory(self, rows, coordinator='Claude Code', checked='2026-11-01'):
@@ -575,28 +575,28 @@ class MatrixSetupTest(unittest.TestCase):
 
     def test_choices_adds_claude_config_folders_as_claude_helpers(self):
         self.inventory([('Claude Code', 'yes'), ('Codex', 'yes'), ('Antigravity', 'no'), ('ZCode', 'no')])
-        for name in ('.claude-work', '.claude-omni', '.claude-Bad', '.claude-'):
+        for name in ('.claude-alt', '.claude-lite', '.claude-Bad', '.claude-'):
             (self.home / name).mkdir()
         (self.home / '.claude-file').write_text('x')
-        (self.home / '.claude-link').symlink_to(self.home / '.claude-work')
+        (self.home / '.claude-link').symlink_to(self.home / '.claude-alt')
         result = self.choices()
         self.assertEqual(result['coordinator'], 'claude')
         extra = result['helpers'][4:]
         self.assertEqual(extra, [
-            {'name': 'claudeomni', 'family': 'claude', 'present': True, 'coordinator': True},
-            {'name': 'claudework', 'family': 'claude', 'present': True, 'coordinator': True}])
+            {'name': 'claudealt', 'family': 'claude', 'present': True, 'coordinator': True},
+            {'name': 'claudelite', 'family': 'claude', 'present': True, 'coordinator': True}])
         writer = load('matrix_setup_names', SCRIPT)
         for helper in result['helpers']:
             self.assertRegex(helper['name'], writer.am.NAME)
 
     def test_choices_adds_codex_home_folders_as_codex_helpers(self):
         self.inventory([('Claude Code', 'yes'), ('Codex', 'no'), ('Antigravity', 'no'), ('ZCode', 'no')])
-        for name in ('.codex-finos', '.codex-Bad', '.codex-'):
+        for name in ('.codex-alt', '.codex-Bad', '.codex-'):
             (self.home / name).mkdir()
-        (self.home / '.codex-link').symlink_to(self.home / '.codex-finos')
+        (self.home / '.codex-link').symlink_to(self.home / '.codex-alt')
         result = self.choices()
         self.assertEqual(result['helpers'][4:], [
-            {'name': 'codexfinos', 'family': 'codex', 'present': False, 'coordinator': False}])
+            {'name': 'codexalt', 'family': 'codex', 'present': False, 'coordinator': False}])
 
     def test_choices_reports_a_missing_unreadable_or_stale_inventory(self):
         result = self.choices()
@@ -637,7 +637,7 @@ class MatrixSetupTest(unittest.TestCase):
 
     def test_recommend_gives_reviews_to_another_family_and_skips_extra_installs(self):
         self.inventory([('Claude Code', 'yes'), ('Codex', 'yes'), ('Antigravity', 'yes'), ('ZCode', 'no')])
-        (self.home / '.claude-work').mkdir()
+        (self.home / '.claude-alt').mkdir()
         before = self.host.read_bytes()
         result = self.recommend()
         self.assertTrue(result['recommend'])
@@ -645,7 +645,7 @@ class MatrixSetupTest(unittest.TestCase):
         reviews = 'code-review, security-review, navigator, advisor, ui-review, docs-review'
         self.assertEqual(result['lines'], ['claude: levels 1-5; roles plan', f'codex: levels 1-5; roles {reviews}',
                                            'antigravity: levels 1-5'])
-        self.assertFalse(any(line.startswith(('claudework', 'zcode')) for line in result['lines']))
+        self.assertFalse(any(line.startswith(('claudealt', 'zcode')) for line in result['lines']))
         self.assertEqual(self.host.read_bytes(), before)
         self.assertFalse(self.plan.exists())
         self.inventory([('Claude Code', 'yes'), ('Codex', 'yes'), ('Antigravity', 'yes')], coordinator='Codex')
@@ -657,15 +657,15 @@ class MatrixSetupTest(unittest.TestCase):
 
     def test_recommend_adds_named_work_types_and_an_extra_install(self):
         self.inventory([('Claude Code', 'yes'), ('Codex', 'yes'), ('Antigravity', 'no')])
-        (self.home / '.claude-work').mkdir()
+        (self.home / '.claude-alt').mkdir()
         with mock.patch('subprocess.run', side_effect=AssertionError('command run')):
-            code, out, err = self.cli('recommend', '--works', 'claudework=frontend,design,video,three-d',
+            code, out, err = self.cli('recommend', '--works', 'claudealt=frontend,design,video,three-d',
                                       '--works', 'codex=transcription')
         self.assertEqual(code, 0, err)
         lines = json.loads(out)['lines']
         self.assertEqual(lines[0], 'claude: levels 1-5; roles plan')
         self.assertTrue(lines[1].startswith('codex: levels 1-5; works on transcription; roles code-review'))
-        self.assertEqual(lines[2], 'claudework: levels 1-5; works on frontend, design, video, three-d')
+        self.assertEqual(lines[2], 'claudealt: levels 1-5; works on frontend, design, video, three-d')
         args = [a for line in lines for a in ('--line', line)]
         self.assertEqual(self.cli('validate', '--judge', 'host', '--consent', 'yes', *args)[0], 0)
         for bad in ('antigravity=video', 'claudeother=video', 'claude=painting', 'claude=',
@@ -675,7 +675,7 @@ class MatrixSetupTest(unittest.TestCase):
 
     def test_recommend_has_nothing_for_a_single_family_or_no_table(self):
         self.inventory([('Claude Code', 'yes'), ('Codex', 'no'), ('Antigravity', 'unverified')])
-        (self.home / '.claude-work').mkdir()
+        (self.home / '.claude-alt').mkdir()
         result = self.recommend()
         self.assertFalse(result['recommend'])
         self.assertNotIn('lines', result)
