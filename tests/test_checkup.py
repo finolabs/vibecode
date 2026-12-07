@@ -535,6 +535,29 @@ class CheckupTest(unittest.TestCase):
         self.write(self.repo / "AGENTS.md", "Invoke tidy; type /afk start.\n")
         self.assertFalse([r for r in self.data()["setup"] if r["check"] == "old skill names"])
 
+    def test_an_explicit_retired_ask_or_pause_command_is_listed_in_both_views(self):
+        self.write(self.repo / "AGENTS.md", "Run /pause before a restart.\nUse $ask for plugin help.\n"
+                   "Type /finolabs-vibecode:pause. Then $finolabs-vibecode:ask.\n")
+        row = self.setup_item("old skill names")
+        self.assertEqual(row["status"], "missing")
+        self.assertIn("ask -> help", row["reason"])
+        self.assertIn("pause: removed in 0.4.0", row["reason"])
+        self.assertIn("instruction files must use the new names", row["reason"])
+        self.assertIn("remove the entries removed in 0.4.0: they have no replacement", row["reason"])
+        rows = sorted((r["line"], r["reason"]) for r in self.instruction_rows("I14") if r["pattern"] == "old-skill-name")
+        self.assertEqual(rows, [(1, "pause: removed in 0.4.0"), (2, "ask: use help"),
+                                (3, "ask: use help"), (3, "pause: removed in 0.4.0")])
+        # With only removed skills, the summary asks for removal, not new names.
+        self.write(self.repo / "AGENTS.md", "Run /pause before a restart.\n")
+        reason = self.setup_item("old skill names")["reason"]
+        self.assertNotIn("must use the new names", reason)
+        self.assertIn("remove the entries removed in 0.4.0: they have no replacement", reason)
+        # Ordinary prose that uses the words is not a command.
+        self.write(self.repo / "AGENTS.md", "Ask before you pause a job. Pause, then ask; and/or ask. See docs/ask and "
+                   "scripts/pause.py, https://example.com/ask, a /paused run and $asking.\n")
+        self.assertFalse([r for r in self.data()["setup"] if r["check"] == "old skill names"])
+        self.assertFalse([r for r in self.instruction_rows("I14") if r["pattern"] == "old-skill-name"])
+
     def test_delegation_never_set_up_is_reported_not_failed(self):
         config = self.home / ".finolabs/vibecode/host.md"
         self.write(config, "## Delegation mode\n- suggest\n\n## Routing\n- on\n")
