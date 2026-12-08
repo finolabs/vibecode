@@ -1,5 +1,7 @@
 # Hook launch boundary
 
+Status: implemented; Claude Code command hooks use direct launch; live host acceptance remains unverified.
+
 ## Contract
 
 The host connects raw event JSON to stdin before plugin code runs. A script's consent check or decision rule cannot protect that input from a program the host starts first. On Claude Code, every command hook must use direct spawn, trusted absolute paths and explicit continuation on failure. This applies to observations and startup reminders as well as gates. An intentional structured denial still takes effect.
