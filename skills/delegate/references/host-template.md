@@ -134,7 +134,7 @@ Agents are `claude`, `codex`, `antigravity`, `zcode` or an extra Claude Code or 
 
 ## Dispatch marker
 
-Each headless command below starts with `FNL_DISPATCH_ID=<ledger id>`, the id `ledger.py start` printed. The usage metrics read it to tell a delegated session from one the user started. It is a short label and carries no task data.
+Each headless command below starts with `FNL_DISPATCH_ID=<ledger id>`, the id `ledger.py start` printed. `delegate_env.py` requires an unused start for the routed agent and install, and checks the model when the command takes one. Usage metrics also use the id to identify delegated sessions. It is a short label and carries no task data.
 
 ## Claude Code
 
@@ -160,7 +160,7 @@ FNL_DISPATCH_ID="<ledger id>" python3 -I <delegate skill folder>/scripts/delegat
 
 - Allowed models: <list>.
 - One-shot runs (reviews, advice, small tasks with no rework round expected): add `--ephemeral` after `exec`, so no session file is saved.
-- Reviews and advice: `-s read-only`, or `delegate_env.py --family codex -- codex exec review --ephemeral -m <model> -c model_reasoning_effort=<effort> --base <branch>`.
+- Reviews and advice: `-s read-only`, or `FNL_DISPATCH_ID=<ledger id> delegate_env.py --family codex -- codex exec review --ephemeral -m <model> -c model_reasoning_effort=<effort> --base <branch>`.
 - With `## Sandbox` on: the same command with its shared sandbox form (`agents/codex.md`) in place of `-s`, `--add-dir` and the network overrides.
 - Machine quirks: <e.g. broken Node shim on PATH, missing `timeout`>.
 

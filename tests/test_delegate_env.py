@@ -1,4 +1,6 @@
 """The dispatch wrapper's `ended` line: synthetic data roots and environments only."""
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -31,22 +33,175 @@ class EndedLineTest(unittest.TestCase):
         self.ledger = self.home / '.finolabs/vibecode/ledger.jsonl'
         self.ledger.parent.mkdir(parents=True, mode=0o700)
         self.home.joinpath('.finolabs').chmod(0o700)
-        self.ledger.write_text(json.dumps({'event': 'start', 'id': DISPATCH}) + '\n')
+        self.starts = {family: {'event': 'start', 'id': ident, 'agent': family, 'model': 'synthetic-model'}
+                       for family, ident in [('codex', DISPATCH), ('antigravity', 'd20261112-101500-dcba')]}
+        self.write_starts()
+        self.programs = {}
+        for family, name in [('codex', 'codex'), ('antigravity', 'agy')]:
+            program = base / name
+            program.symlink_to(sys.executable)
+            self.programs[family] = str(program)
         self.ledger.chmod(0o600)
         self.logs = base / 'logs'
         self.source = {'PATH': os.defpath, 'HOME': str(self.home), 'LANG': 'C', 'TMPDIR': str(base)}
 
+    def write_starts(self):
+        self.ledger.write_text(''.join(json.dumps(row) + '\n' for row in self.starts.values()))
+
     def run_wrapper(self, child, dispatch=DISPATCH, prefix=(), family='codex'):
         source = dict(self.source)
         if dispatch is not None:
-            source['FNL_DISPATCH_ID'] = dispatch
-        argv = ['delegate_env.py', '--family', family, '--', *prefix, sys.executable, '-I', '-c', child, MARKER]
+            source['FNL_DISPATCH_ID'] = self.starts[family]['id'] if dispatch == DISPATCH else dispatch
+        argv = ['delegate_env.py', '--family', family, '--', *prefix, self.programs[family],
+                '-I', '-c', child, MARKER, '--model', 'synthetic-model']
         with mock.patch.dict(os.environ, source, clear=True), mock.patch.object(sys, 'argv', argv), \
                 mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs):
             return delegate_env.main()
 
     def lines(self):
         return [json.loads(line) for line in self.ledger.read_text().splitlines()]
+
+    def test_routed_launch_requires_a_matching_open_start_and_model(self):
+        executable = self.home / 'codexalt'
+        executable.write_text('#!/bin/sh\nexit 3\n')
+        executable.chmod(0o700)
+        start = {'event': 'start', 'id': DISPATCH, 'agent': 'codex', 'install': 'codexalt', 'model': 'gpt-6.2-sol'}
+        for ident, records, family, options, want in [
+            (None, [start], 'codex', ['-m', 'gpt-6.2-sol'], 125),
+            (DISPATCH, [], 'codex', ['-m', 'gpt-6.2-sol'], 125),
+            (DISPATCH, [start, {'event': 'finish', 'id': DISPATCH}], 'codex', ['-m', 'gpt-6.2-sol'], 125),
+            (DISPATCH, [{**start, 'install': 'codex'}], 'codex', ['-m', 'gpt-6.2-sol'], 125),
+            (DISPATCH, [start, start], 'codex', ['-m', 'gpt-6.2-sol'], 125),
+            (DISPATCH, [start], 'claude', ['--model', 'gpt-6.2-sol'], 125),
+            (DISPATCH, [{**start, 'agent': 'claude'}], 'claude', ['--model', 'gpt-6.2-sol'], 125),
+            (DISPATCH, [start], 'codex', ['--model', 'gpt-6.2-astra'], 125),
+            (DISPATCH, [start], 'codex', [], 125),
+            (DISPATCH, [start], 'codex', ['-m', 'gpt-6.2-sol', '--model=gpt-6.2-astra'], 125),
+            (DISPATCH, [start], 'codex', ['--', '--model', 'gpt-6.2-sol'], 125),
+            (DISPATCH, [start], 'codex', ['--model=gpt-6.2-sol'], 3),
+        ]:
+            with self.subTest(ident=ident, records=records, family=family, options=options):
+                before = ''.join(json.dumps(row) + '\n' for row in records)
+                self.ledger.write_text(before)
+                source = dict(self.source)
+                if ident is not None:
+                    source['FNL_DISPATCH_ID'] = ident
+                argv = ['delegate_env.py', '--family', family, '--', str(executable), 'exec', *options]
+                with mock.patch.dict(os.environ, source, clear=True), mock.patch.object(sys, 'argv', argv), \
+                        mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs):
+                    self.assertEqual(delegate_env.main(), want)
+                if want == 125:
+                    self.assertEqual(self.ledger.read_text(), before)
+
+    def test_claude_and_antigravity_model_forms_and_zcode_routed_install(self):
+        for family, name, model, args, want in [
+            ('claude', 'claudealt', 'synthetic-model', ['-m', 'synthetic-model'], 3),
+            ('antigravity', 'agy', 'synthetic-model', ['--model', 'synthetic-model'], 3),
+            ('antigravity', 'agy', 'synthetic-model', ['-m', 'synthetic-model'], 125),
+            ('antigravity', 'agybird.mjs', 'app', ['--via', 'desktop'], 3),
+            ('antigravity', 'agybird.mjs', 'other-model', ['--via', 'desktop'], 125),
+            ('zcode', 'zcode', 'default', [], 3),
+            ('zcode', 'zcodealt', 'default', [], 3),
+            ('zcode', 'zcodeother', 'default', [], 125),
+        ]:
+            with self.subTest(family=family, args=args, record_model=model):
+                executable = self.home / name
+                executable.write_text('#!/bin/sh\nexit 3\n')
+                executable.chmod(0o700)
+                record = {'event': 'start', 'id': DISPATCH, 'agent': family, 'model': model}
+                if name in ('claudealt', 'zcodealt'):
+                    record['install'] = name
+                self.ledger.write_text(json.dumps(record) + '\n')
+                source = dict(self.source)
+                source['FNL_DISPATCH_ID'] = DISPATCH
+                argv = ['delegate_env.py', '--family', family, '--', str(executable), *args]
+                with mock.patch.dict(os.environ, source, clear=True), mock.patch.object(sys, 'argv', argv), \
+                        mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs):
+                    self.assertEqual(delegate_env.main(), want)
+
+    def test_zcode_requires_its_own_open_start(self):
+        command = ['delegate_env.py', '--family', 'zcode', '--', 'zcode']
+        for dispatch in (None, DISPATCH):
+            source = dict(self.source)
+            if dispatch:
+                source['FNL_DISPATCH_ID'] = dispatch  # a Codex start
+            with self.subTest(dispatch=dispatch), mock.patch.dict(os.environ, source, clear=True), \
+                    mock.patch.object(sys, 'argv', command), mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs), \
+                    mock.patch.object(subprocess, 'call', return_value=0) as child:
+                self.assertEqual(delegate_env.main(), 125)
+                child.assert_not_called()
+
+    def test_named_install_cannot_launch_the_default_program(self):
+        self.starts['codex']['install'] = 'codexalt'
+        self.ledger.write_text(json.dumps(self.starts['codex']) + '\n')
+        self.assertEqual(self.run_wrapper('pass'), 125)
+
+    def test_a_second_wrapper_cannot_claim_an_in_flight_dispatch(self):
+        def racing_child(*args, **kwargs):
+            with mock.patch.object(subprocess, 'call', return_value=0) as second:
+                self.assertEqual(self.run_wrapper('pass'), 125)
+                second.assert_not_called()
+            return 3
+        with mock.patch.object(subprocess, 'call', side_effect=racing_child) as child:
+            self.assertEqual(self.run_wrapper('pass'), 3)
+        child.assert_called_once()
+        self.assertEqual([r['exit'] for r in self.lines() if r['event'] == 'ended'], [3])
+
+    def test_a_missing_route_import_gives_one_fixed_line(self):
+        stderr = io.StringIO()
+        with mock.patch.dict(sys.modules, {'review_route': None}), contextlib.redirect_stderr(stderr):
+            self.assertEqual(self.run_wrapper('pass'), 125)
+        self.assertEqual(stderr.getvalue(),
+                         'delegate_env: refused: use an open dispatch id and its routed agent, install and model\n')
+
+    def test_session_and_subagent_starts_cannot_launch_headless_claude(self):
+        for agent in ('claude-session', 'subagent'):
+            with self.subTest(agent=agent):
+                record = {**self.starts['codex'], 'agent': agent}
+                self.ledger.write_text(json.dumps(record) + '\n')
+                argv = ['delegate_env.py', '--family', 'claude', '--', 'claude', '--model', record['model']]
+                with mock.patch.object(sys, 'argv', argv), mock.patch.dict(os.environ,
+                        {**self.source, 'FNL_DISPATCH_ID': DISPATCH}, clear=True), mock.patch.object(subprocess, 'call') as child:
+                    self.assertEqual(delegate_env.main(), 125)
+                    child.assert_not_called()
+
+    def test_folder_launches_spend_only_the_routed_install(self):
+        for family, option, field in (('codex', '--codex-home', 'Codex home'),
+                                      ('claude', '--claude-config-dir', 'Claude config')):
+            default = self.home / ('.' + family)
+            alt = self.home / (family + '-alt')
+            default.mkdir()
+            alt.mkdir()
+            host = ('## Quota probe\n- Quota probe: on\n- Date: 2026-11-01\n'
+                    f'- Agents: {family}\n- {field}: default: {default}\n- {field}: alt: {alt}\n')
+            (self.ledger.parent / 'host.md').write_text(host)
+            for install, program, folder, want in (
+                    (family, family, default, 3), (family + 'alt', family, alt, 3),
+                    (family, family, alt, 125), (family + 'alt', family, default, 125),
+                    (family + 'alt', family, self.home, 125), (family + 'alt', family + 'alt', alt, 3),
+                    (family + 'alt', family + 'alt', default, 125)):
+                with self.subTest(family=family, install=install, program=program, folder=folder):
+                    record = {**self.starts['codex'], 'agent': family, 'install': install}
+                    self.ledger.write_text(json.dumps(record) + '\n')
+                    argv = ['delegate_env.py', '--family', family, option, str(folder), '--', program,
+                            '--model', record['model']]
+                    with mock.patch.dict(os.environ, {**self.source, 'FNL_DISPATCH_ID': DISPATCH}, clear=True), \
+                            mock.patch.object(sys, 'argv', argv), mock.patch.object(subprocess, 'call', return_value=3) as child, \
+                            mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs):
+                        self.assertEqual(delegate_env.main(), want)
+                        self.assertEqual(child.call_count, int(want == 3))
+            if family == 'claude':
+                other = self.home / 'claude-other'
+                other.mkdir()
+                (self.ledger.parent / 'host.md').write_text(host + f'- Claude config: claudealt: {other}\n')
+                with self.assertRaises(delegate_env.RouteRefused):
+                    delegate_env.launch_install(family, family, str(alt))
+            if family == 'codex':
+                (self.ledger.parent / 'host.md').write_text(host + '\n## Delegate environment\n- codex: CODEX_HOME\n')
+                self.source['CODEX_HOME'] = str(alt)
+                self.write_starts()
+                self.assertEqual(self.run_wrapper('pass'), 125)
+                del self.source['CODEX_HOME']
 
     def test_the_ended_line_holds_the_childs_exit_code_and_nothing_else(self):
         self.assertEqual(self.run_wrapper('import sys; sys.exit(3)'), 3)
@@ -56,8 +211,8 @@ class EndedLineTest(unittest.TestCase):
         text = self.ledger.read_text()
         for leaked in (MARKER, 'sys.exit', sys.executable, str(self.home)):
             self.assertNotIn(leaked, text)  # no command text, output or path
-        self.assertEqual(self.run_wrapper('pass'), 0)
-        self.assertEqual(self.lines()[-1]['exit'], 0)
+        self.assertEqual(self.run_wrapper('pass'), 125)
+        self.assertEqual(self.lines()[-1], ended)
 
     def test_the_child_gets_a_closed_stdin_even_when_the_callers_stays_open(self):
         # `codex exec` appends piped stdin to its prompt and waits for EOF; an open pipe hung runs for hours.
@@ -89,6 +244,7 @@ class EndedLineTest(unittest.TestCase):
             os.dup2(read_end, 0)
             os.close(read_end)
             try:
+                self.write_starts()  # a fresh fixture for the pipe case
                 self.assertEqual(self.run_wrapper(child, family='antigravity'), 7)  # an open pipe stays closed
             finally:
                 os.close(write_end)
@@ -102,6 +258,7 @@ class EndedLineTest(unittest.TestCase):
         self.assertEqual(self.lines()[-1]['exit'], -15)
 
     def guarded_run(self, load, rows, *, config='- Load guard: on\n', ends_at=None, exits_on_term=False):
+        self.write_starts()  # each load scenario exercises a separate dispatch
         (self.ledger.parent / 'host.md').write_text('## Heavy jobs\n' + config)
         now, calls, signals, child, launches = 0, [], [], None, []
         popen, killpg = subprocess.Popen, os.killpg
@@ -251,22 +408,31 @@ class EndedLineTest(unittest.TestCase):
         for dispatch in (None, '', 'synthetic', 'd20261112-101500-ABCD', DISPATCH + 'x', 'bad id; rm',
                          DISPATCH + '\n'):
             with self.subTest(dispatch=dispatch):
-                self.assertEqual(self.run_wrapper('import sys; sys.exit(2)', dispatch), 2)
+                self.assertEqual(self.run_wrapper('import sys; sys.exit(2)', dispatch), 125)
                 self.assertEqual(self.ledger.read_bytes(), before)
 
     def test_nothing_is_written_without_a_ledger(self):
         self.ledger.unlink()
-        self.assertEqual(self.run_wrapper('import sys; sys.exit(4)'), 4)
+        self.assertEqual(self.run_wrapper('import sys; sys.exit(4)'), 125)
         self.assertFalse(self.ledger.exists())
 
     def test_a_failed_ledger_write_never_changes_the_exit_status(self):
-        before = self.ledger.read_bytes()
-        for error in (OSError('synthetic'), ValueError('unsafe ledger'), RuntimeError('synthetic')):
+        errors = (OSError('synthetic'), ValueError('unsafe ledger'), RuntimeError('synthetic'))
+        for index, error in enumerate(errors):
+            dispatch = f'd20261112-101500-{index:04x}'
+            self.starts['codex']['id'] = dispatch
+            self.write_starts()
+            before = self.ledger.read_bytes()
             with self.subTest(error=type(error).__name__), \
                     mock.patch.object(away_lease, 'append_ledger', side_effect=error):
-                self.assertEqual(self.run_wrapper('import sys; sys.exit(5)'), 5)
+                self.assertEqual(self.run_wrapper('import sys; sys.exit(5)', dispatch), 5)
+                self.assertEqual(self.run_wrapper('pass', dispatch), 125)
+                self.assertEqual(self.ledger.read_bytes(), before)
+        self.starts['codex']['id'] = DISPATCH
+        self.write_starts()
+        before = self.ledger.read_bytes()
         self.ledger.chmod(0o644 | 0o020)  # group-writable: the safe append refuses it
-        self.assertEqual(self.run_wrapper('import sys; sys.exit(6)'), 6)
+        self.assertEqual(self.run_wrapper('import sys; sys.exit(6)'), 125)
         self.ledger.chmod(0o600)
         self.assertEqual(self.ledger.read_bytes(), before)
 

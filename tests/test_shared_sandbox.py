@@ -120,7 +120,9 @@ class SandboxFixture(unittest.TestCase):
     def run_wrapper(self, *command, family='codex', options=()):
         argv = ['delegate_env.py', '--family', family, *options, '--', *command]
         error = io.StringIO()
-        with mock.patch.dict(os.environ, self.source, clear=True), mock.patch.object(sys, 'argv', argv), \
+        # Exercise sandbox policy in isolation, including deliberately unsupported command shapes.
+        with mock.patch.object(delegate_env, 'validate_dispatch'), \
+                mock.patch.dict(os.environ, self.source, clear=True), mock.patch.object(sys, 'argv', argv), \
                 mock.patch.object(log_scan, 'run_log_folder', return_value=self.base / 'run-logs'), \
                 contextlib.redirect_stderr(error):
             code = delegate_env.main()

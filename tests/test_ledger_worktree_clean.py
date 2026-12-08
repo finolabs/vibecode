@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills/delegate/scripts"
 LEDGER = SCRIPTS / "ledger.py"
 START = ["start", "--project", "demo", "--task", "t1", "--kind", "implement", "--grade", "medium",
-         "--agent", "codex", "--model", "m1", "--budget", "40"]
+         "--agent", "codex", "--model", "m1", "--budget", "40", "--level", "2"]
 
 
 class WorktreeCleanTest(unittest.TestCase):
