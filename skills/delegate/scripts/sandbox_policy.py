@@ -28,8 +28,13 @@ import load_guard_config
 import run_env
 
 SECTION = '## Sandbox'
-UNAVAILABLE = ("delegate_env: refused: the shared sandbox is on but could not be applied; the user can fix it or set "
-               "FNL_SHARED_SANDBOX=off to use each host's own sandbox")
+UNAVAILABLE = 'delegate_env: refused: the shared sandbox is on but could not be applied'
+# The causes a refusal may name: the fixed messages this module raises, matched by exact string. Any other error is
+# `unknown`; no exception text, path, argument or environment value ever reaches the line an agent reads.
+CAUSES = ('another checkout', 'another install', 'unknown install', 'srt changed', 'policy refused', 'missing command',
+          'unsupported', 'unsupported platform, data root or HOME', 'refused settings', 'not executable')
+FIX = {'another checkout': 'start the run from inside the checkout it works on'}
+REPORT = 'do not turn the sandbox off: report this line to the user, who can run /setup doctor'
 # Linux joins when a recorded run proves the policy there: `srt` expands a `**` deny once, at launch, so a project
 # settings folder created later in a nested folder would stay writable.
 PLATFORMS = ('darwin',)
@@ -135,8 +140,26 @@ BYPASS = {'--dangerously-bypass-approvals-and-sandbox', '--dangerously-skip-perm
 SHELLS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'}
 
 
+def cause_of(error):
+    """The fixed cause for an error: its own fixed message when that is in `CAUSES`, else `unknown`."""
+    text = str(error) if type(error) is ValueError else ''
+    return text if text in CAUSES else 'unknown'
+
+
 class Unavailable(ValueError):
-    """The shared sandbox is on and covers this run, but could not be applied."""
+    """The shared sandbox is on and covers this run, but could not be applied; `cause` comes from `CAUSES` or is
+    `unknown`."""
+
+    def __init__(self, cause='unknown'):
+        cause = cause if cause in CAUSES else 'unknown'
+        super().__init__(cause)
+        self.cause = cause
+
+
+def refusal(cause):
+    """The one line an agent sees: fixed text, the fixed cause, and what to do (never how to turn the sandbox off)."""
+    cause = cause if cause in CAUSES else 'unknown'
+    return f'{UNAVAILABLE} (cause: {cause}); {FIX.get(cause, REPORT)}'
 
 
 def switched_off():
@@ -918,8 +941,8 @@ def prepare(family, argv, env):
             except git_metadata.NoCheckout:
                 own = []
             check_desktop(settings['desktop'], [*own, *every_writable(settings, home, root)], env.get('PATH', ''))
-        except Exception:
-            raise Unavailable from None
+        except Exception as error:
+            raise Unavailable(cause_of(error)) from None
         for name in set(env) - {*run_env.BASE_NAMES, 'FNL_METRICS'}:
             del env[name]
         return None
@@ -933,6 +956,6 @@ def prepare(family, argv, env):
     except BaseException as error:
         run.close()
         if isinstance(error, Exception):
-            raise Unavailable from None
+            raise Unavailable(cause_of(error)) from None
         raise
     return run

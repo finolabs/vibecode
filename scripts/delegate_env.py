@@ -263,8 +263,8 @@ def main():
         if stopped:
             return 1
         return code if 0 <= code <= 255 and code != REFUSED else 1
-    except sandbox_policy.Unavailable:
-        print(sandbox_policy.UNAVAILABLE, file=sys.stderr)
+    except sandbox_policy.Unavailable as error:
+        print(sandbox_policy.refusal(error.cause), file=sys.stderr)
         return REFUSED
     except (OSError, ValueError, UnicodeError):
         print('delegate_env: refused', file=sys.stderr)
