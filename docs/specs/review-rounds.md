@@ -13,8 +13,8 @@ Later rounds can find new Medium issues in code the earlier rounds already read.
 | Decision | Date | Rule |
 | --- | --- | --- |
 | A, threshold (including Q4) | 07/12/2026, narrowed 08/12/2026 | After an established first whole review of the kind, a qualifying round from round 2 blocks only on Critical and High findings that would block in round 1. Security `NEEDS-VALIDATION` always blocks. Unknown history does not lower the threshold or count as zero. |
-| B, verification pass | 07/12/2026, narrowed 08/12/2026 | Review the delta and its impact set, and rule on earlier findings. Use the latest counted marker of the kind at an earlier head, qualified by the deciding merge mode, and record D. If any check misses, review the whole change at the round-1 threshold. |
-| C, stop | 07/12/2026, narrowed 08/12/2026 | Hand off a stalled kind to the owner or afk "Decide". Once fired, the stop stays visible at its checkpoint head, including after approval, until a continuation names it or the head changes. It never blocks a merge, including auto-merge. The auto-merge notice repeats the stop line. |
+| B, verification pass | 07/12/2026, narrowed 08/12/2026 | Review the delta and its impact set, and rule on earlier findings. Use the latest counted marker of the kind at an earlier head, qualified by its ledger tie, and record D. If any check misses, review the whole change at the round-1 threshold. |
+| C, stop | 07/12/2026, narrowed 08/12/2026 | Hand off a stalled kind to the owner or afk "Decide". Once fired, the stop stays visible at its checkpoint head, including after approval, until the head changes. A continuation lets routing go on; it does not hide the notice. It never blocks a merge, including auto-merge. The auto-merge notice repeats the stop line. |
 | G, base movement (Q10) | 08/12/2026 | Any base movement between the reviewed heads means a whole review, without a path exception. |
 | H, trust boundary | 08/12/2026 | Use decision-time observations from GitHub and Git with today's ledger records unchanged. The gate guards workflow integrity, not against a process running as the user. |
 | Findings (F5) | 08/12/2026 | Number blockers `B1..Bn` per report. The poster and the merge reader independently check the exact source ids and allowed rulings. Legacy reports with no parsable ids need explicit owner reconciliation. |
@@ -46,14 +46,11 @@ This is a workflow-integrity control against mistakes, stale or swapped inputs, 
 
 Read the current PR and its eligible comments from GitHub. Use the head and base GitHub reports, and the prior head named by the counted marker of the kind on that PR. A commit's presence in the branch history alone does not make it a reviewed head. The earlier marker anchors the review to that PR and SHA, not to the exact instant the comment was posted. The selected marker, rather than a caller-supplied comment, SHA, family or count, determines the baseline candidate.
 
-| Deciding merge mode | Baseline check at the earlier head |
-| --- | --- |
-| Plain (including hosted verdict-only) | A counted marker of the kind at that head. No local ledger is required. |
-| Independent, auto-merge or afk | Apply the final marker's ledger tie at the baseline head: the same comment id, reviewer family and model match where required, tied to an accepted review dispatch at that head. The family must not be an author family for the range reviewed at that head. A same-family fallback or higher-model exception does not qualify a baseline. Final-merge exceptions remain unchanged. |
+Only `review_route.py` qualifies a baseline, and it always needs the local ledger, as it does today. A baseline qualifies when the counted marker at that head has the final marker's ledger tie: the same comment id, reviewer family and model match where required, tied to an accepted review dispatch at that head. The family must not be an author family for the range reviewed at that head. A same-family fallback or higher-model exception does not qualify a baseline. Without a local ledger there is no baseline, and the round is whole.
 
-Use the existing ledger bindings and `finish --review-url` posting records for those checks, exactly as written today. The ledger and its writers do not change.
+Use the existing ledger bindings and `finish --review-url` posting records for those checks, exactly as written today. The ledger and its writers do not change. `merge_check.py` never narrows anything: it reads verdicts, finding rulings and stops in every deciding mode, and the threshold a reviewer applied is reviewer judgment (4.2).
 
-Narrowing requires a qualifying baseline, an established first whole review of the same kind, and record D (5.2). Use the available eligible history and the first report's whole-change coverage to establish that first review. Do not infer it from a round number, a carried verdict or unreadable history. If inputs are missing, ambiguous or disagree, the round is whole at round 1's threshold, whatever its number. The whole review still rules on earlier findings (5.3).
+Narrowing requires a qualifying baseline, an established first whole review of the same kind, and record D (5.2). The first whole review is the round-1 counted marker of the kind (5.4). Do not infer it from a carried verdict or unreadable history. If inputs are missing, ambiguous or disagree, the round is whole at round 1's threshold, whatever its number. The whole review still rules on earlier findings (5.3).
 
 ## 4. A: blocking threshold
 
@@ -117,11 +114,11 @@ The report separates earlier rulings, numbered blocking findings and Deferrable 
 
 Read attempts and counts from the PR comments, never the ledger. For each kind, compare its last two attempts, even at the same head. If the latest is `REWORK` and either count is unknown or the new count is not lower, fire a stop. A third attempt at one head that is still `REWORK` also fires it, regardless of the trend. An `APPROVE` does not fire a stop.
 
-Derive the checkpoint from the attempt history, rather than just the latest pair. The firing attempt's kind and comment id form the checkpoint (`<kind>:<comment-id>`), with the head and counts that fired it. Report the first unresolved checkpoint on the current head even if later attempts improve the count or approve. Both readers clear it only for a continuation naming that checkpoint in the existing owner or afk "Decide" decision. A new head clears the old checkpoint. A later stall can fire a new checkpoint.
+Derive the checkpoint from the attempt history, rather than just the latest pair. The firing attempt's kind and comment id form the checkpoint (`<kind>:<comment-id>`), with the head and counts that fired it. Report the first unresolved checkpoint on the current head even if later attempts improve the count or approve. Only a new head clears it in `merge_check.py`, which cannot see a continuation. A continuation naming the checkpoint lets `review_route.py` route again (6.2). A new head clears the old checkpoint in both. A later stall can fire a new checkpoint.
 
 ### 6.2 What happens
 
-- `review_route.py --pr` prints the stopped kind, attempt counts and checkpoint, routes nothing and exits 1 for that stop. The coordinator hands off to the owner or afk "Decide". The existing `--owner-scope delta` or `--owner-scope bar` continuation also names `--checkpoint`; it covers only the checkpoint named in the existing decision. With several stops, name each covered checkpoint.
+- `review_route.py --pr` prints the stopped kind, attempt counts and checkpoint, routes nothing and exits 1 for that stop. The coordinator hands off to the owner or afk "Decide". The existing `--owner-scope delta` or `--owner-scope bar` continuation also names `--checkpoint`; for that invocation it lifts only the routing stop of the checkpoint the existing decision names, and records nothing new. With several stops, name each covered checkpoint.
 - `merge_check.py` prints a line for every due stop, for example `stop due: code attempt 2 3 blocking, attempt 3 3 blocking checkpoint=code:102`. Use `unknown` for an unreadable count. This line is present in every deciding mode (plain, hosted, independent, auto-merge and afk), whether the merge passes, is pending or is blocked. It does not change the verdict, exit status or merge eligibility.
 - After an auto-merge, the merging session repeats the `stop due` line in its existing one-line chat notice. If several kinds stopped, include each line's text in the same notice. The auto-merge record is unchanged.
 - `review_route.py --rounds` shows the next round, latest reviewed head and count, and the qualifying baseline (or none) per kind. It is read-only and routes nothing.
@@ -163,7 +160,7 @@ Apply script changes to each maintained copy and keep shared-copies checks green
 | --- | --- |
 | `tests/test_post_review.py`, `tests/test_merge_check.py` | Unchanged marker first line; invalid count/id grammar; both sides reject same-size wrong id sets, duplicates, invalid dispositions, omitted source reports and unreconciled legacy ids. A structurally valid approval counts, and a valid approval after a stop still prints `stop due` without blocking a merge. |
 | `tests/test_review_pr.py`, `tests/test_review_route.py` | Rounds and attempts by kind, docs/code selection, no round for a carry-only head, unknown counts, shrinking vs. stalled counts, same-head retries, sticky after approval, checkpoint continuation and a new head, distinct stops by kind, separate ceiling. |
-| `tests/test_review_route.py` | Plain vs. independent/auto-merge/afk baseline qualification, current ledger tie at the baseline head, no substitution for a missed baseline, unknown first review, missing objects, same-base amend/squash/rebase, any base movement and multiple merge bases, isolated one-tree comparison. |
+| `tests/test_review_route.py` | Baseline qualification by the current ledger tie at the baseline head, no baseline without a local ledger, no substitution for a missed baseline, unknown first review, missing objects, same-base amend/squash/rebase, any base movement and multiple merge bases, isolated one-tree comparison. |
 | `tests/test_merge_check.py`, `tests/test_brief_check.py` | Same stop diagnostics across deciding modes, including passing auto-merge; whole vs. narrowed brief and threshold, with earlier findings in both; missing `Round:` warns. Check the one-line auto-merge notice in the procedure's text. |
 | `tests/test_shared_copies.py`, `tests/test_spec_status.py` | Shared script copies and draft status/index coverage. |
 
@@ -172,7 +169,7 @@ Use synthetic Git repositories, PR comments and ledger fixtures. No live GitHub 
 ## 13. Parity
 
 - A kind that approves on its first attempt keeps its current marker, verdict and exit code. The verdict, not the stop notice, decides whether a merge passes.
-- Whole-review fallback keeps round 1's scope and threshold. A qualifying plain baseline can be hand-posted; an independent, auto-merge or afk baseline must have today's accepted non-author ledger tie.
+- Whole-review fallback keeps round 1's scope and threshold. A baseline must have today's accepted non-author ledger tie; a hand-posted review never narrows a later round.
 - Older readers still count the unchanged first line of a new `REWORK`. Updated readers do not assume missing legacy blockers are zero or let an approval skip them.
 
 ## 14. Pull requests
