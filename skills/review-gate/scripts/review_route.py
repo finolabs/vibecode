@@ -492,15 +492,16 @@ bound family. Trailers are corroboration only: repository authors cannot choose 
 
 `carried` is the review carry walk from the head (`review_carry.carried_heads`): the head, then each earlier head
 behind a base merge that changes nothing of the pull request. Those merges (every entry but the last) count toward no
-family, neither by binding nor by trailer, and the head counts as bound when any head of the walk is bound (owner
-decision, 09/12/2026; docs/specs/review-carry.md). A walk that does not start at the head is ignored.
+family, neither by binding nor by trailer, and the last head of the walk (the newest commit that is not such a merge)
+must be bound in their place; a binding on one of those merges never stands in for it (owner decision, 09/12/2026;
+docs/specs/review-carry.md). A walk that does not start at the head is ignored.
 """
     git, common = git_dirs(checkout)
     head = resolve_ref(git, common, head)
     bound, doubtful = bindings(ledger_records(ledger_text))
     chain = list(carried) if carried and list(carried)[0] == head else [head]
     verified = set(chain[:-1])
-    if not any(oid in bound for oid in chain):
+    if chain[-1] not in bound:
         raise ValueError("unverified ledger author")
     if base is None:
         raise ValueError("review base required")

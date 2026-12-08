@@ -573,6 +573,26 @@ class AuthorTest(Repository):
         self.binds = []
         self.assertIsNone(self.authors(self.bind(first, "claude")))
 
+    def test_a_bound_verified_merge_never_stands_in_for_an_unbound_head_below(self):
+        # An older commit is bound, the last content-changing head is not, and the verified merge on top is bound.
+        self.git("switch", "-q", "work")
+        unbound = self.commit({"code.py": self.read("code.py").replace("line two\n", "line 2\n")},
+                              message=f"Change\n\n{CODEX}")
+        self.commit({"other.py": "changed\n"}, "main")
+        head = self.merge(message="Merge main")
+        self.assertEqual(self.walk()[0], [head, unbound])
+        self.assertIsNone(self.authors(self.bind(head, "claude")))
+        data = self.data()
+        data["comments"] = [comment(marker(kind, "APPROVE", head) + "\nReviewer: claude model=synthetic\nreport",
+                                    cid=number) for number, kind in ((1, "code"), (2, "security"))]
+        with patch.object(Path, "cwd", return_value=self.repo):
+            ok, lines = mc.evaluate(data, lambda who: who in WRITERS, adopted=False, independent=True,
+                                    families=self.families(self.bind(head, "claude")),
+                                    carry=lambda: mc.carry_heads(data))
+        self.assertFalse(ok, lines)
+        # Bound where the walk ends, the same range counts as before.
+        self.assertEqual(self.authors(self.bind(head, "claude"), self.bind(unbound, "codex")), ("codex",))
+
 
 class VerdictTest(unittest.TestCase):
     """What merge_check.py counts over a walk: H and OLD, with BEFORE under it."""
