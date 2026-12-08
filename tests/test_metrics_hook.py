@@ -545,11 +545,16 @@ class HookTest(unittest.TestCase):
 
     def test_the_keep_receipt_command_prints_one_line_and_offers_the_schema_values(self):
         record = ROOT / "skills/delegate/scripts/record.py"
-        ok = subprocess.run([sys.executable, "-I", str(record), "keep", "--tasks", "2", "--reason", "no-delegate"],
-                            capture_output=True, text=True)
+        # A lone copy has no routing or gate modules beside it, so it reads no host config or gate state.
+        with tempfile.TemporaryDirectory() as folder:
+            lone = Path(folder) / "record.py"
+            lone.write_bytes(record.read_bytes())
+            ok = subprocess.run([sys.executable, "-I", str(lone), "keep", "--tasks", "2", "--reason", "no-delegate",
+                                 "--level", "2"], capture_output=True, text=True, cwd=folder)
         self.assertEqual((ok.returncode, ok.stdout.strip()), (0, "keep receipt: tasks=2 reason=no-delegate route_by=table"))
         for bad in (["--tasks", "0", "--reason", "no-delegate"], ["--tasks", "2", "--reason", "other"],
-                    ["--tasks", "2", "--reason", "no-delegate", "--route-by", "me"], ["--task", "2", "--rea", "no-delegate"]):
+                    ["--tasks", "2", "--reason", "no-delegate", "--route-by", "me"], ["--task", "2", "--rea", "no-delegate"],
+                    ["--tasks", "2", "--reason", "no-delegate"]):
             self.assertNotEqual(subprocess.run([sys.executable, "-I", str(record), "keep", *bad], capture_output=True).returncode, 0, bad)
         spec = importlib.util.spec_from_file_location("fnl_keep_record", record)
         module = importlib.util.module_from_spec(spec)
