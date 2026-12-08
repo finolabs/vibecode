@@ -26,6 +26,7 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import compaction_bands
 import data_root as dr
 from context_steward import check as steward_check
 
@@ -423,7 +424,8 @@ def main():
         if result is None:
             raise ValueError("unavailable")
         if args.action == "check":
-            result = steward_check(result["used"], result["window"], args.threshold, args.boundary)
+            result = steward_check(result["used"], result["window"], args.threshold, args.boundary,
+                                   compaction_bands.configured()[0])
         emit(json.dumps(result) + "\n")
         return 0
     except ProgramChanged as change:
