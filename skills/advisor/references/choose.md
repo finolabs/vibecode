@@ -18,7 +18,7 @@ With no eligible advisor, start no run: record `advisor unavailable` with no `--
 
 ## Dispatch
 
-One read-only run through this install's `delegate_env.py` wrapper with that family's read-only arguments from the host config, checked first with `afk.py check --argv-json '<the real argv>'`; act only on Tier 1. The check also reads the brief's text as commands, so prose such as "...; security approved" answers `floor` (`security` is macOS's keychain program): reword the sentence. Record it before launch with `--kind advise`, `--level <1-5>` and the routed model, and pass `--dispatch-id <id> --hard-cap-minutes <minutes>` before `--family`. Enforcers: `ledger.py start` and `delegate_env.py`. The brief goes after a literal `--` (Codex, Claude) or as the value of `-p` (Antigravity) and never starts with `-` (advisory, agent judgment).
+One read-only run through this install's `delegate_env.py` wrapper with that family's read-only arguments from the host config, checked first with `afk.py check --argv-json '<the real argv>'`; act only on Tier 1. The check also reads the brief's text as commands, so prose such as "...; security approved" answers `floor` (`security` is macOS's keychain program): reword the sentence. Record it before launch with `--kind advise`, `--level <1-5>` and the routed model, and pass `--family <family> --dispatch-id <id> --hard-cap-minutes <minutes>`. Enforcers: `ledger.py start` and `delegate_env.py`. Pass a brief that starts with a non-option word as one quoted positional argument (Codex) or as the value of `-p` (Claude and Antigravity) (advisory, agent judgment).
 
 ## The briefing
 

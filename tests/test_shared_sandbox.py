@@ -119,7 +119,7 @@ class SandboxFixture(unittest.TestCase):
             f'{before}## Sandbox\n\n- Shared sandbox: {state}\n- srt: {srt or self.srt}, version {version}\n{extra}')
 
     def run_wrapper(self, *command, family='codex', options=(), supervision=(), routed=False):
-        argv = ['delegate_env.py', *supervision, '--family', family, *options, '--', *command]
+        argv = ['delegate_env.py', '--family', family, *supervision, *options, '--', *command]
         error = io.StringIO()
         # Exercise sandbox policy in isolation, including deliberately unsupported command shapes.
         with mock.patch.object(delegate_env, 'validate_dispatch', wraps=delegate_env.validate_dispatch if routed else None), \
@@ -1120,6 +1120,10 @@ class SharedSandboxTest(SandboxFixture):
                 start = dict(event='start', id=DISPATCH, agent=family, model='synthetic')
                 self.ledger.write_text(json.dumps(start) + '\n')
                 command = [str(self.bin / name), *args, '--model', 'synthetic']
+                other = self.bin / ('agy' if family == 'codex' else 'codex')
+                self.assertEqual(self.run_wrapper(str(other), *command[1:], family=family,
+                                                  supervision=['--dispatch-id', DISPATCH], routed=True),
+                                 (125, 'delegate_env: refused\n'))
                 self.assertEqual(self.run_wrapper(*command, family=family, supervision=['--dispatch-id', DISPATCH],
                                                   routed=True), (3, ''))
                 self.assertEqual(self.rows('srt')[-1]['args'][-len(command):], command)

@@ -56,8 +56,24 @@ def rules(families):
                 or not os.access(path, os.X_OK) or str(Path(path).resolve(strict=True)) != entry.get('resolved')):
             raise cs.Refusal('no confirmed executable with a literal path')
         for cap in ('', '--hard-cap-minutes * '):
-            result.append(f'Bash(python3 -I {wrapper} --dispatch-id * {cap}--family {family} -- {path} {subcommand} *)')
+            result.append(f'Bash(python3 -I {wrapper} --family {family} --dispatch-id * {cap}-- {path} {subcommand} *)')
     return result
+
+
+# Match only forms setup can emit, including the former id-first spelling for cleanup.
+ID_AND_CAP = r'--dispatch-id \* (?:--hard-cap-minutes \* )?'
+RULE = re.compile(rf'Bash\(python3 -I ({PLAIN.pattern}) '
+                  rf'(?:--family (\w+) {ID_AND_CAP}|{ID_AND_CAP}--family (\w+) )'
+                  rf'-- ({PLAIN.pattern}) (exec|-p) \*\)')
+
+
+def dispatch_family(rule):
+    match = RULE.fullmatch(rule)
+    if match and Path(match[1]).name == 'delegate_env.py':
+        family = match[2] or match[3]
+        if FAMILIES.get(family) == (Path(match[4]).name, match[5]):
+            return family
+    return None
 
 
 def settings(raw):
@@ -71,24 +87,35 @@ def settings(raw):
     return data, allow
 
 
-def change(raw, selected, remove):
+def change(raw, families, remove):
     data, allow = settings(raw)
-    added = [] if remove else [rule for rule in selected if rule not in allow]
-    removed = sum(rule in selected for rule in allow) if remove else 0
+    if remove:
+        if families != []:
+            raise cs.Refusal('removal covers all dispatch families in this install')
+        selected = [rule for rule in allow if dispatch_family(rule)]
+        added, removed = [], len(selected)
+        removing = set(selected)
+        updated = [rule for rule in allow if rule not in removing]
+    else:
+        selected = rules(families)
+        added = [rule for rule in selected if rule not in allow]
+        removed = 0
+        updated = allow + added
+    # Bind the exact selection without copying a potentially settings-sized list into the plan.
+    selection = cs.digest(selected)
     if not added and not removed:
-        return raw, [], 0
-    data['permissions']['allow'] = [rule for rule in allow if not remove or rule not in selected] + added
-    return (json.dumps(data, indent=2, ensure_ascii=False) + '\n').encode(), added, removed
+        return raw, added, removed, selection
+    data['permissions']['allow'] = updated
+    return (json.dumps(data, indent=2, ensure_ascii=False) + '\n').encode(), added, removed, selection
 
 
 def preview(families, install, remove):
-    selected = rules(families)
     path = settings_path(install)
     with dr.relocated_folder(path.parent) as folder:
         raw, mode = cs.read_target(folder, path.name)
         backup = backup_name(folder, path.name)
-    new, added, removed = change(raw, selected, remove)
-    plan = dict(families=families, install=install, remove=remove, rules=selected, created=time.time(),
+    new, added, removed, selection = change(raw, families, remove)
+    plan = dict(families=families, install=install, remove=remove, selection=selection, created=time.time(),
                 path=str(path), sha256=cs.content_hash(raw), mode=mode, backup=backup)
     value = cs.digest(plan)
     with dr.data_folder(STATE, create=True, private=True) as state:
@@ -118,10 +145,10 @@ def apply(value, yes):
                 or saved['digest'] != value or cs.digest(saved['plan']) != value):
             raise cs.Refusal('digest mismatch; preview again')
         plan = saved['plan']
-        fields = {'families', 'install', 'remove', 'rules', 'created', 'path', 'sha256', 'mode', 'backup'}
+        fields = {'families', 'install', 'remove', 'selection', 'created', 'path', 'sha256', 'mode', 'backup'}
         if not isinstance(plan, dict) or set(plan) != fields:
             raise cs.Refusal('invalid plan')
-        if type(plan['remove']) is not bool or plan['rules'] != rules(plan['families']):
+        if type(plan['remove']) is not bool:
             raise cs.Refusal('rules changed; preview again')
         if type(plan['created']) not in (int, float) or not 0 <= time.time() - plan['created'] <= 3600:
             raise cs.Refusal('preview expired; preview again')
@@ -134,7 +161,9 @@ def apply(value, yes):
             raise cs.Refusal('target changed; preview again')
         if not re.fullmatch(re.escape(path.name) + r'\.bak-[0-9]{8}-[0-9]{6}-[1-9][0-9]*', plan['backup']):
             raise cs.Refusal('invalid backup name')
-        new = change(raw, plan['rules'], plan['remove'])[0]
+        new, _, _, selection = change(raw, plan['families'], plan['remove'])
+        if selection != plan['selection']:
+            raise cs.Refusal('rules changed; preview again')
         if new != raw:
             if raw is not None:
                 fd = os.open(plan['backup'], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
@@ -155,7 +184,10 @@ def main():
         commands = parser.add_subparsers(dest='action', required=True)
         for action in ('preview', 'remove'):
             pre = commands.add_parser(action, allow_abbrev=False)
-            pre.add_argument('--family', action='append', required=True)
+            if action == 'preview':
+                pre.add_argument('--family', action='append', required=True)
+            else:
+                pre.set_defaults(family=[])
             pre.add_argument('--install', default='claude')
         app = commands.add_parser('apply', allow_abbrev=False)
         app.add_argument('--digest', required=True)

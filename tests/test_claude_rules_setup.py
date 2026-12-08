@@ -70,8 +70,8 @@ class ClaudeRulesSetupTest(unittest.TestCase):
 
     def expected(self, family):
         child = f"{self.bin}/codex exec" if family == "codex" else f"{self.bin}/agy -p"
-        start = f"Bash(python3 -I {WRAPPER} --dispatch-id * "
-        return [start + cap + f"--family {family} -- " + child + " *)" for cap in ("", "--hard-cap-minutes * ")]
+        start = f"Bash(python3 -I {WRAPPER} --family {family} --dispatch-id * "
+        return [start + cap + "-- " + child + " *)" for cap in ("", "--hard-cap-minutes * ")]
 
     def test_preview_apply_backup_and_noop(self):
         original = self.settings.read_bytes()
@@ -89,7 +89,7 @@ class ClaudeRulesSetupTest(unittest.TestCase):
         self.apply(digest)
         self.assertEqual(list(self.default.glob('settings.json.bak-*')), [backup])
 
-    def test_listed_install_and_selective_remove(self):
+    def test_listed_install_removes_all_dispatch_rules_after_confirmation(self):
         original = self.settings.read_bytes()
         target = self.alt / 'settings.json'
         target.write_text(json.dumps(self.original))
@@ -99,18 +99,64 @@ class ClaudeRulesSetupTest(unittest.TestCase):
         self.assertEqual(rules, self.expected('codex') + self.expected('antigravity'))
         for rule in rules:
             self.assertTrue(rule.endswith(' *)'))
-            self.assertNotIn('*', rule.split(str(WRAPPER))[0])
+            self.assertNotIn('*', rule.partition(' --dispatch-id ')[0])
+            self.assertRegex(rule, r' --family (codex|antigravity) --dispatch-id \* ')
             child = rule.split(' -- ')[1].split()[0]
             self.assertNotIn('*', child)
             self.assertIn(child, (str(self.bin / 'codex'), str(self.bin / 'agy')))
         self.apply(digest)
-        output, digest = self.preview('remove', '--install', 'claudealt', '--family', 'codex')
+        self.assertNotEqual(self.invoke('remove', '--install', 'claudealt', '--family', 'codex').returncode, 0)
+        output, digest = self.preview('remove', '--install', 'claudealt')
         self.assertNotIn('Bash(', output)
+        self.assertIn('Remove: 4', output)
         self.apply(digest)
-        self.original['permissions']['allow'].extend(self.expected('antigravity'))
         self.assertEqual(json.loads(target.read_text()), self.original)
         self.assertEqual(self.settings.read_bytes(), original)
         self.assertNotEqual(self.invoke('preview', '--install', str(self.alt), '--family', 'codex').returncode, 0)
+
+    def test_remove_recognizes_stale_rules_and_preserves_near_matches(self):
+        current, timed = self.expected('codex')
+        legacy = f'Bash(python3 -I {WRAPPER} --dispatch-id * --hard-cap-minutes * --family codex -- {self.bin}/codex exec *)'
+        unrelated = [OTHER, current.replace('delegate_env.py', 'another.py'),
+                     current.replace(' exec ', ' review '), current.replace(' -- ', ' -- * ')]
+        for state, stale in [('on', current.replace(str(WRAPPER), '/old/delegate_env.py')),
+                             ('on', timed.replace(str(self.bin), '/old/bin')),
+                             ('on', legacy), ('off', current)]:
+            with self.subTest(state=state, stale=stale):
+                self.record(state)
+                self.original['permissions']['allow'] = [*unrelated, stale, stale]
+                original = json.dumps(self.original)
+                self.settings.write_text(original)
+                output, digest = self.preview('remove')
+                self.assertIn('Remove: 2', output)
+                self.assertNotIn('Bash(', output)
+                self.assertNotEqual(self.invoke('apply', '--digest', digest).returncode, 0)
+                self.assertEqual(self.settings.read_text(), original)
+                self.apply(digest)
+                self.original['permissions']['allow'] = unrelated
+                self.assertEqual(json.loads(self.settings.read_text()), self.original)
+
+    def test_remove_when_recorded_executable_resolves_to_a_new_target(self):
+        _, digest = self.preview('preview', '--family', 'codex')
+        self.apply(digest)
+        exe = self.bin / 'codex'
+        target = self.bin / 'updated'
+        exe.rename(target)
+        exe.symlink_to(target)
+        self.assertNotEqual(self.invoke('preview', '--family', 'codex').returncode, 0)
+        result = subprocess.run([sys.executable, '-I', str(DOCTOR), '--json'], cwd=self.home,
+                                env=self.environment, capture_output=True, text=True, check=True)
+        row = next(row for row in json.loads(result.stdout)['setup'] if row['check'] == 'claude dispatch rules')
+        self.assertIn('0 current, 2 stale', row['reason'])
+        _, digest = self.preview('remove')
+        self.apply(digest)
+        self.assertEqual(json.loads(self.settings.read_text()), self.original)
+
+    def test_sandbox_removal_preview_warns_about_remaining_dispatch_rules(self):
+        result = subprocess.run([sys.executable, '-I', str(SETUP.with_name('sandbox_setup.py')),
+                                 'preview', '--remove'], cwd=self.home, env=self.environment,
+                                capture_output=True, text=True, check=True)
+        self.assertIn('claude_rules_setup.py remove', result.stdout)
 
     def test_consent_digest_target_and_sandbox_are_rechecked(self):
         original = self.settings.read_bytes()
@@ -207,7 +253,8 @@ class ClaudeRulesSetupTest(unittest.TestCase):
         self.settings.write_text(json.dumps(data))
         evidence = row()
         self.assertEqual(evidence['status'], 'warn')
-        self.assertEqual(evidence['reason'], '2 current, 2 stale')
+        self.assertIn('2 current, 2 stale', evidence['reason'])
+        self.assertIn('claude_rules_setup.py remove', evidence['reason'])
         self.settings.write_text('{"permissions":')
         self.assertEqual(row()['status'], 'unverified')
 

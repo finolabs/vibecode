@@ -27,8 +27,8 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 
 ### Added
 
-- With the shared sandbox on, `/setup delegation` can preview and add Claude Code permissions for wrapped Codex and headless Antigravity dispatches. Each family is optional. Setup can remove the rules, and `/setup doctor` counts current and stale wrapper paths.
-- `delegate_env.py` accepts the ledger id and an optional 1–1440 minute cap before `--family`. It checks the recorded executable for the argument-id form, sets the child’s dispatch marker, and records `hard_cap` when it stops the process group. Existing id-prefix commands remain supported.
+- With the shared sandbox on, `/setup delegation` can preview and add Claude Code permissions for wrapped Codex and headless Antigravity dispatches. Each family is optional. Removal covers current and stale rules for both families in the chosen install, even with the sandbox off. `/setup doctor` reports stale rules and names the removal command.
+- `delegate_env.py` takes the literal `--family <family>` first when passing the ledger id and optional 1–1440 minute cap. It checks the recorded executable for the argument-id form, sets the child’s dispatch marker, and records `hard_cap` when it stops the process group. Existing id-prefix commands remain supported.
 
 - Design for review rounds ([spec](docs/specs/review-rounds.md), owner decisions 07/12/2026 and 08/12/2026): qualifying later rounds review the delta and its impact set at the Critical/High threshold, with a whole review otherwise and security NEEDS-VALIDATION always blocking. Both sides check exact earlier-finding ids. A stalled review stays visible without blocking a merge; spec only, the review gate is unchanged.
 - Design for one decision matrix ([spec](docs/specs/decision-matrix.md), owner decisions 07/12/2026): every choice of helper, model and effort is to come from one resolver and one per-user table, built with the user in `setup`; spec only, routing is unchanged.

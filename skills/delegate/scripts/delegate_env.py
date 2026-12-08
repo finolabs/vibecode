@@ -225,27 +225,20 @@ def check_dispatch_program(family, argv):
     program = Path(argv[0])
     if not program.is_absolute() or not program.is_file() or not os.access(program, os.X_OK):
         raise ValueError('unrecorded program')
-    if family == 'antigravity':
-        settings = sandbox_policy.configuration()
-        if settings and sandbox_policy.desktop_command(family, argv, settings):
-            return  # prepare() validates the recorded interpreter and script again.
     if family == 'zcode':
         text = dr.read_data('host.md').decode()
         _, rows = load_guard_config.heavy_jobs(text, '## ZCode')
         paths = [row[len('- Executable: '):] for row in rows.values() if row.startswith('- Executable: ')]
         if len(paths) != 1 or not Path(paths[0]).is_absolute():
             raise ValueError('unrecorded program')
-        if program.resolve(strict=True) != Path(paths[0]).resolve(strict=True):
+        if argv[0] != paths[0]:
             raise ValueError('unrecorded program')
-        argv[0] = paths[0]
         return
     from quota_probe import canonical_config
     entry = canonical_config(strict=True).get('agy' if family == 'antigravity' else family, {})
     recorded = entry.get('executable')
-    actual = program.resolve(strict=True)
-    if not recorded or Path(recorded).resolve(strict=True) != actual or str(actual) != entry.get('resolved'):
+    if argv[0] != recorded or str(program.resolve(strict=True)) != entry.get('resolved'):
         raise ValueError('unrecorded program')
-    argv[0] = recorded  # Launch the checked host path even when the caller supplied an alias.
 
 
 class RouteRefused(ValueError):
@@ -383,14 +376,20 @@ def main():
         if not argv:
             raise ValueError('missing command')
         if args.dispatch_id is not None or args.hard_cap_minutes is not None:
-            expected = []
-            for option, value in (('--dispatch-id', args.dispatch_id), ('--hard-cap-minutes', args.hard_cap_minutes),
-                                  ('--family', args.family), ('--claude-config-dir', args.claude_config_dir),
-                                  ('--codex-home', args.codex_home)):
-                if value is not None:
-                    expected.extend((option, value))
+            family = ('--family', args.family)
+            cap = ('--hard-cap-minutes', args.hard_cap_minutes)
+            options = [family, ('--dispatch-id', args.dispatch_id), cap,
+                       ('--claude-config-dir', args.claude_config_dir), ('--codex-home', args.codex_home)]
+            if args.dispatch_id is None and sys.argv[1:2] == ['--hard-cap-minutes']:
+                # Older capped launches carry the id in the environment and put the cap first.
+                options[:3] = [cap, family]
+            expected = [word for option, value in options if value is not None for word in (option, value)]
             if sys.argv[1:] != [*expected, '--', *argv]:
                 raise ValueError('invalid wrapper arguments')
+            if args.dispatch_id is not None:
+                reserved = {option for option, _ in options}
+                if '--' in argv or any(word.partition('=')[0] in reserved for word in argv):
+                    raise ValueError('repeated wrapper argument')
         ident = os.environ.get('FNL_DISPATCH_ID')
         if args.dispatch_id is not None:
             if not DISPATCH_ID.fullmatch(args.dispatch_id) or (ident is not None and ident != args.dispatch_id):

@@ -1338,23 +1338,28 @@ def dispatch_rule_evidence(claude_home, sandbox):
         allow = []
     except (OSError, ValueError, RecursionError):
         return [item('claude dispatch rules', 'unverified', 'settings unreadable')]
-    current = stale = 0
-    wrapper = str(setup.WRAPPER.resolve())
-    form = re.compile(r'Bash\(python3 -I (/[^ ]+) --dispatch-id \* (?:--hard-cap-minutes \* )?'
-                      r'--family (codex|antigravity) -- (/[^ ]+) ([^ ]+) \*\)')
+    by_family = {}
     for rule in allow:
-        match = form.fullmatch(rule)
-        if not match or Path(match[1]).name != 'delegate_env.py':
-            continue
-        if (Path(match[3]).name, match[4]) != setup.FAMILIES[match[2]]:
-            continue
-        if match[1] == wrapper and setup.WRAPPER.is_file():
-            current += 1
-        else:
-            stale += 1
-    if not current and not stale and sandbox != 'on':
+        family = setup.dispatch_family(rule)
+        if family:
+            by_family.setdefault(family, []).append(rule)
+    if not by_family and sandbox != 'on':
         return []
-    return [item('claude dispatch rules', 'warn' if stale else 'ok', f'{current} current, {stale} stale')]
+    current = stale = 0
+    for family, found in by_family.items():
+        expected = []
+        if sandbox == 'on':
+            try:
+                expected = setup.rules([family])
+            except (OSError, ValueError, RuntimeError):
+                pass  # No current grant can be generated for this family.
+        matches = sum(rule in expected for rule in found)
+        current += matches
+        stale += len(found) - matches
+    reason = f'{current} current, {stale} stale'
+    if stale:
+        reason += '. Preview removal with claude_rules_setup.py remove (add --install <name> for a listed install).'
+    return [item('claude dispatch rules', 'warn' if stale else 'ok', reason)]
 
 
 def collect(payload=False):

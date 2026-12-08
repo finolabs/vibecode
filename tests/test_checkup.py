@@ -71,6 +71,18 @@ class CheckupTest(unittest.TestCase):
     def posting_rows(self):
         return [row for row in self.data()["setup"] if row["check"] == "antigravity posting rule"]
 
+    def test_dispatch_rules_are_stale_when_sandbox_is_off(self):
+        wrapper = ROOT / 'skills/delegate/scripts/delegate_env.py'
+        child = '/synthetic/bin/codex exec'
+        rules = [f'Bash(python3 -I {wrapper} --family codex --dispatch-id * -- {child} *)',
+                 f'Bash(python3 -I {wrapper} --dispatch-id * --family codex -- {child} *)']
+        self.write(self.home / '.claude/settings.json', json.dumps({'permissions': {'allow': rules}}))
+        row = self.setup_item('claude dispatch rules')
+        self.assertEqual(row['status'], 'warn')
+        self.assertIn('0 current, 2 stale', row['reason'])
+        self.assertIn('claude_rules_setup.py remove', row['reason'])
+        self.assertNotIn(str(wrapper), row['reason'])
+
     def test_antigravity_posting_rule_to_a_moved_script_is_reported_without_paths(self):
         """A `post_review.py` allow-rule from before a rename points at nothing (owner, 28/11/2026): report only."""
         stale = self.base / "old-checkout/skills/fnl-review-gate/scripts/post_review.py"
