@@ -1,0 +1,988 @@
+#!/usr/bin/env python3
+"""Route code then security reviews. With --pr, read the pull request's review rounds through gh.
+
+Output is exactly '<family> <form> <reason>' per requested kind, followed by '<install> <model> effort=<effort>' for a
+review that stays with a higher model of the author's family. Exit 0 means
+routed, 1 needs a user decision (round cap or security-trigger same-family), 2 is unavailable
+or invalid input. Quota uses quota_probe's status implementation only, in process.
+The coordinator starts any due quota reading before invoking this script.
+
+build_packet builds an in-memory reviewer packet from local git objects plus
+coordinator-supplied criteria, decisions and known consumers. It is not an event
+or receipt and is never persisted by this script.
+"""
+import argparse
+import difflib
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import struct
+import sys
+import zlib
+from datetime import datetime, timezone
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import data_root as dr
+import assignments as am
+import quota_probe
+import review_config as config
+from review_limits import rework_limit
+import run_choice
+from run_choice import below_floor, install_labels, model_state, quota_pool  # noqa: F401
+import review_pr
+import git_metadata as metadata
+
+# ZCode reviews headless in `plan` mode (owner decision, 17/11/2026); Antigravity through the agybird desktop
+# transport (owner decision, 28/11/2026); a family missing here never reviews or authors.
+# A ZCode-authored range does not route yet: `author_families` accepts no ZCode trailer, so it fails closed.
+FORMS = {"claude": "agent", "codex": "headless", "antigravity": "desktop", "zcode": "headless"}
+ORDER = tuple(f for f in config.FAMILIES if f in FORMS)
+KINDS = ("code", "security", "docs", "ui")
+OID = re.compile(r"[0-9a-f]{40}")
+MAX_OBJECT = 16 * 1024 * 1024
+# Cumulative work of every object lookup in one process (the bind and independence paths walk up to 10,000 commits):
+# bytes read from loose objects, pack indexes and packs, and pack indexes listed per lookup. Past it a lookup refuses.
+MAX_LOOKUP_BYTES = 1024 * 1024 * 1024
+MAX_INDEXES = 256
+MAX_PACK_ENTRIES = 4 * MAX_INDEXES  # each pack has an .idx, a .pack and at most a few sidecar files
+MAX_PARENTS = 64
+spent = {"bytes": 0}
+indexes_read = {}  # pack index path: its bytes, read once per process (an index's name is its content's hash)
+
+
+def charge(count):
+    spent["bytes"] += count
+    if spent["bytes"] > MAX_LOOKUP_BYTES:
+        raise ValueError("object lookup budget")
+
+
+def bounded(path, cap=MAX_OBJECT):
+    data = metadata.bounded(path, cap)
+    charge(len(data))
+    return data
+
+
+git_dirs = metadata.git_dirs
+
+
+def resolve_ref(git, common, ref="HEAD", depth=0):
+    if depth > 5:
+        raise ValueError("ref cycle")
+    if OID.fullmatch(ref):
+        return ref
+    if ref != "HEAD" and not re.fullmatch(r"refs/[A-Za-z0-9_/.-]+", ref):
+        raise ValueError("invalid ref")
+    if ".." in ref or ref.endswith("/"):
+        raise ValueError("invalid ref")
+    for directory in (git, common):
+        try:
+            value = bounded(directory / ref, 4096).decode().strip()
+        except FileNotFoundError:
+            continue
+        if value.startswith("ref: "):
+            return resolve_ref(git, common, value[5:], depth + 1)
+        if OID.fullmatch(value):
+            return value
+        raise ValueError("invalid ref")
+    try:
+        for line in bounded(common / "packed-refs").decode().splitlines():
+            if line.endswith(" " + ref) and OID.fullmatch(line[:40]):
+                return line[:40]
+    except FileNotFoundError:
+        pass
+    raise ValueError("unknown ref")
+
+
+def inflate(data):
+    unpacker = zlib.decompressobj()
+    result = unpacker.decompress(data, MAX_OBJECT + 1)
+    charge(len(result))
+    if len(result) > MAX_OBJECT or not unpacker.eof:
+        raise ValueError("oversized or incomplete object")
+    return result
+
+
+def delta(base, patch):
+    cursor = 0
+    def variable():
+        nonlocal cursor
+        value = shift = 0
+        while True:
+            byte = patch[cursor]
+            cursor += 1
+            value |= (byte & 127) << shift
+            if not byte & 128:
+                return value
+            shift += 7
+            if shift > 35:
+                raise ValueError("delta size")
+    if variable() != len(base):
+        raise ValueError("delta base")
+    size = variable()
+    if size > MAX_OBJECT:
+        raise ValueError("delta size")
+    result = bytearray()
+    while cursor < len(patch):
+        opcode = patch[cursor]
+        cursor += 1
+        if opcode & 128:
+            offset = length = 0
+            for bit in range(4):
+                if opcode & (1 << bit):
+                    offset |= patch[cursor] << (8 * bit)
+                    cursor += 1
+            for bit in range(3):
+                if opcode & (1 << (bit + 4)):
+                    length |= patch[cursor] << (8 * bit)
+                    cursor += 1
+            length = length or 65536
+            if offset + length > len(base):
+                raise ValueError("delta copy")
+            result.extend(base[offset:offset + length])
+        elif opcode:
+            result.extend(patch[cursor:cursor + opcode])
+            cursor += opcode
+        else:
+            raise ValueError("delta opcode")
+        if len(result) > size:
+            raise ValueError("delta overflow")
+    if len(result) != size:
+        raise ValueError("delta size")
+    charge(len(result))  # reconstruction work counts toward the lookup budget too
+    return bytes(result)
+
+
+def packed_object(common, pack, offset, depth):
+    if depth > 50:
+        raise ValueError("delta depth")
+    with metadata.opened(pack) as fd, os.fdopen(os.dup(fd), "rb") as stream:
+        stream.seek(offset)
+        byte = stream.read(1)[0]
+        kind, size, shift = (byte >> 4) & 7, byte & 15, 4
+        while byte & 128:
+            byte = stream.read(1)[0]
+            size |= (byte & 127) << shift
+            shift += 7
+            if shift > 35:
+                raise ValueError("pack size")
+        base_offset = base_oid = None
+        if kind == 6:
+            byte = stream.read(1)[0]
+            distance, length = byte & 127, 1
+            while byte & 128:
+                # Git encodes at most a 64-bit offset: ten bytes.
+                length += 1
+                if length > 10:
+                    raise ValueError("pack offset header")
+                byte = stream.read(1)[0]
+                distance = ((distance + 1) << 7) | (byte & 127)
+            base_offset = offset - distance
+            if base_offset < 12 or base_offset >= offset:
+                raise ValueError("pack offset")
+        elif kind == 7:
+            base_oid = stream.read(20).hex()
+        # Inflate in chunks, so a small object reads a little of the pack, not the object cap.
+        unpacker, data, read = zlib.decompressobj(), bytearray(), 0
+        while not unpacker.eof:
+            chunk = stream.read(65536)
+            if not chunk:
+                raise ValueError("incomplete object")
+            charge(len(chunk))
+            read += len(chunk)
+            out = unpacker.decompress(chunk, MAX_OBJECT + 1 - len(data))
+            charge(len(out))
+            data += out
+            if len(data) > MAX_OBJECT or unpacker.unconsumed_tail or read > MAX_OBJECT + 65536:
+                raise ValueError("oversized object")
+        data = bytes(data)
+    if len(data) != size:
+        raise ValueError("pack size")
+    if kind in {6, 7}:
+        base_kind, base = (packed_object(common, pack, base_offset, depth + 1) if kind == 6
+                           else git_object(common, base_oid, depth + 1))
+        return base_kind, delta(base, data)
+    if kind not in {1, 2, 3, 4}:
+        raise ValueError("pack kind")
+    return {1: "commit", 2: "tree", 3: "blob", 4: "tag"}[kind], data
+
+
+def git_object(common, oid, depth=0):
+    if not OID.fullmatch(oid):
+        raise ValueError("invalid object")
+    try:
+        raw = inflate(bounded(common / "objects" / oid[:2] / oid[2:]))
+        header, data = raw.split(b"\0", 1)
+        kind, size = header.decode().split(" ")
+        if int(size) != len(data) or hashlib.sha1(raw).hexdigest() != oid:
+            raise ValueError("invalid object")
+        return kind, data
+    except FileNotFoundError:
+        pass
+    target = bytes.fromhex(oid)
+    try:
+        with metadata.opened(common / "objects/pack", directory=True) as fd:
+            indexes, entries = [], 0
+            with os.scandir(fd) as listing:
+                for entry in listing:
+                    # Bounded while listing: never more than MAX_PACK_ENTRIES names are read.
+                    entries += 1
+                    if entries > MAX_PACK_ENTRIES:
+                        raise ValueError("too many pack entries")
+                    if entry.name.endswith(".idx"):
+                        indexes.append(entry.name)
+            indexes.sort()
+    except FileNotFoundError:
+        indexes = []
+    if len(indexes) > MAX_INDEXES:
+        raise ValueError("too many pack indexes")
+    charge(len(indexes) * 64)
+    for name in indexes:
+        index = common / "objects/pack" / name
+        raw = indexes_read.get(index)
+        if raw is None:
+            raw = indexes_read[index] = bounded(index, 64 * 1024 * 1024)
+        if raw[:8] != b"\xfftOc\0\0\0\2" or len(raw) < 1032:
+            raise ValueError("unsupported pack index")
+        count = struct.unpack_from(">I", raw, 1028)[0]
+        if 1032 + count * 28 + 40 > len(raw):
+            raise ValueError("invalid pack index")
+        lo, hi = 0, count
+        while lo < hi:
+            mid = (lo + hi) // 2
+            candidate = raw[1032 + mid * 20:1052 + mid * 20]
+            if candidate < target:
+                lo = mid + 1
+            else:
+                hi = mid
+        if lo == count or raw[1032 + lo * 20:1052 + lo * 20] != target:
+            continue
+        offset = struct.unpack_from(">I", raw, 1032 + count * 24 + lo * 4)[0]
+        if offset & 0x80000000:
+            offset = struct.unpack_from(">Q", raw, 1032 + count * 28 + (offset & 0x7fffffff) * 8)[0]
+        kind, data = packed_object(common, index.with_suffix(".pack"), offset, depth)
+        header = f"{kind} {len(data)}\0".encode()
+        if hashlib.sha1(header + data).hexdigest() != oid:
+            raise ValueError("invalid packed object")
+        return kind, data
+    raise ValueError("missing object")
+
+
+def unique_keys(pairs):
+    """`object_pairs_hook` refusing a repeated key: an ambiguous ledger line is corrupt, never read either way."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate key")
+        result[key] = value
+    return result
+
+
+def read_ledger():
+    """The local ledger's text, read once, so every check of one decision sees the same snapshot."""
+    try:
+        return dr.read_data("ledger.jsonl", MAX_OBJECT).decode()
+    except FileNotFoundError:
+        return ""
+
+
+def ledger_records(ledger_text=None):
+    """The local ledger's JSON objects, in file order. A line that does not parse, repeats a key or is not an object
+    makes the ledger corrupt: authorship and posting evidence are then uncertain, so this raises."""
+    if ledger_text is None:
+        ledger_text = read_ledger()
+    records = []
+    # `ledger.py` writes one JSON object per "\n" line with ensure_ascii=False, so a label may hold U+2028 or other
+    # characters `splitlines` would also break on: split on "\n" only (round 16 of PR 418).
+    for line in ledger_text.split("\n"):
+        if not line.strip():
+            continue
+        record = json.loads(line, object_pairs_hook=unique_keys)
+        if not isinstance(record, dict):
+            raise ValueError("corrupt ledger")
+        records.append(record)
+    return records
+
+
+# The ledger's agent names (`ledger.py` AGENTS) and the family each counts for.
+AGENT_FAMILY = {"claude": "claude", "claude-session": "claude", "subagent": "claude", "codex": "codex",
+                "antigravity": "antigravity", "zcode": "zcode"}
+
+
+def ledger_family(agent):
+    family = AGENT_FAMILY.get(agent) if isinstance(agent, str) else None
+    return family if family in ORDER else None
+
+
+def ledger_index(records):
+    """`records`, unchanged, once every start carries a usable id; a malformed start id is corrupt. A start id that
+    repeats is not corrupt here (one old repeated id must not block every pull request): `ledger_pairs` pairs no finish
+    of it, so that dispatch binds no head and backs no review, while its records stay as doubtful evidence."""
+    for record in records:
+        ident = record.get("id")
+        if record.get("event") == "start" and (not isinstance(ident, str) or not ident):
+            raise ValueError("corrupt ledger")
+    return records
+
+
+def ledger_pairs(records):
+    """{position of a finish: its start record} for every finish that is the only finish of a dispatch with one start
+    and comes after that start in file order, as `ledger.py` writes them; a finish without an entry (its start
+    repeats, is missing or comes later, or the dispatch has two finishes) is doubtful evidence."""
+    starts, counts, opened, pairs = {}, {}, {}, {}
+    for position, record in enumerate(records):
+        ident = record.get("id")
+        if not isinstance(ident, str) or not ident:
+            continue
+        if record.get("event") == "start":
+            starts[ident] = (position, record)
+            opened[ident] = opened.get(ident, 0) + 1
+        elif record.get("event") == "finish":
+            counts[ident] = counts.get(ident, 0) + 1
+    for position, record in enumerate(records):
+        ident = record.get("id")
+        if record.get("event") != "finish" or not isinstance(ident, str) or not ident:
+            continue
+        found = starts.get(ident)
+        if (found and opened[ident] == 1 and found[0] < position and counts[ident] == 1
+                and well_formed(found[1], record)):
+            pairs[position] = found[1]
+    return pairs
+
+
+# The finish outcomes `ledger.py` writes (its OUTCOMES).
+OUTCOMES = {"accepted", "rejected", "timeout", "stalled", "error", "blocked", "needs-permission", "quota",
+            "cancelled", "deferred"}
+
+
+def well_formed(start, finish):
+    """Whether a start and its finish carry the fields `ledger.py` always writes: ISO times with an offset, the finish
+    no earlier than the start, a kind and a known outcome."""
+    if not (aware_time(start.get("ts")) and aware_time(finish.get("ts"))):
+        return False
+    if datetime.fromisoformat(finish["ts"]) < datetime.fromisoformat(start["ts"]):
+        return False
+    return isinstance(start.get("kind"), str) and finish.get("outcome") in OUTCOMES
+
+
+def aware_time(value):
+    """Whether `value` is an ISO 8601 time with a UTC offset, as `ledger.py` writes `ts`."""
+    try:
+        return isinstance(value, str) and datetime.fromisoformat(value).tzinfo is not None
+    except ValueError:
+        return False
+
+
+def bound_heads(records):
+    """({head: {family}}, {heads whose binding record is malformed}) from the ledger (routing-resolver.md 7-8).
+
+    A head is bound by a `bind` line (an ISO `ts` with its offset, `head`, a known `agent`) or by the `finish` of an
+    `implement` dispatch whose start comes before it and names the same agent, when it is that dispatch's only finish.
+    Any other record carrying a head is doubtful: a range that holds a doubtful head refuses, because its authorship
+    cannot be told."""
+    bound, doubtful = bindings(records)
+    return {oid: {family for family, _ in found} for oid, found in bound.items()}, doubtful
+
+
+def bindings(records):
+    """`bound_heads` with the model each binding recorded: ({head: {(family, model or None)}}, doubtful heads). A `bind`
+    line carries its own `model`; an implementation finish takes the one its dispatch started with."""
+    records = ledger_index(records)
+    pairs = ledger_pairs(records)
+    bound, doubtful = {}, set()
+    for position, record in enumerate(records):
+        oid = record.get("head")
+        if oid is None:
+            continue
+        if not isinstance(oid, str) or not OID.fullmatch(oid):
+            raise ValueError("corrupt ledger")
+        event, family = record.get("event"), ledger_family(record.get("agent"))
+        start = pairs.get(position) if event == "finish" else None
+        valid = (event == "bind" and aware_time(record.get("ts")) and family is not None) or (
+            event == "finish" and start is not None and start.get("kind") == "implement"
+            and start.get("agent") == record.get("agent") and family is not None)
+        if valid:
+            model = (record if event == "bind" else start).get("model")
+            bound.setdefault(oid, set()).add((family, model if isinstance(model, str) and model.strip() else None))
+        else:
+            doubtful.add(oid)
+    return bound, doubtful
+
+
+TRAILER = re.compile(r"Co-Authored-By: (Codex|Claude(?: [A-Za-z0-9.-]+)*|Antigravity)(?: \([A-Za-z0-9. -]{1,40}\))? <[^<>\s]+>", re.I)
+# Any line that looks like a co-author trailer, whatever its spelling: each in the trailer block must be a TRAILER of
+# a bound family.
+COAUTHOR = re.compile(r"\s*co[-_ ]?authored[-_ ]?by\s*:", re.I)
+# A line of a trailer block: `Token: value` (any separator spacing) or a continuation line.
+TRAILER_LINE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*\s*:|[ \t]+\S")
+
+
+def trailer_block(message):
+    """The lines of a commit message's trailer block, as git reads it: the last paragraph after the subject, when
+    every line is a trailer or a continuation; [] when there is none. A co-author line elsewhere is prose and never
+    counts. A last paragraph that mixes a co-author line with other text is ambiguous and raises."""
+    paragraphs = [part for part in re.split(r"\n[ \t]*\n", message.strip("\n")) if part.strip()]
+    if len(paragraphs) < 2:
+        return []
+    lines = paragraphs[-1].split("\n")
+    if all(TRAILER_LINE.match(line) for line in lines):
+        # A continuation line is part of the trailer before it, so the whole value is validated.
+        trailers = []
+        for line in lines:
+            if line[:1] in (" ", "\t") and trailers:
+                trailers[-1] += "\n" + line
+            else:
+                trailers.append(line)
+        return trailers
+    if any(COAUTHOR.match(line) for line in lines):
+        raise ValueError("unverified or conflicting trailers")
+    return []
+
+
+def commit_parents(commit):
+    """A commit's parents, read from a header block in git's order: one `tree` line first, then every `parent` line,
+    then `author` and `committer`, then a blank line before the message. At most MAX_PARENTS, each listed once and well
+    formed; a misplaced or extra `tree` or `parent` line, a missing tree, author or committer, or no message separator
+    refuses, so a malformed commit never passes as a merge (round 18 of PR 418)."""
+    if b"\n\n" not in commit:
+        raise ValueError("malformed commit parents")
+    lines = commit.split(b"\n\n", 1)[0].split(b"\n")
+    if not re.fullmatch(rb"tree [0-9a-f]{40}", lines[0]):
+        raise ValueError("malformed commit parents")
+    parents, position = [], 1
+    while position < len(lines) and lines[position].startswith(b"parent"):
+        line = lines[position]
+        # Checked as each line is read, so the cap holds before any list grows past it.
+        if not re.fullmatch(rb"parent [0-9a-f]{40}", line) or len(parents) >= MAX_PARENTS:
+            raise ValueError("malformed commit parents")
+        parent = line[7:].decode("ascii")
+        if parent in parents:
+            raise ValueError("malformed commit parents")
+        parents.append(parent)
+        position += 1
+    rest = lines[position:]
+    # Identity lines as git writes them: `<name> <<email>> <seconds> <+|-hhmm>`. Later headers (optional ones such as
+    # gpgsig, mergetag or encoding, and continuation lines) are free, except another `tree` or `parent` header or a
+    # NUL byte, which git never writes in a header (round 20 of PR 418).
+    person = rb" [^<>\n\x00]+ <[^<>\n\x00]*> [0-9]{1,19} [+-][0-9]{4}"
+    if (len(rest) < 2 or not re.fullmatch(rb"author" + person, rest[0])
+            or not re.fullmatch(rb"committer" + person, rest[1])
+            or any(line.split(b" ", 1)[0] in (b"tree", b"parent") or b"\x00" in line for line in rest)):
+        raise ValueError("malformed commit parents")
+    return parents
+
+
+def author_families(checkout, ledger_text=None, *, base=None, head="HEAD"):
+    """Every verified family that wrote base..head, in `ORDER` (`author_evidence`)."""
+    return author_evidence(checkout, ledger_text, base=base, head=head)[0]
+
+
+def author_evidence(checkout, ledger_text=None, *, base=None, head="HEAD"):
+    """(families, ranks): every verified family that wrote base..head (docs/specs/routing-resolver.md decision 8), in
+`ORDER`, and {family: (highest model rank known, complete)} (docs/specs/higher-model-reviews.md). `complete` means every
+binding of that family in the range names a ranked model. An alias or a trailer can only raise the rank.
+
+A family counts only when the local ledger binds it to a commit inside the range: an implementation finish with
+`--head` or a `ledger.py bind-head` line. The head itself must be bound, and a malformed binding record of a commit in
+the range refuses. Every commit in the range except a merge commit needs at least one `Co-Authored-By` trailer in its
+trailer block (`trailer_block`); every co-author line of that block, merges included, must be a recognized trailer of a
+bound family. Trailers are corroboration only: repository authors cannot choose their family.
+"""
+    git, common = git_dirs(checkout)
+    head = resolve_ref(git, common, head)
+    bound, doubtful = bindings(ledger_records(ledger_text))
+    if head not in bound:
+        raise ValueError("unverified ledger author")
+    if base is None:
+        raise ValueError("review base required")
+    base = resolve_ref(git, common, base)
+
+    parents_of = {}
+
+    def ancestry(start):
+        seen, pending = set(), [start]
+        while pending:
+            oid = pending.pop()
+            if oid in seen:
+                continue
+            if len(seen) >= 10000:
+                raise ValueError("oversized commit range")
+            seen.add(oid)
+            kind, commit = git_object(common, oid)
+            if kind != "commit":
+                raise ValueError("not a commit")
+            parents_of[oid] = commit_parents(commit)
+            pending.extend(p for p in parents_of[oid] if p not in seen)
+            if len(pending) > 10000:
+                raise ValueError("oversized commit range")
+        return seen
+
+    excluded = ancestry(base)
+    reviewed = ancestry(head) - excluded
+    if not reviewed:
+        raise ValueError("empty review range")
+    if reviewed & doubtful:
+        raise ValueError("unverified ledger author")
+    families = {family for oid in reviewed for family, _ in bound.get(oid, ())}
+    if not families:
+        raise ValueError("unverified ledger author")
+    ranks = {family: (0, True) for family in families}
+    for oid in reviewed:
+        for family in {family for family, _ in bound.get(oid, ())}:
+            # A head bound again with its model completes an earlier binding that had none.
+            named = [model for other, model in bound[oid] if other == family and model is not None]
+            top, complete = ranks[family]
+            ranks[family] = (max([top, *(named_rank(family, model) for model in named)]),
+                             complete and bool(named) and all(model_rank(family, model) for model in named))
+    for oid in reviewed:
+        _, commit = git_object(common, oid)
+        headers, body = commit.split(b"\n\n", 1)
+        message = body.decode("utf-8", "replace").replace("\r\n", "\n").rstrip()
+        found = set()
+        for line in trailer_block(message):
+            if not COAUTHOR.match(line):
+                continue
+            match = TRAILER.fullmatch(line)
+            if not match:
+                raise ValueError("unverified or conflicting trailers")
+            family = match[1].split()[0].lower()
+            found.add(family)
+            if family in ranks:
+                top, complete = ranks[family]
+                ranks[family] = (max(top, named_rank(family, line.split("<", 1)[0])), complete)
+        # A merge commit (two or more parents, such as syncing the base branch into the pull request) needs no
+        # trailer; one it carries must still lie inside the bound set (routing-resolver.md decision 8).
+        merge = len(parents_of[oid]) >= 2
+        if (not found and not merge) or not found <= families:
+            raise ValueError("unverified or conflicting trailers")
+    return tuple(f for f in ORDER if f in families), ranks
+
+
+def author_family(checkout, ledger_text=None, *, base=None, head="HEAD"):
+    """The one verified family that wrote base..head; a range several families wrote refuses here."""
+    families = author_families(checkout, ledger_text, base=base, head=head)
+    if len(families) != 1:
+        raise ValueError("several author families")
+    return families[0]
+
+
+def posted_reviews(head, ledger_text=None):
+    """{(comment id, family): (model, dispatch id)} of the posted reviews at `head`: each review comment a posted,
+    accepted review dispatch recorded (`ledger.py finish --review-url`, stored as `review_comments`), the evidence
+    `merge_check.py` ties each counted marker to (routing-resolver.md decision 9). A comment two dispatches claim is
+    corrupt and raises; a finish with no recorded comment backs no marker."""
+    records = ledger_records(ledger_text)
+    records = ledger_index(records)
+    pairs, reviews = ledger_pairs(records), {}
+    # Every finish at any head that records a comment claims it, paired or not, so a comment another dispatch also
+    # claims (at this head or an older one) backs no marker: the check below refuses it as corrupt.
+    claims = {}
+    for position, record in enumerate(records):
+        comments = record.get("review_comments") if record.get("event") == "finish" else None
+        if isinstance(comments, list):
+            for comment in comments:
+                if type(comment) is int:
+                    claims.setdefault(comment, set()).add(position)
+    for position, record in enumerate(records):
+        if record.get("event") != "finish" or record.get("reviewed_head") != head:
+            continue
+        start = pairs.get(position)
+        family = ledger_family(start.get("agent")) if start else None
+        if start is None or start.get("kind") != "review" or family is None:
+            raise ValueError("corrupt ledger")
+        if record.get("outcome") != "accepted" or record.get("review_posted") is not True:
+            continue
+        comments = record.get("review_comments", [])
+        # `ledger.py` writes at most eight distinct comment numbers (its `--review-url` limit).
+        if (not isinstance(comments, list) or len(comments) > 8 or len(set(map(repr, comments))) != len(comments)
+                or any(type(c) is not int or c < 1 for c in comments)):
+            raise ValueError("corrupt ledger")
+        model = start.get("model")
+        if not isinstance(model, str):
+            raise ValueError("corrupt ledger")  # `ledger.py start` always writes the model, possibly empty
+        model = model or None
+        for comment in comments:
+            if claims.get(comment, set()) != {position}:
+                raise ValueError("corrupt ledger")
+            reviews[(comment, family)] = (model, record["id"])
+    return reviews
+
+
+def posted_reviewers(head, ledger_text=None):
+    """Families with a posted, accepted review dispatch at `head`: the posting record `merge_check.py --independent`
+    pairs with a marker's `Reviewer: <family>` line (routing-resolver.md decision 9).
+
+    It counts a `finish` with `outcome: accepted`, `reviewed_head` == head and `review_posted: true` (recorded by
+    `--review-url`) whose start is a `review` dispatch of a known agent. A finish at that head that does not pair with
+    one earlier review start, or that repeats its dispatch's finish, is corrupt and raises; one without the posting
+    flag counts for no family."""
+    records = ledger_records(ledger_text)
+    records = ledger_index(records)
+    pairs, families = ledger_pairs(records), set()
+    for position, record in enumerate(records):
+        if record.get("event") != "finish" or record.get("reviewed_head") != head:
+            continue
+        start = pairs.get(position)
+        family = ledger_family(start.get("agent")) if start else None
+        if start is None or start.get("kind") != "review" or family is None:
+            raise ValueError("corrupt ledger")
+        if record.get("outcome") == "accepted" and record.get("review_posted") is True:
+            families.add(family)
+    return families
+
+
+def blocked_families(lines, current=None, configured=None):
+    """Families out of quota as a whole; a stale or missing reading is unknown, never exclusion."""
+    configured = configured or {}
+    return {f for f in ORDER if model_state(lines, f, None, current, configured=configured.get(f)) == "out"}
+
+
+def model_blocked(lines, family, model, current=None):
+    """Whether `model` of `family` is out of quota. Only Antigravity has a reading per model pool (`assignments.pool`);
+    its `app`, unset or default model is out only when every pool is."""
+    return model_state(lines, family, model, current) == "out"
+
+
+# The order of one family's models, lowest first, by line and whatever the version (owner decision, 03/12/2026;
+# docs/specs/higher-model-reviews.md). A model that is not listed has no rank.
+MODEL_RANKS = {"claude": {"haiku": 1, "sonnet": 2, "opus": 3, "fable": 4, "mythos": 4},
+               "codex": {"luna": 1, "terra": 2, "sol": 3, "astra": 4},
+               "antigravity": {"hydrogen": 1, "neon": 2, "carbon": 3}}
+MODEL_ID = {"claude": re.compile(r"claude-([a-z]+)-[0-9]+(?:-[0-9]+)*"),
+            "codex": re.compile(r"gpt-[0-9]+(?:\.[0-9]+)?-([a-z]+)"),
+            "antigravity": re.compile(r"gemini-[0-9]+-([a-z]+)(?:-(?:low|medium|high|xhigh))?")}
+
+
+def model_rank(family, model):
+    """The rank of a full model id inside its family, or None."""
+    match = MODEL_ID[family].fullmatch(model) if family in MODEL_ID and isinstance(model, str) else None
+    return MODEL_RANKS[family].get(match[1]) if match else None
+
+
+def named_rank(family, text):
+    """The highest rank of a model line that free text names (an alias, a trailer), or 0. It can raise what is known
+    about an author and never proves a reviewer."""
+    return max((MODEL_RANKS.get(family, {}).get(word, 0) for word in re.findall(r"[a-z]+", text.lower())), default=0)
+
+
+def higher_model(family, model, ranks=None):
+    """Whether a review by `model` counts although its own family wrote the change: it ranks above every model of the
+    family that `author_evidence` found, and that evidence is complete. Claude Fable and Mythos count without complete
+    evidence too, unless Fable or Mythos is known to have written part of it."""
+    rank = model_rank(family, model)
+    top, complete = (ranks or {}).get(family, (0, False))
+    if rank is None or rank <= top:
+        return False
+    return complete or (family == "claude" and rank == MODEL_RANKS["claude"]["fable"])
+
+
+def review_states(text, lines, kind, level=None, current=None, configured=None):
+    """{family: state} for one review kind (`code-review`, `security-review`, ...): routing and the merge check's
+    fallback evidence both read this (routing-resolver.md decisions 5 and 6).
+
+    Antigravity on a usable matrix is judged on the model its review would print for that kind at `level` (its line's
+    rule, else `then`, else the matrix cell); every other case is the whole-family reading."""
+    configured = configured or {}
+    matrix = am.parse(text)
+    entries = matrix.agents if config.usable(matrix) else {}
+    states = {}
+    for family in ORDER:
+        if family == "antigravity" and "antigravity" in entries:
+            found = [model_state(lines, family, option.model, current, configured=configured.get(family))
+                     for option in run_choice.options("antigravity", entries["antigravity"], kind, level)]
+            states[family] = min(found, key=quota_probe.STATES.index)
+        elif family in ("claude", "codex") and any(config.family_of(a) == family for a in entries):
+            # With a matrix in force a Claude or Codex family reviews only through its own matrix lines that fit the
+            # level: none fits, it is out; else it is the best state of those installs (an unassigned default install
+            # never makes the family available). Codex-installs review round 3.
+            fit = [agent for agent, entry in entries.items() if config.family_of(agent) == family
+                   and (level is None or entry["levels"][0] <= level <= entry["levels"][1])]
+            found = [model_state(lines, family, None, current, labels=install_labels(agent),
+                                 configured=configured.get(family)) for agent in fit]
+            states[family] = min(found, key=quota_probe.STATES.index) if found else "out"
+        else:
+            states[family] = model_state(lines, family, None, current, configured=configured.get(family))
+    return states
+
+
+def effective_kind(text, lines, kind, authors, level=None, current=None, configured=None):
+    """The kind whose route a review of `kind` takes (routing-resolver.md decision 6): a ui or docs review goes to its
+    role's owner when that family is present, none of `authors` and neither out nor reserve for that kind, else it is
+    routed as a code review. Routing and the merge check's fallback evidence both read this."""
+    if kind not in ("ui", "docs"):
+        return kind
+    owner = config.read_roles(text).get(kind + " review")
+    if owner is None or owner in authors or owner not in config.review_families(text):
+        return "code"
+    if review_states(text, lines, kind + "-review", level, current, configured).get(owner) in ("out", "reserve"):
+        return "code"
+    return kind
+
+
+def review_pools(text, family, kind, level=None):
+    """The quota pools a review of `kind` by `family` at `level` could spend, one per model the matrix line may run
+    (its rule, else `then`, else the matrix cell); [None] for a family judged as a whole (every family but
+    Antigravity, and Antigravity's `app`, unset or default model). The merge check's live evidence reads these."""
+    matrix = am.parse(text)
+    entries = matrix.agents if config.usable(matrix) else {}
+    if family != "antigravity" or "antigravity" not in entries:
+        return [None]
+    return [option.pool for option in run_choice.options(family, entries["antigravity"], kind + "-review", level)]
+
+
+def review_blocked(text, lines, kind, level=None, current=None):
+    """Families out of quota for one review kind (`code-review` or `security-review`)."""
+    return {f for f, state in review_states(text, lines, kind, level, current).items() if state == "out"}
+
+
+class NoFallbackFamily(ValueError):
+    """No one author family can take every review that stays with the authors."""
+
+
+def family_run(found, family):
+    """The run of `found` (`run_choice.runs`) this family's review would be: the first install the picker lists, else the
+    first one held back only by its weekly floor; None without a matrix or an install that could take it."""
+    mine = [run for run in found if run.family == family]
+    return next((run for run in mine if run.drop is None), None) or next((run for run in mine if run.state == "reserve"), None)
+
+
+def one_run(code, security):
+    """Whether one run can be both reviews: the same install and the same model. Two pins are one run only when they are
+    the same pin, whatever effort the level leaves them; its effort may come from the table. When neither model comes from a pin, the table's
+    security model runs both (owner decision, 04/12/2026)."""
+    if code is None or security is None:
+        return code is security
+    if code.agent != security.agent:
+        return False
+    if code.pinned and security.pinned:
+        return code.listed == security.listed
+    return code.model == security.model or not (code.pinned or security.pinned)
+
+
+def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), level=None, configured=None, ranks=None,
+          dispatcher=None, open_runs=dict):
+    """Rows for each kind. `author` is one family or every author family (`author_families`). None of them reviews
+    independently, except through the install that holds that review's own role with a pinned model ranking above the
+    family's authors (`ranks` from `author_evidence`; docs/specs/higher-model-reviews.md part F): its row also names the
+    install, the model and the effort. A family held back only by its weekly floor (`reserve`) reviews before the
+    authors' own family. Each family's install is the one `route_pick.py` would list first (`run_choice.runs`, with the
+    ledger's open dispatches from `open_runs`), so two reviews are one run only when the picker sends both there."""
+    authors = {author} if isinstance(author, str) else set(author)
+    if not authors or authors - set(ORDER):
+        raise ValueError("unverified author")
+    matrix = config.matrix_state(text)
+    if matrix == "unset":
+        raise ValueError("assignment matrix unset")
+    present = config.review_families(text)
+    if not present:
+        raise ValueError("no present family")
+    roles, posting = config.read_roles(text), config.read_posting(text)
+    holders, listed = am.parse(text).roles if matrix == "valid" else {}, {}
+
+    def runs(kind, at):
+        if (kind, at) not in listed:
+            listed[kind, at] = run_choice.runs(text, quota_lines, kind + "-review", at, dispatcher=dispatcher, configured=configured,
+                                               open_runs=open_runs)
+        return listed[kind, at]
+
+    def higher(kind):
+        """The run of this review role's own holder when it counts although its family wrote the change, else None."""
+        if level is None:
+            return None
+        run = next((run for run in runs(kind, level) if run.agent == holders.get(kind + "-review")), None)
+        held = run is not None and run.drop is None and run.pinned and run.family in authors and run.family in present
+        return run if held and higher_model(run.family, run.model, ranks) else None
+
+    def choose(kind):
+        # A ui review (ui-review-gate) goes to its own role's owner when that family is available, else it is
+        # routed as a code review (owner decision, 28/11/2026).
+        # A docs review (docs/specs/review-kinds.md decision 5) works the same way with the docs-review role.
+        if kind in ("ui", "docs"):
+            if effective_kind(text, quota_lines, kind, authors, level, configured=configured) == "code":
+                return choose("code")
+            return roles[kind + " review"], "assigned"
+        states = review_states(text, quota_lines, kind + "-review", level, configured=configured)
+        other = [f for f in ORDER if f in present and f not in authors and states[f] != "out"]
+        # Posting is only a tie-break between otherwise valid independent fallbacks.
+        other.sort(key=lambda f: posting.get(f) != "yes")
+        assigned = roles.get(kind + " review")
+        if matrix == "valid" and assigned is None:
+            raise ValueError("review role unassigned")
+        first = [f for f in other if states[f] != "reserve"]
+        if assigned in first:
+            return assigned, "assigned"
+        if first:
+            return first[0], "capability"
+        if other:
+            return (assigned if assigned in other else other[0]), "weekly-reserve"
+        same = [f for f in ORDER if f in authors and f in present and states[f] != "out"]
+        same.sort(key=lambda f: states[f] == "reserve")
+        if same:
+            return same[0], "same-family"
+        raise NoFallbackFamily(kind)
+    # The low-risk lane folded into the docs kind (docs/specs/review-kinds.md decision 6): `lane` is one docs review.
+    kinds = ("docs",) if lane else kinds
+    own = {kind: run for kind in kinds if (run := higher(kind))}
+    picks = {kind: (own[kind].family, "assigned-higher-model") if kind in own else choose(kind) for kind in kinds}
+    if any(reason == "same-family" for _, reason in picks.values()):
+        # The merge check accepts one fallback family for the whole pull request and no higher-model review beside it, so
+        # every kind that stays with an author family becomes the fallback of one family that can run them all.
+        staying = [kind for kind in kinds if picks[kind][1] in ("same-family", "assigned-higher-model")]
+        # A ui or docs review that stays with the authors is run as a code review (`effective_kind`), on that run's pool.
+        taken = {"code" if kind in ("ui", "docs") else kind for kind in staying}
+        states = [review_states(text, quota_lines, kind + "-review", level, configured=configured) for kind in taken]
+        lined = {config.family_of(agent) for agent in am.parse(text).agents} if matrix == "valid" else set()
+
+        def runnable(family):
+            """Whether the picker has an install for every kind; a family without a line is judged on its quota alone."""
+            return level is None or family not in lined or all(family_run(runs(kind, level), family) for kind in taken)
+        usable = [f for f in ORDER if f in authors and f in present and all(state[f] != "out" for state in states) and runnable(f)]
+        usable.sort(key=lambda f: any(state[f] == "reserve" for state in states))
+        if not usable:
+            raise NoFallbackFamily(", ".join(staying))
+        own = {}
+        picks.update({kind: (usable[0], "same-family") for kind in staying})
+    combined = {"code", "security"} <= set(picks) and picks["code"][0] == picks["security"][0]
+    if combined:
+        # Without a level one run must do at every level, because a pin may hold at some of them only.
+        family = picks["code"][0]
+        combined = all(one_run(family_run(runs("code", at), family), family_run(runs("security", at), family))
+                       for at in ([level] if level else range(1, 6)))
+    rows = []
+    for kind in kinds:
+        family, reason = picks[kind]
+        both = combined and kind in ("code", "security")
+        reason += "-one-run-two-comments" if both else ""
+        run = own.get("security" if both else kind)
+        # The desktop transport takes no model, and a higher-model review counts only for the model it names.
+        form = "headless" if run and family == "antigravity" else FORMS[family]
+        rows.append((family, form, reason) + ((run.agent, run.model, f"effort={run.effort}") if run else ()))
+    return rows
+
+
+def build_packet(checkout, base, head, criteria, decisions, known_consumers):
+    """Script-built git facts; supplied text stays in memory, outside telemetry."""
+    git, common = git_dirs(checkout)
+    base, head = resolve_ref(git, common, base), resolve_ref(git, common, head)
+    def files(commit):
+        kind, data = git_object(common, commit)
+        if kind != "commit":
+            raise ValueError("not a commit")
+        root = re.match(rb"tree ([0-9a-f]{40})\n", data)
+        if not root:
+            raise ValueError("missing tree")
+        found = {}
+        def walk(oid, prefix="", depth=0):
+            if depth > 40 or len(found) > 10000:
+                raise ValueError("oversized tree")
+            kind, data = git_object(common, oid)
+            if kind != "tree":
+                raise ValueError("not a tree")
+            cursor = 0
+            while cursor < len(data):
+                end = data.index(b"\0", cursor)
+                mode, name = data[cursor:end].split(b" ", 1)
+                name = name.decode("utf-8", "replace")
+                if name in {".", ".."} or "/" in name or any(ord(c) < 32 or ord(c) == 127 for c in name):
+                    raise ValueError("unsafe tree name")
+                child = data[end + 1:end + 21].hex()
+                cursor = end + 21
+                path = prefix + name
+                if mode == b"40000":
+                    walk(child, path + "/", depth + 1)
+                else:
+                    found[path] = (mode.decode(), child)
+        walk(root[1].decode())
+        return found
+    before, after = files(base), files(head)
+    stat = []
+    for name in sorted(before.keys() | after.keys()):
+        if before.get(name) == after.get(name):
+            continue
+        versions = []
+        for tree in (before, after):
+            entry = tree.get(name)
+            versions.append(git_object(common, entry[1])[1] if entry and entry[0] != "160000" else b"")
+        if any(b"\0" in v for v in versions):
+            stat.append({"file": name, "binary": True})
+        else:
+            lines = [v.decode("utf-8", "replace").splitlines() for v in versions]
+            if any(len(v) > 256 * 1024 for v in versions) or any(len(v) > 1000 for v in lines):
+                raise ValueError("oversized text diff")
+            added = removed = 0
+            for line in difflib.ndiff(*lines):
+                added += line.startswith("+ ")
+                removed += line.startswith("- ")
+            stat.append({"file": name, "added": added, "removed": removed})
+    return {"base": base, "head": head, "diff_stat": stat, "known_consumers": known_consumers,
+            "acceptance_criteria": criteria, "decisions": decisions}
+
+
+def kind_list(value):
+    """`--kind`: one kind, `both` (code and security) or a comma list of distinct kinds, in the order rows are printed."""
+    names = ["code", "security"] if value == "both" else value.split(",")
+    if not set(names) <= set(KINDS) or len(set(names)) != len(names):
+        raise argparse.ArgumentTypeError("one or more of " + ", ".join(KINDS) + ", or both")
+    return tuple(kind for kind in KINDS if kind in names)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--kind", type=kind_list, default="both",
+                        help="every review kind the pull request needs, as a comma list (code,security,ui); both is code and "
+                             "security; ui and docs route to the ui-review and docs-review roles, else as a code review")
+    parser.add_argument("--base", help="reviewed base ref; missing base cannot route")
+    parser.add_argument("--lane", action="store_true", help="alias of --kind docs (the former low-risk lane)")
+    parser.add_argument("--security-trigger", action="store_true")
+    parser.add_argument("--level", type=int, choices=range(1, 6),
+                        help="the reviewed work's level; picks the model of a level-bound `models` rule, and without it no "
+                             "review stays with a higher model of the author's family")
+    parser.add_argument("--coordinator", choices=config.FAMILIES,
+                        help="the agent dispatching, as in route_pick.py; default: the one recorded on this machine")
+    parser.add_argument("--pr", help="pull request number for the rework round cap")
+    parser.add_argument("--repo", help="owner/name of the repository for --pr")
+    parser.add_argument("--owner-scope", choices=("delta", "bar"), help="owner's decision to continue at the round cap")
+    args = parser.parse_args(argv)
+    if args.lane and args.security_trigger:
+        return 2
+    if args.pr is not None:
+        if not re.fullmatch(r"[1-9][0-9]*", args.pr) or not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repo or ""):
+            return 2
+    elif args.repo is not None or args.owner_scope is not None:
+        return 2
+    try:
+        text = config.host_text()
+        if args.pr is not None:
+            pr = review_pr.read_pull_request(args.pr, args.repo, "comments", review_pr.gh)
+            comments = pr.get("comments")
+            review_pr.check_review_pages(comments)
+            count = review_pr.rework_rounds(comments, review_pr.writer_check(args.repo))
+            limit = rework_limit(text)
+            if count >= limit and args.owner_scope is None:
+                print(f"round cap: {count}/{limit}")
+                return 1
+        if args.base is None or not (OID.fullmatch(args.base) or re.fullmatch(r"refs/[A-Za-z0-9_/.-]+", args.base)):
+            print("--base needs a full commit SHA or a full ref name", file=sys.stderr)
+            return 2
+        authors, ranks = author_evidence(Path.cwd(), base=args.base)
+        rows = route(authors, text, quota_probe.status_lines(), lane=args.lane, kinds=args.kind, level=args.level,
+                     configured=quota_probe.configured_labels(), ranks=ranks, dispatcher=args.coordinator,
+                     open_runs=run_choice.ledger_counts)
+        scope = f"-scope={args.owner_scope}" if args.owner_scope else ""
+        for row in rows:
+            print(" ".join((*row[:2], row[2] + scope, *row[3:])))
+        return 1 if args.security_trigger and any("same-family" in row[2] for row in rows) else 0
+    except NoFallbackFamily as error:
+        print(f"no one author family can run every same-family review: {error}; dispatch nothing", file=sys.stderr)
+        return 2
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, UnicodeError, struct.error, zlib.error,
+            review_pr.Unknown):
+        print("cannot route: the range's authors, the host config or the pull request could not be established",
+              file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
