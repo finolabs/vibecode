@@ -13,6 +13,7 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 - Usage metrics no longer list the removed skills; events recorded before keep their names and the dashboard still reads them.
 
 ### Changed
+- `review-gate` asks the independent reviewer to trace each written acceptance criterion and specified edge case to proof and to flag any without it, accepting equivalent proof without a duplicate test (`reviewers.md` "Criteria trace"; advisory (agent judgment); no change to `merge_check.py` or the marker; [spec](docs/specs/vibe-coding-lessons.md) B2).
 - Routing and the existing review gate defer new orchestration layers without an observed improvement over the current simple route on the same outcome tied to an acceptance criterion (advisory, agent judgment).
 - Unit-tier tests stop with exit 125 when their process group exceeds the sampled `Unit test memory ceiling GB` (default 2 GiB) or its resident memory cannot be read. Mixed-case `unittest discover` uses the heavy tier.
 - Targeted `python3 -m unittest` runs with one or two modules use the same [machine-wide lock](docs/specs/heavy-jobs.md) as heavy work, with a separate `Unit test memory minimum GB` (default 0.5 GiB). If the macOS sandbox blocks pressure, these runs require readable free memory and the existing swap-out window instead. Heavy jobs retain the 4 GiB default and require readable pressure on macOS. Load at the limit is allowed, and a running review or delegate is not a test blocker by itself.
@@ -31,6 +32,7 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 
 ### Added
 
+- Explicitly marked multi-unit mechanical batch briefs record plan acknowledgment before the pilot and its result and scale decision before fan-out. The existing `brief_check.py` step requires both fields for `Batch: mechanical` briefs. Ordinary handoffs are unchanged.
 - `ui-review-gate` now requires images of rendered web pages, app screens, slides, artifacts and data visualizations before giving a visual verdict. It checks the matching source and applies tiered anti-slop criteria, using a spec or moodboard when supplied. Missing or wrong images block the visual verdict. Existing measurements and merge enforcement are unchanged.
 - Design for review rounds ([spec](docs/specs/review-rounds.md), owner decisions 07/12/2026 and 08/12/2026): qualifying later rounds review the delta and its impact set at the Critical/High threshold, with a whole review otherwise and security NEEDS-VALIDATION always blocking. Both sides check exact earlier-finding ids. A stalled review stays visible without blocking a merge; spec only, the review gate is unchanged.
 - Design for one decision matrix ([spec](docs/specs/decision-matrix.md), owner decisions 07/12/2026): every choice of helper, model and effort is to come from one resolver and one per-user table, built with the user in `setup`; spec only, routing is unchanged.
@@ -41,6 +43,8 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 
 ### Fixed
 
+- Parallel slot accounting reads a dispatch ledger of up to 16 MiB. A ledger past 4 MiB, which an active coordinator reaches within weeks, made every family's slots `unknown`.
+- A session a coordinator opened for one task no longer skips routing: `coding-router` and `delegate` "Keep or hand off" now apply to every task in such a session, a single one included, before its first write, and to a new task a reused session receives by message, matching the session-start text (advisory, agent judgment; no hook or script change).
 - Routing drops a Claude install when a fresh reading shows its five-hour session pool below 10% remaining, even if weekly quota is still available. Another eligible install of the same family can still be selected.
 - The skills that name a missing companion skill give an install command with a release tag; the old one installed the development `main`.
 - The help map says that `/update` installs the official release by default and the development build only on request.
