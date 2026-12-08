@@ -33,7 +33,7 @@ The following pull requests have merged into `origin/main` since v0.3.7:
 
 ## Pillars
 
-The release is structured around four required pillars (owner decision 08/12/2026: Pillar D ships in 0.4.0).
+The release is structured around five required pillars (owner decision 08/12/2026: Pillar D ships in 0.4.0; owner decision 08/12/2026: Pillar E ships in 0.4.0).
 
 ### A. Decision matrix (the release's main change)
 
@@ -126,21 +126,38 @@ Under the settled owner decisions of 08/12/2026 ("Base movement between rounds" 
 - [ ] Every acceptance criterion and test of `docs/specs/review-rounds.md` as merged (including the finding-id reconciliation tests) passes before tagging.
   - *Checked by:* git history on `origin/main` and the automated test suite specified in `docs/specs/review-rounds.md` §12.
 
+### E. Machine settings out of host.md
+
+Machine-read configuration moves out of the canonical `host.md` into one schema-checked, versioned `machine-settings.json` under the data root; `host.md` stays prose for the host agent only (owner decision 08/12/2026), as specified in `docs/specs/settings-file.md`. It moves existing keys only: no new setting, field or behaviour. `## Assignment matrix` is not part of it: it moves to `decision-matrix.json` under Pillar A. The code lands in the sequence that spec's part 10 defines: a dark reader with parity tests; readers moved area by area; the `CLAUDE.md` and `PRIVACY.md` wording; writers and conversion; docs. (Retiring the legacy reader and the converted `host.md` sections is deferred to the release after 0.4.0.)
+
+#### Acceptance criteria
+- [ ] Parity proof: in state `legacy` every typed getter of `settings.py` returns the baseline reader's answer or exception class over every fixture host config, and after `convert` every getter in state `settings` returns the same answer; a section the legacy reader rejects is reported `not converted` and nothing is written.
+  - *Checked by:* `tests/test_settings_parity.py` in CI (`docs/specs/settings-file.md` part 8.3).
+- [ ] Fail-closed hooks: each hook that reads a moved key keeps its present answer on a missing, unreadable, unsafe, oversized or invalid settings file, within its time bound; an `invalid` or `unsupported` file never turns an opt-in on.
+  - *Checked by:* `tests/test_settings_hooks.py` and `tests/test_settings_states.py` in CI.
+- [ ] Conversion and writers: no write without a matching preview token and the user's yes; a backup and a valid file after a crash at any step; conversion never changes `host.md`; a live afk lease survives conversion (same settings digest).
+  - *Checked by:* `tests/test_settings_setup.py` fault injection and the afk digest case of the parity test, in CI.
+- [ ] Rule text: the `CLAUDE.md` texts listed in `docs/specs/settings-file.md` part 9.1 are reworded with the owner's approval and the `PRIVACY.md` sections of part 9.2 updated before any writer code merges.
+  - *Checked by:* git history on `origin/main` (the rule pull request merges before the writer pull request) and the review gate.
+- [ ] Owner migration rehearsal: `settings_setup.py convert`, `preview`, `apply` and `rollback` on a copy of the owner's real host configuration succeed with an unchanged `host.md`, clean doctor output and the same answers from `settings.py show` before and after conversion, recorded before tagging without machine paths.
+  - *Checked by:* owner manual run, recorded with the Pillar A rehearsal.
+
 ## Completion
 
-There is no scope freeze date (owner decision 08/12/2026, answering O3). 0.4.0 ships when all four pillars meet every acceptance criterion; no pillar ships in part. New work found on the way goes to the next release.
+There is no scope freeze date (owner decision 08/12/2026, answering O3). 0.4.0 ships when all five pillars meet every acceptance criterion; no pillar ships in part. New work found on the way goes to the next release.
 
 ## Plan
 
-Three lanes run in parallel, within the delegation slots; heavy test runs still go one at a time through the heavy-job lock. Each pull request is written by one family and reviewed by another.
+Four lanes run in parallel, within the delegation slots; heavy test runs still go one at a time through the heavy-job lock. Each pull request is written by one family and reviewed by another.
 
 | Lane | Order | Waits on |
 | --- | --- | --- |
 | 1. Pillar A | A1 dark resolver, schema and parity tests; A2 consumers on the resolver; A3 guard and pointer cleanup; A4 the writer, doctor checks and docs | each step on the one before |
 | 2. Pillars B and C | B1 gap table `docs/specs/vibe-coding-lessons.md`; B2 onward one small pull request per adopted gap; C `tests/test_token_budget.py` with the ceilings | B2 on B1; C on nothing |
 | 3. Pillar D | D2 the Reviews rule text in `CLAUDE.md`; D3 the first-slice code with its tests and help | D2 on the owner's approval of its wording; D3 on D2 and A2 |
+| 4. Pillar E | E1 dark reader `settings.py`, schema and parity tests; E2a, E2b, E2c readers moved area by area; E3 the `CLAUDE.md` and `PRIVACY.md` wording; E4 writers, conversion and doctor; E5 docs (`docs/specs/settings-file.md` part 10) | E2 on E1; E2c (agents, reach, review posting, reviews: `review_config.py`, `run_choice.py`, `session_start.py`, `matrix_setup.py`, `merge_check.py`) on A2, because both change those scripts; E3 on the owner's approval of its wording; E4 on E2 and E3; E5 on E4 |
 
-The owner's part: approve the [CLAUDE.md](../../CLAUDE.md) "Reviews" wording of A2 (Q7) and of D2, run the Pillar A migration rehearsal and fill its verification table, and give the go to tag.
+The owner's part: approve the [CLAUDE.md](../../CLAUDE.md) "Reviews" wording of A2 (Q7) and of D2, approve the rule wording of E3, run the Pillar A and Pillar E migration rehearsals and fill the Pillar A verification table, and give the go to tag.
 
 ## Release gate
 
@@ -218,6 +235,8 @@ The drift walk is pending (to be checked at release for every pull request merge
   - Q7: `CLAUDE.md` wording approved with pull request 2.
   - Q8: Decision matrix ships in 0.4.0 together with `advisor.goal` (`docs/specs/decision-matrix.md` §O, `docs/specs/advisor-goal-and-verify.md`).
 - 08/12/2026: Token cost: first measure the baseline across session start and standard tasks on Claude Code, Codex, and Antigravity, then set targets in `docs/specs/token-budget.md` (settled by O2 below).
+
+- 08/12/2026: Pillar E, machine settings out of `host.md`: machine-read configuration moves into a structured JSON file with a schema and a version, and `host.md` stays prose for the host agent only; it ships in 0.4.0, follows the migration pattern of the decision matrix (legacy reader, conversion after a preview and the user's yes that never edits `host.md` before a later retire step, parity proof per reader), and leaves `## Assignment matrix` to Pillar A's `decision-matrix.json` (`docs/specs/settings-file.md`).
 
 - 08/12/2026, answering the open questions: O1, the coordinator takes Anthropic's own published Claude Code best-practices documentation and engineering posts as Pillar B's source; O2, each token ceiling is the baseline plus 10%; O3, no scope freeze date, the release ships when every pillar is complete; O4, Pillar D ships in 0.4.0 and holds the release.
 
