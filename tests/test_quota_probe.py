@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import re
 import signal
 import stat
 import subprocess
@@ -836,6 +837,13 @@ class QuotaTest(unittest.TestCase):
 
     def test_unparsable_reply_reason_is_parse(self):
         self.assertTrue(self.failed_read(return_value=b"not json").endswith("; reason parse"))
+
+    def test_every_fixed_shape_reason_is_printable(self):
+        source = Path(qp.__file__).read_text(encoding="utf-8")
+        reasons = re.findall(r'ShapeError\("([^"]*)"\)', source)
+        self.assertIn("utc required", reasons)
+        for reason in reasons:
+            self.assertRegex(reason, qp.REASON.pattern + "$")
 
     def test_execution_reason_carries_no_error_text(self):
         line = self.failed_read(side_effect=OSError("synthetic /private/path"))

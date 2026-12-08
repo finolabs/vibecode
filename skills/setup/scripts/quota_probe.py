@@ -72,7 +72,7 @@ def timestamp(value):
         raise ShapeError("timestamp")
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if parsed.tzinfo is None or parsed.utcoffset() != timedelta(0):
-        raise ShapeError("UTC required")
+        raise ShapeError("utc required")
     return parsed
 
 
