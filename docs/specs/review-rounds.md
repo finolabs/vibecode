@@ -21,6 +21,7 @@ Later rounds can find new Medium issues in code the earlier rounds already read.
 | Split (F7) | 08/12/2026 | Move D to [maker family](maker-family.md) and E/F to [design review](design-review.md). Design approval is exact-head only and never carried. The pre-PR design review is advisory. |
 | Deferred capture (F2, F4) | 08/12/2026 | Defer launcher-owned capture and posting. Remove automatic pre-PR design release and its sealed delivery mechanism. |
 | Q6, ceiling default | 08/12/2026 | `Rework limit` defaults to 4; the range stays 2 to 4 and a recorded value is unchanged. |
+| Q2, stop after an approval | 08/12/2026 | The stop compares a `REWORK` only with the `REWORK` attempt before it; an `APPROVE` closes the trend, and a `REWORK` after it starts a new one. The third still-`REWORK` attempt at one head fires whatever came before. |
 
 ## 3. Terms and evidence
 
@@ -113,7 +114,7 @@ The report separates earlier rulings, numbered blocking findings and Deferrable 
 
 ### 6.1 When it fires
 
-Read attempts and counts from the PR comments, never the ledger. For each kind, compare its last two attempts, even at the same head. If the latest is `REWORK` and either count is unknown or the new count is not lower, fire a stop. A third attempt at one head that is still `REWORK` also fires it, regardless of the trend. An `APPROVE` does not fire a stop.
+Read attempts and counts from the PR comments, never the ledger. For each kind, compare its last two attempts, even at the same head. If both are `REWORK` and either count is unknown or the new count is not lower, fire a stop; a `REWORK` after an `APPROVE` starts a new trend (Q2). A third attempt at one head that is still `REWORK` also fires it, regardless of the trend. An `APPROVE` does not fire a stop.
 
 Derive the checkpoint from the attempt history, rather than just the latest pair. The firing attempt's kind and comment id form the checkpoint (`<kind>:<comment-id>`), with the head and counts that fired it. Report the first unresolved checkpoint on the current head even if later attempts improve the count or approve. Only a new head clears it in `merge_check.py`, which cannot see a continuation. A continuation naming the checkpoint lets `review_route.py` route again (6.2). A new head clears the old checkpoint in both. A later stall can fire a new checkpoint.
 
@@ -160,7 +161,7 @@ Apply script changes to each maintained copy and keep shared-copies checks green
 | Module | Covers |
 | --- | --- |
 | `tests/test_post_review.py`, `tests/test_merge_check.py` | Unchanged marker first line; invalid count/id grammar; both sides reject same-size wrong id sets, duplicates, invalid dispositions, omitted source reports and unreconciled legacy ids. A structurally valid approval counts, and a valid approval after a stop still prints `stop due` without blocking a merge. |
-| `tests/test_review_pr.py`, `tests/test_review_route.py` | Rounds and attempts by kind, docs/code selection, no round for a carry-only head, unknown counts, shrinking vs. stalled counts, same-head retries, sticky after approval, checkpoint continuation and a new head, distinct stops by kind, separate ceiling. |
+| `tests/test_review_pr.py`, `tests/test_review_route.py` | Rounds and attempts by kind, docs/code selection, no round for a carry-only head, unknown counts, shrinking vs. stalled counts, same-head retries, sticky after approval, a `REWORK` after an `APPROVE` fires no stop, checkpoint continuation and a new head, distinct stops by kind, separate ceiling. |
 | `tests/test_review_route.py` | Baseline qualification by the current ledger tie at the baseline head, no baseline without a local ledger, no substitution for a missed baseline, unknown first review, missing objects, same-base amend/squash/rebase, any base movement and multiple merge bases, isolated one-tree comparison. |
 | `tests/test_merge_check.py`, `tests/test_brief_check.py` | Same stop diagnostics across deciding modes, including passing auto-merge; whole vs. narrowed brief and threshold, with earlier findings in both; missing `Round:` warns. Check the one-line auto-merge notice in the procedure's text. |
 | `tests/test_shared_copies.py`, `tests/test_spec_status.py` | Shared script copies and draft status/index coverage. |
@@ -185,7 +186,8 @@ Land the reader and writer changes together. Existing installations can still re
 
 ## 15. Open questions for implementation
 
-- **Q2. Stop after an approval.** The draft compares against zero after an `APPROVE`. The owner can instead limit this stop to attempts after a `REWORK`.
+None.
+
 ## 16. Out of scope / later
 
 - Launcher-owned capture and posting is deferred. It is a prerequisite only for a future trust decision with no GitHub anchor, not for this workflow-integrity slice.
