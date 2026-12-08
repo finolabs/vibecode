@@ -91,6 +91,14 @@ def lint(text, filename=''):
         errors.append(('rule_6_proportion', 1))
     if '## Tests to run' in lines and not test_level_ok(lines):
         errors.append(('rule_7_test_level', lines.index('## Tests to run') + 1))
+    batch_line = next((i for i, line in enumerate(lines, 1) if line.rstrip() == 'Batch: mechanical'), None)
+    if batch_line is not None:
+        for label, rule in (('Plan acknowledgment:', 'rule_b3_plan_acknowledgment'),
+                            ('Pilot result and scale decision:', 'rule_b3_pilot_and_scale')):
+            number, value = next(((i, line[len(label):].strip()) for i, line in enumerate(lines, 1)
+                                  if line.startswith(label)), (batch_line, ''))
+            if not value:
+                errors.append((rule, number))
     errors.extend(('rule_4_secret', hit['line']) for hit in hits)
     return sorted(set(errors), key=lambda e: (e[1], e[0]))
 

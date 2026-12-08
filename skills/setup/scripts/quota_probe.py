@@ -1115,7 +1115,7 @@ def no_limits(folder):
 # The one quota decision every consumer asks (docs/specs/routing-resolver.md): review and implementation routing,
 # the startup summary and the merge check's same-family fallback evidence. It reads `status_lines` output only.
 OUT_PERCENT = 10  # a pool below this whole percent remaining is spent: the install is out, for routing and evidence
-CLAUDE_POOLS = {"week-all"}  # the pools a Claude install's runs are judged on; `session` and `week-model` never exclude
+CLAUDE_POOLS = {"session", "week-all"}  # `week-model` has no mapping to the routed model
 STATES = ("ok", "unknown", "reserve", "out")
 READING = re.compile(r"Quota (claude|codex|agy)/([^:]+): measured ([^;]+); (.+)")
 POOL = re.compile(r"([a-zA-Z0-9_-]+) ([^:;]+): (\d+(?:\.\d)?)% remaining, resets ([^ ;]+)")

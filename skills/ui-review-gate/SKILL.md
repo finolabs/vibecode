@@ -1,6 +1,6 @@
 ---
 name: ui-review-gate
-description: Review what a change does to the user interface, with measured evidence. Use when a change touches user-facing UI (components, pages, styles, design tokens, interface copy), or when asked to review the UI, audit the design, check accessibility or responsiveness, or optimise a form.
+description: Review rendered web pages, app screens, slides, artifacts and charts from images and source. Use for UI changes, design audits, accessibility, responsiveness, form fixes, or requests like "review the slides", "does this chart look generated", and "check this dashboard for AI slop".
 ---
 
 # UI review gate
@@ -11,6 +11,8 @@ Enforcer: agent judgment, advisory, for every rule below. The run's result on a 
 
 Who runs it: `review_route.py --kind ui` names the family that owns the `ui-review` role of the assignment matrix, when that family is present, available and not the author, or is the author's with a higher model pinned for `ui-review` (pass `--level`); otherwise it routes the UI review as a code review (script; owner decisions, 28/11/2026 and 04/12/2026). On a pull request, route it in one call with the other kinds (`--kind code,security,ui`). The user assigns the role in `/setup roles`. A `models` rule `for ui-review` chooses that family's model, and `route_pick.py --kind ui-review` takes it too.
 
+**Advisory (agent judgment):** Assign the role to a family with a model strong at interpreting images. Confirm the routed reviewer can open the captures, including on the code-review fallback. A source-only reviewer cannot give a visual verdict.
+
 **Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged.
 
 Ask the user's decisions (axe-core, the audit's colour system) through the host's native question tool, the recommended option first; a plain yes or no is neutral.
@@ -18,7 +20,8 @@ Ask the user's decisions (axe-core, the audit's colour system) through the host'
 ## When it runs
 
 - A change touches user-facing UI. File kinds that point to it: `.tsx`, `.jsx`, `.vue`, `.svelte`, `.astro`, `.html`, `.css`, `.scss`, `.less`, template folders, Tailwind config and design-token files, and copy shown in the interface. `coding-router` and `review-gate` call this gate for such a change.
-- On request: "review the UI", "audit the design", "check accessibility", "is this responsive", "optimise this form".
+- User-facing output also includes app screens, slides, artifacts and data visualizations. The existing file-based merge enforcer is unchanged.
+- On request: "review the UI", "audit the design", "check accessibility", "is this responsive", "optimise this form", "review the slides", "does this chart look generated", "check this dashboard for AI slop".
 
 Scope is the UI the diff touches. A whole-app audit runs only when the user asks for one.
 
@@ -33,13 +36,15 @@ Report only, like `review-gate`: findings with severity, screenshots and an Issu
    - [references/forms.md](references/forms.md)
    - [references/responsive.md](references/responsive.md)
    - [references/accessibility.md](references/accessibility.md) (the WCAG 2.2 AA criteria list)
-2. **Find the browser.** Use the browser the host session already exposes (a built-in browser pane or a browser extension) against the project's own local server. A repository's own end-to-end tooling and browser policy come first. This gate launches no browser of its own: no new Chrome, no Playwright or Puppeteer `launch()`. With no browser available, the run is **BLOCKED**, never PASS; report what could be read from the code alone as unverified.
+2. **Open the images.** Follow [visual evidence](references/visual-evidence.md) for every surface. Open the actual captures at the sizes that matter before scoring or weighing linter results. Use the optional spec for constraints and moodboard for direction. Inspect the source to locate findings and verify claims. Missing or wrong images leave the visual verdict **BLOCKED**, never PASS. Report what source alone shows separately.
 3. **Write the constraint list** before any fix, from the modes, the user's words and the change's own goal (see "Constraints and evidence"), and take the "before" evidence for each constraint.
-4. **Measure** with the snippets in "Measurements", at each width the modes need, and decide the axe pass (see "axe-core").
-5. **Check by hand** what the snippets cannot: one keyboard pass (Tab through the touched UI), focus visibility, and every criterion the mode files mark as manual.
+4. **Measure** with the snippets in "Measurements", at each width the modes need, and decide the axe pass (see "axe-core"). With no browser available for the web checks, the run is **BLOCKED**, never PASS. On other surfaces, mark browser-only checks that do not apply as not applicable, with the reason. An applicable check that cannot run stays unverified.
+5. **Check by hand** what the snippets cannot: one keyboard pass (Tab through the touched UI), focus visibility, and every criterion the mode files mark as manual. Mark interaction checks not applicable only where the delivered surface has no such interaction.
 6. **Report** as "Report" says. In a fix run, fix, then take the "after" evidence and prove each constraint.
 
-Done when every run mode's every rule has a result (pass, finding, or unverified with the reason), every constraint has a proof or is marked unverified, and the receipt is written.
+For every surface, apply [anti-slop criteria](references/anti-slop.md) after opening the images and before reporting. These visual rules are advisory (agent judgment).
+
+Done when every run mode's every rule has a result (pass, finding, unverified or not applicable with the reason), every constraint has a proof or is marked unverified, the visual verdict is recorded, and the receipt is written.
 
 ## Constraints and evidence
 
@@ -89,6 +94,7 @@ Severity is `blocking`, `high`, `medium` or `low`. After stays empty in a report
 - the constraint table with each proof, or `unverified` and why;
 - what was measured automatically (which snippets, at which widths, whether axe ran);
 - what was checked by hand, including the keyboard pass;
+- the visual verdict, opened image labels, reference used, and tiered findings with the image region, source location and user impact. Keep captured appearance and verified behavior separate;
 - what stayed unverified.
 
 **Receipt.** In a pull request, the gate's comment or the pull request body carries one receipt line:

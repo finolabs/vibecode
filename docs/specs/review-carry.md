@@ -34,8 +34,8 @@ The current head is H. The check walks back from H along first parents. A step C
 2. **Content.** The check computes the merge of the two parents itself with `git merge-tree --write-tree`, and C's tree must be the same tree, by object id. One different byte, file mode or file anywhere means someone edited the merge, and the walk stops. The only exception is C3.
 3. **Changelog.** When the computed merge conflicts in the root `CHANGELOG.md` and nowhere else, every other root entry must still equal the computed tree's as git stores it (mode, name and object id), and the changelog must hold both sides' entries and nothing else. With O the merge base's file, A the first parent's, B the second parent's and M the merged one:
    - all four are regular files (mode 100644), UTF-8, at most 1 MiB, with exactly one `## [Unreleased]` line, and each `### ` group appears once in that section;
-   - the section holds only `### ` groups, entries that start with `- `, their indented continuation lines and blank lines, which carry no meaning and are not compared; any other line refuses;
-   - outside the section, A equals O (the pull request touched nothing else) and M equals B;
+   - from the first `### ` heading onward, the section holds only groups, entries that start with `- `, their indented continuation lines and blank lines, which carry no meaning and are not compared; any other line refuses;
+   - outside the section, A equals O (the pull request touched nothing else) and M equals B. The same comparisons apply to the lead before the first `### ` heading in `Unreleased`.
    - A keeps all of O's entries in order, so the pull request only added entries, and none of the added entries is in B;
    - in each group, M without the pull request's entries is exactly B's list, and M's remaining entries are exactly the pull request's, in their order;
    - M keeps B's `### ` headings, all of them and in order; any other heading holds an entry of the pull request.

@@ -143,6 +143,18 @@ class PickTest(unittest.TestCase):
         self.assertEqual(self.rp.rank(result, "claudealt", "claude-opus-5-5"), (1, None))
         self.assertEqual(self.rp.rank(result, "claude", "default"), (0, "claude: out of quota"))
 
+    def test_a_depleted_claude_session_drops_the_install_before_family_dedupe(self):
+        current = datetime.now(timezone.utc)
+        reset = stamp(current + timedelta(hours=2))
+        quota = [f"{self.week('default', 80)}; session 5h: 0% remaining, resets {reset}"]
+        matrix = MATRIX.replace("- claudealt: levels 3-5", "- claudealt: levels 1-2")
+        for level, expected in ((2, ["claudealt", "codex"]), (3, ["codex"])):
+            with self.subTest(level=level):
+                result = self.pick(text=host(matrix), level=level,
+                                   quota=quota + [f"{self.week('alt', 80)}; session 5h: 50% remaining, resets {reset}"])
+                self.assertEqual([agent for agent, _ in result.survivors], expected)
+                self.assertIn("drop claude: out of quota", self.rp.lines(result))
+
     def test_an_install_with_no_reading_does_not_borrow_another_installs_quota(self):
         result = self.pick(quota=[self.week("alt", 3)])
         self.assertEqual([a for a, _ in result.survivors], ["claude", "codex"])
