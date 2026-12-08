@@ -92,12 +92,12 @@ Translate Anthropic's published engineering lessons on agentic workflows and vib
 - **Enforcer rule:** Only changes with an explicit, named enforcer enter the release: a host setting, a hook, the review gate, or agent judgment explicitly marked advisory. Unenforced rules are excluded.
 
 #### Acceptance criteria
-- [ ] Every lesson from the sources named in the gap table is evaluated in `docs/specs/vibe-coding-lessons.md`.
-  - *Checked by:* Review against source document.
-- [ ] Every adopted rule specifies its exact enforcer (host setting, hook, review gate, or advisory agent judgment).
-  - *Checked by:* the review gate on each pull request that adopts a rule.
-- [ ] Required hook, script, or documentation changes are implemented with corresponding automated tests.
-  - *Checked by:* CI test suite and `merge_check.py`.
+- [x] Every lesson from the sources named in the gap table is evaluated in `docs/specs/vibe-coding-lessons.md`.
+  - *Checked by:* Review against source document; every lesson of the named sources has a row in `docs/specs/vibe-coding-lessons.md` (#487).
+- [x] Every adopted rule specifies its exact enforcer (host setting, hook, review gate, or advisory agent judgment).
+  - *Checked by:* the review gate on each pull request that adopts a rule; each adopted item names its enforcer, approved by an independent review (#500, #501, #502, #504).
+- [x] Required hook, script, or documentation changes are implemented with corresponding automated tests.
+  - *Checked by:* CI test suite and `merge_check.py`; the changes ship with tests or eval cases, green in CI and `merge_check.py` (#500 `tests/test_brief_check.py` and `tests/test_run_hygiene.py`; #501, #502, #504 eval cases).
 
 ### C. Token cost of using the plugin
 
@@ -111,12 +111,12 @@ Measure the token overhead introduced by the plugin across host environments and
 - **Specification:** Documented in `docs/specs/token-budget.md`.
 
 #### Acceptance criteria
-- [ ] Baseline token counts documented for Claude Code, Codex, and Antigravity at session start and during typical tasks.
-  - *Checked by:* Benchmark script and measurement record in `docs/specs/token-budget.md`.
-- [ ] Ceilings (baseline plus 10%) recorded in `docs/specs/token-budget.md`.
-  - *Checked by:* the review gate on the pull request that adds them.
-- [ ] CI test implemented (e.g. `tests/test_token_budget.py`) that fails if any monitored surface or task exceeds its token ceiling.
-  - *Checked by:* Automated CI test run.
+- [x] Baseline token counts documented for Claude Code, Codex, and Antigravity at session start and during typical tasks.
+  - *Checked by:* Benchmark script and measurement record in `docs/specs/token-budget.md`; it records Claude Code, Codex and Antigravity session-start subtotals and the three task scenarios.
+- [x] Ceilings (baseline plus 10%) recorded in `docs/specs/token-budget.md`.
+  - *Checked by:* the review gate on the pull request that adds them; the "Targets" section of `docs/specs/token-budget.md` and the test's literal ceilings (baseline × 1.10).
+- [x] CI test implemented (e.g. `tests/test_token_budget.py`) that fails if any monitored surface or task exceeds its token ceiling.
+  - *Checked by:* Automated CI test run; `tests/test_token_budget.py` (#495, re-baselined in #495 and #512).
 
 ### D. Review rounds, first slice
 
@@ -289,4 +289,8 @@ None.
 
 ## Known follow-ups
 
-None yet beyond the gate items.
+- Item G: trim `delegate/references/heavy-jobs.md`, `review-gate/references/convergence.md` and `ui-review-gate/SKILL.md` toward their earlier budgets, and re-measure drifted scenario baselines ("delegated code review" measures about 147 above its recorded total, "small fix" about 79).
+- `tests/test_token_budget.py`: compare startup handlers by count and matcher, not as a set; require `SCENARIOS` and `CONDITIONAL_CEILINGS` nonempty; return a synthetic account record instead of the real lookup; run the hook child with `-S`.
+- The spec's baseline reproduction instructions (code review of #512).
+- Pillar B evals: prompts may penalize a clarifying turn (#501), scaffolds do not isolate Git hooks (#501, #502), a stronger negative fixture for #502, and `tests/test_eval_graders.py` does not catch a two-document `case.yaml`.
+- `brief_check.py` accepts an unfilled bracket placeholder and lacks fenced marker and label tests (#500).
