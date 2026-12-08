@@ -169,14 +169,15 @@ def main():
         if len(raw) == 64 * 1024:
             return 0
         event = json.loads(raw)
-        if not isinstance(event, dict):
+        if not isinstance(event, dict) or event.get("hook_event_name") != "PreToolUse":
             return 0
         tool = event.get("tool_name")
+        tool_input = event.get("tool_input")
+        if not isinstance(tool_input, dict):
+            return 0  # an incomplete event spends no denial; a file tool's target and content are never read
         if tool == "Bash":
-            tool_input = event.get("tool_input")
             # Only the Bash tool's own keys: a Monitor command can reach a Bash matcher (spec, "Monitor").
-            if (not isinstance(tool_input, dict) or not set(tool_input) <= BASH_KEYS
-                    or not starts_work(tool_input.get("command"))):
+            if not set(tool_input) <= BASH_KEYS or not starts_work(tool_input.get("command")):
                 return 0
         elif tool not in FILE_TOOLS:
             return 0

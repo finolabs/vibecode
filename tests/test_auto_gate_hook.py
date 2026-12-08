@@ -44,7 +44,8 @@ class AutoGateHookTest(unittest.TestCase):
         self.env = {"HOME": str(self.home / "decoy"), "ORCHESTRATION_HOST_CONFIG": str(self.config),
                     "FNL_STATE_DIR": str(self.home / "decoy"), "XDG_STATE_HOME": str(self.home / "decoy"),
                     "CLAUDE_PLUGIN_ROOT": str(ROOT)}
-        self.payload = json.dumps({"tool_name": "Write", "cwd": str(self.repo)})
+        self.payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": str(self.repo),
+                                   "tool_input": {"file_path": "synthetic.txt"}})
         self.setup = 'sys.path.insert(0, ' + repr(str(ROOT / 'scripts')) + ')'
 
     def run_hook(self, payload=None, setup=None):
@@ -70,7 +71,7 @@ class AutoGateHookTest(unittest.TestCase):
         for tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
             with self.subTest(tool=tool):
                 self.state.unlink(missing_ok=True)
-                payload = json.dumps({"tool_name": tool, "cwd": str(self.repo), "tool_input": {"ignored": True}})
+                payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": str(self.repo), "tool_input": {"ignored": True}})
                 self.assert_deny(self.run_hook(payload))
                 self.assertEqual(self.run_hook(payload), "")
         self.assertFalse((self.home / "decoy").exists())
@@ -139,8 +140,16 @@ class AutoGateHookTest(unittest.TestCase):
     def test_non_write_tools_and_bad_input_allow_without_state(self):
         payloads = ["", "{", "[]", "null", "{}", "x" * 65537,
                     '{"tool_name":"Write"}', '{"tool_name":"Write","cwd":7}']
-        payloads += [json.dumps({"tool_name": t, "cwd": str(self.repo)}) for t in ("Read", "Bash", "Glob")]
-        payloads += [json.dumps({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": c}})
+        # A malformed file-tool event (wrong event kind, missing or non-object tool_input) spends no denial.
+        for tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+            payloads += [json.dumps({"tool_name": tool, "cwd": str(self.repo), "tool_input": {}}),
+                         json.dumps({"hook_event_name": "PostToolUse", "tool_name": tool, "cwd": str(self.repo),
+                                     "tool_input": {}}),
+                         json.dumps({"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": str(self.repo)})]
+            payloads += [json.dumps({"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": str(self.repo),
+                                     "tool_input": bad}) for bad in (None, "x", 7, ["file_path"])]
+        payloads += [json.dumps({"hook_event_name": "PreToolUse", "tool_name": t, "cwd": str(self.repo)}) for t in ("Read", "Bash", "Glob")]
+        payloads += [json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": c}})
                      for c in (7, None, ["git", "worktree", "add", "p"])]
         for payload in payloads:
             with self.subTest(payload=payload[:60]):
@@ -243,7 +252,7 @@ auto_gate.fcntl.flock = contend
         self.assert_deny(self.run_hook(setup=setup))
 
     def test_no_repository_allows(self):
-        self.assertEqual(self.run_hook(json.dumps({"tool_name": "Write", "cwd": str(self.home)})), "")
+        self.assertEqual(self.run_hook(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": str(self.home)})), "")
         self.assertFalse(self.folder.exists())
 
     def test_stale_decision_and_denial_deny_again(self):
@@ -337,7 +346,7 @@ auto_gate.fcntl.flock = contend
             proc.stderr.close()
 
     def bash(self, command):
-        return json.dumps({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": command}})
+        return json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": command}})
 
     def assert_no_command_text(self, command):
         for path in self.home.rglob("*"):
@@ -401,10 +410,10 @@ auto_gate.fcntl.flock = contend
         self.seed(json.dumps({"decision": "keep", "decided": datetime.now(timezone.utc).isoformat()}))
         self.assertEqual(self.run_hook(self.bash("git switch -c x")), "")
         self.state.unlink()
-        for payload in (json.dumps({"tool_name": "Bash", "tool_input": {"command": "git switch -c x"}}),
-                        json.dumps({"tool_name": "Bash", "cwd": "r", "tool_input": {"command": "git switch -c x"}}),
-                        json.dumps({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": "git switch -c x"}),
-                        json.dumps({"tool_name": "Bash", "cwd": str(self.repo),
+        for payload in (json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "git switch -c x"}}),
+                        json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "r", "tool_input": {"command": "git switch -c x"}}),
+                        json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(self.repo), "tool_input": "git switch -c x"}),
+                        json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(self.repo),
                                     "tool_input": {"command": "git switch -c " + "x" * 70000}})):
             with self.subTest(payload=payload[:60]):
                 self.assertEqual(self.run_hook(payload), "")
@@ -432,7 +441,7 @@ auto_gate.fcntl.flock = contend
         self.assert_deny(self.run_hook(command))
 
     def test_bash_claim_follows_the_working_folder_not_the_target(self):
-        outside = json.dumps({"tool_name": "Bash", "cwd": str(self.home),
+        outside = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(self.home),
                               "tool_input": {"command": "cd repo && git switch -c x"}})
         self.assertEqual(self.run_hook(outside), "")
         self.assertFalse(self.folder.exists())
@@ -440,7 +449,7 @@ auto_gate.fcntl.flock = contend
         sub.mkdir()
         other = self.home / "other"
         (other / ".git").mkdir(parents=True)
-        inside = json.dumps({"tool_name": "Bash", "cwd": str(sub),
+        inside = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(sub),
                              "tool_input": {"command": "cd %s && git switch -c x" % other}})
         self.assert_deny(self.run_hook(inside))
         self.assertEqual([p.name for p in self.folder.iterdir()], [self.state.name])
@@ -501,11 +510,11 @@ auto_gate.fcntl.flock = contend
         # A Monitor command reaches a Bash matcher on some hosts; only the Bash tool's own keys are read.
         for extra in ({"timeout_ms": 1000}, {"persistent": True}, {"ws": {"url": "ws://h"}}, {"other": 1}):
             with self.subTest(extra=extra):
-                payload = json.dumps({"tool_name": "Bash", "cwd": str(self.repo),
+                payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(self.repo),
                                       "tool_input": dict({"command": "git switch -c x"}, **extra)})
                 self.assertEqual(self.run_hook(payload), "")
                 self.assertFalse(self.folder.exists())
-        payload = json.dumps({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {
+        payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(self.repo), "tool_input": {
             "command": "git switch -c x", "description": "d", "timeout": 1000, "run_in_background": False}})
         self.assert_deny(self.run_hook(payload))
 
@@ -670,15 +679,6 @@ auto_gate.fcntl.flock = contend
                                         "install, so keep at most one task; dispatch the others with ledger.py start\n")
         self.assertFalse(self.folder.exists())
 
-    def test_keep_count_cap_allows_one_task_user_choice_own_family_and_suggest(self):
-        cases = (("codex", "auto", 1, ("--reason", "needs-context")),
-                 ("codex", "auto", 3, ("--reason", "user-choice", "--route-by", "user")),
-                 ("claude", "auto", 3, ("--reason", "hard-grade")),
-                 ("codex", "suggest", 3, ("--reason", "needs-context")))
-        for first, mode, tasks, args in cases:
-            with self.subTest(first=first, mode=mode, tasks=tasks):
-                self.state.unlink(missing_ok=True)
-                self.routed_config(first)
     def test_keep_count_cap_follows_the_canonical_mode_the_gate_reads(self):
         # Canonical host config says auto; the ordinary config override says suggest. The cap and the
         # decision writer read the same canonical mode, so the keep is refused and nothing is recorded.
@@ -697,6 +697,15 @@ auto_gate.fcntl.flock = contend
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.folder.exists())
 
+    def test_keep_count_cap_allows_one_task_user_choice_own_family_and_suggest(self):
+        cases = (("codex", "auto", 1, ("--reason", "needs-context")),
+                 ("codex", "auto", 3, ("--reason", "user-choice", "--route-by", "user")),
+                 ("claude", "auto", 3, ("--reason", "hard-grade")),
+                 ("codex", "suggest", 3, ("--reason", "needs-context")))
+        for first, mode, tasks, args in cases:
+            with self.subTest(first=first, mode=mode, tasks=tasks):
+                self.state.unlink(missing_ok=True)
+                self.routed_config(first)
                 if mode != "auto":
                     self.config.write_text(self.config.read_text().replace("## Delegation mode\nauto",
                                                                            "## Delegation mode\n" + mode))
