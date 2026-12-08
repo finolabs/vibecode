@@ -174,7 +174,7 @@ There is no scope freeze date (owner decision 08/12/2026, answering O3). 0.4.0 s
 
 ## Plan
 
-Four lanes run in parallel, within the delegation slots; heavy test runs still go one at a time through the heavy-job lock. Each pull request is written by one family and reviewed by another.
+Five lanes run in parallel, within the delegation slots; heavy test runs still go one at a time through the heavy-job lock. Each pull request is written by one family and reviewed by another.
 
 | Lane | Order | Waits on |
 | --- | --- | --- |
@@ -182,7 +182,7 @@ Four lanes run in parallel, within the delegation slots; heavy test runs still g
 | 2. Pillars B and C | B1 gap table `docs/specs/vibe-coding-lessons.md`; B2 onward one small pull request per adopted gap; C `tests/test_token_budget.py` with the ceilings | B2 on B1; C on nothing |
 | 3. Pillar D | D2 the Reviews rule text in `CLAUDE.md`; D3 the first-slice code with its tests and help | D2 on the owner's approval of its wording; D3 on D2 and A2 |
 | 4. Pillar E | E1 dark reader `settings.py` in legacy-only mode, schema and parity tests; E2a, E2b, E2c readers moved area by area, still legacy-only; E3 the `CLAUDE.md` and `PRIVACY.md` wording; E4 activation: writers, one-way conversion, doctor, and the data-root relocation entry and source lock; E5 docs (`docs/specs/settings-file.md` part 10) | E2 on E1; E2c (agents, reach, review posting, reviews: `review_config.py`, `run_choice.py`, `review_route.py`, `session_start.py`, `matrix_setup.py`, `merge_check.py`) on A2, because both change those scripts; whichever of E2b, E2c and A4 merges last wires Pillar A's discovery inputs (installs, reach, quota installs) to the settings getters and binds their effective answers in A4's preview token; E3 on the owner's approval of its wording; E4 on E2, E3 and that wiring; E5 on E4 and A3 |
-| 5. Pillar F | F1 routing from code (`codex/route-enforce`); F3 `heavy_run.py` in the shared sandbox; F2 the testing-once-per-layer instruction changes | F1 and F3 on nothing; F2 on F3, so a delegate can produce its own test receipt |
+| 5. Pillar F | Merged inputs: F1 routing from code (#493) and F4 the exact coordinator install (#497). Remaining: F3 `heavy_run.py` in the shared sandbox; F2 the testing-once-per-layer instruction changes | F3 on nothing; F2 on F3, so a delegate can produce its own test receipt |
 
 The owner's part: approve the [CLAUDE.md](../../CLAUDE.md) "Reviews" wording of A2 (Q7) and of D2, approve the rule wording of E3, run the Pillar A and Pillar E migration rehearsals and fill the Pillar A verification table, and give the go to tag.
 
