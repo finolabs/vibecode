@@ -371,8 +371,8 @@ def main():
     except RouteRefused:
         print('delegate_env: refused: use an open dispatch id and its routed agent, install and model', file=sys.stderr)
         return REFUSED
-    except sandbox_policy.Unavailable:
-        print(sandbox_policy.UNAVAILABLE, file=sys.stderr)
+    except sandbox_policy.Unavailable as error:
+        print(sandbox_policy.refusal(error.cause), file=sys.stderr)
         return REFUSED
     except (OSError, ValueError, UnicodeError):
         print('delegate_env: refused', file=sys.stderr)
