@@ -44,6 +44,7 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 ### Fixed
 
 - Parallel slot accounting reads a dispatch ledger of up to 16 MiB. A ledger past 4 MiB, which an active coordinator reaches within weeks, made every family's slots `unknown`.
+- A session a coordinator opened for one task no longer skips routing: `coding-router` and `delegate` "Keep or hand off" now apply to every task in such a session, a single one included, before its first write, and to a new task a reused session receives by message, matching the session-start text (advisory, agent judgment; no hook or script change).
 - Routing drops a Claude install when a fresh reading shows its five-hour session pool below 10% remaining, even if weekly quota is still available. Another eligible install of the same family can still be selected.
 - The skills that name a missing companion skill give an install command with a release tag; the old one installed the development `main`.
 - The help map says that `/update` installs the official release by default and the development build only on request.
