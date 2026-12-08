@@ -117,7 +117,7 @@ Paths below are relative to the full plugin root. There are three agent definiti
 | `scripts/artificial_load.py` | Matches artificial-load commands for the heavy-job wrapper and gate. |
 | `scripts/assignments.py` | Parses, validates and renders the host config's `## Assignment matrix`, including each agent's `models` rules (which model for which kind, type or level, with a quota fallback); pure, reads no file and runs nothing. |
 | `scripts/auto_gate.py` | Stores local repository-window handoff/keep decisions for the opt-in auto gate. |
-| `scripts/auto_gate_hook.py` | Claude Code first-write and start-of-work nudge (file tools, and Bash calls that start a branch or worktree, read lexically); allows on errors, never covers other shell writes. |
+| `scripts/auto_gate_hook.py` | Claude Code first-write nudge (file tools); its reader for Bash calls that start a branch or worktree, read lexically, is not reached until its Bash matcher ships; allows on errors, never covers other shell writes. |
 | `scripts/away_gate_hook.py` | Claude Code question gate: denies `AskUserQuestion` only while a valid away lease exists, never reads the question, allows on every error. |
 | `scripts/afk_overlay.py` | The afk overlay reader, trust anchor and Git index check shared by session start, afk and the instruction writer; `status` prints its state for `/setup doctor`. |
 | `scripts/away_lease.py` | Safe away-lease reader, the permission hook's approval store and away ledger appender shared by afk, the question gate, the afk hooks and session start; any error means no lease. |
