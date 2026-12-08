@@ -1,6 +1,7 @@
 """Tests for review carry: skills/review-gate/scripts/review_carry.py on real synthetic repositories, and how
 merge_check.py counts a carried review (docs/specs/review-carry.md)."""
 
+import json
 import os
 import re
 import subprocess
@@ -14,6 +15,7 @@ from tests.merge_check_fixture import SCRIPT, WRITERS, comment, marker, mc, pr
 
 sys.path.insert(0, str(SCRIPT.parent))
 import review_carry
+import review_route
 
 LOG = """# Changelog
 
@@ -70,21 +72,21 @@ class Repository(unittest.TestCase):
     def read(self, name):
         return (self.repo / name).read_text()
 
-    def commit(self, files, branch=None):
+    def commit(self, files, branch=None, message="Change"):
         if branch:
             self.git("switch", "-q", branch)
         for name, text in files.items():
             (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
             (self.repo / name).write_text(text)
         self.git("add", "-A")
-        self.git("commit", "-q", "--allow-empty", "-m", "Change")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
         return self.git("rev-parse", "HEAD")
 
-    def merge(self, files=None, other="main"):
+    def merge(self, files=None, other="main", message="Change"):
         """Merge `other` into work; `files` are written over the result, as a hand-resolved merge does."""
         self.git("switch", "-q", "work")
         self.git("merge", "-q", "--no-commit", "--no-ff", other, check=False)
-        return self.commit(files or {})
+        return self.commit(files or {}, message=message)
 
     def walk(self, head=None, base=None):
         return review_carry.carried_heads(self.repo, head or self.git("rev-parse", "work"),
@@ -464,6 +466,112 @@ class ChangelogTest(Repository):
         head = self.merge({"CHANGELOG.md": self.merged(self.OURS + "- Their entry.\n")})
         with patch.object(review_carry, "CHANGELOG_CAP", 10):
             self.assert_stops("too large", head)
+
+
+CODEX = "Co-Authored-By: Codex <noreply@openai.com>"
+CLAUDE = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+
+
+class AuthorTest(Repository):
+    """A base merge the carry check accepts counts toward no author family and needs no binding; any other merge
+    counts for whoever made it (owner decision, 09/12/2026). The pull request's own commit is Codex's, bound."""
+
+    def setUp(self):
+        super().setUp()
+        self.git("commit", "-q", "--amend", "-m", f"Change\n\n{CODEX}")
+        self.reviewed = self.git("rev-parse", "HEAD")
+        self.binds = [self.bind(self.reviewed, "codex")]
+
+    @staticmethod
+    def bind(head, agent):
+        return json.dumps({"event": "bind", "ts": "2026-12-09T00:00:00+00:00", "head": head, "agent": agent})
+
+    def data(self):
+        return dict(pr(), headRefOid=self.git("rev-parse", "work"), baseRefOid=self.git("rev-parse", "main"))
+
+    def families(self, *binds, walk=True):
+        """`independent_families` over the synthetic clone and ledger; `walk` False is a run with no carry walk (the
+        fallback, an author without write access)."""
+        data = self.data()
+        with patch.object(Path, "cwd", return_value=self.repo), \
+                patch.object(review_route, "read_ledger", return_value="\n".join([*self.binds, *binds])):
+            return mc.independent_families(data, carry=(lambda: mc.carry_heads(data)) if walk else None)
+
+    def authors(self, *binds, walk=True):
+        found = self.families(*binds, walk=walk)
+        return found and found["authors"]
+
+    def test_a_clean_base_merge_by_another_family_adds_none_and_needs_no_binding(self):
+        self.commit({"other.py": "changed\n"}, "main")
+        head = self.merge(message="Merge main")
+        self.assertEqual(self.authors(), ("codex",))
+        self.assertEqual(self.authors(self.bind(head, "claude")), ("codex",))
+        # Without the walk the merge head needs a binding and counts for whoever made it, as before.
+        self.assertIsNone(self.authors(walk=False))
+        self.assertEqual(self.authors(self.bind(head, "claude"), walk=False), ("claude", "codex"))
+
+    def test_a_claude_review_stays_independent_over_a_claude_base_merge(self):
+        self.commit({"other.py": "changed\n"}, "main")
+        self.merge(message="Merge main")
+        data = self.data()
+        data["comments"] = [comment(marker(kind, "APPROVE", self.reviewed) + "\nReviewer: claude model=synthetic\nreport",
+                                    cid=number) for number, kind in ((1, "code"), (2, "security"))]
+        records = {(1, "claude"): ("synthetic", "r1"), (2, "claude"): ("synthetic", "r1")}
+        families = dict(self.families(), reviews_at=lambda head: records if head == self.reviewed else {})
+        with patch.object(Path, "cwd", return_value=self.repo):
+            ok, lines = mc.evaluate(data, lambda who: who in WRITERS, adopted=False, independent=True,
+                                    families=families, carry=lambda: mc.carry_heads(data))
+        self.assertTrue(ok, lines)
+        self.assertIn("ok    independent code review: different family (claude)", lines)
+        self.assertIn("ok    independent security review: different family (claude)", lines)
+
+    def test_a_changelog_conflict_that_keeps_both_sides_adds_none(self):
+        def entries(text):
+            return LOG.replace("### Added\n\n", "### Added\n\n" + text, 1)
+        self.git("switch", "-q", "work")
+        ours = self.commit({"CHANGELOG.md": entries("- Our entry.\n")}, message=f"Change\n\n{CODEX}")
+        self.binds.append(self.bind(ours, "codex"))
+        self.commit({"CHANGELOG.md": entries("- Their entry.\n")}, "main")
+        head = self.merge({"CHANGELOG.md": entries("- Our entry.\n- Their entry.\n")}, message="Merge main")
+        self.assertEqual(self.walk()[0], [head, ours])
+        self.assertEqual(self.authors(self.bind(head, "claude")), ("codex",))
+        self.assertEqual(self.authors(), ("codex",))
+
+    def test_a_verified_merge_whose_trailer_names_claude_adds_no_family(self):
+        self.commit({"other.py": "changed\n"}, "main")
+        self.merge(message=f"Merge main\n\n{CLAUDE}")
+        self.assertEqual(self.authors(), ("codex",))
+
+    def test_a_merge_both_sides_changed_code_in_counts_for_whoever_made_it(self):
+        self.commit({"code.py": self.read("code.py").replace("line two\n", "line 2\n").replace("line 27\n", "line x\n")},
+                    "main")
+        head = self.merge(message="Merge main")
+        self.assertIsNone(self.authors())
+        self.assertEqual(self.authors(self.bind(head, "claude")), ("claude", "codex"))
+
+    def test_a_merge_with_an_extra_edit_counts_for_whoever_made_it(self):
+        self.commit({"other.py": "changed\n"}, "main")
+        head = self.merge({"extra.py": "new\n"}, message=f"Merge main\n\n{CLAUDE}")
+        self.assertIsNone(self.authors())
+        self.assertEqual(self.authors(self.bind(head, "claude")), ("claude", "codex"))
+
+    def test_an_ordinary_commit_after_a_verified_merge_counts_and_stops_the_carry(self):
+        self.commit({"other.py": "changed\n"}, "main")
+        self.merge(message="Merge main")
+        head = self.commit({"docs/guide.md": "edited\n"}, message=f"Change\n\n{CLAUDE}")
+        self.assertEqual(self.walk()[0], [head])
+        self.assertIsNone(self.authors())
+        self.assertEqual(self.authors(self.bind(head, "claude")), ("claude", "codex"))
+
+    def test_a_verified_merge_over_an_unbound_head_needs_a_bound_head_below(self):
+        # The chain from the head is verified merges, then the last bound head; a later bound head below it is enough.
+        self.commit({"other.py": "changed\n"}, "main")
+        first = self.merge(message="Merge main")
+        self.commit({"other.py": "changed again\n"}, "main")
+        self.merge(message="Merge main")
+        self.assertEqual(self.authors(self.bind(first, "claude")), ("codex",))
+        self.binds = []
+        self.assertIsNone(self.authors(self.bind(first, "claude")))
 
 
 class VerdictTest(unittest.TestCase):

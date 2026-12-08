@@ -479,7 +479,7 @@ def author_families(checkout, ledger_text=None, *, base=None, head="HEAD"):
     return author_evidence(checkout, ledger_text, base=base, head=head)[0]
 
 
-def author_evidence(checkout, ledger_text=None, *, base=None, head="HEAD"):
+def author_evidence(checkout, ledger_text=None, *, base=None, head="HEAD", carried=None):
     """(families, ranks): every verified family that wrote base..head (docs/specs/routing-resolver.md decision 8), in
 `ORDER`, and {family: (highest model rank known, complete)} (docs/specs/higher-model-reviews.md). `complete` means every
 binding of that family in the range names a ranked model. An alias or a trailer can only raise the rank.
@@ -489,11 +489,18 @@ A family counts only when the local ledger binds it to a commit inside the range
 the range refuses. Every commit in the range except a merge commit needs at least one `Co-Authored-By` trailer in its
 trailer block (`trailer_block`); every co-author line of that block, merges included, must be a recognized trailer of a
 bound family. Trailers are corroboration only: repository authors cannot choose their family.
+
+`carried` is the review carry walk from the head (`review_carry.carried_heads`): the head, then each earlier head
+behind a base merge that changes nothing of the pull request. Those merges (every entry but the last) count toward no
+family, neither by binding nor by trailer, and the head counts as bound when any head of the walk is bound (owner
+decision, 09/12/2026; docs/specs/review-carry.md). A walk that does not start at the head is ignored.
 """
     git, common = git_dirs(checkout)
     head = resolve_ref(git, common, head)
     bound, doubtful = bindings(ledger_records(ledger_text))
-    if head not in bound:
+    chain = list(carried) if carried and list(carried)[0] == head else [head]
+    verified = set(chain[:-1])
+    if not any(oid in bound for oid in chain):
         raise ValueError("unverified ledger author")
     if base is None:
         raise ValueError("review base required")
@@ -525,18 +532,19 @@ bound family. Trailers are corroboration only: repository authors cannot choose 
         raise ValueError("empty review range")
     if reviewed & doubtful:
         raise ValueError("unverified ledger author")
-    families = {family for oid in reviewed for family, _ in bound.get(oid, ())}
+    counted = reviewed - verified
+    families = {family for oid in counted for family, _ in bound.get(oid, ())}
     if not families:
         raise ValueError("unverified ledger author")
     ranks = {family: (0, True) for family in families}
-    for oid in reviewed:
+    for oid in counted:
         for family in {family for family, _ in bound.get(oid, ())}:
             # A head bound again with its model completes an earlier binding that had none.
             named = [model for other, model in bound[oid] if other == family and model is not None]
             top, complete = ranks[family]
             ranks[family] = (max([top, *(named_rank(family, model) for model in named)]),
                              complete and bool(named) and all(model_rank(family, model) for model in named))
-    for oid in reviewed:
+    for oid in counted:
         _, commit = git_object(common, oid)
         headers, body = commit.split(b"\n\n", 1)
         message = body.decode("utf-8", "replace").replace("\r\n", "\n").rstrip()

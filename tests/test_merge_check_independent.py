@@ -214,6 +214,39 @@ class IndependentMergeTest(unittest.TestCase):
         with patch.object(away_lease, "live_lease", return_value=None):
             self.assertFalse(away_lease.record_merge_ok("github.com/acme/demo", 7, "c" * 40, 1.0))
 
+    def test_verified_base_merges_leave_authorship_only_where_review_carry_applies(self):
+        # Owner decision, 09/12/2026: the walk that lets a review carry also tells which merges add no author family;
+        # with --fallback-family or for an author without write access nothing carries, so no merge is left out.
+        import contextlib
+        import io
+        for options, author, walks in (([], "owner", True), (["--fallback-family", "codex"], "owner", False),
+                                       ([], "outsider", False)):
+            with self.subTest(options=options, author=author), \
+                 patch.object(mc, "gh", return_value=json.dumps(pr(author=author))), \
+                 patch.object(mc, "adoption_at", return_value=(False, False)), \
+                 patch.object(mc, "permission", side_effect=lambda repo, who: who in WRITERS), \
+                 patch.object(mc, "independent_families", return_value=None) as families, \
+                 patch.object(mc, "carry_heads", return_value=([HEAD, OLD], None)) as walk, \
+                 patch.object(mc, "away_receipt", return_value=False), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                mc.main(["7", "--repo", "acme/demo", "--independent", *options])
+                carry = families.call_args.kwargs.get("carry")
+                self.assertEqual(carry is not None, walks)
+                if walks:
+                    self.assertEqual(carry(), ([HEAD, OLD], None))
+                    self.assertEqual(carry(), ([HEAD, OLD], None))
+                    walk.assert_called_once()  # one walk serves the authorship and the carried reviews
+        sys.path.insert(0, str(SCRIPT.parent))
+        import review_route
+        data = dict(pr(), baseRefOid=BASE)
+        with patch.object(review_route, "read_ledger", return_value="SNAPSHOT"), \
+             patch.object(review_route, "author_evidence", return_value=(("codex",), {})) as authors, \
+             patch.object(review_route, "posted_reviews", return_value={}):
+            mc.independent_families(data, carry=lambda: ([HEAD, OLD], None))
+            self.assertEqual(authors.call_args.kwargs, dict(base=BASE, head=HEAD, carried=[HEAD, OLD]))
+            mc.independent_families(data, carry=lambda: ([HEAD], "reason"))
+            self.assertEqual(authors.call_args.kwargs, dict(base=BASE, head=HEAD))
+
     def test_resolver_reads_the_ledger_never_a_routing_pick(self):
         # AC6: the answer comes from the author families and the posting records alone, so a quota reading or a role
         # change between two runs cannot change the verdict for an unchanged comment.
