@@ -1440,7 +1440,9 @@ def expand_list(ctx, row, level, work_type, ui, cell=False, first=True):
         cands = cands + tail(ctx, row, level, cands)
     for cand in cands:
         cand.why = notes + cand.why + [f"level-{level}"] + (["type-fallback"] if fallback else [])
-        modify(ctx, row, level, cand, ui, work_type)
+        # The fallback is today's untyped retry (`route.md` step 2): `pick` without `--type`, so a visual work type
+        # no longer selects the default `ui` modifier (part E1; J3 parity).
+        modify(ctx, row, level, cand, ui, None if fallback else work_type)
         drops += pool_members(ctx, cand)
         product_rules(ctx, row, level, cand, first)
         if row == "advisor.choose":
@@ -1486,8 +1488,11 @@ def out_reason(ctx, install, model, effort):
     return None
 
 
-def member_drop(ctx, row, cand, member, first_explicit):
-    """Every filter of step 6 except quota, for one member: a drop reason or None."""
+def member_drop(ctx, row, cand, member, first_explicit, quota=False, authors=True):
+    """The filters of step 6 for one member: a drop reason or None. Quota is read only with `quota`, and before the
+    author rule: `run_choice.runs` sets quota drops before `route_pick` applies the author rule to the runs left, so an
+    install both out of quota and of an author family is dropped for quota (J1, J3). `authors=False` leaves the author
+    rule to the caller (a `then` slot applies it to the option its quota picked)."""
     family = family_of(member)
     shown = printed(member, cand.model, cand.effort)
     mfamily = model_family(family, shown, gateway(ctx.data, member))
@@ -1509,8 +1514,24 @@ def member_drop(ctx, row, cand, member, first_explicit):
         named = row == "advisor" and "named" in cand.why
         if ctx.coordinator and family == ctx.coordinator and not named:
             return "coordinator family"
+    if quota:
+        state = quota_state(ctx, member, cand)
+        if state in ("out", "reserve"):
+            return "out of quota" if state == "out" else "below weekly floor"
+    return author_drop(ctx, row, cand, member, first_explicit) if authors else None
+
+
+def author_drop(ctx, row, cand, member, first_explicit):
+    """The author rule of part E8 for one member: `family unknown`, `author family` or None."""
+    family = family_of(member)
+    shown = printed(member, cand.model, cand.effort)
+    mfamily = model_family(family, shown, gateway(ctx.data, member))
     if row and row.startswith("review.") and ctx.authors:
         if mfamily == "unknown":
+            # An opaque model (`app`, `default`, ZCode) on an install of an author family keeps today's reason, as
+            # `route_pick` gives it (J3); a gateway, which the legacy section cannot express, stays `family unknown`.
+            if family in ctx.authors and not gateway(ctx.data, member):
+                return "author family"
             return "family unknown"
         hit = {family, mfamily} & set(ctx.authors)
         if hit:
@@ -1561,8 +1582,9 @@ def dispatch(ctx, row, cands):
             # A legacy `then` slot (part E3): the first option neither out nor on weekly reserve; with none ready, the
             # drop reason is `out of quota` when either is out, else `below weekly floor`.
             member = cand.install
-            reasons = [member_drop(ctx, row, c, member, firsts.get(model_family(family_of(member), printed(
-                member, c.model, c.effort))) is c) for c in slot]
+            explicit = [firsts.get(model_family(family_of(member), printed(member, c.model, c.effort))) is c
+                        for c in slot]
+            reasons = [member_drop(ctx, row, c, member, e, authors=False) for c, e in zip(slot, explicit)]
             states = []
             for option, reason in zip(slot, reasons):
                 if reason and reason.startswith("out of quota"):
@@ -1573,7 +1595,11 @@ def dispatch(ctx, row, cands):
                     states.append(quota_state(ctx, member, option))
             ready = [i for i, s in enumerate(states) if s not in ("out", "reserve", "blocked")]
             if ready:
-                runnable.append((slot[ready[0]], member, ready[0] == 1))
+                reason = author_drop(ctx, row, slot[ready[0]], member, explicit[ready[0]])
+                if reason:
+                    drops.append((member, reason))
+                else:
+                    runnable.append((slot[ready[0]], member, ready[0] == 1))
                 continue
             blocked = [r for r, s in zip(reasons, states) if s == "blocked"]
             if blocked and len(blocked) == 2:
@@ -1585,11 +1611,7 @@ def dispatch(ctx, row, cands):
         ready = []
         for member in cand.members:
             first_explicit = firsts.get(model_family(family_of(member), printed(member, cand.model, cand.effort))) is cand
-            reason = member_drop(ctx, row, cand, member, first_explicit)
-            if reason is None:
-                state = quota_state(ctx, member, cand)
-                if state in ("out", "reserve"):
-                    reason = "out of quota" if state == "out" else "below weekly floor"
+            reason = member_drop(ctx, row, cand, member, first_explicit, quota=True)
             if reason:
                 drops.append((member, reason))
             else:
@@ -1786,11 +1808,8 @@ def retry_answer(ctx, row, level, work_type, ui, origin_now, retry_from):
         members = [install] if cand.pool and install in cand.members and failed and failed[1] is cand else cand.members
         for member in members:
             probe = cand.clone(model=item[2], effort=item[3])
-            reason = member_drop(ctx, row, probe, member, is_first_explicit(firsts, cand, member, item[2], item[3]))
-            if reason is None:
-                state = quota_state(ctx, member, probe)
-                if state in ("out", "reserve"):
-                    reason = "out of quota" if state == "out" else "below weekly floor"
+            reason = member_drop(ctx, row, probe, member, is_first_explicit(firsts, cand, member, item[2], item[3]),
+                                 quota=True)
             if reason:
                 drops.append((member, reason))
                 continue
