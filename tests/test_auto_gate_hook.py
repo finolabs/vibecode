@@ -162,12 +162,15 @@ class AutoGateHookTest(unittest.TestCase):
                 self.assertFalse(self.folder.exists())
 
     def test_unsafe_canonical_config_allows_without_state(self):
+        # Give the dispatch a readable, matrix-free routing input. The hook and
+        # both writers still read the real fixture when deciding auto-gate state.
+        routing_setup = "import route_pick\nroute_pick.host_text = lambda: ''"
         for data in (b"x" * 262145, b"\xff", b"## Auto gate\non\n## Auto gate\non\n"):
             with self.subTest(data=data[:20]):
                 self.config.write_bytes(data)
                 self.assertEqual(self.run_hook(), "")
                 self.run_writer("keep")
-                self.run_writer("implement")
+                self.run_writer("implement", setup=routing_setup)
                 self.assertFalse(self.folder.exists())
         self.config.unlink()
         target = self.home / "target.md"
@@ -338,7 +341,11 @@ auto_gate.fcntl.flock = contend
         else:
             script = folder / "ledger.py"
             args = ["start", "--project", "fixture", "--task", "fixture", "--kind", kind,
-                    "--grade", "easy", "--agent", "subagent", "--budget", "5"]
+                    "--grade", "easy", "--agent", "subagent", "--budget", "5", "--level", "1"]
+        if kind == "review":
+            from tests.test_route_pick import MACHINE
+            self.config.write_text(self.config.read_text() + "\n" + MACHINE)
+            args += ["--author", "codex"]
         setup = 'sys.path.insert(0, ' + repr(str(folder)) + ')\n' + setup
         result = subprocess.run([sys.executable, "-I", "-c", BOOT.format(setup=setup),
                                  str(self.home), str(script), *args], cwd=self.repo,
@@ -346,7 +353,7 @@ auto_gate.fcntl.flock = contend
                                 capture_output=True, text=True, timeout=5)
         if rejected:
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("invalid data root", result.stderr)
+            self.assertIn("invalid data root" if kind == "keep" else "routing query failed", result.stderr)
             return
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertRegex(result.stderr, r"\A(label: [^\n]+\n)?\Z")
