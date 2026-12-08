@@ -1,6 +1,6 @@
 # Plugin token budget
 
-Status: draft; baseline measured 08/12/2026; targets set (baseline plus 10%)
+Status: draft; baseline measured 08/12/2026; targets set (baseline plus 10%); CI enforces the ceilings through `tests/test_token_budget.py`
 
 The 0.4.0 token pillar starts with this measurement. Its ceilings are this baseline plus 10% (see Targets), and CI enforces them. The baseline is the shipping tree at `21a5377d`, not the end state in [Advisor goal and verify](advisor-goal-and-verify.md). The pinned tree already lacks the removed skill names, still ships `checks`, and still ships the `navigator` agent. Its description contributes 64.25 on Claude Code.
 
@@ -136,7 +136,7 @@ One Codex headless code-review leg for an existing pull request. The coordinator
 | `delegate/references/host-template.md` | 3,798.25 | Conditional if the host config is missing |
 | `delegate/references/dispatch.md` | 1,603.5 | Conditional for quota fallback, parallel, heavy or interrupted work |
 | `delegate/references/parallel-dispatch.md` | 2,118.75 | Conditional for parallel dispatch and pool or slot handling |
-| `delegate/references/heavy-jobs.md` | 142.75 | Conditional for heavy jobs |
+| `delegate/references/heavy-jobs.md` | 349.5 | Conditional for heavy jobs |
 | `delegate/references/handover-after-an-interrupted-run.md` | 64.5 | Conditional for interruption |
 | `delegate/references/route-judgment.md` | 555.75 | Conditional for unresolved route judgment |
 | `delegate/references/coordinator-sessions.md` | 1,372 | Conditional for a spec run with one app session per task |
@@ -185,8 +185,8 @@ Full-file sizes from the shipped instruction surfaces (`skills/*/SKILL.md`, file
 
 ## Targets
 
-Each ceiling is this baseline plus 10% headroom (owner decision 08/12/2026). Raising a ceiling is a visible number change in the pull request that needs it.
+Each ceiling is this baseline plus 10% headroom (owner decision 08/12/2026). Raising a ceiling is a visible number change in the pull request that needs it. The baseline of `delegate/references/heavy-jobs.md` was re-measured after pull request 494 grew the file (09/12/2026), from 142.75 to 349.5, and its ceiling is now 384.45.
 
 ## CI follow-up
 
-Add `tests/test_token_budget.py`, reusing the character-count method of `tests/test_manifests.py`, where the character-count method already lives. Compare the scoped per-host startup, hook message and scenario counts against the ceilings using pinned synthetic fixtures and explicit conditional paths. Failure output should name the surface, measured count and limit. Do not turn an unverified host surface into a numeric assertion or use a live account to get a passing number.
+Done: `tests/test_token_budget.py` states each ceiling as a literal number next to its baseline. It covers the session-start rows and per-host subtotals, the hook messages in the table above, the three scenario totals and each conditional scenario file. It does not assert the unverified or not measurable surfaces listed above, Codex's silent tool events or the ten largest files. It measures the per-prompt and per-tool hook messages from their source constants, not at the sites that print them, so text a hook adds where it prints is not counted. The original follow-up: add `tests/test_token_budget.py`, reusing the character-count method of `tests/test_manifests.py`, where the character-count method already lives. Compare the scoped per-host startup, hook message and scenario counts against the ceilings using pinned synthetic fixtures and explicit conditional paths. Failure output should name the surface, measured count and limit. Do not turn an unverified host surface into a numeric assertion or use a live account to get a passing number.
