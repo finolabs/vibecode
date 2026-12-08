@@ -29,6 +29,7 @@ import sandbox_policy as sp
 DISPATCH = 'd20261203-101500-abcd'
 VERSION = '0.0.83'
 BYPASS = '--dangerously-bypass-approvals-and-sandbox'
+AGY_SKIP_PERMISSIONS = '--dangerously-skip-permissions'
 UNAVAILABLE = sp.UNAVAILABLE + '\n'
 SHIPPED_PLATFORMS = sp.PLATFORMS
 
@@ -635,6 +636,19 @@ class SharedSandboxTest(SandboxFixture):
         self.assertEqual(stable(self.policy()), before)
 
     # 5. Bypass flags
+
+    def test_skip_permissions_is_refused_outside_the_shared_sandbox(self):
+        command = (str(self.bin / 'agy'), '-p', 'a brief', AGY_SKIP_PERMISSIONS)
+        for family in delegate_env.FAMILIES:
+            with self.subTest(family=family):
+                self.assertEqual(self.run_wrapper(*command, family=family), (125, 'delegate_env: refused\n'))
+        self.assertEqual(self.rows('agent'), [])
+
+    def test_wrapped_antigravity_accepts_skip_permissions(self):
+        self.config()
+        command = (str(self.bin / 'agy'), '-p', 'a brief', AGY_SKIP_PERMISSIONS)
+        self.policy(*command, family='antigravity')
+        self.assertEqual(self.rows('agent')[-1]['argv'], list(command))
 
     def test_a_bypass_flag_is_refused_outside_the_shared_sandbox(self):
         settings, large, pipe = (self.base / name for name in ('settings.json', 'large.json', 'pipe.json'))

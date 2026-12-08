@@ -131,7 +131,7 @@ READ_DENIED = (
 TREE_LIMIT = 20000
 SYSTEM_GROUPS = {0, 1, 80}  # macOS: wheel, daemon and admin
 
-BYPASS = {'--dangerously-bypass-approvals-and-sandbox', '--yolo'}
+BYPASS = {'--dangerously-bypass-approvals-and-sandbox', '--dangerously-skip-permissions', '--yolo'}
 SHELLS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'}
 
 

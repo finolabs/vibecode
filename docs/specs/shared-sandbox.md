@@ -133,7 +133,7 @@ The policy file is generated per run in the data root's private state folder (ow
 | --- | --- | --- |
 | Codex | `codex exec --dangerously-bypass-approvals-and-sandbox ...` (no `-s`, no `--add-dir`, no network proxy override) | OpenAI API and ChatGPT sign-in hosts |
 | Claude Code | `claude -p ...` with its own Bash sandbox off for the run | Claude API host |
-| Antigravity CLI | `agy -p ...` without `--sandbox` and with its terminal sandbox off; its allow-rules still apply | Google API and sign-in hosts |
+| Antigravity CLI | `agy -p ...` without `--sandbox`, with its terminal sandbox off and with `--dangerously-skip-permissions` (owner decision, 07/12/2026) | Google API and sign-in hosts |
 | Antigravity desktop (`agybird`) | never wrapped: it drives a desktop app through `osascript`, which needs Apple Events. While the shared sandbox is on, only the exact command the user confirmed starts (E6) | none |
 
 `delegate_env.py` refuses a host-sandbox bypass flag in an argv for any run it has not wrapped (decision B2).
@@ -187,7 +187,7 @@ The launch forms, behind `delegate_env.py --family <family> --`:
 
 - Claude Code: `claude -p --model <id> --effort <effort> --settings '{"sandbox":{"enabled":false}}' --allowedTools <tools> --output-format json -- "<brief>"`.
 - Codex: `codex exec -m <model> -c model_reasoning_effort=<effort> --dangerously-bypass-approvals-and-sandbox -c features.network_proxy=false -C <worktree> -o <file> "<brief>"`, where the file lies in the data root's `logs/` or the worktree. No `-s`, no `--add-dir`, no proxy override.
-- Antigravity CLI: `agy -p "<brief>" --settings '{"enableTerminalSandbox": false}' --model <id> --mode accept-edits --output-format json --print-timeout <n>m`.
+- Antigravity CLI (recorded form before the 07/12/2026 decision): `agy -p "<brief>" --settings '{"enableTerminalSandbox": false}' --model <id> --mode accept-edits --output-format json --print-timeout <n>m`.
 
 What the runs needed beyond steps 2 and 3:
 
@@ -218,6 +218,8 @@ Known limits:
 ## G. `CLAUDE.md` text (approved by the owner, 02/12/2026; lands in the rule pull request)
 
 On 03/12/2026 the owner approved one change to the Policy line: it names the family's session, log and cache folders, as decision B8 does, where it first named only session folders. The same day the owner approved the Failure and Coverage lines as they stand below (decisions B4 and B10); they land with step 2. On 04/12/2026 the owner decided B11; its text is the last sentence of the Policy line. The same day the owner allowed `github.com` for a user who lists it (decision B7); that text is in the Rules it touches line of `CLAUDE.md`.
+
+The quotation below is historical. For the 07/12/2026 Antigravity permission rule, see the current **Host sandboxes** line in [CLAUDE.md](../../CLAUDE.md).
 
 > - Fourteenth scoped exception (owner decision, 02/12/2026; design in `docs/specs/shared-sandbox.md`): the opt-in shared sandbox in `delegate_env.py`.
 >   - **Opt-in.** It is off unless the user turned it on in `setup`, with a consent question of its own and a shown preview, recorded as `Shared sandbox: on` in `## Sandbox` of the canonical host config. If that cannot be resolved, it is off.
