@@ -1,5 +1,7 @@
 # Claude Code dispatch permissions
 
+Status: accepted; owner decision for 0.4.0; live Claude Code matching pending after merge.
+
 Owner decision, 08/12/2026, for 0.4.0. Claude Code's auto-mode classifier can deny a headless dispatch when it sees a sandbox bypass flag. The coordinator supplies that flag visibly. The wrapper starts the child inside `srt` or refuses the bypass. Setup offers a separate permission decision for users who want these runs to proceed without a prompt.
 
 ## Rule forms
