@@ -13,6 +13,7 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 - Usage metrics no longer list the removed skills; events recorded before keep their names and the dashboard still reads them.
 
 ### Changed
+- Unit-tier tests stop with exit 125 when their process group exceeds the sampled `Unit test memory ceiling GB` (default 2 GiB) or its resident memory cannot be read. Mixed-case `unittest discover` uses the heavy tier.
 - Targeted `python3 -m unittest` runs with one or two modules use the same [machine-wide lock](docs/specs/heavy-jobs.md) as heavy work, with a separate `Unit test memory minimum GB` (default 0.5 GiB). If the macOS sandbox blocks pressure, these runs require readable free memory and the existing swap-out window instead. Heavy jobs retain the 4 GiB default and require readable pressure on macOS. Load at the limit is allowed, and a running review or delegate is not a test blocker by itself.
 - A headless Antigravity run inside the shared sandbox passes `--dangerously-skip-permissions`, as a wrapped Codex run bypasses its approvals: the sandbox is the boundary, so a review or task no longer stops on a command its allow-rules deny. Never used outside the sandbox or on the desktop transport, and `delegate_env.py` refuses the flag for any run it has not wrapped.
 

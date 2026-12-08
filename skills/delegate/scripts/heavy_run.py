@@ -5,8 +5,8 @@
 allow a start, then runs the command and returns its exit status. On macOS the whole window before the start needs
 acceptable pressure (normal, or warning without low free memory) and swap-outs averaging at most the limit.
 An unreadable pressure or swap-out reading waits. Only a plain targeted unittest may substitute a readable,
-sufficient free-memory estimate for unreadable pressure, with the same swap-out window. Nothing is checked after the
-start: a running job is never stopped for crossing a limit. `status` reports whether the lock is
+sufficient free-memory estimate for unreadable pressure, with the same swap-out window. After admission its process group
+must stay within the sampled RSS ceiling (exit 125 on an over-limit or unreadable sample). `status` reports whether the lock is
 held. Exit 64: detached work refused; 75: the wait cap ended; 77: a pause is active (`pause.py`, checked at entry and
 again with the lock held; a missing, invalid or expired marker or any error means not paused); 78: the lock location
 is unsafe; 124: stopped after the maximum run time; 2: bad usage.
@@ -48,6 +48,7 @@ LOCK_NAME = 'heavy.lock'
 LABEL = re.compile(r'[A-Za-z0-9 ._-]{1,40}')
 CODE = re.compile(r'[A-Za-z0-9_-]{1,40}')
 DISPATCH = re.compile(r'[A-Za-z0-9-]{1,40}')
+POLL_SECONDS = 15
 PID_LIMIT = 2 ** 31
 PS_LIMIT = 256 * 1024
 PGREP_PIDS = 200
@@ -254,6 +255,58 @@ def bounded_output(argv):
             pass
         process.stdout.close()
         process.wait()
+
+
+def mac_group_rss_bytes(group):
+    """Read the launched group's RSS through macOS libproc, without launching ps inside the sandbox."""
+    import ctypes
+    import errno
+
+    # sys/proc_info.h: struct proc_taskinfo, returned by PROC_PIDTASKINFO.
+    class TaskInfo(ctypes.Structure):
+        _fields_ = [('virtual_bytes', ctypes.c_uint64), ('resident_bytes', ctypes.c_uint64),
+                    ('cpu_times', ctypes.c_uint64 * 4), ('task_counters', ctypes.c_int32 * 12)]
+
+    lib = ctypes.CDLL('/usr/lib/libproc.dylib', use_errno=True)
+    lib.proc_listpids.argtypes = (ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_int)
+    lib.proc_pidinfo.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int)
+    pids = (ctypes.c_int * (PGREP_PIDS + 1))()
+    deadline = time.monotonic() + 5
+    size = lib.proc_listpids(2, group, pids, ctypes.sizeof(pids))  # PROC_PGRP_ONLY, result in bytes
+    if size <= 0 or size >= ctypes.sizeof(pids) or size % ctypes.sizeof(ctypes.c_int):
+        return None  # denied, empty, or potentially truncated
+    info, total = TaskInfo(), None
+    for pid in pids[:size // ctypes.sizeof(ctypes.c_int)]:
+        if pid <= 0 or time.monotonic() >= deadline:
+            return None
+        ctypes.set_errno(0)
+        count = lib.proc_pidinfo(pid, 4, 0, ctypes.byref(info), ctypes.sizeof(info))
+        if count != ctypes.sizeof(info):
+            if count <= 0 and ctypes.get_errno() == errno.ESRCH:
+                continue  # this member exited after enumeration
+            return None
+        total = (total or 0) + info.resident_bytes
+    return total if time.monotonic() < deadline else None
+
+
+def group_rss_bytes(group):
+    """Collect one bounded numeric snapshot. An incomplete or unavailable reading is unknown."""
+    try:
+        if sys.platform == 'darwin':
+            return mac_group_rss_bytes(group)
+        listed = bounded_output([TOOLS['ps'], '-ax', '-o', 'pgid=', '-o', 'rss='])
+        if listed is None or listed[0] != 0:
+            return None
+        total = None
+        for line in listed[1].splitlines():
+            pgid, kib = map(int, line.split())
+            if kib < 0 or pgid < 0:
+                return None
+            if pgid == group:
+                total = (total or 0) + kib * 1024
+        return total
+    except (OSError, ValueError, ImportError, AttributeError, subprocess.SubprocessError):
+        return None
 
 
 def read_waiting_ps():
@@ -841,7 +894,9 @@ def run(args):
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, forward)
     limit = time.monotonic() + max_seconds
-    timed_out, kill_at, status = False, None, None
+    ceiling = config['unit_test_ceiling_gb'] * 2 ** 30 if unit_test else None
+    next_sample = started
+    stop_message, stop_code, kill_at, status = None, 124, None, None
     try:
         # One deadline covers the command and anything it left running in its process group.
         while True:
@@ -850,10 +905,26 @@ def run(args):
             if status is not None and not group_alive(child.pid):
                 break
             now = time.monotonic()
-            if not timed_out and now >= limit:
-                timed_out, kill_at = True, now + 10
+            if kill_at is None and now >= limit:
+                stop_message = 'heavy_run: stopped after the maximum run time'
+            elif kill_at is None and ceiling is not None and now >= next_sample:
+                rss = group_rss_bytes(child.pid)
+                now = time.monotonic()
+                next_sample = now + POLL_SECONDS
+                if rss is None:
+                    # A short job can finish while its group is being sampled.
+                    status = child.poll()
+                    if status is not None and not group_alive(child.pid):
+                        break
+                    stop_message = 'heavy_run: could not check Unit test memory ceiling GB'
+                elif rss > ceiling:
+                    stop_message = 'heavy_run: Unit test memory ceiling GB exceeded'
+                if stop_message:
+                    stop_code = 125
+            if stop_message and kill_at is None:
+                kill_at = now + 10
                 forward(signal.SIGTERM, None)
-            elif timed_out and now >= kill_at:
+            elif kill_at is not None and now >= kill_at:
                 forward(signal.SIGKILL, None)
                 if now >= kill_at + 10:
                     break
@@ -867,10 +938,10 @@ def run(args):
     finally:
         os.close(fd)
     ran = time.monotonic() - started
-    if timed_out:
-        print('heavy_run: stopped after the maximum run time', file=sys.stderr)
+    if stop_message:
+        print(stop_message, file=sys.stderr)
         record_job('ran', 'stopped', last_wait, waited, ran, queue)
-        return 124
+        return stop_code
     record_job('ran', 'ok' if status == 0 else 'failed', last_wait, waited, ran, queue)
     return status if status >= 0 else 128 - status
 
@@ -913,7 +984,7 @@ def status():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='heavy_run.py')
-    parser.add_argument('--poll', type=float, default=15.0, help=argparse.SUPPRESS)
+    parser.add_argument('--poll', type=float, default=POLL_SECONDS, help=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest='action', required=True)
     runner = sub.add_parser('run')
     runner.add_argument('--label', default='heavy job')

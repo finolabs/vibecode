@@ -311,6 +311,7 @@ class CheckupTest(unittest.TestCase):
             "Load limit": {"value": 25, "source": "built-in default"},
             "Memory minimum GB": {"value": 4, "source": "built-in default"},
             "Unit test memory minimum GB": {"value": 0.5, "source": "built-in default"},
+            "Unit test memory ceiling GB": {"value": 2, "source": "built-in default"},
             "Wait cap minutes": {"value": 40, "source": "built-in default"},
             "Rework limit": {"value": 2, "source": "built-in default"},
             "Fix-now cap": {"value": 5, "source": "built-in default"},
@@ -330,6 +331,7 @@ class CheckupTest(unittest.TestCase):
             "Load limit": {"value": 12, "source": "host config line 2"},
             "Memory minimum GB": {"value": 6.5, "source": "host config line 3"},
             "Unit test memory minimum GB": {"value": 1.25, "source": "host config line 7"},
+            "Unit test memory ceiling GB": {"value": 2, "source": "built-in default"},
             "Wait cap minutes": {"value": 21, "source": "host config line 4"},
             "Rework limit": {"value": 3, "source": "host config line 9"},
             "Fix-now cap": {"value": 4, "source": "host config line 10"},
@@ -342,6 +344,16 @@ class CheckupTest(unittest.TestCase):
             value = reading["value"]
             rendered = format(value, "g") if isinstance(value, (int, float)) else value
             self.assertIn(f"{name}={rendered} ({reading['source']})", text)
+
+    def test_duplicate_heavy_sections_keep_last_valid_floor_and_disable_load_guard(self):
+        self.write(self.home / ".finolabs/vibecode/host.md",
+                   "## Heavy jobs\n- Load guard: on\n- Unit test memory minimum GB: 1\n"
+                   "## Heavy jobs\n- Unit test memory minimum GB: 1.5\n- Unit test memory minimum GB: 99\n"
+                   "- Unit test memory ceiling GB: 3\n- Unit test memory ceiling GB: 5\n")
+        values = self.data()["limits"]["values"]
+        self.assertEqual(values["Unit test memory minimum GB"], {"value": 1.5, "source": "host config line 5"})
+        self.assertEqual(values["Load guard"], {"value": "off", "source": "built-in default"})
+        self.assertEqual(values["Unit test memory ceiling GB"], {"value": 3, "source": "host config line 7"})
 
     def test_load_guard_row_comes_from_the_dispatch_reader(self):
         # The doctor shows what delegate_env.py would do with the same text.

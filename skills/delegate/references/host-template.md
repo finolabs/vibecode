@@ -84,6 +84,7 @@ The parallel run limit, ledger name, task file and display label live in each re
 - Load limit: 25
 - Memory minimum GB: 4
 - Unit test memory minimum GB: 0.5
+- Unit test memory ceiling GB: 2
 - Memory window seconds: 60
 - Swap-out limit MB per second: 5
 - Wait cap minutes: 40

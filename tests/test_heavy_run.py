@@ -135,6 +135,56 @@ class HeavyRunTest(unittest.TestCase):
         self.assertEqual(code, 75)
         self.assertIn('memory minimum 4.0 GB', err)
 
+    def test_unit_ceiling_samples_group_rss_and_stops_surviving_workers(self):
+        command = ['python3', '-m', 'unittest', 'tests.some_module']
+        config = self.root / 'host.md'
+        config.write_text('## Heavy jobs\n- Unit test memory ceiling GB: 1\n')
+        config.chmod(0o600)
+        for argv, second, expected, message in (
+                (command, 2 ** 30 + 1, 125, 'heavy_run: Unit test memory ceiling GB exceeded'),
+                (command, None, 125, 'heavy_run: could not check Unit test memory ceiling GB'),
+                (['python3', 'build.py'], None, 0, '')):
+            with self.subTest(argv=argv, reading=second):
+                clock, signals, samples = [0], [], []
+                # The leader exits at t=1. A worker stays until SIGKILL, or until t=30 for a normal exit.
+                child = mock.Mock(pid=42)
+                child.poll.side_effect = lambda: 0 if clock[0] else None
+
+                def sleep(seconds):
+                    clock[0] += 1
+
+                def sample(group):
+                    self.assertEqual(group, child.pid)
+                    samples.append(clock[0])
+                    return 2 ** 30 if len(samples) == 1 else second
+
+                def alive(group):
+                    return clock[0] < 30 and not any(sig == signal.SIGKILL for _, _, sig in signals)
+
+                with mock.patch.object(heavy, 'resource_wait_kind', return_value=(None, None)), \
+                        mock.patch.object(heavy.time, 'monotonic', lambda: clock[0]), \
+                        mock.patch.object(heavy.time, 'sleep', sleep), mock.patch.object(heavy, 'group_alive', alive), \
+                        mock.patch.object(heavy.subprocess, 'Popen', return_value=child), \
+                        mock.patch.object(heavy, 'group_rss_bytes', sample), mock.patch.object(heavy.signal, 'signal'), \
+                        mock.patch.object(heavy.os, 'killpg', lambda g, sig: signals.append((clock[0], g, sig))):
+                    code, _, err = self.run_cli('run', '--', *argv)
+                self.assertEqual((code, err), (expected, message + '\n' if message else ''))
+                self.assertEqual(samples, [0, 15] if expected else [])
+                self.assertEqual(signals, [(15, 42, signal.SIGTERM), (25, 42, signal.SIGKILL)] if expected else [])
+                self.assertEqual(self.lock_path().read_bytes(), b'')
+
+    def test_finished_unit_group_keeps_its_status_when_it_disappears_during_a_sample(self):
+        child = mock.Mock(pid=42)
+        child.poll.side_effect = [None, 7]
+        with mock.patch.object(heavy, 'group_rss_bytes', return_value=None) as sample, \
+                mock.patch.object(heavy.subprocess, 'Popen', return_value=child), \
+                mock.patch.object(heavy, 'group_alive', return_value=False), mock.patch.object(heavy.signal, 'signal'), \
+                mock.patch.object(heavy.os, 'killpg') as send:
+            code, _, err = self.run_cli('run', '--', 'python3', '-m', 'unittest', 'tests.some_module')
+        self.assertEqual((code, err), (7, ''))
+        sample.assert_called_once_with(child.pid)
+        send.assert_not_called()
+
     def test_other_commands_do_not_use_the_unit_test_memory_tier(self):
         self.pressure = None
         for command in (('docker', 'compose', 'up'), ('python3', '-m', 'unittest'),
@@ -623,6 +673,47 @@ def routed_run(vm, pressure=None, memsize='17179869184\n', error=None):
             return subprocess.CompletedProcess(argv, 0, memsize, '')
         return subprocess.CompletedProcess(argv, 0, vm, '')
     return run
+
+
+class GroupMemoryTest(unittest.TestCase):
+    def test_linux_sums_only_members_and_rejects_incomplete_snapshots(self):
+        for snapshot, result in (
+                ((0, '81 1000000\n42 32\n42 64\n'), 96 * 1024),
+                ((0, '42 0\n'), 0), ((0, '81 3\n'), None),
+                ((0, '42 32\n42 -1\n'), None), ((1, '42 32\n'), None), (None, None)):
+            with self.subTest(snapshot=snapshot), mock.patch.object(heavy.sys, 'platform', 'linux'), \
+                    mock.patch.object(heavy, 'bounded_output', return_value=snapshot) as read:
+                self.assertEqual(heavy.group_rss_bytes(42), result)
+                read.assert_called_once_with([heavy.TOOLS['ps'], '-ax', '-o', 'pgid=', '-o', 'rss='])
+
+    def test_mac_reads_only_group_members_and_refuses_a_partial_or_denied_read(self):
+        import ctypes
+        api = mock.Mock()
+        group, workers = 42, {71: 30, 79: 50}
+
+        def list_pids(kind, group_id, pids, size):
+            self.assertEqual((kind, group_id), (2, group))
+            for index, pid in enumerate(workers):
+                pids[index] = pid
+            return len(workers) * ctypes.sizeof(ctypes.c_int)
+
+        def info(pid, flavor, arg, buffer, size):
+            self.assertEqual(flavor, 4)  # PROC_PIDTASKINFO
+            self.assertEqual(size, 96)
+            # The SDK places resident size in bytes immediately after virtual size.
+            ctypes.cast(buffer, ctypes.POINTER(ctypes.c_uint64))[1] = workers[pid]
+            return size
+
+        api.proc_listpids.side_effect = list_pids
+        api.proc_pidinfo.side_effect = info
+        with mock.patch.object(heavy.sys, 'platform', 'darwin'), mock.patch.object(ctypes, 'CDLL', return_value=api):
+            self.assertEqual(heavy.group_rss_bytes(group), 80)
+            api.proc_pidinfo.side_effect = PermissionError
+            self.assertIsNone(heavy.group_rss_bytes(group))
+            api.proc_pidinfo.reset_mock()
+            api.proc_listpids.side_effect = lambda kind, group_id, pids, size: size
+            self.assertIsNone(heavy.group_rss_bytes(group))
+            api.proc_pidinfo.assert_not_called()
 
 
 class MeasureTest(unittest.TestCase):

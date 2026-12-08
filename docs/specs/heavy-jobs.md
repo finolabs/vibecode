@@ -22,7 +22,7 @@ Two gaps caused it:
 - Test scope is a rule: run only the tests covering the changed code and its traced consumers, never batch more than two modules in one
   command. **Owner decision, 2026-12-08:** manual test runs use the wrapper, which holds the machine-wide lock
   and admits load at or below the one-minute limit. A running review or delegated run does not by itself block
-  admission. F2 tracks two direct entry points: stored light checks in `skills/checks/scripts/checks.py`
+  admission. F2 tracks stored light checks in `skills/checks/scripts/checks.py`
   (`run_light`) and the unittest examples in `CONTRIBUTING.md`. Both currently run outside the wrapper.
 - **Enforcement (owner, 2026-11-08):** script and rules, plus the opt-in `PreToolUse` gate on Claude Code (part D). The
   gate is the fifth scoped exception in `CLAUDE.md`, recorded in the same pull request as this spec, and no gate code
@@ -37,7 +37,7 @@ Two gaps caused it:
   poll for a 60-second window and swap-outs (`vm_stat`) averaging at most 5 MB/s over that window; the memory minimum
   rises to 4 GB; total swap used has no cutoff. An unreadable pressure or swap-out reading waits and restarts the window
   (the wait cap still ends the wait with exit 75); it never counts as a pass. Other platforms skip these two gates.
-  Nothing is watched after admission. Each value is a `## Heavy jobs` key.
+  These host-wide gates apply before admission. Each value is a `## Heavy jobs` key.
 - **Pressure update (0.3.5):** `warning` blocks a poll only when the free-memory reading is below `Memory minimum GB`.
   A `critical` reading always blocks. Acceptable pressure and the swap-out rate still have to meet the window.
   A wait that reaches its cap exits 75 with `no test ran:` and the gate that held the start.
@@ -46,8 +46,18 @@ Two gaps caused it:
   at most three decimal places). When macOS pressure is unreadable, only this form can instead use a readable
   free-memory estimate at or above its minimum at each such poll and the same swap-out window. This does not
   infer a pressure level. Critical pressure or unreadable free memory on macOS always blocks. Heavy jobs
-  still need readable pressure on macOS and use `Memory minimum GB`, default 4 GiB. The launcher cannot inspect module contents. Run modules
-  that start Docker, PostgreSQL, a browser or a build with a foreground script under the heavy gate instead.
+  still need readable pressure on macOS and use `Memory minimum GB`, default 4 GiB. Discovery in any letter case uses heavy admission.
+- **Unit-tier memory ceiling (2026-12-08):** runtime enforcement replaces the acknowledged limitation that a named
+  module can become a heavy suite. For each unit-tier launch, sample the resident bytes of the entire child process
+  group immediately and every 15 seconds, including workers left after the leader exits. Equality with
+  `Unit test memory ceiling GB` is allowed (default 2 GiB, accepted range 0.125–4 GiB in the canonical
+  `## Heavy jobs` section). Above it, send SIGTERM to the group, then SIGKILL if it survives 10 seconds. Report
+  `heavy_run: Unit test memory ceiling GB exceeded` once and exit 125. An unreadable or incomplete sample
+  while the group is live uses the same stop and exit with a fixed message naming the unreadable ceiling.
+  macOS queries group members through libproc (up to 200 members). Linux uses the wrapper's bounded `ps`
+  reader with only PGID and RSS columns (256 KiB). Both readers have a five-second sampling budget. The wrapper
+  stores no samples or command text. The ceiling acts on observed RSS. Peaks between samples can pass unseen.
+  Use the heavy tier for known database, Docker, browser or build workloads.
 
 ## A. The script (contract; mechanism is decided when the code is written)
 

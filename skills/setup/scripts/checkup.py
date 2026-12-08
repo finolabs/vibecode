@@ -1051,6 +1051,7 @@ def effective_limits(root):
             ("Load limit", "load", heavy, heavy_lines),
             ("Memory minimum GB", "memory_gb", heavy, heavy_lines),
             ("Unit test memory minimum GB", "unit_test_memory_gb", heavy, heavy_lines),
+            ("Unit test memory ceiling GB", "unit_test_ceiling_gb", heavy, heavy_lines),
             ("Wait cap minutes", "wait_minutes", heavy, heavy_lines),
             ("Rework limit", "Rework limit", reviews, review_lines),
             ("Fix-now cap", "Fix-now cap", reviews, review_lines),
