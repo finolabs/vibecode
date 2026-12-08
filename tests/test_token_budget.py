@@ -8,6 +8,8 @@ state, the session id line, the async project-progress notice, Codex's silent to
 """
 import ast
 import json
+import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -35,7 +37,25 @@ SUBTOTAL_CEILINGS = {
     "Antigravity session start": 2093.025,  # 1,902.75
 }
 
+# The startup hooks each row runs: (script, arguments, whether it must print text), and the rows each host's
+# manifest runs at session start. A manifest whose startup handlers differ from these fails the manifest test.
+STARTUP_HOOKS = {
+    "session_start.py stdout": ("session_start.py", (), True),
+    "update_check.py stdout": ("update_check.py", (), True),
+    "metrics_hook.py startup stdout (Claude Code)": ("metrics_hook.py", (), False),
+    "metrics_hook.py --host codex startup stdout": ("metrics_hook.py", ("--host", "codex"), False),
+    "proof_nudge.py start stdout (Claude Code)": ("proof_nudge.py", ("start",), False),
+}
+HOST_STARTUP = {
+    ".claude-plugin": ["session_start.py stdout", "update_check.py stdout",
+                       "metrics_hook.py startup stdout (Claude Code)", "proof_nudge.py start stdout (Claude Code)"],
+    ".codex-plugin": ["session_start.py stdout", "update_check.py stdout", "metrics_hook.py --host codex startup stdout"],
+    ".antigravity-plugin": [],
+}
+
 # Per-prompt and per-tool hooks: the largest fixed model-facing message (spec "Per-prompt and per-tool hooks").
+# Coverage limit: these are measured from the hooks' source constants, not from their emission sites, so text a
+# hook appends where it prints is not counted (spec "CI follow-up").
 HOOK_CEILINGS = {
     "compact_nudge.py (Claude Code prompt)": 81.95,          # 74.5
     "compact_nudge.py --host codex (Codex prompt)": 80.025,  # 72.75
@@ -167,13 +187,30 @@ def skill_file(relative):
     return size(frontmatter(path)[1]) if path.name == "SKILL.md" else size(path.read_text(encoding="utf-8"))
 
 
-def hook_stdout(script, *args):
-    with tempfile.TemporaryDirectory() as home:
+def required(name, items):
+    if not items:
+        raise AssertionError(f"{name}: none found")
+    return items
+
+
+def checkout_free_base(candidates=None):
+    """A temporary base with no .git entry in it or any parent, so session_start.py finds no checkout."""
+    for base in candidates or (tempfile.gettempdir(), "/tmp"):
+        path = Path(os.path.realpath(base))
+        if not any(os.path.lexists(folder / ".git") for folder in (path, *path.parents)):
+            return str(path)
+    raise AssertionError("no temporary folder outside a checkout")
+
+
+def hook_stdout(script, *args, expect_output=False):
+    with tempfile.TemporaryDirectory(dir=checkout_free_base()) as home:
         env = {"HOME": home, "PATH": "/usr/bin:/bin", "CLAUDE_PLUGIN_ROOT": str(ROOT)}
         done = subprocess.run([sys.executable, "-I", "-c", CHILD, home, str(SCRIPTS), str(SCRIPTS / script), *args],
                               input="{}", capture_output=True, text=True, env=env, cwd=home, timeout=30)
     if done.returncode != 0:
         raise AssertionError(f"{script} exited {done.returncode}")
+    if expect_output and not done.stdout.strip():
+        raise AssertionError(f"{script} printed nothing")
     return size(done.stdout)
 
 
@@ -193,18 +230,33 @@ def deny_reason(raw):
 
 def measure_startup():
     skills = [frontmatter(p)[0] for p in sorted(SKILLS.glob("*/SKILL.md"))]
-    agents = [frontmatter(p)[0] for p in sorted((ROOT / "agents").glob("*.md"))]
+    eligible = required("eligible skill descriptions",
+                        [head for head in skills if "\ndisable-model-invocation: true\n" not in head])
+    agents = required("agent files", [frontmatter(p)[0] for p in sorted((ROOT / "agents").glob("*.md"))])
+    rows = {row: hook_stdout(script, *args, expect_output=prints)
+            for row, (script, args, prints) in STARTUP_HOOKS.items()}
     return {
-        "model-invocable skill descriptions": sum(
-            size(description(head)) for head in skills if "\ndisable-model-invocation: true\n" not in head),
+        "model-invocable skill descriptions": sum(size(description(head)) for head in eligible),
         "native agent descriptions (Claude Code)": sum(size(description(head)) for head in agents),
-        "session_start.py stdout": hook_stdout("session_start.py"),
-        "update_check.py stdout": hook_stdout("update_check.py"),
-        "metrics_hook.py startup stdout (Claude Code)": hook_stdout("metrics_hook.py"),
-        "metrics_hook.py --host codex startup stdout": hook_stdout("metrics_hook.py", "--host", "codex"),
-        "proof_nudge.py start stdout (Claude Code)": hook_stdout("proof_nudge.py", "start"),
+        **rows,
         "rules/AGENTS.md (Antigravity)": size((ROOT / "rules/AGENTS.md").read_text(encoding="utf-8")),
     }
+
+
+def manifest_startup_calls(folder):
+    """(script, arguments) of every SessionStart handler a host manifest names."""
+    manifest = json.loads((ROOT / folder / "plugin.json").read_text(encoding="utf-8"))
+    if "hooks" not in manifest:
+        return set()
+    hooks = json.loads((ROOT / manifest["hooks"]).read_text(encoding="utf-8"))["hooks"]
+    calls = set()
+    for group in hooks.get("SessionStart", []):
+        for hook in group["hooks"]:
+            match = re.search(r'/scripts/([\w.]+\.py)"([^;]*)', hook["command"])
+            if not match:
+                raise AssertionError(f"{folder}: unreadable startup command")
+            calls.add((match[1], tuple(arg for arg in match[2].split() if ">" not in arg)))
+    return calls
 
 
 def subtotals(rows):
@@ -254,17 +306,37 @@ class TokenBudgetTest(unittest.TestCase):
         self.check(rows, STARTUP_CEILINGS)
         self.check(subtotals(rows), SUBTOTAL_CEILINGS)
 
+    def test_startup_handlers_match_the_host_manifests(self):
+        for folder, rows in HOST_STARTUP.items():
+            self.assertEqual(manifest_startup_calls(folder), {STARTUP_HOOKS[row][:2] for row in rows}, folder)
+
     def test_per_prompt_and_per_tool_hook_messages_stay_within_their_ceilings(self):
         self.check(measure_hooks(), HOOK_CEILINGS)
 
     def test_task_scenarios_stay_within_their_ceilings(self):
-        totals = {name: sum(skill_file(p) for p in paths) for name, (_, paths) in SCENARIOS.items()}
+        totals = {name: sum(skill_file(p) for p in required(name, paths)) for name, (_, paths) in SCENARIOS.items()}
         for name, (_, paths) in SCENARIOS.items():
             self.assertEqual(len(set(paths)), len(paths), f"{name}: a file is counted twice")
         self.check(totals, {name: limit for name, (limit, _) in SCENARIOS.items()})
 
     def test_conditional_scenario_files_stay_within_their_ceilings(self):
         self.check({p: skill_file(p) for p in CONDITIONAL_CEILINGS}, CONDITIONAL_CEILINGS)
+
+
+class GuardTest(unittest.TestCase):
+    def test_an_expected_hook_output_that_is_empty_fails(self):
+        with self.assertRaisesRegex(AssertionError, "printed nothing"):
+            hook_stdout("proof_nudge.py", "start", expect_output=True)
+
+    def test_an_empty_required_collection_fails(self):
+        with self.assertRaisesRegex(AssertionError, "agent files: none found"):
+            required("agent files", [])
+
+    def test_a_temporary_base_inside_a_checkout_is_refused(self):
+        with self.assertRaisesRegex(AssertionError, "outside a checkout"):
+            checkout_free_base([str(ROOT)])
+        base = Path(checkout_free_base())
+        self.assertFalse(any(os.path.lexists(folder / ".git") for folder in (base, *base.parents)))
 
 
 if __name__ == "__main__":
