@@ -793,6 +793,13 @@ class Checker:
             raise Refused("bad cell")
         covered = []
         for key, cell in cells.items():
+            if key == "holder" and row in ADVICE:
+                source = self.data.get("source") or {}
+                if not source.get("converted") or not source.get("legacy_digest"):
+                    raise Refused("bad source")
+                if cell is not None and (not isinstance(cell, str) or cell not in self.data["installs"]):
+                    raise Refused("unknown install")
+                continue
             span = parse_range(key, axis)
             if span is None:
                 raise Refused("level gap")
@@ -953,6 +960,8 @@ def thin_rows(data, text):
     for row, cells in data["rows"].items():
         axis = ROWS[row]
         for key in cells:
+            if key == "holder":
+                continue
             low, high = parse_range(key, axis)
             levels = [None] if axis is None else range(low, high + 1)
             thin = False
@@ -964,7 +973,8 @@ def thin_rows(data, text):
                 types = [None] + list(TYPES) if row.startswith("implement.") else [None]
                 for work_type in types:
                     for phase, items, _ in configured_phases(ctx, row, level or 1, work_type, ui=False):
-                        if len([c for c in items if not c.drop]) < 2:
+                        live = [c.key() for c in items if not c.drop]
+                        if len(set(live) if converted_advice(ctx, row) else live) < 2:
                             thin = True
             if thin:
                 found.append(f"{row} {key}")
@@ -996,18 +1006,16 @@ def source_state(text, raw, today=None, unsafe=False, refused=None):
     """Part E7 over one snapshot. `raw` is the file's bytes or None when there is no file; `refused` the class
     `read_snapshot` gave a file it would not read (`unsafe` is `refused="unsafe file"`)."""
     refused = refused or ("unsafe file" if unsafe else None)
-    parsed = am.parse(text or "")
-    present = parsed.state != "absent"
     if raw is None and not refused:
-        return Source("legacy" if present else "none")
+        return Source("legacy" if am.parse(text or "").state != "absent" else "none")
     # Part E7: a rejected file falls back only to a legacy section the legacy reader can route from; anything else is
     # an explicit no-route, never the strength table.
-    section = config.usable(parsed)
     try:
         if refused:
             raise Refused(refused)
         data, thin = check(raw, text, today)
     except Refused as refused:
+        section = config.usable(am.parse(text or ""))
         cls = refused.args[0]
         if cls == "unsupported":
             note = "matrix written by a newer version" if section else \
@@ -1015,7 +1023,8 @@ def source_state(text, raw, today=None, unsafe=False, refused=None):
             return Source("unsupported", note=note, legacy=section)
         note = f"matrix invalid: {cls}" if section else f"matrix invalid: {cls}; no route, run /setup delegation"
         return Source("invalid", note=note, cls=cls, legacy=section)
-    if present and (data.get("source") or {}).get("legacy_digest") != legacy_digest(text):
+    digest = legacy_digest(text)
+    if digest is not None and (data.get("source") or {}).get("legacy_digest") != digest:
         return Source("legacy-newer", note="matrix stale: the assignment matrix changed after conversion", thin=thin)
     return Source("matrix", data, raw, thin=thin)
 
@@ -1201,8 +1210,7 @@ def cell_list(ctx, row, level, work_type, cell):
 
 
 def within_level(ctx, level, cands, drops):
-    """`mechanical` at level 5 (owner decision 08/12/2026, answer 34): the level-4 cell gives models and efforts, and
-    every candidate's members, explicit cells included, are checked against the real level, as `run_choice.py` does."""
+    """Filter each candidate's members at the requested pick level, including members of explicit cells."""
     kept, drops = [], list(drops)
     for cand in cands:
         members = []
@@ -1367,6 +1375,43 @@ def named_first(ctx, row, level, cands):
     return mine + [cand for cand in cands if cand.install != named]
 
 
+def converted_advice(ctx, row):
+    return row in ADVICE and "holder" in ctx.data["rows"].get(row, {})
+
+
+def converted_advice_list(ctx, row, level, cands, drops):
+    """Build the configured stages from the converted cell, before reachability, quota or lease filters."""
+    holder = ctx.data["rows"][row]["holder"]
+    choose = row == "advisor.choose"
+    primary = {m: cand for cand in cands if not cand.when for m in cand.members}
+
+    def direct(install, stage):
+        cand = primary.get(install)
+        if cand is not None:
+            cand = cand.clone(install=install, pool=None, members=[install])
+        else:
+            family = family_of(install)
+            model, effort = choose_tuple(family, level) if choose else (
+                legacy_cell(family, "advisor", None, level) or ("default", "none"))
+            cand = Cand(install, model=model, effort=effort, pin="default")
+        cand.why.append(stage)
+        return cand
+
+    before = [direct(ctx.named, "named")] if ctx.named else []
+    if holder and holder != ctx.named:
+        before.append(direct(holder, "holder"))
+    contrast = [direct(family, "contrast") for family in contrast_installs(ctx.text, ctx.coordinator)
+                if family not in (holder, ctx.named)]
+    if choose:
+        return before + contrast, []
+    picks, drops = within_level(ctx, level, cands, drops)
+    order = list(ctx.data["installs"])
+    picks.sort(key=lambda cand: order.index(cand.members[0]))
+    for cand in picks:
+        cand.why.append("pick")
+    return before + picks + contrast, drops
+
+
 def expand_list(ctx, row, level, work_type, ui, cell=False, first=True):
     """Steps 1 and 3 to 5 for one list: (candidates with product-rule drops set, level drops, type fallback)."""
     if cell is False:
@@ -1388,7 +1433,9 @@ def expand_list(ctx, row, level, work_type, ui, cell=False, first=True):
         if not cands:
             cands, drops, notes = cell_list(ctx, row, level, None, cell)
             fallback = True
-    if row in ADVICE:
+    if converted_advice(ctx, row):
+        cands, drops = converted_advice_list(ctx, row, level, cands, drops)
+    elif row in ADVICE:
         cands = named_first(ctx, row, level, cands)
         cands = cands + tail(ctx, row, level, cands)
     for cand in cands:
@@ -1462,7 +1509,7 @@ def member_drop(ctx, row, cand, member, first_explicit):
         named = row == "advisor" and "named" in cand.why
         if ctx.coordinator and family == ctx.coordinator and not named:
             return "coordinator family"
-    if row.startswith("review.") and ctx.authors:
+    if row and row.startswith("review.") and ctx.authors:
         if mfamily == "unknown":
             return "family unknown"
         hit = {family, mfamily} & set(ctx.authors)
@@ -1554,6 +1601,30 @@ def dispatch(ctx, row, cands):
         for member in ready:
             runnable.append((cand, member, False))
     return runnable, drops
+
+
+def dispatch_advice(ctx, row, cands, level_drops):
+    """J2: preserve each stage's drops, including a pick drop for an install already tried directly."""
+    if row == "advisor.choose":
+        return dispatch(ctx, row, cands)
+    before = [cand for cand in cands if "named" in cand.why or "holder" in cand.why]
+    seen = {cand.install for cand in before}
+    runnable, drops = dispatch(ctx, row, before)
+    picks = [cand for cand in cands if "pick" in cand.why]
+    # The independent pick sees levels, reach and quota. Only its surviving lines enter the advice family filter.
+    picked, pick_drops = dispatch(ctx, None, picks)
+    for cand, member, fell_back in picked:
+        if member in seen:
+            continue
+        seen.add(member)
+        if family_of(member) == ctx.coordinator:
+            drops.append((member, "coordinator family"))
+        else:
+            runnable.append((cand, member, fell_back))
+    drops += install_order(ctx, level_drops + pick_drops)
+    contrast = [cand for cand in cands if "contrast" in cand.why and cand.install not in seen]
+    more, contrast_drops = dispatch(ctx, row, contrast)
+    return runnable + more, drops + contrast_drops
 
 
 def entry_of(cand, member, phase, step, fell_back=False, data=None):
@@ -1859,7 +1930,7 @@ def legacy_advice(ctx, row, level, retry=False, reach=True):
         entries.append(Entry(install, model, effort, why, reason, "explicit" if pinned else "default"))
     note = "matrix invalid" if matrix.state != "absent" and not usable else None
     if row == "committee":
-        return committee_legacy(ctx, level, entries, drops, note, retry)
+        return default_seats(ctx, level, entries, retry), drops, note
     return entries, drops, note
 
 
@@ -1871,7 +1942,7 @@ def coordinator_seat(family, level):
     return model, "high" if seat == "frontier" else "medium"
 
 
-def committee_legacy(ctx, level, others, drops, note, retry=False):
+def default_seats(ctx, level, others, retry=False):
     """`committee.md` "Composition": the coordinator's-family seat, the first eligible other-family pick of the advisor
     order (the next one takes the seat when it is filtered), and with `--third` one contrast family neither seated
     member has. Only seated members are printed (part E3a)."""
@@ -1896,15 +1967,27 @@ def committee_legacy(ctx, level, others, drops, note, retry=False):
             model, effort, why, reason = legacy_choice(family, None, "advisor", level, None, retry)
             if family in ctx.unreached or quota_drop(ctx.lines, family, model):
                 continue
+            if ctx.state == "matrix":
+                base = base_model(family, model)
+                if out_reason(ctx, family, base, effort) or not serves(ctx.data, family, base, effort, ctx.allowed):
+                    continue
             entry = Entry(family, model, effort, f"third,contrast,{why}", reason)
             entry.seat = "third"
             entries.append(entry)
             break
-    return entries, drops, note
+    return entries
 
 
 def matrix_committee(ctx, level):
     _, cell = row_cell(ctx.data, "committee", 0)
+    if cell is None and converted_advice(ctx, "advisor"):
+        phases, drops = matrix_answer(ctx, "advisor", level)
+        entries = default_seats(ctx, level, phases[0][1])
+        for entry in entries:
+            if entry.seat == "coordinator":
+                entry.step = "run.c0.m0.e0"
+                entry.why = "default-row,coordinator-seat"
+        return entries, drops
     coordinator = ctx.coordinator
     entries, drops = [], []
     if cell is None:
@@ -1969,7 +2052,7 @@ def matrix_committee(ctx, level):
             entry.seat = "third"
             entries.append(entry)
             break
-    return entries, drops
+    return entries, dedupe_drops(drops)
 
 
 def resolve_lines(ctx, source, row, level, work_type=None, ui=False, retry_from=None):
@@ -2002,8 +2085,8 @@ def resolve_lines(ctx, source, row, level, work_type=None, ui=False, retry_from=
         entries, drops = matrix_committee(ctx, level)
         if not any(e.seat == "other" for e in entries):
             return head + ["committee unavailable: one family"] + [format_entry(e) for e in entries] + \
-                [f"drop {i}: {r}" for i, r in dedupe_drops(drops)]
-        return head + [format_entry(e) for e in entries] + [f"drop {i}: {r}" for i, r in dedupe_drops(drops)]
+                [f"drop {i}: {r}" for i, r in drops]
+        return head + [format_entry(e) for e in entries] + [f"drop {i}: {r}" for i, r in drops]
     if row != "image" and ROWS[row] is not None and level is None:
         raise ValueError("level")
     level = level or 1
@@ -2024,9 +2107,16 @@ def matrix_answer(ctx, row, level, work_type=None, ui=False):
     body, drops = [], []
     under_lease = ctx.lease_hosts is not None
     out_tiers = [tier_of(family_of(i), m) for _, i, m in ctx.outs]
+    staged = False
     for phase, cands, level_drops in configured_phases(ctx, row, level, work_type, ui):
-        runnable, more = dispatch(ctx, row, cands)
-        drops += level_drops + more
+        phase_row = "advisor" if phase == "check" else row
+        if converted_advice(ctx, phase_row):
+            runnable, phase_drops = dispatch_advice(ctx, phase_row, cands, level_drops)
+            staged = True
+        else:
+            runnable, more = dispatch(ctx, row, cands)
+            phase_drops = install_order(ctx, dedupe_drops(level_drops + more))
+        drops += phase_drops
         steps = step_ids(ctx, row, level, phase, cands)
         entries, seen = [], {}
         for cand, member, fell_back in runnable:
@@ -2044,20 +2134,26 @@ def matrix_answer(ctx, row, level, work_type=None, ui=False):
                 if tier and any(t and TIERS.index(tier) > TIERS.index(t) for t in out_tiers):
                     entry.needs_yes = True
             entries.append(entry)
-        body.append((phase, entries, install_order(ctx, dedupe_drops(level_drops + more))))
-    return body, install_order(ctx, dedupe_drops(drops))
+        body.append((phase, entries, phase_drops))
+    return body, drops if staged else install_order(ctx, dedupe_drops(drops))
 
 
 def configured_entries(ctx, source, row, level, work_type=None, ui=False):
     """`configured`: (entries, drops) before the dispatch filters."""
     if source.state == "matrix":
+        configured_row = row
         if row == "committee":
-            phases = [("run",) + (build_cands(ctx, (row_cell(ctx.data, "committee", 0)[1] or {}).get("seats", []))
-                                  or configured_phases(ctx, "advisor", level, None, False)[0][1], [])]
+            _, cell = row_cell(ctx.data, row, 0)
+            if cell is None:
+                configured_row = "advisor"
+        if configured_row == "committee":
+            phases = [("run", build_cands(ctx, cell["seats"]), [])]
         else:
-            phases = configured_phases(ctx, row, level, work_type, ui)
+            phases = configured_phases(ctx, configured_row, level, work_type, ui)
         entries, drops = [], []
         for phase, cands, level_drops in phases:
+            staged = converted_advice(ctx, "advisor" if phase == "check" else configured_row)
+            seen = set()
             drops += level_drops
             live = [c for c in cands if c.drop is None]
             steps = step_ids(ctx, row, level, phase, cands) if row != "committee" else {}
@@ -2068,6 +2164,11 @@ def configured_entries(ctx, source, row, level, work_type=None, ui=False):
                 step = steps.get((cand.install or cand.pool, cand.model, cand.effort),
                                  f"{phase}.c{live.index(cand) + 1}.m0.e0")
                 for member in cand.members:
+                    if staged:
+                        key = (member, cand.model, cand.effort)
+                        if key in seen:
+                            continue
+                        seen.add(key)
                     entries.append(entry_of(cand, member, phase, step, data=ctx.data))
         return entries, dedupe_drops(drops)
     plain = Context(ctx.text, None, source.state, ctx.coordinator, (), dict, ctx.lease_hosts, None, ctx.named,
@@ -2252,12 +2353,17 @@ def convert_legacy(text, today=None):
             if name != holder:
                 if work_type is not None and work_type not in entry["works"]:
                     continue
-                if not entry["levels"][0] <= level <= entry["levels"][1]:
+                # Direct ordinary advice reads the primary pin even outside the line's pick levels.
+                if not within(entry, level) and not (kind == "advisor" and
+                                                      am.choose_model(entry, kind, work_type, level)[0]):
                     continue
             pool = member_pool.get(name)
             if pool in seen_pools:
                 continue
-            for run in legacy_options(name, entry, kind, level, work_type):
+            options = legacy_options(name, entry, kind, level, work_type)
+            if kind == "advisor" and not within(entry, level):
+                options = options[:1]  # Only direct attempts can reach this line, and they take its primary.
+            for run in options:
                 item = candidate_of(run, not run.pinned)
                 if pool:
                     seen_pools.add(pool)
@@ -2268,7 +2374,7 @@ def convert_legacy(text, today=None):
 
     def pinned(kind, level, work_type=None):
         for name, entry in matrix.agents.items():
-            if not entry["levels"][0] <= level <= entry["levels"][1]:
+            if kind != "advisor" and not within(entry, level):
                 continue
             if work_type is not None and work_type not in entry["works"]:
                 continue
@@ -2311,7 +2417,7 @@ def convert_legacy(text, today=None):
             if implement and level == 5:
                 cell = {"plan": True, "run": cell}
             cells[level] = cell
-        if all(cell == {"default": True} for cell in cells.values()):
+        if row != "advisor" and all(cell == {"default": True} for cell in cells.values()):
             continue
         merged, start = {}, None
         levels = sorted(cells)
@@ -2323,6 +2429,8 @@ def convert_legacy(text, today=None):
                 merged[str(start) if start == level else f"{start}-{level}"] = cells[level]
                 start = None
         rows[row] = merged
+        if row == "advisor":
+            merged["holder"] = holder
     # Part J2, owner decision 08/12/2026 (answer 34): the resolver answers `mechanical` level 5 from the level-4 cell
     # filtered by the installs' real levels; a section whose level-5 answer that does not reproduce is not converted.
     # With no pin at level 4 the level-4 cell is the default one, which the resolver reads at the real level 5; only a
@@ -2338,7 +2446,7 @@ def convert_legacy(text, today=None):
     if changed:
         problems.append("not converted: mechanical level 5")
     holder = matrix.roles.get("advisor")
-    choose = {}
+    choose = {"holder": holder}
     for level in range(1, 6):
         items = []
         order = ([holder] if holder else []) + [family for family in FAMILY_ORDER
@@ -2357,11 +2465,8 @@ def convert_legacy(text, today=None):
             if pin:
                 item["pin"] = "default"
             items.append(item)
-        if holder is None and not items:
-            continue
-        choose[str(level)] = items
-    if choose and len(choose) == 5:
-        rows["advisor.choose"] = choose
+        choose[str(level)] = items or {"default": True}
+    rows["advisor.choose"] = choose
     data = {"schema": SCHEMA, "consent": matrix.date, "source": {"legacy_digest": legacy_digest(text),
                                                                    "converted": today.isoformat()},
             "installs": installs, "pools": pools, "rows": rows}

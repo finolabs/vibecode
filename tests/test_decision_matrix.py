@@ -202,6 +202,14 @@ class SchemaRefusals(unittest.TestCase):
         data["rows"]["implement.fix"]["1-4"][1]["when"] = "then"
         self.assertEqual(self.refused(data), "when misplaced")
 
+    def test_holder_requires_a_converted_advice_row(self):
+        for row in ("advisor", "advisor.choose"):
+            for holder in ("codexalt", None):
+                data = base()
+                data["rows"][row] = {"holder": holder, "1-5": {"default": True}}
+                with self.subTest(row=row, holder=holder):
+                    self.assertEqual(self.refused(data), "bad source")
+
     def test_newer_schema_is_unsupported_not_invalid(self):
         data = base()
         data["schema"] = 2
@@ -1464,6 +1472,28 @@ class AdvisorParity(unittest.TestCase):
         for row in ("advisor", "advisor.choose"):
             self.three(ADVICE_HOST, row, 3, ("codex", "gpt-6.2-sol", "medium"))
 
+    def test_advice_after_removing_the_legacy_section(self):
+        for role in ("; roles advisor", ""):
+            text = host(["claude: levels 1-5", "codex: levels 2-2; model gpt-6.2-sol",
+                         "antigravity: levels 1-5" + role, "claudealt: levels 1-4"])
+            converted = self.converted(text)
+            without_section = text.split("## Assignment matrix")[0]
+            for row in ("advisor", "advisor.choose", "committee"):
+                self.assertEqual(converted["rows"]["advisor" if row == "committee" else row]["holder"],
+                                 "antigravity" if role else None)
+                for quota in ([], [reading("antigravity", "default", five=0)]):
+                    kwargs = dict(named="claudealt", lease={"codex"}, third=True, quota=quota)
+                    expected_entries, expected_drops, _ = resolver_advice(text, row, 1, **kwargs)
+                    with mock.patch.object(am, "parse", side_effect=AssertionError("read legacy assignments")):
+                        entries, drops, lines = resolver_advice(without_section, row, 1, data=converted, today=TODAY,
+                                                               **kwargs)
+                    with self.subTest(row=row, holder=bool(role), out=bool(quota)):
+                        self.assertTrue(lines[0].startswith("runnable source=matrix "), lines)
+                        self.assertEqual(entries, expected_entries)
+                        self.assertEqual(drops, expected_drops)
+                        if row == "advisor":
+                            self.assertIn(["codex", "gpt-6.2-sol", "medium", False], entries)
+
     def test_holder_ineligible_by_family_lease_and_quota(self):
         own = host(["claude: levels 1-5; roles advisor", "antigravity: levels 1-5", "codex: levels 1-5"])
         base = self.three(own, "advisor", 3, ("antigravity", "gemini-4-neon-medium", "medium"))
@@ -1532,6 +1562,15 @@ class AdvisorParity(unittest.TestCase):
         data["rows"]["implement.fix"]["5"]["run"][1] = C("codex", "gpt-6.2-astra", "medium")
         entries, _, lines = resolver_advice(text, "advisor.choose", 1, data=data, today=TODAY)
         self.assertEqual(entries, [["codex", "gpt-6.2-sol", "medium", False]], lines)
+
+    def test_replacing_a_converted_choose_row_restores_configured_order(self):
+        data = self.converted(ADVICE_HOST)
+        data["rows"]["advisor.choose"] = {"1-5": [C("claude", "claude-sonnet-5-5", "medium"),
+                                                  C("antigravity", "gemini-4-neon", "medium"),
+                                                  C("codex", "gpt-6.2-sol", "medium")]}
+        entries, drops, _ = resolver_advice(ADVICE_HOST, "advisor.choose", 3, data=data, today=TODAY)
+        self.assertEqual([entry[0] for entry in entries], ["antigravity", "codex"])
+        self.assertEqual(drops, [["claude", "coordinator family"]])
 
     def test_committee(self):
         base = self.three(ADVICE_HOST, "committee", 3)
