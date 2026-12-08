@@ -33,7 +33,7 @@ The following pull requests have merged into `origin/main` since v0.3.7:
 
 ## Pillars
 
-The release is structured around five required pillars (owner decision 08/12/2026: Pillar D ships in 0.4.0; owner decision 08/12/2026: Pillar E ships in 0.4.0).
+The release is structured around six required pillars (owner decision 08/12/2026: Pillar D ships in 0.4.0; owner decision 08/12/2026: Pillar E ships in 0.4.0).
 
 ### A. Decision matrix (the release's main change)
 
@@ -144,9 +144,20 @@ Machine-read configuration moves out of the canonical `host.md` into one schema-
 - [ ] Implementation checks: every item in `docs/specs/settings-file.md` part 13 ("Implementation checks") is closed by the pull request it names, with the test it names.
   - *Checked by:* the review gate on that pull request.
 
+### F. Route by exact coordinator install
+
+Owner decision, 08/12/2026. Only the coordinator's exact install is its own host. Match both family and install: the default if the session sets no config folder, otherwise the install whose recorded Claude config folder or Codex home matches the session's. Every other install, including a named install of the coordinator's own family, is a dispatch: run `ledger.py start` with the picked agent, install and model, then run `delegate_env.py` for that install.
+
+`route_pick.py pick` appends `self` only to the matching candidate line. `--coordinator-install <label>` names a non-default coordinator install explicitly. Omit it for the coordinator family's default install. The picker does not read environment variables to infer the install, and no other line or candidate ordering changes.
+
+#### Acceptance criteria
+
+- [ ] With synthetic default and named installs, the picker marks only the exact coordinator install and moves the marker when the flag changes it. Tests verify the rest of the output stays byte-for-byte the same (`tests/test_route_pick.py`).
+- [ ] The delegate contracts and help distinguish keeping work from dispatching to a different install of the same family.
+
 ## Completion
 
-There is no scope freeze date (owner decision 08/12/2026, answering O3). 0.4.0 ships when all five pillars meet every acceptance criterion; no pillar ships in part. New work found on the way goes to the next release.
+There is no scope freeze date (owner decision 08/12/2026, answering O3). 0.4.0 ships when all six pillars meet every acceptance criterion; no pillar ships in part. New work found on the way goes to the next release.
 
 ## Plan
 
