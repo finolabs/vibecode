@@ -3,6 +3,10 @@
 import argparse
 from contextlib import ExitStack, contextmanager
 from datetime import datetime
+try:
+    import fcntl
+except ImportError:
+    raise ImportError("finolabs-vibecode needs POSIX file APIs (pwd, fcntl) and supports macOS and Linux; on Windows run it under WSL.") from None
 import hashlib
 import json
 import math
@@ -18,7 +22,6 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compaction_bands
 import data_root as dr
-import fcntl
 from load_guard_config import LIMIT as HOST_LIMIT, heavy_jobs
 
 try:
