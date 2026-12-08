@@ -162,12 +162,15 @@ class AutoGateHookTest(unittest.TestCase):
                 self.assertFalse(self.folder.exists())
 
     def test_unsafe_canonical_config_allows_without_state(self):
+        # Give the dispatch a readable, matrix-free routing input. The hook and
+        # both writers still read the real fixture when deciding auto-gate state.
+        routing_setup = "import route_pick\nroute_pick.host_text = lambda: ''"
         for data in (b"x" * 262145, b"\xff", b"## Auto gate\non\n## Auto gate\non\n"):
             with self.subTest(data=data[:20]):
                 self.config.write_bytes(data)
                 self.assertEqual(self.run_hook(), "")
                 self.run_writer("keep")
-                self.run_writer("implement")
+                self.run_writer("implement", setup=routing_setup)
                 self.assertFalse(self.folder.exists())
         self.config.unlink()
         target = self.home / "target.md"

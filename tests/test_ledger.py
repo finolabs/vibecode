@@ -182,7 +182,8 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertFalse(self.path.exists())
 
-    def test_missing_mode_script_fails_open(self):
+    def test_missing_route_script_refuses_before_write(self):
+        """The 08/12/2026 owner decision (routing from code) requires a routing result before any write."""
         self.set_mode("manual")
         scripts = Path(self.dir.name) / "scripts"
         scripts.mkdir()
@@ -190,8 +191,11 @@ class LedgerTest(unittest.TestCase):
             shutil.copy(LEDGER.parent / name, scripts / name)
         result = subprocess.run([sys.executable, "-I", str(scripts / "ledger.py"), *START],
                                 capture_output=True, text=True, env=self.env)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(self.records()), 1)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "ledger: refused: routing query failed; rerun route_pick.py before dispatching\n")
+        self.assertFalse(self.path.exists())
+        self.assertFalse((self.path.parent / "state").exists())
 
     def test_the_five_grades_are_accepted_and_an_ultra_hard_run_is_summarised(self):
         ids = {}
