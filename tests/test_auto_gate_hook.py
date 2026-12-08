@@ -139,6 +139,8 @@ class AutoGateHookTest(unittest.TestCase):
         payloads = ["", "{", "[]", "null", "{}", "x" * 65537,
                     '{"tool_name":"Write"}', '{"tool_name":"Write","cwd":7}']
         payloads += [json.dumps({"tool_name": t, "cwd": str(self.repo)}) for t in ("Read", "Bash", "Glob")]
+        payloads += [json.dumps({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": c}})
+                     for c in (7, None, ["git", "worktree", "add", "p"])]
         for payload in payloads:
             with self.subTest(payload=payload[:60]):
                 self.assertEqual(self.run_hook(payload), "")
@@ -333,11 +335,122 @@ auto_gate.fcntl.flock = contend
             proc.stdout.close()
             proc.stderr.close()
 
+    def bash(self, command):
+        return json.dumps({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": command}})
+
+    def assert_no_command_text(self, command):
+        for path in self.home.rglob("*"):
+            if path.is_file() and not path.is_symlink():
+                self.assertNotIn(command.encode(), path.read_bytes(), path)
+
+    def test_bash_start_of_work_denies_once(self):
+        for command in ("git worktree add -b x p", "cd r && git switch -c x", "git checkout -B x",
+                        "git switch --create x; git status", "cd 'r' && git checkout -b feature/x -- ;"):
+            with self.subTest(command=command):
+                self.state.unlink(missing_ok=True)
+                self.assert_deny(self.run_hook(self.bash(command)))
+                self.assertEqual(self.run_hook(self.bash(command)), "")
+                self.assertEqual(self.run_hook(), "")
+                self.assert_no_command_text(command)
+
+    def test_bash_other_commands_allow_without_state(self):
+        for command in ("git -C r worktree add p", "sh -c 'git checkout -b x'", "git status", "echo git worktree add",
+                        "git worktree list", "git switch main", "git checkout -- -b", "git checkout x -- -b",
+                        "eval git checkout -b x", "A=b git checkout -b x", "$GIT checkout -b x",
+                        "(git checkout -b x)", "git checkout -b x | cat", "git checkout -b x || true",
+                        "git checkout -b x 2>&1", "git checkout -b x &", "git checkout -b $(date)",
+                        "git checkout -b `date`", "git status\ngit checkout -b x", "git checkout -b 'x",
+                        "&& git checkout -b x", "git status ;; git checkout -b x", "git checkout -b x # c",
+                        "/usr/bin/git checkout -b x", "git wt add p", 'echo "&&" git checkout -b x',
+                        "git checkout -b x\\ y", ""):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_hook(self.bash(command)), "")
+                self.assertFalse(self.folder.exists())
+
+    def test_bash_start_allows_when_gate_off(self):
+        command = self.bash("git worktree add -b x p")
+        self.config.write_text("## Delegation mode\nauto\n## Auto gate\noff\n")
+        self.assertEqual(self.run_hook(command), "")
+        self.config.write_text("## Delegation mode\nauto\n## Auto gate\non\n")
+        self.env["FNL_AUTO_GATE"] = "off"
+        self.assertEqual(self.run_hook(command), "")
+        self.assertFalse(self.folder.exists())
+
+    def test_bash_start_after_file_write_denial_allows(self):
+        self.assert_deny(self.run_hook())
+        self.assertEqual(self.run_hook(self.bash("git worktree add -b x p")), "")
+
+    def routed_config(self, first):
+        from tests.test_route_pick import MACHINE
+        lines = {"codex": "- codex: levels 1-5", "claude": "- claude: levels 1-5"}
+        other = "claude" if first == "codex" else "codex"
+        self.config.write_text("## Delegation mode\nauto\n## Auto gate\non\n\n" + MACHINE + "## Assignment matrix\n\n"
+                               "- Consent: yes (2026-11-09)\n- Judge: host\n" + lines[first] + "\n" + lines[other] + "\n\n")
+
+    def keep(self, *args, setup=""):
+        folder = ROOT / "skills/delegate/scripts"
+        setup = 'sys.path.insert(0, ' + repr(str(folder)) + ')\n' + setup
+        return subprocess.run([sys.executable, "-I", "-c", BOOT.format(setup=setup), str(self.home),
+                               str(folder / "record.py"), "keep", "--tasks", "1", "--level", "2", *args],
+                              cwd=self.repo, env=self.env, capture_output=True, text=True, timeout=5)
+
+    def test_keep_against_another_family_route_is_refused(self):
+        self.routed_config("codex")
+        for reason in ("hard-grade", "brief-costs-more", "no-delegate", "user-choice"):
+            with self.subTest(reason=reason):
+                result = self.keep("--reason", reason)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertRegex(result.stderr, r"\Arecord: keep refused: the route picks codex \S+; hand off, or keep "
+                                                 r"with needs-context, never-delegated or user-choice --route-by user\n\Z")
+                self.assertFalse(self.folder.exists())
+
+    def test_keep_override_with_allowed_reason_writes_decision(self):
+        self.routed_config("codex")
+        for args in (("--reason", "needs-context"), ("--reason", "never-delegated"),
+                     ("--reason", "user-choice", "--route-by", "user"), ("--reason", "needs-context", "--kind", "advisor")):
+            with self.subTest(args=args):
+                self.state.unlink(missing_ok=True)
+                result = self.keep(*args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, "")
+                route, receipt = result.stdout.splitlines()
+                self.assertRegex(route, r"\Akeep route: codex \S+\Z")
+                by = "user" if "user" in args else "table"
+                self.assertEqual(receipt, "keep receipt: tasks=1 reason=%s route_by=%s" % (args[1], by))
+                self.assertEqual(json.loads(self.state.read_text())["decision"], "keep")
+
+    def test_keep_on_own_family_route_is_allowed(self):
+        self.routed_config("claude")
+        result = self.keep("--reason", "hard-grade")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"\Akeep route: claude \S+\nkeep receipt: tasks=1 reason=hard-grade route_by=table\n\Z")
+        self.assertTrue(self.state.exists())
+        result = self.keep("--reason", "hard-grade", "--coordinator", "codex")
+        self.assertEqual(result.returncode, 2)
+
+    def test_keep_routing_error_fails_open_with_warning(self):
+        self.routed_config("codex")
+        result = self.keep("--reason", "hard-grade", setup="import route_pick\ndef fail(*a, **k): raise OSError()\n"
+                                                           "route_pick.answer = fail")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "record: keep route unavailable; recorded without the route check\n")
+        self.assertEqual(result.stdout, "keep receipt: tasks=1 reason=hard-grade route_by=table\n")
+        self.assertTrue(self.state.exists())
+
+    def test_keep_requires_level(self):
+        folder = ROOT / "skills/delegate/scripts"
+        result = subprocess.run([sys.executable, "-I", str(folder / "record.py"), "keep", "--tasks", "1",
+                                 "--reason", "needs-context"], cwd=self.repo, env=self.env,
+                                capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--level", result.stderr)
+
     def run_writer(self, kind="keep", setup="", rejected=False):
         folder = ROOT / "skills/delegate/scripts"
         if kind == "keep":
             script = folder / "record.py"
-            args = ["keep", "--tasks", "1", "--reason", "needs-context"]
+            args = ["keep", "--tasks", "1", "--reason", "needs-context", "--level", "2"]
         else:
             script = folder / "ledger.py"
             args = ["start", "--project", "fixture", "--task", "fixture", "--kind", kind,
@@ -356,9 +469,10 @@ auto_gate.fcntl.flock = contend
             self.assertIn("invalid data root" if kind == "keep" else "routing query failed", result.stderr)
             return
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertRegex(result.stderr, r"\A(label: [^\n]+\n)?\Z")
+        self.assertRegex(result.stderr, r"\A(label: [^\n]+\n)?"
+                                        r"(record: keep route unavailable; recorded without the route check\n)?\Z")
         if kind == "keep":
-            self.assertEqual(result.stdout, "keep receipt: tasks=1 reason=needs-context route_by=table\n")
+            self.assertEqual(result.stdout.splitlines()[-1], "keep receipt: tasks=1 reason=needs-context route_by=table")
         else:
             self.assertRegex(result.stdout, r"^d\d{8}-\d{6}-[0-9a-f]{4}\n$")
         return result.stdout

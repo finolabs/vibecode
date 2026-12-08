@@ -7,8 +7,11 @@ after it runs and records only the receipt's metadata with the session.
 The verify command writes private local metadata, never a usage event.
 write_relay, called by post_review.py after it observed a relayed review, leaves one
 pending relay receipt for the metrics hook, only when the user consented to metrics.
-For keep, when the auto gate is enabled, this command also writes its local repository
-decision file. A failed decision write never changes the receipt or exit code.
+For keep, the command first answers the routing query in process (route_pick, cached quota only): a keep
+that overrides another family's top candidate needs reason needs-context, never-delegated or user-choice
+with --route-by user, else it is refused with exit 2 (docs/specs/auto-gate-start-of-work.md). When the
+auto gate is enabled, an allowed keep also writes its local repository decision file. A routing error or a
+failed decision write never changes the receipt or exit code.
 """
 
 import argparse
@@ -28,6 +31,7 @@ TRIGGERS = ("none", "contract", "security", "privacy", "permission", "migration"
             "uncertainty", "consumers", "irreversible", "calculation", "prediction", "input")
 REASONS = ("needs-context", "brief-costs-more", "hard-grade", "no-delegate", "never-delegated", "user-choice")
 ROUTE_BY = ("table", "judge", "user")
+OVERRIDE_REASONS = ("needs-context", "never-delegated", "user-choice")
 
 
 JUDGE_SITES = ("route", "depth", "activity", "instruction")
@@ -146,6 +150,22 @@ def write_relay(run, reviewer, kind, by, authority):
     return True
 
 
+def keep_route(args):
+    """(agent, model, own family) of the top usable candidate, or (None, None, True) when there is none.
+
+    Raises on any routing error, including an unknown coordinator family when a candidate exists."""
+    import route_pick
+    result = route_pick.answer(None, args.level, dispatcher=args.coordinator, kind=args.kind)
+    if result.state != "valid" or not result.survivors:
+        return None, None, True
+    agent, _listed = result.survivors[0]
+    model = result.emitted[agent][0]
+    own = result.coordinator
+    if own is None:
+        raise ValueError("coordinator")
+    return agent, model, route_pick.family(agent) == own
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -158,6 +178,9 @@ def main():
     keep.add_argument("--tasks", required=True, type=task_count, help="how many tasks you kept for this reason")
     keep.add_argument("--reason", required=True, choices=REASONS)
     keep.add_argument("--route-by", default="table", choices=ROUTE_BY)
+    keep.add_argument("--kind", default="implement", help="the route_pick.py kind of the kept work")
+    keep.add_argument("--level", required=True, type=int, choices=range(1, 6), help="the work's level, as for route_pick.py")
+    keep.add_argument("--coordinator", help="your family; default: the one recorded on this machine")
     judge = sub.add_parser("judge", help="print the judge receipt", allow_abbrev=False)
     judge.add_argument("--site", required=True, choices=JUDGE_SITES)
     judge.add_argument("--grader", required=True, choices=JUDGE_GRADERS)
@@ -197,6 +220,18 @@ def main():
         print("judge receipt: site=%s grader=%s result=%s followed=%s" %
               (args.site, args.grader, args.result, args.followed))
         return
+    try:
+        route = keep_route(args)
+    except Exception:
+        route = None
+        print("record: keep route unavailable; recorded without the route check", file=sys.stderr)
+    if route is not None:
+        agent, model, own = route
+        if (agent and not own and args.reason not in OVERRIDE_REASONS) or (
+                agent and not own and args.reason == "user-choice" and args.route_by != "user"):
+            parser.exit(2, "record: keep refused: the route picks %s %s; hand off, or keep with needs-context, "
+                           "never-delegated or user-choice --route-by user\n" % (agent, model))
+        print("keep route: %s %s" % (agent, model) if agent else "keep route: none")
     try:
         sys.dont_write_bytecode = True
         sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
