@@ -4,6 +4,7 @@
 The child's stdin is closed (`/dev/null`): briefs travel in argv. Only an Antigravity child gets the caller's stdin, and
 only when it is a regular file, because the `agybird` runner reads its brief there.
 
+FNL_DISPATCH_ID must name an unused start for the launched agent, install and applicable model.
 After the child exits, when FNL_DISPATCH_ID holds a valid dispatch id, it appends one `ended` line (id, time, exit
 code or `load_guard`) to the dispatch ledger; any failure there is silent.
 
@@ -11,6 +12,7 @@ With the opt-in shared sandbox on (`sandbox_policy.py`), a covered child runs in
 argument that turns a host's own sandbox off is refused for every run outside it.
 """
 import argparse
+from contextlib import ExitStack, suppress
 import os
 from pathlib import Path
 import re
@@ -115,7 +117,7 @@ def parse_section(text, family):
     return names[family], legacy
 
 
-def environment(family, source=None, host_text=None, config_dir=None, codex_home=None):
+def environment_options(family, source=None, host_text=None, config_dir=None, codex_home=None):
     if host_text is None:
         try:
             host_text = dr.read_data('host.md').decode('utf-8')
@@ -140,6 +142,11 @@ def environment(family, source=None, host_text=None, config_dir=None, codex_home
         # and permission hooks and the proof nudge stay off in it (owner decision, 19/11/2026); a Stop hook that fires
         # in a child spends an extra model turn and replaces the run's final report with its answer.
         explicit.update(FNL_AFK_STOP='off', FNL_AFK_PERMIT='off', FNL_PROOF_NUDGE='off')
+    return names, explicit
+
+
+def environment(family, source=None, host_text=None, config_dir=None, codex_home=None):
+    names, explicit = environment_options(family, source, host_text, config_dir, codex_home)
     return run_env.environment(source, names, explicit)
 
 
@@ -197,6 +204,98 @@ def watch_load(child, guard):
     return stopped
 
 
+class RouteRefused(ValueError):
+    """The command does not match an open routed dispatch."""
+
+
+def launch_install(family, program, folder):
+    """Resolve a folder to the default or one named install. Any shim must agree with it."""
+    if folder is None:
+        return family if family == 'antigravity' else program
+    if family not in ('claude', 'codex'):
+        raise RouteRefused()
+    if Path(folder) == dr.account_home() / sandbox_policy.DEFAULT_FOLDER[family]:
+        if program != family:
+            raise RouteRefused()
+        return family
+    from quota_probe import canonical_config, install_folder
+    entry = canonical_config(inventory=True, strict=True).get(family, {})
+    labels = [label for label, path in entry.get('configs', {}).items() if path == folder]
+    if len(labels) != 1:
+        raise RouteRefused()
+    label = labels[0]
+    if label == 'default' or (family == 'claude' and label == 'claude') or install_folder(family, entry, label) != folder:
+        raise RouteRefused()
+    # Claude accepts a short label or the full shim name. A prefixed label can mean two
+    # installs, so use the assignment matrix to distinguish them or refuse the folder form.
+    install = family + label
+    if family == 'claude' and label.startswith('claude'):
+        import assignments
+        from review_config import usable
+        from review_limits import routing_host_text
+        matrix = assignments.parse(routing_host_text())
+        matches = {label, family + label}.intersection(matrix.agents)
+        if not usable(matrix) or len(matches) != 1:
+            raise RouteRefused()
+        install = matches.pop()
+    from run_choice import install_labels
+    if program not in (family, install) or len(set(install_labels(install)).intersection(entry['configs'])) != 1:
+        raise RouteRefused()
+    return install
+
+
+def validate_dispatch(family, argv, folder, launch):
+    """Claim the dispatch and match the agent, install and applicable model before spawning."""
+    command = sandbox_policy.agent_command(argv)
+    names = [Path(item).name for item in command[:2]]
+    program = names[0] if names else ''
+    runner = names[1] if len(names) > 1 and program == 'node' else program
+    if runner in ('agy', 'agybird.mjs', 'desktop.mjs'):
+        actual = 'antigravity'
+    else:
+        actual = next((name for name in ('claude', 'codex', 'zcode')
+                       if re.fullmatch(name + r'[a-z0-9]*', program)), None)
+    if actual != family:
+        raise RouteRefused()
+
+    ident = os.environ.get('FNL_DISPATCH_ID', '')
+    if not DISPATCH_ID.fullmatch(ident):
+        raise RouteRefused()
+    try:
+        from review_route import ledger_records
+    except Exception:
+        raise RouteRefused() from None
+    try:
+        # Reserve the id before reading its history. A concurrent wrapper either sees this
+        # directory or acquires it after the first wrapper records the child's exit.
+        parent = launch.enter_context(dr.data_folder('state/dispatch-launch', create=True, private=True))
+        os.mkdir(ident, 0o700, dir_fd=parent)
+        release = launch.enter_context(ExitStack())
+        release.callback(os.rmdir, ident, dir_fd=parent)
+        matching = [record for record in ledger_records() if record.get('id') == ident]
+        install = launch_install(family, program, folder)
+    except (ImportError, OSError, ValueError):
+        raise RouteRefused() from None
+    starts = [record for record in matching if record.get('event') == 'start']
+    if (len(starts) != 1 or any(record.get('event') in ('ended', 'finish') for record in matching)
+            or starts[0].get('agent') != actual or starts[0].get('install', actual) != install):
+        raise RouteRefused()
+
+    if family == 'zcode':
+        return release  # Its install selects the model.
+    model = starts[0].get('model')
+    flags = ('--model',) if family == 'antigravity' else ('-m', '--model')
+    models = sandbox_policy.values(command, *flags)
+    desktop = family == 'antigravity' and (runner == 'desktop.mjs' or (
+        runner == 'agybird.mjs' and sandbox_policy.values(command, '--via') == ['desktop']))
+    if desktop:
+        if model != 'app' or models:
+            raise RouteRefused()
+    elif not isinstance(model, str) or not model or model == 'app' or models != [model]:
+        raise RouteRefused()
+    return release
+
+
 def record_ended(code):
     """Append `{"event": "ended", "id", "ts", "exit"}` for the dispatch in FNL_DISPATCH_ID; silent on any failure.
 
@@ -205,17 +304,18 @@ def record_ended(code):
     try:
         ident = os.environ.get('FNL_DISPATCH_ID', '')
         if not DISPATCH_ID.fullmatch(ident) or (type(code) is not int and code != 'load_guard'):
-            return
+            return False
         root = dr.consent_root()
         if root is None:
-            return
+            return False
         os.lstat(root / 'ledger.jsonl')  # never creates a ledger: its start line wrote it
         from datetime import datetime, timezone
         import away_lease  # the plugin's safe ledger append: no-follow, owner-checked, one appended line
         away_lease.append_ledger({'event': 'ended', 'id': ident,
                                   'ts': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'exit': code})
+        return True
     except Exception:
-        pass
+        return False
 
 
 def stdin_is_file():
@@ -234,10 +334,14 @@ def main():
     args = parser.parse_args()
     argv = args.command[1:] if args.command[:1] == ['--'] else args.command
     sandbox, copies = None, []
+    launch = ExitStack()
     try:
         if not argv:
             raise ValueError('missing command')
-        env = environment(args.family, config_dir=args.claude_config_dir, codex_home=args.codex_home)
+        names, explicit = environment_options(args.family, config_dir=args.claude_config_dir, codex_home=args.codex_home)
+        folder = explicit.get('CODEX_HOME', explicit.get('CLAUDE_CONFIG_DIR'))
+        release = validate_dispatch(args.family, argv, folder, launch)
+        env = run_env.environment(names=names, explicit=explicit)
         prepare_logs()
         sandbox = sandbox_policy.prepare(args.family, argv, env)
         if sandbox is not None:
@@ -259,17 +363,23 @@ def main():
             code = child.wait()
         if sandbox is not None and code < 0:
             code = 128 - code  # a signal that ended `srt` itself reads like one that ended the agent
-        record_ended('load_guard' if stopped else code)
+        if not record_ended('load_guard' if stopped else code):
+            release.pop_all()  # keep the reservation when the ledger cannot record the exit
         if stopped:
             return 1
         return code if 0 <= code <= 255 and code != REFUSED else 1
-    except sandbox_policy.Unavailable:
-        print(sandbox_policy.UNAVAILABLE, file=sys.stderr)
+    except RouteRefused:
+        print('delegate_env: refused: use an open dispatch id and its routed agent, install and model', file=sys.stderr)
+        return REFUSED
+    except sandbox_policy.Unavailable as error:
+        print(sandbox_policy.refusal(error.cause), file=sys.stderr)
         return REFUSED
     except (OSError, ValueError, UnicodeError):
         print('delegate_env: refused', file=sys.stderr)
         return REFUSED
     finally:
+        with suppress(OSError):  # a failed release keeps the id unavailable and preserves the child status
+            launch.close()
         sandbox_policy.unpin(copies)
         if sandbox is not None:
             sandbox.close()

@@ -134,7 +134,7 @@ Agents are `claude`, `codex`, `antigravity`, `zcode` or an extra Claude Code or 
 
 ## Dispatch marker
 
-Each headless command below starts with `FNL_DISPATCH_ID=<ledger id>`, the id `ledger.py start` printed. The usage metrics read it to tell a delegated session from one the user started. It is a short label and carries no task data.
+Each headless command below starts with `FNL_DISPATCH_ID=<ledger id>`, the id `ledger.py start` printed. `delegate_env.py` requires an unused start for the routed agent and install, and checks the model when the command takes one. Usage metrics also use the id to identify delegated sessions. It is a short label and carries no task data.
 
 ## Claude Code
 
@@ -160,7 +160,7 @@ FNL_DISPATCH_ID="<ledger id>" python3 -I <delegate skill folder>/scripts/delegat
 
 - Allowed models: <list>.
 - One-shot runs (reviews, advice, small tasks with no rework round expected): add `--ephemeral` after `exec`, so no session file is saved.
-- Reviews and advice: `-s read-only`, or `delegate_env.py --family codex -- codex exec review --ephemeral -m <model> -c model_reasoning_effort=<effort> --base <branch>`.
+- Reviews and advice: `-s read-only`, or `FNL_DISPATCH_ID=<ledger id> delegate_env.py --family codex -- codex exec review --ephemeral -m <model> -c model_reasoning_effort=<effort> --base <branch>`.
 - With `## Sandbox` on: the same command with its shared sandbox form (`agents/codex.md`) in place of `-s`, `--add-dir` and the network overrides.
 - Machine quirks: <e.g. broken Node shim on PATH, missing `timeout`>.
 
@@ -171,7 +171,7 @@ FNL_DISPATCH_ID="<ledger id>" python3 -I <delegate skill folder>/scripts/delegat
 - First lint with `brief_check.py` from `handoff`; set `umask 077` and create the private log folder as the common procedure in `agents.md` requires; the wrapper checks its mode. Fallback command: FNL_DISPATCH_ID=<ledger id> python3 -I <delegate skill folder>/scripts/delegate_env.py --family antigravity -- <hard-cap wrapper> <agy path> -p "$(cat "$B")" --model <model id with its effort suffix> --mode accept-edits --output-format json --print-timeout 30m, or the `agybird` runner through the same `delegate_env.py --family antigravity --` wrapper when installed: <how to look up the runner's install path at each dispatch, for example a command that reads it from the host's plugin list; not a path>. Resolve it at each dispatch, never from a pinned version folder or the highest folder in the plugin cache, which keeps old versions after an upgrade.
 - With `## Sandbox` on: the fallback command with its shared sandbox form (`agents/antigravity.md`).
 - Allowed models and their pools: <list>.
-- Per-run settings file with allow-rules: <path>. Global allow-rules: <file path and the command prefixes allowed>. Everything else is soft-denied.
+- For runs outside the shared sandbox, per-run settings file with allow-rules: <path>. Global allow-rules: <file path and the command prefixes allowed>. Everything else is soft-denied.
 - Rules the user granted per repository (test and check commands), as a record only: the grant itself lives in Antigravity's settings or the user's answer. <repository: literal commands, date approved>.
 
 ## ZCode

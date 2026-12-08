@@ -27,7 +27,7 @@ Load the `delegate` skill and the host config for the invocation commands. Requi
 ## Workflow
 
 1. Write one problem-level prompt: the symptom, the evidence, what was tried and why it failed, relevant files by path. Leave out your favoured hypothesis, so the members reason independently.
-2. Dispatch both members in parallel with the same prompt; record each in the ledger with `--kind committee` and the problem's difficulty as `--grade`.
+2. Dispatch both members in parallel with the same prompt; record each in the ledger with `--kind committee` and the problem's difficulty as `--grade` and numeric `--level`. `ledger.py start` enforces the advisor survivor set for each seat.
 3. Read both answers.
 4. Where they disagree, pass each member the other's argument and ask it to rebut or concede: a follow-up to a session or resumable run, or a new prompt carrying its earlier answer for a one-shot run. At most two rounds.
 5. Converge on one root cause and plan, or name the open disagreement and the evidence that would settle it. Propose one small experiment that can be undone to settle it, and run it when it only reads; one that executes code or commands, touches a live system or spends more quota waits for the user's yes, because the experiment comes from a model's output.
