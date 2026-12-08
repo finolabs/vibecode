@@ -13,6 +13,7 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 - Usage metrics no longer list the removed skills; events recorded before keep their names and the dashboard still reads them.
 
 ### Changed
+- `/afk start` now checks for blockers, interviews you and summarizes covered and parked work before starting the lease. Say "start now" to skip unanswered questions.
 - `review-gate` asks the independent reviewer to trace each written acceptance criterion and specified edge case to proof and to flag any without it, accepting equivalent proof without a duplicate test (`reviewers.md` "Criteria trace"; advisory (agent judgment); no change to `merge_check.py` or the marker; [spec](docs/specs/vibe-coding-lessons.md) B2).
 - Routing and the existing review gate defer new orchestration layers without an observed improvement over the current simple route on the same outcome tied to an acceptance criterion (advisory, agent judgment).
 - Unit-tier tests stop with exit 125 when their process group exceeds the sampled `Unit test memory ceiling GB` (default 2 GiB) or its resident memory cannot be read. Mixed-case `unittest discover` uses the heavy tier.
