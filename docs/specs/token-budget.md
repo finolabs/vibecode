@@ -1,6 +1,6 @@
 # Plugin token budget
 
-Status: draft; baseline measured 08/12/2026; targets open
+Status: draft; baseline measured 08/12/2026; targets set (baseline plus 10%)
 
 The 0.4.0 token pillar starts with this measurement. The owner sets targets next, then CI enforces them. The baseline is the shipping tree at `21a5377d`, not the end state in [Advisor goal and verify](advisor-goal-and-verify.md). The pinned tree already lacks the removed skill names, still ships `checks`, and still ships the `navigator` agent. Its description contributes 64.25 on Claude Code.
 
@@ -185,7 +185,7 @@ Full-file sizes from the shipped instruction surfaces (`skills/*/SKILL.md`, file
 
 ## Targets
 
-Owner sets after this baseline.
+Each ceiling is this baseline plus 10% headroom (owner decision 08/12/2026). Raising a ceiling is a visible number change in the pull request that needs it.
 
 ## CI follow-up
 
