@@ -134,7 +134,8 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from review_limits import host_text, rework_limit
-from review_pr import (PAGE, TIMEOUT, Unknown, check_review_pages, comment_marker, gh, login, permission,
+from review_pr import (CODE, PAGE, TIMEOUT, Unknown, carry_path_is_docs, check_review_pages, comment_marker,
+                       gh, instruction_path, login, path_class, permission,
                        read_pull_request, rework_rounds, run_gh, writer_check)
 
 KIND_ORDER = ("code", "security", "docs", "ui")
@@ -277,77 +278,10 @@ def two_models(markers, family, kinds=("code", "security"), families=None):
             return False, f"the {kind} models' markers share one dispatch"
     return True, "two models approved each kind"
 
-# The former low-risk lane's strict conditions (owner decisions 15/11 and 17/11/2026), now the docs class of
-# `required_kinds` (docs/specs/review-kinds.md decision 6): a plugin manifest is docs only when modified in its
-# top-level "version", a plugin catalog only as `catalog_pin_only` says.
-LANE_VERSION_ONLY = {".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".antigravity-plugin/plugin.json"}
-# A catalog pin (owner decision, 17/11/2026): a plugin catalog may change only an
-# existing entry's `source.ref`, to a release tag vX.Y.Z, and its `description`;
-# no entry is added, removed or moved and no source, repository or URL changes.
-LANE_CATALOG = {".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json"}
 RELEASE_TAG = re.compile(r"v\d+\.\d+\.\d+")
-
-# Review kinds by content (docs/specs/review-kinds.md, owner decisions 29/11/2026). The first class that matches wins.
-CODE = frozenset(("code", "security"))
-UI_EXTENSIONS = {".tsx", ".jsx", ".vue", ".svelte", ".astro", ".html", ".htm", ".css", ".scss", ".sass", ".less"}
-TOKEN_FILE = re.compile(r"(?:design-)?tokens(?:\.[a-z0-9]+)+|.+\.tokens\.json")
-DOC_EXTENSIONS = {".md", ".mdx", ".markdown", ".rst", ".adoc", ".txt", ".png", ".jpg", ".jpeg", ".gif", ".webp"}
-DOC_ROOT_NAMES = {"license", "notice", "authors"}
-INSTRUCTION_NAMES = {"skill.md", "claude.md", "agents.md", "gemini.md"}
-INSTRUCTION_FOLDERS = {".claude", ".codex", ".agents", ".specify", ".cursor", ".gemini", ".github", "agents", "commands",
-                       "prompts"}
-INSTRUCTION_FILE = re.compile(r"(?:claude|agents)\..+\.md|.+\.(?:instructions|prompt|agent|chatmode)\.md|copilot-instructions\.md")
-# A file in these folders runs or configures a tool, whatever its extension (Codex review of PR 411).
-CODE_FOLDERS = {"scripts", "hooks", "bin"}
 REGULAR = "100644"  # the only git mode a docs file may have on each side: no symlink, executable or submodule
-TEST_FOLDERS = {"tests", "test", "evals"}
 STATUSES = {"added", "modified", "removed", "renamed"}
 FLOOR_CAP = 3  # files named per class on the kinds line
-
-
-def instruction_path(name):
-    """Whether the review floor classes `name` as an instruction, or its file name is an instruction name wherever it
-    sits (a nested `AGENTS.md` under `scripts/` too): the two-model rule's scope (routing-resolver.md 12)."""
-    if not isinstance(name, str) or not name:
-        return False
-    parts = name.casefold().split("/")
-    base, folders = parts[-1], parts[:-1]
-    # Instruction names and folders are checked first, so a code or test folder elsewhere in the path never masks
-    # them (`rules/scripts/review.md`, `scripts/AGENTS.md`).
-    return (base in INSTRUCTION_NAMES or bool(INSTRUCTION_FILE.fullmatch(base)) or "rules" in folders
-            or any(part in INSTRUCTION_FOLDERS for part in folders) or path_class(name)[0] == "instruction")
-
-
-def path_class(name):
-    """(class, kinds) for one path by name alone; manifests and catalogs return their class for a content check."""
-    if not isinstance(name, str) or not name or name.startswith("/") or "\\" in name:
-        return "code", CODE
-    folded = name.casefold()
-    parts = folded.split("/")
-    base, folders = parts[-1], parts[:-1]
-    extension = "." + base.rsplit(".", 1)[1] if "." in base.lstrip(".") else ""
-    if name in LANE_VERSION_ONLY:
-        return "manifest", CODE
-    if name in LANE_CATALOG:
-        return "catalog", CODE
-    if any(part in TEST_FOLDERS for part in folders):
-        return "tests", CODE
-    if any(part in CODE_FOLDERS for part in folders):
-        return "code", CODE
-    if (base in INSTRUCTION_NAMES or INSTRUCTION_FILE.fullmatch(base) or "rules" in folders
-            or any(part in INSTRUCTION_FOLDERS for part in folders)
-            or ("skills" in folders and extension in {".md", ".mdx", ".markdown"}
-                and not folded.startswith("skills/help/references/"))):
-        return "instruction", CODE
-    # Diagram sources are illustrations that do not run: docs + ui (owner decision 30/11/2026).
-    if folders == ["docs", "diagrams"] and extension in {".html", ".htm"}:
-        return "diagram", frozenset(("docs", "ui"))
-    if (extension in UI_EXTENSIONS or base.startswith("tailwind.config.") or TOKEN_FILE.fullmatch(base)
-            or any(part in {"tokens", "design-tokens"} for part in folders)):
-        return "UI", CODE | {"ui"}
-    if extension in DOC_EXTENSIONS or (not folders and base in DOC_ROOT_NAMES):
-        return "docs", frozenset(("docs",))
-    return "code", CODE
 
 
 def regular_file(entry, name, mode):
@@ -650,10 +584,9 @@ def independent_families(pr, kinds=("code", "security"), carry=None):
         # One ledger snapshot for both checks, so a line appended between them cannot pair an older author set with a
         # newer review (round 15 of PR 418).
         ledger_text = review_route.read_ledger()
-        carried = carry()[0] if carry is not None else []
+        carried = carry()[0] if carry is not None else ()
         authors, ranks = review_route.author_evidence(Path.cwd(), ledger_text, base=pr.get("baseRefOid"),
-                                                      head=pr["headRefOid"],
-                                                      **({"carried": carried} if len(carried) > 1 else {}))
+                                                      head=pr["headRefOid"], carried=carried)
         reviews = review_route.posted_reviews(pr["headRefOid"], ledger_text)
         posted = {family for _, family in reviews}
         if not authors or any(f not in review_config.FAMILIES for f in (*authors, *posted)):
@@ -881,11 +814,9 @@ def at_head(families, named, head):
 
 def carry_heads(pr):
     """The heads a review of `pr` may name, from the clone in the working folder (`review_carry.carried_heads`)."""
-    def is_docs(name):  # a .txt file can be a tool's input (requirements.txt, CMakeLists.txt)
-        return "docs" in path_class(name)[1] and not name.casefold().endswith(".txt")
     try:
         import review_carry
-        return review_carry.carried_heads(Path.cwd(), pr["headRefOid"], pr.get("baseRefOid"), is_docs)
+        return review_carry.carried_heads(Path.cwd(), pr["headRefOid"], pr.get("baseRefOid"), carry_path_is_docs)
     except Exception:  # noqa: BLE001 - a broken install or a removed working folder carries nothing
         return [pr["headRefOid"]], f"{pr['headRefOid'][:12]}: the local clone or review_carry.py could not be read"
 

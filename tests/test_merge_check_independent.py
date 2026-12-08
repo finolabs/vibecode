@@ -245,7 +245,7 @@ class IndependentMergeTest(unittest.TestCase):
             mc.independent_families(data, carry=lambda: ([HEAD, OLD], None))
             self.assertEqual(authors.call_args.kwargs, dict(base=BASE, head=HEAD, carried=[HEAD, OLD]))
             mc.independent_families(data, carry=lambda: ([HEAD], "reason"))
-            self.assertEqual(authors.call_args.kwargs, dict(base=BASE, head=HEAD))
+            self.assertEqual(authors.call_args.kwargs, dict(base=BASE, head=HEAD, carried=[HEAD]))
 
     def test_resolver_reads_the_ledger_never_a_routing_pick(self):
         # AC6: the answer comes from the author families and the posting records alone, so a quota reading or a role
@@ -265,7 +265,7 @@ class IndependentMergeTest(unittest.TestCase):
             reviews_at = answer.pop("reviews_at")
             self.assertEqual(answer, {"authors": ("codex",), "ranks": {"codex": (3, True)}, "posted": {"claude"},
                                       "reviews": {(5, "claude"): (None, "r1")}})
-            self.assertEqual(authors.call_args.kwargs, dict(base=BASE, head=HEAD))
+            self.assertEqual(authors.call_args.kwargs, dict(base=BASE, head=HEAD, carried=()))
             self.assertEqual(authors.call_args.args[1], "SNAPSHOT")
             posted.assert_called_once_with(HEAD, "SNAPSHOT")
             reviews_at(OLD)  # a carried marker reads the same snapshot at the head it names
