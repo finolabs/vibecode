@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Preview, apply or remove Claude Code permissions for this install's sandbox dispatches."""
 from contextlib import ExitStack
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    raise ImportError("finolabs-vibecode needs POSIX file APIs (pwd, fcntl) and supports macOS and Linux; on Windows run it under WSL.") from None
 import json
 import os
 from pathlib import Path
