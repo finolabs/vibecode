@@ -100,7 +100,10 @@ review of an earlier head counts if only base merges that change nothing of the 
 (review_carry.py proves it from the local clone's objects). The newest head with a marker of that kind decides, the
 hosted checks must then have passed on the current head with at least one SUCCESS and no local receipt stands in,
 and a carried marker's posting record is looked up at the head it names. Nothing carries with --fallback-family or
-for an author without write access; an owner's approving review stays bound to the head.
+for an author without write access; an owner's approving review stays bound to the head. With --independent, the
+base merges that walk proves count toward no author family, neither by binding nor by trailer, and a head reached
+only through them after the last bound head needs no binding (owner decision, 09/12/2026); any other merge counts
+for whoever made it, and with --fallback-family or for an author without write access every merge counts.
 
 With --ci-context <name> (the repository's merge-check workflow, which posts
 the result as the commit status <name>), the status named <name> is left out of
@@ -630,10 +633,12 @@ def added_kinds(body):
     return added | ({"ui"} if match.group(3) == "yes" else set())
 
 
-def independent_families(pr, kinds=("code", "security")):
+def independent_families(pr, kinds=("code", "security"), carry=None):
     """{"authors": the pull request's verified author families, "posted": families with an accepted review dispatch at
     the head}, from the local ledger and the commits (docs/specs/routing-resolver.md decisions 8 and 9); None when
-    either cannot be read. Never a routing pick: who would review now is not who reviewed."""
+    either cannot be read. Never a routing pick: who would review now is not who reviewed.
+    `carry()` is the review carry walk (`carry_heads`); the base merges it proves add no author family and need no
+    binding (owner decision, 09/12/2026). None, where no review may carry, leaves every merge counted."""
     from pathlib import Path
     # Standard-library modules load first, so a new sibling file can never shadow them inside this gate.
     import struct
@@ -645,8 +650,10 @@ def independent_families(pr, kinds=("code", "security")):
         # One ledger snapshot for both checks, so a line appended between them cannot pair an older author set with a
         # newer review (round 15 of PR 418).
         ledger_text = review_route.read_ledger()
+        carried = carry()[0] if carry is not None else []
         authors, ranks = review_route.author_evidence(Path.cwd(), ledger_text, base=pr.get("baseRefOid"),
-                                                      head=pr["headRefOid"])
+                                                      head=pr["headRefOid"],
+                                                      **({"carried": carried} if len(carried) > 1 else {}))
         reviews = review_route.posted_reviews(pr["headRefOid"], ledger_text)
         posted = {family for _, family in reviews}
         if not authors or any(f not in review_config.FAMILIES for f in (*authors, *posted)):
@@ -1186,14 +1193,22 @@ def main(argv=None):
         required, reasons = floor()
         kinds = required | (added_kinds(pr["body"]) if adopted else set())
         reviewed = [kind for kind in ("code", "security", "docs") if kind in kinds and not (kind == "docs" and "code" in kinds)]
-        families = independent_families(pr, reviewed) if args.independent else None
+        walk = []
+
+        def carry():  # one walk serves the author families and the carried reviews
+            if not walk:
+                walk.append(carry_heads(pr))
+            return walk[0]
+        # Nothing carries with --fallback-family or for an author without write access, so no merge is left out there.
+        families = independent_families(pr, reviewed, carry=carry if args.fallback_family is None
+                                        and can_write(login(pr)) else None) if args.independent else None
 
         ok, lines = evaluate(pr, can_write, adopted=adopted, required=required, reasons=reasons,
                              independent=args.independent, families=families,
                              local_receipt=None if args.ci_context is not None or args.auto_merge else local_receipt,
                              repo=args.repo, fallback_family=args.fallback_family, changed_files=changed_files,
                              blocked_ok=args.ci_context is not None, need_success=args.auto_merge,
-                             carry=lambda: carry_heads(pr))
+                             carry=carry)
         pending = not ok and args.ci_context is not None and checks_pending(pr)
         if not ok and not pending:
             count = rework_rounds(pr["comments"], can_write)
