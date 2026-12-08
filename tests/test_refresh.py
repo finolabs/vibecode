@@ -727,7 +727,7 @@ class RefreshTest(unittest.TestCase):
         marks = {agent: [(q['name'], q['floor'], q['below_floor']) for q in pools] for agent, pools in rows.items()}
         self.assertEqual(marks['claude'], [
             ('week-all', 40, True),       # under the floor of this install
-            ('week-opus', None, False),   # review_route reads only week-all of a Claude install
+            ('week-opus', None, False),   # a model-specific weekly pool has no floor
             ('session', None, False),     # not a weekly pool
             ('week-all', None, False),    # no floor recorded for this install
             ('week-all', 40, False)])     # stale reading: counts for nothing
@@ -870,7 +870,7 @@ class RefreshTest(unittest.TestCase):
     def fixture_ledger(self):
         env = self.env
         start = ["start", "--project", "demo", "--task", "t", "--kind", "implement", "--grade", "medium",
-                 "--agent", "codex", "--model", "m1", "--budget", "40"]
+                 "--agent", "codex", "--model", "m1", "--budget", "40", "--level", "2"]
         ids = [subprocess.run([sys.executable, "-I", str(LEDGER), *start], capture_output=True, text=True, env=env).stdout.strip()
                for _ in range(2)]
         for dispatch_id, outcome in zip(ids, ("accepted", "quota")):
@@ -883,7 +883,7 @@ class RefreshTest(unittest.TestCase):
         self.refresh("run")
         before = self.data()["kpi"]["spark"]["first_pass"]
         start = ["start", "--project", "demo", "--task", "t", "--kind", "implement", "--grade", "medium",
-                 "--agent", "codex", "--model", "m1", "--budget", "40"]
+                 "--agent", "codex", "--model", "m1", "--budget", "40", "--level", "2"]
         late = subprocess.run([sys.executable, "-I", str(LEDGER), *start], capture_output=True, text=True,
                               env=self.env).stdout.strip()
         subprocess.run([sys.executable, "-I", str(LEDGER), "finish", late, "--outcome", "cancelled", "--note",
@@ -899,7 +899,7 @@ class RefreshTest(unittest.TestCase):
         self.refresh("run")
         before = self.data()["kpi"]["spark"]["first_pass"]
         start = ["start", "--project", "demo", "--task", "t", "--kind", "implement", "--grade", "medium",
-                 "--agent", "codex", "--model", "m1", "--budget", "40"]
+                 "--agent", "codex", "--model", "m1", "--budget", "40", "--level", "2"]
         for _ in range(2):
             deferred = subprocess.run([sys.executable, "-I", str(LEDGER), *start], capture_output=True, text=True,
                                       env=self.env).stdout.strip()
@@ -1148,7 +1148,7 @@ class RefreshTest(unittest.TestCase):
 
     def test_the_hand_off_count_leaves_out_subagents_and_reroutes_after_a_failure(self):
         self.consent()
-        base = ["start", "--project", "demo", "--task", "t", "--kind", "implement", "--grade", "easy", "--model", "m", "--budget", "20"]
+        base = ["start", "--project", "demo", "--task", "t", "--kind", "implement", "--grade", "easy", "--model", "m", "--budget", "20", "--level", "1"]
         for extra in (["--agent", "codex"], ["--agent", "codex", "--reason", "fallback-quota"],
                       ["--agent", "codex", "--reason", "fallback-failure"], ["--agent", "subagent"]):
             subprocess.run([sys.executable, "-I", str(LEDGER), *base, *extra], check=True, env=self.env, capture_output=True)

@@ -69,7 +69,7 @@ Written only by `/setup auto-merge` after its own question and preview. `on (<YY
 - Quota probe: off
 - Date: <YYYY-MM-DD>
 
-Advisory (agent judgment): use `/setup quota` to opt in after the scan and confirm its path preview. The setup script writes `Agents`, `Executable <agent>`, optional `Interpreter <agent>`, `Claude config: <label>: <absolute folder>` lines, `Codex home: <label>: <absolute folder>` lines (none for the default `~/.codex` alone; with any, `default` names exactly `~/.codex`, at most four per family) and an optional `Weekly floor: <family>/<label>=<percent>, ...` line (10 to 95: weekly quota left below which that install counts as out of quota); replace this explanation with that generated section when enabling. The on-demand `quota_probe.py read --family <f>` command enforces the canonical opt-in, a minimum 15-minute age, backoff, one in-flight reading and `FNL_QUOTA_PROBE=off`; hooks start no reading. Before routing, run `read` for each candidate family, then `status`. Claude Code alone can record a family-and-time StopFailure rate-limit marker; a newer successful reading overrides it and its advisory exclusion expires at the eligible reset or after one hour, never over five hours. They store only usage pools and measured times in `state/quota/quota.json`, with no environment redirect. Routing is advisory: below 10% with a future reset is out (below an install's weekly floor for its weekly pools), a reading whose earliest group reset has passed, or whose measured time is in the future, is unverified and excludes nothing, the user's statement wins, and Claude uses `week-all` separately for each install.
+Advisory (agent judgment): use `/setup quota` to opt in after the scan and confirm its path preview. The setup script writes `Agents`, `Executable <agent>`, optional `Interpreter <agent>`, `Claude config: <label>: <absolute folder>` lines, `Codex home: <label>: <absolute folder>` lines (none for the default `~/.codex` alone; with any, `default` names exactly `~/.codex`, at most four per family) and an optional `Weekly floor: <family>/<label>=<percent>, ...` line (10 to 95: weekly quota left below which that install counts as a reserve unless it is already out); replace this explanation with that generated section when enabling. The on-demand `quota_probe.py read --family <f>` command enforces the canonical opt-in, a minimum 15-minute age, backoff, one in-flight reading and `FNL_QUOTA_PROBE=off`; hooks start no reading. Before routing, run `read` for each candidate family, then `status`. Claude Code alone can record a family-and-time StopFailure rate-limit marker; a newer successful reading overrides it and its advisory exclusion expires at the eligible reset or after one hour, never over five hours. They store only usage pools and measured times in `state/quota/quota.json`, with no environment redirect. Routing is advisory: a fresh reading below 10% on a pool the run spends makes the install out. An install below its weekly floor on a weekly pool it spends is a reserve if it is not out. An expired or otherwise unverified reading excludes nothing, and the user's statement wins. Claude uses `session` (5h) and `week-all` separately for each install.
 
 ## Machine rules
 
@@ -83,6 +83,8 @@ The parallel run limit, ledger name, task file and display label live in each re
 
 - Load limit: 25
 - Memory minimum GB: 4
+- Unit test memory minimum GB: 0.5
+- Unit test memory ceiling GB: 2
 - Memory window seconds: 60
 - Swap-out limit MB per second: 5
 - Wait cap minutes: 40
@@ -134,7 +136,7 @@ Agents are `claude`, `codex`, `antigravity`, `zcode` or an extra Claude Code or 
 
 ## Dispatch marker
 
-Each headless command below starts with `FNL_DISPATCH_ID=<ledger id>`, the id `ledger.py start` printed. The usage metrics read it to tell a delegated session from one the user started. It is a short label and carries no task data.
+Each headless command below starts with `FNL_DISPATCH_ID=<ledger id>`, the id `ledger.py start` printed. `delegate_env.py` requires an unused start for the routed agent and install, and checks the model when the command takes one. Usage metrics also use the id to identify delegated sessions. It is a short label and carries no task data.
 
 ## Claude Code
 
@@ -160,7 +162,7 @@ FNL_DISPATCH_ID="<ledger id>" python3 -I <delegate skill folder>/scripts/delegat
 
 - Allowed models: <list>.
 - One-shot runs (reviews, advice, small tasks with no rework round expected): add `--ephemeral` after `exec`, so no session file is saved.
-- Reviews and advice: `-s read-only`, or `delegate_env.py --family codex -- codex exec review --ephemeral -m <model> -c model_reasoning_effort=<effort> --base <branch>`.
+- Reviews and advice: `-s read-only`, or `FNL_DISPATCH_ID=<ledger id> delegate_env.py --family codex -- codex exec review --ephemeral -m <model> -c model_reasoning_effort=<effort> --base <branch>`.
 - With `## Sandbox` on: the same command with its shared sandbox form (`agents/codex.md`) in place of `-s`, `--add-dir` and the network overrides.
 - Machine quirks: <e.g. broken Node shim on PATH, missing `timeout`>.
 
