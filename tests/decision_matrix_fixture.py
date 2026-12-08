@@ -1,7 +1,10 @@
 """Synthetic hosts, quota readings and loaders shared by the decision matrix tests (no real install names)."""
 import importlib.util
+import json
 import random
+import subprocess
 import sys
+import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -177,29 +180,88 @@ def random_host(rng, twins=None):
     return text, installs, quota, family, authors, counts
 
 
-def baseline_pick(text, kind, level, work_type, authors, quota, coordinator, retry, counts):
-    """The baseline answer: `route_pick.pick` at the pinned commit, with a second author family applied the same way."""
-    first = next(iter(authors)) if authors else None
-    result = rp.pick(text, work_type, level, author=first, quota_lines=list(quota), dispatcher=coordinator, kind=kind,
-                     retry=retry, author_model=(authors or {}).get(first), open_runs=lambda: dict(counts))
-    survivors, drops = [], list(result.drops)
-    for agent, listed in result.survivors:
-        model, effort, why, reason = result.emitted[agent]
-        extra = [f for f in (authors or {}) if f != first and dm.family_of(agent) == f]
-        if extra and not rp.reviews_own_family(agent, kind, model, authors[extra[0]]):
-            drops.append((agent, "author family"))
-            continue
-        survivors.append((agent, model, effort, why, reason, agent in result.fallbacks))
-    order = list(am.parse(text).agents)
-    drops.sort(key=lambda drop: order.index(drop[0]))
-    return result.state, survivors, drops
+# Part J3's pinned baseline: byte copies of the scripts at the `main` commit pull request 1 starts from, checked by
+# their git blob ids (no git needed at test time), and run only in an interpreter of their own.
+BASELINE_COMMIT = "41e46dee79e3b00e68690b27f5a343ec7585d967"
+BASELINE_DIR = ROOT / "tests/fixtures/parity-baseline"
+BASELINE_BLOBS = {
+    "assignments": "866b675bf998d0d74b2f4736092927d13c1c7f19",
+    "data_root": "9330e004a76ee97cdbc7fd1edaf387e75c0dd366",
+    "git_metadata": "62388de963d8a10d322c2bd476214fd2c2dc3f4a",
+    "quota_probe": "223c443b2c032db1621f70241a82cd2ee2055db9",
+    "review_config": "75d63eefed34b97151f3d453b221c61b17c1be15",
+    "review_limits": "4f16a728f4a67e0b97bc9738263e33d570e0dc39",
+    "review_pr": "e43f6bcab03f1946b68e9ea04559ffb31446d3df",
+    "review_route": "e454292c67b44e4dd3e57bd67f762068f3a9dc76",
+    "route_pick": "000774b30c552ffcb153bb4be42e33342b593aca",
+    "run_choice": "69e826709470ff7a43f190c8b3af401501d6194d",
+}
 
 
-def legacy_answer(text, kind_row, level, work_type, authors, quota, coordinator, retry, counts):
+def run_baseline(cases):
+    """The baseline's answers to JSON cases, from `tests/decision_matrix_baseline.py` in a fresh isolated interpreter
+    with an empty environment and a neutral working folder."""
+    payload = "".join(json.dumps(case) + "\n" for case in cases)
+    with tempfile.TemporaryDirectory() as folder:
+        done = subprocess.run([sys.executable, "-I", str(ROOT / "tests/decision_matrix_baseline.py"), str(BASELINE_DIR)],
+                              input=payload, capture_output=True, text=True, env={}, cwd=folder, timeout=900,
+                              check=False)
+    if done.returncode != 0:
+        raise AssertionError("baseline runner failed: " + done.stderr[-2000:])
+    return [json.loads(line) for line in done.stdout.splitlines()]
+
+
+def pick_case(text, kind, level, work_type, authors, quota, coordinator, retry, counts):
+    return {"op": "pick", "text": text, "kind": kind, "level": level, "type": work_type, "authors": authors,
+            "quota": list(quota), "coordinator": coordinator, "retry": retry, "counts": dict(counts or {})}
+
+
+def advice_case(text, row, level, coordinator="claude", lease=None, named=None, quota=(), third=False, retry=False,
+                counts=None):
+    return {"op": "advice", "text": text, "row": row, "level": level, "coordinator": coordinator,
+            "lease": None if lease is None else sorted(lease), "named": named, "quota": list(quota), "third": third,
+            "retry": retry, "counts": dict(counts or {})}
+
+
+def resolver_pick(text, row, level, work_type, authors, quota, coordinator, retry, counts):
+    """The resolver's legacy reader on the same case, in the baseline's shape."""
     source = dm.source_state(text, None)
-    ctx = dm.Context(text, None, source.state, coordinator, quota, lambda: dict(counts), authors=authors)
-    entries, drops, note = dm.legacy_entries(ctx, kind_row, level, work_type, retry=retry)
-    return note, [(e.install, e.model, e.effort, e.why, e.reason, e.fell_back) for e in entries], drops
+    ctx = dm.Context(text, None, source.state, coordinator, quota, lambda: dict(counts or {}), authors=authors)
+    state, entries, drops, _ = dm.legacy_pick(text, dm.LEGACY_KIND[row], level, work_type, authors, ctx.lines,
+                                              coordinator, retry, ctx.open_runs)
+    survivors = [[e.install, e.model, e.effort, e.why, bool(e.reason), e.fell_back] for e in entries]
+    return {"state": state, "survivors": survivors, "drops": [list(d) for d in drops],
+            "lines": dm.pick_lines(ctx, row, level, work_type, retry)}
+
+
+def parse_answer(lines, seats=False):
+    """(entries [install, model, effort, reason(, seat)], drops, outcome lines) of a printed `resolve` answer."""
+    entries, drops, outcome = [], [], []
+    for line in lines[1:]:
+        if line.startswith("drop "):
+            install, _, reason = line[5:].partition(": ")
+            drops.append([install, reason])
+        elif " effort=" in line:
+            words = line.split()
+            fields = dict(w.split("=", 1) for w in words[2:] if "=" in w)
+            entry = [words[0], words[1], fields["effort"], "reason-required" in words]
+            if seats:
+                entry.append(fields.get("seat"))
+            entries.append(entry)
+        else:
+            outcome.append(line)
+    return entries, drops, outcome
+
+
+def resolver_advice(text, row, level, coordinator="claude", lease=None, named=None, quota=(), third=False, data=None,
+                    today=None):
+    """(entries, drops, all lines) of `resolve` on an advice row in the state the inputs give."""
+    source = dm.source_state(text, None if data is None else json.dumps(data).encode(), today)
+    ctx = dm.Context(text, source.data, source.state, coordinator, list(quota), lease_hosts=lease, named=named,
+                     third=third)
+    lines = dm.resolve_lines(ctx, source, row, level)
+    entries, drops, _ = parse_answer(lines, seats=row == "committee")
+    return entries, drops, lines
 
 
 def generated(count, seed):

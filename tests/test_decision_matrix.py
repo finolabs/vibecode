@@ -4,6 +4,7 @@ Synthetic hosts, files and quota readings only: no program runs, no network, no 
 """
 import contextlib
 import copy
+import hashlib
 import io
 import json
 import random
@@ -12,8 +13,9 @@ import unittest
 from datetime import date, datetime, timedelta, timezone
 from unittest import mock
 
-from tests.decision_matrix_fixture import (ROOT, am, baseline_pick, dm, generated, host, legacy_answer, machine, rc,
-                                           reach, reading, stamp)
+from tests.decision_matrix_fixture import (BASELINE_BLOBS, BASELINE_COMMIT, BASELINE_DIR, ROOT, advice_case, am, dm,
+                                           generated, host, machine, pick_case, rc, reach, reading, resolver_advice,
+                                           resolver_pick, run_baseline, section, stamp)
 
 TODAY = date(2026, 12, 8)
 BARE = machine() + reach()  # a host config with no `## Assignment matrix`
@@ -680,9 +682,9 @@ class Retry(unittest.TestCase):
         self.assertEqual(tuples(lines)[0], ("codex", "gpt-6.2-sol", "medium"))
         nxt = tuples(self.retry(data, "advisor.choose", 4, origin(lines), "run.c1.m0.e0", "codex", "gpt-6.2-sol",
                                 "medium", coordinator="claude"))
-        self.assertEqual(len(nxt), 1)
-        self.assertNotIn(nxt[0], [("codex", "gpt-6.2-sol", "high"), ("codex", "gpt-6.2-sol", "medium")])
-        self.assertEqual(nxt[0][2], "medium")
+        # The next distinct eligible tuple: Sol's effort steps normalize back to Sol at `medium` and are skipped, so
+        # the model step on the same install comes next (never Sol at `high`, never Sol at `medium` again).
+        self.assertEqual(nxt, [("codex", "gpt-6.2-astra", "medium")])
         # Codex serves only Sol here, so no model step exists; the file states no other row, because every model a
         # row names must be served (a stated Astra or Terra would make the file invalid).
         only = base()
@@ -895,8 +897,96 @@ class Commands(unittest.TestCase):
                 self.assertEqual((ROOT / folder / name).read_bytes(), first, f"{folder}/{name}")
 
 
+class Cursors(unittest.TestCase):
+    """Part D5: every printed step id is the tuple's place in the one sequence S, so a cursor the resolver printed is
+    found again on unchanged inputs, and the next answer is S's next step (review rework, code finding 3)."""
+
+    def walk(self, data, row, level, **kwargs):
+        ctx, _ = ctx_of(data, **kwargs)
+        phases = dict((p, c) for p, c, _ in dm.configured_phases(ctx, row, level, None, False))
+        return [(s[0], s[1], s[2], s[3]) for s in dm.sequence(ctx, row, level, "run", phases["run"])]
+
+    def test_repeated_install_steps_come_from_the_sequence(self):
+        data = base()
+        data["rows"]["implement.fix"]["1-4"] = [C("claude", "claude-sonnet-5-5", "medium"),
+                                                C("claude", "claude-sonnet-5-5", "high"),
+                                                C("codex", "gpt-6.2-sol", "medium")]
+        lines = answer(data, "implement.fix", 3)
+        found = [(i, m, f["effort"], f["step"]) for i, m, f in runnable(lines)]
+        self.assertEqual(found, [("claude", "claude-sonnet-5-5", "medium", "run.c1.m0.e0"),
+                                 ("claude", "claude-sonnet-5-5", "high", "run.c1.m0.e1"),
+                                 ("codex", "gpt-6.2-sol", "medium", "run.c3.m0.e0")])
+        steps = self.walk(data, "implement.fix", 3)
+        ids = [s[0] for s in steps]
+        for install, model, effort, step in found:
+            again = self.retry(data, "implement.fix", 3, origin(lines), step, install, model, effort)
+            self.assertNotIn("retry origin changed", again)
+            nxt = steps[ids.index(step) + 1]
+            self.assertEqual(tuples(again), [(nxt[1].install, nxt[2], nxt[3])], (step, again))
+            self.assertEqual(runnable(again)[0][2]["step"], nxt[0])
+
+    @staticmethod
+    def retry(data, row, level, origin_value, step, install, model, effort, **kwargs):
+        return answer(data, row, level, retry_from=(origin_value, step, install, model, effort), **kwargs)
+
+    def test_pool_candidate_takes_its_model_step_on_the_member(self):
+        data = base()
+        data["rows"]["implement.fix"]["1-4"] = [P("codex-accounts", "gpt-6.2-sol", "medium"),
+                                                C("claude", "claude-sonnet-5-5", "medium")]
+        steps = self.walk(data, "implement.fix", 3)
+        pool = [(s[0], s[2], s[3]) for s in steps if s[1].pool == "codex-accounts"]
+        self.assertEqual(pool[-1], ("run.c1.m1.e0", "gpt-6.2-astra", "medium"))
+        tight = [reading("codex", "default", five=40), reading("codex", "alt", five=95)]
+        lines = answer(data, "implement.fix", 3, lines=tight)
+        self.assertEqual(runnable(lines)[0][0], "codexalt")
+        last_effort = pool[-2]
+        again = self.retry(data, "implement.fix", 3, origin(lines), last_effort[0], "codexalt", "gpt-6.2-sol",
+                           last_effort[2], lines=tight)
+        self.assertEqual(tuples(again), [("codexalt", "gpt-6.2-astra", "medium")])
+        self.assertEqual(runnable(again)[0][2]["step"], "run.c1.m1.e0")
+
+    def test_choose_mode_retry_names_the_next_tuple(self):
+        data = base()
+        data["rows"]["advisor.choose"] = {"1-5": [C("codex", "gpt-6.2-sol", "medium"),
+                                                  C("antigravity", "gemini-4-neon", "medium")]}
+        lines = answer(data, "advisor.choose", 4, coordinator="claude")
+        self.assertEqual(tuples(lines)[0], ("codex", "gpt-6.2-sol", "medium"))
+        nxt = self.retry(data, "advisor.choose", 4, origin(lines), "run.c1.m0.e0", "codex", "gpt-6.2-sol", "medium",
+                         coordinator="claude")
+        self.assertEqual(tuples(nxt), [("codex", "gpt-6.2-astra", "medium")])
+        self.assertEqual(runnable(nxt)[0][2]["step"], "run.c1.m1.e0")
+        then = self.retry(data, "advisor.choose", 4, origin(lines), "run.c1.m1.e0", "codex", "gpt-6.2-astra",
+                          "medium", coordinator="claude")
+        self.assertEqual(tuples(then), [("antigravity", "gemini-4-neon-medium", "medium")])
+
+
+class CommitteeSeats(unittest.TestCase):
+    """Part E3a: one other seat, the first candidate that passes the filters; a third of a family neither seated
+    member has (review rework, code finding 5)."""
+
+    def test_only_the_first_eligible_other_is_seated(self):
+        data = json.loads(EXAMPLE.read_text())
+        data["rows"]["committee"]["all"]["third"] = [C("codex", "gpt-6.2-sol", "medium"),
+                                                     C("antigravity", "gemini-4-neon", "medium")]
+        lines = answer(data, "committee", 3, coordinator="claude", third=True)
+        seats = [(i, f["seat"]) for i, _, f in runnable(lines)]
+        self.assertEqual(seats, [("claude", "coordinator"), ("codex", "other"), ("antigravity", "third")])
+        plain = answer(data, "committee", 3, coordinator="claude")
+        self.assertEqual([(i, f["seat"]) for i, _, f in runnable(plain)], [("claude", "coordinator"),
+                                                                           ("codex", "other")])
+
+    def test_the_next_candidate_takes_a_filtered_seat(self):
+        data = json.loads(EXAMPLE.read_text())
+        lines = answer(data, "committee", 3, coordinator="claude", outs=[("dispatch", "codex", "gpt-6.2-astra")])
+        self.assertEqual([(i, f["seat"]) for i, _, f in runnable(lines)], [("claude", "coordinator"),
+                                                                           ("antigravity", "other")])
+        self.assertIn("drop codex: out of quota (dispatch)", lines)
+
+
 class OverrideRules(unittest.TestCase):
-    """Part E2a: a project override only reorders or removes the user's own implementation and plan tuples."""
+    """Part E2a. Dark: the approved project settings reader (`project_store`) does not accept a `decision-matrix`
+    key yet, so no override reaches routing in this version; the checks and the expansion are tested as units
+    (review rework, code finding 4)."""
 
     def test_override_classes(self):
         data = base()
@@ -913,61 +1003,306 @@ class OverrideRules(unittest.TestCase):
             dm.check_override(data, {"rows": {}, "extra": 1}, BARE)
         self.assertEqual(caught.exception.args[0], "bad override")
 
-    def test_override_reorders(self):
+    def test_a_level5_reorder_keeps_the_plan_phase(self):
         data = base()
-        ctx, source = ctx_of(data)
-        ctx.override = {"rows": {"implement.fix": {"1-4": list(reversed(data["rows"]["implement.fix"]["1-4"]))}}}
-        lines = dm.resolve_lines(ctx, source, "implement.fix", 2)
-        self.assertEqual(tuples(lines)[0], ("codex", "gpt-6.2-sol", "medium"))
+        override = {"rows": {"implement.fix": {"5": list(reversed(data["rows"]["implement.fix"]["5"]["run"]))}}}
+        dm.check_override(data, override, BARE)
+        ctx, _ = ctx_of(data)
+        ctx.override = override
+        phases = dm.configured_phases(ctx, "implement.fix", 5, None, False)
+        self.assertEqual([p for p, _, _ in phases], ["plan", "run"])
+        self.assertEqual([c.pool or c.install for c in phases[1][1]], ["codex-accounts", "claude"])
+
+    def test_the_approved_reader_cannot_carry_an_override_yet(self):
+        import project_store
+        settings = json.dumps({"version": 1, "decision-matrix": {"rows": {}}}).encode()
+        with self.assertRaises(ValueError):
+            project_store.parse_settings(settings)
+
+
+class QuotaSnapshot(unittest.TestCase):
+    """Routing reads the cached snapshot and the recorded floors, never the process environment, directly or through
+    `quota_probe.config` (review rework, security finding 1)."""
+
+    def test_floor_survives_whatever_the_probe_switch_says(self):
+        q = dm.quota_probe
+        later = stamp(datetime.now(timezone.utc) + timedelta(days=3))
+        measured = stamp(datetime.now(timezone.utc) - timedelta(minutes=5))
+        cache = {"codex": {"default": {"measured": measured, "groups": [
+            {"name": "weekly", "window": "weekly", "remaining_fraction": 0.15, "reset_time": later}]}}}
+        text = BARE + "## Quota probe\n\n- Weekly floor: codex/default=20\n"
+
+        @contextlib.contextmanager
+        def folder(**_):
+            yield None
+
+        refuse = mock.Mock(side_effect=AssertionError("reads the environment switch"))
+        with mock.patch.object(q, "config", refuse), mock.patch.object(q, "weekly_floors", refuse), \
+                mock.patch.object(q, "status_lines", refuse), mock.patch.object(q, "state_folder", folder), \
+                mock.patch.object(q, "read_cache", return_value=cache), \
+                mock.patch.object(q, "limit_markers", return_value={}), \
+                mock.patch.object(q, "no_limits", return_value=set()), \
+                mock.patch.object(q, "reset_within_window", return_value=True), \
+                mock.patch.object(q, "canonical_config", return_value={"codex": {}}):
+            lines = dm.quota_lines(text)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].endswith("; weekly floor 20%"), lines)
+        self.assertEqual(dm.quota_of(lines, "codex", "gpt-6.2-sol"), "reserve")
+
+    def test_the_resolver_names_no_environment_reader(self):
+        source = (ROOT / "scripts/decision_matrix.py").read_text()
+        for word in ("os.environ", "getenv", "status_lines", "weekly_floors", "quota_probe.config", "q.config"):
+            self.assertNotIn(word, source)
+
+
+class RetryFirstPin(unittest.TestCase):
+    """Part E8, decision B21, on both paths: only the first explicit candidate of a family may keep a same-family
+    review, on a retry as on the first dispatch (review rework, security finding 2)."""
+
+    def test_retry_never_keeps_a_later_explicit_same_family_reviewer(self):
+        data = base()
+        data["installs"]["claudealt"] = {"levels": [1, 5]}
+        data["rows"]["review.code"] = {"1-5": [C("claude", "claude-opus-5-5", "medium"),
+                                               C("claudealt", "claude-opus-5-5", "medium")]}
+        authors = {"claude": "claude-sonnet-5-5"}
+        first = answer(data, "review.code", 3, authors=authors)
+        self.assertEqual(tuples(first), [("claude", "claude-opus-5-5", "medium")])
+        self.assertIn("drop claudealt: author family", first)
+        ctx, _ = ctx_of(data, authors=authors)
+        phases = dict((p, c) for p, c, _ in dm.configured_phases(ctx, "review.code", 3, None, False))
+        steps = dm.sequence(ctx, "review.code", 3, "run", phases["run"])
+        last = [s for s in steps if s[1].install == "claude"][-1]
+        again = answer(data, "review.code", 3, authors=authors,
+                       retry_from=(origin(first), last[0], "claude", last[2], last[3]))
+        self.assertEqual(tuples(again), [])
+        self.assertIn("drop claudealt: author family", again)
+
+
+class FinalTuples(unittest.TestCase):
+    """Every offered tuple, default, normalized or retried, is one the install serves under the host's confirmed
+    models; choose mode counts the model's family against the lease (review rework, security finding 3)."""
+
+    SONNET_ONLY = machine(allowed={"Claude Code": "claude-sonnet-*, claude-haiku-*", "Codex": "gpt-*",
+                                   "Antigravity": "gemini-*, claude-*, app, default", "ZCode": "unverified"}) + reach()
+
+    def test_a_default_cell_never_offers_an_unconfirmed_model(self):
+        lines = answer(base(), "implement.feature", 4, text=self.SONNET_ONLY)
+        self.assertNotIn("claude", [i for i, _, _ in runnable(lines)])
+        self.assertIn("drop claude: model not served", lines)
+
+    def test_choose_never_raises_to_an_unserved_model(self):
+        text = machine(allowed={"Claude Code": "claude-*", "Codex": "gpt-6.1-terra, gpt-6.2-astra",
+                                "Antigravity": "gemini-*", "ZCode": "unverified"}) + reach()
+        data = base()
+        data["installs"] = {"claude": {"levels": [1, 5]}, "codex": {"levels": [1, 5]}}
+        data["pools"] = {}
+        data["rows"] = {"advisor.choose": {"1-5": [C("codex", "gpt-6.1-terra", "medium"),
+                                                   C("claude", "claude-opus-5-5", "medium")]}}
+        lines = answer(data, "advisor.choose", 2, text=text, coordinator="antigravity")
+        self.assertIn("drop codex: below strong", lines)
+        self.assertEqual(tuples(lines), [("claude", "claude-opus-5-5", "medium")])
+
+    def test_choose_lease_counts_the_model_family(self):
+        data = base()
+        data["rows"]["advisor.choose"] = {"1-5": [C("antigravity", "claude-opus-5-5", "medium"),
+                                                  C("codex", "gpt-6.2-sol", "medium")]}
+        lines = answer(data, "advisor.choose", 3, coordinator="codex", lease_hosts={"antigravity", "codex"})
+        self.assertIn("drop antigravity: not in lease hosts", lines)
+        both = answer(data, "advisor.choose", 3, coordinator="codex", lease_hosts={"antigravity", "claude"})
+        self.assertEqual(tuples(both)[0], ("antigravity", "claude-opus-5-5-medium", "medium"))
+
+
+class RejectedMatrix(unittest.TestCase):
+    """Part E7: after an invalid or newer file, the answer is the legacy reader's routes or an explicit no-route,
+    never `no preference: use the strength table` (review rework, security finding 4)."""
+
+    def test_unusable_section_is_no_route(self):
+        broken = machine() + reach() + section(["claude: levels 6-7"])
+        for data, word in ((dict(base(), extra=1), "matrix invalid: unknown key; no route, run /setup delegation"),
+                           (dict(base(), schema=2), "matrix written by a newer version; update the plugin")):
+            source = dm.source_state(broken, raw(data), TODAY)
+            lines = dm.resolve_lines(dm.Context(broken, None, source.state), source, "implement.feature", 3)
+            self.assertEqual(lines[1:], [word])
+
+    def test_usable_section_with_no_candidate_is_no_eligible_candidate(self):
+        text = host(["claude: levels 1-2", "codex: levels 1-2"])
+        for data in (dict(base(), extra=1), dict(base(), schema=2)):
+            source = dm.source_state(text, raw(data), TODAY)
+            lines = dm.resolve_lines(dm.Context(text, None, source.state), source, "implement.feature", 4)
+            self.assertNotIn(dm.NO_PREFERENCE, lines)
+            self.assertIn("no eligible candidate", lines)
+            self.assertIn("drop claude: level 4 outside 1-2", lines)
+
+
+class Snapshot(unittest.TestCase):
+    """One bounded read of real files, and a total set of refusal classes (review rework, security finding 5)."""
+
+    def folder(self):
+        import os
+        import tempfile
+        made = tempfile.TemporaryDirectory()
+        self.addCleanup(made.cleanup)
+        fd = os.open(made.name, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        return made.name, fd
+
+    def write(self, where, data, mode=0o600):
+        import os
+        path = f"{where}/{dm.MATRIX_FILE}"
+        with open(path, "wb") as handle:
+            handle.write(data)
+        os.chmod(path, mode)
+        return path
+
+    def test_real_files(self):
+        import os
+        where, fd = self.folder()
+        self.assertEqual(dm.read_snapshot(fd), (None, None))
+        self.write(where, raw(base()))
+        self.assertEqual(dm.read_snapshot(fd), (raw(base()), None))
+        self.write(where, b" " * (dm.SIZE_CAP + 1))
+        self.assertEqual(dm.read_snapshot(fd), (None, "too large"))
+        source = dm.source_state(BARE, None, TODAY, refused="too large")
+        self.assertEqual((source.state, source.cls), ("invalid", "too large"))
+        self.write(where, raw(base()), mode=0o620)
+        self.assertEqual(dm.read_snapshot(fd), (None, "unsafe file"))
+        os.remove(f"{where}/{dm.MATRIX_FILE}")
+        target = f"{where}/elsewhere.json"
+        with open(target, "wb") as handle:
+            handle.write(raw(base()))
+        os.chmod(target, 0o600)
+        os.symlink(target, f"{where}/{dm.MATRIX_FILE}")
+        self.assertEqual(dm.read_snapshot(fd), (None, "unsafe file"))
+
+    def test_check_reads_the_file_once(self):
+        reader = mock.Mock(return_value=(raw(base()), None))
+        out = io.StringIO()
+        with mock.patch.object(dm, "host_text", return_value=BARE), mock.patch.object(dm, "read_file", reader), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(dm.main(["check"], today=TODAY), 0)
+        self.assertEqual(reader.call_count, 1)
+        self.assertEqual(out.getvalue().splitlines()[0], "check ok source=matrix")
+
+    def test_wrong_value_types_are_one_refusal_class(self):
+        odd = ([], {}, 1, None, "x", [[1]], [{}], {"a": []}, True)
+
+        def paths(value, prefix=()):
+            yield prefix
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    yield from paths(item, prefix + (key,))
+            elif isinstance(value, list):
+                for index, item in enumerate(value):
+                    yield from paths(item, prefix + (index,))
+
+        def sample():
+            data = base()
+            data["modifiers"] = {"ui": {"claude": {"from": "claude-sonnet-5-5", "to": "claude-opus-5-5"}, "levels": "1-5"}}
+            data["rows"]["committee"] = {"all": {"coordinator": {"claude": C("claude", "claude-opus-5-5", "medium")},
+                                                 "seats": [C("codex", "gpt-6.2-sol", "medium"),
+                                                           C("antigravity", "gemini-4-neon", "medium")]}}
+            return data
+
+        every = [p for p in paths(sample()) if p]
+        tried = 0
+        for path in every:
+            for value in odd:
+                data = sample()
+                holder = data
+                for key in path[:-1]:
+                    holder = holder[key]
+                holder[path[-1]] = copy.deepcopy(value)
+                try:
+                    dm.check(raw(data), BARE, TODAY)
+                except dm.Refused as refused:
+                    self.assertIn(refused.args[0], dm.CLASSES + ("unsupported",), path)
+                tried += 1
+        self.assertGreater(tried, 400)
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Part J3: both parity proofs against the pinned baseline (the scripts at the `origin/main` commit this branch
-# starts from, which this pull request does not edit).
+# Part J3: both parity proofs against the pinned baseline. The baseline is the byte copies under
+# `tests/fixtures/parity-baseline/` of the scripts at the `main` commit this pull request starts from, checked by git
+# blob id and run in an interpreter of their own (`tests/decision_matrix_baseline.py`), so a later pull request that
+# changes the checkout's `route_pick.py` or `run_choice.py` cannot move what the resolver is compared with.
 # ---------------------------------------------------------------------------------------------------------------
 
-def legacy_runs_view(text, quota, kind, level, work_type=None):
-    return [(r.agent, r.listed, r.model, r.effort, r.drop, r.fell_back)
-            for r in dm.legacy_runs(text, list(quota), kind, level, work_type)]
+def git_blob(data):
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
-def baseline_runs_view(text, quota, kind, level, work_type=None):
-    return [(r.agent, r.listed, r.model, r.effort, r.drop, r.fell_back)
-            for r in rc.runs(text, list(quota), kind, level, work_type)]
+class PinnedBaseline(unittest.TestCase):
+    def test_copies_are_the_blobs_of_the_pinned_commit(self):
+        self.assertEqual(sorted(path.name for path in BASELINE_DIR.iterdir()),
+                         sorted(f"{name}.py.baseline" for name in BASELINE_BLOBS))
+        for name, blob in BASELINE_BLOBS.items():
+            self.assertEqual(git_blob((BASELINE_DIR / f"{name}.py.baseline").read_bytes()), blob, name)
+        self.assertTrue(re.fullmatch(r"[0-9a-f]{40}", BASELINE_COMMIT))
+
+    def test_runner_answers_from_the_copies_only(self):
+        # The runner fails when any module of the checkout was loaded; this answer proves it loaded none.
+        answer = run_baseline([pick_case(host(["claude: levels 1-5"]), "implement", 3, None, None, [], "claude",
+                                         False, {})])
+        self.assertEqual(answer[0]["survivors"][0][:3], ["claude", "claude-sonnet-5-5", "medium"])
+
+
+CACHE = {}
+SEED = 20261208
+
+
+def legacy_generated():
+    """1,500 generated hosts, every kind at every level (a random work type and retry flag per case)."""
+    if "legacy" not in CACHE:
+        rng = random.Random(SEED)
+        texts, cases = [], []
+        for text, _, quota, coordinator, authors, counts in generated(1500, SEED):
+            texts.append(text)
+            for kind, row in KIND_ROW.items():
+                for level in range(1, 6):
+                    work_type = rng.choice([None, None, "frontend", "transcription"])
+                    retry = rng.random() < .3
+                    cases.append((row, pick_case(len(texts) - 1, kind, level, work_type, authors, quota, coordinator,
+                                                 retry, counts)))
+        answers = run_baseline([{"op": "texts", "texts": texts}] + [case for _, case in cases])
+        CACHE["legacy"] = texts, cases, answers
+    return CACHE["legacy"]
 
 
 class LegacyParity(unittest.TestCase):
-    """J3 proof 1: the resolver in state `legacy` answers exactly as the baseline scripts do."""
+    """J3 proof 1: the resolver in state `legacy` gives the baseline's complete observable answer: the state, every
+    survivor's install, model, effort, `why`, `reason-required` and `quota-fallback`, the drops in order, and the lines
+    `route_pick.py pick` prints with its line bound."""
 
     def same(self, text, quota=(), authors=None, coordinator="claude", counts=None, levels=range(1, 6),
-             types=(None, "frontend", "transcription")):
-        for kind, row in KIND_ROW.items():
-            for level in levels:
-                for work_type in types:
-                    for retry in (False, True):
-                        expected = baseline_pick(text, kind, level, work_type, authors, quota, coordinator, retry,
-                                                 counts or {})
-                        note, entries, drops = legacy_answer(text, row, level, work_type, authors, quota, coordinator,
-                                                             retry, counts or {})
-                        with self.subTest(kind=kind, level=level, work_type=work_type, retry=retry):
-                            self.assertEqual((entries, drops), expected[1:])
-                            self.assertEqual(note, "matrix invalid" if expected[0] == "invalid" else None)
+             types=(None, "frontend", "transcription"), kinds=None):
+        cases = [(row, pick_case(text, kind, level, work_type, authors, quota, coordinator, retry, counts))
+                 for kind, row in KIND_ROW.items() if kinds is None or kind in kinds
+                 for level in levels for work_type in types for retry in (False, True)]
+        answers = run_baseline([case for _, case in cases])
+        for (row, case), expected in zip(cases, answers):
+            found = resolver_pick(text, row, case["level"], case["type"], authors, quota, coordinator, case["retry"],
+                                  counts)
+            with self.subTest(kind=case["kind"], level=case["level"], work_type=case["type"], retry=case["retry"]):
+                self.assertEqual(found, expected)
+        return answers
 
-    def test_generated_hosts(self):
-        rng = random.Random(20261208)
-        count = 0
-        for text, installs, quota, coordinator, authors, counts in generated(1500, 20261208):
-            count += 1
-            kind = rng.choice(list(KIND_ROW))
-            for level in range(1, 6):
-                work_type = rng.choice([None, None, "frontend", "transcription"])
-                retry = rng.random() < .3
-                expected = baseline_pick(text, kind, level, work_type, authors, quota, coordinator, retry, counts)
-                note, entries, drops = legacy_answer(text, KIND_ROW[kind], level, work_type, authors, quota,
-                                                     coordinator, retry, counts)
-                if (entries, drops) != expected[1:]:
-                    self.fail(f"host {count} kind {kind} level {level}: {(entries, drops)} != {expected[1:]}")
-        self.assertGreaterEqual(count, 1500)
+    def test_generated_hosts_every_kind_and_level(self):
+        texts, cases, answers = legacy_generated()
+        self.assertGreaterEqual(len(texts), 1500)
+        self.assertEqual(len(answers), len(cases))
+        seen = {"invalid": 0, "fallback": 0, "author": 0, "bound": 0, "level": 0, "retry": 0}
+        for (row, case), expected in zip(cases, answers):
+            found = resolver_pick(texts[case["text"]], row, case["level"], case["type"], case["authors"],
+                                  case["quota"], case["coordinator"], case["retry"], case["counts"])
+            if found != expected:
+                self.fail(f"host {case['text']} kind {case['kind']} level {case['level']}: {found} != {expected}")
+            seen["invalid"] += expected["state"] == "invalid"
+            seen["fallback"] += any(s[5] for s in expected["survivors"])
+            seen["author"] += any(d[1] == "author family" for d in expected["drops"])
+            seen["bound"] += len(expected["survivors"]) + len(expected["drops"]) > 5
+            seen["level"] += any(d[1].startswith("level ") for d in expected["drops"])
+            seen["retry"] += case["retry"]
+        self.assertTrue(all(seen.values()), seen)  # every observable feature occurs in the generated set
 
     def test_domain_selectors(self):
         self.same(host(["claude: levels 1-5; works on frontend; models claude-opus-5-5 for implement, frontend"
@@ -980,20 +1315,40 @@ class LegacyParity(unittest.TestCase):
 
     def test_line_order_absent_levels_and_invalid(self):
         self.same(host(["codex: levels 2-4", "claude: levels 3-5", "antigravity: levels 1-1"]))
-        self.same(host(["claude: levels 6-7"]))
+        answers = self.same(host(["claude: levels 6-7"]))
+        self.assertTrue(all(a["state"] == "invalid" and a["lines"][:2] == [dm.NO_PREFERENCE, "matrix invalid"]
+                            for a in answers))
         self.same(machine() + reach())
+
+    def test_line_bound(self):
+        # A pinned review holder on the seventh line moves ahead of six installs: `route_pick` prints six lines.
+        text = host(["claude: levels 1-5", "claudealt: levels 1-5", "claudebeta: levels 1-5", "codex: levels 1-5",
+                     "codexalt: levels 1-5", "codexbeta: levels 1-5",
+                     "antigravity: levels 1-5; model gemini-4-neon; roles code-review"])
+        answers = self.same(text, levels=(3,), types=(None,), kinds=("code-review", "implement"))
+        review = next(a for a in answers if a["survivors"] and a["survivors"][0][0] == "antigravity")
+        self.assertEqual(len(review["lines"]), 6)
+        self.assertTrue(any(len(a["lines"]) == 5 and len(a["survivors"]) > 5 for a in answers))
 
     def test_quota_floors_and_two_author_families(self):
         text = host(["claude: levels 1-5", "claudealt: levels 1-5", "codex: levels 1-5", "codexalt: levels 1-5"])
         for quota in ([reading("claude", "default", five=3)], [reading("codex", "default", week=15, floor=20)],
                       [reading("claude", "default", five=40), reading("claude", "alt", five=95)]):
             self.same(text, quota=quota, authors={"claude": "claude-sonnet-5-5", "codex": None}, levels=(3, 5),
-                      types=(None,))
+                      types=(None,), counts={"claudealt": 1})
 
     THEN = host(["antigravity: levels 1-5; models gemini-4-neon then claude-opus-5-5 for code-review",
                  "codex: levels 1-5"])
+    THEN_CASES = {("ready", "ready"): ("gemini-4-neon-medium", None, False),
+                  ("out", "ready"): ("claude-opus-5-5-medium", None, True),
+                  ("reserve", "ready"): ("claude-opus-5-5-medium", None, True),
+                  ("reserve", "reserve"): ("gemini-4-neon-medium", "below weekly floor", None),
+                  ("out", "out"): ("gemini-4-neon-medium", "out of quota", None),
+                  ("out", "reserve"): ("claude-opus-5-5-medium", "out of quota", None),
+                  ("reserve", "out"): ("gemini-4-neon-medium", "out of quota", None)}
 
-    def then_case(self, primary, alternative):
+    @staticmethod
+    def then_case(primary, alternative):
         """Quota lines with the primary (gemini pool) and alternative (claude-gpt pool) in the given states."""
         now = datetime.now(timezone.utc)
         soon, later = stamp(now + timedelta(hours=2)), stamp(now + timedelta(days=3))
@@ -1006,123 +1361,101 @@ class LegacyParity(unittest.TestCase):
                 + "; weekly floor 20%"]
 
     def test_then_transitions(self):
-        # Antigravity reads the effort from the model id only, so the suffixless `then` pin gets the routed suffix
-        # (`run_choice.choice`, "suffix-added").
-        cases = {("ready", "ready"): ("gemini-4-neon-medium", None),
-                 ("out", "ready"): ("claude-opus-5-5-medium", None),
-                 ("reserve", "ready"): ("claude-opus-5-5-medium", None),
-                 ("reserve", "reserve"): ("gemini-4-neon-medium", "below weekly floor"),
-                 ("out", "out"): ("gemini-4-neon-medium", "out of quota"),
-                 ("out", "reserve"): ("claude-opus-5-5-medium", "out of quota"),
-                 ("reserve", "out"): ("gemini-4-neon-medium", "out of quota")}
-        for (primary, alternative), (model, drop) in cases.items():
+        # Each case asserts the representative option, its drop reason and the routing outcome against the baseline.
+        for (primary, alternative), (model, drop, fell_back) in self.THEN_CASES.items():
             quota = self.then_case(primary, alternative)
-            states = [dm.quota_of(quota, "antigravity", m) for m in ("gemini-4-neon-medium", "claude-opus-5-5")]
-            self.assertEqual(states, [{"ready": "ok"}.get(s, s) for s in (primary, alternative)])
             with self.subTest(primary=primary, alternative=alternative):
-                found = legacy_runs_view(self.THEN, quota, "code-review", 3)
-                self.assertEqual(found, baseline_runs_view(self.THEN, quota, "code-review", 3))
-                agy = next(item for item in found if item[0] == "antigravity")
-                self.assertEqual((agy[2], agy[4]), (model, drop))
-                self.same(self.THEN, quota=quota, levels=(3,), types=(None,))
+                answers = self.same(self.THEN, quota=quota, levels=(3,), types=(None,), kinds=("code-review",))
+                expected = answers[0]
+                agy = next((s for s in expected["survivors"] if s[0] == "antigravity"), None)
+                if drop is None:
+                    self.assertEqual((agy[1], agy[5]), (model, fell_back))
+                else:
+                    self.assertIsNone(agy)
+                    self.assertIn(["antigravity", drop], expected["drops"])
+                    source = dm.source_state(self.THEN, None)
+                    ctx = dm.Context(self.THEN, None, source.state, "claude", quota)
+                    shown = [r.model for r in dm.legacy_runs(self.THEN, quota, "code-review", 3)
+                             if r.agent == "antigravity"]
+                    self.assertEqual(shown, [model])  # the representative option
 
 
-# The legacy side of the advisor cases is the procedure the `advisor` references describe at the baseline: a named
-# agent, the `advisor` role holder of another family, then `route_pick.py pick --kind advisor`'s first other-family
-# line (ordinary advice only), then contrast; choose mode takes the choose tuple and the strong-tier floor.
+# The advisor procedures at the baseline, composed in the runner from `route_pick.pick`, `run_choice` and the role
+# read (part J3 "the legacy side of the advisor cases").
 
 ADVICE_HOST = host(["claude: levels 1-5", "antigravity: levels 1-5", "codex: levels 1-5; roles advisor"])
 
 
-def first_advice(text, row, level, coordinator="claude", lease=None, named=None, quota=(), data=None):
-    source = dm.source_state(text, None if data is None else raw(data), TODAY)
-    ctx = dm.Context(text, source.data, source.state, coordinator, list(quota), lease_hosts=lease, named=named)
-    lines = dm.resolve_lines(ctx, source, row, level)
-    return tuples(lines), lines
-
-
 class AdvisorParity(unittest.TestCase):
-    """J3 named cases for the `advisor` role holder in advice, choose mode and the committee, in both states."""
+    """J3 named cases for the `advisor` role holder in advice, choose mode and the committee: the baseline procedure,
+    the resolver in state `legacy` and the converted file in state `matrix` give the same dispatched install, model
+    and effort (and the same drops)."""
 
     def converted(self, text):
         data, problems = dm.convert_legacy(text, TODAY)
         self.assertEqual(problems, [])
         return data
 
-    def both(self, text, row, level, **kwargs):
-        legacy, _ = first_advice(text, row, level, **kwargs)
-        matrix, _ = first_advice(text, row, level, data=self.converted(text), **kwargs)
-        return legacy, matrix
+    def three(self, text, row, level, expected=None, **kwargs):
+        """(baseline, legacy, matrix) entries; all three equal, and the first equal to `expected` when given."""
+        base = run_baseline([advice_case(text, row, level, **kwargs)])[0]
+        legacy, legacy_drops, _ = resolver_advice(text, row, level, **kwargs)
+        matrix, matrix_drops, lines = resolver_advice(text, row, level, data=self.converted(text), today=TODAY,
+                                                      **kwargs)
+        self.assertEqual(legacy, base["entries"], ("legacy", row, level, kwargs))
+        self.assertEqual(legacy_drops, base["drops"], ("legacy drops", row, level, kwargs))
+        self.assertEqual(matrix, base["entries"], ("matrix", row, level, kwargs, lines))
+        if expected is not None:
+            self.assertEqual(tuple(base["entries"][0][:3]), expected)
+        return base
 
     def test_holder_not_first_line(self):
-        for row, expected in (("advisor", ("codex", "gpt-6.2-sol", "medium")),
-                              ("advisor.choose", ("codex", "gpt-6.2-sol", "medium"))):
-            legacy, matrix = self.both(ADVICE_HOST, row, 3)
-            self.assertEqual(legacy[0], expected)
-            self.assertEqual(matrix[0], expected)
-        baseline = rc.choice("codex", None, "advisor", 3)
-        self.assertEqual(baseline[:2], ("gpt-6.2-sol", "medium"))
+        for row in ("advisor", "advisor.choose"):
+            self.three(ADVICE_HOST, row, 3, ("codex", "gpt-6.2-sol", "medium"))
 
     def test_holder_ineligible_by_family_lease_and_quota(self):
         own = host(["claude: levels 1-5; roles advisor", "antigravity: levels 1-5", "codex: levels 1-5"])
-        legacy, matrix = self.both(own, "advisor", 3)
-        result = rc.runs(own, [], "advisor", 3, None, "claude")
-        first_other = next(r for r in result if r.family != "claude" and r.drop is None)
-        self.assertEqual(legacy[0][:2], (first_other.agent, first_other.model))
-        self.assertEqual(matrix[0][0], legacy[0][0])
-        legacy, matrix = self.both(ADVICE_HOST, "advisor.choose", 3, lease={"antigravity"})
-        self.assertEqual(legacy[0], ("antigravity", "gemini-4-neon-medium", "medium"))
-        self.assertEqual(matrix[0], legacy[0])
+        base = self.three(own, "advisor", 3, ("antigravity", "gemini-4-neon-medium", "medium"))
+        self.assertIn(["claude", "coordinator family"], base["drops"])
+        self.three(ADVICE_HOST, "advisor.choose", 3, ("antigravity", "gemini-4-neon-medium", "medium"),
+                   lease={"antigravity"})
         out = [reading("codex", "default", five=0)]
-        legacy, matrix = self.both(ADVICE_HOST, "advisor", 3, quota=out)
-        self.assertEqual(legacy[0][0], "antigravity")
-        self.assertEqual(matrix[0][0], "antigravity")
+        base = self.three(ADVICE_HOST, "advisor", 3, ("antigravity", "gemini-4-neon-medium", "medium"), quota=out)
+        self.assertIn(["codex", "out of quota"], base["drops"])
 
     def test_choose_mode_takes_contrast_not_the_pick_order(self):
         text = host(["claude: levels 1-5", "antigravity: levels 1-5", "codex: levels 1-5", "zcode: levels 1-5; "
                      "roles advisor"], present=("claude", "codex", "antigravity", "zcode"))
-        for state in ("legacy", "matrix"):
-            data = self.converted(text) if state == "matrix" else None
-            choose, lines = first_advice(text, "advisor.choose", 3, lease={"codex", "antigravity"}, data=data)
-            self.assertEqual(choose[0], ("codex", "gpt-6.2-sol", "medium"), (state, lines))
-        ordinary = rc.runs(text, [], "advisor", 3, None, "claude")
-        pick_first = next(r.agent for r in ordinary if r.family not in ("claude", "zcode") and r.drop is None)
-        self.assertEqual(pick_first, "antigravity")
+        self.three(text, "advisor.choose", 3, ("codex", "gpt-6.2-sol", "medium"), lease={"codex", "antigravity"})
+        ordinary = self.three(text, "advisor", 3, lease={"codex", "antigravity"})
+        first_other = next(e for e in ordinary["entries"] if e[0] not in ("zcode",))
+        self.assertEqual(first_other[0], "antigravity")  # the ordinary pick order would take another family
 
     def test_low_level_codex_contrast(self):
         text = host(["claude: levels 1-5; roles advisor", "codex: levels 1-5"], present=("claude", "codex"))
-        for state in ("legacy", "matrix"):
-            data = self.converted(text) if state == "matrix" else None
-            choose, lines = first_advice(text, "advisor.choose", 1, data=data)
-            self.assertEqual(choose, [("codex", "gpt-6.2-sol", "medium")], (state, lines))
+        base = self.three(text, "advisor.choose", 1, ("codex", "gpt-6.2-sol", "medium"))
+        self.assertEqual(base["entries"], [["codex", "gpt-6.2-sol", "medium", False]])
 
     def test_named_agent(self):
-        for state in ("legacy", "matrix"):
-            data = self.converted(ADVICE_HOST) if state == "matrix" else None
-            named, _ = first_advice(ADVICE_HOST, "advisor", 3, named="antigravity", data=data)
-            self.assertEqual(named[0], ("antigravity", "gemini-4-neon-medium", "medium"), state)
-            choose, _ = first_advice(ADVICE_HOST, "advisor.choose", 3, named="antigravity", data=data)
-            self.assertEqual(choose[0], ("antigravity", "gemini-4-neon-medium", "medium"), state)
-            own, lines = first_advice(ADVICE_HOST, "advisor.choose", 3, named="claude", data=data)
-            self.assertIn("drop claude: coordinator family", lines, state)
-            self.assertEqual(own[0][0], "codex", state)
+        self.three(ADVICE_HOST, "advisor", 3, ("antigravity", "gemini-4-neon-medium", "medium"), named="antigravity")
+        self.three(ADVICE_HOST, "advisor.choose", 3, ("antigravity", "gemini-4-neon-medium", "medium"),
+                   named="antigravity")
+        base = self.three(ADVICE_HOST, "advisor.choose", 3, ("codex", "gpt-6.2-sol", "medium"), named="claude")
+        self.assertIn(["claude", "coordinator family"], base["drops"])
+        lease = self.three(ADVICE_HOST, "advisor.choose", 3, ("codex", "gpt-6.2-sol", "medium"), named="antigravity",
+                           lease={"codex"})
+        self.assertIn(["antigravity", "not in lease hosts"], lease["drops"])
 
     def test_named_install_absent_from_the_converted_row(self):
         text = host(["claude: levels 1-5", "codex: levels 1-5; roles advisor"], present=("claude", "codex",
                                                                                          "antigravity"))
-        data = self.converted(text)
-        self.assertNotIn("antigravity", json.dumps(data["rows"]["advisor.choose"]))
-        for state, file in (("legacy", None), ("matrix", data)):
-            choose, _ = first_advice(text, "advisor.choose", 3, named="antigravity", data=file)
-            self.assertEqual(choose[0], ("antigravity", "gemini-4-neon-medium", "medium"), state)
+        self.assertNotIn("antigravity", json.dumps(self.converted(text)["rows"]["advisor.choose"]))
+        self.three(text, "advisor.choose", 3, ("antigravity", "gemini-4-neon-medium", "medium"), named="antigravity")
 
     def test_level5_holder_pinned_to_sol(self):
         text = host(["claude: levels 1-5", "codex: levels 1-5; model gpt-6.2-sol; roles advisor"],
                     present=("claude", "codex"))
-        for state in ("legacy", "matrix"):
-            data = self.converted(text) if state == "matrix" else None
-            choose, lines = first_advice(text, "advisor.choose", 5, data=data)
-            self.assertEqual(choose[0], ("codex", "gpt-6.2-sol", "medium"), (state, lines))
+        self.three(text, "advisor.choose", 5, ("codex", "gpt-6.2-sol", "medium"))
 
     def test_missing_choose_row_in_a_confirmed_matrix(self):
         data = base()
@@ -1130,89 +1463,295 @@ class AdvisorParity(unittest.TestCase):
         data["installs"] = {"claude": {"levels": [1, 5]}, "codex": {"levels": [1, 5]}}
         data["pools"] = {}
         data["rows"]["implement.fix"]["5"]["run"][1] = C("codex", "gpt-6.2-astra", "medium")
-        choose, lines = first_advice(text, "advisor.choose", 1, data=data)
-        self.assertEqual(choose, [("codex", "gpt-6.2-sol", "medium")], lines)
+        entries, _, lines = resolver_advice(text, "advisor.choose", 1, data=data, today=TODAY)
+        self.assertEqual(entries, [["codex", "gpt-6.2-sol", "medium", False]], lines)
 
     def test_committee(self):
-        for state in ("legacy", "matrix"):
-            data = self.converted(ADVICE_HOST) if state == "matrix" else None
-            _, lines = first_advice(ADVICE_HOST, "committee", 3, data=data)
-            seats = [(line.split()[0], re.search(r"seat=(\w+)", line)[1]) for line in lines if " seat=" in line]
-            self.assertEqual(seats[0], ("claude", "coordinator"), state)
-            self.assertEqual(seats[1], ("codex", "other"), state)
+        base = self.three(ADVICE_HOST, "committee", 3)
+        self.assertEqual([e[4] for e in base["entries"]], ["coordinator", "other"])
+        self.assertEqual(base["entries"][1][0], "codex")
+        third = self.three(ADVICE_HOST, "committee", 3, third=True)
+        self.assertEqual([(e[0], e[4]) for e in third["entries"]],
+                         [("claude", "coordinator"), ("codex", "other"), ("antigravity", "third")])
         alone = host(["claude: levels 1-5"], present=("claude",))
-        _, lines = first_advice(alone, "committee", 3)
+        _, _, lines = resolver_advice(alone, "committee", 3)
         self.assertIn("committee unavailable: one family", lines)
+        self.assertTrue(run_baseline([advice_case(alone, "committee", 3)])[0]["unavailable"])
+
+    def test_generated_advice_in_both_states(self):
+        rng = random.Random(SEED + 1)
+        cases, hosts = [], []
+        for text, installs, quota, coordinator, _, counts in generated(300, SEED + 1):
+            row = rng.choice(["advisor", "advisor.choose", "committee"])
+            level = rng.randint(1, 5)
+            lease = rng.choice([None, {"codex"}, {"codex", "antigravity"}, {"claude", "antigravity"}])
+            named = rng.choice([None, None, rng.choice(installs)])
+            cases.append(advice_case(text, row, level, coordinator, lease, named, quota, rng.random() < .3))
+        answers = run_baseline(cases)
+        converted = 0
+        for case, expected in zip(cases, answers):
+            kwargs = {k: case[k] for k in ("coordinator", "named", "quota", "third")}
+            kwargs["lease"] = None if case["lease"] is None else set(case["lease"])
+            legacy, drops, lines = resolver_advice(case["text"], case["row"], case["level"], **kwargs)
+            self.assertEqual((legacy, drops), (expected["entries"], expected["drops"]), (case, lines))
+            data, _ = dm.convert_legacy(case["text"], TODAY)
+            if data is None:
+                continue
+            converted += 1
+            matrix, _, lines = resolver_advice(case["text"], case["row"], case["level"], data=data, today=TODAY,
+                                               **kwargs)
+            self.assertEqual(matrix, expected["entries"], (case, lines))
+        self.assertGreater(converted, 150)
+
+
+# Conversion parity (J3 proof 2). The expected matrix answer is the baseline's answer with exactly the J2 deltas of
+# its (row, level) applied, each computed from the baseline itself:
+#   class 1 (review holders at every level): the baseline on the host whose holder line covers levels 1-5;
+#   class 2 (a review holder's place no longer depends on its pin; keeping a same-family review still does, part E8):
+#     the holder moved first, and with author families only the first `pin=explicit` candidate of a family that
+#     ranks above the author's model keeps a same-family review (an `unknown` model family never does);
+#   class 3 (level-5 `implement.*` plans first): the baseline `plan` answer at level 5, then the run answer;
+#   class 4 (volume shapes capped at `medium`): every effort above `medium` lowered, the model's suffix with it;
+#   class 5 (`--retry` follows part D5) is checked by the Retry tests, not here; class 6 (`image`) has not activated.
+# Part E1's type fallback is today's `route.md` step 2 made a resolver rule: when no line of the type is in levels,
+# the baseline side is `pick` run again without `--type`. Outcome words map one to one: `no preference: use the
+# strength table` after a valid section with no survivor is `no eligible candidate` in state `matrix`.
+
+CONVERT_ROWS = ("implement.feature", "implement.fix", "implement.migrate", "implement.mechanical", "implement.design",
+                "plan", "review.code", "review.security", "review.docs", "review.ui", "advisor.goal", "mechanical")
+REFUSALS = {"not converted: pool order", "not converted: pool holder", "not converted: suffix pin"}
+
+
+def widened(text, install):
+    """The host text with one line's levels set to 1-5 (J2 class 1, computed on the baseline)."""
+    return re.sub(rf"^(- {re.escape(install)}: )levels [1-5]-[1-5]", r"\g<1>levels 1-5", text, flags=re.M)
+
+
+def model_family_of(install, model):
+    family = dm.family_of(install)
+    if model in ("app", "default") or family == "zcode":
+        return "unknown"
+    return "claude" if model.startswith("claude-") else "codex" if model.startswith("gpt-") else family
+
+
+def higher(family, model, author_model):
+    from tests.decision_matrix_fixture import rr
+    ranks = rr.MODEL_RANKS.get(family, {})
+    word = lambda m: next((w for w in ranks if m and re.search(rf"\b{w}\b", m)), None)  # noqa: E731
+    mine = ranks.get(word(model))
+    if mine is None:
+        return False
+    if author_model is None:
+        return family == "claude" and mine == ranks.get("fable")
+    theirs = ranks.get(word(author_model))
+    return theirs is not None and mine > theirs
 
 
 class ConversionParity(unittest.TestCase):
-    """J3 proof 2: the converted file, resolved in state `matrix`, differs from the legacy reader only in the classes
-    J2 lists."""
+    """J3 proof 2: the converted file in state `matrix` against the baseline, over the same 1,500 generated hosts with
+    their quota, coordinator, author families and open dispatches, differing only by the J2 deltas listed above."""
 
-    def pair(self, text, row, level, work_type=None, quota=(), authors=None):
-        data, problems = dm.convert_legacy(text, TODAY)
-        if data is None:
-            return None
-        source = dm.source_state(text, raw(data), TODAY)
-        self.assertEqual(source.state, "matrix")
-        legacy_source = dm.source_state(text, None, TODAY)
-        ctx = dm.Context(text, None, "legacy", "claude", list(quota), authors=authors)
-        legacy = tuples(dm.resolve_lines(ctx, legacy_source, row, level, work_type))
-        ctx = dm.Context(text, data, "matrix", "claude", list(quota), authors=authors)
-        matrix = tuples(dm.resolve_lines(ctx, source, row, level, work_type))
-        return legacy, matrix
+    @staticmethod
+    def matrix_answer(text, data, row, level, work_type, quota, coordinator, authors, counts):
+        source = dm.source_state(text, json.dumps(data).encode(), TODAY)
+        assert source.state == "matrix", source.note
+        ctx = dm.Context(text, data, "matrix", coordinator, list(quota), lambda: dict(counts or {}), authors=authors)
+        lines = dm.resolve_lines(ctx, source, row, level, work_type)
+        phases, drops, outcome = {}, [], []
+        for line in lines[1:]:
+            if line.startswith("drop "):
+                install, _, reason = line[5:].partition(": ")
+                drops.append([install, reason])
+            elif " effort=" in line:
+                words = line.split()
+                fields = dict(w.split("=", 1) for w in words[2:] if "=" in w)
+                phases.setdefault(fields["step"].split(".")[0], []).append(
+                    [words[0], words[1], fields["effort"], "reason-required" in words, "quota-fallback" in words])
+            else:
+                outcome.append(line)
+        return phases, drops, outcome, lines
 
-    def classify(self, text, row, level):
-        """The J2 class a (row, level) may differ by, or None when it must be equal."""
-        matrix = am.parse(text)
-        kind = dm.LEGACY_KIND.get(row)
-        holder = matrix.roles.get(kind) if kind and (kind == "plan" or kind.endswith("-review")) else None
-        if row.startswith("implement.") and level == 5:
-            return "level-5 plan"
-        if row in dm.VOLUME:
-            return "volume cap"
-        if holder and row.startswith("review."):
-            return "review holder"
-        if row == "plan" and holder:
-            return "review holder"
-        return None
+    @staticmethod
+    def survivors(answer):
+        return [[s[0], s[1], s[2], s[4], s[5]] for s in answer["survivors"]]
+
+    @staticmethod
+    def capped(entries, frontier):
+        found = []
+        for install, model, effort, reason, fell_back in entries:
+            if effort in ("high", "xhigh", "max"):
+                if model.endswith(f"-{effort}"):
+                    model = model[:-len(effort)] + "medium"
+                effort = "medium"
+                reason = bool(re.search(frontier, model.lower()))
+            found.append([install, model, effort, reason, fell_back])
+        return found
+
+    def e8(self, data, row, level, entries, drops, authors):
+        """Class 2's keep rule over the configured cell of the converted file."""
+        _, cell = dm.row_cell(data, row, level)
+        items = cell if isinstance(cell, list) else []
+        kept, dropped = [], list(drops)
+        for entry in entries:
+            install, model = entry[0], entry[1]
+            family, mfamily = dm.family_of(install), model_family_of(install, model)
+            if mfamily == "unknown":
+                dropped.append([install, "family unknown"])
+            elif {family, mfamily} & set(authors):
+                first = self.first_explicit(items, data, mfamily, install)
+                if family == mfamily and first and higher(mfamily, model, authors.get(mfamily)):
+                    kept.append(entry)
+                else:
+                    dropped.append([install, "author family"])
+            else:
+                kept.append(entry)
+        return kept, dropped
+
+    @staticmethod
+    def first_explicit(items, data, mfamily, install):
+        for item in items:
+            members = [item["install"]] if "install" in item else data["pools"][item["pool"]]
+            if "pin" not in item and model_family_of(members[0], item["model"]) == mfamily:
+                return install in members
+        return False
 
     def test_generated_hosts_differ_only_by_class(self):
-        rows = ["implement.feature", "implement.migrate", "review.code", "review.security", "plan"]
+        rng = random.Random(SEED + 2)
+        frontier = dm.FRONTIER.pattern  # equal to the baseline's pattern (Defaults)
+        cases, plans, meta = [], [], []
+        refused = {}
+        generated_hosts = list(generated(1500, SEED))
+        for index, (text, _, quota, coordinator, authors, counts) in enumerate(generated_hosts):
+            data, problems = dm.convert_legacy(text, TODAY)
+            if data is None:
+                for problem in problems:
+                    refused[problem] = refused.get(problem, 0) + 1
+                continue
+            parsed = am.parse(text)
+            for row in CONVERT_ROWS:
+                kind = dm.LEGACY_KIND[row]
+                review = row.startswith("review.")
+                holder = parsed.roles.get(kind) if review else None
+                for level in range(1, 6):
+                    work_type = rng.choice([None, "frontend", "transcription"]) if row.startswith("implement.") else None
+                    asked = authors if review else None
+                    base_text = widened(text, holder) if holder else text
+                    meta.append((index, data, row, level, work_type, quota, coordinator, asked, counts, holder))
+                    cases.append(pick_case(base_text, kind, level, work_type, asked, quota, coordinator, False, counts))
+                    cases.append(pick_case(base_text, kind, level, None, asked, quota, coordinator, False, counts))
+                    plans.append(len(cases))
+                    cases.append(pick_case(text, "plan", 5, None, None, quota, coordinator, False, counts))
+        self.assertTrue(set(refused) <= REFUSALS, refused)
+        answers = run_baseline(cases)
         checked = differed = 0
-        rng = random.Random(7)
-        for text, installs, quota, coordinator, authors, counts in generated(400, 20261209):
-            row = rng.choice(rows)
-            for level in range(1, 6):
-                found = self.pair(text, row, level)
-                if found is None:
-                    break
-                checked += 1
-                legacy, matrix = found
-                if legacy != matrix:
-                    differed += 1
-                    self.assertIsNotNone(self.classify(text, row, level), (text, row, level, legacy, matrix))
-        self.assertGreater(checked, 500)
+        by_class = {}
+        for position, (index, data, row, level, work_type, quota, coordinator, asked, counts, holder) in enumerate(meta):
+            typed, untyped, plan = answers[3 * position: 3 * position + 3]
+            text = generated_hosts[index][0]
+            expected = typed
+            classes = []
+            only_levels = all(d[1].startswith("level ") for d in typed["drops"])
+            if work_type is not None and typed["state"] == "valid" and not typed["survivors"] and only_levels:
+                expected = untyped
+            entries, drops = self.survivors(expected), [list(d) for d in expected["drops"]]
+            if holder:
+                classes.append(1)
+                ordered = [e for e in entries if e[0] == holder] + [e for e in entries if e[0] != holder]
+                if ordered != entries:
+                    classes.append(2)
+                entries = ordered
+                if asked:
+                    entries, drops = self.e8(data, row, level, entries, drops, asked)
+            elif asked:
+                entries, drops = self.e8(data, row, level, entries, drops, asked)
+            if row in dm.VOLUME:
+                capped = self.capped(entries, frontier)
+                if capped != entries:
+                    classes.append(4)
+                entries = capped
+            order = list(am.parse(text).agents)
+            want = {"run": entries}
+            if row.startswith("implement.") and level == 5:
+                classes.append(3)
+                want = {"plan": self.survivors(plan), "run": entries}
+                drops = [list(d) for d in plan["drops"]] + drops
+            seen, unique = set(), []
+            for drop in drops:
+                if tuple(drop) not in seen:
+                    seen.add(tuple(drop))
+                    unique.append(drop)
+            unique.sort(key=lambda drop: order.index(drop[0]) if drop[0] in order else len(order))
+            phases, found_drops, outcome, lines = self.matrix_answer(text, data, row, level, work_type, quota,
+                                                                     coordinator, asked, counts)
+            got = {phase: phases.get(phase, []) for phase in want}
+            context = (index, row, level, work_type, asked, lines)
+            self.assertEqual(got, want, context)
+            self.assertEqual(found_drops, unique, context)
+            self.assertEqual(outcome.count("no eligible candidate"), sum(1 for v in want.values() if not v), context)
+            checked += 1
+            if classes:
+                differed += 1
+                for item in classes:
+                    by_class[item] = by_class.get(item, 0) + 1
+        self.assertGreater(checked, 30000)
+        self.assertTrue({1, 3, 4} <= set(by_class), by_class)
 
     def test_then_slot_switches_with_quota_after_conversion(self):
-        parity = LegacyParity()
-        for primary, alternative in (("ready", "ready"), ("out", "ready"), ("reserve", "ready"),
-                                     ("reserve", "reserve"), ("out", "out"), ("out", "reserve"), ("reserve", "out")):
-            quota = parity.then_case(primary, alternative)
-            legacy, matrix = self.pair(LegacyParity.THEN, "review.code", 3, quota=quota)
+        data, problems = dm.convert_legacy(LegacyParity.THEN, TODAY)
+        self.assertEqual(problems, [])
+        for (primary, alternative), (model, drop, fell_back) in LegacyParity.THEN_CASES.items():
+            quota = LegacyParity.then_case(primary, alternative)
+            expected = run_baseline([pick_case(LegacyParity.THEN, "code-review", 3, None, None, quota, "claude", False,
+                                               {})])[0]
+            phases, drops, _, lines = self.matrix_answer(LegacyParity.THEN, data, "review.code", 3, None, quota,
+                                                         "claude", None, {})
             with self.subTest(primary=primary, alternative=alternative):
-                self.assertEqual(matrix, legacy)
+                self.assertEqual(phases.get("run", []), self.survivors(expected), lines)
+                self.assertEqual(drops, expected["drops"], lines)
+                agy = next((e for e in phases.get("run", []) if e[0] == "antigravity"), None)
+                if drop is None:
+                    self.assertEqual((agy[1], agy[4]), (model, fell_back))
+                else:
+                    self.assertIsNone(agy)
+                    self.assertIn(["antigravity", drop], drops)
 
     def test_expected_change_review_holder_at_every_level(self):
         text = host(["claude: levels 1-5", "codex: levels 3-5; roles code-review"])
-        legacy, matrix = self.pair(text, "review.code", 1, authors={"claude": None})
-        self.assertNotIn("codex", [t[0] for t in legacy])
-        self.assertEqual(matrix[0][0], "codex")
+        legacy = run_baseline([pick_case(text, "code-review", 1, None, None, [], "claude", False, {})])[0]
+        self.assertIn(["codex", "level 1 outside 3-5"], legacy["drops"])
+        data, _ = dm.convert_legacy(text, TODAY)
+        phases, _, _, _ = self.matrix_answer(text, data, "review.code", 1, None, [], "claude", None, {})
+        self.assertEqual(phases["run"][0][:3], ["codex", "gpt-6.2-sol", "medium"])
 
     def test_expected_change_level5_plans_first(self):
         text = host(["claude: levels 1-5; model claude-opus-5-5", "codex: levels 1-5"])
-        legacy, matrix = self.pair(text, "implement.feature", 5)
-        self.assertGreater(len(matrix), len(legacy))
+        data, _ = dm.convert_legacy(text, TODAY)
+        phases, _, _, lines = self.matrix_answer(text, data, "implement.feature", 5, None, [], "claude", None, {})
+        self.assertEqual(list(phases), ["plan", "run"], lines)
+        legacy = run_baseline([pick_case(text, "implement", 5, None, None, [], "claude", False, {})])[0]
+        self.assertEqual(phases["run"], self.survivors(legacy))
+
+    def test_plan_holder_keeps_its_line_levels(self):
+        # J2 lists no class that lets a `plan` holder reach levels its line does not cover.
+        text = host(["claude: levels 1-5", "codex: levels 3-5; roles plan"])
+        data, _ = dm.convert_legacy(text, TODAY)
+        for level in (1, 4):
+            legacy = run_baseline([pick_case(text, "plan", level, None, None, [], "claude", False, {})])[0]
+            phases, drops, _, lines = self.matrix_answer(text, data, "plan", level, None, [], "claude", None, {})
+            self.assertEqual(phases["run"], self.survivors(legacy), lines)
+            self.assertEqual(drops, legacy["drops"], lines)
+
+    def test_typed_call_with_no_line_of_the_type_is_routes_step_2(self):
+        # Finding 2 of the code review, answered with the spec: part E1 makes `route.md` step 2 (run `pick` again
+        # without `--type` when no line lists the type) a resolver rule. The baseline side composes that step.
+        text = host(["claude: levels 1-5; model claude-opus-5-5", "codex: levels 1-5"])
+        data, _ = dm.convert_legacy(text, TODAY)
+        typed, untyped = run_baseline([pick_case(text, "implement", 3, "video", None, [], "claude", False, {}),
+                                       pick_case(text, "implement", 3, None, None, [], "claude", False, {})])
+        self.assertEqual(typed["lines"], [dm.NO_PREFERENCE])
+        phases, _, _, lines = self.matrix_answer(text, data, "implement.feature", 3, "video", [], "claude", None, {})
+        self.assertEqual(phases["run"], self.survivors(untyped))
+        self.assertTrue(all("type-fallback" in line for line in lines if " effort=" in line))
 
     def test_conversion_writes_no_extra_candidate_and_passes_check(self):
         text = host(["claude: levels 1-5", "codex: levels 1-5; model gpt-6.2-sol; roles code-review"])
@@ -1220,7 +1759,8 @@ class ConversionParity(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual(data["source"]["legacy_digest"], dm.legacy_digest(text))
         dm.check(raw(data), text, TODAY)
-        # The pinned holder keeps its capped effort per level (part J2), so cells split where the effort changes.
+        choices = run_baseline([pick_case(text, "code-review", level, None, None, [], "claude", False, {})
+                                for level in range(1, 6)])
         covered = []
         for key, cell in data["rows"]["review.code"].items():
             low, _, high = key.partition("-")
@@ -1230,8 +1770,8 @@ class ConversionParity(unittest.TestCase):
             self.assertNotIn("pin", cell[0])
             self.assertEqual(cell[1].get("pin"), "default")
             for level in levels:
-                self.assertEqual((cell[0]["model"], cell[0]["effort"]),
-                                 rc.choice("codex", "gpt-6.2-sol", "code-review", level)[:2], (key, level))
+                codex = next(s for s in choices[level - 1]["survivors"] if s[0] == "codex")
+                self.assertEqual((cell[0]["model"], cell[0]["effort"]), tuple(codex[1:3]), (key, level))
         self.assertEqual(sorted(covered), [1, 2, 3, 4, 5])
 
 

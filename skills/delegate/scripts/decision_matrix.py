@@ -492,12 +492,12 @@ def legacy_author_drop(run_family, model, kind, authors):
 
 def legacy_pick(text, kind, level, work_type=None, authors=None, lines=(), dispatcher=None, retry=False,
                 open_runs=dict, reach=True):
-    """route_pick.pick, unchanged apart from taking several author families: (state, entries, drops)."""
+    """route_pick.pick, unchanged apart from taking several author families: (state, entries, drops, line limit)."""
     matrix = am.parse(text)
     state = "absent" if matrix.state == "absent" else "valid" if config.usable(matrix) else "invalid"
     if state != "valid":
-        return state, [], []
-    entries, drops = [], []
+        return state, [], [], PICK_LINES
+    entries, drops, handed = [], [], False
     for run in legacy_runs(text, list(lines), kind, level, work_type, dispatcher, retry, open_runs=open_runs,
                            reach=reach):
         if run.drop is None and legacy_author_drop(run.family, run.model, kind, authors):
@@ -505,11 +505,32 @@ def legacy_pick(text, kind, level, work_type=None, authors=None, lines=(), dispa
         if run.drop is not None:
             drops.append((run.agent, run.drop))
             continue
+        handed = handed or (run.handed and not entries)
         entries.append(Entry(run.agent, run.model, run.effort, run.why, run.reason_required,
                              "explicit" if run.pinned else "default", fell_back=run.fell_back))
     order = list(matrix.agents)
+    limit = PICK_LINES
+    ranked = sorted((entry.install for entry in entries), key=order.index)
+    if (kind.endswith("-review") or handed) and ranked and ranked.index(entries[0].install) >= PICK_LINES:
+        limit += 1  # the holder takes no line from an install that was listed before it moved
     drops.sort(key=lambda drop: order.index(drop[0]))
-    return state, entries, drops
+    return state, entries, drops, limit
+
+
+PICK_LINES = 5  # `route_pick.py pick` prints at most five lines (six when a moved holder was beyond the fifth)
+
+
+def pick_lines(ctx, row, level, work_type=None, retry=False):
+    """The lines `route_pick.py pick` prints for a row in the legacy reader, with its line bound (part G1 keeps that
+    command's format; pull request 2 makes it a caller of this resolver)."""
+    state, entries, drops, limit = legacy_pick(ctx.text, LEGACY_KIND[row], level, work_type, ctx.authors, ctx.lines,
+                                               ctx.coordinator, retry, ctx.open_runs)
+    answer = [f"{e.install} {e.model} effort={e.effort} why={e.why}" + (" reason-required" if e.reason else "")
+              + (" quota-fallback" if e.fell_back else "") for e in entries] or [NO_PREFERENCE]
+    if state == "invalid":
+        answer.append("matrix invalid")
+    answer += [f"drop {install}: {reason}" for install, reason in drops]
+    return answer[:limit]
 
 
 def present(text):
@@ -530,17 +551,23 @@ def choose_tuple(family, level):
     return (found[0], "high") if level == 5 else (found[0], "medium")
 
 
-def choose_eligible(install, model, effort, level):
-    """Part J2's choose-mode eligibility rule on a final tuple: (model, effort, why notes) or a drop reason (str)."""
+def choose_eligible(install, model, effort, level, served=None):
+    """Part J2's choose-mode eligibility rule on a final tuple: (model, effort, why notes) or a drop reason (str).
+    `served(model)` says whether the install serves a model; a raise goes only to a strong model it serves."""
     family = family_of(install)
     base = base_model(family, model)
     tier = tier_of(family, base)
     notes = []
-    if tier not in ("strong", "frontier"):
-        strong = FAM.get(family, {}).get("strong")
-        if not strong or tier is None and base not in FAM.get(family, {}).get("models", {}):
+    if tier is None:
+        return "below strong"  # no tier is known (the desktop app, `default`, an unlisted id)
+    if tier == "fast":
+        info = FAM.get(family, {})
+        strong = [info["strong"]] if info.get("strong") else []
+        strong += [m for m, i in info.get("models", {}).items() if i.get("tier") == "strong" and m not in strong]
+        strong = [m for m in strong if served is None or served(m)]
+        if not strong:
             return "below strong"
-        base, tier = strong, "strong"
+        base, tier = strong[0], "strong"
         notes.append("choose-strong")
     if not (level == 5 and tier == "frontier" and effort == "high"):
         if effort != "medium":
@@ -625,7 +652,7 @@ def known_model(family, model):
 
 def serves(data, install, model, effort, allowed):
     """Whether an install serves a model: one of its gateway ids, or a catalog model the host config allows."""
-    entry = data["installs"].get(install, {})
+    entry = (data or {}).get("installs", {}).get(install, {})
     if "gateway" in entry:
         return model in entry["gateway"]
     family = family_of(install)
@@ -720,8 +747,8 @@ class Checker:
                     or not 1 <= levels[0] <= levels[1] <= 5):
                 raise Refused("bad install")
             works = entry.get("works_on", [])
-            if (not isinstance(works, list) or len(works) > 4 or len(set(map(str, works))) != len(works)
-                    or any(w not in TYPES for w in works)):
+            if (not isinstance(works, list) or len(works) > 4 or any(not isinstance(w, str) for w in works)
+                    or len(set(works)) != len(works) or any(w not in TYPES for w in works)):
                 raise Refused("bad install")
             if "gateway" in entry:
                 ids = entry["gateway"]
@@ -737,7 +764,8 @@ class Checker:
         for name, members in pools.items():
             if not isinstance(name, str) or not POOL_NAME.fullmatch(name) or name in self.data["installs"]:
                 raise Refused("bad pool")
-            if (not isinstance(members, list) or not 2 <= len(members) <= 4 or len(set(map(str, members))) != len(members)
+            if (not isinstance(members, list) or not 2 <= len(members) <= 4 or any(not isinstance(m, str) for m in members)
+                    or len(set(members)) != len(members)
                     or any(m not in self.data["installs"] or m in seen for m in members)):
                 raise Refused("bad pool")
             seen.update(members)
@@ -755,7 +783,8 @@ class Checker:
                 if family == "levels":
                     continue
                 if (family not in FAM or not isinstance(swap, dict) or set(swap) != {"from", "to"}
-                        or any(swap[k] not in FAM[family]["models"] for k in ("from", "to"))):
+                        or any(not isinstance(swap[k], str) or swap[k] not in FAM[family]["models"]
+                               for k in ("from", "to"))):
                     raise Refused("bad modifier")
 
     def row(self, row, cells):
@@ -835,7 +864,8 @@ class Checker:
             raise Refused("bad candidate")
         if "when" in item and item["when"] != "then" or "pin" in item and item["pin"] != "default":
             raise Refused("bad candidate")
-        if not isinstance(item["model"], str) or not isinstance(item["effort"], str):
+        if not isinstance(item["model"], str) or not isinstance(item["effort"], str) \
+                or not isinstance(item.get("install", item.get("pool")), str):
             raise Refused("bad candidate")
         if "install" in item:
             members = [item["install"]]
@@ -902,12 +932,18 @@ def row_cell(data, row, level):
 
 
 def check(raw, text, today=None):
-    """(data, thin list) for valid bytes; raises Refused(class)."""
+    """(data, thin list) for valid bytes; raises Refused(class) and nothing else: a value of a type the schema does
+    not expect, wherever it sits, is the class `bad schema`."""
     data = parse_bytes(raw)
     if isinstance(data, dict) and type(data.get("schema")) is int and data["schema"] > SCHEMA:
         raise Refused("unsupported")
-    Checker(data, text, today or date.today()).run()
-    return data, thin_rows(data, text)
+    try:
+        Checker(data, text, today or date.today()).run()
+        return data, thin_rows(data, text)
+    except Refused:
+        raise
+    except (TypeError, KeyError, AttributeError, ValueError, IndexError, RecursionError):
+        raise Refused("bad schema") from None
 
 
 def thin_rows(data, text):
@@ -950,20 +986,27 @@ def legacy_digest(text):
 class Source:
     """The source state of part E7 and what the resolver reads; `legacy` when the legacy reader routes."""
 
-    def __init__(self, state, data=None, raw=b"", note=None, cls=None, legacy=False):
+    def __init__(self, state, data=None, raw=b"", note=None, cls=None, legacy=False, thin=()):
         self.state, self.data, self.raw, self.note, self.cls = state, data, raw, note, cls
         self.legacy = legacy or state in ("legacy", "legacy-newer")
+        self.thin = list(thin)
 
 
-def source_state(text, raw, today=None, unsafe=False):
-    """Part E7. `raw` is the file's bytes or None when there is no file; `unsafe` when it exists but may not be read."""
-    section = am.parse(text or "").state != "absent"
-    if raw is None and not unsafe:
-        return Source("legacy" if section else "none")
+def source_state(text, raw, today=None, unsafe=False, refused=None):
+    """Part E7 over one snapshot. `raw` is the file's bytes or None when there is no file; `refused` the class
+    `read_snapshot` gave a file it would not read (`unsafe` is `refused="unsafe file"`)."""
+    refused = refused or ("unsafe file" if unsafe else None)
+    parsed = am.parse(text or "")
+    present = parsed.state != "absent"
+    if raw is None and not refused:
+        return Source("legacy" if present else "none")
+    # Part E7: a rejected file falls back only to a legacy section the legacy reader can route from; anything else is
+    # an explicit no-route, never the strength table.
+    section = config.usable(parsed)
     try:
-        if unsafe:
-            raise Refused("unsafe file")
-        data, _ = check(raw, text, today)
+        if refused:
+            raise Refused(refused)
+        data, thin = check(raw, text, today)
     except Refused as refused:
         cls = refused.args[0]
         if cls == "unsupported":
@@ -972,28 +1015,53 @@ def source_state(text, raw, today=None, unsafe=False):
             return Source("unsupported", note=note, legacy=section)
         note = f"matrix invalid: {cls}" if section else f"matrix invalid: {cls}; no route, run /setup delegation"
         return Source("invalid", note=note, cls=cls, legacy=section)
-    if section and (data.get("source") or {}).get("legacy_digest") != legacy_digest(text):
-        return Source("legacy-newer", note="matrix stale: the assignment matrix changed after conversion")
-    return Source("matrix", data, raw)
+    if present and (data.get("source") or {}).get("legacy_digest") != legacy_digest(text):
+        return Source("legacy-newer", note="matrix stale: the assignment matrix changed after conversion", thin=thin)
+    return Source("matrix", data, raw, thin=thin)
+
+
+def read_snapshot(folder):
+    """(bytes or None, refusal class or None): the one bounded read of the matrix file in an open data root folder.
+
+    Opened once without following a symlink; refused as `unsafe file` unless a regular file owned by the user and not
+    group- or world-writable, and as `too large` past the size cap, whatever its size said when it was opened. The
+    bytes returned are the only ones every later step reads."""
+    import os
+    import stat
+    try:
+        fd = os.open(MATRIX_FILE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+    except FileNotFoundError:
+        return None, None
+    except OSError:
+        return None, "unsafe file"
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+            return None, "unsafe file"
+        chunks, size = [], 0
+        while size <= SIZE_CAP:
+            chunk = os.read(fd, min(65536, SIZE_CAP + 1 - size))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+        return (None, "too large") if size > SIZE_CAP else (b"".join(chunks), None)
+    except OSError:
+        return None, "unsafe file"
+    finally:
+        os.close(fd)
 
 
 def read_file():
-    """(bytes or None, unsafe) of the data root's matrix file."""
-    import errno
+    """(bytes or None, refusal class or None) of the data root's matrix file."""
     import data_root as dr
     try:
         with dr.data_folder() as folder:
-            return dr.read_file(folder, MATRIX_FILE, SIZE_CAP), False
+            return read_snapshot(folder)
     except FileNotFoundError:
-        return None, False
-    except OSError as error:
-        if error.errno == errno.ELOOP:
-            return None, True
-        return None, error.errno != errno.ENOENT
-    except ValueError as error:
-        if "too large" in str(error):
-            return b" " * (SIZE_CAP + 1), False
-        return None, True
+        return None, None
+    except (OSError, ValueError):
+        return None, "unsafe file"
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -1126,8 +1194,35 @@ def cell_list(ctx, row, level, work_type, cell):
         return cands, drops, notes + ["default-row"]
     if isinstance(cell, dict) and "types" in cell:
         items = cell["types"].get(work_type) if work_type in cell["types"] else cell["types"].get("*", [])
-        return build_cands(ctx, items or []), [], notes + ["matrix-row"]
-    return build_cands(ctx, cell), [], notes + ["matrix-row"]
+        cands = build_cands(ctx, items or [])
+        return cands, outside_levels(ctx, row, level, work_type, cands), notes + ["matrix-row"]
+    cands = build_cands(ctx, cell)
+    return cands, outside_levels(ctx, row, level, work_type, cands), notes + ["matrix-row"]
+
+
+def outside_levels(ctx, row, level, work_type, cands):
+    """The `level <n> outside <low>-<high>` lines of the installs a stated cell does not name and whose default levels
+    exclude this level, as the legacy reader and the default cells print them (information only: such an install is
+    not a candidate of the cell either way)."""
+    if ROWS[row] is None:
+        return []
+    named = {member for cand in cands for member in cand.members}
+    found = []
+    for install, entry in ctx.data["installs"].items():
+        if install in named or gateway(ctx.data, install):
+            continue
+        if work_type is not None and row.startswith("implement.") and work_type not in entry.get("works_on", []):
+            continue
+        low, high = entry["levels"]
+        if not low <= level <= high:
+            found.append((install, f"level {level} outside {low}-{high}"))
+    return found
+
+
+def install_order(ctx, drops):
+    """Drop lines in the order of the file's `installs` (pools after them), as the legacy reader sorts by line."""
+    order = list((ctx.data or {}).get("installs", {})) + list((ctx.data or {}).get("pools", {}))
+    return sorted(drops, key=lambda drop: order.index(drop[0]) if drop[0] in order else len(order))
 
 
 def apply_override(ctx, row, level, cell):
@@ -1136,7 +1231,11 @@ def apply_override(ctx, row, level, cell):
     if row not in rows:
         return cell
     _, items = row_cell({"rows": {row: rows[row]}}, row, level)
-    return items if items is not None else cell
+    if items is None:
+        return cell
+    if isinstance(cell, dict) and "plan" in cell:
+        return dict(cell, run=items)  # the override reorders the run list; the plan phase stays (part E4)
+    return items
 
 
 def modify(ctx, row, level, cand, ui, work_type):
@@ -1190,10 +1289,12 @@ def product_rules(ctx, row, level, cand, first=True):
         cand.drop = "first-pick effort"
 
 
-def choose_rule(cand, level):
+def choose_rule(ctx, cand, level):
     if cand.drop:
         return
-    found = choose_eligible(cand.members[0], cand.model, cand.effort, level)
+    member = cand.members[0]
+    found = choose_eligible(member, cand.model, cand.effort, level,
+                            lambda m: all(serves(ctx.data, i, m, "medium", ctx.allowed) for i in cand.members))
     if isinstance(found, str):
         cand.drop = found
         return
@@ -1276,7 +1377,7 @@ def expand_list(ctx, row, level, work_type, ui, cell=False, first=True):
         drops += pool_members(ctx, cand)
         product_rules(ctx, row, level, cand, first)
         if row == "advisor.choose":
-            choose_rule(cand, level)
+            choose_rule(ctx, cand, level)
         cand.reason = not cand.drop and reason_required(printed(cand.members[0], cand.model, cand.effort), cand.effort)
     return cands, drops
 
@@ -1326,12 +1427,17 @@ def member_drop(ctx, row, cand, member, first_explicit):
     reason = out_reason(ctx, member, cand.model, cand.effort)
     if reason:
         return reason
+    if not serves(ctx.data, member, cand.model, cand.effort, ctx.allowed):
+        return "model not served"
     if family in ctx.unreached:
         return f"unreachable from {ctx.own}"
-    if row == "advisor.choose" and ctx.lease_hosts is not None and family not in ctx.lease_hosts:
-        return "not in lease hosts"
-    if row in ADVICE or row == "committee":
-        if ctx.coordinator and (family == ctx.coordinator or mfamily == ctx.coordinator):
+    if row == "advisor.choose":
+        if lease_drop(ctx.lease_hosts, family, mfamily):
+            return "not in lease hosts"
+        if ctx.coordinator in (family, mfamily):
+            return "coordinator family"
+    elif row in ADVICE or row == "committee":
+        if ctx.coordinator and family == ctx.coordinator:
             return "coordinator family"
     if row.startswith("review.") and ctx.authors:
         if mfamily == "unknown":
@@ -1348,14 +1454,26 @@ def quota_state(ctx, member, cand):
     return quota_of(ctx.lines, member, printed(member, cand.model, cand.effort))
 
 
-def dispatch(ctx, row, cands):
-    """Step 6 over one list: (runnable (cand, member, fell_back) in order, drops)."""
-    runnable, drops = [], []
+def first_explicits(cands):
+    """Part E8 (decision B21): the first `pin=explicit` candidate of each model family in the row's configured list.
+    First dispatch and retry both read this one map, so a later explicit candidate never keeps a same-family review."""
     firsts = {}
     for cand in cands:
         if cand.drop is None and cand.pin == "explicit" and cand.members:
-            family = model_family(family_of(cand.members[0]), printed(cand.members[0], cand.model, cand.effort))
+            member = cand.members[0]
+            family = model_family(family_of(member), printed(member, cand.model, cand.effort), gateway(None, member))
             firsts.setdefault(family, cand)
+    return firsts
+
+
+def is_first_explicit(firsts, cand, member, model, effort):
+    return firsts.get(model_family(family_of(member), printed(member, model, effort))) is cand
+
+
+def dispatch(ctx, row, cands):
+    """Step 6 over one list: (runnable (cand, member, fell_back) in order, drops)."""
+    runnable, drops = [], []
+    firsts = first_explicits(cands)
     index = 0
     while index < len(cands):
         cand = cands[index]
@@ -1464,21 +1582,24 @@ def model_cap(family, model, volume):
     return top, "top"
 
 
-def next_model(ctx, install, model, level):
-    family = family_of(install)
-    if gateway(ctx.data, install) or family not in ("claude", "codex", "antigravity"):
+def next_model(ctx, members, model, level):
+    """The next model up the family's ladder that every member of the candidate serves (one install, or a pool's
+    members after step 4), so a pool's step does not depend on which member quota put first."""
+    family = family_of(members[0])
+    if any(gateway(ctx.data, m) for m in members) or family not in ("claude", "codex", "antigravity"):
         return None
     ladder = FAM[family]["ladder"]
-    rank = model_rank(family, printed(install, model, "medium")) if family == "antigravity" else model_rank(family, model)
+    rank = model_rank(family, printed(members[0], model, "medium")) if family == "antigravity" else \
+        model_rank(family, model)
     if rank is None:
         return None
     for other in ladder:
-        other_rank = model_rank(family, printed(install, other, "medium") if family == "antigravity" else other)
+        other_rank = model_rank(family, printed(members[0], other, "medium") if family == "antigravity" else other)
         if other_rank is None or other_rank <= rank:
             continue
         if UNAVAILABLE.search(other) or (family == "claude" and below_floor(other, level)):
             continue
-        if not serves(ctx.data, install, other, "medium", ctx.allowed):
+        if not all(serves(ctx.data, m, other, "medium", ctx.allowed) for m in members):
             continue
         return other
     return None
@@ -1500,7 +1621,7 @@ def sequence(ctx, row, level, phase, cands):
             start = SCALE.index(cand.effort)
             for k, effort in enumerate(SCALE[start:SCALE.index(top) + 1] if start <= SCALE.index(top) else SCALE[start:start + 1]):
                 generated.append((0, k, cand.model, effort, False))
-            nxt = next_model(ctx, cand.members[0], cand.model, level) if cand.install else None
+            nxt = next_model(ctx, cand.members, cand.model, level)
             if nxt:
                 ntop, _ = model_cap(family, nxt, volume)
                 effort = SCALE[min(SCALE.index(cand.effort), SCALE.index(ntop))]
@@ -1508,7 +1629,8 @@ def sequence(ctx, row, level, phase, cands):
                 generated.append((1, 0, nxt, effort, raises))
         for m, k, model, effort, needs in generated:
             if row == "advisor.choose":
-                found = choose_eligible(cand.members[0], model, effort, level)
+                found = choose_eligible(cand.members[0], model, effort, level, lambda m: all(
+                    serves(ctx.data, i, m, "medium", ctx.allowed) for i in cand.members))
                 if isinstance(found, str):
                     continue
                 model, effort, _ = found
@@ -1518,6 +1640,14 @@ def sequence(ctx, row, level, phase, cands):
             seen.add(key)
             steps.append((f"{phase}.c{i}.m{m}.e{k}", cand, model, effort, needs, rule))
     return steps
+
+
+def step_ids(ctx, row, level, phase, cands):
+    """{(install or pool, model, effort): step id} of the phase's sequence S, the first step holding each tuple."""
+    found = {}
+    for step, cand, model, effort, _, _ in sequence(ctx, row, level, phase, cands):
+        found.setdefault((cand.install or cand.pool, model, effort), step)
+    return found
 
 
 def step_entry(ctx, row, phase_step, member, level):
@@ -1556,12 +1686,13 @@ def retry_answer(ctx, row, level, work_type, ui, origin_now, retry_from):
         return lines + ["retry exhausted"]
     drops = []
     failed = steps[position] if position is not None else None
+    firsts = first_explicits(phases[phase])
     for item in remaining:
         cand = item[1]
         members = [install] if cand.pool and install in cand.members and failed and failed[1] is cand else cand.members
         for member in members:
             probe = cand.clone(model=item[2], effort=item[3])
-            reason = member_drop(ctx, row, probe, member, cand.pin == "explicit")
+            reason = member_drop(ctx, row, probe, member, is_first_explicit(firsts, cand, member, item[2], item[3]))
             if reason is None:
                 state = quota_state(ctx, member, probe)
                 if state in ("out", "reserve"):
@@ -1607,80 +1738,105 @@ def legacy_entries(ctx, row, level, work_type, retry=False, reach=True):
                    for agent in matrix.agents if family_of(agent) == "codex"]
         return entries, [], None
     kind = LEGACY_KIND[row]
-    state, entries, drops = legacy_pick(text, kind, level, work_type, ctx.authors, ctx.lines, ctx.coordinator, retry,
-                                        ctx.open_runs, reach)
+    state, entries, drops, _ = legacy_pick(text, kind, level, work_type, ctx.authors, ctx.lines, ctx.coordinator,
+                                           retry, ctx.open_runs, reach)
     return entries, drops, "matrix invalid" if state == "invalid" else None
 
 
+def quota_drop(lines, install, model):
+    state = quota_of(lines, install, model)
+    return {"out": "out of quota", "reserve": "below weekly floor"}.get(state)
+
+
+def lease_drop(lease_hosts, family, mfamily):
+    """`choose.md`: the family must be among the lease's Hosts; a Claude model served through another host counts as
+    Claude, so the transport family and the model family must both be there."""
+    if lease_hosts is None:
+        return None
+    return None if {family, mfamily} - {"unknown"} <= set(lease_hosts) else "not in lease hosts"
+
+
+def choose_pick(ctx, install, listed, level):
+    """Part J2 for one choose-mode pick: (printed model, effort, why notes, reason) or a drop reason (str)."""
+    family = family_of(install)
+    model, effort = choose_tuple(family, level)
+    if listed:
+        model = base_model(family, listed)
+    found = choose_eligible(install, model, effort, level, lambda m: serves(None, install, m, "medium", ctx.allowed))
+    if isinstance(found, str):
+        return found
+    model, effort, notes = found
+    shown = printed(install, model, effort)
+    return shown, effort, notes, reason_required(shown, effort)
+
+
 def legacy_advice(ctx, row, level, retry=False, reach=True):
-    """The `advisor` references' order at the baseline: named, the `advisor` role holder, `pick --kind advisor` (not in
-    choose mode), then contrast; ineligible picks dropped with their reason."""
+    """The `advisor` references' order at the baseline: named, the `advisor` role holder, the candidate lines of
+    `pick --kind advisor` (not in choose mode; a `drop` line names no one, so it is reported and not tried), then
+    contrast; ineligible picks dropped with their reason. Ordinary advice and the committee compare the install's
+    family with the coordinator's (`SKILL.md`); choose mode also the model's (`choose.md`)."""
     text = ctx.text
     matrix = am.parse(text)
     usable = config.usable(matrix)
     coordinator = ctx.coordinator
-    runs = legacy_runs(text, ctx.lines, "advisor", level, None, coordinator, retry, open_runs=ctx.open_runs,
-                       reach=reach) if usable else []
-    by_install = {run.agent: run for run in runs}
+    choose = row == "advisor.choose"
     holder = matrix.roles.get("advisor") if usable else None
     order = ([("named", ctx.named)] if ctx.named else []) + ([("holder", holder)] if holder else [])
-    if row != "advisor.choose":  # choose mode goes from the holder straight to contrast (`choose.md`)
-        order += [("pick", run.agent) for run in runs]
+    if not choose and usable:  # choose mode goes from the holder straight to contrast (`choose.md`)
+        _, picks, pick_drops, _ = legacy_pick(text, "advisor", level, None, None, ctx.lines, coordinator, retry,
+                                              ctx.open_runs, reach)
+        order += [("pick", entry) for entry in picks] + [("pick-drop", drop) for drop in pick_drops]
     order += [("contrast", family) for family in contrast_installs(text, coordinator)]
     seen, entries, drops = set(), [], []
     own, unreached = (ctx.own, ctx.unreached) if reach else (None, set())
-    for how, install in order:
+    for how, item in order:
+        if how == "pick-drop":
+            drops.append(item)
+            continue
+        install = item.install if how == "pick" else item
         if install in seen:
             continue
         seen.add(install)
         family = family_of(install)
         entry = matrix.agents.get(install) if usable else None
-        run = by_install.get(install)
-        drop, pinned = None, False
-        if row == "advisor.choose":
-            model, effort = choose_tuple(family, level)
-            if install == holder:
-                listed = am.choose_model(entry, "advisor", None, level)[0]
-                if listed:
-                    model, pinned = base_model(family, listed), True
-            found = choose_eligible(install, model, effort, level)
-            why, reason = how, False
+        listed = am.choose_model(entry, "advisor", None, level)[0] if entry else None
+        drop = None
+        if choose:
+            found = choose_pick(ctx, install, listed if install == holder else None, level)
             if isinstance(found, str):
-                drop = found
-            else:
-                model, effort, notes = found
-                model = printed(install, model, effort)
-                why, reason = ",".join([how] + notes), reason_required(printed(install, model, effort), effort)
-            if drop is None and family in unreached:
-                drop = f"unreachable from {own}"
-            if drop is None and ctx.lease_hosts is not None and family not in ctx.lease_hosts:
-                drop = "not in lease hosts"
-        elif how == "pick":
-            model, effort, why, reason, drop = run.model, run.effort, run.why, run.reason_required, run.drop
-            pinned = run.pinned
-        else:
-            if how == "named" and run is not None and not (run.drop or "").startswith("level "):
-                model, effort, why, reason, pinned = run.model, run.effort, run.why, run.reason_required, run.pinned
-            else:
-                listed = am.choose_model(entry, "advisor", None, level)[0] if entry and install == holder else None
-                model, effort, why, reason = legacy_choice(install, listed, "advisor", level, None, retry)
-                pinned = why.startswith("matrix-model,")
-            why = f"{how},{why}"
+                drops.append((install, found))
+                continue
+            model, effort, notes, reason = found
+            why, pinned = ",".join([how] + notes), install == holder and bool(listed)
+            mfamily = model_family(family, model)
             if family in unreached:
                 drop = f"unreachable from {own}"
-        if drop is None and coordinator and (family == coordinator or model_family(family, model) == coordinator):
-            drop = "coordinator family"
-        if drop is None and (how != "pick" or row == "advisor.choose"):
-            state = quota_of(ctx.lines, install, model)
-            if state in ("out", "reserve"):
-                drop = "out of quota" if state == "out" else "below weekly floor"
+            elif lease_drop(ctx.lease_hosts, family, mfamily):
+                drop = "not in lease hosts"
+            elif coordinator in (family, mfamily):
+                drop = "coordinator family"
+            else:
+                drop = quota_drop(ctx.lines, install, model)
+        elif how == "pick":
+            model, effort, why, reason, pinned = item.model, item.effort, item.why, item.reason, item.pin == "explicit"
+            if family == coordinator:
+                drop = "coordinator family"
+        else:
+            model, effort, why, reason = legacy_choice(install, listed, "advisor", level, None, retry)
+            why, pinned = f"{how},{why}", why.startswith("matrix-model,")
+            if family in unreached:
+                drop = f"unreachable from {own}"
+            elif family == coordinator and how != "named":  # `SKILL.md`: an agent the user names wins
+                drop = "coordinator family"
+            else:
+                drop = quota_drop(ctx.lines, install, model)
         if drop:
             drops.append((install, drop))
             continue
         entries.append(Entry(install, model, effort, why, reason, "explicit" if pinned else "default"))
     note = "matrix invalid" if matrix.state != "absent" and not usable else None
     if row == "committee":
-        return committee_legacy(ctx, level, entries, drops, note)
+        return committee_legacy(ctx, level, entries, drops, note, retry)
     return entries, drops, note
 
 
@@ -1692,7 +1848,10 @@ def coordinator_seat(family, level):
     return model, "high" if seat == "frontier" else "medium"
 
 
-def committee_legacy(ctx, level, others, drops, note):
+def committee_legacy(ctx, level, others, drops, note, retry=False):
+    """`committee.md` "Composition": the coordinator's-family seat, the first eligible other-family pick of the advisor
+    order (the next one takes the seat when it is filtered), and with `--third` one contrast family neither seated
+    member has. Only seated members are printed (part E3a)."""
     coordinator = ctx.coordinator
     entries = []
     seat = coordinator_seat(coordinator, level) if coordinator else None
@@ -1702,19 +1861,22 @@ def committee_legacy(ctx, level, others, drops, note):
             printed(install, *seat), seat[1]))
         entry.seat = "coordinator"
         entries.append(entry)
-    for entry in others:
-        entry.seat = "other"
-        entries.append(entry)
-    if ctx.third:
-        families = {family_of(e.install) for e in entries}
+    other = next((entry for entry in others if family_of(entry.install) != coordinator), None)
+    if other:
+        other.seat = "other"
+        entries.append(other)
+    if ctx.third and other:
+        taken = {family_of(e.install) for e in entries}
         for family in contrast_installs(ctx.text, coordinator):
-            if family not in families:
-                model, effort = legacy_cell(family, "advisor", None, level) or ("default", "none")
-                entry = Entry(family, printed(family, model, effort), effort, "third,contrast",
-                              reason_required(printed(family, model, effort), effort))
-                entry.seat = "third"
-                entries.append(entry)
-                break
+            if family in taken:
+                continue
+            model, effort, why, reason = legacy_choice(family, None, "advisor", level, None, retry)
+            if family in ctx.unreached or quota_drop(ctx.lines, family, model):
+                continue
+            entry = Entry(family, model, effort, f"third,contrast,{why}", reason)
+            entry.seat = "third"
+            entries.append(entry)
+            break
     return entries, drops, note
 
 
@@ -1750,34 +1912,40 @@ def matrix_committee(ctx, level):
     runnable, more = dispatch(ctx, "committee", others)
     drops += more
     live = [c for c in others if c.drop is None]
-    for cand, member, fell_back in runnable:
+    # Part E3a: the first candidate that passes the filters takes the other seat; the rest are not seated.
+    other = runnable[0] if runnable else None
+    if other:
+        cand, member, fell_back = other
         entry = entry_of(cand, member, "run", f"run.c{live.index(cand) + 1}.m0.e0", fell_back, data=ctx.data)
         entry.seat = "other"
         entries.append(entry)
-    if ctx.third and cell is not None and cell.get("third"):
-        thirds = build_cands(ctx, cell["third"])
-        for cand in thirds:
-            product_rules(ctx, "committee", level, cand)
-        found, more = dispatch(ctx, "committee", thirds)
-        drops += more
-        seated = {e.family for e in entries}
+    if ctx.third and other:
+        # A family neither seated member has: the transport family and the model family of both seats.
+        taken = {e.quota for e in entries} | {e.family for e in entries} - {"unknown"}
+        if cell is not None and cell.get("third"):
+            thirds = build_cands(ctx, cell["third"])
+            for cand in thirds:
+                product_rules(ctx, "committee", level, cand)
+                cand.reason = not cand.drop and reason_required(printed(cand.members[0], cand.model, cand.effort),
+                                                                cand.effort)
+            found, more = dispatch(ctx, "committee", thirds)
+            drops += more
+        else:
+            found = []
+            for family in contrast_installs(ctx.text, coordinator):
+                model, effort, why, reason = legacy_choice(family, None, "advisor", level)
+                cand = Cand(family, model=base_model(family, model), effort=effort, pin="default")
+                cand.why, cand.reason = ["third", "contrast"], reason
+                if member_drop(ctx, "committee", cand, family, False) is None and \
+                        quota_drop(ctx.lines, family, model) is None:
+                    found.append((cand, family, False))
         for cand, member, fell_back in found:
             entry = entry_of(cand, member, "run", None, fell_back, data=ctx.data)
-            if entry.family in seated:
+            if entry.quota in taken or entry.family in taken:
                 continue
             entry.seat = "third"
             entries.append(entry)
             break
-    elif ctx.third:
-        seated = {family_of(e.install) for e in entries}
-        for family in contrast_installs(ctx.text, coordinator):
-            if family not in seated:
-                model, effort = legacy_cell(family, "advisor", None, level) or ("default", "none")
-                entry = Entry(family, printed(family, model, effort), effort, "third,contrast",
-                              reason_required(printed(family, model, effort), effort))
-                entry.seat = "third"
-                entries.append(entry)
-                break
     return entries, drops
 
 
@@ -1801,7 +1969,9 @@ def resolve_lines(ctx, source, row, level, work_type=None, ui=False, retry_from=
         body = [format_entry(entry) for entry in entries]
         if row == "committee" and not any(e.seat == "other" for e in entries):
             body = ["committee unavailable: one family"] + body
-        body = body or [NO_PREFERENCE]
+        # After a rejected file (part E7) an empty answer is an explicit no-route, never the strength table, which
+        # would drop the file's exclusions and gateway constraints.
+        body = body or ["no eligible candidate" if source.state in ("invalid", "unsupported") else NO_PREFERENCE]
         if note:
             body.append(note)
         return head + body + [f"drop {install}: {reason}" for install, reason in drops]
@@ -1832,25 +2002,27 @@ def matrix_answer(ctx, row, level, work_type=None, ui=False):
     under_lease = ctx.lease_hosts is not None
     out_tiers = [tier_of(family_of(i), m) for _, i, m in ctx.outs]
     for phase, cands, level_drops in configured_phases(ctx, row, level, work_type, ui):
-        live = [c for c in cands if c.drop is None]
         runnable, more = dispatch(ctx, row, cands)
         drops += level_drops + more
+        steps = step_ids(ctx, row, level, phase, cands)
         entries, seen = [], {}
         for cand, member, fell_back in runnable:
-            # A tuple an earlier candidate of this phase already offers is not offered again (part D5): an
-            # `advisor.choose` candidate that the eligibility rule normalized onto an earlier one has no step of its
-            # own (part J2). A pool's members are one candidate and all stay.
+            # Every printed step id names that tuple's place in the one sequence S of part D5, so a cursor the
+            # resolver printed is always found again on unchanged inputs. A tuple S holds under an earlier candidate
+            # (a repeated install, an `advisor.choose` candidate the eligibility rule normalized onto an earlier one)
+            # is offered once, under that earlier step. A pool's members are one candidate and all stay.
             key = (cand.install or cand.pool, cand.model, cand.effort)
-            if seen.setdefault(key, cand) is not cand:
+            step = steps.get(key)
+            if step is None or seen.setdefault(step, cand) is not cand:
                 continue
-            entry = entry_of(cand, member, phase, f"{phase}.c{live.index(cand) + 1}.m0.e0", fell_back, data=ctx.data)
+            entry = entry_of(cand, member, phase, step, fell_back, data=ctx.data)
             if ctx.outs and not row.startswith("review.") and not under_lease:
                 tier = tier_of(family_of(member), cand.model)
                 if tier and any(t and TIERS.index(tier) > TIERS.index(t) for t in out_tiers):
                     entry.needs_yes = True
             entries.append(entry)
-        body.append((phase, entries, dedupe_drops(level_drops + more)))
-    return body, dedupe_drops(drops)
+        body.append((phase, entries, install_order(ctx, dedupe_drops(level_drops + more))))
+    return body, install_order(ctx, dedupe_drops(drops))
 
 
 def configured_entries(ctx, source, row, level, work_type=None, ui=False):
@@ -1865,12 +2037,15 @@ def configured_entries(ctx, source, row, level, work_type=None, ui=False):
         for phase, cands, level_drops in phases:
             drops += level_drops
             live = [c for c in cands if c.drop is None]
+            steps = step_ids(ctx, row, level, phase, cands) if row != "committee" else {}
             for cand in cands:
                 if cand.drop:
                     drops.append((cand.install or cand.pool, cand.drop))
                     continue
+                step = steps.get((cand.install or cand.pool, cand.model, cand.effort),
+                                 f"{phase}.c{live.index(cand) + 1}.m0.e0")
                 for member in cand.members:
-                    entries.append(entry_of(cand, member, phase, f"{phase}.c{live.index(cand) + 1}.m0.e0", data=ctx.data))
+                    entries.append(entry_of(cand, member, phase, step, data=ctx.data))
         return entries, dedupe_drops(drops)
     plain = Context(ctx.text, None, source.state, ctx.coordinator, (), dict, ctx.lease_hosts, None, ctx.named,
                     ctx.third)
@@ -2043,6 +2218,9 @@ def convert_legacy(text, today=None):
 
     member_pool = {member: name for name, members in pools.items() for member in members}
 
+    def within(entry, level):
+        return entry["levels"][0] <= level <= entry["levels"][1]
+
     def compiled(kind, level, work_type, holder):
         items, seen_pools = [], set()
         order = ([holder] if holder else []) + [n for n in names if n != holder]
@@ -2088,7 +2266,11 @@ def convert_legacy(text, today=None):
         for level in range(axis[0], axis[1] + 1):
             implement = row.startswith("implement.")
             typed = implement and any(pinned(kind, level, t) for t in TYPES)
-            if holder or pinned(kind, level) or typed:
+            # Review holders review at every level (J2 class 1). Every other holder keeps its line's levels: no other
+            # J2 class lets a holder reach levels its line does not cover.
+            here = holder if holder and (row.startswith("review.") or row == "advisor"
+                                         or within(matrix.agents[holder], level)) else None
+            if here or pinned(kind, level) or typed:
                 if implement:
                     cell = {"types": {"*": compiled(kind, level, None, None)}}
                     for work_type in TYPES:
@@ -2098,7 +2280,7 @@ def convert_legacy(text, today=None):
                     if not cell["types"]["*"]:
                         del cell["types"]["*"]
                 else:
-                    cell = compiled(kind, level, None, holder)
+                    cell = compiled(kind, level, None, here)
                 if not cell or isinstance(cell, dict) and not cell["types"]:
                     cell = {"default": True}
             else:
@@ -2213,16 +2395,66 @@ def host_text():
     return config.host_text()
 
 
-def quota_lines():
+def snapshot_floors(text):
+    """The weekly floors recorded in the canonical host config's `## Quota probe`, read whatever the process
+    environment says: an off switch for the probe stops readings, never the reserve a cached reading is judged by."""
     try:
-        return quota_probe.status_lines()
-    except (OSError, ValueError):
+        value = None
+        for line in quota_probe.section(text or "").splitlines():
+            if line.startswith("- Weekly floor: "):
+                value = line[len("- Weekly floor: "):]
+        if value is None:
+            return {}
+        recorded = quota_probe.canonical_config()
+        if not recorded:
+            return {}
+        return quota_probe.parse_floors(value, list(recorded), recorded.get("claude", {}).get("configs", {}),
+                                        recorded.get("codex", {}).get("configs", {}))
+    except (OSError, ValueError, KeyError, TypeError, UnicodeError):
+        return {}
+
+
+def quota_lines(text=""):
+    """The status lines of the cached quota state, built here from the cache, the rate-limit markers and the recorded
+    floors, in the probe's own status line format, so routing reads no process environment, directly or through
+    the probe's switch. Any unreadable state reads as no reading."""
+    q = quota_probe
+    try:
+        with q.state_folder(read_only=True) as folder:
+            cache = q.read_cache(folder)
+            limits = q.limit_markers(folder)
+            unlimited = q.no_limits(folder)
+            try:
+                backoffs = q.read_json(folder, "backoff.json") if limits else {}
+            except FileNotFoundError:
+                backoffs = {}
+            except (OSError, ValueError, OverflowError):
+                backoffs = {}
+        lines = [f"Quota claude/{label}: no plan limits (no reading)" for label in sorted(unlimited)]
+        for agent, marked in limits.items():
+            end = q.limited_until(agent, marked, cache, q.now(), backoffs)
+            if end:
+                lines.append(f"Quota {agent}: rate-limit marker {marked}; out of quota until {q.stamp(end)} (advisory)")
+        floors = snapshot_floors(text)
+        for agent, labels in cache.items():
+            for label, entry in labels.items():
+                current = q.now()
+                pools = "; ".join(f"{g['name']} {g['window']}: " +
+                                  (f"reset passed at {g['reset_time']}" if q.timestamp(g['reset_time']) <= current else
+                                   f"{q.percent_text(g['remaining_fraction'])} remaining, resets {g['reset_time']}")
+                                  for g in entry["groups"])
+                floor = floors.get(f"{agent}/{label}")
+                lines.append(f"Quota {agent}/{label}: measured {entry['measured']}; {pools}" +
+                             (f"; weekly floor {floor}%" if floor else "") +
+                             (" (unverified: reset passed or future measurement)" if not q.fresh(entry, current) else ""))
+        return lines
+    except (OSError, ValueError, TypeError, KeyError, OverflowError):
         return []
 
 
 def load_source(text, today=None):
-    raw, unsafe = read_file()
-    return source_state(text, raw, today, unsafe)
+    raw, refused = read_file()
+    return source_state(text, raw, today, refused=refused)
 
 
 def parse_authors(value):
@@ -2295,10 +2527,8 @@ def main(argv=None, today=None):
         if source.state in ("invalid", "unsupported"):
             print(source.note.split(";")[0])
             return 1
-        raw, _ = read_file()
-        _, thin = check(raw, text, today)
         print(f"check ok source={source.state}")
-        for item in thin:
+        for item in source.thin:
             print(f"thin row {item}")
         if source.note:
             print(source.note)
@@ -2340,7 +2570,7 @@ def main(argv=None, today=None):
         print("--level is required for this row")
         return 2
     hosts = None if args.lease_hosts is None else {h for h in args.lease_hosts.split(",") if h}
-    ctx = Context(text, source.data, source.state, args.coordinator, quota_lines(), ledger_counts, hosts,
+    ctx = Context(text, source.data, source.state, args.coordinator, quota_lines(text), ledger_counts, hosts,
                   args.authors, args.named, args.third, args.out)
     if args.repo and source.state == "matrix":
         ctx.override, note = read_override(args.repo, source.data, text)
