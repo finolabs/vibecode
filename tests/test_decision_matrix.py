@@ -683,9 +683,13 @@ class Retry(unittest.TestCase):
         self.assertEqual(len(nxt), 1)
         self.assertNotIn(nxt[0], [("codex", "gpt-6.2-sol", "high"), ("codex", "gpt-6.2-sol", "medium")])
         self.assertEqual(nxt[0][2], "medium")
+        # Codex serves only Sol here, so no model step exists; the file states no other row, because every model a
+        # row names must be served (a stated Astra or Terra would make the file invalid).
         only = base()
-        only["rows"]["advisor.choose"] = {"1-5": [C("codex", "gpt-6.2-sol", "medium"),
-                                                  C("codex", "gpt-6.2-sol", "high")]}
+        only["installs"] = {"claude": {"levels": [1, 5]}, "codex": {"levels": [1, 5]}}
+        only["pools"] = {}
+        only["rows"] = {"advisor.choose": {"1-5": [C("codex", "gpt-6.2-sol", "medium"),
+                                                   C("codex", "gpt-6.2-sol", "high")]}}
         text = machine(allowed={"Claude Code": "claude-*", "Codex": "gpt-6.2-sol", "Antigravity": "gemini-*",
                                 "ZCode": "unverified"}, present=("claude", "codex")) + reach()
         first = self.first(only, "advisor.choose", 4, text=text, coordinator="claude")
@@ -1002,12 +1006,14 @@ class LegacyParity(unittest.TestCase):
                 + "; weekly floor 20%"]
 
     def test_then_transitions(self):
+        # Antigravity reads the effort from the model id only, so the suffixless `then` pin gets the routed suffix
+        # (`run_choice.choice`, "suffix-added").
         cases = {("ready", "ready"): ("gemini-4-neon-medium", None),
-                 ("out", "ready"): ("claude-opus-5-5", None),
-                 ("reserve", "ready"): ("claude-opus-5-5", None),
+                 ("out", "ready"): ("claude-opus-5-5-medium", None),
+                 ("reserve", "ready"): ("claude-opus-5-5-medium", None),
                  ("reserve", "reserve"): ("gemini-4-neon-medium", "below weekly floor"),
                  ("out", "out"): ("gemini-4-neon-medium", "out of quota"),
-                 ("out", "reserve"): ("claude-opus-5-5", "out of quota"),
+                 ("out", "reserve"): ("claude-opus-5-5-medium", "out of quota"),
                  ("reserve", "out"): ("gemini-4-neon-medium", "out of quota")}
         for (primary, alternative), (model, drop) in cases.items():
             quota = self.then_case(primary, alternative)
@@ -1214,10 +1220,19 @@ class ConversionParity(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual(data["source"]["legacy_digest"], dm.legacy_digest(text))
         dm.check(raw(data), text, TODAY)
-        cell = data["rows"]["review.code"]["1-5"]
-        self.assertEqual([c["install"] for c in cell], ["codex", "claude"])
-        self.assertNotIn("pin", cell[0])
-        self.assertEqual(cell[1].get("pin"), "default")
+        # The pinned holder keeps its capped effort per level (part J2), so cells split where the effort changes.
+        covered = []
+        for key, cell in data["rows"]["review.code"].items():
+            low, _, high = key.partition("-")
+            levels = range(int(low), int(high or low) + 1)
+            covered += levels
+            self.assertEqual([c["install"] for c in cell], ["codex", "claude"], key)
+            self.assertNotIn("pin", cell[0])
+            self.assertEqual(cell[1].get("pin"), "default")
+            for level in levels:
+                self.assertEqual((cell[0]["model"], cell[0]["effort"]),
+                                 rc.choice("codex", "gpt-6.2-sol", "code-review", level)[:2], (key, level))
+        self.assertEqual(sorted(covered), [1, 2, 3, 4, 5])
 
 
 if __name__ == "__main__":

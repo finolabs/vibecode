@@ -1835,8 +1835,14 @@ def matrix_answer(ctx, row, level, work_type=None, ui=False):
         live = [c for c in cands if c.drop is None]
         runnable, more = dispatch(ctx, row, cands)
         drops += level_drops + more
-        entries = []
+        entries, seen = [], {}
         for cand, member, fell_back in runnable:
+            # A tuple an earlier candidate of this phase already offers is not offered again (part D5): an
+            # `advisor.choose` candidate that the eligibility rule normalized onto an earlier one has no step of its
+            # own (part J2). A pool's members are one candidate and all stay.
+            key = (cand.install or cand.pool, cand.model, cand.effort)
+            if seen.setdefault(key, cand) is not cand:
+                continue
             entry = entry_of(cand, member, phase, f"{phase}.c{live.index(cand) + 1}.m0.e0", fell_back, data=ctx.data)
             if ctx.outs and not row.startswith("review.") and not under_lease:
                 tier = tier_of(family_of(member), cand.model)
