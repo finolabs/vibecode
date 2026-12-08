@@ -1593,7 +1593,9 @@ class AdvisorParity(unittest.TestCase):
 
 CONVERT_ROWS = ("implement.feature", "implement.fix", "implement.migrate", "implement.mechanical", "implement.design",
                 "plan", "review.code", "review.security", "review.docs", "review.ui", "advisor.goal", "mechanical")
-REFUSALS = {"not converted: pool order", "not converted: pool holder", "not converted: suffix pin"}
+# Part J2 "What cannot convert" names each class; `mechanical level 5` is answer 34's (owner decision 08/12/2026).
+REFUSALS = {"not converted: pool order", "not converted: pool holder", "not converted: suffix pin",
+            "not converted: mechanical level 5"}
 
 
 def widened(text, install):
@@ -1850,11 +1852,13 @@ class ConversionParity(unittest.TestCase):
         text = host(["claude: levels 1-5; model claude-sonnet-5-5", "codex: levels 5-5"])
         self.assertEqual(dm.convert_legacy(text, TODAY), (None, ["not converted: mechanical level 5"]))
 
-    def test_mechanical_pin_that_changes_at_level5_is_not_converted(self):
-        text = host(["claude: levels 1-5; models claude-haiku-5-5 for mechanical, levels 1-4 | claude-sonnet-5-5 for"
-                     " mechanical", "codex: levels 1-5"])
-        self.assertEqual(dm.convert_legacy(text, TODAY), (None, ["not converted: mechanical level 5"]))
-        same = host(["claude: levels 1-5; models claude-haiku-5-5 for mechanical", "codex: levels 1-5"])
+    def test_mechanical_line_pin_converts_at_level5(self):
+        # `mechanical` is no `models` selector (`assignments.KINDS`), so a section pins it only with a line's `model`,
+        # the same at every level: answer 34's "pin that changes at level 5" has no legacy form today, and a pin that
+        # holds at levels 4 and 5 converts.
+        bad = host(["claude: levels 1-5; models claude-haiku-5-5 for mechanical", "codex: levels 1-5"])
+        self.assertEqual(dm.convert_legacy(bad, TODAY), (None, ["not converted: unusable"]))
+        same = host(["claude: levels 1-5; model claude-haiku-5-5", "codex: levels 1-5"])
         phases, _ = self.mechanical_five(same)
         self.assertEqual(phases["run"][0][:2], ["claude", "claude-haiku-5-5"])
 

@@ -2325,12 +2325,17 @@ def convert_legacy(text, today=None):
         rows[row] = merged
     # Part J2, owner decision 08/12/2026 (answer 34): the resolver answers `mechanical` level 5 from the level-4 cell
     # filtered by the installs' real levels; a section whose level-5 answer that does not reproduce is not converted.
-    four = compiled("mechanical", 4, None, None) if pinned("mechanical", 4) else None
-    five = compiled("mechanical", 5, None, None) if pinned("mechanical", 5) else None
-    if four is not None:
-        four = [item for item in four if any(within(matrix.agents[m], 5) for m in
-                                             (pools[item["pool"]] if "pool" in item else [item["install"]]))]
-    if four != five:
+    # With no pin at level 4 the level-4 cell is the default one, which the resolver reads at the real level 5; only a
+    # pin that appears at level 5 then changes the answer. With a level-4 list, the baseline's level-5 list (every
+    # install covering level 5, pinned or not) must equal that list filtered by level-5 eligibility.
+    if pinned("mechanical", 4):
+        four = [item for item in compiled("mechanical", 4, None, None)
+                if any(within(matrix.agents[m], 5) for m in (pools[item["pool"]] if "pool" in item
+                                                             else [item["install"]]))]
+        changed = four != compiled("mechanical", 5, None, None)
+    else:
+        changed = pinned("mechanical", 5)
+    if changed:
         problems.append("not converted: mechanical level 5")
     holder = matrix.roles.get("advisor")
     choose = {}
