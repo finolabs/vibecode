@@ -33,7 +33,7 @@ The following pull requests have merged into `origin/main` since v0.3.7:
 
 ## Pillars
 
-The release is structured around five required pillars (owner decision 08/12/2026: Pillar D ships in 0.4.0; owner decision 08/12/2026: Pillar E ships in 0.4.0).
+The release is structured around six required pillars (owner decision 08/12/2026: Pillar D ships in 0.4.0; owner decision 08/12/2026: Pillar E ships in 0.4.0; owner decision 08/12/2026: Pillar F ships in 0.4.0).
 
 ### A. Decision matrix (the release's main change)
 
@@ -144,9 +144,25 @@ Machine-read configuration moves out of the canonical `host.md` into one schema-
 - [ ] Implementation checks: every item in `docs/specs/settings-file.md` part 13 ("Implementation checks") is closed by the pull request it names, with the test it names.
   - *Checked by:* the review gate on that pull request.
 
+### F. Delegation throughput: routing from code and testing once per layer
+
+Added by owner decision 08/12/2026, as an exception to "New work found on the way goes to the next release". Two findings of the 0.4.0 work itself slowed every delegated pull request: coordinators picked models by hand (Claude Fable at level 1 with `--reason user-choice`), and every test ran three times per pull request (the delegate, the coordinator again, then hosted CI) while `heavy_run.py` refused inside the shared sandbox, so delegates could not test at all.
+
+- **F1 Routing from code.** The agent, install and model of every delegated run come from `route_pick.py` (reviews: `review_route.py`), never from the coordinator's own pick: `ledger.py start` requires `--level` and refuses a dispatch outside the routed survivors or when routing fails; `delegate_env.py` refuses a run whose family or model differs from its open ledger record; `--reason user-choice` overrides nothing (another model goes through the assignment matrix in `setup`). Same-family installs follow line order while the first has quota (the owner's one-install-per-family rule), not the remaining 5-hour quota. Replaces `docs/specs/routing-resolver.md` decision 11 ("a preference never refuses or changes a dispatch").
+- **F2 Testing once per layer.** A delegate writes a failing test first and turns it green on the modules it touches; the acceptance evidence is that run (its receipt) plus the hosted CI run on the pull request, and the coordinator does not rerun the same tests locally; a spec's integrated check (the owner rehearsals, the verification table) runs once when all its pull requests are in. Testing only at the end of a spec is not adopted: specs ship as stacked pull requests merged one by one, so a defect in the first propagates, and `merge_check.py` needs CI on each. Every test run goes through the heavy-job lock, which serialises runs machine-wide under the load limit; a running review or delegated run no longer blocks a test by itself. The instructions that say otherwise change: `rules/AGENTS.md`, the `session_start.py` text, `coding-router` part 4, `checks` "Accepting someone else's work" and `delegate` `references/accept.md`.
+- **F3 `heavy_run.py` inside the shared sandbox.** The lock reads memory pressure in a way the generated `srt` policy allows (or a fallback reading that never counts an unreadable reading as healthy for the heavy classes), and a plain two-module `unittest` command gets its own memory minimum sized from measured peak RSS; Docker, databases, browsers and builds keep `Memory minimum GB`.
+
+#### Acceptance criteria
+- [ ] F1: a start outside the routed survivors, with routing failing, or without `--level` writes no ledger line and exits non-zero; a later survivor is accepted; `delegate_env.py` refuses a family or model mismatch and a missing or closed dispatch id for a covered run, while the quota and context probes still run; same-family installs keep line order.
+  - *Checked by:* `tests/test_ledger.py`, `tests/test_route_pick.py`, `tests/test_delegate_env.py` in CI.
+- [ ] F2: no shipped instruction tells the coordinator to rerun a delegate's tests before accepting; acceptance names the delegate's receipt and the hosted checks; `merge_check.py` keeps requiring passed hosted checks.
+  - *Checked by:* the review gate on the pull request and a text test over the listed files.
+- [ ] F3: a delegated run wrapped in the shared sandbox runs `heavy_run.py run -- python3 -m unittest <a> <b>` to completion on macOS, and an unreadable reading still blocks the heavy classes.
+  - *Checked by:* `tests/test_heavy_run.py` in CI and one recorded sandboxed run.
+
 ## Completion
 
-There is no scope freeze date (owner decision 08/12/2026, answering O3). 0.4.0 ships when all five pillars meet every acceptance criterion; no pillar ships in part. New work found on the way goes to the next release.
+There is no scope freeze date (owner decision 08/12/2026, answering O3). 0.4.0 ships when all six pillars meet every acceptance criterion; no pillar ships in part. New work found on the way goes to the next release.
 
 ## Plan
 
@@ -158,6 +174,7 @@ Four lanes run in parallel, within the delegation slots; heavy test runs still g
 | 2. Pillars B and C | B1 gap table `docs/specs/vibe-coding-lessons.md`; B2 onward one small pull request per adopted gap; C `tests/test_token_budget.py` with the ceilings | B2 on B1; C on nothing |
 | 3. Pillar D | D2 the Reviews rule text in `CLAUDE.md`; D3 the first-slice code with its tests and help | D2 on the owner's approval of its wording; D3 on D2 and A2 |
 | 4. Pillar E | E1 dark reader `settings.py` in legacy-only mode, schema and parity tests; E2a, E2b, E2c readers moved area by area, still legacy-only; E3 the `CLAUDE.md` and `PRIVACY.md` wording; E4 activation: writers, one-way conversion, doctor, and the data-root relocation entry and source lock; E5 docs (`docs/specs/settings-file.md` part 10) | E2 on E1; E2c (agents, reach, review posting, reviews: `review_config.py`, `run_choice.py`, `review_route.py`, `session_start.py`, `matrix_setup.py`, `merge_check.py`) on A2, because both change those scripts; whichever of E2b, E2c and A4 merges last wires Pillar A's discovery inputs (installs, reach, quota installs) to the settings getters and binds their effective answers in A4's preview token; E3 on the owner's approval of its wording; E4 on E2, E3 and that wiring; E5 on E4 and A3 |
+| 5. Pillar F | F1 routing from code (`codex/route-enforce`); F3 `heavy_run.py` in the shared sandbox; F2 the testing-once-per-layer instruction changes | F1 and F3 on nothing; F2 on F3, so a delegate can produce its own test receipt |
 
 The owner's part: approve the [CLAUDE.md](../../CLAUDE.md) "Reviews" wording of A2 (Q7) and of D2, approve the rule wording of E3, run the Pillar A and Pillar E migration rehearsals and fill the Pillar A verification table, and give the go to tag.
 
@@ -241,6 +258,8 @@ The drift walk is pending (to be checked at release for every pull request merge
 - 08/12/2026: Pillar E, machine settings out of `host.md`: machine-read configuration moves into a structured JSON file with a schema and a version, and `host.md` stays prose for the host agent only; it ships in 0.4.0, follows the migration pattern of the decision matrix (legacy reader, conversion after a preview and the user's yes that never edits `host.md` before a later retire step, parity proof per reader), and leaves `## Assignment matrix` to Pillar A's `decision-matrix.json` (`docs/specs/settings-file.md`).
 
 - 08/12/2026: Pillar E migration is one way, replacing the clause above that conversion never edits `host.md` before a retire step: on the user's yes after a preview, `setup` moves the converted sections out of `host.md` into the data root's `settings.json` in one locked step with a backup of both files; the settings file is then the only source; no mixed-version support; a missing, invalid or unsupported settings file, or a converted area absent from it, means off for every opt-in and consent key; returning to `host.md` is only an explicit rollback whose preview names every consent key it would turn on; retiring the legacy reader stays for the release after 0.4.0 (`docs/specs/settings-file.md` decision E5).
+
+- 08/12/2026: Pillar F joins 0.4.0 (owner, "làm luôn trong v0.4.0"): the agent and model of every delegated run come from code; tests run once per layer (the delegate's red-then-green run plus hosted CI, no coordinator rerun, one integrated check per spec) through the heavy-job lock, not blocked by a running review or delegated run; `heavy_run.py` works inside the shared sandbox.
 
 - 08/12/2026, answering the open questions: O1, the coordinator takes Anthropic's own published Claude Code best-practices documentation and engineering posts as Pillar B's source; O2, each token ceiling is the baseline plus 10%; O3, no scope freeze date, the release ships when every pillar is complete; O4, Pillar D ships in 0.4.0 and holds the release.
 
