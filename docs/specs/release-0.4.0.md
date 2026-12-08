@@ -176,6 +176,12 @@ The owner's part: approve the [CLAUDE.md](../../CLAUDE.md) "Reviews" wording of 
 
 The release gate is split into pre-tag checks on the exact default-branch release commit and post-tag verification of installs from the actual tag (`skills/versioning/SKILL.md:39–40, 56`).
 
+### F3. Unit test admission under the shared sandbox
+
+The direct one- or two-module unittest form uses a 0.5 GiB free-memory floor by default. Discovery in any letter case uses heavy admission. Runtime enforcement replaces the acknowledged limitation that a repository can change the work behind a module name. The wrapper samples the child process group's total RSS at launch and every 15 seconds. A reading above `Unit test memory ceiling GB` (default 2 GiB), or an unreadable sample for a live group, stops the group with SIGTERM and SIGKILL after 10 seconds if needed. The wrapper exits 125 and names the ceiling. Both unit-tier limits come from the canonical `## Heavy jobs` section.
+
+**Measurement attempt, 2026-12-08.** The prescribed outer wrapper waited 40 minutes to run `python3 -m unittest tests.test_heavy_run tests.test_checkup` on macOS and exited 75 before launch. Its last reading was 2.6 GiB free against its 4.0 GiB minimum. No peak RSS was measured. The 0.5 GiB floor and 2 GiB ceiling remain provisional pending a measured run. Completion of this pair under the generated sandbox remains open.
+
 ### Pre-tag release gate
 
 Must be completely satisfied on the exact default-branch release commit before tagging `v0.4.0`:

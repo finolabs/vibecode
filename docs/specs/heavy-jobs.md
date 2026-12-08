@@ -20,31 +20,44 @@ Two gaps caused it:
 
 - The guard is user-scope: it protects the machine from any agent in any repository, not one repository.
 - Test scope is a rule: run only the tests covering the changed code and its traced consumers, never batch more than two modules in one
-  command, and check load first. Overlap is limited, not the run's own verification: a coordinator starts no test
-  while a review or delegated run it started is active, but a delegate runs its assigned targeted checks and a reviewer
-  runs its review checks, each serialised by the lock when heavy. Lifecycle example: the delegate edits, runs its
-  assigned targeted checks, returns the evidence, and the coordinator then accepts and runs its own checks. The
-  owner's user-scope line is broader than this and stays the owner's wording.
+  command. **Owner decision, 2026-12-08:** manual test runs use the wrapper, which holds the machine-wide lock
+  and admits load at or below the one-minute limit. A running review or delegated run does not by itself block
+  admission. F2 tracks stored light checks in `skills/checks/scripts/checks.py`
+  (`run_light`) and the unittest examples in `CONTRIBUTING.md`. Both currently run outside the wrapper.
 - **Enforcement (owner, 2026-11-08):** script and rules, plus the opt-in `PreToolUse` gate on Claude Code (part D). The
   gate is the fifth scoped exception in `CLAUDE.md`, recorded in the same pull request as this spec, and no gate code
   lands before that rule is merged. It never covers Codex or Antigravity.
 - **Default thresholds (owner, 2026-11-08):** one-minute load average below 12 and at least 3 GB of free plus inactive
   memory; wait cap 40 minutes.
 - **Default load limit (owner, 2026-11-23, replacing the 12 of 2026-11-08):** 25, matching the owner's user-scope rule
-  of 2026-11-13. The comparison is unchanged: a start waits while the one-minute load average is at or above `Load
-  limit`.
+  of 2026-11-13. The 2026-12-08 decision admits equality and waits above `Load limit` or when load is unreadable.
 - **Memory gates (2026-11-11, brief from the owner's coordinator after a read-only review; starting heuristics, not
   measured safe limits):** the load gate passed while the machine paged hard (about 52 MB/s of swap-out at a load below
   12). On macOS a start also needs the kernel's pressure state (`kern.memorystatus_vm_pressure_level`) normal at every
   poll for a 60-second window and swap-outs (`vm_stat`) averaging at most 5 MB/s over that window; the memory minimum
   rises to 4 GB; total swap used has no cutoff. An unreadable pressure or swap-out reading waits and restarts the window
   (the wait cap still ends the wait with exit 75); it never counts as a pass. Other platforms skip these two gates.
-  Nothing is watched after admission. Each value is a `## Heavy jobs` key. Light targeted tests (one worker, about a
-  minute, well under 512 MB extra, no browser, container, database or large build) skip the lock and the load gate but
-  still wait while pressure is critical.
+  These host-wide gates apply before admission. Each value is a `## Heavy jobs` key.
 - **Pressure update (0.3.5):** `warning` blocks a poll only when the free-memory reading is below `Memory minimum GB`.
   A `critical` reading always blocks. Acceptable pressure and the swap-out rate still have to meet the window.
   A wait that reaches its cap exits 75 with `no test ran:` and the gate that held the start.
+- **Targeted unittest update (2026-12-08):** the exact direct form `python3 -m unittest <module> [<module>]`
+  (dotted names, no flags or discovery) uses `Unit test memory minimum GB` (default 0.5 GiB, bounds 0.125 to 4,
+  at most three decimal places). When macOS pressure is unreadable, only this form can instead use a readable
+  free-memory estimate at or above its minimum at each such poll and the same swap-out window. This does not
+  infer a pressure level. Critical pressure or unreadable free memory on macOS always blocks. Heavy jobs
+  still need readable pressure on macOS and use `Memory minimum GB`, default 4 GiB. Discovery in any letter case uses heavy admission.
+- **Unit-tier memory ceiling (2026-12-08):** runtime enforcement replaces the acknowledged limitation that a named
+  module can become a heavy suite. For each unit-tier launch, sample the resident bytes of the entire child process
+  group immediately and every 15 seconds, including workers left after the leader exits. Equality with
+  `Unit test memory ceiling GB` is allowed (default 2 GiB, accepted range 0.125–4 GiB in the canonical
+  `## Heavy jobs` section). Above it, send SIGTERM to the group, then SIGKILL if it survives 10 seconds. Report
+  `heavy_run: Unit test memory ceiling GB exceeded` once and exit 125. An unreadable or incomplete sample
+  while the group is live uses the same stop and exit with a fixed message naming the unreadable ceiling.
+  macOS queries group members through libproc (up to 200 members). Linux uses the wrapper's bounded `ps`
+  reader with only PGID and RSS columns (256 KiB). Both readers have a five-second sampling budget. The wrapper
+  stores no samples or command text. The ceiling acts on observed RSS. Peaks between samples can pass unseen.
+  Use the heavy tier for known database, Docker, browser or build workloads.
 
 ## A. The script (contract; mechanism is decided when the code is written)
 
@@ -66,7 +79,7 @@ must hold. How the lock is kept is an implementation choice, settled in the code
 - Identity: the lock has one identity that survives a relocation of the data root and is not trusted from any recorded
   text. Relocating the data root while a job holds the lock must not let a second job start. `status` never shows a
   label or age that cannot be tied to the current holder; it says "held, owner unknown" instead.
-- Gate before start: wait while the lock is held, the one-minute load average is at or above the limit, or free memory
+- Gate before start: wait while the lock is held, the one-minute load average exceeds the limit or is unreadable, or free memory
   is below the minimum. Poll every 15 seconds up to a wait cap (default 40 minutes), then exit 75 with a message that
   names the holder's label and age when known. Load and memory come from `os.getloadavg()` and `vm_stat`, run once per
   poll as fixed argv with no shell; on a platform without `vm_stat` only load is checked and `status` says so. The
@@ -117,7 +130,7 @@ rule in part C. `setup delegation` asks for the values, each write after a yes.
 
 - `delegate` replaces the recipe with this script and keeps one Codex or Antigravity run at a
   time per coordinator.
-- `checks` gains the test-scope rule above and names `heavy_run.py` for any command the host config marks heavy.
+- `checks` gains the test-scope rule above and names `heavy_run.py` for tests and any command the host config marks heavy.
 - `coding-router` "Proportion" points to both.
 - A repository's own lock script may stay; it should call `heavy_run.py` so two locks cannot allow two heavy jobs.
 
@@ -156,7 +169,7 @@ A `PreToolUse` hook on the `Bash` tool, in its own group in the user's Claude Co
 
 1. With a job holding the lock, a second `run` waits and exits 75 when the cap ends without starting its command; the
    holder is unaffected, and a third waiter cannot start while the holder lives.
-2. With the load or free memory beyond the limit, `run` waits; below it, `run` starts. Tests inject the readings.
+2. With load above or free memory below its limit, `run` waits. Equality is allowed. Tests inject the readings.
 3. Two processes racing for a free lock: exactly one starts its command.
 4. A signal sent to the wrapper reaches the child; the lock stays until the child exits. A wrapper killed while a child
    or grandchild runs leaves the lock held, and the next `run` can start only after they end, with no manual cleanup.
