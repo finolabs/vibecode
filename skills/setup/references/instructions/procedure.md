@@ -32,6 +32,7 @@ Where the repository adopts `review-gate` and a reviewer family cannot post (for
 Enforcers: agent judgment while drafting (advisory), then `/setup doctor` measures the written files.
 
 - **Add only what the agent cannot infer from the repository**: exact build, test and lint commands (with the single-test form), misleading spots, decisions made outside the repository, anything the user corrected twice. A controlled study found context files raise cost by over 20% without raising task success. Add a line after an observed failure, not in advance.
+- **Lead with one starting check (project scope).** Put one existing command first among the commands: the check to run before calling work done. Pick it only when the repository's own files (a test script, a Makefile target, a CI step) or the owner's answer identify one clear choice; with several plausible commands, ask the owner which one; with none, omit the field. Never invent a command or guess one from the language. Advisory (agent judgment) while drafting; the preview approval in step 5 is the check before anything is written.
 - **Make each line verifiable** and give the reason behind a rule that is not obvious. Plain wording over capitals.
 - **Text is not enforcement.** A rule with no exceptions belongs in a hook or a deny permission; a rule that stays text names its enforcer or is marked advisory.
 - **Keep detail where it loads on demand**: skills, path-scoped rules or referenced documents, each pointer with one line saying when it matters.
