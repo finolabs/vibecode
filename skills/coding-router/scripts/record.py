@@ -8,11 +8,11 @@ The verify command writes private local metadata, never a usage event.
 write_relay, called by post_review.py after it observed a relayed review, leaves one
 pending relay receipt for the metrics hook, only when the user consented to metrics.
 For keep, the command first answers the routing query in process (route_pick, cached quota only): a keep
-that overrides another family's top candidate needs reason needs-context, never-delegated or user-choice
+that overrides another install's top candidate needs reason needs-context, never-delegated or user-choice
 with --route-by user, else it is refused with exit 2 (docs/specs/auto-gate-start-of-work.md). When the
 auto gate is enabled, an allowed keep also writes its local repository decision file. A routing error or a
 failed decision write never changes the receipt or exit code. Under Delegation mode auto, when that route
-picks another family, a keep of more than one task is refused with exit 2 unless the reason is user-choice with
+picks another install, a keep of more than one task is refused with exit 2 unless the reason is user-choice with
 --route-by user (owner decision, 08/12/2026). Only the delegate copy holds route_pick.py and mode.py, so only it
 routes a keep; another copy prints the receipt and a warning. The router receipt is followed, only under
 Delegation mode auto, by one fixed line that sends the agent to the keep-or-hand-off step before it reads code.
@@ -160,9 +160,10 @@ def write_relay(run, reviewer, kind, by, authority):
 
 
 def keep_route(args):
-    """(agent, model, own family) of the top usable candidate, or (None, None, True) when there is none.
+    """(agent, model, own install) of the top usable candidate, or (None, None, True) when there is none.
 
-    Raises on any routing error, including an unknown coordinator family when a candidate exists."""
+    Own means the coordinator's exact install, the one route_pick marks self: --coordinator-install, else the
+    coordinator family's default install. Raises on any routing error, including an unknown coordinator family."""
     import route_pick
     result = route_pick.answer(None, args.level, dispatcher=args.coordinator, kind=args.kind)
     if result.state != "valid" or not result.survivors:
@@ -172,7 +173,7 @@ def keep_route(args):
     own = result.coordinator
     if own is None:
         raise ValueError("coordinator")
-    return agent, model, route_pick.family(agent) == own
+    return agent, model, agent == (args.coordinator_install or own)
 
 
 def delegation_mode():
@@ -198,6 +199,8 @@ def main():
     keep.add_argument("--kind", default="implement", choices=KEEP_KINDS, help="the route_pick.py kind of the kept work")
     keep.add_argument("--level", required=True, type=int, choices=range(1, 6), help="the work's level, as for route_pick.py")
     keep.add_argument("--coordinator", help="your family; default: the one recorded on this machine")
+    keep.add_argument("--coordinator-install", metavar="LABEL",
+                      help="your exact install, as for route_pick.py; default: your family's default install")
     judge = sub.add_parser("judge", help="print the judge receipt", allow_abbrev=False)
     judge.add_argument("--site", required=True, choices=JUDGE_SITES)
     judge.add_argument("--grader", required=True, choices=JUDGE_GRADERS)
@@ -260,7 +263,7 @@ def main():
             except Exception:
                 auto = False
             if auto:
-                parser.exit(2, "record: keep refused: under Delegation mode auto the route picks another family, "
+                parser.exit(2, "record: keep refused: under Delegation mode auto the route picks another install, "
                                "so keep at most one task; dispatch the others with ledger.py start\n")
         print("keep route: %s %s" % (agent, model) if agent else "keep route: none")
     try:

@@ -49,7 +49,12 @@ def enabled(effective):
         return False
     if effective(keys=("auto_gate",), gate_opt_in=True).get("auto_gate") != "on":
         return False
-    return effective(keys=("delegation_mode",)).get("delegation_mode") == "auto"
+    # Only the canonical host config can set the mode; the environment, which project settings can
+    # set, may only turn the gate off (docs/specs/auto-gate-start-of-work.md, repository inputs).
+    mode = os.environ.get("FNL_DELEGATION_MODE")
+    if mode is not None and mode != "auto":
+        return False
+    return effective(keys=("delegation_mode",), gate_opt_in=True, environment=False).get("delegation_mode") == "auto"
 
 
 @contextmanager
