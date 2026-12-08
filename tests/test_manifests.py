@@ -29,6 +29,55 @@ class ManifestTest(unittest.TestCase):
     def setUp(self):
         self.docs = [json.loads(p.read_text()) for p in MANIFESTS]
 
+    def test_claude_command_hooks_use_plugin_paths_and_continue_on_failure(self):
+        manifest = self.docs[0]
+        config = json.loads((ROOT / manifest["hooks"]).read_text())
+        prefix = "${CLAUDE_PLUGIN_ROOT}/scripts/"
+        for event, groups in config["hooks"].items():
+            for group in groups:
+                for hook in group["hooks"]:
+                    with self.subTest(event=event, matcher=group.get("matcher"), hook=hook):
+                        self.assertEqual(hook["type"], "command")
+                        self.assertEqual(hook["command"], prefix + "launch_hook.sh")
+                        args = hook["args"]
+                        self.assertRegex(args[0], r"^\$\{CLAUDE_PLUGIN_ROOT\}/scripts/[a-z_]+\.py$")
+                        self.assertTrue((ROOT / "scripts" / Path(args[0]).name).is_file())
+                        self.assertEqual(hook.get("onFailure"), "continue")
+
+    def test_only_the_inventoried_hook_configurations_ship(self):
+        for manifest, path in zip(self.docs[:2], MANIFESTS):
+            self.assertEqual((ROOT / manifest["hooks"]).resolve(), path.with_name("hooks.json"))
+        self.assertNotIn("hooks", self.docs[2])
+        self.assertFalse((ROOT / ".antigravity-plugin/hooks.json").exists())
+        self.assertFalse((ROOT / "hooks/hooks.json").exists())
+        self.assertFalse((ROOT / "hooks.json").exists())
+
+    def test_exec_launcher_ignores_path_and_preserves_argv_and_stdin(self):
+        config = json.loads((ROOT / self.docs[0]["hooks"]).read_text())
+        hook = config["hooks"]["SessionStart"][0]["hooks"][0]
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            scripts = folder / "plugin with ' quote" / "scripts"
+            scripts.mkdir(parents=True)
+            launcher = scripts / "launch_hook.sh"
+            source = ROOT / "scripts/launch_hook.sh"
+            launcher.write_bytes(source.read_bytes())
+            launcher.chmod(source.stat().st_mode & 0o777)
+            fake = folder / "python3"
+            fake.write_text("#!/bin/sh\nexit 7\n")
+            fake.chmod(0o700)
+            script = scripts / "session_start.py"
+            script.write_text("import json, sys\nprint(json.dumps([sys.flags.isolated, sys.argv[1:], input()]))\n")
+            argv = [s.replace("${CLAUDE_PLUGIN_ROOT}", str(scripts.parent)) for s in [hook["command"], *hook["args"]]]
+            result = subprocess.run([*argv, "one argument"], env={"PATH": str(folder)}, cwd=folder,
+                                    input="synthetic\n", capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), [1, ["one argument"], "synthetic"])
+            script.write_text("raise SystemExit(2)\n")
+            failed = subprocess.run(argv, env={"PATH": str(folder)}, cwd=folder,
+                                    input=b"", capture_output=True, timeout=5)
+            self.assertEqual((failed.returncode, failed.stdout, failed.stderr), (0, b"", b""))
+
     def test_name_version_and_description_match_across_hosts(self):
         for key in ("name", "version", "description"):
             self.assertEqual(len({d[key] for d in self.docs}), 1, key)

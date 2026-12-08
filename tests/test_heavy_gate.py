@@ -174,7 +174,7 @@ class GateTest(unittest.TestCase):
                     b'{"tool_name":"Bash","tool_input":{"command":"docker compose up"}}' + b' ' * hook.INPUT_LIMIT):
             with self.subTest(raw=raw[:40]):
                 self.assertEqual(self.run_hook(None, raw=raw), b'')
-        for tool in ('Write', 'Edit', 'Read', 'AskUserQuestion', 'bash'):
+        for tool in ('Monitor', 'Write', 'Edit', 'Read', 'AskUserQuestion', 'bash'):
             with self.subTest(tool=tool):
                 self.assertEqual(self.run_hook({'tool_name': tool, 'tool_input': {'command': 'docker compose up'}}), b'')
 
@@ -304,8 +304,9 @@ class SetupTest(unittest.TestCase):
         script = self.plugin / 'scripts' / setup.HOOK
         script.write_bytes((ROOT / 'scripts' / setup.HOOK).read_bytes())
         script.chmod(0o644)
-        for name in ('data_root.py', 'artificial_load.py'):
+        for name in ('launch_hook.sh', 'data_root.py', 'artificial_load.py'):
             (self.plugin / 'scripts' / name).write_bytes((ROOT / 'scripts' / name).read_bytes())
+        (self.plugin / 'scripts/launch_hook.sh').chmod(0o755)
         patch = mock.patch.object(setup, '__file__', str(self.plugin / 'skills/setup/scripts/heavy_gate_setup.py'))
         patch.start()
         self.addCleanup(patch.stop)
@@ -329,6 +330,27 @@ class SetupTest(unittest.TestCase):
     def groups(self):
         return json.loads(self.settings.read_text()).get('hooks', {}).get('PreToolUse', [])
 
+    def test_installed_gate_receives_native_tool_identity_and_continues_on_failure(self):
+        _, digest = self.preview('--on')
+        self.assertEqual(self.apply(digest)[0], 0)
+        group = self.groups()[1]
+        self.assertEqual(group['matcher'], 'Bash|Monitor')
+        [handler] = group['hooks']
+        self.assertEqual(handler['command'], str(self.plugin / 'scripts/launch_hook.sh'))
+        self.assertEqual(handler['args'], [str(self.plugin / 'scripts' / setup.HOOK)])
+        self.assertEqual(handler['onFailure'], 'continue')
+
+    def test_setup_replaces_the_previous_shell_group_only(self):
+        script = shlex.quote(str(self.home / "older install" / "scripts" / setup.HOOK))
+        legacy = f'[ -f {script} ] && python3 -I {script}; exit 0'
+        old = {'matcher': 'Bash', 'hooks': [{'type': 'command', 'command': legacy, 'timeout': 5}]}
+        other = {'matcher': 'Bash', 'hooks': [{'type': 'command', 'command': 'echo ' + script}]}
+        self.settings.write_text(json.dumps({'hooks': {'PreToolUse': [self.other, old, other]}}))
+        _, digest = self.preview('--on')
+        self.assertEqual(self.apply(digest)[0], 0)
+        self.assertEqual(self.groups()[:-1], [self.other, other])
+        self.assertIn('args', self.groups()[-1]['hooks'][0])
+
     def test_preview_is_a_dry_run(self):
         before = (self.settings.read_bytes(), self.host.read_bytes())
         text, value = self.preview('--on')
@@ -345,10 +367,7 @@ class SetupTest(unittest.TestCase):
         groups = self.groups()
         self.assertEqual(groups[0], self.other)
         self.assertEqual(len(groups), 2)
-        command = groups[1]['hooks'][0]['command']
-        script = shlex.quote(str(self.plugin / 'scripts' / setup.HOOK))
-        self.assertEqual(command, f'[ -f {script} ] && python3 -I {script}; exit 0')
-        self.assertEqual(groups[1]['matcher'], 'Bash')
+        self.assertEqual(groups[1]['hooks'][0]['args'][-1], str(self.plugin / 'scripts' / setup.HOOK))
         self.assertEqual(json.loads(self.settings.read_text())['model'], 'x')
         self.assertIn('## Heavy jobs\n\n- Heavy-job gate: on\n- Load limit: 25\n\n## Other\nKeep: yes\n', self.host.read_text())
         backups = list(self.claude.glob('settings.json.bak-*'))
@@ -366,30 +385,30 @@ class SetupTest(unittest.TestCase):
     def test_hook_command_allows_when_its_copy_is_gone(self):
         _, value = self.preview('--on')
         self.assertEqual(self.apply(value)[0], 0)
-        command = self.groups()[1]['hooks'][0]['command']
-        self.assertTrue(command.endswith('; exit 0'))
+        hook = self.groups()[1]['hooks'][0]
         (self.plugin / 'scripts' / setup.HOOK).unlink()
-        # A removed copy (an older plugin version) allows: the shell form exits 0 with no output.
         import subprocess
-        done = subprocess.run(['/bin/sh', '-c', command], input=b'{}', capture_output=True, timeout=10,
-                              env={'PATH': '/usr/bin:/bin'})
-        self.assertEqual((done.returncode, done.stdout), (0, b''))
+        done = subprocess.run([hook['command'], *hook['args']], input=b'{}', capture_output=True, timeout=10,
+                              env={'PATH': ''})
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, b'', b''))
 
-    def test_installed_hook_command_denies_through_the_shell(self):
+    def test_installed_gate_denies_only_bash_through_the_exec_launcher(self):
         import subprocess
-        _, value = self.preview('--on')
-        self.assertEqual(self.apply(value)[0], 0)
-        command = self.groups()[1]['hooks'][0]['command']
-        payload = json.dumps({'tool_name': 'Bash', 'tool_input': {'command': 'docker compose up'}}).encode()
-        # `sh -c` with a bare `python3 -I`: the fixture points that interpreter at the temporary account.
-        done = subprocess.run(['sh', '-c', command], input=payload, capture_output=True, timeout=30,
-                              env={'PATH': os.path.dirname(sys.executable) + ':/usr/bin:/bin'})
-        self.assertEqual(done.returncode, 0)
-        self.assertEqual(done.stdout, setup_hook_message())
-        allowed = json.dumps({'tool_name': 'Bash', 'tool_input': {'command': 'ls'}}).encode()
-        done = subprocess.run(['sh', '-c', command], input=allowed, capture_output=True, timeout=30,
-                              env={'PATH': os.path.dirname(sys.executable) + ':/usr/bin:/bin'})
-        self.assertEqual((done.returncode, done.stdout), (0, b''))
+        _, digest = self.preview('--on')
+        self.assertEqual(self.apply(digest)[0], 0)
+        handler = self.groups()[1]['hooks'][0]
+        # The absolute Python used by the launcher must see only this synthetic account.
+        (self.plugin / 'scripts/data_root.py').write_text(
+            'from pathlib import Path\ndef read_data(name):\n'
+            '    assert name == "host.md"\n'
+            f'    return Path({str(self.host)!r}).read_bytes()\n')
+        for tool, command, expected in [('Bash', 'docker compose up', setup_hook_message()),
+                                        ('Monitor', 'docker compose up', b''), ('Bash', 'ls', b'')]:
+            with self.subTest(tool=tool, command=command):
+                payload = json.dumps({'tool_name': tool, 'tool_input': {'command': command}}).encode()
+                done = subprocess.run([handler['command'], *handler['args']], input=payload, capture_output=True,
+                                      timeout=10, env={'PATH': '', 'FNL_METRICS': 'off'})
+                self.assertEqual((done.returncode, done.stdout, done.stderr), (0, expected, b''))
 
     def test_each_named_config_folder_gets_the_group(self):
         second = self.home / 'work-claude'
@@ -399,7 +418,7 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(len(self.groups()), 2)
         other = json.loads((second / 'settings.json').read_text())['hooks']['PreToolUse']
         self.assertEqual(len(other), 1)
-        self.assertIn(setup.HOOK, other[0]['hooks'][0]['command'])
+        self.assertEqual(other[0]['hooks'][0]['args'][-1], str(self.plugin / 'scripts' / setup.HOOK))
         for folders in ([str(self.claude)] * 2, [str(self.claude)] * 5):
             with self.subTest(count=len(folders)):
                 argv = ['heavy_gate_setup.py', 'preview', '--on']
@@ -440,6 +459,14 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('preview again', err)
         self.assertEqual(self.settings.read_text(), '{}')
+
+    def test_preview_refuses_a_literal_host_placeholder_in_the_install_path(self):
+        for word in ('CLAUDE_PROJECT_DIR', 'CLAUDE_PLUGIN_ROOT', 'CLAUDE_PLUGIN_DATA'):
+            install = self.home / ('${' + word + '}')
+            with self.subTest(word=word), mock.patch.object(setup, '__file__',
+                    str(install / 'skills/setup/scripts/heavy_gate_setup.py')):
+                with self.assertRaisesRegex(setup.Refusal, 'host path placeholder'):
+                    setup.hook_command()
 
     def test_git_work_tree_copy_is_refused(self):
         (self.plugin / '.git').mkdir()

@@ -252,6 +252,10 @@ def manifest_startup_calls(folder):
     calls = set()
     for group in hooks.get("SessionStart", []):
         for hook in group["hooks"]:
+            if "args" in hook:
+                script, *args = hook["args"]
+                calls.add((Path(script).name, tuple(args)))
+                continue
             match = re.search(r'/scripts/([\w.]+\.py)"([^;]*)', hook["command"])
             if not match:
                 raise AssertionError(f"{folder}: unreadable startup command")

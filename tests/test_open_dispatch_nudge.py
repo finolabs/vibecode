@@ -160,19 +160,19 @@ class OpenDispatchNudgeTest(unittest.TestCase):
         for word in ("subprocess", "urllib", "socket", "http", "fnl_metrics"):
             self.assertNotIn(word, source)
 
-    def test_the_manifest_declares_one_own_prompt_group_ending_in_exit_zero(self):
+    def test_the_manifest_declares_one_nonblocking_prompt_group(self):
         manifest = json.loads((ROOT / ".claude-plugin/hooks.json").read_text())
         groups = [g for g in manifest["hooks"]["UserPromptSubmit"]
-                  if any("open_dispatch_nudge.py" in h["command"] for h in g["hooks"])]
+                  if any("open_dispatch_nudge.py" in h["args"][0] for h in g["hooks"])]
         self.assertEqual(len(groups), 1)
         self.assertNotIn("matcher", groups[0])
         [hook] = groups[0]["hooks"]
-        self.assertEqual(hook["command"], 'python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/open_dispatch_nudge.py"; exit 0')
-        self.assertTrue(hook["command"].endswith("; exit 0"))
+        self.assertEqual(hook["args"], ["${CLAUDE_PLUGIN_ROOT}/scripts/open_dispatch_nudge.py"])
+        self.assertEqual(hook["onFailure"], "continue")
         self.assertFalse(hook.get("async", False))
         # Never in the metrics group, and no other host declares it.
         for group in manifest["hooks"]["UserPromptSubmit"]:
-            commands = [h["command"] for h in group["hooks"]]
+            commands = [h["args"][0] for h in group["hooks"]]
             self.assertFalse(any("metrics_hook.py" in c for c in commands)
                              and any("open_dispatch_nudge.py" in c for c in commands))
         for name in (".codex-plugin/hooks.json", ".antigravity-plugin/hooks.json"):

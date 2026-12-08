@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from tests.hook_fixture import argv, target
 import unittest
 from unittest import mock
 import urllib.error
@@ -287,18 +288,24 @@ class UpdateTest(unittest.TestCase):
     def test_hooks_are_sync_startup_and_silent_on_missing_script(self):
         for host in ['claude', 'codex']:
             data = json.loads((ROOT / f'.{host}-plugin/hooks.json').read_text())
-            groups = [g for g in data['hooks']['SessionStart'] if any('update_check.py' in h['command'] for h in g['hooks'])]
+            groups = [g for g in data['hooks']['SessionStart'] if any('update_check.py' in target(h) for h in g['hooks'])]
             self.assertEqual(len(groups), 1)
             self.assertEqual(groups[0]['matcher'], 'startup')
             hook = groups[0]['hooks'][0]
             self.assertFalse(hook.get('async', False))
             self.assertEqual(hook['timeout'], 5)
-            # Use the real shell with an absent plugin root: interpreter errors stay silent.
-            env = {**os.environ, 'CLAUDE_PLUGIN_ROOT': str(self.folder), 'PLUGIN_ROOT': str(self.folder), 'CODEX_PLUGIN_ROOT': str(self.folder)}
+            # Keep the launcher in the fixture, with the Python target missing.
+            if host == 'claude':
+                launcher = self.folder / 'scripts/launch_hook.sh'
+                launcher.parent.mkdir(exist_ok=True)
+                source = ROOT / 'scripts/launch_hook.sh'
+                launcher.write_bytes(source.read_bytes())
+                launcher.chmod(source.stat().st_mode & 0o777)
+            env = {'PATH': os.defpath, 'CLAUDE_PLUGIN_ROOT': str(self.folder), 'PLUGIN_ROOT': str(self.folder), 'CODEX_PLUGIN_ROOT': str(self.folder)}
             with mock.patch.object(subprocess, 'Popen', REAL_POPEN):
-                result = subprocess.run(['sh', '-c', hook['command']], env=env, capture_output=True, timeout=hook['timeout'])
+                result = subprocess.run(argv(hook, self.folder), env=env, capture_output=True, timeout=hook['timeout'])
             self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'', b''))
-            metric_hooks = [h for groups in data['hooks'].values() for g in groups for h in g['hooks'] if 'metrics_hook.py' in h['command']]
+            metric_hooks = [h for groups in data['hooks'].values() for g in groups for h in g['hooks'] if 'metrics_hook.py' in target(h)]
             self.assertEqual(len(metric_hooks), 4 if host == 'claude' else 3)
             self.assertTrue(all(h.get('async') for h in metric_hooks))
 
