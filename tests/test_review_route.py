@@ -406,6 +406,20 @@ def owner(roles="code-review, security-review"):
 
 
 class ModelQuotaTest(unittest.TestCase):
+    def test_base_merge_keeps_quota_and_reachability_checks(self):
+        import run_choice
+        from tests.test_route_pick import BASE_MERGE_MATRIX, depleted, host as pick_host
+
+        text = pick_host(BASE_MERGE_MATRIX)
+        quota = depleted("codex")[0].replace("/default:", "/alt:")
+        runs = run_choice.runs(text, [quota], "base-merge", 1, author="codex")
+        self.assertEqual({run.agent: run.drop for run in runs},
+                         {"claude": "not the author family", "claudealt": "not the author family",
+                          "codexalt": "out of quota"})
+        text = text.replace("| Claude Code | — | yes |", "| Claude Code | — | no |")
+        runs = run_choice.runs(text, [], "base-merge", 1, author="codex")
+        self.assertEqual(next(run.drop for run in runs if run.agent == "codexalt"), "unreachable from claude")
+
     """docs/specs/matrix-models.md: Antigravity's quota judged per review kind on the model its rules choose."""
 
     def agy(self, **pools):

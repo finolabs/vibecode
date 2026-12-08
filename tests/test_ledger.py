@@ -632,6 +632,40 @@ class LedgerTest(unittest.TestCase):
 
     # The routing query's record: --install, --work-type, --level and pick_rank.
 
+    def test_base_merge_start_and_finish_use_the_routed_author(self):
+        from tests.test_route_pick import BASE_MERGE_MATRIX, host
+
+        (self.path.parent / "host.md").write_text(host(BASE_MERGE_MATRIX))
+        argv = ("start", "--project", "demo", "--task", "sync branch", "--kind", "implement",
+                "--grade", "easy", "--level", "1", "--pick-kind", "base-merge", "--budget", "5")
+        codex = ("--agent", "codex", "--install", "codexalt", "--model", "gpt-6.1-terra")
+        for flags, reason in (
+            (codex, "base-merge requires --author"),
+            (("--author", "codex", "--agent", "claude", "--model", "claude-haiku-5-5"), "not the author family"),
+            ((*codex[:-1], "gpt-6.2-astra", "--author", "codex"), "model not listed for codexalt"),
+            ((*codex, "--author", "codex", "--effort", "high"), "effort not listed for codexalt"),
+        ):
+            with self.subTest(reason=reason):
+                refused = self.run_ledger(*argv, *flags, check=False)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn(reason, refused.stderr)
+                self.assertFalse(self.path.exists())
+
+        dispatch = self.run_ledger(*argv, *codex, "--author", "codex", "--effort", "low").stdout.strip()
+        start = self.records()[-1]
+        self.assertEqual((start["pick_result"], start["pick_rank"]), (["codexalt"], 1))
+        head = "a" * 40
+        self.run_ledger("finish", dispatch, "--outcome", "accepted", "--head", head,
+                        "--accept-unverified", "--reason", "Synthetic fixture")
+        finish = self.records()[-1]
+        self.assertEqual((finish["agent"], finish["head"]), ("codex", head))
+
+    def test_base_merge_cannot_start_without_a_pick(self):
+        refused = self.run_ledger(*START, "--pick-kind", "base-merge", "--author", "codex", check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("base-merge requires an assignment matrix", refused.stderr)
+        self.assertFalse(self.path.exists())
+
     def write_matrix_host(self):
         from tests.test_route_pick import host, MATRIX
         matrix = MATRIX.replace("works on image-generation, transcription, frontend",

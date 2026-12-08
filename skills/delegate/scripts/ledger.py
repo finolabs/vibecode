@@ -57,7 +57,7 @@ ENDED = {"id", "ts", "exit"}
 BIND = {"ts", "head", "agent"}
 # The routing kinds `--pick-kind` names (route_pick.py `--kind`), and the defaults per ledger kind.
 PICK_KINDS = ["implement", "code-review", "security-review", "docs-review", "ui-review", "advisor", "navigator", "plan",
-              "mechanical"]
+              "mechanical", "base-merge"]
 PICK_DEFAULT = {"implement": "implement", "advise": "advisor", "committee": "advisor", "review": "code-review"}
 FAMILIES = ["claude", "codex", "antigravity", "zcode"]
 # A posted review comment, checked by pattern only and never fetched.
@@ -235,6 +235,11 @@ def pick_fields(args):
     fields = {"level": args.level}
     fields.update({k: v for k, v in (("install", args.install), ("work_type", args.work_type)) if v is not None})
     kind = args.pick_kind or PICK_DEFAULT[args.kind]
+    if kind == "base-merge":
+        if args.kind != "implement":
+            sys.exit("ledger: refused: base-merge requires --kind implement")
+        if not args.author:
+            sys.exit("ledger: refused: base-merge requires --author")
     if args.kind == "review":
         if not args.author:
             sys.exit("ledger: refused: a review requires --author")
@@ -258,6 +263,8 @@ def pick_fields(args):
                                        kind=kind, retry=bool(args.retry), author_model=args.author_model)
         if result.state == "invalid":
             sys.exit("ledger: refused: invalid assignment matrix; repair it through setup")
+        if kind == "base-merge" and result.state == "absent":
+            sys.exit("ledger: refused: base-merge requires an assignment matrix")
         first = route_pick.lines(result)[0]
         if result.survivors:
             first = " ".join(first.split()[:2])
@@ -276,6 +283,8 @@ def pick_fields(args):
     rank, reason = ranked
     if rank == 0:
         sys.exit(f"ledger: refused: {reason}; route: {first}")
+    if kind == "base-merge" and args.effort is not None and args.effort != result.emitted[runner][1]:
+        sys.exit(f"ledger: refused: effort not listed for {runner}; route: {first}")
     fields["pick_rank"] = rank
     return fields, f"off the preferred order: rank {rank}" if rank > 1 else None
 
@@ -2128,7 +2137,7 @@ def build_parser():
                         "advisor for advise and committee, code-review for review")
     s.add_argument("--review-kind", choices=("code", "security", "docs", "ui", "both"),
                    help="the review requested, before routing fallbacks; defaults to code for a review")
-    s.add_argument("--author", choices=FAMILIES, help="the author family used for routing; required on review starts")
+    s.add_argument("--author", choices=FAMILIES, help="the author family used for routing; required for reviews and base merges")
     s.add_argument("--author-model", type=model_id, help="the route_pick.py --author-model this dispatch was routed with")
     s.add_argument("--retry", action="store_true", help="the dispatch was routed with route_pick.py --retry")
     s.add_argument("--effort", choices=EFFORTS, help="the effort word of the route_pick.py pick line (effort=<value>)")
