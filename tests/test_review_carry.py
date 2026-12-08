@@ -468,8 +468,8 @@ class ChangelogTest(Repository):
             self.assert_stops("too large", head)
 
 
-CODEX = "Co-Authored-By: Codex <noreply@openai.com>"
-CLAUDE = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+CODEX = "Co-Authored-By: Codex <noreply@example.com>"
+CLAUDE = "Co-Authored-By: Claude Opus 5.5 <noreply@example.com>"
 
 
 class AuthorTest(Repository):
