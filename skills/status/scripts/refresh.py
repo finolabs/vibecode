@@ -453,7 +453,7 @@ def quota_meters():
                 # The closed output shape carries the window in the pool display name.
                 if window in ('5h', 'weekly') and not (name.startswith('week') or name in ('session', 'five-hour')):
                     name += ' / ' + window
-                # review_route.py reads only `week-all` of a Claude install.
+                # Only Claude's all-models weekly pool uses the weekly floor.
                 weekly = floor if window == 'weekly' and (family != 'claude' or name == 'week-all') else None
                 pools.append(dict(name=name, remaining_fraction=value,
                     resets=reset.isoformat() if reset else None, measured=measured.isoformat(),

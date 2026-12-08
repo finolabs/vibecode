@@ -363,10 +363,13 @@ class RouteTest(unittest.TestCase):
         self.assertIn("codex", route.review_blocked(host() + both, [line("default", 2), line("alt", 2)],
                                                     "code-review", current=now))
 
-    def test_multiple_claude_installs_week_all_and_threshold(self):
+    def test_multiple_claude_installs_and_spent_pools(self):
         now = qp.now()
-        def line(label, remaining, group="week-all"):
-            return f"Quota claude/{label}: measured {qp.stamp(now)}; {group} week: {remaining}% remaining, resets {qp.stamp(now + timedelta(hours=1))}"
+        def line(label, remaining, group="week-all", window="weekly"):
+            return f"Quota claude/{label}: measured {qp.stamp(now)}; {group} {window}: {remaining}% remaining, resets {qp.stamp(now + timedelta(hours=1))}"
+        session_spent = line("default", 0, "session", "5h")
+        self.assertEqual(route.blocked_families([session_spent], now), {"claude"})
+        self.assertEqual(route.blocked_families([session_spent, line("alt", 50)], now), set())
         self.assertEqual(route.blocked_families([line("default", 1), line("other", 50)], now), set())
         self.assertEqual(route.blocked_families([line("default", 1), line("other", 0)], now), {"claude"})
         self.assertEqual(route.blocked_families([line("default", 0, "week-model")], now), set())

@@ -543,17 +543,18 @@ class StateBlockTest(SyntheticStateTest):
             self.assertEqual(hook.family_quota(self.qp, "claude", {"default": entry}, [line], {}, current), expected)
 
     def test_the_status_word_is_the_shared_quota_decision(self):
-        # Code review of PR 418: only `week-all` decides for Claude (a spent session pool is not out), another
-        # install keeps the family ok, and a weekly floor prints `reserve`.
+        # Either spent Claude pool can make the family out, another install keeps it ok,
+        # and a weekly floor prints `reserve`.
         current = self.qp.now()
         stamp = lambda delta: self.qp.stamp(current + delta)
         def line(label, body):
             return f"Quota claude/{label}: measured {stamp(self.qp.timedelta(0))}; {body}"
         session_spent = line("default", f"session 5h: 2% remaining, resets {stamp(self.qp.timedelta(hours=1))}; "
                                         f"week-all weekly: 60% remaining, resets {stamp(self.qp.timedelta(days=1))}")
-        self.assertEqual(hook.family_quota(self.qp, "claude", {}, [session_spent], {}, current), ("ok", None))
+        self.assertEqual(hook.family_quota(self.qp, "claude", {}, [session_spent], {}, current), ("out", None))
         week_spent = line("default", f"week-all weekly: 2% remaining, resets {stamp(self.qp.timedelta(days=1))}")
         other = line("work", f"week-all weekly: 70% remaining, resets {stamp(self.qp.timedelta(days=1))}")
+        self.assertEqual(hook.family_quota(self.qp, "claude", {}, [session_spent, other], {}, current)[0], "ok")
         self.assertEqual(hook.family_quota(self.qp, "claude", {}, [week_spent, other], {}, current)[0], "ok")
         self.assertEqual(hook.family_quota(self.qp, "claude", {}, [week_spent], {}, current)[0], "out")
         floored = line("default", f"week-all weekly: 12% remaining, resets {stamp(self.qp.timedelta(days=1))}; "
