@@ -44,6 +44,35 @@ class ManifestTest(unittest.TestCase):
                         self.assertTrue((ROOT / "scripts" / Path(args[0]).name).is_file())
                         self.assertEqual(hook.get("onFailure"), "continue")
 
+    def test_claude_command_hook_inventory_is_preserved(self):
+        config = json.loads((ROOT / self.docs[0]["hooks"]).read_text())
+        actual = [
+            (event, group.get("matcher"), Path(hook["args"][0]).name, tuple(hook["args"][1:]),
+             hook.get("timeout"), hook.get("async"))
+            for event, groups in config["hooks"].items()
+            for group in groups
+            for hook in group["hooks"]
+        ]
+        self.assertCountEqual(actual, [
+            ("SessionStart", "startup|resume|clear|compact", "session_start.py", (), 10, None),
+            ("SessionStart", "startup", "update_check.py", (), 5, None),
+            ("SessionStart", None, "metrics_hook.py", (), 10, True),
+            ("SessionStart", None, "proof_nudge.py", ("start",), 5, None),
+            ("PostToolUse", "Skill|Agent|Edit|Write|NotebookEdit|Bash", "metrics_hook.py", (), 5, True),
+            ("PostToolUse", "Bash", "merge_notice_hook.py", (), 5, None),
+            ("UserPromptSubmit", None, "metrics_hook.py", (), 5, True),
+            ("UserPromptSubmit", None, "open_dispatch_nudge.py", (), 5, None),
+            ("UserPromptSubmit", None, "compact_nudge.py", (), 5, None),
+            ("Stop", None, "metrics_hook.py", (), 10, True),
+            ("Stop", None, "proof_nudge.py", (), 5, None),
+            ("Stop", None, "afk_stop_hook.py", (), 5, None),
+            ("PermissionRequest", None, "afk_permit_hook.py", (), 5, None),
+            ("PreCompact", None, "precompact.py", (), 5, None),
+            ("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit", "auto_gate_hook.py", (), 5, None),
+            ("PreToolUse", "AskUserQuestion", "away_gate_hook.py", (), 5, None),
+            ("StopFailure", None, "quota_limit_hook.py", (), 5, None),
+        ])
+
     def test_only_the_inventoried_hook_configurations_ship(self):
         for manifest, path in zip(self.docs[:2], MANIFESTS):
             self.assertEqual((ROOT / manifest["hooks"]).resolve(), path.with_name("hooks.json"))
@@ -77,6 +106,44 @@ class ManifestTest(unittest.TestCase):
             failed = subprocess.run(argv, env={"PATH": str(folder)}, cwd=folder,
                                     input=b"", capture_output=True, timeout=5)
             self.assertEqual((failed.returncode, failed.stdout, failed.stderr), (0, b"", b""))
+
+    def test_exec_launcher_refuses_symlink_and_script_outside_plugin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            scripts = folder / "plugin" / "scripts"
+            scripts.mkdir(parents=True)
+            launcher = scripts / "launch_hook.sh"
+            launcher.write_bytes((ROOT / "scripts/launch_hook.sh").read_bytes())
+            launcher.chmod(0o700)
+            local = scripts / "local.py"
+            local.write_text("print('ran')\n")
+            link = scripts / "link.py"
+            link.symlink_to(local)
+            outside = folder / "outside.py"
+            outside.write_bytes(local.read_bytes())
+
+            for target, expected in ((local, b"ran\n"), (link, b""), (outside, b""),
+                                     (scripts / ".." / ".." / outside.name, b"")):
+                with self.subTest(target=target):
+                    result = subprocess.run([launcher, target], env={}, capture_output=True, timeout=5)
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (0, expected, b""))
+
+    def test_exec_launcher_drops_loader_variable_names(self):
+        loader_names = ("LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH")
+        synthetic = dict.fromkeys(loader_names, "")
+        synthetic["FNL_TEST_KEEP"] = "synthetic"
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            launcher = folder / "launch_hook.sh"
+            launcher.write_bytes((ROOT / "scripts/launch_hook.sh").read_bytes())
+            launcher.chmod(0o700)
+            script = folder / "probe.py"
+            script.write_text("import json, os, sys\n"
+                              "print(json.dumps([key for key in sys.argv[1:] if key in os.environ]))\n")
+            result = subprocess.run([launcher, script, *synthetic], env=synthetic,
+                                    capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(json.loads(result.stdout), ["FNL_TEST_KEEP"])
 
     def test_name_version_and_description_match_across_hosts(self):
         for key in ("name", "version", "description"):
