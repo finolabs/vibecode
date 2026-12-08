@@ -2,7 +2,8 @@
 """Claude Code PreToolUse nudge; every failure allows silently with exit 0.
 
 It reads the file tools and the Bash calls that, read lexically, start a branch or a worktree
-(docs/specs/auto-gate-start-of-work.md). The command is matched in memory and never stored.
+(docs/specs/auto-gate-start-of-work.md); the manifest hands it no Bash call until the shared launch
+item lands. The command is matched in memory and never stored.
 """
 
 import os
@@ -10,6 +11,7 @@ import signal
 import sys
 
 FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+BASH_KEYS = {"command", "description", "timeout", "run_in_background"}
 
 
 RESERVED = {"!", "{", "}", "[[", "]]", "if", "then", "elif", "else", "fi", "case", "esac", "for", "select", "while",
@@ -42,7 +44,8 @@ def tokens(command):
         c = command[i]
         if c in "'\"":
             close = command.find(c, i + 1)
-            if close < 0:
+            # Inside double quotes `$` still expands, so the word is not literal.
+            if close < 0 or (c == '"' and "$" in command[i + 1:close]):
                 return None
             word = (word or "") + command[i + 1:close]
             i = close + 1
@@ -70,7 +73,8 @@ def tokens(command):
 
 def starts_work(command):
     """True only when the command certainly runs `git worktree add`, `git switch -c|-C|--create` or
-    `git checkout -b|-B`, alone or in a chain joined only by `&&` or `;`; anything unclear is False."""
+    `git checkout -b|-B`, alone or in a chain joined only by `&&` or `;` whose other links are all
+    understood; anything unclear anywhere in the command is False."""
     parts = tokens(command)
     if not parts:
         return False
@@ -87,40 +91,61 @@ def starts_work(command):
         links.append(link)
     elif parts[-1] != ("op", ";"):
         return False
-    if any(words[0] in RESERVED for words in links):
-        return False
-    return any(starts_link(words) for words in links)
+    kinds = [link_kind(words) for words in links]
+    return UNSURE not in kinds and START in kinds
 
 
-def starts_link(words):
-    if len(words) < 2 or words[0] != "git" or words[1] not in FORMS:
-        return False
+START, ORDINARY, UNSURE = "start", "ordinary", "unsure"
+# First words that run, or may run, another command, so the link cannot be read with certainty.
+WRAPPERS = {"eval", "exec", "command", "builtin", "env", "sudo", "doas", "sh", "bash", "zsh", "dash", "ksh", "fish",
+            "xargs", "nohup", "nice", "timeout", "source", ".", "alias", "unalias"}
+
+
+def link_kind(words):
+    """START for a start of work, ORDINARY for a link understood not to start work, UNSURE otherwise."""
+    first = words[0]
+    if first in RESERVED or first in WRAPPERS or "/" in first or "=" in first:
+        return UNSURE
+    if first != "git":
+        return ORDINARY
+    if len(words) < 2:
+        return ORDINARY
+    if words[1].startswith("-"):
+        return UNSURE
+    if words[1] not in FORMS:
+        return ORDINARY
     rest = words[2:]
     if words[1] == "worktree":
+        if rest and rest[0].startswith("-"):
+            return UNSURE
         if not rest or rest[0] != "add":
-            return False
+            return ORDINARY
         rest = rest[1:]
+    if "" in rest:
+        return UNSURE
     flags, valued, prefixes, create, (low, high) = FORMS[words[1]]
     creates, operands, i = 0, 0, 0
     while i < len(rest):
         word = rest[i]
         if word in valued or word in create:
-            if i + 1 >= len(rest) or not rest[i + 1] or rest[i + 1].startswith("-"):
-                return False
+            if i + 1 >= len(rest) or rest[i + 1].startswith("-"):
+                return UNSURE
             creates += word in create
             i += 2
             continue
         if words[1] == "switch" and word.startswith("--create="):
             if word[len("--create="):][:1] in ("", "-"):
-                return False
+                return UNSURE
             creates += 1
         elif word.startswith("-"):
             if word not in flags and not any(word.startswith(p) and len(word) > len(p) for p in prefixes):
-                return False
+                return UNSURE
         else:
             operands += 1
         i += 1
-    return (creates == 1 or not create) and low <= operands <= high
+    if creates > 1 or not low <= operands <= high:
+        return UNSURE
+    return START if creates == 1 or not create else ORDINARY
 
 
 def main():
@@ -149,7 +174,9 @@ def main():
         tool = event.get("tool_name")
         if tool == "Bash":
             tool_input = event.get("tool_input")
-            if not isinstance(tool_input, dict) or not starts_work(tool_input.get("command")):
+            # Only the Bash tool's own keys: a Monitor command can reach a Bash matcher (spec, "Monitor").
+            if (not isinstance(tool_input, dict) or not set(tool_input) <= BASH_KEYS
+                    or not starts_work(tool_input.get("command"))):
                 return 0
         elif tool not in FILE_TOOLS:
             return 0

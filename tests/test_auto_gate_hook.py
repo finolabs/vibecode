@@ -465,10 +465,64 @@ auto_gate.fcntl.flock = contend
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
         self.assertFalse(self.folder.exists())
 
+    def test_bash_double_quoted_expansion_and_empty_operands_allow(self):
+        for command in ('git switch -c "$B"', 'git checkout -b "x$y"', 'git worktree add "$P"',
+                        'git worktree add -b x "${P}"', 'git worktree add ""', "git worktree add -b x ''",
+                        'git worktree add p ""', 'git switch -c x ""', "git checkout -b x ''"):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_hook(self.bash(command)), "")
+                self.assertFalse(self.folder.exists())
+        # A single-quoted `$` is literal, so the link is still a start of work.
+        self.assert_deny(self.run_hook(self.bash("git switch -c 'a$b'")))
+
+    def test_bash_unsupported_link_beside_a_start_allows(self):
+        for command in ("git switch --orphan y && git switch -c x", "git checkout -b x -h; git switch -c y",
+                        "git -C r status && git switch -c x", "eval true && git switch -c x",
+                        "sh -c 'true'; git checkout -b x", "A=b true && git switch -c x",
+                        "/usr/bin/git status && git switch -c x", "git checkout -- f && git switch -c x",
+                        "env true; git switch -c x", "sudo true && git checkout -b x",
+                        "git switch -c x && git checkout -qb y", "git worktree -h; git switch -c x",
+                        'git switch -c x && git worktree add ""', "git switch -c x && git switch -c y z w",
+                        "command git status; git switch -c x", "bash -c true && git switch -c x",
+                        "git --git-dir=d status && git switch -c x", "exec true; git switch -c x"):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_hook(self.bash(command)), "")
+                self.assertFalse(self.folder.exists())
+
+    def test_bash_ordinary_link_beside_a_start_denies(self):
+        for command in ("cd r && git status && git switch -c x", "echo hi; git checkout -b x",
+                        "git switch main && git switch -c x", "git worktree list && git worktree add p",
+                        "git fetch origin && git switch -c x origin/main", "git checkout main; git checkout -b x"):
+            with self.subTest(command=command):
+                self.state.unlink(missing_ok=True)
+                self.assert_deny(self.run_hook(self.bash(command)))
+
+    def test_bash_event_with_keys_outside_the_bash_tool_allows(self):
+        # A Monitor command reaches a Bash matcher on some hosts; only the Bash tool's own keys are read.
+        for extra in ({"timeout_ms": 1000}, {"persistent": True}, {"ws": {"url": "ws://h"}}, {"other": 1}):
+            with self.subTest(extra=extra):
+                payload = json.dumps({"tool_name": "Bash", "cwd": str(self.repo),
+                                      "tool_input": dict({"command": "git switch -c x"}, **extra)})
+                self.assertEqual(self.run_hook(payload), "")
+                self.assertFalse(self.folder.exists())
+        payload = json.dumps({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {
+            "command": "git switch -c x", "description": "d", "timeout": 1000, "run_in_background": False}})
+        self.assert_deny(self.run_hook(payload))
+
+    def test_manifest_keeps_bash_out_until_the_shared_launch_lands(self):
+        # docs/specs/auto-gate-start-of-work.md, "Hook entry and launch": no Bash payload reaches the hook yet.
+        manifest = json.loads((ROOT / ".claude-plugin/hooks.json").read_text())["hooks"]
+        entries = [(event, group) for event, groups in manifest.items() for group in groups
+                   if any("auto_gate_hook.py" in hook.get("command", "") + json.dumps(hook.get("args", []))
+                          for hook in group["hooks"])]
+        self.assertEqual(len(entries), 1)
+        event, group = entries[0]
+        self.assertEqual((event, group["matcher"]), ("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit"))
+        self.assertEqual([hook.get("onFailure") for hook in group["hooks"]], ["continue"])
+
     def manifest_command(self):
         hooks = json.loads((ROOT / ".claude-plugin/hooks.json").read_text())["hooks"]["PreToolUse"]
-        entry = [group for group in hooks if "Bash" in group.get("matcher", "").split("|")
-                 and any("auto_gate_hook.py" in hook["command"] for hook in group["hooks"])]
+        entry = [group for group in hooks if any("auto_gate_hook.py" in hook["command"] for hook in group["hooks"])]
         self.assertEqual(len(entry), 1)
         self.assertNotIn("metrics_hook.py", json.dumps(entry))
         return entry[0]["hooks"][0]["command"]
