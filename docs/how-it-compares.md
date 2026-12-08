@@ -32,7 +32,7 @@ The host features keep an agent working. `afk` decides what it may do while you 
 
 ### Using them together
 
-`/afk start` sets up the first two for you as far as the host lets it.
+`/afk start` checks the work and asks about blockers before it starts the lease. Then it sets up the first two for you as far as the host lets it.
 
 - **`/afk start` plus `/goal`.** Each repository builds its queue with `afk.py goal`, which prints the goal line "Every item in the afk queue of this repository is done or parked, or the away lease has ended."; type it in `/goal` before you leave. A park closes one item and the agent goes on with the next. The goal keeps the session taking turns until the work is done; the lease bounds every action in those turns. On Claude Code, run the session in auto mode as the goal page recommends; `afk`'s question gate already turns questions into decisions.
 - **`/afk start` plus a self-paced `/loop`.** When the work waits on others (CI, reviews by another agent, a delegated run), the agent starts a self-paced `/loop` on Claude Code during start. The loop wakes the session to check and continue; each action still goes through `check`. The agent stops the loop when the lease ends, since a loop can outlive the lease. Neither the goal nor the loop widens what the lease allows.

@@ -13,7 +13,7 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 - Usage metrics no longer list the removed skills; events recorded before keep their names and the dashboard still reads them.
 
 ### Changed
-
+- `/afk start` now checks for blockers, interviews you and summarizes covered and parked work before starting the lease. Say "start now" to skip unanswered questions.
 - Choose the two compaction reminder bands for Claude Code and Codex in `/setup compaction`. The defaults move from 80% and 90% to 85% and 95%, and `tidy` prepares the handover at the first band.
 - `review-gate` asks the independent reviewer to trace each written acceptance criterion and specified edge case to proof and to flag any without it, accepting equivalent proof without a duplicate test (`reviewers.md` "Criteria trace"; advisory (agent judgment); no change to `merge_check.py` or the marker; [spec](docs/specs/vibe-coding-lessons.md) B2).
 - Routing and the existing review gate defer new orchestration layers without an observed improvement over the current simple route on the same outcome tied to an acceptance criterion (advisory, agent judgment).
@@ -46,6 +46,9 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 
 ### Fixed
 
+- Review routing now ignores verified base merges when determining authorship, even before the first review. The last head below those merges still needs a ledger binding, as it does for the independent merge check.
+
+- A review of a pull request written by two or more families can be recorded: `ledger.py start --author` repeats, once per author family, and the start checks the route `review_route.py` gives for all of them (a third family, or a qualifying higher model). `pick_query` keeps `author` (the first family) and adds `authors` only when there is more than one; `--author-model` ranks the author family whose model id it is. A single `--author` works as before.
 - Parallel slot accounting reads a dispatch ledger of up to 16 MiB. A ledger past 4 MiB, which an active coordinator reaches within weeks, made every family's slots `unknown`.
 - A session a coordinator opened for one task no longer skips routing: `coding-router` and `delegate` "Keep or hand off" now apply to every task in such a session, a single one included, before its first write, and to a new task a reused session receives by message, matching the session-start text (advisory, agent judgment; no hook or script change).
 - Routing drops a Claude install when a fresh reading shows its five-hour session pool below 10% remaining, even if weekly quota is still available. Another eligible install of the same family can still be selected.
