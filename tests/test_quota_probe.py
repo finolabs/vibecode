@@ -175,10 +175,10 @@ class ParsersTest(unittest.TestCase):
     def test_unresolvable_zone_is_unverified(self):
         bad = self.fixture("claude")
         bad["result"] = bad["result"].replace("Asia/Saigon", "Invalid/Zone")
-        with self.assertRaisesRegex(qp.ShapeError, "unverified"):
+        with self.assertRaisesRegex(qp.ShapeError, "zone"):
             qp.parse("claude", json.dumps(bad), MEASURED)
         with mock.patch.object(qp, "ZoneInfo", side_effect=ZoneInfoNotFoundError("no database")):
-            with self.assertRaisesRegex(qp.ShapeError, "unverified"):
+            with self.assertRaisesRegex(qp.ShapeError, "zone"):
                 qp.parse("claude", json.dumps(self.fixture("claude")), MEASURED)
 
     def test_zone_and_year_rollover(self):
@@ -821,6 +821,26 @@ class QuotaTest(unittest.TestCase):
         self.assertEqual(command.call_count, 1)
         self.assertNotIn("program changed", "\n".join(lines))
         self.assertIn(": unverified;", lines[0])
+
+    def failed_read(self, **patch):
+        self.configure({"claude": self.versioned("claude", "2.1.319", "2.1.319")})
+        with mock.patch.object(qp, "command", **patch):
+            return qp.read_family("claude")[0]
+
+    def test_failed_read_prints_its_fixed_reason(self):
+        bad = json.dumps({"type": "result", "subtype": "success", "is_error": False, "num_turns": 0,
+                          "total_cost_usd": 0, "result": "Current session: soon"})
+        line = self.failed_read(return_value=bad.encode())
+        self.assertIn(": unverified; age", line)
+        self.assertTrue(line.endswith("; reason line"), line)
+
+    def test_unparsable_reply_reason_is_parse(self):
+        self.assertTrue(self.failed_read(return_value=b"not json").endswith("; reason parse"))
+
+    def test_execution_reason_carries_no_error_text(self):
+        line = self.failed_read(side_effect=OSError("synthetic /private/path"))
+        self.assertTrue(line.endswith("; reason execution"), line)
+        self.assertNotIn("private", line)
 
     def test_program_change_versions_are_sanitized(self):
         for recorded, current, expected in (

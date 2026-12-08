@@ -164,7 +164,10 @@ def parse_claude(data, measured=None):
         if not match:
             raise ShapeError("line")
         period, family, used, month, day, hour, minute, half, zone = match.groups()
-        zone = ZoneInfo(zone)
+        try:
+            zone = ZoneInfo(zone)
+        except (KeyError, ValueError, OSError) as error:  # unknown key or no time zone database
+            raise ShapeError("zone") from error
         hour = int(hour)
         if not 1 <= hour <= 12:
             raise ShapeError("hour")
@@ -218,10 +221,10 @@ def parse(agent, raw, measured=None):
         if len(result) > 64:
             raise ShapeError("groups")
         return result
-    except (PromptError, NoLimitsError):
-        raise
+    except (PromptError, NoLimitsError, ShapeError):
+        raise  # a ShapeError keeps its own fixed reason word
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as error:
-        raise ShapeError("unverified") from error
+        raise ShapeError("parse") from error
 
 
 def section(text):
@@ -897,7 +900,7 @@ def read_family(family, max_age_minutes=15):
     if change:
         return ["Quota " + changed_line(family, change)]  # never run the changed program
     configs = {family: entry}
-    cache, states, token = {}, {}, None
+    cache, states, reasons, token = {}, {}, {}, None
     labels = entry["configs"]
     try:
         with state_folder(create=True) as folder:
@@ -951,7 +954,8 @@ def read_family(family, max_age_minutes=15):
                     # The reply's time is when it is recognized, not when the record is published under the lock:
                     # `no_limits_since` reads it back as `retry_after` minus 7 days against a newer rate-limit marker.
                     error, retry_after = "no-limits", now() + timedelta(days=7)
-                except ShapeError:
+                except ShapeError as shape:
+                    reasons[label] = shape.args[0] if shape.args else ""
                     failed = now()
                     resets = [timestamp(g["reset_time"]) for g in cache.get(agent, {}).get(label, {}).get("groups", [])
                               if timestamp(g["reset_time"]) > failed]
@@ -991,6 +995,8 @@ def read_family(family, max_age_minutes=15):
                         "retry_after": stamp(retry_after or now() + timedelta(seconds=seconds)), "error": error}
                     write_json(folder, "backoff.json", delays)
                     states[label] = "unverified" if error else "read"
+                    if error and error != "unverified":
+                        reasons[label] = error
     except BlockingIOError:
         states = {label: "busy" for label in labels}
     except (OSError, ValueError, TypeError, KeyError):
@@ -1004,10 +1010,14 @@ def read_family(family, max_age_minutes=15):
                         os.unlink("inflight.json", dir_fd=folder)
             except (OSError, ValueError, TypeError, AttributeError):
                 pass
-    return read_lines(family, labels, states, cache)
+    return read_lines(family, labels, states, cache, reasons)
 
 
-def read_lines(family, labels, states, cache):
+# A failed reading's reason is printed, never stored: a fixed word from this file, so no reply text can reach it.
+REASON = re.compile(r"[a-z][a-z -]{0,23}")
+
+
+def read_lines(family, labels, states, cache, reasons=None):
     lines = []
     for label in labels:
         saved = cache.get(family, {}).get(label)
@@ -1015,8 +1025,10 @@ def read_lines(family, labels, states, cache):
         state = states.get(label, "unverified")
         if state == "fresh" and (not saved or not fresh(saved, now())):
             state = "unverified"
+        reason = (reasons or {}).get(label, "")
         lines.append(f"Quota {family}/{label}: {state}; age " +
-                     (f"{age}s" if age is not None else "unknown"))
+                     (f"{age}s" if age is not None else "unknown") +
+                     (f"; reason {reason}" if state == "unverified" and REASON.fullmatch(reason) else ""))
     return lines
 
 
