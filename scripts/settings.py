@@ -1113,6 +1113,217 @@ def _legacy_instruction_check(text):
     return len(values) == 1 and bool(re.fullmatch(r"- Instruction check: on(?:[ .].*)?", values[0]))
 
 
+def _legacy_delegate_environment(text):
+    """delegate_env.py `parse_section`, retaining individual approvals and explicit none rows."""
+    # Documentation is never an opt-in; unterminated comments fail closed.
+    parts, position = [], 0
+    while True:
+        start = text.find('<!--', position)
+        if start < 0:
+            parts.append(text[position:])
+            break
+        parts.append(text[position:start])
+        end = text.find('-->', start + 4)
+        if end < 0:
+            raise ValueError('invalid environment section')
+        position = end + 3
+    text = ''.join(parts)
+    if '-->' in text:
+        raise ValueError('invalid environment section')
+    # A fenced example is documentation too: its lines are neither headings nor rows (an unclosed fence runs to the
+    # end, so nothing after it is read as a setting).
+    lines, fence = [], None
+    for line in text.splitlines():
+        marker = re.match(r' {0,3}(`{3,}|~{3,})', line)
+        if fence is None and marker:
+            fence = marker[1]
+        elif fence is not None and marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) \
+                and not line.strip()[len(marker[1]):].strip():
+            fence = None
+        elif fence is None:
+            lines.append(line)
+            continue
+        lines.append('')
+    headings = [i for i, line in enumerate(lines) if line.rstrip() == '## Delegate environment']
+    if not headings:
+        return {}
+    if len(headings) != 1:
+        raise ValueError('duplicate section')
+    begin = headings[0] + 1
+    end = next((i for i in range(begin, len(lines)) if lines[i].startswith('## ')), len(lines))
+    names = {f: [] for f in FAMILIES}
+    empty, legacy = set(), False
+    for line in lines[begin:end]:
+        if not line.strip():
+            continue
+        match = re.fullmatch(r'- (claude|codex|antigravity|zcode): ([A-Z][A-Z0-9_]{0,63}|none)(; approved: yes)?', line)
+        if not match:
+            raise ValueError('invalid environment section')
+        agent, name, approval = match.groups()
+        if agent == 'codex' and name == 'CODEX_HOME':
+            if legacy or 'codex' in empty:
+                raise ValueError('duplicate environment name')
+            legacy = True  # legacy pass-through row: `environment` migrates it to the checked folder form
+            continue
+        if name == 'none':
+            if agent in empty or names[agent] or approval:
+                raise ValueError('duplicate environment name')
+            empty.add(agent)
+            continue
+        if name == 'FNL_STATE_DIR':
+            continue  # legacy row saved before 0.3.5: never forwarded (the child gets FNL_METRICS=off), others still apply
+        run_env.validate_name(name)
+        if agent in empty or any(row["name"] == name for row in names[agent]) or name in (*run_env.BASE_NAMES, 'CLAUDE_CONFIG_DIR', 'CODEX_HOME'):
+            raise ValueError('duplicate environment name')
+        if run_env.SENSITIVE.search(name) and not approval:
+            raise ValueError('missing individual approval')
+        names[agent].append({"name": name, "approved": bool(approval)})
+    if legacy and 'codex' in empty:
+        raise ValueError('duplicate environment name')
+    return {**{agent: rows for agent, rows in names.items() if rows or agent in empty},
+            **({"codex_home_row": True} if legacy else {})}
+
+
+AFK_DEFAULTS = {'Hosts': 'Claude Code', 'Lease hours': 8, 'Quota floor percent': 15}
+AFK_CONSENT = 'Excerpts leave the machine'
+AFK_THIRD_PARTY = 'Third-party instructions'
+AFK_DEFAULT_BRANCH = 'Default branch'
+AFK_CHOICES = {AFK_THIRD_PARTY: ('guard', 'open'), AFK_DEFAULT_BRANCH: ('guard', 'open')}
+AFK_MODE = 'Mode'
+AFK_LIMITS = ('Max runs', 'Max runtime minutes', 'Max actions per hour')
+AFK_RETIRED = {AFK_MODE, *AFK_LIMITS, 'Task choice', 'Push and pull requests', 'Merge', 'Trusted authors', 'Production',
+           'Real users and customer data', 'Unrecoverable deletion', 'Messages outside the repository',
+           'Tags and releases', 'Publishing', 'Shared settings', 'Recoverable deletion', 'Repository comments',
+           'Non-production targets', 'Production targets', 'Test commands', 'Top-level files', 'Release targets'}
+STRICT_REMOVED = ('afk: `strict` was removed in 0.3.3; the Mode line is no longer read and this lease runs the one afk '
+                  'mode. Write a host deny rule for anything that must stay forbidden while you are away.')
+LIMITS_REMOVED = ('afk: Max runs, Max runtime minutes and Max actions per hour were removed in 0.3.3 and are no longer '
+                  'read; Lease hours still ends the lease.')
+AFK_NUMBERS = {'Lease hours': (1, 24), 'Quota floor percent': (0, 100)}
+
+
+def _legacy_afk(text):
+    """(settings, notices) of the `## afk` section: the values `check` reads and the fixed lines `start` prints for
+    retired lines it found."""
+    start, body, end = _legacy_progress_section(text, 'afk')
+    if start == body == end:
+        raise ValueError('afk setup is missing')
+    result, seen, notices = {}, set(), []
+    for line in text[body:end].splitlines():
+        if not line.strip():
+            continue
+        match = re.fullmatch(r'- ([A-Za-z -]+): (.+)', line)
+        if not match or match[1] not in {*AFK_DEFAULTS, *AFK_CHOICES, AFK_CONSENT, *AFK_RETIRED} or match[1] in seen:
+            raise ValueError('afk setup is invalid')
+        key, value = match.groups()
+        seen.add(key)
+        if key in AFK_RETIRED:
+            # Not read (decisions 3 and 4 of docs/specs/afk-one-mode.md); only these two get a line at start.
+            if key == AFK_MODE and value == 'strict' and STRICT_REMOVED not in notices:
+                notices.append(STRICT_REMOVED)
+            elif key in AFK_LIMITS and LIMITS_REMOVED not in notices:
+                notices.append(LIMITS_REMOVED)
+            continue
+        if key in AFK_CHOICES:
+            if value not in AFK_CHOICES[key]:
+                raise ValueError('afk setup has an invalid choice')
+        elif key == AFK_CONSENT:
+            value = 'yes' if value == 'yes' else 'no'
+        elif key in AFK_NUMBERS:
+            lower, upper = AFK_NUMBERS[key]
+            if not re.fullmatch(r'[0-9]{1,5}', value) or not lower <= int(value) <= upper:
+                raise ValueError('afk setup has an invalid limit')
+            value = int(value)
+        elif key == 'Hosts':
+            hosts = value.split(', ')
+            if len(hosts) != len(set(hosts)) or not set(hosts) <= AFK_HOSTS:
+                raise ValueError('afk setup has invalid hosts')
+        result[key] = value
+    return result, notices
+
+
+def _sandbox_folders(value):
+    """Literal absolute folders only: no pattern, no relative part, and nothing host.md would not read back as it is
+    (a line separator, a space at the end, a comment mark)."""
+    result = value.split(', ')
+    for folder in result:
+        path = Path(folder)
+        if (not path.is_absolute() or '..' in path.parts or str(path) != folder or not folder.isprintable()
+                or folder != folder.strip() or '<!--' in folder or '-->' in folder):
+            raise ValueError('refused folder')
+        _sandbox_literal(folder)
+    return result
+
+
+def _sandbox_literal(path):
+    """`srt` reads these characters as a pattern, so a path that holds one could widen the policy."""
+    if re.search(r'[*?\[\]\x00-\x1f\x7f]', str(path)):
+        raise ValueError('refused path')
+    return path
+
+
+SANDBOX_ROW = re.compile(r'- (Shared sandbox|srt|Network|Extra writable|Extra read-denied|Antigravity desktop): (.+)')
+
+
+def _legacy_sandbox_rows(text):
+    _, entries = _legacy_heavy_jobs_section(text, "## Sandbox")
+    values = {}
+    for line in entries.values():
+        if not line.strip():
+            continue
+        match = SANDBOX_ROW.fullmatch(line)
+        if not match or match[1] in values:
+            raise ValueError("invalid sandbox section")
+        values[match[1]] = match[2]
+    return values
+
+
+def _legacy_sandbox(text):
+    """sandbox_policy.py `reading` without the environment switch."""
+    try:
+        values = _legacy_sandbox_rows(text)
+        state = re.fullmatch(r"on(?: \((\d{4}-\d{2}-\d{2})\))?", values.get("Shared sandbox", ""))
+        program = re.fullmatch(r"(/.+), version (\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?)", values.get("srt", ""))
+        if not state or not program:
+            return None
+        if state[1]:
+            datetime.date.fromisoformat(state[1])
+        hosts = values.get("Network", "api.github.com").split(", ")
+        if not all(HOST.fullmatch(host) for host in hosts):
+            raise ValueError("refused host")
+        [srt] = _sandbox_folders(program[1])
+        desktop = _sandbox_folders(values["Antigravity desktop"]) if "Antigravity desktop" in values else []
+        if desktop and [Path(item).name for item in desktop] != ["node", "desktop.mjs"]:
+            raise ValueError("refused desktop command")
+        return {"srt": Path(srt), "version": program[2], "hosts": hosts, "desktop": desktop,
+                "writable": _sandbox_folders(values["Extra writable"]) if "Extra writable" in values else [],
+                "read_denied": _sandbox_folders(values["Extra read-denied"]) if "Extra read-denied" in values else []}
+    except ValueError:
+        return None
+
+
+
+def _legacy_quota_section(text):
+    """Unique real heading only; examples in fenced blocks cannot opt in."""
+    lines, fence = [], None
+    for line in text.splitlines():
+        match = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if match:
+            token = match[1]
+            if fence is None:
+                fence = token
+            elif token[0] == fence[0] and len(token) >= len(fence):
+                fence = None
+            continue
+        if fence is None:
+            lines.append(line)
+    parts = re.split(r"^## (.+?)\s*$", "\n".join(lines), flags=re.M)
+    found = [parts[i + 1] for i in range(1, len(parts), 2) if parts[i] == "Quota probe"]
+    if len(found) != 1:
+        return ""
+    return found[0]
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # Typed getters. Each takes an optional snapshot so a caller can decide several keys from one load (part 13 item 6).
 # In state `legacy` or `none` each answers exactly as today's reader; in `missing`, `invalid` and `unsupported`
@@ -1418,3 +1629,620 @@ def provenance(area, key, snap=None):
     else:
         raise ValueError("area")
     return f"host config line {line}" if line else "built-in default"
+
+
+def delegate_environment(family, snap=None):
+    """Approved names and the legacy Codex home row, as in delegate_env.parse_section."""
+    if family not in FAMILIES:
+        raise ValueError("refused family")
+    snap = _snap(snap)
+    current, area = _area(snap, "delegate_environment")
+    if snap.source is None:
+        area = _legacy_delegate_environment(snap.host())
+    elif current != "settings":
+        return [], False
+    return [entry["name"] for entry in area.get(family, [])], area.get("codex_home_row", False)
+
+
+AFK_KEYS = {"Hosts": "hosts", "Lease hours": "lease_hours", "Quota floor percent": "quota_floor_percent",
+            AFK_THIRD_PARTY: "third_party_instructions", AFK_DEFAULT_BRANCH: "default_branch", AFK_CONSENT: "excerpts_leave_the_machine"}
+AFK_NOTICE_TEXT = dict(zip(AFK_NOTICES, (STRICT_REMOVED, LIMITS_REMOVED)))
+
+
+def afk(snap=None):
+    """afk.read_settings: the lease's digest input and the notices start prints."""
+    snap = _snap(snap)
+    current, area = _area(snap, "afk")
+    defaults = {**AFK_DEFAULTS, AFK_THIRD_PARTY: "guard", AFK_DEFAULT_BRANCH: "guard", AFK_CONSENT: "no"}
+    if snap.source is None:
+        if snap.error is not None:
+            raise snap.error
+        stored, notices = _legacy_afk(snap.host())
+        return {**defaults, **stored}, notices
+    if current != "settings":
+        raise ValueError("afk setup is missing")
+    for key, field in AFK_KEYS.items():
+        if field in area:
+            defaults[key] = ", ".join(area[field]) if field == "hosts" else area[field]
+    return defaults, [AFK_NOTICE_TEXT[word] for word in area.get("notices", [])]
+
+
+def _sandbox_view(area):
+    if not area.get("enabled"):
+        return None
+    return {"srt": Path(area["srt"]["path"]), "version": area["srt"]["version"],
+            "hosts": list(area.get("network", ["api.github.com"])),
+            "desktop": list(area.get("antigravity_desktop", [])),
+            "writable": list(area.get("extra_writable", [])),
+            "read_denied": list(area.get("extra_read_denied", []))}
+
+
+def sandbox(snap=None):
+    """sandbox_policy.configuration, with the same runtime off switch."""
+    if os.environ.get("FNL_SHARED_SANDBOX", "").lower() == "off":
+        return None
+    snap = _snap(snap)
+    current, area = _area(snap, "sandbox")
+    if current == "settings":
+        return _sandbox_view(area)
+    return _legacy_sandbox(snap.host()) if snap.source is None else None
+
+
+QUOTA_LABEL = re.compile(r"[a-z0-9-]{1,20}")
+QUOTA_FLOOR = re.compile(r"(claude|codex|agy)/([A-Za-z0-9_-]{1,32})=([0-9]{1,2})")
+QUOTA_PROGRAM = {"Executable": "executable", "Resolved": "resolved", "Resolved digest": "resolved_digest",
+                 "Interpreter": "interpreter"}
+QUOTA_INSTALL = {"Claude config": "claude_configs", "Codex home": "codex_homes"}
+
+
+def _quota_homes(area):
+    return {"claude": {r["label"]: r["folder"] for r in area.get("claude_configs", [])},
+            "codex": {r["label"]: r["folder"] for r in area.get("codex_homes", [])} or {"default": None}}
+
+
+def _legacy_quota_floors(value, agents, homes):
+    found = {}
+    for entry in value.split(", "):
+        match = QUOTA_FLOOR.fullmatch(entry)
+        if not match:
+            raise ValueError("weekly floor")
+        family, label, percent = match[1], match[2], int(match[3])
+        key = f"{family}/{label}"
+        if family not in agents or label not in homes.get(family, {"default": None}) or not 10 <= percent <= 95 or key in found:
+            raise ValueError("weekly floor")
+        found[key] = percent
+    return found
+
+
+def _legacy_quota(text):
+    """quota_probe.canonical_config's shared parse, before choosing inventory or executable."""
+    guarded = text.translate(str.maketrans({char: "\0" for char in "\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"}))
+    if "\0" in _legacy_quota_section(guarded):
+        raise ValueError("line break in quota config")
+    values, installs = {}, {kind: {} for kind in QUOTA_INSTALL}
+    for line in _legacy_quota_section(text).splitlines():
+        if not line.strip():
+            continue
+        match = re.fullmatch(r"- ([A-Za-z ]+): (.+)", line)
+        if not match:
+            raise ValueError("config")
+        key, value = match.groups()
+        if key in installs:
+            label, folder = value.split(": ", 1)
+            if not QUOTA_LABEL.fullmatch(label) or label in installs[key]:
+                raise ValueError("label")
+            installs[key][label] = folder
+        elif key in values:
+            raise ValueError("duplicate")
+        else:
+            values[key] = value
+    if values.get("Quota probe") != "on":
+        return {"enabled": False} if values.get("Quota probe") == "off" else {}
+    date = datetime.datetime.strptime(values["Date"], "%Y-%m-%d").date().isoformat()
+    agents = values["Agents"].split(", ")
+    if not agents or len(set(agents)) != len(agents) or set(agents) - set(QUOTA_AGENTS):
+        raise ValueError("agents")
+    allowed = {"Quota probe", "Date", "Agents", "Weekly floor"} | {
+        f"{kind} {agent}" for agent in agents for kind in QUOTA_PROGRAM}
+    folders, homes = installs["Claude config"], installs["Codex home"]
+    if (set(values) - allowed or ("claude" in agents and not 1 <= len(folders) <= MAX_INSTALLS)
+            or (folders and "claude" not in agents) or len(homes) > MAX_INSTALLS or (homes and "codex" not in agents)):
+        raise ValueError("config")
+    if len(set(folders.values())) != len(folders) or len(set(homes.values())) != len(homes):
+        raise ValueError("duplicate folder")
+    if homes and homes.get("default") != str(dr.account_home() / ".codex"):
+        raise ValueError("codex default home")
+    area = {"enabled": True, "date": date, "agents": agents}
+    programs = {agent: {field: values[f"{kind} {agent}"] for kind, field in QUOTA_PROGRAM.items()
+                        if f"{kind} {agent}" in values} for agent in agents}
+    if any(programs.values()):
+        area["programs"] = {agent: program for agent, program in programs.items() if program}
+    for kind, field in QUOTA_INSTALL.items():
+        if installs[kind]:
+            area[field] = [{"label": label, "folder": folder} for label, folder in installs[kind].items()]
+    if "Weekly floor" in values:
+        area["weekly_floors"] = _legacy_quota_floors(values["Weekly floor"], agents, _quota_homes(area))
+    return area
+
+
+def _quota_view(area, inventory):
+    result = {}
+    if not area.get("enabled"):
+        return result
+    homes = _quota_homes(area)
+    executable = {key.split("/")[0] for key in quota_installs(area)} if not inventory else set()
+    for agent in area.get("agents", []):
+        configs = homes.get(agent, {"default": None})
+        if inventory:
+            result[agent] = {"configs": configs}
+        elif agent in executable:
+            program = area["programs"][agent]
+            command, interpreter = program["executable"], program.get("interpreter")
+            if not Path(command).is_absolute() or (interpreter and not Path(interpreter).is_absolute()):
+                raise ValueError("absolute executable")
+            result[agent] = {"executable": command, "interpreter": interpreter, "configs": configs,
+                             "resolved": program["resolved"]}
+    return result
+
+
+def quota_probe(snap=None, *, inventory=False, strict=False):
+    """quota_probe.canonical_config: the inventory, executable and strict views."""
+    snap = _snap(snap)
+    current, area = _area(snap, "quota_probe")
+    if current == "settings":
+        return _quota_view(area, inventory)
+    if snap.source is not None:
+        if strict and current in ("invalid", "unsupported"):
+            raise ValueError("quota config invalid")
+        return {}
+    try:
+        if isinstance(snap.error, FileNotFoundError):
+            return {}
+        if snap.error is not None:
+            raise snap.error
+        text = snap.host()
+        if strict and len(re.findall(r"^## Quota probe\s*$", text, re.M)) > 1:
+            raise ValueError("duplicate quota section")
+        return _quota_view(_legacy_quota(text), inventory)
+    except (OSError, ValueError, KeyError, UnicodeError):
+        if strict:
+            raise ValueError("quota config invalid") from None
+        return {}
+
+
+def quota_config(snap=None):
+    """quota_probe.config: the executable view with the runtime off switch."""
+    if os.environ.get("FNL_QUOTA_PROBE", "").lower() == "off":
+        return {}
+    return quota_probe(snap)
+
+
+def weekly_floors(snap=None):
+    """The quota probe's floor view only for installations in its executable view."""
+    snap = _snap(snap)
+    if not quota_config(snap):
+        return {}
+    current, area = _area(snap, "quota_probe")
+    if current == "settings":
+        return dict(area.get("weekly_floors", {}))
+    area = _legacy_quota(snap.host())
+    floors = area.get("weekly_floors", {})
+    return dict(floors) if set(floors) <= quota_installs(area) else {}
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Conversion (parts 4.3 and 8.1). This only builds bytes; preview/apply and the lock belong to the writer.
+
+class _CannotConvert(ValueError):
+    """An area cannot be represented without changing a view or losing prose."""
+
+
+CONVERSION_HEADINGS = {heading: area for area, headings in AREAS.items() for heading in headings}
+_ATX = re.compile(r"^ {0,3}(#{1,2})(?:[ \t]+(.*)|$)")
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_RETIRED_PROGRESS = re.compile(r"(?:- )?(?:Task file|Ledger project): .+")
+# These legacy readers only stop at a level-two section.
+_H2_ONLY = {"delegation", "agents", "reach", "delegate_environment", "review_posting", "reviews",
+            "quota_probe", "heavy_jobs"}
+
+
+def _heading(line):
+    match = _ATX.fullmatch(line)
+    if match:
+        title = re.sub(r"[ \t]+#+[ \t]*$", "", (match[2] or "").rstrip(" \t"))
+        return f"{match[1]} {title}"
+
+
+def _conversion_spans(text, issues):
+    """The literal spans of level-one and -two headings, without interpreting code or comment text as headings."""
+    headings, fence, comment, offset = [], None, False, 0
+    previous = None
+    for raw in text.splitlines(keepends=True):
+        line = raw.rstrip("\r\n")
+        heading = _heading(line)
+        candidate = CONVERSION_HEADINGS.get(heading)
+        hidden = fence is not None or comment
+        marker = _FENCE.fullmatch(line)
+        if fence:
+            if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
+                fence = None
+        elif not comment and marker and (marker[1][0] == "~" or "`" not in marker[2]):
+            fence = marker[1]
+            hidden = True
+        else:
+            # Follow comment delimiters in sequence even when several share a line.
+            visible, cursor = [], 0
+            for token in re.finditer(r"<!--|-->", line):
+                if token[0] == "<!--" and not comment:
+                    visible.append(line[cursor:token.start()])
+                    comment = True
+                elif token[0] == "-->" and comment:
+                    cursor = token.end()
+                    comment = False
+            if not comment:
+                visible.append(line[cursor:])
+            clean = "".join(visible)
+            visible_heading = _heading(clean)
+            if visible_heading:
+                headings.append((offset, offset + len(raw), visible_heading, line))
+                area = CONVERSION_HEADINGS.get(visible_heading)
+                if area and line.rstrip(" \t") != visible_heading:
+                    issues[area] = "ambiguous"
+            elif previous is not None and re.fullmatch(r" {0,3}(?:=+|-+)[ \t]*", clean):
+                # Legacy readers do not recognize setext headings.
+                headings.append((previous, offset + len(raw), "#", ""))
+            previous = offset if clean.strip() and not visible_heading and not hidden else None
+        if hidden:
+            previous = None
+            if candidate:
+                issues[candidate] = "ambiguous"
+        offset += len(raw)
+    if fence is not None or comment:
+        issues.setdefault("project_progress", "ambiguous")  # cannot append a visible marker
+    spans = []
+    seen = set()
+    for index, (start, body, heading, line) in enumerate(headings):
+        area = CONVERSION_HEADINGS.get(heading)
+        if area is None:
+            continue
+        if heading in seen:
+            issues.setdefault(area, "rejected")
+        seen.add(heading)
+        if index + 1 < len(headings):
+            end, _, next_heading, next_line = headings[index + 1]
+            if not re.match(r"^#{1,2} ", next_line) or (area in _H2_ONLY and not next_heading.startswith("## ")):
+                issues.setdefault(area, "ambiguous")
+        else:
+            end = len(text)
+        # A fence, a comment or other text no parser owns is authored content, not disposable bytes.
+        if any(_FENCE.fullmatch(row) or "<!--" in row or "-->" in row for row in text[body:end].splitlines()):
+            issues.setdefault(area, "ambiguous")
+        spans.append((start, body, end, heading, area))
+    return spans
+
+
+def _known_rows(lines, pattern):
+    if any(not pattern.match(line) for line in lines):
+        raise _CannotConvert("ambiguous")
+
+
+def _table_rows(lines):
+    tables = []
+    for line in lines:
+        if not line.strip().startswith("|"):
+            raise _CannotConvert("ambiguous")
+        tables.append([cell.strip() for cell in line.strip().strip("|").split("|")])
+    return tables
+
+
+def _table_separator(cells):
+    return all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells)
+
+
+def _convert_agents(text, lines):
+    entries, names = [], []
+    for line in lines:
+        match = re.fullmatch(r"Coordinator: (.+)", line.strip())
+        (names if match else entries).append(match[1].strip() if match else line)
+    own = _legacy_coordinator(text)
+    if len(names) > 1 or (names and own != AGENT_NAMES.get(names[0])):
+        raise _CannotConvert("views")
+    inventory = {}
+    for cells in _table_rows(entries):
+        if _table_separator(cells) or cells == ["Agent", "Present", "Version", "Allowed models (confirmed by user)", "Checked"]:
+            continue
+        name = AGENT_NAMES.get(cells[0])
+        if not name:
+            raise _CannotConvert("ambiguous")
+        if len(cells) != 5 or name in inventory or cells[1] not in {"yes", "no", "unverified"}:
+            raise _CannotConvert("views")
+        inventory[name] = dict(zip(("present", "version", "allowed_models", "checked"), cells[1:]))
+    if _legacy_machine_families(text) != (set(inventory), {name for name, row in inventory.items() if row["present"] == "yes"}):
+        raise _CannotConvert("views")
+    return {**({"coordinator": own} if names else {}), **({"inventory": inventory} if inventory else {})}
+
+
+def _convert_reach(text, lines):
+    rows = _table_rows(lines)
+    if not rows or (rows[0][0] != "Coordinator"):
+        return {}
+    columns = [AGENT_NAMES.get(cell) for cell in rows[0][1:]]
+    found = {}
+    for row in rows[1:]:
+        if _table_separator(row):
+            continue
+        family = AGENT_NAMES.get(row[0])
+        if family is None or len(row) != len(columns) + 1:
+            raise _CannotConvert("ambiguous")
+        for key, cell in zip(columns, row[1:]):
+            if not key:
+                raise _CannotConvert("ambiguous")
+            entry = found.setdefault(family, {})
+            if key in entry and entry[key] != cell:
+                raise _CannotConvert("views")
+            entry[key] = cell
+    for family, row in found.items():
+        if _legacy_unreachable(text, family)[1] != {key for key, cell in row.items() if re.match(r"no\b", cell.lower())}:
+            raise _CannotConvert("views")
+    return found
+
+
+_POSTING_ROW = re.compile(r"- (claude|codex|antigravity|zcode): (yes|no|unverified) \(checked ([0-9]{4}-[0-9]{2}-[0-9]{2})\)")
+_POSTING_SUMMARY = re.compile(r"- (claude|codex|antigravity): (yes|no|unverified)\b")
+
+
+def _convert_posting(text, lines, today):
+    _known_rows(lines, re.compile(r"- (claude|codex|antigravity|zcode):"))
+    strict = _legacy_read_posting(text, today)
+    loose = [match.groups() for line in lines if (match := _POSTING_SUMMARY.match(line))]
+    if loose != [(agent, word) for agent, word in strict.items() if agent != "zcode"]:
+        raise _CannotConvert("views")
+    if lines and not strict:
+        raise _CannotConvert("rejected")
+    return {match[1]: {"state": match[2], "checked": match[3]}
+            for line in lines if (match := _POSTING_ROW.fullmatch(line))}
+
+
+def _convert_reviews(text, lines, today):
+    keys = {"Rework limit": "rework_limit", "Fix-now cap": "fix_now_cap",
+            "Same-family security fallback": "same_family_security_fallback", "Auto-merge": "auto_merge"}
+    _known_rows(lines, re.compile(r"- (?:" + "|".join(keys) + r"):"))
+    values, locations = _legacy_review_settings(text)
+    found = {keys[key]: values[key] for key in locations}
+    for key, pattern in (("Same-family security fallback", SECURITY_FALLBACK), ("Auto-merge", AUTO_MERGE)):
+        visible = _legacy_review_section(text, "Reviews", 30) or []
+        present = [line for line in visible if line.startswith(f"- {key}:")]
+        if len(present) == 1 and (match := pattern.fullmatch(present[0].rstrip())):
+            try:
+                _date(match[2], today, not_future=True)
+            except Refused:
+                continue
+            found[keys[key]] = {"value": match[1], "date": match[2]}
+    return found
+
+
+def _convert_heavy(text, lines):
+    prefixes = "|".join((*HEAVY_KEYS, *LOAD_GUARD_KEYS, "Heavy-job gate", "Heavy command"))
+    _known_rows([line.strip() for line in lines], re.compile(r"(?:- )?(?:" + prefixes + r"):"))
+    values, locations = _legacy_heavy_limits(text)
+    gate, commands = _legacy_gate_on(text)
+    if not commands and any(line.strip().removeprefix("- ").startswith("Heavy command:") for line in lines):
+        raise _CannotConvert("rejected")
+    found = {}
+    if locations:
+        found["limits"] = {key: values[key] for key in locations}
+    if commands or any(line.strip().removeprefix("- ").startswith("Heavy-job gate:") for line in lines):
+        found["gate"] = {"enabled": gate, **({"commands": commands} if commands else {})}
+    guard, where = _legacy_load_guard(text)
+    if guard:
+        _, entries = _legacy_heavy_jobs_section(text)
+        minutes = next((float(row.split(":", 1)[1]) for row in entries.values()
+                        if row.startswith("- Load guard minutes:")), None)
+        found["load_guard"] = {"enabled": True, **({"limit": guard[0]} if guard[0] is not None else {}),
+                               **({"minutes": minutes} if minutes is not None else {})}
+    elif where:
+        found["load_guard"] = {"enabled": False}
+    return found
+
+
+def _convert_quota(text, lines, today):
+    _known_rows(lines, re.compile(r"- (?:Quota probe|Date|Agents|Weekly floor|Claude config|Codex home|"
+                                  r"(?:Executable|Resolved digest|Resolved|Interpreter) (?:agy|claude|codex)):"))
+    area = _legacy_quota(text)
+    if not area.get("enabled"):
+        if lines and not area:
+            raise _CannotConvert("rejected")
+        # The off-state legacy getter ignores the payload. Keep a recorded date when valid.
+        for line in lines:
+            if line.startswith("- Date: "):
+                try:
+                    area["date"] = _date(line[len("- Date: "):], today).isoformat()
+                except Refused:
+                    pass
+        return area
+    try:
+        _quota_view(area, False)
+    except (ValueError, KeyError):
+        raise _CannotConvert("views") from None
+    if set(area.get("weekly_floors", {})) - quota_installs(area):
+        raise _CannotConvert("views")
+    return area
+
+
+def _convert_sandbox(text, lines, today):
+    _known_rows(lines, re.compile(r"- (?:Shared sandbox|srt|Network|Extra writable|Extra read-denied|Antigravity desktop):"))
+    values = _legacy_sandbox_rows(text)
+    view = _legacy_sandbox(text)
+    if view is None:
+        if values.get("Shared sandbox") == "off":
+            return {"enabled": False}
+        raise _CannotConvert("rejected")
+    area = {"enabled": True, "srt": {"path": str(view["srt"]), "version": view["version"]}}
+    if values["Shared sandbox"] != "on":
+        area["date"] = _date(values["Shared sandbox"][4:-1], today).isoformat()
+    for name, source, target in (("Network", "hosts", "network"), ("Antigravity desktop", "desktop", "antigravity_desktop"),
+                                 ("Extra writable", "writable", "extra_writable"),
+                                 ("Extra read-denied", "read_denied", "extra_read_denied")):
+        if name in values:
+            area[target] = view[source]
+    return area
+
+
+def _convert_area(area, heading, text, body, today):
+    lines = [line for line in body.splitlines() if line.strip()]
+    if area == "delegation":
+        key, allowed = next(({"delegation_mode": "mode"}.get(key, key), allowed)
+                            for key, (title, _, allowed) in DELEGATION_SETTINGS.items() if heading[3:] == title)
+        local = body.strip()
+        if local and local not in allowed:
+            raise _CannotConvert("ambiguous")
+        if _delegation_raw(text, heading[3:]) != local:
+            raise _CannotConvert("ambiguous")
+        return {key: local} if local else {}
+    if area == "agents":
+        return _convert_agents(text, lines)
+    if area == "reach":
+        return _convert_reach(text, lines)
+    if area == "delegate_environment":
+        _known_rows(lines, re.compile(r"- (?:claude|codex|antigravity|zcode):"))
+        return _legacy_delegate_environment(text)
+    if area == "review_posting":
+        return _convert_posting(text, lines, today)
+    if area == "reviews":
+        return _convert_reviews(text, lines, today)
+    if area == "quota_probe":
+        return _convert_quota(text, lines, today)
+    if area == "heavy_jobs":
+        return _convert_heavy(text, lines)
+    if area == "sandbox":
+        return _convert_sandbox(text, lines, today)
+    if area == "afk":
+        _known_rows(lines, re.compile(r"- (?:" + "|".join(map(re.escape, (*AFK_KEYS, *sorted(AFK_RETIRED)))) + r"):"))
+        stored, notices = _legacy_afk(text)
+        result = {key: stored[name].split(", ") if key == "hosts" else stored[name]
+                  for name, key in AFK_KEYS.items() if name in stored}
+        if notices:
+            result["notices"] = [next(word for word, message in AFK_NOTICE_TEXT.items() if message == notice)
+                                 for notice in notices]
+        return result
+    if area == "agent_snapshot":
+        _known_rows(lines, re.compile(r"- Snapshot:"))
+        on = _legacy_snapshot_dashboard(text)
+        if on != _legacy_snapshot_pause(text):
+            raise _CannotConvert("views")
+        return {"enabled": on} if lines else {}
+    if area == "project_progress":
+        _known_rows([line for line in lines if not _RETIRED_PROGRESS.fullmatch(line)],
+                    re.compile(r"(?:- )?Project progress:"))
+        return {"enabled": _legacy_progress(text) is not None}
+    if area == "compaction_stop":
+        _known_rows([line.strip() for line in lines], re.compile(r"(?:- )?(?:Enabled|Limit bytes):"))
+        limit = _legacy_compaction_stop(text)
+        if limit is not None:
+            return {"enabled": True, "limit_bytes": limit}
+        return {"enabled": False} if lines else {}
+    if area == "setup_features":
+        _known_rows(lines, re.compile(r"- (?:" + "|".join((*SETUP_FEATURES, *FEATURE_ALIASES)) + r"):"))
+        declined = _legacy_setup_features(text)
+        if declined is None:
+            raise _CannotConvert("rejected")
+        return {"declined": declined} if lines else {}
+    if area == "instruction_check":
+        _known_rows(lines, re.compile(r"- Instruction check:"))
+        if not lines:
+            return {}
+        result = {"enabled": _legacy_instruction_check(text)}
+        if len(lines) == 1 and (match := re.fullmatch(r"- Instruction check: (?:on|off) \(([0-9-]{10})\)", lines[0])):
+            try:
+                result["date"] = _date(match[1], today).isoformat()
+            except Refused:
+                pass
+        return result
+    raise AssertionError("unmapped conversion area")
+
+
+def build_conversion(host_raw, today, *, coinciding_root=False):
+    """Build (settings.json, host.md) bytes or raise one class-only line per refused area.
+
+    The caller supplies the date and the E6 root decision. No filesystem changes, runtime overrides or clock reads.
+    """
+    if coinciding_root:
+        raise ValueError("not converted: data root inside a repository")
+    if len(host_raw) > MAX_BYTES:
+        # Name only the areas present in the bounded inspection; never parse an oversized file's values.
+        sample = host_raw[:MAX_BYTES].decode("utf-8", errors="replace")
+        areas = {CONVERSION_HEADINGS[heading] for line in sample.splitlines()
+                 if (heading := _heading(line)) in CONVERSION_HEADINGS} or {"project_progress"}
+        raise ValueError("\n".join(f"not converted: {area} size" for area in AREAS if area in areas))
+    try:
+        text = host_raw.decode("utf-8")
+    except UnicodeError:
+        raise ValueError("not converted: project_progress rejected") from None
+    issues = {}
+    spans = _conversion_spans(text, issues)
+    if has_marker(text):
+        issues.setdefault("project_progress", "ambiguous")
+    if _legacy_snapshot_dashboard(text) != _legacy_snapshot_pause(text):
+        issues["agent_snapshot"] = "views"
+    date = today.isoformat()
+    data = {"schema": SCHEMA, "converted": date}
+    for _, body, end, heading, area in spans:
+        if area in issues:
+            continue
+        try:
+            value = _convert_area(area, heading, text, text[body:end], today)
+            if area in data:  # three legacy headings form the single delegation area
+                value = {**data[area], **value}
+            CHECKS[area](value, today)
+            data[area] = value
+        except _CannotConvert as error:
+            issues[area] = str(error)
+        except (ValueError, KeyError, OverflowError):
+            issues[area] = "rejected"
+    if "project_progress" not in issues and "project_progress" not in data:
+        try:
+            data["project_progress"] = {"enabled": _legacy_progress(text) is not None}
+        except ValueError:
+            issues["project_progress"] = "ambiguous"
+    if issues:
+        raise ValueError("\n".join(f"not converted: {area} {issues[area]}" for area in AREAS if area in issues))
+
+    def encode(value):
+        return (json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
+
+    stored = encode(data)
+    if len(stored) > MAX_BYTES:
+        cumulative = {"schema": SCHEMA, "converted": date}
+        too_large = []
+        for area in (key for key in data if key in AREAS):
+            candidate = {**cumulative, area: data[area]}
+            if len(encode(candidate)) > MAX_BYTES:
+                too_large.append(f"not converted: {area} size")
+            else:
+                cumulative = candidate
+        raise ValueError("\n".join(too_large))
+    check(stored, today=today)
+
+    newline = "\r\n" if "\r\n" in text else "\n"
+    marker = newline.join((MARKER_HEADING, "", MARKER_LINE.format(date=date), ""))
+    if not spans:
+        separator = "" if not text or text.endswith(newline * 2) else newline if text.endswith(newline) else newline * 2
+        return stored, (text + separator + marker).encode("utf-8")
+    previous, chunks = 0, []
+    for index, (start, body, end, _, area) in enumerate(spans):
+        chunks.append(text[previous:start])
+        # These retired global lines are explicitly outside the move (part 3).
+        if area == "project_progress":
+            retired = [line for line in text[body:end].splitlines(keepends=True)
+                       if _RETIRED_PROGRESS.fullmatch(line.rstrip("\r\n"))]
+            if retired:
+                chunk = "".join(retired)
+                chunks.append(chunk + (newline if chunk.endswith(("\r", "\n")) else newline * 2))
+        if index == 0:
+            marker_index = len(chunks)
+            chunks.append(marker)
+        previous = end
+    chunks.append(text[previous:])
+    if any(chunks[marker_index + 1:]):
+        chunks[marker_index] += newline
+    return stored, "".join(chunks).encode("utf-8")

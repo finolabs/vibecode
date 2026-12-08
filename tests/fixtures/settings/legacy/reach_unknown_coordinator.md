@@ -20,7 +20,7 @@ on
 
 Coordinator: Someone
 
-| Agent | Present | Version | Models | Checked |
+| Agent | Present | Version | Allowed models (confirmed by user) | Checked |
 | --- | --- | --- | --- | --- |
 | Claude Code | yes | 1.0 | any | 2026-12-01 |
 | Codex | no | 0.1 | any | 2026-12-01 |
