@@ -158,8 +158,12 @@ Added by owner decision 08/12/2026, as an exception to "New work found on the wa
   - *Checked by:* `tests/test_ledger.py`, `tests/test_route_pick.py`, `tests/test_delegate_env.py` in CI.
 - [ ] F2: across the listed files, `docs/specs/heavy-jobs.md` included: no text tells the coordinator to rerun a delegate's tests before accepting; no text makes an active review or delegated run a reason to wait before a test; no text lets a test run skip the heavy-job lock (every test command is shown in the `heavy_run.py` launch form); each spec's integrated check is named once, after its last pull request; acceptance names the delegate's receipt and the hosted checks; the `CLAUDE.md` targeted-test limits (listed modules only, two per command) and the full suite before a tag are unchanged; `merge_check.py` keeps requiring passed hosted checks.
   - *Checked by:* a text test over the listed files that fails on the reversed passages ("starts no test while", "runs its own checks", "skip the lock") and on a test command outside the `heavy_run.py` launch form, run in CI; the review gate on the pull request for the integrated-check wording.
-- [ ] F3: a delegated run wrapped in the shared sandbox runs `heavy_run.py run -- python3 -m unittest <a> <b>` to completion on macOS, and an unreadable reading still blocks the heavy classes.
-  - *Checked by:* `tests/test_heavy_run.py` in CI and one recorded sandboxed run.
+- [ ] F3: the two-module `unittest` memory minimum is derived from measured peak RSS: the pull request records the peak resident memory of representative two-module runs from this repository's test suite (how it was measured, the largest value, the margin added) and the threshold that follows from it, which lies below `Memory minimum GB`.
+  - *Checked by:* the review gate on the F3 pull request, which compares the recorded measurement with the default it sets.
+- [ ] F3: with a synthetic free-memory reading between the new two-module minimum and `Memory minimum GB` and pressure otherwise healthy, `heavy_run.py` admits a two-module `unittest` command while a heavy-class command (Docker, database, browser or build) still waits; an unreadable reading still blocks the heavy classes.
+  - *Checked by:* `tests/test_heavy_run.py` in CI.
+- [ ] F3: a delegated run wrapped in the shared sandbox on macOS runs `heavy_run.py run -- python3 -m unittest <a> <b>` to completion through the lock.
+  - *Checked by:* one recorded run before tagging, with the `srt` version, the exit status, the lock's admission line and the memory reading's class only, no machine paths or labels.
 - [ ] F4: With synthetic default and named installs, the picker marks only the exact coordinator install and moves the marker when the flag changes it. Tests verify the rest of the output stays byte-for-byte the same (`tests/test_route_pick.py`).
 - [ ] F4: The delegate contracts and help distinguish keeping work from dispatching to a different install of the same family.
 
