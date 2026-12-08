@@ -136,7 +136,7 @@ One Codex headless code-review leg for an existing pull request. The coordinator
 | `delegate/references/host-template.md` | 3,798.25 | Conditional if the host config is missing |
 | `delegate/references/dispatch.md` | 1,603.5 | Conditional for quota fallback, parallel, heavy or interrupted work |
 | `delegate/references/parallel-dispatch.md` | 2,118.75 | Conditional for parallel dispatch and pool or slot handling |
-| `delegate/references/heavy-jobs.md` | 142.75 | Conditional for heavy jobs |
+| `delegate/references/heavy-jobs.md` | 349.5 | Conditional for heavy jobs |
 | `delegate/references/handover-after-an-interrupted-run.md` | 64.5 | Conditional for interruption |
 | `delegate/references/route-judgment.md` | 555.75 | Conditional for unresolved route judgment |
 | `delegate/references/coordinator-sessions.md` | 1,372 | Conditional for a spec run with one app session per task |
@@ -185,7 +185,7 @@ Full-file sizes from the shipped instruction surfaces (`skills/*/SKILL.md`, file
 
 ## Targets
 
-Each ceiling is this baseline plus 10% headroom (owner decision 08/12/2026). Raising a ceiling is a visible number change in the pull request that needs it.
+Each ceiling is this baseline plus 10% headroom (owner decision 08/12/2026). Raising a ceiling is a visible number change in the pull request that needs it. The baseline of `delegate/references/heavy-jobs.md` was re-measured after pull request 494 grew the file (09/12/2026), from 142.75 to 349.5, and its ceiling is now 384.45.
 
 ## CI follow-up
 

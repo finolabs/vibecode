@@ -144,7 +144,7 @@ CONDITIONAL_CEILINGS = {
     "delegate/references/host-template.md": 4178.075,             # 3,798.25
     "delegate/references/dispatch.md": 1763.85,                   # 1,603.5
     "delegate/references/parallel-dispatch.md": 2330.625,         # 2,118.75
-    "delegate/references/heavy-jobs.md": 157.025,                 # 142.75
+    "delegate/references/heavy-jobs.md": 384.45,                  # 349.5
     "delegate/references/handover-after-an-interrupted-run.md": 70.95,  # 64.5
     "delegate/references/route-judgment.md": 611.325,             # 555.75
     "delegate/references/coordinator-sessions.md": 1509.2,        # 1,372
