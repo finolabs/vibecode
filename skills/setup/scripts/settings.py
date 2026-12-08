@@ -521,7 +521,7 @@ class Snapshot:
         self.override_text = ""   # ORCHESTRATION_HOST_CONFIG text (mode.py rules), "" when unset or unreadable
         self.override_separate = False
         self.converted = False    # computed by part 4.3; ignored in legacy-only mode
-        self.coinciding = False   # E6: the data root is a repository's .finolabs/vibecode
+        self.coinciding = False   # E6: data root and repository project settings coincide
         self.source = None        # None (legacy), "settings", "missing", "invalid", "unsupported"
         self.word = None          # class word when invalid
         self.data = None          # parsed settings file when source == "settings"
@@ -572,8 +572,8 @@ def _override_text():
 
 
 def coinciding(root):
-    """E6: the data root is `.finolabs/vibecode` under the main checkout of a work tree holding it. Any doubt about
-    the repository counts as coinciding, so the file is ignored and the state rests on the marker."""
+    """E6: the data root is also the project settings folder in the main checkout holding it.
+    Any doubt counts as coinciding: ignore the project file, leaving only the conversion marker."""
     import git_metadata
     try:
         _, _, common = git_metadata.checkout_dirs(root)
