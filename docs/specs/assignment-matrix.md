@@ -163,16 +163,10 @@ model with the printed one, so following the second word never puts a dispatch o
   so `claudealt` cannot be recorded as itself today. `ledger.py start` gains an optional `--install <name>` (the same
   name pattern as the matrix agents, local ledger only) recorded on the start line; the comparison uses the install when
   given and the agent otherwise, so a legitimate `claudealt` dispatch compares as `claudealt`.
-- `ledger.py start` accepts `--work-type <type>` (the closed list, local ledger only) and `--level <1-5>`, the numeric
-  level of the grade (the existing `--grade` names stay as they are). With both given it runs the same pick and records
-  `pick_rank`: the 1-based position of the chosen install and model among the survivors, or 0 when it is not among them.
-  It prints one line `off the preferred order: rank <n>` when the rank is above 1 and `off the preferred set: <reason>`
-  when it is 0. Eligibility and preference are separate: always choosing the second-ranked agent shows as rank 2, not as
-  compliant. It never refuses the dispatch: the coordinator or the user may have a reason, and a block would only push
-  agents to omit the type.
-- `ledger.py summary` shows, per agent, the share of dispatches at rank 1, at a lower rank and outside the set, counted only over the dispatches that recorded a `pick_rank` (an older dispatch or one started without a type and level has none and is left out of the denominator, never counted as outside the set), together with how many were left out, so an
-  ignored preference is visible; `status` may show it. The enforcer of the choice stays agent judgment (advisory); the
-  script enforces the computation and the record.
+- `ledger.py start` requires the numeric `--level <1-5>` and reruns the pick with the supplied query. It records the
+  1-based survivor rank, warns above rank 1, and refuses a rank-0 dispatch or a failed query before writing.
+  With no usable matrix it allows the no-preference fallback without a rank. `--reason user-choice` is record-only.
+- `ledger.py summary` includes historical rank-0 dispatches and counts dispatches without a rank separately.
 - Session start prints one fixed line, `Assignments: <n> agents set; dispatch with route_pick.py's model and effort`, about 20 tokens,
   instead of the roles summary only; the roles summary stays.
 - Expected cost: about 100 tokens per decision instead of about 5k of reading, and 20 tokens per session. These are
@@ -180,10 +174,9 @@ model with the printed one, so following the second word never puts a dispatch o
 
 ## Routing
 
-Advisory (agent judgment), in `route.md`: for a task of a listed type the coordinator offers the listed agents first and
-the listed model for that agent. A preference never overrides an agent's level range, quota, reachability, the review
-independence rule or the user's explicit choice, and it never grants anything: a preferred agent out of quota or range
-is skipped and the report says why.
+In `route.md` the coordinator takes the first eligible line from `route_pick.py` or a later survivor when needed.
+The matrix determines the install and model. `ledger.py start` enforces that set (owner decision, 08/12/2026,
+[routing resolver](routing-resolver.md)), and does not grant review independence, permissions or capacity.
 
 ## Settled and provisional
 

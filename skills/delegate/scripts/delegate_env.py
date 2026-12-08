@@ -4,6 +4,7 @@
 The child's stdin is closed (`/dev/null`): briefs travel in argv. Only an Antigravity child gets the caller's stdin, and
 only when it is a regular file, because the `agybird` runner reads its brief there.
 
+Before a covered launch, FNL_DISPATCH_ID must name an open start with the launched family and model.
 After the child exits, when FNL_DISPATCH_ID holds a valid dispatch id, it appends one `ended` line (id, time, exit
 code or `load_guard`) to the dispatch ledger; any failure there is silent.
 
@@ -197,6 +198,51 @@ def watch_load(child, guard):
     return stopped
 
 
+class RouteRefused(ValueError):
+    """The command does not match an open routed dispatch."""
+
+
+def validate_dispatch(family, argv):
+    """Check the routed family and model on the documented command shapes, before wrapping or spawning."""
+    command = sandbox_policy.agent_command(argv)
+    names = [Path(item).name for item in command[:2]]
+    program = names[0] if names else ''
+    runner = names[1] if len(names) > 1 and program == 'node' else program
+    if runner in ('agy', 'agybird.mjs', 'desktop.mjs'):
+        actual = 'antigravity'
+    else:
+        actual = next((name for name in ('claude', 'codex', 'zcode')
+                       if re.fullmatch(name + r'[a-z0-9]*', program)), None)
+    if actual != family:
+        raise RouteRefused()
+    if family == 'zcode':
+        return  # ZCode takes no model flag.
+
+    ident = os.environ.get('FNL_DISPATCH_ID', '')
+    if not DISPATCH_ID.fullmatch(ident):
+        raise RouteRefused()
+    from review_route import ledger_family, ledger_records
+    try:
+        matching = [record for record in ledger_records() if record.get('id') == ident]
+    except (OSError, ValueError):
+        raise RouteRefused() from None
+    starts = [record for record in matching if record.get('event') == 'start']
+    if (len(starts) != 1 or any(record.get('event') == 'finish' for record in matching)
+            or ledger_family(starts[0].get('agent')) != actual):
+        raise RouteRefused()
+
+    model = starts[0].get('model')
+    flags = ('--model',) if family == 'antigravity' else ('-m', '--model')
+    models = sandbox_policy.values(command, *flags)
+    desktop = family == 'antigravity' and (runner == 'desktop.mjs' or (
+        runner == 'agybird.mjs' and sandbox_policy.values(command, '--via') == ['desktop']))
+    if desktop:
+        if model != 'app' or models:
+            raise RouteRefused()
+    elif not isinstance(model, str) or not model or model == 'app' or models != [model]:
+        raise RouteRefused()
+
+
 def record_ended(code):
     """Append `{"event": "ended", "id", "ts", "exit"}` for the dispatch in FNL_DISPATCH_ID; silent on any failure.
 
@@ -237,6 +283,7 @@ def main():
     try:
         if not argv:
             raise ValueError('missing command')
+        validate_dispatch(args.family, argv)
         env = environment(args.family, config_dir=args.claude_config_dir, codex_home=args.codex_home)
         prepare_logs()
         sandbox = sandbox_policy.prepare(args.family, argv, env)
@@ -263,6 +310,9 @@ def main():
         if stopped:
             return 1
         return code if 0 <= code <= 255 and code != REFUSED else 1
+    except RouteRefused:
+        print('delegate_env: refused: use an open dispatch id and its routed family and model', file=sys.stderr)
+        return REFUSED
     except sandbox_policy.Unavailable:
         print(sandbox_policy.UNAVAILABLE, file=sys.stderr)
         return REFUSED

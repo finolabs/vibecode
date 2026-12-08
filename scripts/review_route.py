@@ -762,13 +762,12 @@ def one_run(code, security):
 
 
 def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), level=None, configured=None, ranks=None,
-          dispatcher=None, open_runs=dict):
+          dispatcher=None):
     """Rows for each kind. `author` is one family or every author family (`author_families`). None of them reviews
     independently, except through the install that holds that review's own role with a pinned model ranking above the
     family's authors (`ranks` from `author_evidence`; docs/specs/higher-model-reviews.md part F): its row also names the
     install, the model and the effort. A family held back only by its weekly floor (`reserve`) reviews before the
-    authors' own family. Each family's install is the one `route_pick.py` would list first (`run_choice.runs`, with the
-    ledger's open dispatches from `open_runs`), so two reviews are one run only when the picker sends both there."""
+    authors' own family. Each family's install is the one `route_pick.py` would list first (`run_choice.runs`), so two reviews are one run only when the picker sends both there."""
     authors = {author} if isinstance(author, str) else set(author)
     if not authors or authors - set(ORDER):
         raise ValueError("unverified author")
@@ -783,8 +782,7 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
 
     def runs(kind, at):
         if (kind, at) not in listed:
-            listed[kind, at] = run_choice.runs(text, quota_lines, kind + "-review", at, dispatcher=dispatcher, configured=configured,
-                                               open_runs=open_runs)
+            listed[kind, at] = run_choice.runs(text, quota_lines, kind + "-review", at, dispatcher=dispatcher, configured=configured)
         return listed[kind, at]
 
     def higher(kind):
@@ -968,8 +966,7 @@ def main(argv=None):
             return 2
         authors, ranks = author_evidence(Path.cwd(), base=args.base)
         rows = route(authors, text, quota_probe.status_lines(), lane=args.lane, kinds=args.kind, level=args.level,
-                     configured=quota_probe.configured_labels(), ranks=ranks, dispatcher=args.coordinator,
-                     open_runs=run_choice.ledger_counts)
+                     configured=quota_probe.configured_labels(), ranks=ranks, dispatcher=args.coordinator)
         scope = f"-scope={args.owner_scope}" if args.owner_scope else ""
         for row in rows:
             print(" ".join((*row[:2], row[2] + scope, *row[3:])))

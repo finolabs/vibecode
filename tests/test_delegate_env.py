@@ -31,7 +31,14 @@ class EndedLineTest(unittest.TestCase):
         self.ledger = self.home / '.finolabs/vibecode/ledger.jsonl'
         self.ledger.parent.mkdir(parents=True, mode=0o700)
         self.home.joinpath('.finolabs').chmod(0o700)
-        self.ledger.write_text(json.dumps({'event': 'start', 'id': DISPATCH}) + '\n')
+        self.starts = {family: {'event': 'start', 'id': ident, 'agent': family, 'model': 'synthetic-model'}
+                       for family, ident in [('codex', DISPATCH), ('antigravity', 'd20261112-101500-dcba')]}
+        self.ledger.write_text(''.join(json.dumps(row) + '\n' for row in self.starts.values()))
+        self.programs = {}
+        for family, name in [('codex', 'codex'), ('antigravity', 'agy')]:
+            program = base / name
+            program.symlink_to(sys.executable)
+            self.programs[family] = str(program)
         self.ledger.chmod(0o600)
         self.logs = base / 'logs'
         self.source = {'PATH': os.defpath, 'HOME': str(self.home), 'LANG': 'C', 'TMPDIR': str(base)}
@@ -39,14 +46,69 @@ class EndedLineTest(unittest.TestCase):
     def run_wrapper(self, child, dispatch=DISPATCH, prefix=(), family='codex'):
         source = dict(self.source)
         if dispatch is not None:
-            source['FNL_DISPATCH_ID'] = dispatch
-        argv = ['delegate_env.py', '--family', family, '--', *prefix, sys.executable, '-I', '-c', child, MARKER]
+            source['FNL_DISPATCH_ID'] = self.starts[family]['id'] if dispatch == DISPATCH else dispatch
+        argv = ['delegate_env.py', '--family', family, '--', *prefix, self.programs[family],
+                '-I', '-c', child, MARKER, '--model', 'synthetic-model']
         with mock.patch.dict(os.environ, source, clear=True), mock.patch.object(sys, 'argv', argv), \
                 mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs):
             return delegate_env.main()
 
     def lines(self):
         return [json.loads(line) for line in self.ledger.read_text().splitlines()]
+
+    def test_routed_launch_requires_a_matching_open_start_and_model(self):
+        executable = self.home / 'codexalt'
+        executable.write_text('#!/bin/sh\nexit 3\n')
+        executable.chmod(0o700)
+        start = {'event': 'start', 'id': DISPATCH, 'agent': 'codex', 'model': 'gpt-6.2-sol'}
+        for ident, records, family, options, want in [
+            (None, [start], 'codex', ['-m', 'gpt-6.2-sol'], 125),
+            (DISPATCH, [], 'codex', ['-m', 'gpt-6.2-sol'], 125),
+            (DISPATCH, [start, {'event': 'finish', 'id': DISPATCH}], 'codex', ['-m', 'gpt-6.2-sol'], 125),
+            (DISPATCH, [start, start], 'codex', ['-m', 'gpt-6.2-sol'], 125),
+            (DISPATCH, [start], 'claude', ['--model', 'gpt-6.2-sol'], 125),
+            (DISPATCH, [{**start, 'agent': 'claude'}], 'claude', ['--model', 'gpt-6.2-sol'], 125),
+            (DISPATCH, [start], 'codex', ['--model', 'gpt-6.2-astra'], 125),
+            (DISPATCH, [start], 'codex', [], 125),
+            (DISPATCH, [start], 'codex', ['-m', 'gpt-6.2-sol', '--model=gpt-6.2-astra'], 125),
+            (DISPATCH, [start], 'codex', ['--', '--model', 'gpt-6.2-sol'], 125),
+            (DISPATCH, [start], 'codex', ['--model=gpt-6.2-sol'], 3),
+        ]:
+            with self.subTest(ident=ident, records=records, family=family, options=options):
+                before = ''.join(json.dumps(row) + '\n' for row in records)
+                self.ledger.write_text(before)
+                source = dict(self.source)
+                if ident is not None:
+                    source['FNL_DISPATCH_ID'] = ident
+                argv = ['delegate_env.py', '--family', family, '--', str(executable), 'exec', *options]
+                with mock.patch.dict(os.environ, source, clear=True), mock.patch.object(sys, 'argv', argv), \
+                        mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs):
+                    self.assertEqual(delegate_env.main(), want)
+                if want == 125:
+                    self.assertEqual(self.ledger.read_text(), before)
+
+    def test_claude_and_antigravity_model_forms_and_zcode_without_a_dispatch(self):
+        for family, name, model, args, want in [
+            ('claude', 'claudealt', 'synthetic-model', ['-m', 'synthetic-model'], 3),
+            ('antigravity', 'agy', 'synthetic-model', ['--model', 'synthetic-model'], 3),
+            ('antigravity', 'agy', 'synthetic-model', ['-m', 'synthetic-model'], 125),
+            ('antigravity', 'agybird.mjs', 'app', ['--via', 'desktop'], 3),
+            ('antigravity', 'agybird.mjs', 'other-model', ['--via', 'desktop'], 125),
+            ('zcode', 'zcode', 'default', [], 3),
+        ]:
+            with self.subTest(family=family, args=args, record_model=model):
+                executable = self.home / name
+                executable.write_text('#!/bin/sh\nexit 3\n')
+                executable.chmod(0o700)
+                record = {'event': 'start', 'id': DISPATCH, 'agent': family, 'model': model}
+                self.ledger.write_text(json.dumps(record) + '\n')
+                source = dict(self.source)
+                if family != 'zcode':
+                    source['FNL_DISPATCH_ID'] = DISPATCH
+                argv = ['delegate_env.py', '--family', family, '--', str(executable), *args]
+                with mock.patch.dict(os.environ, source, clear=True), mock.patch.object(sys, 'argv', argv), \
+                        mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs):
+                    self.assertEqual(delegate_env.main(), want)
 
     def test_the_ended_line_holds_the_childs_exit_code_and_nothing_else(self):
         self.assertEqual(self.run_wrapper('import sys; sys.exit(3)'), 3)
@@ -251,12 +313,12 @@ class EndedLineTest(unittest.TestCase):
         for dispatch in (None, '', 'synthetic', 'd20261112-101500-ABCD', DISPATCH + 'x', 'bad id; rm',
                          DISPATCH + '\n'):
             with self.subTest(dispatch=dispatch):
-                self.assertEqual(self.run_wrapper('import sys; sys.exit(2)', dispatch), 2)
+                self.assertEqual(self.run_wrapper('import sys; sys.exit(2)', dispatch), 125)
                 self.assertEqual(self.ledger.read_bytes(), before)
 
     def test_nothing_is_written_without_a_ledger(self):
         self.ledger.unlink()
-        self.assertEqual(self.run_wrapper('import sys; sys.exit(4)'), 4)
+        self.assertEqual(self.run_wrapper('import sys; sys.exit(4)'), 125)
         self.assertFalse(self.ledger.exists())
 
     def test_a_failed_ledger_write_never_changes_the_exit_status(self):
@@ -266,7 +328,7 @@ class EndedLineTest(unittest.TestCase):
                     mock.patch.object(away_lease, 'append_ledger', side_effect=error):
                 self.assertEqual(self.run_wrapper('import sys; sys.exit(5)'), 5)
         self.ledger.chmod(0o644 | 0o020)  # group-writable: the safe append refuses it
-        self.assertEqual(self.run_wrapper('import sys; sys.exit(6)'), 6)
+        self.assertEqual(self.run_wrapper('import sys; sys.exit(6)'), 125)
         self.ledger.chmod(0o600)
         self.assertEqual(self.ledger.read_bytes(), before)
 

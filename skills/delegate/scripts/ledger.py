@@ -55,10 +55,10 @@ ENDED = {"id", "ts", "exit"}
 # A `bind-head` line: a session bound the head it committed to its family (docs/specs/routing-resolver.md decision 7).
 # It is no dispatch: load() skips it, and review_route.author_families reads it.
 BIND = {"ts", "head", "agent"}
-# The routing kinds `--pick-kind` names (route_pick.py `--kind`), and the default per ledger kind; a review has none.
+# The routing kinds `--pick-kind` names (route_pick.py `--kind`), and the defaults per ledger kind.
 PICK_KINDS = ["implement", "code-review", "security-review", "docs-review", "ui-review", "advisor", "navigator", "plan",
               "mechanical"]
-PICK_DEFAULT = {"implement": "implement", "advise": "advisor", "committee": "advisor"}
+PICK_DEFAULT = {"implement": "implement", "advise": "advisor", "committee": "advisor", "review": "code-review"}
 FAMILIES = ["claude", "codex", "antigravity", "zcode"]
 # A posted review comment, checked by pattern only and never fetched.
 REVIEW_URL = re.compile(r"https://github\.com/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/pull/[1-9][0-9]{0,9}"
@@ -197,34 +197,41 @@ def model_id(value):
 
 
 def pick_fields(args):
-    """Record the routing query the coordinator ran (`pick_query`), its survivors (`pick_result`) and the dispatch's
-    rank among them, with a stderr notice; any failure leaves the rank out (routing-resolver.md decision 11)."""
-    fields = {k: v for k, v in (("install", args.install), ("work_type", args.work_type), ("level", args.level))
-              if v is not None}
-    notice = None
-    kind = args.pick_kind or PICK_DEFAULT.get(args.kind)
-    if args.level is not None and kind is not None:
-        query = {"kind": kind, "work_type": args.work_type, "level": args.level, "author": args.author,
-                 "coordinator": args.coordinator, "retry": bool(args.retry),
-                 **({"author_model": args.author_model} if args.author_model else {})}
-        try:
-            import route_pick
-            result = route_pick.answer(args.work_type, args.level, author=args.author, dispatcher=args.coordinator,
-                                       kind=kind, retry=bool(args.retry), author_model=args.author_model)
-            fields["pick_query"] = query
-            fields["pick_result"] = [agent for agent, _ in result.survivors][:route_pick.MAX_LINES]
-            ranked = route_pick.rank(result, args.install or args.agent, args.model)
-            if ranked is not None:
-                fields["pick_rank"] = ranked[0]
-                if ranked[0] > 1:
-                    notice = f"off the preferred order: rank {ranked[0]}"
-                elif ranked[0] == 0:
-                    notice = f"off the preferred set: {ranked[1]}"
-        except Exception:
-            for key in ("pick_rank", "pick_query", "pick_result"):
-                fields.pop(key, None)
-            notice = None  # a preference never refuses or changes a dispatch
-    return fields, notice
+    """Enforce the routing answer before writing a start (routing-resolver.md decision 11)."""
+    fields = {"level": args.level}
+    fields.update({k: v for k, v in (("install", args.install), ("work_type", args.work_type)) if v is not None})
+    kind = args.pick_kind or PICK_DEFAULT[args.kind]
+    if args.kind == "review" and not kind.endswith("-review"):
+        sys.exit("ledger: refused: --pick-kind must name a review kind")
+    family = "claude" if args.agent in ("claude-session", "subagent") else args.agent
+    runner = args.install or family
+    query = {"kind": kind, "work_type": args.work_type, "level": args.level, "author": args.author,
+             "coordinator": args.coordinator, "retry": bool(args.retry),
+             **({"author_model": args.author_model} if args.author_model else {})}
+    first = None
+    try:
+        import route_pick
+        result = route_pick.answer(args.work_type, args.level, author=args.author, dispatcher=args.coordinator,
+                                   kind=kind, retry=bool(args.retry), author_model=args.author_model)
+        first = route_pick.lines(result)[0]
+        if result.survivors:
+            first = " ".join(first.split()[:2])
+        ranked = route_pick.rank(result, runner, args.model)
+        fields["pick_result"] = [agent for agent, _ in result.survivors][:route_pick.MAX_LINES]
+        same_family = route_pick.family(runner) == family
+    except Exception:
+        retry = f"route: {first}" if first else "rerun route_pick.py before dispatching"
+        sys.exit(f"ledger: refused: routing query failed; {retry}")
+    if not same_family:
+        sys.exit(f"ledger: refused: install belongs to a different agent family; route: {first}")
+    fields["pick_query"] = query
+    if ranked is None:
+        return fields, None
+    rank, reason = ranked
+    if rank == 0:
+        sys.exit(f"ledger: refused: {reason}; route: {first}")
+    fields["pick_rank"] = rank
+    return fields, f"off the preferred order: rank {rank}" if rank > 1 else None
 
 
 ID_TRIES = 64
@@ -240,31 +247,9 @@ def new_id(starts):
     raise ValueError("could not pick an unused dispatch id; retry")
 
 
-def matrix_models():
-    """The models the assignment matrix lists, or None when there is no usable matrix."""
-    try:
-        import assignments
-        import route_pick
-        matrix = assignments.parse(route_pick.host_text())
-    except Exception:
-        return None
-    if matrix.state != "valid":
-        return None
-    models = {entry.get("model") for entry in matrix.agents.values()}
-    # A `models` rule's model and its `then` are matrix models too.
-    models |= {m for entry in matrix.agents.values() for rule in entry.get("models") or []
-               for m in (rule.get("model"), rule.get("then"))}
-    models -= {None}
-    return models or None
-
-
 def label_warnings(args):
-    """Warnings (never refusals) for a model or project label that the matrix or project settings do not know."""
+    """Warn when the project differs from this repository's ledger setting."""
     warnings = []
-    models = matrix_models()
-    if models is not None and args.model not in models:
-        warnings.append("ledger: warning: model label is not one the assignment matrix lists; "
-                        "use the matrix's model name so summary rows do not split")
     project = settings_project(args.checkout)
     if project is not None and args.project != project:
         warnings.append(f"ledger: warning: project label differs from this repository's ledger project ({project})")
@@ -2091,10 +2076,10 @@ def build_parser():
     s.add_argument("--checkout", default=".", help="delegated checkout; only its hash is stored")
     s.add_argument("--install", type=install_name, help="install compared with the matrix in place of --agent")
     s.add_argument("--work-type", choices=WORK_TYPES)
-    s.add_argument("--level", type=int, choices=range(1, 6), help="numeric level of the grade, 1 to 5")
+    s.add_argument("--level", required=True, type=int, choices=range(1, 6), help="numeric level of the grade, 1 to 5")
     s.add_argument("--pick-kind", choices=PICK_KINDS,
                    help="the route_pick.py --kind this dispatch was routed with; default implement for --kind implement, "
-                        "advisor for advise and committee, none (no rank) for review")
+                        "advisor for advise and committee, code-review for review")
     s.add_argument("--author", choices=FAMILIES, help="the route_pick.py --author this dispatch was routed with")
     s.add_argument("--author-model", type=model_id, help="the route_pick.py --author-model this dispatch was routed with")
     s.add_argument("--retry", action="store_true", help="the dispatch was routed with route_pick.py --retry")

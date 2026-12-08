@@ -667,7 +667,7 @@ class ChecksRunTest(unittest.TestCase):
 
     def dispatch(self, checkout):
         done = self.ledger('start', '--project', 'demo', '--task', 'add parser', '--kind', 'implement', '--grade',
-                           'medium', '--agent', 'codex', '--model', 'm1', '--budget', '40', '--checkout', str(checkout))
+                           'medium', '--agent', 'codex', '--model', 'm1', '--budget', '40', '--level', '2', '--checkout', str(checkout))
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout.strip()
 

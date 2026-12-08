@@ -2,26 +2,21 @@
 """Answer the routing query from the assignment matrix and local state only.
 
 `pick [--kind <kind>] [--type <type>] --level <1-5> [--author <family>] [--coordinator <family>]` prints at most five
-lines (six when a review role's holder moved up from beyond the fifth): each surviving agent as `<agent> <model> effort=<level> why=<reason>[ reason-required][ quota-fallback]` in
+lines: each surviving agent as `<agent> <model> effort=<level> why=<reason>[ reason-required][ quota-fallback]` in
 preference order (`run_choice.runs`, which review routing reads too), then one `drop <agent>: <reason>` line per
 dropped agent. `--kind` (default `implement`) never filters candidates: it chooses the model and effort each candidate would use, and `--kind plan` puts the agent
 holding the `plan` role first (docs/specs/plan-kind.md), and a review kind the holder of that review role when its
 line pins the model the review runs (docs/specs/higher-model-reviews.md part F); without `--type` every line is a candidate.
-With no survivor, or no usable matrix, the first line is `no preference: use the strength table`.
+Without a usable matrix the first line is `no preference: use the strength table`. A valid query with no survivor says so.
 Model and effort are chosen per dispatch from the work, never inherited from the coordinator's session (owner
 decisions, 30/11/2026 and 01/12/2026): both come from `MATRIX`, the owner's table in `delegate` references/models.md
 "Matrix", by kind, level and family. A model the assignment matrix pins stays unless it is excluded or the work is
 below its level (on a Claude install, Fable from 4, Mythos from 5; `why=` then says `below-level-pin`), and its effort still comes from the cell; a model id that carries its own effort suffix (`-low` ... `-xhigh`) runs at that suffix,
 and Antigravity's app model at `app`. `why=` names where both came from; `reason-required` marks an effort above
 `medium` or a frontier-tier model, whose dispatch line and ledger label must say why.
-Installs of one family whose matrix lines match apart from their roles share new runs (owner decision, 07/12/2026,
-replacing the decision of 03/12/2026): among them, the install with the most 5-hour quota left in its fresh cached
-reading goes first, then the one with fewer open dispatches in the ledger, then line order; a missing or stale
-reading sorts after known ones. A role's holder stays first for its role until it is out of quota (or below its weekly
-floor); then the first of those twins takes its place. `run_choice.spread` computes that order, which review routing
-reads too.
-It reads the canonical host config, the cached quota status and the canonical ledger, runs no program, reads no
-repository, makes no network call and prints no path. A preference never blocks and never grants anything.
+Only the first eligible install of each family survives (owner decision, 08/12/2026). Both routers use matrix order
+from `run_choice.runs`, after role precedence. Known quota can exclude an install, but balances and open runs do not
+rank installs. `ledger.py start` enforces the returned install and model set.
 """
 import argparse
 import sys
@@ -30,12 +25,14 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import assignments as am
+import data_root as dr
 import review_config as config
 import run_choice
 from run_choice import (EXTRA_KINDS, MATRIX, ORCHESTRATOR_CARBON, ORCHESTRATOR_NEON, SUFFIX, capped, cell, choice,  # noqa: F401
                         coordinator, install_labels, unreachable)
 
 NO_PREFERENCE = "no preference: use the strength table"
+NO_SURVIVORS = "no eligible runner"
 MAX_LINES = 5
 
 
@@ -45,12 +42,10 @@ class Pick:
         self.work_type = work_type
         self.level = level
         self.kind = kind
-        self.listed = []
         self.survivors = []
         self.fallbacks = set()  # survivors whose model is a rule's `then`, chosen because the first was out of quota
         self.drops = []
         self.retry = False
-        self.limit = MAX_LINES  # one more when a review role's holder moved ahead of a full list
         self.emitted = {}  # agent -> (model, effort, why, reason required), the line each survivor prints
 
 
@@ -68,16 +63,8 @@ def reviews_own_family(agent, kind, model, author_model):
     return kind.endswith("-review") and rank is not None and review_route.higher_model(name, model, {name: (rank, True)})
 
 
-# Open dispatches per install, the input `run_choice.spread` breaks ties on (shared with review routing).
-open_counts = run_choice.open_counts
-
-
-# The bounded reader review routing uses too, so both see the same counts.
-ledger_counts = run_choice.ledger_counts
-
-
 def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, kind="implement", retry=False,
-         author_model=None, open_runs=dict):
+         author_model=None):
     if kind not in am.KINDS + EXTRA_KINDS:
         raise ValueError("kind")
     matrix = am.parse(text)
@@ -86,23 +73,30 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
     result.retry = retry
     if state != "valid":
         return result
-    handed = False
-    for run in run_choice.runs(text, quota_lines, kind, level, work_type, dispatcher, retry, open_runs=open_runs):
-        result.listed.append(run.agent)
-        if run.drop is None and run.family == author and not reviews_own_family(run.agent, kind, run.model, author_model):
+    review = kind.endswith("-review")
+    families = set()
+    runs = run_choice.runs(text, quota_lines, kind, level, work_type, dispatcher, retry)
+    if review:
+        # Review routing spends the weekly reserve only when it has no ordinary install of that family.
+        runs.sort(key=lambda run: run.state == "reserve")
+    for run in runs:
+        reserve = review and run.state == "reserve"
+        if reserve:
+            run.drop = None
+        if run.drop is None and run.family == author and (
+                reserve or not reviews_own_family(run.agent, kind, run.model, author_model)):
             run.drop = "author family"
+        if run.drop is None and run.family in families:
+            run.drop = "earlier eligible install of the same family"
         if run.drop is not None:
             result.drops.append((run.agent, run.drop))
             continue
-        handed = handed or (run.handed and not result.survivors)
+        families.add(run.family)
         result.survivors.append((run.agent, run.listed))
         result.emitted[run.agent] = (run.model, run.effort, run.why, run.reason_required)
         if run.fell_back:
             result.fallbacks.add(run.agent)
     order = list(matrix.agents)
-    agents = sorted((agent for agent, _ in result.survivors), key=order.index)
-    if (kind.endswith("-review") or handed) and agents and agents.index(result.survivors[0][0]) >= MAX_LINES:
-        result.limit += 1  # the holder takes no line from an install that was listed before it moved
     result.drops.sort(key=lambda drop: order.index(drop[0]))
     return result
 
@@ -114,22 +108,22 @@ def lines(result):
             agent, listed, result.kind, result.level, result.work_type, result.retry)
         answer.append(f"{agent} {model} effort={effort} why={why}" + (" reason-required" if reason else "")
                       + (" quota-fallback" if agent in result.fallbacks else ""))
-    answer = answer or [NO_PREFERENCE]
+    answer = answer or [NO_SURVIVORS if result.state == "valid" else NO_PREFERENCE]
     if result.state == "invalid":
         answer.append("matrix invalid")
     answer += [f"drop {agent}: {reason}" for agent, reason in result.drops]
-    return answer[:result.limit]
+    return answer[:MAX_LINES]
 
 
 def rank(result, name, model):
     """(1-based rank, None) for a survivor, (0, reason) outside the set, None when there is no preference."""
-    if not result.survivors:
+    if result.state != "valid":
         return None
     for position, (agent, listed) in enumerate(result.survivors, 1):
         if agent == name:
             emitted = result.emitted.get(agent) or choice(agent, listed, result.kind, result.level, result.work_type,
                                                           result.retry)
-            if listed is None or model == emitted[0]:
+            if model == emitted[0]:
                 return position, None
             return 0, f"model not listed for {name}"
     for agent, reason in result.drops:
@@ -139,7 +133,11 @@ def rank(result, name, model):
 
 
 def host_text():
-    return config.host_text()
+    # A missing file means no matrix. An unsafe or unreadable file is a failed routing query.
+    try:
+        return dr.read_data("host.md").decode("utf-8")
+    except FileNotFoundError:
+        return ""
 
 
 def quota_lines():
@@ -149,7 +147,7 @@ def quota_lines():
 
 def answer(work_type, level, author=None, dispatcher=None, kind="implement", retry=False, author_model=None):
     return pick(host_text(), work_type, level, author=author, quota_lines=quota_lines(), dispatcher=dispatcher,
-                kind=kind, retry=retry, author_model=author_model, open_runs=ledger_counts)
+                kind=kind, retry=retry, author_model=author_model)
 
 
 def build_parser():
@@ -172,8 +170,12 @@ def build_parser():
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    for line in lines(answer(args.type, args.level, args.author, args.coordinator, args.kind, args.retry,
-                             args.author_model)):
+    try:
+        result = answer(args.type, args.level, args.author, args.coordinator, args.kind, args.retry, args.author_model)
+    except (OSError, ValueError):
+        print("route_pick: routing query failed", file=sys.stderr)
+        return 1
+    for line in lines(result):
         print(line)
     return 0
 

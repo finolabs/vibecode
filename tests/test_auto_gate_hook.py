@@ -338,7 +338,7 @@ auto_gate.fcntl.flock = contend
         else:
             script = folder / "ledger.py"
             args = ["start", "--project", "fixture", "--task", "fixture", "--kind", kind,
-                    "--grade", "easy", "--agent", "subagent", "--budget", "5"]
+                    "--grade", "easy", "--agent", "subagent", "--budget", "5", "--level", "1"]
         setup = 'sys.path.insert(0, ' + repr(str(folder)) + ')\n' + setup
         result = subprocess.run([sys.executable, "-I", "-c", BOOT.format(setup=setup),
                                  str(self.home), str(script), *args], cwd=self.repo,
@@ -346,7 +346,7 @@ auto_gate.fcntl.flock = contend
                                 capture_output=True, text=True, timeout=5)
         if rejected:
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("invalid data root", result.stderr)
+            self.assertIn("invalid data root" if kind == "keep" else "routing query failed", result.stderr)
             return
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertRegex(result.stderr, r"\A(label: [^\n]+\n)?\Z")
