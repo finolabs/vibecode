@@ -226,6 +226,44 @@ class MergeCheckTest(unittest.TestCase):
         self.assertIn("MERGE OK", result.stdout)
         self.assertIn("repo acme/demo", result.stdout)
 
+    def test_preflight_keeps_blockers_and_never_records_a_gate_or_receipt(self):
+        for code, independent, verdict, summary in (
+            (0, False, (True, ["ok    checks"]), "PREFLIGHT OK"),
+            (0, True, (True, ["ok    checks"]), "PREFLIGHT OK"),
+            (1, True, (False, ["BLOCK independent reviews: author family unknown"]), "MERGE BLOCKED"),
+            (2, True, mc.Unknown("checks unavailable"), "UNKNOWN checks unavailable"),
+        ):
+            out = io.StringIO()
+            with self.subTest(code=code, independent=independent), \
+                 patch.object(mc, "read_pull_request", return_value=dict(pr(), baseRefOid=BASE)), \
+                 patch.object(mc, "writer_check", return_value=lambda who: True), \
+                 patch.object(mc, "adoption_at", return_value=(False, False)), \
+                 patch.object(mc, "compare", side_effect=mc.Unknown("unavailable")), \
+                 patch.object(mc, "independent_families"), \
+                 patch.object(mc, "host_text", return_value=""), \
+                 patch.object(mc, "evaluate", side_effect=verdict if code == 2 else None) as evaluate, \
+                 patch.object(mc, "record_gate") as record, \
+                 patch.object(mc, "away_receipt") as receipt, patch("sys.stdout", out):
+                evaluate.return_value = verdict
+                flags = ["--independent"] if independent else []
+                self.assertEqual(mc.main(["7", "--repo", "owner/demo", "--preflight", *flags]), code)
+                self.assertEqual(evaluate.call_args.kwargs["independent"], independent)
+                self.assertIn(summary, out.getvalue())
+                self.assertNotIn("MERGE OK", out.getvalue())
+                if code == 1:
+                    self.assertIn(verdict[1][0], out.getvalue())
+                record.assert_not_called()
+                receipt.assert_not_called()
+
+    def test_preflight_rejects_other_modes_before_reading_a_pull_request(self):
+        for flags in (["--lane"], ["--kinds"], ["--ci-context", "merge-check"],
+                      ["--auto-merge"], ["--independent", "--fallback-family", "codex"]):
+            with self.subTest(flags=flags), patch.object(mc, "read_pull_request") as read, \
+                 patch("sys.stdout", io.StringIO()) as out:
+                self.assertEqual(mc.main(["7", "--repo", "owner/demo", "--preflight", *flags]), 2)
+                self.assertIn("UNKNOWN --preflight", out.getvalue())
+                read.assert_not_called()
+
     def test_cli_reports_checkpoint_only_for_a_blocked_merge_at_the_limit(self):
         from tests.data_root_fixture import account
         folder = tempfile.TemporaryDirectory()
