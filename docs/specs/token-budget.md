@@ -1,8 +1,8 @@
 # Plugin token budget
 
-Status: draft; baseline measured 08/12/2026; targets open
+Status: draft; baseline measured 08/12/2026; targets set (baseline plus 10%)
 
-The 0.4.0 token pillar starts with this measurement. The owner sets targets next, then CI enforces them. The baseline is the shipping tree at `21a5377d`, not the end state in [Advisor goal and verify](advisor-goal-and-verify.md). The pinned tree already lacks the removed skill names, still ships `checks`, and still ships the `navigator` agent. Its description contributes 64.25 on Claude Code.
+The 0.4.0 token pillar starts with this measurement. Its ceilings are this baseline plus 10% (see Targets), and CI enforces them. The baseline is the shipping tree at `21a5377d`, not the end state in [Advisor goal and verify](advisor-goal-and-verify.md). The pinned tree already lacks the removed skill names, still ships `checks`, and still ships the `navigator` agent. Its description contributes 64.25 on Claude Code.
 
 ## Method
 
@@ -185,8 +185,8 @@ Full-file sizes from the shipped instruction surfaces (`skills/*/SKILL.md`, file
 
 ## Targets
 
-Owner sets after this baseline.
+Each ceiling is this baseline plus 10% headroom (owner decision 08/12/2026). Raising a ceiling is a visible number change in the pull request that needs it.
 
 ## CI follow-up
 
-After the owner sets targets, extend `tests/test_manifests.py`, where the character-count method already lives. Compare the scoped per-host startup, hook message and scenario counts against the agreed targets using pinned synthetic fixtures and explicit conditional paths. Failure output should name the surface, measured count and limit. Do not turn an unverified host surface into a numeric assertion or use a live account to get a passing number.
+Add `tests/test_token_budget.py`, reusing the character-count method of `tests/test_manifests.py`, where the character-count method already lives. Compare the scoped per-host startup, hook message and scenario counts against the ceilings using pinned synthetic fixtures and explicit conditional paths. Failure output should name the surface, measured count and limit. Do not turn an unverified host surface into a numeric assertion or use a live account to get a passing number.
