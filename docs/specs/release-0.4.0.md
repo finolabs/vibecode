@@ -1,10 +1,10 @@
 # Release 0.4.0: scope
 
-Status: draft; scope set by owner decisions 08/12/2026; not yet tagged.
+Status: draft; scope and plan set by owner decisions 08/12/2026; not yet tagged.
 
 ## Why 0.4.0
 
-The next release is 0.4.0, not 0.3.8 (owner decision 08/12/2026). In `CHANGELOG.md` `Unreleased`, breaking changes have accumulated: the removal of the older aliases `ask`, `brb`, `gtg` and `session-hygiene`, and the removal of the `pause` and `restore-point` skills (pull request 468). Under `skills/versioning/SKILL.md` phase-0 rules (`0.y.z`), a breaking change bumps MINOR; compatible changes bump PATCH. The development branch was bumped to `0.4.0-dev`. To deliver a coherent, high-confidence release rather than an incremental patch with broken references, the owner decided that 0.4.0 ships three complete pillars with nothing half-shipped.
+The next release is 0.4.0, not 0.3.8 (owner decision 08/12/2026). In `CHANGELOG.md` `Unreleased`, breaking changes have accumulated: the removal of the older aliases `ask`, `brb`, `gtg` and `session-hygiene`, and the removal of the `pause` and `restore-point` skills (pull request 468). Under `skills/versioning/SKILL.md` phase-0 rules (`0.y.z`), a breaking change bumps MINOR; compatible changes bump PATCH. The development branch was bumped to `0.4.0-dev`. To deliver a coherent, high-confidence release rather than an incremental patch with broken references, the owner decided that 0.4.0 ships complete pillars with nothing half-shipped.
 
 ## Already merged
 
@@ -24,12 +24,16 @@ The following pull requests have merged into `origin/main` since v0.3.7:
 | 472 | Replace real install names with synthetic ones (`claudealt`, `claudelite`, `codexalt`, `codexspare`) and enforce with `check-references.py` using SHA-256 digests. |
 | 473 | Design specification for one decision matrix (`docs/specs/decision-matrix.md`): unified resolver, catalog, and per-user configuration for helper, model, and effort choices. |
 | 475 | Add a worked assignment matrix example (`docs/assignment-matrix-example.md`) and link it from the README. |
-
-Pull request 474 (review rounds spec) is open and being reworked; its inclusion is planned under Pillar D.
+| 476 | Record this release scope (`docs/specs/release-0.4.0.md`). |
+| 477 | Use the declared hook timeout in the update-check startup test. |
+| 478 | Record the owner's answers Q1 to Q9 in the decision matrix spec. |
+| 481 | Stop installed packages from shadowing the test fixtures, and isolate `tests/test_run_env.py` from the host configuration. |
+| 482 | Measure the token baseline for Pillar C (`docs/specs/token-budget.md`). |
+| 483 | Review rounds first slice spec (`docs/specs/review-rounds.md`), with maker family and design review split into draft specs of their own (Pillar D). |
 
 ## Pillars
 
-The release is structured around three core pillars, plus one conditional candidate that lowers review costs across all work.
+The release is structured around four required pillars (owner decision 08/12/2026: Pillar D ships in 0.4.0).
 
 ### A. Decision matrix (the release's main change)
 
@@ -80,7 +84,7 @@ Each verification case states that its expected install alias, model and effort,
 
 Translate Anthropic's published engineering lessons on agentic workflows and vibe-coding into concrete, enforceable repository practices.
 
-- **Source:** To be named by the owner (open question O1).
+- **Source:** Anthropic's own published Claude Code best-practices documentation and engineering posts on agentic coding; the coordinator names each page in the gap table (owner decision 08/12/2026: no owner-named source).
 - **Method:** A gap analysis table in `docs/specs/vibe-coding-lessons.md`, structured with one row per lesson:
   1. The lesson statement.
   2. The existing rule and its named enforcer, if one exists.
@@ -88,7 +92,7 @@ Translate Anthropic's published engineering lessons on agentic workflows and vib
 - **Enforcer rule:** Only changes with an explicit, named enforcer enter the release: a host setting, a hook, the review gate, or agent judgment explicitly marked advisory. Unenforced rules are excluded.
 
 #### Acceptance criteria
-- [ ] Every lesson from the owner-specified source is evaluated in `docs/specs/vibe-coding-lessons.md`.
+- [ ] Every lesson from the sources named in the gap table is evaluated in `docs/specs/vibe-coding-lessons.md`.
   - *Checked by:* Review against source document.
 - [ ] Every adopted rule specifies its exact enforcer (host setting, hook, review gate, or advisory agent judgment).
   - *Checked by:* the review gate on each pull request that adopts a rule.
@@ -103,32 +107,40 @@ Measure the token overhead introduced by the plugin across host environments and
 - **Baseline measurement:**
   - What loads at session start on Claude Code, Codex, and Antigravity: skill descriptions, agent definitions, session-start notes, and hook stdout, counted the way the existing session-start measurement of pull request 467 counts.
   - What loads during typical task lifecycles: a small bug fix, a delegated code review, and a release pass (skill instructions and references loaded into context).
-- **Target setting:** The owner sets maximum token allowances for session start and common tasks based on baseline data.
+- **Target setting:** Each ceiling is the measured baseline plus 10% headroom (owner decision 08/12/2026); raising one is a visible number change in a pull request.
 - **Specification:** Documented in `docs/specs/token-budget.md`.
 
 #### Acceptance criteria
 - [ ] Baseline token counts documented for Claude Code, Codex, and Antigravity at session start and during typical tasks.
   - *Checked by:* Benchmark script and measurement record in `docs/specs/token-budget.md`.
-- [ ] Owner-approved budget targets established and recorded in the spec.
-  - *Checked by:* Owner sign-off on `docs/specs/token-budget.md`.
+- [ ] Ceilings (baseline plus 10%) recorded in `docs/specs/token-budget.md`.
+  - *Checked by:* the review gate on the pull request that adds them.
 - [ ] CI test implemented (e.g. `tests/test_token_budget.py`) that fails if any monitored surface or task exceeds its token ceiling.
   - *Checked by:* Automated CI test run.
 
 ### D. Review rounds, first slice
 
-Under the settled owner decisions of 08/12/2026 ("Base movement between rounds" and "Workflow-integrity control"), maker family and design reviews move to their own specs. Whether Pillar D ships in 0.4.0 or slips to a subsequent release is governed by open question O4. It lowers review cost for the other pillars, so it goes first. At the scope freeze, O4 decides whether the release holds for Pillar D or defers it to a later release.
+Under the settled owner decisions of 08/12/2026 ("Base movement between rounds" and "Workflow-integrity control"), maker family and design reviews move to their own specs. Pillar D ships in 0.4.0 and holds the release until it is complete (owner decision 08/12/2026, answering O4). Its code changes `review_route.py` and `merge_check.py`, which Pillar A's second pull request also changes, so it starts after that pull request merges (see "Plan").
 
 #### Acceptance criteria
-- [ ] If O4 holds the release, every acceptance criterion and test of `docs/specs/review-rounds.md` as merged (including the finding-id reconciliation tests) must pass before tagging, even when that is after the freeze; if O4 defers it, Pillar D ships in no part of 0.4.0.
+- [ ] Every acceptance criterion and test of `docs/specs/review-rounds.md` as merged (including the finding-id reconciliation tests) passes before tagging.
   - *Checked by:* git history on `origin/main` and the automated test suite specified in `docs/specs/review-rounds.md` §12.
 
-## Scope freeze
+## Completion
 
-At the scope freeze date (to be decided, open question O3):
-- Every pillar is evaluated against its acceptance criteria.
-- **Core pillars required:** Pillars A, B, and C are required for 0.4.0 under the recorded owner scope (§§ "Why 0.4.0" and "Owner decisions"); if any of Pillars A, B, or C has not met all of its acceptance criteria, the release is held until all three are complete (they cannot be dropped).
-- **No partial shipment invariant:** No pillar ships in part; every included pillar must satisfy all of its acceptance criteria in full.
-- **Pillar D disposition:** Pillar D (review rounds) is conditional: if its spec or code is not complete at the freeze, it does not ship in part; open question O4 decides whether Pillar D holds the release or slips to a subsequent release (O4 is not resolved here). If Pillar D slips, this record is updated to document that it was deferred.
+There is no scope freeze date (owner decision 08/12/2026, answering O3). 0.4.0 ships when all four pillars meet every acceptance criterion; no pillar ships in part. New work found on the way goes to the next release.
+
+## Plan
+
+Three lanes run in parallel, within the delegation slots; heavy test runs still go one at a time through the heavy-job lock. Each pull request is written by one family and reviewed by another.
+
+| Lane | Order | Waits on |
+| --- | --- | --- |
+| 1. Pillar A | A1 dark resolver, schema and parity tests; A2 consumers on the resolver; A3 guard and pointer cleanup; A4 the writer, doctor checks and docs | each step on the one before |
+| 2. Pillars B and C | B1 gap table `docs/specs/vibe-coding-lessons.md`; B2 onward one small pull request per adopted gap; C `tests/test_token_budget.py` with the ceilings | B2 on B1; C on nothing |
+| 3. Pillar D | D2 the Reviews rule text in `CLAUDE.md`; D3 the first-slice code with its tests and help | D2 on the owner's approval of its wording; D3 on D2 and A2 |
+
+The owner's part: approve the [CLAUDE.md](../../CLAUDE.md) "Reviews" wording of A2 (Q7) and of D2, run the Pillar A migration rehearsal and fill its verification table, and give the go to tag.
 
 ## Release gate
 
@@ -147,8 +159,8 @@ Must be completely satisfied on the exact default-branch release commit before t
 - [ ] **README checklist:** Run the explicit README checklist of `plugin-packaging` (`references/readme.md` and `readme_check.py`) on the release branch; resolve each finding in the release PR or record why not in the release proposal, list the owner decisions the checklist leaves open in the proposal, and rerun the full checklist on the exact default-branch release commit (`skills/versioning/SKILL.md:25–26`).
 - [ ] **Full test suite in CI:** `python3 -m unittest discover -s tests` passes completely on the exact default-branch commit (`skills/versioning/SKILL.md:40`, [CLAUDE.md](../../CLAUDE.md) "Checks before committing").
 - [ ] **Flaky test resolution:** Known flaky tests fixed or quarantined under an explicit owner decision:
-  - `update_check` hook test timing out at 3 s on CI.
-  - `test_run_env` process/environment isolation bug.
+  - `update_check` hook test timing out at 3 s on CI (fix merged in pull request 477; confirm on CI).
+  - `test_run_env` process/environment isolation bug (fix merged in pull request 481; confirm on CI).
 - [ ] **Prose review:** Run `/writing-for-agents` and `skills/versioning/SKILL.md` over every skill, documentation file, and diagram source.
 - [ ] **Drift review:** Complete the drift review table below, checking every surface listed in [CLAUDE.md](../../CLAUDE.md) "Versions" (its paragraph on docs that describe the product) for every pull request merged into 0.4.0.
 - [ ] **Course check:** Run `/advisor goal` in place of the retired `navigator` agent against confirmed anchors (`Outcome` and criteria in `## Work tracking`, Spec Kit specs, and release criteria) to verify the branch is on course with zero unapproved drift (`docs/specs/advisor-goal-and-verify.md`).
@@ -194,8 +206,8 @@ The drift walk is pending (to be checked at release for every pull request merge
 
 ## Owner decisions
 
-- 08/12/2026: Version 0.4.0: The next release is 0.4.0, not 0.3.8, because breaking removals in `Unreleased` require a MINOR bump under phase-0 SemVer; the release ships three complete pillars with nothing half-shipped.
-- 08/12/2026: The three pillars: A. Decision matrix (main change); B. Applying Anthropic's published vibe-coding lessons; C. Token cost of using the plugin; with pillar D (Review rounds, first slice) conditional: open question O4 decides at the scope freeze whether it holds the release or is deferred (see "Scope freeze", Pillar D disposition).
+- 08/12/2026: Version 0.4.0: The next release is 0.4.0, not 0.3.8, because breaking removals in `Unreleased` require a MINOR bump under phase-0 SemVer; the release ships complete pillars with nothing half-shipped.
+- 08/12/2026: The pillars: A. Decision matrix (main change); B. Applying Anthropic's published vibe-coding lessons; C. Token cost of using the plugin; D. Review rounds, first slice.
 - 08/12/2026: Decision matrix answers Q1 to Q9:
   - Q1: Approved project settings may override only `implement.*` and `plan` rows by reordering or removing candidates, never adding an install or touching `review.*`; doctor shows the effective grid per repository, and guard covers the project file.
   - Q2: First-dispatch effort ceiling applies to default cells only; user-confirmed cells run at stated effort with `reason-required` and one setup warning.
@@ -205,14 +217,13 @@ The drift walk is pending (to be checked at release for every pull request merge
   - Q6: Resolved by part D2 (one cohort source per row, highest class first, no averages or pairwise comparisons).
   - Q7: `CLAUDE.md` wording approved with pull request 2.
   - Q8: Decision matrix ships in 0.4.0 together with `advisor.goal` (`docs/specs/decision-matrix.md` §O, `docs/specs/advisor-goal-and-verify.md`).
-- 08/12/2026: Token cost: first measure the baseline across session start and standard tasks on Claude Code, Codex, and Antigravity, then set owner targets in `docs/specs/token-budget.md`.
+- 08/12/2026: Token cost: first measure the baseline across session start and standard tasks on Claude Code, Codex, and Antigravity, then set targets in `docs/specs/token-budget.md` (settled by O2 below).
+
+- 08/12/2026, answering the open questions: O1, the coordinator takes Anthropic's own published Claude Code best-practices documentation and engineering posts as Pillar B's source; O2, each token ceiling is the baseline plus 10%; O3, no scope freeze date, the release ships when every pillar is complete; O4, Pillar D ships in 0.4.0 and holds the release.
 
 ## Open questions
 
-- **O1 Source of Anthropic lessons:** The specific document, post, or repository holding Anthropic's published vibe-coding lessons for Pillar B.
-- **O2 Token targets:** The target token ceilings for session start and task execution, to be determined after Pillar C baseline measurements.
-- **O3 Scope freeze date:** The exact calendar date for freezing scope and evaluating pillar completion.
-- **O4 Review rounds inclusion:** Whether Pillar D (review rounds, PR 483) must ship in 0.4.0 or may slip to a subsequent minor or patch release.
+None.
 
 ## Known follow-ups
 
