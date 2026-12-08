@@ -140,7 +140,7 @@ Three lanes run in parallel, within the delegation slots; heavy test runs still 
 | 2. Pillars B and C | B1 gap table `docs/specs/vibe-coding-lessons.md`; B2 onward one small pull request per adopted gap; C `tests/test_token_budget.py` with the ceilings | B2 on B1; C on nothing |
 | 3. Pillar D | D2 the Reviews rule text in `CLAUDE.md`; D3 the first-slice code with its tests and help | D2 on the owner's approval of its wording; D3 on D2 and A2 |
 
-The owner's part: approve the `CLAUDE.md` "Reviews" wording of A2 (Q7) and of D2, run the Pillar A migration rehearsal and fill its verification table, and give the go to tag.
+The owner's part: approve the [CLAUDE.md](../../CLAUDE.md) "Reviews" wording of A2 (Q7) and of D2, run the Pillar A migration rehearsal and fill its verification table, and give the go to tag.
 
 ## Release gate
 
