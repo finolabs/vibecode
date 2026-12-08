@@ -296,3 +296,11 @@ None.
 - `brief_check.py` accepts an unfilled bracket placeholder and lacks fenced marker and label tests (#500).
 - Pillar B lessons: re-check the four named live pages for lessons added since the #487 inventory, for example deciding whether a hook failure should block the action.
 - Pillar B evals: run the eval cases of #501, #502 and #504, and check the third B criterion when they pass.
+- Hook launch: Codex, and any host without an exec-form hook launch, keeps a shell launch for its hooks as a recorded host limit (owner decision, 09/12/2026). Revisit when the host documents an argument-list launch.
+- Review carry: `review_route.py` still refuses an unbound merge head (the carry walk is used only by `merge_check.py`), and a range whose only binding sits on a verified base merge is refused; consider a softer path.
+- Review and merge throughput (the throughput spec): merge-queue support, a separate review lane with batching (only if measured slot waits stay high with spare machine capacity), and per-run token collection beyond what hosts report (would need `PRIVACY.md` and consent) are out of 0.4.0, which ships the local pre-merge check.
+- Shared sandbox on Linux stays refused until a recorded Linux run proves the policy.
+- Ledger: stale open records pile up across projects (77 were closed by hand on 09/12/2026); consider a reminder in `status` or at session start to run `ledger.py stale`.
+- Ledger size: the open-dispatch nudge and the run-name gate still read at most 4 MiB of the ledger and say nothing past it; read the ledger's tail or rotate it instead of raising each bound.
+- A reused session that receives a new task by message gets no fresh session-start trigger; 0.4.0 fixes the routing text only.
+- Deferred Medium findings of #495 and #512 and Low findings of #506 that item G does not cover.
