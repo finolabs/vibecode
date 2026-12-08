@@ -1200,6 +1200,24 @@ def cell_list(ctx, row, level, work_type, cell):
     return cands, outside_levels(ctx, row, level, work_type, cands), notes + ["matrix-row"]
 
 
+def within_level(ctx, level, cands, drops):
+    """`mechanical` at level 5 (owner decision 08/12/2026, answer 34): the level-4 cell gives models and efforts, and
+    every candidate's members, explicit cells included, are checked against the real level, as `run_choice.py` does."""
+    kept, drops = [], list(drops)
+    for cand in cands:
+        members = []
+        for member in cand.members:
+            low, high = ctx.data["installs"][member]["levels"]
+            if low <= level <= high:
+                members.append(member)
+            elif (member, f"level {level} outside {low}-{high}") not in drops:
+                drops.append((member, f"level {level} outside {low}-{high}"))
+        if members:
+            cand.members = members
+            kept.append(cand)
+    return kept, drops
+
+
 def outside_levels(ctx, row, level, work_type, cands):
     """The `level <n> outside <low>-<high>` lines of the installs a stated cell does not name and whose default levels
     exclude this level, as the legacy reader and the default cells print them (information only: such an install is
@@ -1356,6 +1374,8 @@ def expand_list(ctx, row, level, work_type, ui, cell=False, first=True):
         if row.startswith("implement.") or row == "plan":
             cell = apply_override(ctx, row, level, cell)
     cands, drops, notes = cell_list(ctx, row, level, work_type, cell)
+    if row == "mechanical" and level > ROWS[row][1]:
+        cands, drops = within_level(ctx, level, cands, drops)
     fallback = False
     if work_type is not None and row.startswith("implement."):
         works = ctx.data["installs"]
@@ -1437,7 +1457,10 @@ def member_drop(ctx, row, cand, member, first_explicit):
         if ctx.coordinator in (family, mfamily):
             return "coordinator family"
     elif row in ADVICE or row == "committee":
-        if ctx.coordinator and family == ctx.coordinator:
+        # Ordinary advice: an install the user names wins even in the coordinator's family (`SKILL.md`; owner
+        # decision 08/12/2026, answer 33). The committee's other seat still needs another family.
+        named = row == "advisor" and "named" in cand.why
+        if ctx.coordinator and family == ctx.coordinator and not named:
             return "coordinator family"
     if row.startswith("review.") and ctx.authors:
         if mfamily == "unknown":
@@ -2300,6 +2323,15 @@ def convert_legacy(text, today=None):
                 merged[str(start) if start == level else f"{start}-{level}"] = cells[level]
                 start = None
         rows[row] = merged
+    # Part J2, owner decision 08/12/2026 (answer 34): the resolver answers `mechanical` level 5 from the level-4 cell
+    # filtered by the installs' real levels; a section whose level-5 answer that does not reproduce is not converted.
+    four = compiled("mechanical", 4, None, None) if pinned("mechanical", 4) else None
+    five = compiled("mechanical", 5, None, None) if pinned("mechanical", 5) else None
+    if four is not None:
+        four = [item for item in four if any(within(matrix.agents[m], 5) for m in
+                                             (pools[item["pool"]] if "pool" in item else [item["install"]]))]
+    if four != five:
+        problems.append("not converted: mechanical level 5")
     holder = matrix.roles.get("advisor")
     choose = {}
     for level in range(1, 6):
