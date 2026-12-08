@@ -286,6 +286,25 @@ class SessionStartTest(SyntheticStateTest):
                 # The away question gate adds only its own PreToolUse group, last in that list.
                 gate = manifest["hooks"]["PreToolUse"].pop()
                 self.assertEqual(gate["matcher"], "AskUserQuestion")
+                # The auto gate (0.4.0) launches its file-tool entry through a fixed interpreter list
+                # with onFailure continue; restore the earlier entry so every other byte stays covered.
+                files = manifest["hooks"]["PreToolUse"][0]
+                self.assertEqual(files["matcher"], "Write|Edit|MultiEdit|NotebookEdit")
+                self.assertEqual(len(files["hooks"]), 1)
+                entry = files["hooks"][0]
+                self.assertEqual(entry, {
+                    "type": "command",
+                    "command": "for p in /opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3; do "
+                               "if [ \"$p\" = /usr/bin/python3 ] && [ -d /System/Library/CoreServices ] && "
+                               "[ ! -x /Library/Developer/CommandLineTools/usr/bin/python3 ]; then continue; fi; "
+                               "if [ -x \"$p\" ]; then \"$p\" -I \"${CLAUDE_PLUGIN_ROOT}/scripts/auto_gate_hook.py\" "
+                               "2>/dev/null; break; fi; done; exit 0",
+                    "timeout": 5,
+                    "onFailure": "continue"})
+                files["hooks"][0] = {
+                    "type": "command",
+                    "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/auto_gate_hook.py\" 2>/dev/null; exit 0",
+                    "timeout": 5}
                 # The merge notice adds only its own PostToolUse group for Bash, last in that list.
                 notice = manifest["hooks"]["PostToolUse"].pop()
                 self.assertEqual(notice["matcher"], "Bash")
