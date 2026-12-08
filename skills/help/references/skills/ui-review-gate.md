@@ -2,16 +2,16 @@
 
 Typed by the user, or loaded by the agent when the task matches.
 
-**What it does.** Reviews what a change does to the interface, with evidence: four modes (audit, forms, responsive, accessibility on WCAG 2.2 AA), measured by small read-only snippets in the browser the host session already exposes, and every constraint it states ("desktop layout unchanged", "API calls unchanged", "field order unchanged") proved before and after a fix. Report only by default; a direct request to fix fixes at once.
+**What it does.** Reviews images of the rendered result and the matching source. It checks for generic design patterns, misleading content and visible defects. Supply a spec for constraints or a moodboard for direction if you have one. The four modes remain (audit, forms, responsive, accessibility on WCAG 2.2 AA), with read-only browser measurements where applicable and proof for each constraint before and after a fix. Report only by default. A direct request to fix fixes at once.
 
-**When to use it.** A change touches components, pages, templates, styles, design tokens or interface copy; or you ask to review the UI, audit the design, check accessibility, check a page is responsive, or optimise a form.
+**When to use it.** A change touches a web page, app screen, slide, artifact or data visualization. Also use it to review a design, check accessibility or responsiveness, optimise a form, or check a chart or dashboard for AI slop.
 
 **Type:** Claude Code `/finolabs-vibecode:ui-review-gate` or `/ui-review-gate`; Codex `$ui-review-gate`; Antigravity `/ui-review-gate`.
 
 ## Tips
 
-- `/setup roles` can give the `ui-review` role to one helper (for example Antigravity for design work); without it, a UI review goes to the code reviewer.
+- Give the `ui-review` role in `/setup roles` to a family with a model strong at interpreting images. Without a role assignment, a UI review goes to the code reviewer, who still needs to open the images.
 - It runs beside the other reviews the files need (code and security, or docs for a diagram source in `docs/diagrams/`). In every repository that adopts `review-gate`, a pull request that changes UI files (`.tsx`, `.jsx`, `.vue`, `.svelte`, `.astro`, `.html`, styles, design tokens, Tailwind config) needs an approving `kind=ui` marker for `merge_check.py` to pass. The dispositions and verdict follow `review-gate`.
 - The target check labels a target below 24 by 24 CSS px `blocking` (WCAG 2.2 AA 2.5.8, with its spacing and inline exceptions). It labels 24 to 43 px `low`, since 44 px is Apple's guideline and WCAG AAA.
 - axe-core runs only when your repository already declares it and you authorized the command; otherwise it asks whether to add it as a pinned dev dependency, and on a no it says the axe pass was skipped.
-- With no browser available to the host session the run reports BLOCKED, never PASS; it never launches a browser of its own.
+- Missing or wrong images block the visual verdict. With no browser available for web checks, the run is BLOCKED. The gate never launches a browser of its own.

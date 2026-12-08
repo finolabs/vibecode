@@ -1787,6 +1787,25 @@ class QuotaTest(unittest.TestCase):
         self.assertEqual(qp.checked_executable("agy", entry), [entry["interpreter"], entry["executable"]])
 
 
+    def test_claude_session_and_weekly_quota_states(self):
+        current = MEASURED
+        for name, measured_minutes, reset_minutes, session, weekly, floor, expected in (
+            ("session depleted", -5, 60, 0, 80, "", "out"),
+            ("session reset passed", -120, -1, 0, 80, "", "unknown"),
+            ("stale measurement", -315, 1, 0, 80, "", "unknown"),
+            ("all-model week depleted", -5, 60, 50, 5, "", "out"),
+            ("weekly reserve", -5, 60, 50, 30, "; weekly floor 40%", "reserve"),
+            ("floor does not apply to session", -5, 60, 30, 80, "; weekly floor 40%", "ok"),
+        ):
+            with self.subTest(name=name):
+                measured = qp.stamp(current + qp.timedelta(minutes=measured_minutes))
+                session_reset = qp.stamp(current + qp.timedelta(minutes=reset_minutes))
+                week_reset = qp.stamp(current + qp.timedelta(days=1))
+                line = (f"Quota claude/default: measured {measured}; session 5h: {session}% remaining, "
+                        f"resets {session_reset}; week-all weekly: {weekly}% remaining, resets {week_reset}; "
+                        f"week-model weekly: 0% remaining, resets {week_reset}{floor}")
+                self.assertEqual(qp.quota_state([line], "claude", current=current), expected)
+
     # 0.3.6 follow-ups of PR 418 (owner decision, 01/12/2026).
 
     def test_a_newer_no_limits_reply_overrides_the_rate_limit_marker(self):

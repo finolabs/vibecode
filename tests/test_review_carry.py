@@ -312,6 +312,7 @@ class WalkTest(Repository):
 class ChangelogTest(Repository):
     tree_with_an_empty_folder = WalkTest.tree_with_an_empty_folder
     OURS = "- Our entry\n  in two lines.\n"
+    LEAD = "The next release includes these changes."
 
     def both(self, ours, theirs):
         self.git("switch", "-q", "work")
@@ -325,12 +326,40 @@ class ChangelogTest(Repository):
         """LOG with `entries` first in its Added group and an empty Removed group before the release."""
         return LOG.replace("### Added\n\n", "### Added\n\n" + entries, 1).replace("## [1.0.0]", "### Removed\n\n## [1.0.0]")
 
+    def with_lead(self, text, lead=LEAD):
+        return text.replace("## [Unreleased]\n\n", f"## [Unreleased]\n\n{lead}\n\n", 1)
+
+    def both_with_lead(self, ours_lead=LEAD):
+        self.commit({"CHANGELOG.md": self.with_lead(LOG)}, "main")
+        self.merge()
+        theirs = "- Their entry.\n"
+        self.both(self.with_lead(self.merged(self.OURS), ours_lead), self.with_lead(self.merged(theirs)))
+        return self.with_lead(self.merged(self.OURS + theirs))
+
     def test_both_entries_kept_in_either_order_carry(self):
         for text in (self.OURS + "- Their entry.\n", "- Their entry.\n" + self.OURS):
             with self.subTest(text=text):
                 self.setUp()
                 self.same_group()
                 self.assert_carries(self.merge({"CHANGELOG.md": self.merged(text)}), self.ours)
+
+    def test_an_unchanged_lead_and_both_entries_carry(self):
+        resolved = self.both_with_lead()
+        self.assert_carries(self.merge({"CHANGELOG.md": resolved}), self.ours)
+
+    def test_a_lead_changed_in_the_merge_stops(self):
+        resolved = self.both_with_lead().replace(self.LEAD, "The merge edited this lead.")
+        self.assert_stops("CHANGELOG.md does not keep", self.merge({"CHANGELOG.md": resolved}))
+
+    def test_a_lead_changed_by_the_pull_request_stops(self):
+        resolved = self.both_with_lead("The pull request edited this lead.")
+        self.assert_stops("CHANGELOG.md does not keep", self.merge({"CHANGELOG.md": resolved}))
+
+    def test_prose_after_a_group_stops(self):
+        self.same_group()
+        resolved = self.merged(self.OURS + "- Their entry.\n\nThis is not an entry.\n")
+        self.assert_stops("the Unreleased section holds more than groups of entries",
+                          self.merge({"CHANGELOG.md": resolved}))
 
     def test_entries_in_different_groups_carry(self):
         ours = LOG.replace("## [1.0.0]", "### Security\n\n- Ours.\n\n## [1.0.0]")
