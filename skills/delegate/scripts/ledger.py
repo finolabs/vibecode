@@ -206,9 +206,11 @@ def review_pick(args, family, runner):
     text = route_pick.host_text()
     lines = route_pick.quota_lines()
     configured = quota_probe.configured_labels()
-    rank = review_route.model_rank(args.author, args.author_model)
-    ranks = {args.author: (rank, True)} if rank else {}
-    rows = review_route.route(args.author, text, lines, kinds=kinds, level=args.level, ranks=ranks,
+    authors = args.author
+    # --author-model ranks the author family whose model id it is; another author family's rank stays unknown.
+    ranks = {author: (rank, True) for author in authors
+             if (rank := review_route.model_rank(author, args.author_model))}
+    rows = review_route.route(authors, text, lines, kinds=kinds, level=args.level, ranks=ranks,
                               dispatcher=args.coordinator, configured=configured)
     row = rows[-1]
     if requested == "both" and not all(r[2].endswith("-one-run-two-comments") for r in rows):
@@ -219,13 +221,15 @@ def review_pick(args, family, runner):
         sys.exit("ledger: refused: install or model differs from the assigned higher-model review")
     effective = kinds[-1]
     if len(row) == 3:
-        effective = review_route.effective_kind(text, lines, effective, {args.author}, args.level,
+        effective = review_route.effective_kind(text, lines, effective, set(authors), args.level,
                                                 configured=configured)
     kind = effective + "-review"
     if args.pick_kind and args.pick_kind != kind:
         sys.exit(f"ledger: refused: the routed pick kind is {kind}")
     # The review router alone can authorize an author's own family.
-    excluded = args.author if family != args.author else None
+    excluded = [author for author in authors if author != family]
+    if len(authors) == 1:
+        excluded = excluded[0] if excluded else None
     return route_pick.pick(text, None, args.level, author=excluded, quota_lines=lines, dispatcher=args.coordinator,
                            kind=kind, retry=args.retry, author_model=args.author_model, configured=configured)
 
@@ -235,6 +239,8 @@ def pick_fields(args):
     fields = {"level": args.level}
     fields.update({k: v for k, v in (("install", args.install), ("work_type", args.work_type)) if v is not None})
     kind = args.pick_kind or PICK_DEFAULT[args.kind]
+    # One value per author family, de-duplicated, in family order; a single --author keeps today's string field.
+    args.author = [f for f in FAMILIES if f in (args.author or ())]
     if args.kind == "review":
         if not args.author:
             sys.exit("ledger: refused: a review requires --author")
@@ -244,7 +250,9 @@ def pick_fields(args):
         sys.exit("ledger: refused: --review-kind requires --kind review")
     family = "claude" if args.agent in ("claude-session", "subagent") else args.agent
     runner = args.install or family
-    query = {"kind": kind, "work_type": args.work_type, "level": args.level, "author": args.author,
+    author = args.author[0] if args.author else None
+    query = {"kind": kind, "work_type": args.work_type, "level": args.level, "author": author,
+             **({"authors": args.author} if len(args.author) > 1 else {}),
              "coordinator": args.coordinator, "retry": bool(args.retry),
              **({"author_model": args.author_model} if args.author_model else {})}
     first = None
@@ -254,7 +262,8 @@ def pick_fields(args):
             result = review_pick(args, family, runner)
             query.update(kind=result.kind, review_kind=args.review_kind or "code")
         else:
-            result = route_pick.answer(args.work_type, args.level, author=args.author, dispatcher=args.coordinator,
+            authors = author if len(args.author) == 1 else args.author or None
+            result = route_pick.answer(args.work_type, args.level, author=authors, dispatcher=args.coordinator,
                                        kind=kind, retry=bool(args.retry), author_model=args.author_model)
         if result.state == "invalid":
             sys.exit("ledger: refused: invalid assignment matrix; repair it through setup")
@@ -2128,8 +2137,12 @@ def build_parser():
                         "advisor for advise and committee, code-review for review")
     s.add_argument("--review-kind", choices=("code", "security", "docs", "ui", "both"),
                    help="the review requested, before routing fallbacks; defaults to code for a review")
-    s.add_argument("--author", choices=FAMILIES, help="the author family used for routing; required on review starts")
-    s.add_argument("--author-model", type=model_id, help="the route_pick.py --author-model this dispatch was routed with")
+    s.add_argument("--author", choices=FAMILIES, action="append",
+                   help="an author family used for routing, repeated once per family that wrote the change; "
+                        "required on review starts")
+    s.add_argument("--author-model", type=model_id,
+                   help="the route_pick.py --author-model this dispatch was routed with; with several --author "
+                        "families it ranks the one whose model id it is")
     s.add_argument("--retry", action="store_true", help="the dispatch was routed with route_pick.py --retry")
     s.add_argument("--effort", choices=EFFORTS, help="the effort word of the route_pick.py pick line (effort=<value>)")
     s.set_defaults(func=cmd_start)

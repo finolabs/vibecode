@@ -78,6 +78,8 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
     if state != "valid":
         return result
     review = kind.endswith("-review")
+    # `author` is one family or every author family of the change (`ledger.py start` with a repeated --author).
+    authors = {author} if isinstance(author, str) else set(author or ())
     families = set()
     runs = run_choice.runs(text, quota_lines, kind, level, work_type, dispatcher, retry, configured)
     if review:
@@ -87,7 +89,7 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
         reserve = review and run.state == "reserve"
         if reserve:
             run.drop = None
-        if run.drop is None and run.family == author and (
+        if run.drop is None and run.family in authors and (
                 reserve or not reviews_own_family(run.agent, kind, run.model, author_model)):
             run.drop = "author family"
         if run.drop is None and run.family in families:
