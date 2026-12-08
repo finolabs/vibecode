@@ -43,6 +43,10 @@ Build the packet with `review_route.build_packet(checkout, base, head, criteria,
 - tests and configuration run, with their results and limits;
 - the requested coverage (correctness, security, performance) and the report format: each finding with file, line, severity and a concrete failure scenario.
 
+## Criteria trace
+
+The independent reviewer maps each written acceptance criterion and each specified edge case to its proof: a test, a command result, a code path or a documented check. It lists every criterion or edge case with no proof as a finding, with the criterion quoted. Equivalent proof counts: an existing test, an enforcing script or a verified result that covers the case is accepted, and the reviewer does not ask for a duplicate test. When the packet has no written criteria, say so and trace what the change summary states. Enforcer: advisory (agent judgment) in the independent review; `merge_check.py` still checks only the posted verdict, and the marker format has no field for the trace.
+
 ## Impact set
 
 The impact set, traced from the changed symbols rather than guessed:

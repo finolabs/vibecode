@@ -13,6 +13,7 @@ Typed by the user, or loaded by `delegate` or on session wrap-up.
 - Without `--agent`, `delegate` picks the agent and model.
 - `--worktree`, or any parallel dispatch, gives the run its own worktree on a short branch.
 - The brief keeps your intent: investigate-only says "Do not edit files"; a refactor says "refactor, not rewrite".
+- Only multi-unit mechanical batch briefs use `Batch: mechanical`. Before fan-out, `brief_check.py` requires nonempty `Plan acknowledgment:` and `Pilot result and scale decision:` lines in the marked batch brief. Ordinary briefs need neither field.
 - Review and rework briefs carry `## Proportion` with the blocking rule, the rule against adding a layer and the test limits, plus `## Out of scope` with hardening and deferred items. A rework brief also carries `## Dispositions`.
 - `rule_6_proportion` means a review or rework brief needs `## Proportion`. `rule_5_dispositions` means a rework brief needs `## Dispositions` or its fix-now list exceeds `Fix-now cap` (default 5).
 - `warning rule_7_test_level` does not refuse the brief: `## Tests to run` should have one `Level: <0 to 4>` line, and from level 3 up a `Question:`, a `Cost:` and a `Stop:` line.
