@@ -94,9 +94,9 @@ A single bounded behavior fix at MIN depth with the `none` adapter, clear accept
 | `review-gate/SKILL.md` | 2,274.75 | Conditional at the review step |
 | `review-gate/references/routing-and-posting.md` | 4,091.25 | Conditional with review routing |
 | `review-gate/references/reviewers.md` | 2,643.75 | Conditional with review routing |
-| `review-gate/references/convergence.md` | 493.5 | Conditional before reviewing or briefing |
+| `review-gate/references/convergence.md` | 598.25 | Conditional before reviewing or briefing |
 | `security-review-gate/SKILL.md` | 1,428.5 | Conditional on a sensitive boundary, outside this MIN fixture |
-| `ui-review-gate/SKILL.md` | 2,408.5 | Conditional on user-facing UI, outside this fixture |
+| `ui-review-gate/SKILL.md` | 2,709 | Conditional on user-facing UI, outside this fixture |
 
 ### Delegated code review through `delegate`, then `review-gate`
 
@@ -125,11 +125,11 @@ One Codex headless code-review leg for an existing pull request. The coordinator
 | `review-gate/SKILL.md` | 2,274.75 | Review gate |
 | `review-gate/references/routing-and-posting.md` | 4,091.25 | Route, packet and posting |
 | `review-gate/references/reviewers.md` | 2,643.75 | Reviewer selection and scope |
-| `review-gate/references/convergence.md` | 493.5 | Before writing the review brief |
+| `review-gate/references/convergence.md` | 598.25 | Before writing the review brief |
 | `review-gate/references/relay-and-posting-setup.md` | 1,222.25 | Posting path, even when no relay is needed |
 | `review-gate/references/rework.md` | 258.75 | Existing pull request round-cap rules |
 | `checks/SKILL.md` | 1,355.75 | Before accepting delegated work. The posted review needs no separate check receipt. |
-| **Scenario total** | **38,979.75** | |
+| **Scenario total** | **39,084.5** | |
 | `delegate/references/agents/claude-code.md` | 1,242.5 | Conditional, replaces the Codex family file |
 | `delegate/references/agents/antigravity.md` | 3,330.25 | Conditional, replaces the Codex family file |
 | `delegate/references/agents/zcode.md` | 1,082.75 | Conditional if an approved route selects this family instead |
@@ -185,7 +185,7 @@ Full-file sizes from the shipped instruction surfaces (`skills/*/SKILL.md`, file
 
 ## Targets
 
-Each ceiling is this baseline plus 10% headroom (owner decision 08/12/2026). Raising a ceiling is a visible number change in the pull request that needs it. The baseline of `delegate/references/heavy-jobs.md` was re-measured after pull request 494 grew the file (09/12/2026), from 142.75 to 349.5, and its ceiling is now 384.45.
+Each ceiling is this baseline plus 10% headroom (owner decision 08/12/2026). Raising a ceiling is a visible number change in the pull request that needs it. The baseline of `delegate/references/heavy-jobs.md` was re-measured after pull request 494 grew the file (09/12/2026), from 142.75 to 349.5, and its ceiling is now 384.45. `review-gate/references/convergence.md` (pull request 504) and `ui-review-gate/SKILL.md` (pull request 506) were re-measured on 09/12/2026, from 493.5 to 598.25 and from 2,408.5 to 2,709, and their ceilings are now 658.075 and 2,979.9; the delegated code review scenario total moves from 38,979.75 to 39,084.5 and its ceiling to 42,992.95.
 
 ## CI follow-up
 
