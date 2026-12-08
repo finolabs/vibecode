@@ -33,7 +33,7 @@
 | [Release 0.3.5: scope](release-0.3.5.md) | released; tagged v0.3.5 on 2026-12-02; a real upgrade from 0.3.4 on a user's machine remains unverified. |
 | [Release 0.3.6: scope](release-0.3.6.md) | released; tagged v0.3.6 on 2026-12-04; a real upgrade from 0.3.5 on a user's machine remains unverified. |
 | [Release 0.3.7: scope](release-0.3.7.md) | released; tagged v0.3.7 on 2026-12-04; a real upgrade from 0.3.6 on a user's machine remains unverified. |
-| [Release 0.4.0: scope](release-0.4.0.md) | draft; scope set by owner decisions 08/12/2026; not yet tagged. |
+| [Release 0.4.0: scope](release-0.4.0.md) | draft; scope and plan set by owner decisions 08/12/2026; not yet tagged. |
 | [Release 0.3.4: scope](release-0.3.4.md) | released; tagged v0.3.4 on 2026-11-27; a real upgrade from 0.3.3 on a user's machine remains unverified. |
 | [Checks](checks.md) | implemented; in 0.2.4: `verification` became checks (alias removed in 0.3.1), a per-repository check list from `/setup checks`, `checks.py run`, an optional pre-push hook, a cheaper cloud workflow and a labelled local receipt when cloud CI cannot run. |
 | [Update onboarding](update-onboarding.md) | implemented; in 0.2.4: per-release upgrade notes; `/update` updates and then walks the checklist (done, open, not applicable, skipped or unknown; the 0.2.4 items have no automatic check and show as unknown) through `setup`, and `/update whats-new` only shows it; the verified Codex refresh, latest by default or a chosen and pinnable version, and a release test that requires an entry. |
@@ -82,4 +82,4 @@
 | [Review rounds, blocking threshold and stops](review-rounds.md) | draft; spec only (no code); owner decisions 07/12/2026 and 08/12/2026; proposed for 0.4.0: qualifying later rounds review the delta and its impact set at the Critical/High threshold, with a whole review otherwise; exact earlier-finding rulings and a sticky, visible stop that does not block merge. |
 | [Maker family for review independence](maker-family.md) | draft; spec only (no code); separate follow-up: maker family regardless of install, per-commit bindings and fail-closed unknown models. |
 | [Cross-family design review](design-review.md) | draft; spec only (no code); depends on maker-family: exact-head PR design verdicts that never carry and advisory DEEP pre-PR reviews. |
-| [Plugin token budget](token-budget.md) | draft; baseline measured 08/12/2026; targets open |
+| [Plugin token budget](token-budget.md) | draft; baseline measured 08/12/2026; targets set (baseline plus 10%) |

@@ -24,10 +24,10 @@ The following pull requests have merged into `origin/main` since v0.3.7:
 | 472 | Replace real install names with synthetic ones (`claudealt`, `claudelite`, `codexalt`, `codexspare`) and enforce with `check-references.py` using SHA-256 digests. |
 | 473 | Design specification for one decision matrix (`docs/specs/decision-matrix.md`): unified resolver, catalog, and per-user configuration for helper, model, and effort choices. |
 | 475 | Add a worked assignment matrix example (`docs/assignment-matrix-example.md`) and link it from the README. |
-
 | 476 | Record this release scope (`docs/specs/release-0.4.0.md`). |
+| 477 | Use the declared hook timeout in the update-check startup test. |
 | 478 | Record the owner's answers Q1 to Q9 in the decision matrix spec. |
-| 481 | Stop test fixtures from shadowing standard-library modules. |
+| 481 | Stop installed packages from shadowing the test fixtures, and isolate `tests/test_run_env.py` from the host configuration. |
 | 482 | Measure the token baseline for Pillar C (`docs/specs/token-budget.md`). |
 | 483 | Review rounds first slice spec (`docs/specs/review-rounds.md`), with maker family and design review split into draft specs of their own (Pillar D). |
 
@@ -140,7 +140,7 @@ Three lanes run in parallel, within the delegation slots; heavy test runs still 
 | 2. Pillars B and C | B1 gap table `docs/specs/vibe-coding-lessons.md`; B2 onward one small pull request per adopted gap; C `tests/test_token_budget.py` with the ceilings | B2 on B1; C on nothing |
 | 3. Pillar D | D2 the Reviews rule text in `CLAUDE.md`; D3 the first-slice code with its tests and help | D2 on the owner's approval of its wording; D3 on D2 and A2 |
 
-The owner's part: approve the D2 wording, run the Pillar A migration rehearsal and fill its verification table, and give the go to tag.
+The owner's part: approve the `CLAUDE.md` "Reviews" wording of A2 (Q7) and of D2, run the Pillar A migration rehearsal and fill its verification table, and give the go to tag.
 
 ## Release gate
 
@@ -159,8 +159,8 @@ Must be completely satisfied on the exact default-branch release commit before t
 - [ ] **README checklist:** Run the explicit README checklist of `plugin-packaging` (`references/readme.md` and `readme_check.py`) on the release branch; resolve each finding in the release PR or record why not in the release proposal, list the owner decisions the checklist leaves open in the proposal, and rerun the full checklist on the exact default-branch release commit (`skills/versioning/SKILL.md:25–26`).
 - [ ] **Full test suite in CI:** `python3 -m unittest discover -s tests` passes completely on the exact default-branch commit (`skills/versioning/SKILL.md:40`, [CLAUDE.md](../../CLAUDE.md) "Checks before committing").
 - [ ] **Flaky test resolution:** Known flaky tests fixed or quarantined under an explicit owner decision:
-  - `update_check` hook test timing out at 3 s on CI.
-  - `test_run_env` process/environment isolation bug.
+  - `update_check` hook test timing out at 3 s on CI (fix merged in pull request 477; confirm on CI).
+  - `test_run_env` process/environment isolation bug (fix merged in pull request 481; confirm on CI).
 - [ ] **Prose review:** Run `/writing-for-agents` and `skills/versioning/SKILL.md` over every skill, documentation file, and diagram source.
 - [ ] **Drift review:** Complete the drift review table below, checking every surface listed in [CLAUDE.md](../../CLAUDE.md) "Versions" (its paragraph on docs that describe the product) for every pull request merged into 0.4.0.
 - [ ] **Course check:** Run `/advisor goal` in place of the retired `navigator` agent against confirmed anchors (`Outcome` and criteria in `## Work tracking`, Spec Kit specs, and release criteria) to verify the branch is on course with zero unapproved drift (`docs/specs/advisor-goal-and-verify.md`).
@@ -217,7 +217,7 @@ The drift walk is pending (to be checked at release for every pull request merge
   - Q6: Resolved by part D2 (one cohort source per row, highest class first, no averages or pairwise comparisons).
   - Q7: `CLAUDE.md` wording approved with pull request 2.
   - Q8: Decision matrix ships in 0.4.0 together with `advisor.goal` (`docs/specs/decision-matrix.md` §O, `docs/specs/advisor-goal-and-verify.md`).
-- 08/12/2026: Token cost: first measure the baseline across session start and standard tasks on Claude Code, Codex, and Antigravity, then set owner targets in `docs/specs/token-budget.md`.
+- 08/12/2026: Token cost: first measure the baseline across session start and standard tasks on Claude Code, Codex, and Antigravity, then set targets in `docs/specs/token-budget.md` (settled by O2 below).
 
 - 08/12/2026, answering the open questions: O1, the coordinator takes Anthropic's own published Claude Code best-practices documentation and engineering posts as Pillar B's source; O2, each token ceiling is the baseline plus 10%; O3, no scope freeze date, the release ships when every pillar is complete; O4, Pillar D ships in 0.4.0 and holds the release.
 
