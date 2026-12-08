@@ -1,6 +1,6 @@
 # Review and merge throughput for 0.4.0
 
-Status: design only. The owner included this work in 0.4.0 and settled Q1–Q7 on 09/12/2026. Implementation and release evidence are pending. These decisions do not authorize a change to any user's repository.
+Status: accepted; the owner included this work in 0.4.0 and settled Q1–Q7 on 09/12/2026. Implementation and release evidence are pending. These decisions do not authorize a change to any user's repository.
 
 ## Scope and evidence
 
