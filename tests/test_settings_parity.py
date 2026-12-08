@@ -1,5 +1,6 @@
 """Legacy parity of scripts/settings.py against the frozen baseline readers (docs/specs/settings-file.md part 8.3
 item 1), and the legacy-only test of part 5."""
+# select-tests: reads tests/fixtures/settings/
 import datetime
 import importlib.util
 import json
@@ -30,7 +31,7 @@ for path in sorted(BASELINE.glob("baseline_*.py")):
     BASE[path.stem[len("baseline_"):]] = module
 
 ENV = ("ORCHESTRATION_HOST_CONFIG", "FNL_DELEGATION_MODE", "FNL_ROUTING", "FNL_AUTO_GATE", "FNL_LOAD_GUARD",
-       "FNL_AGENT_SNAPSHOT", "FNL_PROGRESS")
+       "FNL_AGENT_SNAPSHOT", "FNL_PROGRESS", "FNL_QUOTA_PROBE", "FNL_SHARED_SANDBOX")
 
 
 def outcome(call):
@@ -95,6 +96,19 @@ class LegacyParity(TemporaryRoot):
             ("compaction stop", lambda: b["compact_stop_hook"].limit_bytes(text), lambda: settings.compaction_stop(snap)),
             ("setup features", lambda: b["setup_features"].declined(), lambda: settings.setup_features(snap)),
             ("instruction check", lambda: b["checkup"].instruction_consent(text), lambda: settings.instruction_check(snap)),
+            ("quota inventory", lambda: b["quota_probe"].canonical_config(inventory=True),
+             lambda: settings.quota_probe(snap, inventory=True)),
+            ("quota inventory strict", lambda: b["quota_probe"].canonical_config(inventory=True, strict=True),
+             lambda: settings.quota_probe(snap, inventory=True, strict=True)),
+            ("quota executable strict", lambda: b["quota_probe"].canonical_config(strict=True),
+             lambda: settings.quota_probe(snap, strict=True)),
+            ("quota executable", b["quota_probe"].config, lambda: settings.quota_config(snap)),
+            ("quota floors", b["quota_probe"].weekly_floors, lambda: settings.weekly_floors(snap)),
+            ("sandbox", b["sandbox_policy"].configuration, lambda: settings.sandbox(snap)),
+            ("afk", b["afk"].read_settings, lambda: settings.afk(snap)),
+        ] + [
+            (f"delegate environment {family}", lambda f=family: b["delegate_env"].parse_section(text, f),
+             lambda f=family: settings.delegate_environment(f, snap)) for family in settings.FAMILIES
         ]
 
     def provenance(self, text):

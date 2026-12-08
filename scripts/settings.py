@@ -1236,7 +1236,7 @@ def _legacy_afk(text):
             value = int(value)
         elif key == 'Hosts':
             hosts = value.split(', ')
-            if len(hosts) != len(set(hosts)) or not set(hosts) <= AFK_HOSTS:
+            if len(hosts) != len(set(hosts)) or not set(hosts).issubset(AFK_HOSTS):
                 raise ValueError('afk setup has invalid hosts')
         result[key] = value
     return result, notices
@@ -1999,8 +1999,9 @@ def _convert_posting(text, lines, today):
         raise _CannotConvert("views")
     if lines and not strict:
         raise _CannotConvert("rejected")
+    visible = _legacy_review_section(text, "Review posting") or []
     return {match[1]: {"state": match[2], "checked": match[3]}
-            for line in lines if (match := _POSTING_ROW.fullmatch(line))}
+            for line in visible if (match := _POSTING_ROW.fullmatch(line))}
 
 
 def _convert_reviews(text, lines, today):

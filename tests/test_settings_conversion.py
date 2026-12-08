@@ -1,9 +1,13 @@
 """Dark-reader conversion proofs (settings-file.md parts 8.1 and 8.3)."""
+from contextlib import ExitStack, nullcontext
 import datetime
 import json
 import os
+import sys
+from types import SimpleNamespace
 from unittest import mock
 
+# select-tests: reads tests/fixtures/settings/
 from tests import test_settings_parity as legacy
 
 settings = legacy.settings
@@ -114,3 +118,168 @@ class Conversion(legacy.TemporaryRoot):
                     snap = settings.load(TODAY)
                 self.assertEqual(settings.state("project_progress", snap), "settings")
                 self.assertEqual(settings.project_progress(snap), {})
+
+    def fixtures(self):
+        for folder in ("legacy", "conversion"):
+            for path in sorted((legacy.FIXTURES / folder).glob("*.md")):
+                yield folder, path.stem, path.read_bytes()
+
+    def install(self, stored, host):
+        self.host(host.decode())
+        path = self.root / "settings.json"
+        path.write_bytes(stored)
+        os.chmod(path, 0o600)
+        return path
+
+    def reader_answers(self, *, converted=False):
+        with mock.patch.object(settings, "_TEST_JSON_PATH", converted):
+            views = legacy.LegacyParity.views(self, TODAY)
+        return {name: legacy.outcome(new if converted else old) for name, old, new in views}
+
+    @staticmethod
+    def semantic_answer(name, outcome):
+        kind, value = outcome
+        if kind != "value":
+            return outcome
+        if name in ("review settings", "heavy limits", "load guard reading"):
+            return kind, value[0]  # provenance is asserted separately
+        if name == "project progress":
+            return kind, value is not None  # enabled() and collect() do not consume the "Project progress" entry
+        return outcome
+
+    def test_every_convertible_fixture_keeps_its_answers(self):
+        converted = set()
+        # A readable host with no moved sections is the older reader's reference, not a missing file.
+        self.host("# Host\n")
+        old_defaults = self.reader_answers()
+        for word, value in {"fallback": False, "auto-merge": False, "posting": {}, "quota executable": {},
+                            "sandbox": None, "heavy gate": (False, []), "load guard": None,
+                            "snapshot dashboard": False, "snapshot pause": False, "compaction stop": None,
+                            "instruction check": False, "project progress": {},
+                            "delegation gate": {"auto_gate": "off", "delegation_mode": "suggest"}}.items():
+            self.assertEqual(old_defaults[word], ("value", value))
+        self.assertEqual(old_defaults["afk"], ("raises", ValueError))
+        for family in settings.FAMILIES:
+            self.assertEqual(old_defaults[f"delegate environment {family}"], ("value", ([], False)))
+        for folder, name, raw in self.fixtures():
+            with self.subTest(folder=folder, fixture=name):
+                self.host(raw.decode())
+                before = self.reader_answers()
+                original_provenance = legacy.LegacyParity.provenance(self, raw.decode())
+                try:
+                    stored, host = self.convert(raw)
+                except ValueError as error:
+                    for line in str(error).splitlines():
+                        self.assertRegex(line, r"^not converted: [a-z_]+ (rejected|ambiguous|views|size)$")
+                    self.assertEqual((self.root / "host.md").read_bytes(), raw)
+                    self.assertFalse((self.root / "settings.json").exists())
+                    self.assertEqual(self.reader_answers(), before)
+                    continue
+                converted.add(name)
+                path = self.install(stored, host)
+                try:
+                    self.assertTrue(settings.has_marker(host.decode()))
+                    headings = {line.rstrip() for line in host.decode().splitlines()}
+                    self.assertFalse(headings.intersection(h for group in settings.AREAS.values() for h in group))
+                    answers = self.reader_answers(converted=True)
+                    for view in before:
+                        with self.subTest(view=view):
+                            self.assertEqual(self.semantic_answer(view, before[view]),
+                                             self.semantic_answer(view, answers[view]))
+                    with mock.patch.object(settings, "_TEST_JSON_PATH", True):
+                        snap = settings.load(TODAY)
+                    for (area, key), original in original_provenance.items():
+                        with self.subTest(provenance=key):
+                            expected = "machine settings" if original.startswith("host config line ") else original
+                            self.assertEqual(settings.provenance(area, key, snap), expected)
+                    self.assertEqual(self.reader_answers(), old_defaults)
+                finally:
+                    path.unlink()
+        expected = {"template", "progress_on", "progress_absent_line", "prose_only", "fix_now_1001",
+                    "heavy_commands_65", "afk_retired", "afk_defaults", "quota_inventory", "sandbox",
+                    "delegate_valid", "delegate_legacy_state"}
+        self.assertEqual(expected - converted, set())
+
+    def test_afk_digest_and_ordered_notices(self):
+        frozen = legacy.BASE["afk"]
+        for name in ("afk_retired", "afk_defaults", "afk_invalid"):
+            with self.subTest(fixture=name):
+                raw = self.fixture(name, "conversion")
+                self.host(raw.decode())
+                if name == "afk_invalid":
+                    snap = settings.load(TODAY)
+                    self.assertEqual(legacy.outcome(frozen.read_settings), legacy.outcome(lambda: settings.afk(snap)))
+                    with self.assertRaisesRegex(ValueError, "^not converted: afk rejected$"):
+                        self.convert(raw)
+                    continue
+                old, notices = frozen.read_settings()
+                self.assertEqual(len(notices), 2)
+                path = self.install(*self.convert(raw))
+                try:
+                    with mock.patch.object(settings, "_TEST_JSON_PATH", True):
+                        new, actual_notices = settings.afk(settings.load(TODAY))
+                    self.assertEqual(frozen.digest(new), frozen.digest(old))
+                    self.assertEqual(actual_notices, notices)
+                finally:
+                    path.unlink()
+
+    def test_canonical_values_ignore_runtime_overrides(self):
+        raw = self.fixture("template")
+        self.host(raw.decode())
+        external = self.home / "external.md"
+        external.write_text("## Delegation mode\nmanual\n")
+        canonical = self.convert(raw)
+        with mock.patch.dict(os.environ, {"ORCHESTRATION_HOST_CONFIG": str(external), "FNL_DELEGATION_MODE": "suggest",
+                                         "FNL_AUTO_GATE": "off", "FNL_LOAD_GUARD": "off", "FNL_PROGRESS": "off",
+                                         "FNL_AGENT_SNAPSHOT": "off", "FNL_QUOTA_PROBE": "off"}):
+            self.assertEqual(self.convert(raw), canonical)
+            self.install(*canonical)
+            with mock.patch.object(settings, "_TEST_JSON_PATH", True):
+                snap = settings.load(TODAY)
+                self.assertEqual(settings.delegation(snap)["delegation_mode"], "suggest")
+                self.assertEqual(settings.delegation(snap)["auto_gate"], "off")
+                self.assertEqual(settings.delegation_canonical(snap)["delegation_mode"], "auto")
+        with mock.patch.object(settings, "_TEST_JSON_PATH", True):
+            snap = settings.load(TODAY)
+            self.assertEqual(settings.delegation(snap)["delegation_mode"], "auto")
+            self.assertEqual(settings.delegation(snap)["auto_gate"], "on")
+
+    def test_quota_live_evidence_keeps_unconfirmed_installs_visible(self):
+        frozen = legacy.BASE["quota_probe"]
+        raw = self.fixture("quota_inventory", "conversion")
+        self.host(raw.decode())
+        now = datetime.datetime(2026, 12, 8, tzinfo=datetime.timezone.utc)
+        with ExitStack() as stack:
+            # Isolate evidence's config consumer from the cache and executable checks. No program runs.
+            for name, func in {"state_folder": lambda **_: nullcontext(None), "read_cache": lambda *_, **__: {},
+                               "read_json": lambda *_: {}, "limit_markers": lambda *_: {},
+                               "program_change": lambda *_: None}.items():
+                stack.enter_context(mock.patch.object(frozen, name, func, create=True))
+            before = frozen.live_evidence(now)
+            self.install(*self.convert(raw))
+            with mock.patch.object(settings, "_TEST_JSON_PATH", True):
+                snap = settings.load(TODAY)
+            stack.enter_context(mock.patch.object(frozen, "canonical_config",
+                                                  lambda **kwargs: settings.quota_probe(snap, **kwargs)))
+            stack.enter_context(mock.patch.object(frozen, "config", lambda: settings.quota_config(snap)))
+            after = frozen.live_evidence(now)
+        self.assertEqual(before["configs"], after["configs"])
+        self.assertEqual(after["configs"]["claude"], {"configs": {"claudealt": "/synthetic/claude"}})
+        self.assertEqual(before["refused"], {"claude", "agy"})
+        self.assertEqual(before["refused"], after["refused"])
+
+    def test_doctor_project_tracking_has_no_progress_warning_for_either_on_form(self):
+        frozen = legacy.BASE["checkup"]
+        baseline = legacy.BASE["project_progress"]
+        pp = SimpleNamespace(host_section=baseline.host_section,
+                             repository_settings=lambda *_: {},
+                             store=SimpleNamespace(settings_state=lambda *_: ("unset", {})))
+        with mock.patch.dict(sys.modules, {"project_progress": pp}):
+            for name in ("progress_on", "progress_absent_line"):
+                with self.subTest(fixture=name):
+                    raw = self.fixture(name)
+                    stored, host = self.convert(raw)
+                    original = frozen.project_tracking(raw.decode(), self.home)
+                    self.assertEqual(original, [])
+                    self.assertEqual(frozen.project_tracking(host.decode(), self.home), original)
+                    self.assertTrue(json.loads(stored)["project_progress"]["enabled"])
