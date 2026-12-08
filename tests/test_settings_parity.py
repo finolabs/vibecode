@@ -131,7 +131,7 @@ class LegacyParity(TemporaryRoot):
                 self.assertEqual(settings.provenance(area, key, snap), expected)
 
     def test_every_fixture_every_view(self):
-        fixtures = sorted((FIXTURES / "legacy").glob("*.md"))
+        fixtures = sorted(FIXTURES.glob("*/*.md"))
         self.assertGreaterEqual(len(fixtures), 50)
         for path in fixtures:
             self.host(path.read_text())
