@@ -1,0 +1,199 @@
+"""Legacy parity of scripts/settings.py against the frozen baseline readers (docs/specs/settings-file.md part 8.3
+item 1), and the legacy-only test of part 5."""
+import datetime
+import importlib.util
+import json
+import os
+import pwd
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "tests" / "fixtures" / "settings"
+BASELINE = FIXTURES / "baseline"
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(BASELINE))
+import data_root  # noqa: E402
+import settings  # noqa: E402
+
+BASE = {}
+for path in sorted(BASELINE.glob("baseline_*.py")):
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[path.stem] = module
+    spec.loader.exec_module(module)
+    BASE[path.stem[len("baseline_"):]] = module
+
+ENV = ("ORCHESTRATION_HOST_CONFIG", "FNL_DELEGATION_MODE", "FNL_ROUTING", "FNL_AUTO_GATE", "FNL_LOAD_GUARD",
+       "FNL_AGENT_SNAPSHOT", "FNL_PROGRESS")
+
+
+def outcome(call):
+    try:
+        return "value", call()
+    except Exception as error:  # the exception class is part of the answer
+        return "raises", type(error)
+
+
+class TemporaryRoot(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        patcher = mock.patch.object(pwd, "getpwuid", lambda uid: SimpleNamespace(pw_dir=str(self.home)))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        env = mock.patch.dict(os.environ, {})
+        env.start()
+        self.addCleanup(env.stop)
+        for name in ENV:
+            os.environ.pop(name, None)
+        self.root = self.home / ".finolabs" / "vibecode"
+        self.root.mkdir(parents=True, mode=0o700)
+        os.chmod(self.home / ".finolabs", 0o700)
+
+    def host(self, text):
+        path = self.root / "host.md"
+        path.write_text(text)
+        os.chmod(path, 0o600)
+
+
+class LegacyParity(TemporaryRoot):
+    def views(self, today):
+        b = BASE
+        text = b["review_limits"].host_text()
+        snap = settings.load()
+        return [
+            ("delegation", lambda: b["mode"].effective(), lambda: settings.delegation(snap)),
+            ("delegation details", lambda: b["mode"].effective(details=True),
+             lambda: settings.delegation(snap, details=True)),
+            ("delegation gate", lambda: b["mode"].effective(keys=["auto_gate", "delegation_mode"], gate_opt_in=True),
+             lambda: settings.delegation(snap, keys=["auto_gate", "delegation_mode"], gate_opt_in=True)),
+            ("review settings", lambda: b["review_limits"].review_settings(text), lambda: settings.review_settings(snap)),
+            ("rework limit", lambda: b["review_limits"].rework_limit(text), lambda: settings.rework_limit(snap)),
+            ("fix-now cap", lambda: b["review_limits"].fix_now_cap(text), lambda: settings.fix_now_cap(snap)),
+            ("fallback", lambda: b["review_config"].security_fallback(text, today),
+             lambda: settings.security_fallback(snap, today)),
+            ("auto-merge", lambda: b["review_config"].auto_merge(text, today), lambda: settings.auto_merge(snap, today)),
+            ("posting", lambda: b["review_config"].read_posting(text, today), lambda: settings.review_posting(snap, today)),
+            ("families", lambda: b["review_config"].machine_families(text), lambda: settings.agents(snap)),
+            ("coordinator", lambda: b["run_choice"].coordinator(text), lambda: settings.coordinator(snap)),
+            ("reach", lambda: b["run_choice"].unreachable(text), lambda: settings.reach(snap)),
+            ("reach own", lambda: b["run_choice"].unreachable(text, "claude"), lambda: settings.reach(snap, "claude")),
+            ("heavy limits", lambda: b["host_limits"].heavy_limits(text), lambda: settings.heavy_limits(snap)),
+            ("heavy gate", lambda: b["heavy_gate_hook"].gate_on(), lambda: settings.heavy_gate(snap)),
+            ("load guard reading", lambda: b["load_guard_config"].reading(text), lambda: settings.load_guard_reading(snap)),
+            ("load guard", lambda: b["load_guard_config"].configuration(), lambda: settings.load_guard(snap)),
+            ("snapshot dashboard", lambda: b["agent_processes"].enabled(), lambda: settings.agent_snapshot("dashboard", snap)),
+            ("snapshot pause", lambda: b["pause"].host_section_on(), lambda: settings.agent_snapshot("pause", snap)),
+            ("project progress", lambda: b["project_progress"].config(), lambda: settings.project_progress(snap)),
+            ("compaction stop", lambda: b["compact_stop_hook"].limit_bytes(text), lambda: settings.compaction_stop(snap)),
+            ("setup features", lambda: b["setup_features"].declined(), lambda: settings.setup_features(snap)),
+            ("instruction check", lambda: b["checkup"].instruction_consent(text), lambda: settings.instruction_check(snap)),
+        ]
+
+    def provenance(self, text):
+        values, lines = BASE["review_limits"].review_settings(text)
+        heavy, heavy_lines = BASE["host_limits"].heavy_limits(text)
+        expected = {("reviews", key): lines.get(key) for key in values}
+        expected.update({("heavy_jobs", key): heavy_lines.get(key) for key in heavy})
+        expected[("heavy_jobs", "Load guard")] = BASE["load_guard_config"].reading(text)[1]
+        return {key: f"host config line {line}" if line else "built-in default" for key, line in expected.items()}
+
+    def compare(self, label):
+        today = datetime.date.today()
+        for view, old, new in self.views(today):
+            with self.subTest(fixture=label, view=view):
+                self.assertEqual(outcome(old), outcome(new))
+        text = BASE["review_limits"].host_text()
+        snap = settings.load()
+        for (area, key), expected in self.provenance(text).items():
+            with self.subTest(fixture=label, provenance=key):
+                self.assertEqual(settings.provenance(area, key, snap), expected)
+
+    def test_every_fixture_every_view(self):
+        fixtures = sorted((FIXTURES / "legacy").glob("*.md"))
+        self.assertGreaterEqual(len(fixtures), 50)
+        for path in fixtures:
+            self.host(path.read_text())
+            self.compare(path.stem)
+
+    def test_missing_host_file(self):
+        self.compare("no host.md")
+
+    def test_environment_overrides(self):
+        self.host((FIXTURES / "legacy" / "template.md").read_text())
+        for name, value in (("FNL_DELEGATION_MODE", "manual"), ("FNL_ROUTING", "on"), ("FNL_AUTO_GATE", "off"),
+                            ("FNL_LOAD_GUARD", "off"), ("FNL_AGENT_SNAPSHOT", "off"), ("FNL_PROGRESS", "off"),
+                            ("FNL_DELEGATION_MODE", "bogus")):
+            with mock.patch.dict(os.environ, {name: value}):
+                self.compare(name)
+
+    def test_separate_override_file(self):
+        self.host((FIXTURES / "legacy" / "template.md").read_text())
+        other = self.home / "other.md"
+        other.write_text("## Delegation mode\n\nmanual\n\n## Auto gate\n\noff\n")
+        with mock.patch.dict(os.environ, {"ORCHESTRATION_HOST_CONFIG": str(other)}):
+            self.compare("separate override")
+            self.assertEqual(settings.delegation()["delegation_mode"], "manual")
+            self.assertEqual(settings.delegation_canonical()["delegation_mode"], "auto")
+            self.assertEqual(settings.delegation()["auto_gate"], "on")
+
+    def test_every_area_is_legacy_or_none(self):
+        self.host((FIXTURES / "legacy" / "absent_sections.md").read_text())
+        snap = settings.load()
+        self.assertEqual(snap.state("reviews"), "legacy")
+        self.assertEqual({snap.state(area) for area in settings.AREAS if area != "reviews"}, {"none"})
+
+
+class LegacyOnly(TemporaryRoot):
+    """Part 5: a valid settings file beside a host.md that says otherwise is never opened."""
+
+    def test_valid_file_is_never_opened(self):
+        self.host((FIXTURES / "legacy" / "template.md").read_text())
+        stored = {"schema": 1, "converted": "2026-12-01",
+                  "delegation": {"mode": "manual", "routing": "on", "auto_gate": "off"},
+                  "reviews": {"rework_limit": 4, "fix_now_cap": 1,
+                              "auto_merge": {"value": "off", "date": "2026-12-01"}},
+                  "heavy_jobs": {"gate": {"enabled": False}, "load_guard": {"enabled": False}},
+                  "agent_snapshot": {"enabled": False}, "project_progress": {"enabled": True},
+                  "compaction_stop": {"enabled": False}, "instruction_check": {"enabled": False}}
+        path = self.root / "settings.json"
+        path.write_text(json.dumps(stored))
+        os.chmod(path, 0o600)
+        settings.check(path.read_bytes(), os.stat(path))  # the file itself is valid
+        opened = []
+        real_open = os.open
+
+        def watch(name, *args, **kwargs):
+            if os.path.basename(str(name)) == "settings.json":
+                opened.append(name)
+            return real_open(name, *args, **kwargs)
+
+        with mock.patch.object(os, "open", watch), \
+                mock.patch.object(data_root, "read_settings_file", side_effect=AssertionError("opened")):
+            snap = settings.load()
+            today = datetime.date.today()
+            self.assertTrue(snap.converted)
+            self.assertEqual({snap.state(area) for area in settings.AREAS}, {"legacy", "none"})
+            self.assertEqual(settings.delegation(snap)["delegation_mode"], "auto")
+            self.assertEqual(settings.rework_limit(snap), 3)
+            self.assertTrue(settings.auto_merge(snap, today))
+            self.assertEqual(settings.heavy_gate(snap), (True, [["make", "test"]]))
+            self.assertIsNotNone(settings.load_guard(snap))
+            self.assertTrue(settings.agent_snapshot("dashboard", snap))
+            self.assertIsNone(settings.project_progress(snap))
+            self.assertEqual(settings.compaction_stop(snap), 400000)
+            self.assertTrue(settings.instruction_check(snap))
+            for line in settings.show(snap):
+                self.assertRegex(line, r"^[a-z_]+ source=(legacy|none)$")
+        self.assertEqual(opened, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
