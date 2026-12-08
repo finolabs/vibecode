@@ -17,7 +17,7 @@ from unittest import mock
 
 LEDGER = Path(__file__).resolve().parent.parent / "skills/delegate/scripts/ledger.py"
 START = ["start", "--project", "demo", "--task", "add parser", "--kind", "implement",
-         "--grade", "medium", "--agent", "codex", "--model", "m1", "--budget", "40"]
+         "--grade", "medium", "--agent", "codex", "--model", "m1", "--budget", "40", "--level", "2"]
 
 
 # FNL_WORKTREE_CLEAN=manual keeps start and finish from spawning a detached cleaner that writes into the
@@ -182,7 +182,8 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertFalse(self.path.exists())
 
-    def test_missing_mode_script_fails_open(self):
+    def test_missing_route_script_refuses_before_write(self):
+        """The 08/12/2026 owner decision (routing from code) requires a routing result before any write."""
         self.set_mode("manual")
         scripts = Path(self.dir.name) / "scripts"
         scripts.mkdir()
@@ -190,8 +191,11 @@ class LedgerTest(unittest.TestCase):
             shutil.copy(LEDGER.parent / name, scripts / name)
         result = subprocess.run([sys.executable, "-I", str(scripts / "ledger.py"), *START],
                                 capture_output=True, text=True, env=self.env)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(self.records()), 1)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "ledger: refused: routing query failed; rerun route_pick.py before dispatching\n")
+        self.assertFalse(self.path.exists())
+        self.assertFalse((self.path.parent / "state").exists())
 
     def test_the_five_grades_are_accepted_and_an_ultra_hard_run_is_summarised(self):
         ids = {}
@@ -215,6 +219,7 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(rec["route_by"], "table")
 
     def test_start_prints_the_run_label_on_stderr_and_only_the_id_on_stdout(self):
+        from tests.test_review_route import host
         for agent, model, runner in (("codex", "gpt-6.1-sol", "codex sol"), ("claude", "claude-opus-5-5", "claude opus"),
                                      ("antigravity", "gemini-3-flash", "agy flash"), ("subagent", "sonnet", "claude sonnet"),
                                      ("antigravity", "gemini-3.8-flash-high", "agy flash"),
@@ -222,9 +227,12 @@ class LedgerTest(unittest.TestCase):
                                      ("antigravity", "claude-opus-5-5-low", "agy opus"),
                                      ("claude", "claude-sonnet-5-5-xhigh", "claude sonnet"),
                                      ("codex", None, "codex")):
+            family = "claude" if agent == "subagent" else agent
+            (self.path.parent / "host.md").write_text(host(present=(family,)))
             argv = ["start", "--project", "demo", "--task", "PR 7  code review", "--kind", "review", "--grade", "easy",
+                    "--author", "codex" if family == "claude" else "claude",
                     "--coordinator", "claude", "--agent", agent, "--reason", "routing", "--route-by", "table",
-                    "--budget", "5"] + (["--model", model] if model else [])
+                    "--budget", "5", "--level", "1"] + (["--model", model] if model else [])
             result = self.run_ledger(*argv)
             self.assertRegex(result.stdout, r"^d\d{8}-\d{6}-[0-9a-f]{4}\n$")
             self.assertEqual(result.stderr, "label: %s: demo PR 7 code review\n" % runner)
@@ -289,8 +297,7 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(finish["log_scan"], "not_scanned")
 
     def test_review_dispatch_cannot_claim_implementation_head(self):
-        args = ["review" if a == "implement" else a for a in START]
-        dispatch_id = self.run_ledger(*args).stdout.strip()
+        dispatch_id = self.start_kind("review")
         self.run_ledger("finish", dispatch_id, "--outcome", "accepted", "--head", "a" * 40,
                         "--accept-unverified", "--reason", "Head binding fixture")
         finish = self.records()[-1]
@@ -309,7 +316,12 @@ class LedgerTest(unittest.TestCase):
     REVIEW_URL = "https://github.com/example-org/demo-app/pull/12#issuecomment-345678"
 
     def start_kind(self, kind):
-        return self.run_ledger(*[kind if a == "implement" else a for a in START]).stdout.strip()
+        args = [kind if a == "implement" else a for a in START]
+        if kind == "review":
+            from tests.test_route_pick import MACHINE
+            (self.path.parent / "host.md").write_text(MACHINE)
+            args += ["--author", "claude"]
+        return self.run_ledger(*args).stdout.strip()
 
     def test_a_task_label_with_unicode_line_separators_still_finishes(self):
         # Round 17 of PR 418: a raw U+2028, U+2029 or U+0085 in a label stays inside its one record.
@@ -621,13 +633,118 @@ class LedgerTest(unittest.TestCase):
     # The routing query's record: --install, --work-type, --level and pick_rank.
 
     def write_matrix_host(self):
-        from tests.test_route_pick import host
-        (self.path.parent / "host.md").write_text(host())
+        from tests.test_route_pick import host, MATRIX
+        matrix = MATRIX.replace("works on image-generation, transcription, frontend",
+                                "works on image-generation, transcription, frontend; roles code-review")
+        (self.path.parent / "host.md").write_text(host(matrix))
 
-    def start_picked(self, agent, model, *extra):
+    def start_picked(self, agent, model, *extra, check=True):
         argv = ["start", "--project", "demo", "--task", "add page", "--kind", "implement", "--grade", "hard",
                 "--agent", agent, "--model", model, "--budget", "30", "--work-type", "frontend", "--level", "3", *extra]
-        return self.run_ledger(*argv)
+        return self.run_ledger(*argv, check=check)
+
+    def test_every_kind_requires_a_level(self):
+        base = START[:-2]
+        for kind in ("implement", "review", "advise", "committee"):
+            argv = [kind if arg == "implement" else arg for arg in base]
+            with self.subTest(kind=kind):
+                result = self.run_ledger(*argv, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("--level", result.stderr)
+        self.assertFalse(self.path.exists())
+
+    def test_user_choice_cannot_override_a_routed_model(self):
+        self.write_matrix_host()
+        result = self.run_ledger(*START, "--level", "1", "--agent", "claude",
+                                 "--model", "claude-fable-5", "--reason", "user-choice", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(len(result.stderr.splitlines()), 1)
+        self.assertRegex(result.stderr, r"claude claude-")
+        self.assertFalse(self.path.exists())
+
+    def test_a_usable_matrix_with_no_eligible_runner_does_not_allow_a_start(self):
+        self.write_matrix_host()
+        result = self.run_ledger(*START, "--level", "3", "--work-type", "video", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no eligible", result.stderr)
+        self.assertFalse(self.path.exists())
+
+    def test_review_without_an_explicit_pick_kind_still_routes(self):
+        self.write_matrix_host()
+        argv = ["review" if arg == "implement" else arg for arg in START]
+        result = self.run_ledger(*argv, "--level", "3", "--author", "claude",
+                                 "--model", "gpt-6.2-sol", check=False)
+        self.assertEqual(result.returncode, 0)
+        record = self.records()[-1]
+        self.assertEqual(record.get("pick_query", {}).get("kind"), "code-review")
+
+    def test_review_requires_an_author_and_the_routed_family(self):
+        self.write_matrix_host()
+        for agent, model, authors in (("codex", "gpt-6.2-sol", []),
+                                     ("claude", "claude-sonnet-5-5", ["--author", "antigravity"])):
+            with self.subTest(agent=agent):
+                result = self.run_ledger(*START, "--kind", "review", "--level", "3", "--agent", agent,
+                                         "--model", model, *authors, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("assigned this review to codex" if authors else "requires --author", result.stderr)
+                self.assertFalse(self.path.exists())
+
+    def test_an_invalid_matrix_refuses_without_writing(self):
+        (self.path.parent / "host.md").write_text("## Assignment matrix\n- broken row\n")
+        result = self.run_ledger(*START, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.path.exists())
+
+    def test_requested_review_kind_controls_fallback_and_pick(self):
+        self.write_matrix_host()
+        args = [*START, "--kind", "review", "--author", "claude", "--level", "3", "--model", "gpt-6.2-sol"]
+        for extra in (["--pick-kind", "docs-review"], ["--review-kind", "security"],
+                      ["--review-kind", "docs", "--pick-kind", "docs-review"]):
+            with self.subTest(extra=extra):
+                result = self.run_ledger(*args, *extra, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(self.path.exists())
+        self.run_ledger(*args, "--review-kind", "docs")
+        query = self.records()[-1]["pick_query"]
+        self.assertEqual((query["review_kind"], query["kind"]), ("docs", "code-review"))
+
+    def test_a_higher_model_review_binds_the_install_and_model_from_its_row(self):
+        from tests.test_route_pick import host
+        matrix = ("## Assignment matrix\n- Consent: yes (2026-11-09)\n- Judge: host\n"
+                  "- claude: levels 1-5\n- claudealt: levels 1-5; model claude-fable-5; roles code-review\n"
+                  "- codex: levels 1-5\n")
+        (self.path.parent / "host.md").write_text(host(matrix))
+        args = [*START, "--kind", "review", "--author", "claude", "--author-model", "claude-opus-5-5",
+                "--level", "4", "--agent", "claude"]
+        for install, model in (("claude", "claude-fable-5"), ("claudealt", "claude-opus-5-5")):
+            failed = self.run_ledger(*args, "--install", install, "--model", model, check=False)
+            self.assertIn("differs from the assigned higher-model review", failed.stderr)
+            self.assertFalse(self.path.exists())
+        self.run_ledger(*args, "--install", "claudealt", "--model", "claude-fable-5")
+
+    def test_combined_review_uses_the_security_pick_only_when_the_rows_combine(self):
+        from tests.test_route_pick import host
+        matrix = ("## Assignment matrix\n- Consent: yes (2026-11-09)\n- Judge: host\n"
+                  "- codex: levels 1-5; roles code-review, security-review\n- claude: levels 1-5\n")
+        config = self.path.parent / "host.md"
+        config.write_text(host(matrix))
+        args = [*START, "--kind", "review", "--author", "antigravity", "--review-kind", "both",
+                "--model", "gpt-6.2-sol"]
+        self.run_ledger(*args)
+        self.assertEqual(self.records()[-1]["pick_query"]["kind"], "security-review")
+        config.write_text(host(matrix.replace(", security-review", "").replace(
+            "claude: levels 1-5", "claude: levels 1-5; roles security-review")))
+        refused = self.run_ledger(*args, check=False)
+        self.assertIn("need separate review dispatches", refused.stderr)
+        self.assertEqual(len(self.records()), 1)
+
+    def test_named_install_cannot_stand_in_for_a_different_agent_family(self):
+        self.write_matrix_host()
+        result = self.run_ledger(*START, "--level", "3", "--agent", "codex",
+                                 "--install", "claude", "--model", "claude-opus-5-5", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.path.exists())
 
     def test_pick_rank_one_records_fields_and_prints_no_warning(self):
         self.write_matrix_host()
@@ -639,14 +756,23 @@ class LedgerTest(unittest.TestCase):
         self.assertNotIn("install", rec)
 
     def test_install_is_compared_in_place_of_the_agent(self):
-        self.write_matrix_host()
-        result = self.start_picked("claude-session", "claude-opus-5-5", "--install", "claudealt")
-        self.assertEqual(result.stderr, "off the preferred order: rank 2\nlabel: claude opus: demo add page\n")
+        from tests.test_route_pick import MATRIX, host
+        (self.path.parent / "host.md").write_text(host(MATRIX.replace("levels 1-5; works on frontend, design",
+                                                                    "levels 1-5; works on design")))
+        self.start_picked("claude-session", "claude-opus-5-5", "--install", "claudealt")
         rec = self.records()[-1]
-        self.assertEqual((rec["agent"], rec["install"], rec["pick_rank"]), ("claude-session", "claudealt", 2))
-        other = self.start_picked("claude", "claude-sonnet-5-5", "--install", "claudealt")
-        self.assertEqual(other.stderr.splitlines()[0], "off the preferred set: model not listed for claudealt")
-        self.assertEqual(self.records()[-1]["pick_rank"], 0)
+        self.assertEqual((rec["agent"], rec["install"], rec["pick_rank"]), ("claude-session", "claudealt", 1))
+        other = self.start_picked("claude", "claude-sonnet-5-5", "--install", "claudealt", check=False)
+        self.assertNotEqual(other.returncode, 0)
+        self.assertIn("claudealt claude-opus-5-5", other.stderr)
+        self.assertEqual(len(self.records()), 1)
+
+    def test_later_survivor_records_rank_and_user_choice_reason(self):
+        self.write_matrix_host()
+        result = self.start_picked("codex", "gpt-6.2-sol", "--reason", "user-choice")
+        self.assertIn("off the preferred order: rank 2", result.stderr)
+        rec = self.records()[-1]
+        self.assertEqual((rec["pick_rank"], rec["reason"]), (2, "user-choice"))
 
     def test_a_codex_install_is_recorded(self):
         result = self.start_picked("codex", "gpt-5.5", "--install", "codexalt")
@@ -660,11 +786,14 @@ class LedgerTest(unittest.TestCase):
         from tests.test_route_pick import host
         (self.path.parent / "host.md").write_text(host(agy="no"))
         argv = ["start", "--project", "demo", "--task", "t", "--kind", "implement", "--grade", "easy", "--budget", "5",
-                "--agent", "antigravity", "--work-type", "transcription", "--level", "2", "--route-by", "table", "--reason", "routing"]
+                "--agent", "antigravity", "--model", "gemini-4-hydrogen-medium", "--work-type", "transcription",
+                "--level", "2"]
         self.run_ledger(*argv, "--coordinator", "codex")
         self.assertEqual(self.records()[-1]["pick_rank"], 2)
-        self.run_ledger(*argv, "--coordinator", "claude")
-        self.assertEqual(self.records()[-1]["pick_rank"], 0)
+        refused = self.run_ledger(*argv, "--coordinator", "claude", check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("unreachable from claude", refused.stderr)
+        self.assertEqual(len(self.records()), 1)
 
     def test_pick_rank_matches_the_printed_replacement_of_an_excluded_pin(self):
         from tests.test_route_pick import host
@@ -674,33 +803,29 @@ class LedgerTest(unittest.TestCase):
         result = self.start_picked("antigravity", "gemini-4-hydrogen-medium")
         self.assertNotIn("off the preferred", result.stderr)
         self.assertEqual(self.records()[-1]["pick_rank"], 1)
-        pinned = self.start_picked("antigravity", "gemini-4-argon-high")
-        self.assertIn("off the preferred set", pinned.stderr)
-        self.assertEqual(self.records()[-1]["pick_rank"], 0)
+        pinned = self.start_picked("antigravity", "gemini-4-argon-high", check=False)
+        self.assertNotEqual(pinned.returncode, 0)
+        self.assertIn("antigravity gemini-4-hydrogen-medium", pinned.stderr)
+        self.assertEqual(len(self.records()), 1)
 
-    def test_pick_rank_zero_warns_and_never_refuses(self):
-        self.write_matrix_host()
-        result = self.start_picked("antigravity", "gemini-3-flash")
-        self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stderr.splitlines()[0], "off the preferred set: antigravity not listed for frontend")
-        self.assertEqual(self.records()[-1]["pick_rank"], 0)
-        dropped = self.start_picked("codex", "m1", "--level", "5")
-        self.assertEqual(dropped.stderr.splitlines()[0], "off the preferred set: codex: level 5 outside 1-4")
-
-    def test_no_pick_rank_without_type_and_level_or_without_a_matrix(self):
+    def test_no_pick_rank_without_a_matrix(self):
         self.run_ledger(*START)
-        self.assertFalse({"install", "work_type", "level", "pick_rank"} & self.records()[-1].keys())
-        self.write_matrix_host()
-        self.run_ledger(*START, "--work-type", "frontend")
-        self.assertNotIn("pick_rank", self.records()[-1])
-        (self.path.parent / "host.md").unlink()
-        result = self.start_picked("claude", "m1")
-        self.assertEqual(result.stderr, "label: claude: demo add page\n")
         rec = self.records()[-1]
-        self.assertEqual((rec["work_type"], rec["level"]), ("frontend", 3))
+        self.assertEqual(rec["level"], 2)
+        self.assertEqual(rec["pick_result"], [])
         self.assertNotIn("pick_rank", rec)
 
-    def test_a_failed_pick_leaves_the_rank_out_and_records_the_dispatch(self):
+    def test_an_unreadable_matrix_source_refuses_instead_of_allowing_no_preference(self):
+        host = self.path.parent / "host.md"
+        other = self.path.parent / "other.md"
+        other.write_text("not the canonical host file")
+        host.symlink_to(other)
+        refused = self.run_ledger(*START, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("routing query failed", refused.stderr)
+        self.assertFalse(self.path.exists())
+
+    def test_a_failed_pick_refuses_without_writing_a_dispatch(self):
         self.write_matrix_host()
         spec = importlib.util.spec_from_file_location("pick_ledger", LEDGER)
         ledger = importlib.util.module_from_spec(spec)
@@ -709,29 +834,28 @@ class LedgerTest(unittest.TestCase):
         args = ledger.build_parser().parse_args(["start", "--project", "demo", "--task", "add page", "--kind", "advise",
                                                  "--grade", "hard", "--agent", "claude", "--budget", "30",
                                                  "--work-type", "frontend", "--level", "3"])
-        output, warning = io.StringIO(), io.StringIO()
+        output = io.StringIO()
         with mock.patch.object(route_pick, "answer", side_effect=RuntimeError("synthetic")), \
-                mock.patch.dict(os.environ, self.env), contextlib.redirect_stdout(output), \
-                contextlib.redirect_stderr(warning):
+                mock.patch.dict(os.environ, self.env, clear=True), contextlib.redirect_stdout(output), \
+                self.assertRaises(SystemExit) as refused:
             args.func(args)
-        self.assertRegex(output.getvalue(), r"^d\d{8}-\d{6}-[0-9a-f]{4}\n$")
-        self.assertEqual(warning.getvalue().splitlines()[0], "label: claude: demo add page")
-        self.assertNotIn("pick_rank", self.records()[-1])
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(len(str(refused.exception).splitlines()), 1)
+        self.assertIn("routing query failed", str(refused.exception))
+        self.assertFalse(self.path.exists())
 
     def test_the_recorded_query_is_the_one_the_coordinator_ran(self):
         # AC7 (docs/specs/routing-resolver.md decision 11): a review start records its own routing query, author
         # included, and ranks the dispatch within that query's survivors, not within an implement query.
         self.write_matrix_host()
         argv = ["start", "--project", "demo", "--task", "review 7", "--kind", "review", "--grade", "hard",
-                "--agent", "codex", "--budget", "30", "--level", "3"]
-        self.run_ledger(*argv)
-        self.assertFalse({"pick_rank", "pick_query", "pick_result"} & self.records()[-1].keys())  # no guessed kind
+                "--agent", "codex", "--model", "gpt-6.2-sol", "--budget", "30", "--level", "3"]
         self.run_ledger(*argv, "--pick-kind", "code-review", "--author", "claude")
         rec = self.records()[-1]
         # No --coordinator: the record says claude, and the query uses route_pick.py's own default, as the
         # coordinator's own `route_pick.py pick` without the option does (code review of PR 418).
         self.assertEqual(rec["coordinator"], "claude")
-        self.assertEqual(rec["pick_query"], {"kind": "code-review", "work_type": None, "level": 3, "author": "claude",
+        self.assertEqual(rec["pick_query"], {"kind": "code-review", "review_kind": "code", "work_type": None, "level": 3, "author": "claude",
                                              "coordinator": None, "retry": False})
         self.assertNotIn("claude", rec["pick_result"])
         self.assertIn("codex", rec["pick_result"])
@@ -742,10 +866,10 @@ class LedgerTest(unittest.TestCase):
         with mock.patch.dict(os.environ, self.env):
             expected = route_pick.rank(route_pick.pick((self.path.parent / "host.md").read_text(), None, 3,
                                                        author="claude", dispatcher=None, kind="code-review"),
-                                       "codex", "default")
+                                       "codex", "gpt-6.2-sol")
         self.assertEqual(rec["pick_rank"], expected[0])
         self.run_ledger("start", "--project", "demo", "--task", "plan", "--kind", "advise", "--grade", "easy",
-                        "--agent", "codex", "--budget", "5", "--level", "2", "--retry")
+                        "--agent", "codex", "--model", "gpt-6.1-terra", "--budget", "5", "--level", "2", "--retry")
         self.assertEqual(self.records()[-1]["pick_query"]["kind"], "advisor")
         self.assertTrue(self.records()[-1]["pick_query"]["retry"])
 
@@ -1619,22 +1743,14 @@ class LedgerReviewFixesTest(unittest.TestCase):
         self.assertIn("cannot have --tests failed", refused.stderr)
         self.assertEqual(len(self.records()), 1)
 
-    def test_a_model_the_matrix_does_not_list_warns_and_still_records(self):
-        from tests.test_route_pick import host
-        (self.path.parent / "host.md").write_text(host())
-        warned = self.run_ledger(*START)
-        self.assertIn("ledger: warning: model label is not one the assignment matrix lists", warned.stderr)
-        listed = self.run_ledger(*[a if a != "m1" else "claude-opus-5-5" for a in START])
-        self.assertNotIn("warning", listed.stderr)
-        self.assertEqual(len(self.records()), 2)
-
-    def test_a_model_from_a_models_rule_or_its_then_is_listed(self):
-        from tests.test_route_pick import OWNER, host
-        (self.path.parent / "host.md").write_text(host(OWNER))
-        for model in ("gemini-4-hydrogen-high", "gemini-4-neon-high", "gpt-codex-9"):
-            with self.subTest(model=model):
-                listed = self.run_ledger(*[a if a != "m1" else model for a in START])
-                self.assertNotIn("warning", listed.stderr)
+    def test_a_routed_table_model_needs_no_explicit_matrix_pin(self):
+        from tests.test_route_pick import host, MATRIX
+        matrix = MATRIX.replace("works on image-generation, transcription, frontend",
+                                "works on image-generation, transcription, frontend; roles code-review")
+        (self.path.parent / "host.md").write_text(host(matrix))
+        routed = self.run_ledger(*START, "--model", "gpt-6.2-sol")
+        self.assertNotIn("warning", routed.stderr)
+        self.assertEqual(self.records()[-1]["model"], "gpt-6.2-sol")
 
     def test_a_project_label_other_than_the_ledger_setting_warns_and_still_records(self):
         import project_store
@@ -1863,8 +1979,10 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         self.cache({"claude": {"default": self.claude_entry()}})
         self.write([])
         self.path.chmod(0o644)
-        start = ["start", "--project", "demo", "--task", "t", "--kind", "review", "--grade", "easy",
-                 "--agent", "claude", "--budget", "10"]
+        from tests.test_route_pick import MACHINE
+        (self.root / "host.md").write_text(MACHINE)
+        start = ["start", "--project", "demo", "--task", "t", "--kind", "review", "--author", "codex", "--grade", "easy",
+                 "--agent", "claude", "--budget", "10", "--level", "1"]
         first = self.run_ledger(*start).stdout.strip()
         self.assertEqual(self.records()[-1]["id"], first)
         self.assertNotIn("quota_start", self.records()[-1])
@@ -1934,8 +2052,10 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
 
     def test_quota_finish_is_written_at_finish_and_never_for_retro(self):
         self.cache({"claude": {"default": self.claude_entry()}})
-        start = ["start", "--project", "demo", "--task", "t", "--kind", "review", "--grade", "easy",
-                 "--agent", "claude", "--budget", "10"]
+        from tests.test_route_pick import MACHINE
+        (self.root / "host.md").write_text(MACHINE)
+        start = ["start", "--project", "demo", "--task", "t", "--kind", "review", "--author", "codex", "--grade", "easy",
+                 "--agent", "claude", "--budget", "10", "--level", "1"]
         first = self.run_ledger(*start).stdout.strip()
         self.assertEqual(self.records()[-1]["quota_start"]["pools"]["session/5h"]["remaining"], 0.62)
         self.run_ledger("finish", first, "--outcome", "rejected")
