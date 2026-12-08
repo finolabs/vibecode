@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import stat
 import subprocess
@@ -30,7 +31,7 @@ DISPATCH = 'd20261203-101500-abcd'
 VERSION = '0.0.83'
 BYPASS = '--dangerously-bypass-approvals-and-sandbox'
 AGY_SKIP_PERMISSIONS = '--dangerously-skip-permissions'
-UNAVAILABLE = sp.UNAVAILABLE + '\n'
+REFUSED_LINE = re.compile(re.escape(sp.UNAVAILABLE) + r' \(cause: ([a-zA-Z ,]+)\); [a-z /.:,-]+\n')
 SHIPPED_PLATFORMS = sp.PLATFORMS
 
 FAKE_SRT = '''#!{python}
@@ -143,13 +144,26 @@ class SandboxFixture(unittest.TestCase):
         self.assertFalse({'BASH_ENV', 'ZDOTDIR'} & set(row['names']))
         return row['policy']
 
-    def assert_refused(self, *command, family='codex', options=()):
-        """Nothing starts, one fixed line says so, and nothing of the sandbox is left behind."""
+    def assert_refused(self, *command, family='codex', options=(), cause=None):
+        """Nothing starts, one fixed line names a cause from the closed set (the given one, when `cause` is set) and
+        never offers the off switch or shows a path, and nothing of the sandbox is left behind."""
         before = self.rows('agent')
-        self.assertEqual(self.run_wrapper(*(command or self.codex()), family=family, options=options),
-                         (125, UNAVAILABLE))
+        code, line = self.run_wrapper(*(command or self.codex()), family=family, options=options)
+        self.assertEqual(code, 125)
+        self.assert_line(line, cause)
         self.assertEqual(self.rows('agent'), before)
         self.assert_clean()
+
+    def assert_line(self, line, cause=None):
+        found = REFUSED_LINE.fullmatch(line)
+        self.assertIsNotNone(found, line)
+        self.assertIn(found.group(1), (*sp.CAUSES, 'unknown'))
+        if cause is not None:
+            self.assertEqual(line, sp.refusal(cause) + '\n')
+            self.assertEqual(found.group(1), cause)
+        self.assertNotIn('FNL_SHARED_SANDBOX', line)
+        self.assertNotIn('/', line.replace('/setup', ''))
+        self.assertNotIn(str(self.base), line)
 
     def assert_clean(self):
         folder = self.root / 'state/sandbox'
@@ -840,6 +854,38 @@ class SharedSandboxTest(SandboxFixture):
         os.chdir(self.base)
         self.assert_refused()
 
+    def test_the_refusal_names_another_checkout_and_says_where_to_start(self):
+        self.config()
+        self.assert_refused(str(self.bin / 'codex'), 'exec', '-C', str(self.main), cause='another checkout')
+        self.assertEqual(sp.refusal('another checkout'), sp.UNAVAILABLE + ' (cause: another checkout); '
+                         'start the run from inside the checkout it works on')
+
+    def test_the_refusal_names_an_srt_failure_and_does_not_offer_the_off_switch(self):
+        self.config()
+        (self.base / 'refuse').write_text('')
+        self.assert_refused(cause='policy refused')
+        (self.base / 'refuse').unlink()
+        (self.base / 'version').write_text('0.0.84')
+        self.assert_refused(cause='srt changed')
+        self.assertEqual(sp.refusal('srt changed'), sp.UNAVAILABLE + ' (cause: srt changed); '
+                         'do not turn the sandbox off: report this line to the user, who can run /setup doctor')
+
+    def test_an_error_outside_the_closed_set_gives_the_cause_unknown_and_none_of_its_text(self):
+        self.config()
+        for error in (ValueError(f'{self.base}/secret path'), OSError('a token'), RuntimeError('another checkout')):
+            with self.subTest(error=error), mock.patch.object(sp, 'checkout', side_effect=error):
+                self.assert_refused(cause='unknown')
+
+    def test_the_cause_is_taken_from_the_closed_set_only(self):
+        self.assertEqual(sp.Unavailable('/home/x').cause, 'unknown')
+        self.assertEqual(sp.Unavailable().cause, 'unknown')
+        for cause in sp.CAUSES:
+            self.assertEqual(sp.Unavailable(cause).cause, cause)
+            self.assertNotIn('FNL_SHARED_SANDBOX', sp.refusal(cause))
+        self.assertEqual(sp.cause_of(ValueError('another checkout')), 'another checkout')
+        self.assertEqual(sp.cause_of(KeyError('another checkout')), 'unknown')
+        self.assertEqual(sp.refusal('/home/x'), sp.refusal('unknown'))
+
     def test_the_antigravity_desktop_transport_is_refused_while_on_and_unchanged_while_off(self):
         node, companion, desktop, cli = [str(self.bin / 'node'), *(
             str(self.agybird / name) for name in ('companion.mjs', 'desktop.mjs', 'agybird.mjs'))]
@@ -883,7 +929,9 @@ class SharedSandboxTest(SandboxFixture):
                 self.assertEqual(self.rows('agent'), before)
         self.assertEqual(self.rows('srt'), [])
         # The same command is an ordinary covered run for another family.
-        self.assertEqual(self.run_wrapper(*command, family='codex'), (125, UNAVAILABLE))
+        code, line = self.run_wrapper(*command, family='codex')
+        self.assertEqual(code, 125)
+        self.assert_line(line)
         with mock.patch.object(sp, 'PLATFORMS', ()):
             self.assert_refused(*command, family='antigravity')
 
