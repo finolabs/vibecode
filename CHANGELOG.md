@@ -41,6 +41,7 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 
 ### Fixed
 
+- Routing drops a Claude install when a fresh reading shows its five-hour session pool below 10% remaining, even if weekly quota is still available. Another eligible install of the same family can still be selected.
 - The skills that name a missing companion skill give an install command with a release tag; the old one installed the development `main`.
 - The help map says that `/update` installs the official release by default and the development build only on request.
 - The shared sandbox's refusal line (exit 125, nothing started) names its cause from a fixed list (`another checkout`, `srt changed`, `policy refused`, `unknown`, and the rest in `sandbox_policy.py`) and tells the agent what to do: start the run inside the checkout it works on, or report the line to the user, who can run `/setup doctor`. It no longer offers `FNL_SHARED_SANDBOX=off`, which an agent had set itself; the switch stays the user's own (owner decision 08/12/2026).
