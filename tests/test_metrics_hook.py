@@ -339,6 +339,16 @@ class HookTest(unittest.TestCase):
         self.assertEqual(got, [("kept", 3, "needs-context", "table"), ("kept", 2, "user-choice", "user")])
         self.assertEqual(set(self.events()[0]), {"ts", "sid", "repo", "event", "tasks", "reason", "route_by"})
 
+    def test_a_refused_keep_with_a_failed_response_is_not_recorded(self):
+        self.consent()
+        command = {"command": 'python3 -I "/a/skills/delegate/scripts/record.py" keep --tasks 2 --reason needs-context'}
+        for response in ({"exit_code": 2}, {"exitCode": 2}, {"returncode": 2}, {"is_error": True}, {"isError": True}):
+            self.post("Bash", command, tool_response=response)
+        self.assertEqual(self.events(), [])
+        for response in ({"exit_code": 0}, {"stdout": "x"}, "text", {"exit_code": True}):
+            self.post("Bash", command, tool_response=response)
+        self.assertEqual([e["event"] for e in self.events()], ["kept"] * 4)
+
     def test_invalid_route_by_never_defaults_to_table(self):
         self.consent()
         keep = "python3 -I record.py keep --tasks 3 --reason no-delegate "

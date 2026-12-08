@@ -11,7 +11,11 @@ For keep, the command first answers the routing query in process (route_pick, ca
 that overrides another family's top candidate needs reason needs-context, never-delegated or user-choice
 with --route-by user, else it is refused with exit 2 (docs/specs/auto-gate-start-of-work.md). When the
 auto gate is enabled, an allowed keep also writes its local repository decision file. A routing error or a
-failed decision write never changes the receipt or exit code.
+failed decision write never changes the receipt or exit code. Under Delegation mode auto, when that route
+picks another family, a keep of more than one task is refused with exit 2 unless the reason is user-choice with
+--route-by user (owner decision, 08/12/2026). Only the delegate copy holds route_pick.py and mode.py, so only it
+routes a keep; another copy prints the receipt and a warning. The router receipt is followed, only under
+Delegation mode auto, by one fixed line that sends the agent to the keep-or-hand-off step before it reads code.
 """
 
 import argparse
@@ -32,6 +36,11 @@ TRIGGERS = ("none", "contract", "security", "privacy", "permission", "migration"
 REASONS = ("needs-context", "brief-costs-more", "hard-grade", "no-delegate", "never-delegated", "user-choice")
 ROUTE_BY = ("table", "judge", "user")
 OVERRIDE_REASONS = ("needs-context", "never-delegated", "user-choice")
+# A copy of route_pick.py's kinds (assignments.KINDS + run_choice.EXTRA_KINDS); a test keeps them equal.
+KEEP_KINDS = ("implement", "code-review", "security-review", "navigator", "advisor", "ui-review", "docs-review", "plan",
+              "mechanical")
+AUTO_ROUTER_LINE = ("Delegation mode auto: run delegate keep-or-hand-off now, before reading code; "
+                    "context you build by reading is not a reason to keep.")
 
 
 JUDGE_SITES = ("route", "depth", "activity", "instruction")
@@ -166,6 +175,14 @@ def keep_route(args):
     return agent, model, route_pick.family(agent) == own
 
 
+def delegation_mode():
+    """The effective Delegation mode from mode.py beside this script; raises when it cannot be read."""
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
+    from mode import effective
+    return effective(keys=["delegation_mode"])["delegation_mode"]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -178,7 +195,7 @@ def main():
     keep.add_argument("--tasks", required=True, type=task_count, help="how many tasks you kept for this reason")
     keep.add_argument("--reason", required=True, choices=REASONS)
     keep.add_argument("--route-by", default="table", choices=ROUTE_BY)
-    keep.add_argument("--kind", default="implement", help="the route_pick.py kind of the kept work")
+    keep.add_argument("--kind", default="implement", choices=KEEP_KINDS, help="the route_pick.py kind of the kept work")
     keep.add_argument("--level", required=True, type=int, choices=range(1, 6), help="the work's level, as for route_pick.py")
     keep.add_argument("--coordinator", help="your family; default: the one recorded on this machine")
     judge = sub.add_parser("judge", help="print the judge receipt", allow_abbrev=False)
@@ -209,6 +226,12 @@ def main():
         return
     if args.command == "router":
         print("router receipt: depth=%s trigger=%s" % (args.depth, args.trigger))
+        try:
+            auto = delegation_mode() == "auto"
+        except Exception:
+            auto = False  # the receipt line alone, as before
+        if auto:
+            print(AUTO_ROUTER_LINE)
         return
     if args.command == "task":
         print("task receipt: id=%s" % args.id)
@@ -231,6 +254,14 @@ def main():
                 agent and not own and args.reason == "user-choice" and args.route_by != "user"):
             parser.exit(2, "record: keep refused: the route picks %s %s; hand off, or keep with needs-context, "
                            "never-delegated or user-choice --route-by user\n" % (agent, model))
+        if agent and not own and args.tasks > 1 and not (args.reason == "user-choice" and args.route_by == "user"):
+            try:
+                auto = delegation_mode() == "auto"
+            except Exception:
+                auto = False
+            if auto:
+                parser.exit(2, "record: keep refused: under Delegation mode auto the route picks another family, "
+                               "so keep at most one task; dispatch the others with ledger.py start\n")
         print("keep route: %s %s" % (agent, model) if agent else "keep route: none")
     try:
         sys.dont_write_bytecode = True

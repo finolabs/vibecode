@@ -446,6 +446,78 @@ auto_gate.fcntl.flock = contend
         self.assertEqual(result.returncode, 2)
         self.assertIn("--level", result.stderr)
 
+    def keep_tasks(self, tasks, *args):
+        folder = ROOT / "skills/delegate/scripts"
+        setup = 'sys.path.insert(0, ' + repr(str(folder)) + ')'
+        return subprocess.run([sys.executable, "-I", "-c", BOOT.format(setup=setup), str(self.home),
+                               str(folder / "record.py"), "keep", "--tasks", str(tasks), "--level", "2", *args],
+                              cwd=self.repo, env=self.env, capture_output=True, text=True, timeout=5)
+
+    def test_keep_of_many_tasks_against_another_family_is_refused_under_auto(self):
+        self.routed_config("codex")
+        result = self.keep_tasks(2, "--reason", "needs-context")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "record: keep refused: under Delegation mode auto the route picks another "
+                                        "family, so keep at most one task; dispatch the others with ledger.py start\n")
+        self.assertFalse(self.folder.exists())
+
+    def test_keep_count_cap_allows_one_task_user_choice_own_family_and_suggest(self):
+        cases = (("codex", "auto", 1, ("--reason", "needs-context")),
+                 ("codex", "auto", 3, ("--reason", "user-choice", "--route-by", "user")),
+                 ("claude", "auto", 3, ("--reason", "hard-grade")),
+                 ("codex", "suggest", 3, ("--reason", "needs-context")))
+        for first, mode, tasks, args in cases:
+            with self.subTest(first=first, mode=mode, tasks=tasks):
+                self.state.unlink(missing_ok=True)
+                self.routed_config(first)
+                if mode != "auto":
+                    self.config.write_text(self.config.read_text().replace("## Delegation mode\nauto",
+                                                                           "## Delegation mode\n" + mode))
+                result = self.keep_tasks(tasks, *args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.splitlines()[-1], "keep receipt: tasks=%d reason=%s route_by=%s"
+                                 % (tasks, args[1], "user" if "user" in args else "table"))
+
+    def test_keep_kind_is_validated_against_route_pick_kinds(self):
+        result = self.keep_tasks(1, "--reason", "needs-context", "--kind", "nonsense")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--kind", result.stderr)
+        self.assertFalse(self.folder.exists())
+        import importlib.util
+        sys.path.insert(0, str(ROOT / "skills/delegate/scripts"))
+        self.addCleanup(sys.path.remove, str(ROOT / "skills/delegate/scripts"))
+        import route_pick
+        for skill in ("delegate", "coding-router", "checks", "review-gate"):
+            spec = importlib.util.spec_from_file_location("record_" + skill.replace("-", "_"),
+                                                          ROOT / "skills" / skill / "scripts/record.py")
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            self.assertEqual(tuple(module.KEEP_KINDS), tuple(route_pick.am.KINDS + route_pick.EXTRA_KINDS), skill)
+
+    def router(self, skill):
+        folder = ROOT / "skills" / skill / "scripts"
+        setup = 'sys.path.insert(0, ' + repr(str(folder)) + ')'
+        return subprocess.run([sys.executable, "-I", "-c", BOOT.format(setup=setup), str(self.home),
+                               str(folder / "record.py"), "router", "--depth", "NORMAL", "--trigger", "none"],
+                              cwd=self.repo, env=self.env, capture_output=True, text=True, timeout=5)
+
+    def test_router_prints_the_decide_first_line_only_under_auto(self):
+        receipt = "router receipt: depth=NORMAL trigger=none\n"
+        line = ("Delegation mode auto: run delegate keep-or-hand-off now, before reading code; "
+                "context you build by reading is not a reason to keep.\n")
+        for skill in ("coding-router", "delegate"):
+            with self.subTest(skill=skill):
+                result = self.router(skill)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, receipt + line, ""))
+        self.config.write_text("## Delegation mode\nsuggest\n")
+        self.assertEqual(self.router("coding-router").stdout, receipt)
+        self.config.write_text("## Delegation mode\nauto\n")
+        for skill in ("checks", "review-gate"):  # no mode.py in these folders: nothing extra
+            with self.subTest(skill=skill):
+                result = self.router(skill)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, receipt, ""))
+
     def run_writer(self, kind="keep", setup="", rejected=False):
         folder = ROOT / "skills/delegate/scripts"
         if kind == "keep":
