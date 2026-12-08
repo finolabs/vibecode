@@ -20,6 +20,7 @@ Later rounds can find new Medium issues in code the earlier rounds already read.
 | Findings (F5) | 08/12/2026 | Number blockers `B1..Bn` per report. The poster and the merge reader independently check the exact source ids and allowed rulings. Legacy reports with no parsable ids need explicit owner reconciliation. |
 | Split (F7) | 08/12/2026 | Move D to [maker family](maker-family.md) and E/F to [design review](design-review.md). Design approval is exact-head only and never carried. The pre-PR design review is advisory. |
 | Deferred capture (F2, F4) | 08/12/2026 | Defer launcher-owned capture and posting. Remove automatic pre-PR design release and its sealed delivery mechanism. |
+| Q6, ceiling default | 08/12/2026 | `Rework limit` defaults to 4; the range stays 2 to 4 and a recorded value is unchanged. |
 
 ## 3. Terms and evidence
 
@@ -125,7 +126,7 @@ Derive the checkpoint from the attempt history, rather than just the latest pair
 
 ### 6.3 Round-cap ceiling
 
-`Rework limit` stays a separate routing ceiling on distinct heads with counted `REWORK` markers across kinds. The draft proposes default 4, with the existing range 2 to 4 and recorded values unchanged (Q6). A ceiling-only continuation names the latest counted `REWORK` checkpoint that triggered it. Keep `checkpoint due: <count>/<limit>` for that ceiling beside a blocked merge; it is separate from `stop due`.
+`Rework limit` stays a separate routing ceiling on distinct heads with counted `REWORK` markers across kinds. Its default is 4, with the existing range 2 to 4 and recorded values unchanged (owner decision Q6, 08/12/2026). A ceiling-only continuation names the latest counted `REWORK` checkpoint that triggered it. Keep `checkpoint due: <count>/<limit>` for that ceiling beside a blocked merge; it is separate from `stop due`.
 
 ## 9. Hosted check
 
@@ -149,7 +150,7 @@ Update the Reviews rule in `CLAUDE.md` first, after the owner's approval. It sho
 | --- | --- |
 | Parse reports and attempt history | `review_pr.py`: count line, exact ids and dispositions from report bodies, and per-kind attempts, rounds and stop checkpoints. Keep the first-line marker grammar. |
 | Write and read | `post_review.py`: count, ids and posting check. `merge_check.py`: independent ruling check before counting an approval, and `stop due` in all deciding modes. |
-| Route and brief | `review_route.py`: baseline qualification, record D using the existing isolated Git helper, `--rounds` and checkpoint-scoped continuation. `brief_check.py`: round, scope and earlier-finding brief fields. `review_limits.py`: ceiling default if Q6 is approved. |
+| Route and brief | `review_route.py`: baseline qualification, record D using the existing isolated Git helper, `--rounds` and checkpoint-scoped continuation. `brief_check.py`: round, scope and earlier-finding brief fields. `review_limits.py`: ceiling default 4 (Q6). |
 | Instructions and help | Review-gate convergence, rework, routing/posting and merge references; handoff brief template; auto-merge notice procedure; affected help and upgrade notes. |
 
 Apply script changes to each maintained copy and keep shared-copies checks green.
@@ -185,8 +186,6 @@ Land the reader and writer changes together. Existing installations can still re
 ## 15. Open questions for implementation
 
 - **Q2. Stop after an approval.** The draft compares against zero after an `APPROVE`. The owner can instead limit this stop to attempts after a `REWORK`.
-- **Q6. Ceiling default.** The owner can choose the proposed 4, keep 2, or remove the separate ceiling. Until then, the shipped default does not change.
-
 ## 16. Out of scope / later
 
 - Launcher-owned capture and posting is deferred. It is a prerequisite only for a future trust decision with no GitHub anchor, not for this workflow-integrity slice.
