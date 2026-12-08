@@ -106,7 +106,8 @@ class RunEnvironmentTest(unittest.TestCase):
         child = subprocess.run([sys.executable, '-I', '-c', code], env=env, capture_output=True)
         self.assertEqual(child.returncode, 0)
         self.assertEqual(child.stdout, b'')
-        with mock.patch.object(delegate_env, 'prepare_logs'), \
+        with mock.patch.object(delegate_env, 'validate_dispatch'), \
+                mock.patch.object(delegate_env, 'prepare_logs'), \
                 mock.patch.object(delegate_env.subprocess, 'call', return_value=0) as call, \
                 mock.patch.object(delegate_env.dr, 'read_data', return_value=host.encode()), \
                 mock.patch.dict(os.environ, source, clear=True), \
@@ -129,13 +130,15 @@ class RunEnvironmentTest(unittest.TestCase):
                     '"BUILD_MODE","LC_CTYPE","__CF_USER_TEXT_ENCODING"}; '
                     'sys.exit(0 if set(os.environ) <= expected and "BUILD_MODE" in os.environ else 1)')
             argv = ['delegate_env.py', '--family', 'codex', '--', sys.executable, '-I', '-c', code]
-            with mock.patch.dict(os.environ, source, clear=True), mock.patch.object(sys, 'argv', argv), \
+            with mock.patch.object(delegate_env, 'validate_dispatch'), \
+                    mock.patch.dict(os.environ, source, clear=True), mock.patch.object(sys, 'argv', argv), \
                     mock.patch.object(log_scan, 'run_log_folder', return_value=logs):
                 self.assertEqual(delegate_env.main(), 0)
             self.assertEqual(logs.stat().st_mode & 0o777, 0o700)
             logs.chmod(0o755)
             output = io.StringIO()
-            with mock.patch.object(sys, 'argv', argv), \
+            with mock.patch.object(delegate_env, 'validate_dispatch'), \
+                    mock.patch.dict(os.environ, source, clear=True), mock.patch.object(sys, 'argv', argv), \
                     mock.patch.object(log_scan, 'run_log_folder', return_value=logs), \
                     mock.patch.object(delegate_env.subprocess, 'call') as call, contextlib.redirect_stderr(output):
                 self.assertEqual(delegate_env.main(), 125)
@@ -194,7 +197,8 @@ class RunEnvironmentTest(unittest.TestCase):
         # Keep host sandbox and load-guard settings out of this mocked launch.
         for child, expected in ((0, 0), (2, 2), (125, 1), (-9, 1)):
             output = io.StringIO()
-            with mock.patch.dict(os.environ, {}, clear=True), \
+            with mock.patch.object(delegate_env, 'validate_dispatch'), \
+                    mock.patch.dict(os.environ, {}, clear=True), \
                     mock.patch.object(delegate_env.dr, 'read_data', side_effect=FileNotFoundError), \
                     mock.patch.object(delegate_env, 'environment', return_value={}), \
                     mock.patch.object(delegate_env, 'prepare_logs'), \
