@@ -142,6 +142,9 @@ class Schema(unittest.TestCase):
         self.refused("bound", lambda d: d["afk"]["hosts"].append("Codex"))
         self.refused("bound", lambda d: d["sandbox"]["network"].append("not a host"))
 
+    def test_oversized_number_is_a_class_only_bound(self):
+        self.refused("bound", lambda d: d["heavy_jobs"]["limits"].update(load=10 ** 400))
+
     def test_delegate_environment_rules(self):
         env = lambda name, approved: (lambda d: d["delegate_environment"]["claude"].append(  # noqa: E731
             {"name": name, "approved": approved}))
@@ -164,6 +167,9 @@ class Schema(unittest.TestCase):
         self.refused("date", lambda d: d["quota_probe"].update(changed="2026-12-01T10:00:00Z"))
         self.refused("date", lambda d: d["sandbox"].update(date="12/01/2026"))
 
+    def test_quota_changed_requires_a_real_utc_timestamp(self):
+        self.refused("date", lambda d: d["quota_probe"].update(changed="2026-02-30T10:00:00.000000Z"))
+
     def test_count(self):
         self.refused("count", lambda d: d["quota_probe"].update(
             claude_configs=[{"label": f"claudealt{i}", "folder": f"/opt/synthetic/{i}"} for i in range(5)]))
@@ -176,6 +182,12 @@ class Schema(unittest.TestCase):
         self.refused("path", lambda d: d["quota_probe"]["codex_homes"][0].update(folder="/opt/synthetic/codexalt"))
         self.refused("path", lambda d: d["quota_probe"]["programs"]["claude"].update(executable="claudealt"))
         self.refused("path", lambda d: d["quota_probe"]["programs"]["claude"].update(interpreter="python3"))
+
+    def test_sandbox_paths_use_legacy_literal_rules(self):
+        for key, value in (("extra_writable", ["/synthetic/*"]), ("extra_read_denied", ["/synthetic/../other"]),
+                           ("antigravity_desktop", ["/synthetic/bin/node", "/synthetic/bin/other.mjs"])):
+            with self.subTest(key=key):
+                self.refused("path", lambda d: d["sandbox"].update({key: value}))
 
     def test_unconfirmed_agent_needs_no_absolute_executable(self):
         data = copy.deepcopy(self.data)
@@ -196,8 +208,9 @@ class Schema(unittest.TestCase):
             self.check({"schema": 2, "converted": "2026-12-01"})
 
     def test_class_words_never_repeat_the_text(self):
-        error = self.refused("bound", lambda d: d["reach"]["claude"].update(codex=1) or
-                             d["delegate_environment"]["claude"].append({"name": "SYNTHETIC_SECRET", "approved": False}))
+        self.refused("type", lambda d: d["reach"]["claude"].update(codex=1))
+        error = self.refused("bound", lambda d: d["delegate_environment"]["claude"].append(
+            {"name": "SYNTHETIC_SECRET", "approved": False}))
         self.assertNotIn("SYNTHETIC", str(error))
 
 

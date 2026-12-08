@@ -130,7 +130,11 @@ def _int(value, low, high=None):
 def _number(value, low=None, high=None, positive=False):
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         raise Refused("type")
-    if not math.isfinite(value) or (positive and value <= 0) or (low is not None and value < low) \
+    try:
+        finite = math.isfinite(value)
+    except OverflowError:
+        finite = False
+    if not finite or (positive and value <= 0) or (low is not None and value < low) \
             or (high is not None and value > high):
         raise Refused("bound")
     return value
@@ -293,8 +297,14 @@ def _check_quota_probe(area, today):
         _bool(area["enabled"])
     if "date" in area:
         _date(area["date"], today)
-    if "changed" in area and not CHANGED.fullmatch(_string(area["changed"])):
-        raise Refused("date")
+    if "changed" in area:
+        changed = _string(area["changed"])
+        if not CHANGED.fullmatch(changed):
+            raise Refused("date")
+        try:
+            datetime.datetime.strptime(changed, "%Y-%m-%dT%H:%M:%S.%fZ")
+        except ValueError:
+            raise Refused("date") from None
     agents = _unique([_enum(agent, QUOTA_AGENTS) for agent in _list(area.get("agents", []))])
     for agent, program in _obj(area.get("programs", {}), QUOTA_AGENTS).items():
         if agent not in agents:
@@ -366,6 +376,16 @@ def _check_heavy_jobs(area, today):
             _number(guard["minutes"], positive=True)
 
 
+def _check_sandbox_path(value):
+    value = _absolute(value)
+    try:
+        if _sandbox_folders(value) == [value]:
+            return
+    except ValueError:
+        pass
+    raise Refused("path")
+
+
 def _check_sandbox(area, today):
     _obj(area, ("enabled", "date", "srt", "network", "extra_writable", "extra_read_denied", "antigravity_desktop"))
     if "enabled" in area:
@@ -376,7 +396,7 @@ def _check_sandbox(area, today):
         srt = _obj(area["srt"], ("path", "version"))
         if "path" not in srt or "version" not in srt:
             raise Refused("required")
-        _absolute(srt["path"])
+        _check_sandbox_path(srt["path"])
         if not SEMVER.fullmatch(_string(srt["version"])):
             raise Refused("bound")
     elif area.get("enabled"):
@@ -386,13 +406,15 @@ def _check_sandbox(area, today):
             raise Refused("bound")
     for key in ("extra_writable", "extra_read_denied"):
         for folder in _list(area.get(key, [])):
-            _absolute(folder)
+            _check_sandbox_path(folder)
     if "antigravity_desktop" in area:
         paths = _list(area["antigravity_desktop"])
         if len(paths) != 2:
             raise Refused("count")
         for path in paths:
-            _absolute(path)
+            _check_sandbox_path(path)
+        if [Path(path).name for path in paths] != ["node", "desktop.mjs"]:
+            raise Refused("path")
 
 
 def _check_afk(area, today):
