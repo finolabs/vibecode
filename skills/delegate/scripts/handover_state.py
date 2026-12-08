@@ -55,7 +55,9 @@ def read(session):
 
 
 def write(session, text):
-    """Atomically store a bounded handover; storage failures are silent."""
+    """Atomically store a bounded handover; storage failures are silent.
+
+    Return True only when the handover was stored."""
     raw = text.encode("utf-8")
     if len(raw) > LIMIT:
         raise ValueError("invalid handover")
@@ -71,15 +73,36 @@ def write(session, text):
                     continue
                 info = os.stat(entry, dir_fd=folder, follow_symlinks=False)
                 if not safe_file(info):
-                    return
+                    return False
                 if entry != name:
                     files.append((info.st_mtime, entry))
             dr.atomic_write(folder, name, raw)
             files.append((os.stat(name, dir_fd=folder, follow_symlinks=False).st_mtime, name))
             for _, entry in sorted(files)[:max(0, len(files) - MAX_FILES)]:
                 os.unlink(entry, dir_fd=folder)
+        return True
     except Exception:
-        return
+        return False
+
+
+HOSTS = ("claude", "codex", "antigravity")
+FENCE = "```"
+
+
+def check_focus(focus):
+    if not 1 <= len(focus) <= 400 or "`" in focus:
+        raise ValueError("invalid focus")
+    if any(ord(ch) < 32 or ord(ch) == 127 or 0x80 <= ord(ch) < 0xA0 or ch in "\u2028\u2029" for ch in focus):
+        raise ValueError("invalid focus")
+
+
+def compact_blocks(focus, host, session):
+    """Ready-to-copy compaction command blocks for a stored handover."""
+    read_line = f"python3 -I {os.path.realpath(__file__)} read --session {session}"
+    if host == "claude":
+        return f"{FENCE}\n/compact {focus} Read the handover: {read_line}\n{FENCE}\n"
+    first = "/compact" if host == "codex" else "/new"
+    return f"{FENCE}\n{first}\n{FENCE}\n{FENCE}\nRead the handover: {read_line}\n{FENCE}\n"
 
 
 class Parser(argparse.ArgumentParser):
@@ -94,6 +117,8 @@ def main():
         writer = commands.add_parser("write")
         writer.add_argument("--session", required=True)
         writer.add_argument("--repo")  # Accepted context only; never persisted or sent.
+        writer.add_argument("--focus")
+        writer.add_argument("--host", choices=HOSTS, default="claude")
         reader = commands.add_parser("read")
         reader.add_argument("--session", required=True)
         args = parser.parse_args()
@@ -110,10 +135,14 @@ def main():
                 pass
             return 0
         filename(args.session)
+        if args.focus is not None:
+            check_focus(args.focus)
         raw = sys.stdin.buffer.read(LIMIT + 1)
         if len(raw) > LIMIT:
             raise ValueError("invalid handover")
-        write(args.session, raw.decode("utf-8"))
+        if write(args.session, raw.decode("utf-8")) and args.focus is not None:
+            sys.stdout.write(compact_blocks(args.focus, args.host, args.session))
+            sys.stdout.flush()
         return 0
     except Exception:
         if sys.argv[1:2] == ["read"]:
