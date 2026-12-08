@@ -27,6 +27,8 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 
 ### Added
 
+- `delegate_env.py` accepts the ledger id and an optional 1–1440 minute cap before `--family`. It checks the recorded executable for the argument-id form, sets the child’s dispatch marker, and records `hard_cap` when it stops the process group. Existing id-prefix commands remain supported.
+
 - Design for review rounds ([spec](docs/specs/review-rounds.md), owner decisions 07/12/2026 and 08/12/2026): qualifying later rounds review the delta and its impact set at the Critical/High threshold, with a whole review otherwise and security NEEDS-VALIDATION always blocking. Both sides check exact earlier-finding ids. A stalled review stays visible without blocking a merge; spec only, the review gate is unchanged.
 - Design for one decision matrix ([spec](docs/specs/decision-matrix.md), owner decisions 07/12/2026): every choice of helper, model and effort is to come from one resolver and one per-user table, built with the user in `setup`; spec only, routing is unchanged.
 - [A worked assignment matrix](docs/assignment-matrix-example.md), linked from the README: one user's real `## Assignment matrix` with install names replaced, read line by line, with sample `route_pick.py` answers and the points where it differs from `models.md`.
