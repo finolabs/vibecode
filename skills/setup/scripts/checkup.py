@@ -1328,6 +1328,35 @@ def posting_rule_evidence(home):
                  f"{count} post_review.py {'rule points' if count == 1 else 'rules point'} to this install")]
 
 
+def dispatch_rule_evidence(claude_home, sandbox):
+    import claude_rules_setup as setup
+    try:
+        with dr.relocated_folder(claude_home) as folder:
+            raw, _ = setup.cs.read_target(folder, 'settings.json')
+        _, allow = setup.settings(raw)
+    except FileNotFoundError:
+        allow = []
+    except (OSError, ValueError, RecursionError):
+        return [item('claude dispatch rules', 'unverified', 'settings unreadable')]
+    current = stale = 0
+    wrapper = str(setup.WRAPPER.resolve())
+    form = re.compile(r'Bash\(python3 -I (/[^ ]+) --dispatch-id \* (?:--hard-cap-minutes \* )?'
+                      r'--family (codex|antigravity) -- (/[^ ]+) ([^ ]+) \*\)')
+    for rule in allow:
+        match = form.fullmatch(rule)
+        if not match or Path(match[1]).name != 'delegate_env.py':
+            continue
+        if (Path(match[3]).name, match[4]) != setup.FAMILIES[match[2]]:
+            continue
+        if match[1] == wrapper and setup.WRAPPER.is_file():
+            current += 1
+        else:
+            stale += 1
+    if not current and not stale and sandbox != 'on':
+        return []
+    return [item('claude dispatch rules', 'warn' if stale else 'ok', f'{current} current, {stale} stale')]
+
+
 def collect(payload=False):
     # A local copy keeps this skill usable when installed alone, including under -I.
     sys.dont_write_bytecode = True
@@ -1431,7 +1460,7 @@ def collect(payload=False):
             *sandbox_rows, *compaction_evidence(claude_home, root),
             *other_claude_homes(home, claude_home),
             *claude_plugin_enablement(home, claude_home),
-            *posting_rule_evidence(home),
+            *posting_rule_evidence(home), *dispatch_rule_evidence(claude_home, sandbox),
             retired_evidence([*user_context, *context], reader=context_read),
             *renamed_evidence([*user_context, *context], reader=context_read),
             item("effective settings", "ok", "delegation mode=" + settings["delegation_mode"] +
@@ -1465,7 +1494,9 @@ def main():
             limits = limit_lines(result["limits"]) if "limits" in result else []
             for line in limits:
                 print(line)
-            for line in instruction_lines(result["instructions"], 12 - len(limits)) if "instructions" in result else []:
+            dispatch_rows = sum(row["check"] == "claude dispatch rules" for row in result["setup"])
+            instruction_budget = 12 - len(limits) - dispatch_rows
+            for line in instruction_lines(result["instructions"], instruction_budget) if "instructions" in result else []:
                 print(line)
     except (OSError, UnicodeError):
         pass

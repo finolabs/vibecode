@@ -791,6 +791,12 @@
       "version": "0.4.0",
       "items": [
         {
+          "id": "0.4.0/claude-dispatch-rules",
+          "kind": "setup",
+          "text": "If the shared sandbox is on, you may run /setup delegation to preview Claude Code allow-rules for wrapped Codex or headless Antigravity dispatches.",
+          "setup": "/setup delegation"
+        },
+        {
           "id": "0.4.0/brief-test-level",
           "kind": "info",
           "text": "Add 'Level: <0 to 4>' under '## Tests to run' in briefs you keep, and 'Question:', 'Cost:' and 'Stop:' at 3 and 4; brief_check.py warns without them. See checks, 'Test levels'."

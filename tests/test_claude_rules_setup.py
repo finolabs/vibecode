@@ -1,0 +1,216 @@
+"""Claude dispatch permissions use the selected account, a reviewed plan and a closed family list."""
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from tests.data_root_fixture import account
+
+ROOT = Path(__file__).resolve().parents[1]
+SETUP = ROOT / 'skills/setup/scripts/claude_rules_setup.py'
+DOCTOR = ROOT / 'skills/setup/scripts/checkup.py'
+WRAPPER = (ROOT / 'skills/delegate/scripts/delegate_env.py').resolve()
+OTHER = 'Bash(synthetic-tool --quiet)'
+
+
+class ClaudeRulesSetupTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = account(self, Path(temporary.name) / 'home')
+        self.root = self.home / '.finolabs/vibecode'
+        self.root.mkdir(parents=True, mode=0o700)
+        self.default = self.home / '.claude'
+        self.alt = self.home / 'claudealt'
+        self.bin = self.home / 'bin'
+        self.environment = {'HOME': str(self.home), 'PATH': str(self.bin)}
+        for directory in (self.default, self.alt, self.bin):
+            directory.mkdir(mode=0o700)
+        self.settings = self.default / 'settings.json'
+        self.original = {'model': 'synthetic', 'permissions': {'allow': [OTHER], 'deny': ['Bash(other-tool)']}}
+        self.settings.write_text(json.dumps(self.original))
+        self.host = self.root / 'host.md'
+        self.config = ['## Quota probe', '- Quota probe: on', '- Date: 2026-12-08',
+                       '- Agents: claude, codex, agy', f'- Claude config: default: {self.default}',
+                       f'- Claude config: alt: {self.alt}', f'- Codex home: default: {self.home / ".codex"}',
+                       f'- Codex home: alt: {self.home / "codexalt"}']
+        for name in ('claude', 'codex', 'agy'):
+            path = self.bin / name
+            path.touch(mode=0o700)
+            digest = hashlib.sha256(str(path).encode()).hexdigest()
+            self.config.extend([f'- Executable {name}: {path}', f'- Resolved {name}: {path}',
+                                f'- Resolved digest {name}: {digest}'])
+        self.record('on')
+
+    def record(self, state):
+        self.host.write_text('\n'.join([*self.config, '', '## Sandbox', f'- Shared sandbox: {state}',
+                                       '- srt: /synthetic/bin/srt, version 0.0.83', '']))
+
+    def invoke(self, *args):
+        return subprocess.run([sys.executable, '-I', str(SETUP), *args], cwd=self.home,
+                              env=self.environment, capture_output=True, text=True, timeout=10)
+
+    def preview(self, *args):
+        result = self.invoke(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(OTHER, result.stdout + result.stderr)
+        digest = re.search(r'^Digest: ([a-f0-9]{64})$', result.stdout, re.M)
+        self.assertIsNotNone(digest)
+        return result.stdout, digest[1]
+
+    def apply(self, digest):
+        result = self.invoke('apply', '--digest', digest, '--yes')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('Bash(', result.stdout + result.stderr)
+
+    def expected(self, family):
+        child = f"{self.bin}/codex exec" if family == "codex" else f"{self.bin}/agy -p"
+        start = f"Bash(python3 -I {WRAPPER} --dispatch-id * "
+        return [start + cap + f"--family {family} -- " + child + " *)" for cap in ("", "--hard-cap-minutes * ")]
+
+    def test_preview_apply_backup_and_noop(self):
+        original = self.settings.read_bytes()
+        output, digest = self.preview('preview', '--family', 'codex')
+        rules = re.findall(r'^Add: (.+)$', output, re.M)
+        self.assertEqual(rules, self.expected('codex'))
+        self.assertEqual(self.settings.read_bytes(), original)
+        self.apply(digest)
+        [backup] = self.default.glob('settings.json.bak-*')
+        self.assertEqual(backup.read_bytes(), original)
+        self.original['permissions']['allow'].extend(rules)
+        self.assertEqual(json.loads(self.settings.read_text()), self.original)
+        output, digest = self.preview('preview', '--family', 'codex')
+        self.assertNotIn('Bash(', output)
+        self.apply(digest)
+        self.assertEqual(list(self.default.glob('settings.json.bak-*')), [backup])
+
+    def test_listed_install_and_selective_remove(self):
+        original = self.settings.read_bytes()
+        target = self.alt / 'settings.json'
+        target.write_text(json.dumps(self.original))
+        output, digest = self.preview('preview', '--install', 'claudealt', '--family', 'codex',
+                                      '--family', 'antigravity')
+        rules = re.findall(r'^Add: (.+)$', output, re.M)
+        self.assertEqual(rules, self.expected('codex') + self.expected('antigravity'))
+        for rule in rules:
+            self.assertTrue(rule.endswith(' *)'))
+            self.assertNotIn('*', rule.split(str(WRAPPER))[0])
+            child = rule.split(' -- ')[1].split()[0]
+            self.assertNotIn('*', child)
+            self.assertIn(child, (str(self.bin / 'codex'), str(self.bin / 'agy')))
+        self.apply(digest)
+        output, digest = self.preview('remove', '--install', 'claudealt', '--family', 'codex')
+        self.assertNotIn('Bash(', output)
+        self.apply(digest)
+        self.original['permissions']['allow'].extend(self.expected('antigravity'))
+        self.assertEqual(json.loads(target.read_text()), self.original)
+        self.assertEqual(self.settings.read_bytes(), original)
+        self.assertNotEqual(self.invoke('preview', '--install', str(self.alt), '--family', 'codex').returncode, 0)
+
+    def test_consent_digest_target_and_sandbox_are_rechecked(self):
+        original = self.settings.read_bytes()
+        _, digest = self.preview('preview', '--family', 'codex')
+        for args in [('apply', '--digest', digest), ('apply', '--digest', digest, '--y'),
+                     ('apply', '--yes', '--digest', '0' * 64),
+                     ('preview', '--family', 'unknown')]:
+            self.assertNotEqual(self.invoke(*args).returncode, 0)
+        self.record('off')
+        for args in [('preview', '--family', 'codex'), ('apply', '--digest', digest, '--yes')]:
+            self.assertNotEqual(self.invoke(*args).returncode, 0)
+        self.assertEqual(self.settings.read_bytes(), original)
+        self.record('on')
+        self.settings.write_bytes(original + b'\n')
+        self.assertNotEqual(self.invoke('apply', '--digest', digest, '--yes').returncode, 0)
+        self.assertEqual(self.settings.read_bytes(), original + b'\n')
+        self.assertFalse(list(self.default.glob('*.bak-*')))
+
+    def test_child_path_is_literal_and_rechecked_on_apply(self):
+        original = self.settings.read_bytes()
+        _, digest = self.preview('preview', '--family', 'codex')
+        old = str(self.bin / 'codex')
+        for path in (self.bin / 'other' / 'codex', self.bin / '*wild*' / 'codex'):
+            path.parent.mkdir()
+            path.touch(mode=0o700)
+            self.record('on')
+            config = self.host.read_text().replace(old + '\n', str(path) + '\n')
+            self.host.write_text(config.replace(hashlib.sha256(old.encode()).hexdigest(),
+                                                hashlib.sha256(str(path).encode()).hexdigest()))
+            self.assertNotEqual(self.invoke('apply', '--digest', digest, '--yes').returncode, 0)
+        self.assertNotEqual(self.invoke('preview', '--family', 'codex').returncode, 0)
+        self.assertEqual(self.settings.read_bytes(), original)
+
+    def test_missing_settings_created_only_after_yes(self):
+        self.settings.unlink()
+        output, digest = self.preview('preview', '--family', 'antigravity')
+        self.assertEqual(re.findall(r'^Add: (.+)$', output, re.M), self.expected('antigravity'))
+        self.assertFalse(self.settings.exists())
+        self.apply(digest)
+        self.assertEqual(json.loads(self.settings.read_text()),
+                         {'permissions': {'allow': self.expected('antigravity')}})
+        self.assertEqual(self.settings.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(list(self.default.glob('*.bak-*')))
+
+    def test_symlink_and_non_strict_json_refused(self):
+        target = self.alt / 'untouched.json'
+        self.settings.rename(target)
+        self.settings.symlink_to(target)
+        result = self.invoke('preview', '--family', 'codex')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(result.stderr.startswith('Claude rule setup refused: '), result.stderr)
+        self.settings.unlink()
+        for raw in ('{"x":0,"x":1}', '{"x":NaN}', '{"x":1,}', '{"permissions":{"allow":{}}}'):
+            self.settings.write_text(raw)
+            result = self.invoke('preview', '--family', 'codex')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertTrue(result.stderr.startswith('Claude rule setup refused: '), result.stderr)
+            self.assertEqual(self.settings.read_text(), raw)
+
+    def test_expired_plan_with_its_correct_digest_is_refused(self):
+        original = self.settings.read_bytes()
+        self.preview('preview', '--family', 'codex')
+        [path] = (self.root / 'state').glob('*/preview.json')
+        saved = json.loads(path.read_bytes())
+        saved['plan']['created'] = time.time() - 3601
+        encoded = json.dumps(saved['plan'], sort_keys=True, separators=(',', ':')).encode()
+        saved['digest'] = hashlib.sha256(encoded).hexdigest()
+        path.write_text(json.dumps(saved))
+        result = self.invoke('apply', '--digest', saved['digest'], '--yes')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('expired', result.stderr)
+        self.assertEqual(self.settings.read_bytes(), original)
+
+    def test_doctor_reports_current_stale_and_unreadable_without_rule_text(self):
+        def row():
+            result = subprocess.run([sys.executable, '-I', str(DOCTOR), '--json'], cwd=self.home,
+                                    env=self.environment, capture_output=True, text=True, timeout=10, check=True)
+            [evidence] = [entry for entry in json.loads(result.stdout)['setup']
+                          if entry['check'] == 'claude dispatch rules']
+            for private in (str(WRAPPER), str(self.home), 'Bash(', 'synthetic-tool'):
+                self.assertNotIn(private, evidence['reason'])
+            return evidence
+
+        self.assertEqual(row()['reason'], '0 current, 0 stale')
+        _, digest = self.preview('preview', '--family', 'codex')
+        self.apply(digest)
+        evidence = row()
+        self.assertEqual(evidence['status'], 'ok')
+        self.assertEqual(evidence['reason'], '2 current, 0 stale')
+        data = json.loads(self.settings.read_bytes())
+        current = data['permissions']['allow'][-1]
+        stale = current.replace(str(WRAPPER), str(self.home / 'old/delegate_env.py'))
+        data['permissions']['allow'] += [stale, stale]
+        self.settings.write_text(json.dumps(data))
+        evidence = row()
+        self.assertEqual(evidence['status'], 'warn')
+        self.assertEqual(evidence['reason'], '2 current, 2 stale')
+        self.settings.write_text('{"permissions":')
+        self.assertEqual(row()['status'], 'unverified')
+
+
+if __name__ == '__main__':
+    unittest.main()

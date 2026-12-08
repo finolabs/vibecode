@@ -18,8 +18,20 @@ No: Leave the file unchanged; each helper keeps its own sandbox. Ask later.
 Undo: Approve the `--remove` preview, or set FNL_SHARED_SANDBOX=off for a run.
 Choices: "Yes, turn on the shared sandbox" / "No, leave it off"
 
-After a yes run `sandbox_setup.py apply --digest <full digest> --yes`, then `sandbox_setup.py check` and report its lines. To turn it off, run `sandbox_setup.py preview --remove`, show it, ask for its own yes and apply its digest; `srt` stays installed.
+After a yes run `sandbox_setup.py apply --digest <full digest> --yes`, then `sandbox_setup.py check` and report its lines. Before turning it off, use the removal preview below for each Claude install where you added dispatch rules. Then run `sandbox_setup.py preview --remove`, show it, ask for its own yes and apply its digest; `srt` stays installed.
 
-Preview and confirm again after an update that changes the version of `srt` or moves `srt`, Node or `agybird` to another path: runs are refused until then. Node or `agybird` replaced at the same path needs nothing while the path checks pass. A config folder that the quota setup does not record is refused too. While the sandbox is on, the desktop command starts as recorded, `delegate_env.py --family antigravity -- <node> <desktop.mjs> ...`, with no time limit command or other launcher before it.
+Preview and confirm again after an update that changes the version of `srt` or moves `srt`, Node or `agybird` to another path: runs are refused until then. Node or `agybird` replaced at the same path needs nothing while the path checks pass. A config folder that the quota setup does not record is refused too. While the sandbox is on, the desktop command starts as recorded, `delegate_env.py --dispatch-id <id> --hard-cap-minutes <minutes> --family antigravity -- <node> <desktop.mjs> ...`, with no time limit command or other launcher before it.
 
 Enforcers: `sandbox_setup.py` for the path rules, the dry run, the stored private preview, its full digest, its 60-minute expiry, an unchanged `host.md` and the backup; `delegate_env.py` checks the same paths again on every run. Asking and showing the preview are advisory (agent judgment).
+
+## Claude Code dispatch permissions
+
+Offer this step after enabling the shared sandbox, or when revisiting setup with it already on. Use only the families the user selected that have recorded executable paths: Codex and headless Antigravity. For the default Claude Code settings omit `--install`; for the listed install being set up pass `--install <claude install name>`.
+
+Run `python3 -I <this skill folder>/scripts/claude_rules_setup.py preview [--install <name>] --family <family>`, repeating `--family` for both. Show its output before asking. It prints only the rules to add, for launches with and without a hard cap. If it reports no change, there is nothing to approve.
+
+"Add a Claude Code allow-rule so coordinators can dispatch <families> through the sandbox wrapper without a permission prompt?"
+
+The rule lets a coordinator start those runs without asking; each run with a bypass flag stays inside `srt`, and `delegate_env.py` refuses the bypass flags outside it.
+
+Offer Yes and No with neither preselected. Only after an explicit yes run `claude_rules_setup.py apply --digest <full digest> --yes`. A changed target or an expired preview requires a fresh preview and yes. To undo, run `claude_rules_setup.py remove` with the same install and family options, show the removal count, then apply its digest only after confirmation.
