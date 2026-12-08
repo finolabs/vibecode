@@ -4,8 +4,9 @@
 `run [--label L] [--pass-env NAME]... -- <command...>` waits for the machine-wide lock and for load and memory to
 allow a start, then runs the command and returns its exit status. On macOS the whole window before the start needs
 acceptable pressure (normal, or warning without low free memory) and swap-outs averaging at most the limit.
-An unreadable pressure or swap-out reading waits. Nothing is checked after the
-start: a running job is never stopped for crossing a limit. `status` reports whether the lock is
+An unreadable pressure or swap-out reading waits. Only a plain targeted unittest may substitute a readable,
+sufficient free-memory estimate for unreadable pressure, with the same swap-out window. After admission its process group
+must stay within the sampled RSS ceiling (exit 125 on an over-limit or unreadable sample). `status` reports whether the lock is
 held. Exit 64: detached work refused; 75: the wait cap ended; 77: a pause is active (`pause.py`, checked at entry and
 again with the lock held; a missing, invalid or expired marker or any error means not paused); 78: the lock location
 is unsafe; 124: stopped after the maximum run time; 2: bad usage.
@@ -47,11 +48,13 @@ LOCK_NAME = 'heavy.lock'
 LABEL = re.compile(r'[A-Za-z0-9 ._-]{1,40}')
 CODE = re.compile(r'[A-Za-z0-9_-]{1,40}')
 DISPATCH = re.compile(r'[A-Za-z0-9-]{1,40}')
+POLL_SECONDS = 15
 PID_LIMIT = 2 ** 31
 PS_LIMIT = 256 * 1024
 PGREP_PIDS = 200
 EXE = re.compile(r'[A-Za-z0-9._+-]{1,40}')
 PRESSURE_LEVELS = {1: 'normal', 2: 'warning', 4: 'critical'}
+MODULE = re.compile(r'[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*', re.ASCII)
 TOOLS = {'vm_stat': '/usr/bin/vm_stat', 'ps': '/bin/ps', 'memory_pressure': '/usr/bin/memory_pressure',
          'sysctl': '/usr/sbin/sysctl', 'pgrep': '/usr/bin/pgrep'}
 
@@ -112,7 +115,11 @@ def vm_stat_free_gb():
     never added: it is already holding data. The file-backed line is optional (0 when absent)."""
     try:
         done = subprocess.run([TOOLS['vm_stat']], env=run_env.environment(), capture_output=True, timeout=5, text=True)
+        if done.returncode != 0:
+            return None
         page = int(re.search(r'page size of (\d+) bytes', done.stdout)[1])
+        if page <= 0:
+            return None
 
         def pages(label, required=True):
             found = re.search(r'^%s:\s+(\d+)' % label, done.stdout, re.MULTILINE)
@@ -160,9 +167,10 @@ class MemoryWatch:
 
     A start needs acceptable pressure at every poll for the whole window and swap-outs since the newest earlier sample
     at least a window old averaging at most the limit. Each poll is stamped when its readings have completed. A
-    blocking pressure, an unreadable pressure or swap-out count, or a falling swap-out count restarts the window."""
+    blocking pressure, an unreadable required reading, or a falling swap-out count restarts the window."""
 
-    def __init__(self):
+    def __init__(self, *, unit_test=False):
+        self.unit_test = unit_test
         self.healthy_since = None
         self.samples = []
 
@@ -172,16 +180,19 @@ class MemoryWatch:
         window, limit = config['memory_window_seconds'], config['swapout_mb_per_second']
         level, swapped = read_pressure(), read_swapout_bytes()
         blocked = level == 'critical' or (level == 'warning' and free is not None and free < config['memory_gb'])
+        # A delegated unit test can use the available-memory estimate without inferring a pressure state.
+        fallback = self.unit_test and free is not None and free >= config['memory_gb']
+        pressure_unknown = level is None and not fallback
         now = time.monotonic() if now is None else now
         if swapped is not None and self.samples and swapped < self.samples[-1][1]:
             self.samples, self.healthy_since = [], None
-        if blocked or level is None or swapped is None:
+        if blocked or pressure_unknown or swapped is None:
             self.healthy_since = None
         elif self.healthy_since is None:
             self.healthy_since = now
         if swapped is not None:
             self.samples.append((now, swapped))
-        if level is None:
+        if pressure_unknown:
             return 'memory pressure is unreadable'
         if blocked:
             return 'memory pressure is %s' % level
@@ -244,6 +255,58 @@ def bounded_output(argv):
             pass
         process.stdout.close()
         process.wait()
+
+
+def mac_group_rss_bytes(group):
+    """Read the launched group's RSS through macOS libproc, without launching ps inside the sandbox."""
+    import ctypes
+    import errno
+
+    # sys/proc_info.h: struct proc_taskinfo, returned by PROC_PIDTASKINFO.
+    class TaskInfo(ctypes.Structure):
+        _fields_ = [('virtual_bytes', ctypes.c_uint64), ('resident_bytes', ctypes.c_uint64),
+                    ('cpu_times', ctypes.c_uint64 * 4), ('task_counters', ctypes.c_int32 * 12)]
+
+    lib = ctypes.CDLL('/usr/lib/libproc.dylib', use_errno=True)
+    lib.proc_listpids.argtypes = (ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_int)
+    lib.proc_pidinfo.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int)
+    pids = (ctypes.c_int * (PGREP_PIDS + 1))()
+    deadline = time.monotonic() + 5
+    size = lib.proc_listpids(2, group, pids, ctypes.sizeof(pids))  # PROC_PGRP_ONLY, result in bytes
+    if size <= 0 or size >= ctypes.sizeof(pids) or size % ctypes.sizeof(ctypes.c_int):
+        return None  # denied, empty, or potentially truncated
+    info, total = TaskInfo(), None
+    for pid in pids[:size // ctypes.sizeof(ctypes.c_int)]:
+        if pid <= 0 or time.monotonic() >= deadline:
+            return None
+        ctypes.set_errno(0)
+        count = lib.proc_pidinfo(pid, 4, 0, ctypes.byref(info), ctypes.sizeof(info))
+        if count != ctypes.sizeof(info):
+            if count <= 0 and ctypes.get_errno() == errno.ESRCH:
+                continue  # this member exited after enumeration
+            return None
+        total = (total or 0) + info.resident_bytes
+    return total if time.monotonic() < deadline else None
+
+
+def group_rss_bytes(group):
+    """Collect one bounded numeric snapshot. An incomplete or unavailable reading is unknown."""
+    try:
+        if sys.platform == 'darwin':
+            return mac_group_rss_bytes(group)
+        listed = bounded_output([TOOLS['ps'], '-ax', '-o', 'pgid=', '-o', 'rss='])
+        if listed is None or listed[0] != 0:
+            return None
+        total = None
+        for line in listed[1].splitlines():
+            pgid, kib = map(int, line.split())
+            if kib < 0 or pgid < 0:
+                return None
+            if pgid == group:
+                total = (total or 0) + kib * 1024
+        return total
+    except (OSError, ValueError, ImportError, AttributeError, subprocess.SubprocessError):
+        return None
 
 
 def read_waiting_ps():
@@ -457,10 +520,14 @@ def resource_wait_kind(config, watch=None):
     free = read_free_gb()
     memory = watch.reason(config, free=free) if watch is not None else None
     load = read_load()
-    if load is not None and load >= config['load']:
-        return 'load %.1f is at or above %.1f' % (load, config['load']), 'load'
+    if load is None:
+        return 'load is unreadable', 'load'
+    if load > config['load']:
+        return 'load %.1f is above %.1f' % (load, config['load']), 'load'
     if memory in ('memory pressure is warning', 'memory pressure is critical'):
         return memory, 'memory'
+    if free is None and memory_gates_available():
+        return 'free memory is unreadable', 'memory'
     if free is not None and free < config['memory_gb']:
         return 'memory minimum %.1f GB exceeds free memory %.1f GB' % (config['memory_gb'], free), 'memory'
     return (memory, 'memory') if memory is not None else (None, None)
@@ -714,6 +781,12 @@ def refuse_paused():
     return 77
 
 
+def plain_unit_test(argv):
+    """Only the direct contribution-check form, with one or two module names and no options or discovery."""
+    return (argv[:3] == ['python3', '-m', 'unittest'] and 4 <= len(argv) <= 5
+            and all(word.lower() != 'discover' and MODULE.fullmatch(word) for word in argv[3:]))
+
+
 def run(args):
     if not LABEL.fullmatch(args.label):
         print('heavy_run: label must be 1 to 40 plain characters', file=sys.stderr)
@@ -743,6 +816,9 @@ def run(args):
         record_job('denied', 'paused', 'none', 0, None, None)
         return refuse_paused()
     config = limits()
+    unit_test = plain_unit_test(args.command)
+    if unit_test:
+        config['memory_gb'] = config['unit_test_memory_gb']
     wait = args.wait_seconds if args.wait_seconds is not None else config['wait_minutes'] * 60
     max_seconds = args.max_seconds if args.max_seconds is not None else (
         args.max_minutes if args.max_minutes is not None else config['max_minutes']) * 60
@@ -757,7 +833,7 @@ def run(args):
         deadline = time.monotonic() + wait
         reason = None
         last_wait = 'none'
-        watch = MemoryWatch()
+        watch = MemoryWatch(unit_test=unit_test)
         while True:
             reason, wait_kind = resource_wait_kind(config, watch)
             if reason is None:
@@ -818,7 +894,9 @@ def run(args):
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, forward)
     limit = time.monotonic() + max_seconds
-    timed_out, kill_at, status = False, None, None
+    ceiling = config['unit_test_ceiling_gb'] * 2 ** 30 if unit_test else None
+    next_sample = started
+    stop_message, stop_code, kill_at, status = None, 124, None, None
     try:
         # One deadline covers the command and anything it left running in its process group.
         while True:
@@ -827,10 +905,26 @@ def run(args):
             if status is not None and not group_alive(child.pid):
                 break
             now = time.monotonic()
-            if not timed_out and now >= limit:
-                timed_out, kill_at = True, now + 10
+            if kill_at is None and now >= limit:
+                stop_message = 'heavy_run: stopped after the maximum run time'
+            elif kill_at is None and ceiling is not None and now >= next_sample:
+                rss = group_rss_bytes(child.pid)
+                now = time.monotonic()
+                next_sample = now + POLL_SECONDS
+                if rss is None:
+                    # A short job can finish while its group is being sampled.
+                    status = child.poll()
+                    if status is not None and not group_alive(child.pid):
+                        break
+                    stop_message = 'heavy_run: could not check Unit test memory ceiling GB'
+                elif rss > ceiling:
+                    stop_message = 'heavy_run: Unit test memory ceiling GB exceeded'
+                if stop_message:
+                    stop_code = 125
+            if stop_message and kill_at is None:
+                kill_at = now + 10
                 forward(signal.SIGTERM, None)
-            elif timed_out and now >= kill_at:
+            elif kill_at is not None and now >= kill_at:
                 forward(signal.SIGKILL, None)
                 if now >= kill_at + 10:
                     break
@@ -844,10 +938,10 @@ def run(args):
     finally:
         os.close(fd)
     ran = time.monotonic() - started
-    if timed_out:
-        print('heavy_run: stopped after the maximum run time', file=sys.stderr)
+    if stop_message:
+        print(stop_message, file=sys.stderr)
         record_job('ran', 'stopped', last_wait, waited, ran, queue)
-        return 124
+        return stop_code
     record_job('ran', 'ok' if status == 0 else 'failed', last_wait, waited, ran, queue)
     return status if status >= 0 else 128 - status
 
@@ -890,7 +984,7 @@ def status():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='heavy_run.py')
-    parser.add_argument('--poll', type=float, default=15.0, help=argparse.SUPPRESS)
+    parser.add_argument('--poll', type=float, default=POLL_SECONDS, help=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest='action', required=True)
     runner = sub.add_parser('run')
     runner.add_argument('--label', default='heavy job')
