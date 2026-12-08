@@ -690,6 +690,50 @@ class LedgerTest(unittest.TestCase):
                 self.assertIn("assigned this review to codex" if authors else "requires --author", result.stderr)
                 self.assertFalse(self.path.exists())
 
+    def test_a_review_of_two_author_families_routes_to_a_third(self):
+        # A pull request with claude and codex commits: neither author family may review it, a third one does.
+        self.write_matrix_host()
+        argv = [*START, "--kind", "review", "--level", "3", "--author", "codex", "--author", "claude",
+                "--author", "codex"]
+        for agent, model in (("claude", "claude-sonnet-5-5"), ("codex", "gpt-6.2-sol")):
+            with self.subTest(agent=agent):
+                refused = self.run_ledger(*argv, "--agent", agent, "--model", model, check=False)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn("assigned this review to antigravity", refused.stderr)
+                self.assertFalse(self.path.exists())
+        import route_pick
+        with mock.patch.dict(os.environ, self.env):
+            result = route_pick.pick((self.path.parent / "host.md").read_text(), None, 3,
+                                     author=["claude", "codex"], kind="code-review")
+        self.assertEqual([agent for agent, _ in result.survivors], ["antigravity"])
+        model = route_pick.lines(result)[0].split()[1]
+        self.run_ledger(*argv, "--agent", "antigravity", "--model", model)
+        query = self.records()[-1]["pick_query"]
+        self.assertEqual((query["author"], query["authors"]), ("claude", ["claude", "codex"]))
+        self.assertEqual(self.records()[-1]["pick_result"], ["antigravity"])
+
+    def test_a_single_author_keeps_the_old_record_and_old_records_still_read(self):
+        self.write_matrix_host()
+        argv = [*START, "--kind", "review", "--level", "3", "--agent", "codex", "--model", "gpt-6.2-sol"]
+        self.run_ledger(*argv, "--author", "claude", "--author", "claude")
+        query = self.records()[-1]["pick_query"]
+        self.assertEqual(query["author"], "claude")
+        self.assertNotIn("authors", query)
+        # A record written before --author could repeat (a string `author`, no `authors`) reads beside the new form.
+        start = self.records()[-1]
+        new = dict(start, id=start["id"][:-1] + ("0" if start["id"][-1] != "0" else "1"))
+        new["pick_query"] = dict(start["pick_query"], authors=["claude", "codex"])
+        with self.path.open("a") as handle:
+            handle.write(json.dumps(new) + "\n")
+        spec = importlib.util.spec_from_file_location("multi_author_ledger", LEDGER)
+        ledger = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ledger)
+        with mock.patch.dict(os.environ, self.env):
+            starts, _ = ledger.load()
+        self.assertEqual({r["pick_query"]["author"] for r in starts.values()}, {"claude"})
+        self.assertEqual(len(starts), 2)
+        self.run_ledger("summary")
+
     def test_an_invalid_matrix_refuses_without_writing(self):
         (self.path.parent / "host.md").write_text("## Assignment matrix\n- broken row\n")
         result = self.run_ledger(*START, check=False)
