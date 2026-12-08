@@ -28,6 +28,16 @@ class SharedCopiesTest(unittest.TestCase):
                     self.assertTrue((ROOT / name).is_file(), name)
                     self.assertTrue(filecmp.cmp(ROOT / group[0], ROOT / name, shallow=False), name)
 
+    def test_dark_settings_copy_group_stays_self_contained(self):
+        primary = "scripts/settings.py"
+        skill_folders = [f"skills/{skill}/scripts" for skill in ("checks", "delegate", "setup")]
+        expected = [primary, *(f"{folder}/settings.py" for folder in skill_folders)]
+        self.assertEqual([group for group in ci_copy_groups() if primary in group], [expected])
+        for folder in skill_folders:
+            for dependency in ("data_root", "git_metadata", "run_env"):
+                with self.subTest(folder=folder, dependency=dependency):
+                    self.assertTrue((ROOT / folder / f"{dependency}.py").is_file())
+
     def test_ci_lists_every_surviving_copy_of_shared_scripts(self):
         groups = ci_copy_groups()
         self.assertIn(["scripts/instructions_write.py", "skills/setup/scripts/instructions_write.py"], groups)
