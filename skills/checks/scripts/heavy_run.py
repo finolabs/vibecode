@@ -731,7 +731,7 @@ def refuse_paused():
 def plain_unit_test(argv):
     """Only the direct contribution-check form, with one or two module names and no options or discovery."""
     return (argv[:3] == ['python3', '-m', 'unittest'] and 4 <= len(argv) <= 5
-            and all(word != 'discover' and MODULE.fullmatch(word) for word in argv[3:]))
+            and all(word.lower() != 'discover' and MODULE.fullmatch(word) for word in argv[3:]))
 
 
 def run(args):

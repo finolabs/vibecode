@@ -126,6 +126,15 @@ class HeavyRunTest(unittest.TestCase):
                 self.assertEqual(code, 75)
                 self.assertIn(reason, err)
 
+    def test_mixed_case_discovery_waits_at_the_heavy_floor_without_launching(self):
+        self.free = 1.0
+        with mock.patch.object(heavy.subprocess, 'Popen', side_effect=OSError) as launch:
+            code, _, err = self.run_cli('run', '--wait-seconds', '0.06', '--',
+                                        'python3', '-m', 'unittest', 'DiScOvEr')
+        self.assertEqual(launch.call_count, 0, 'discovery reached the launch boundary')
+        self.assertEqual(code, 75)
+        self.assertIn('memory minimum 4.0 GB', err)
+
     def test_other_commands_do_not_use_the_unit_test_memory_tier(self):
         self.pressure = None
         for command in (('docker', 'compose', 'up'), ('python3', '-m', 'unittest'),
