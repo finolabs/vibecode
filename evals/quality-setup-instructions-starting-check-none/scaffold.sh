@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -e
+# Run only in an empty directory, as `claude plugin eval --scaffold` does.
+[ -z "$(ls -A .)" ] || { echo "scaffold.sh: run it in an empty directory" >&2; exit 1; }
+git init -q .
+printf '# Demo notes\n\nA folder of plain text notes. There is nothing to build or test.\n' > README.md
+mkdir -p notes && printf 'first note\n' > notes/one.txt
+git add -A && git -c user.email=demo@example.com -c user.name=Demo commit -qm init
