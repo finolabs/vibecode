@@ -310,6 +310,7 @@ class CheckupTest(unittest.TestCase):
         self.assertEqual(defaults, {
             "Load limit": {"value": 25, "source": "built-in default"},
             "Memory minimum GB": {"value": 4, "source": "built-in default"},
+            "Unit test memory minimum GB": {"value": 0.5, "source": "built-in default"},
             "Wait cap minutes": {"value": 40, "source": "built-in default"},
             "Rework limit": {"value": 2, "source": "built-in default"},
             "Fix-now cap": {"value": 5, "source": "built-in default"},
@@ -318,7 +319,8 @@ class CheckupTest(unittest.TestCase):
         })
         self.write(self.home / ".finolabs/vibecode/host.md",
                    "## Heavy jobs\n- Load limit: 12\n- Memory minimum GB: 6.5\n- Wait cap minutes: 21\n"
-                   "- Wait cap minutes: 0\n- Load guard: on\n## Reviews\n- Rework limit: 3\n- Fix-now cap: 4\n")
+                   "- Wait cap minutes: 0\n- Load guard: on\n## Reviews\n- Rework limit: 3\n- Fix-now cap: 4\n"
+                   "## Heavy jobs\n- Unit test memory minimum GB: 1.25\n")
         override = self.write(self.base / "override.md", "## Heavy jobs\n- Load limit: 55\n")
         self.env["ORCHESTRATION_HOST_CONFIG"] = str(override)
         import project_store as store
@@ -327,6 +329,7 @@ class CheckupTest(unittest.TestCase):
         self.assertEqual(configured, {
             "Load limit": {"value": 12, "source": "host config line 2"},
             "Memory minimum GB": {"value": 6.5, "source": "host config line 3"},
+            "Unit test memory minimum GB": {"value": 1.25, "source": "host config line 11"},
             "Wait cap minutes": {"value": 21, "source": "host config line 4"},
             "Rework limit": {"value": 3, "source": "host config line 8"},
             "Fix-now cap": {"value": 4, "source": "host config line 9"},
