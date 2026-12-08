@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Answer the routing query from the assignment matrix and local state only.
 
-`pick [--kind <kind>] [--type <type>] --level <1-5> [--author <family>] [--coordinator <family>]` prints at most five
-lines (six when a review role's holder moved up from beyond the fifth): each surviving agent as `<agent> <model> effort=<level> why=<reason>[ reason-required][ quota-fallback]` in
+`pick [--kind <kind>] [--type <type>] --level <1-5> [--author <family>] [--coordinator <family>]
+[--coordinator-install <label>]` prints at most five lines (six when a review role's holder moved up from beyond the
+fifth): each surviving agent as `<agent> <model> effort=<level> why=<reason>[ reason-required][ quota-fallback][ self]` in
 preference order (`run_choice.runs`, which review routing reads too), then one `drop <agent>: <reason>` line per
 dropped agent. `--kind` (default `implement`) never filters candidates: it chooses the model and effort each candidate would use, and `--kind plan` puts the agent
 holding the `plan` role first (docs/specs/plan-kind.md), and a review kind the holder of that review role when its
 line pins the model the review runs (docs/specs/higher-model-reviews.md part F); without `--type` every line is a candidate.
 With no survivor, or no usable matrix, the first line is `no preference: use the strength table`.
+Only the exact coordinator install gets trailing `self`. Without an explicit label, this is the coordinator family's
+default install, as named by `--coordinator` or the existing host config. No environment variable identifies the install.
 Model and effort are chosen per dispatch from the work, never inherited from the coordinator's session (owner
 decisions, 30/11/2026 and 01/12/2026): both come from `MATRIX`, the owner's table in `delegate` references/models.md
 "Matrix", by kind, level and family. A model the assignment matrix pins stays unless it is excluded or the work is
@@ -83,6 +86,7 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
     matrix = am.parse(text)
     state = "absent" if matrix.state == "absent" else "valid" if config.usable(matrix) else "invalid"
     result = Pick(state, work_type, level, kind)
+    result.coordinator = dispatcher or coordinator(text)
     result.retry = retry
     if state != "valid":
         return result
@@ -107,13 +111,14 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
     return result
 
 
-def lines(result):
+def lines(result, coordinator_install=None):
     answer = []
     for agent, listed in result.survivors:
         model, effort, why, reason = result.emitted.get(agent) or choice(
             agent, listed, result.kind, result.level, result.work_type, result.retry)
         answer.append(f"{agent} {model} effort={effort} why={why}" + (" reason-required" if reason else "")
-                      + (" quota-fallback" if agent in result.fallbacks else ""))
+                      + (" quota-fallback" if agent in result.fallbacks else "")
+                      + (" self" if agent == coordinator_install else ""))
     answer = answer or [NO_PREFERENCE]
     if result.state == "invalid":
         answer.append("matrix invalid")
@@ -165,6 +170,8 @@ def build_parser():
     p.add_argument("--author-model", help="the highest model of that family that wrote the change, by full id; a higher "
                                           "one of the same family then stays in a review's list")
     p.add_argument("--coordinator", choices=config.FAMILIES, help="the agent dispatching; default: the one recorded on this machine")
+    p.add_argument("--coordinator-install", metavar="LABEL",
+                   help="exact install to mark self; default: the coordinator family's default install")
     p.add_argument("--retry", action="store_true",
                    help="the run at the printed effort fell short: one effort step up, xhigh only after high")
     return parser
@@ -172,8 +179,8 @@ def build_parser():
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    for line in lines(answer(args.type, args.level, args.author, args.coordinator, args.kind, args.retry,
-                             args.author_model)):
+    result = answer(args.type, args.level, args.author, args.coordinator, args.kind, args.retry, args.author_model)
+    for line in lines(result, args.coordinator_install or result.coordinator):
         print(line)
     return 0
 

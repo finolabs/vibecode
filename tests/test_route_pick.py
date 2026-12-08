@@ -329,7 +329,7 @@ class PickTest(unittest.TestCase):
                 code = self.rp.main(["pick", "--type", "frontend", "--level", "3"])
         self.assertEqual(code, 0)
         self.assertEqual(output.getvalue(),
-                         "claude claude-opus-5-5 effort=medium why=matrix-implement-3,level-3 reason-required\n"
+                         "claude claude-opus-5-5 effort=medium why=matrix-implement-3,level-3 reason-required self\n"
                          "claudealt claude-opus-5-5 effort=medium why=matrix-model,level-3 reason-required\n"
                          "codex gpt-6.2-sol effort=medium why=matrix-implement-3,level-3\n")
         self.assertNotIn("subprocess", SCRIPT.read_text())
@@ -362,7 +362,7 @@ class CommandTest(unittest.TestCase):
         result = self.run_pick("--type", "frontend", "--level", "5", "--author", "codex")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout,
-                         "claude claude-opus-5-5 effort=high why=matrix-implement-5,level-5 reason-required\n"
+                         "claude claude-opus-5-5 effort=high why=matrix-implement-5,level-5 reason-required self\n"
                          "claudealt claude-opus-5-5 effort=high why=matrix-model,level-5 reason-required\n"
                          "drop codex: level 5 outside 1-4\n")
         self.assertNotIn(self.dir.name, result.stdout + result.stderr)
@@ -371,6 +371,23 @@ class CommandTest(unittest.TestCase):
         result = self.run_pick("--type", "frontend", "--level", "3")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "no preference: use the strength table\n")
+
+    def test_only_the_exact_coordinator_install_is_marked(self):
+        (self.root / "host.md").write_text(host(PLAN))
+        args = ("--kind", "plan", "--level", "4")
+        previous_lines = (
+            "claudealt claude-opus-5-5 effort=medium why=matrix-model,level-4 reason-required",
+            "claude claude-opus-5-5 effort=medium why=matrix-plan-4,level-4 reason-required",
+            "codex gpt-6.2-sol effort=high why=matrix-plan-4,level-4 reason-required",
+        )
+        for flags, own in (((), 1), (("--coordinator-install", "claudealt"), 0),
+                           (("--coordinator", "codex"), 2),
+                           (("--coordinator", "codex", "--coordinator-install", "codexalt"), None)):
+            with self.subTest(flags=flags):
+                result = self.run_pick(*args, *flags)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "".join(
+                    line + (" self" if i == own else "") + "\n" for i, line in enumerate(previous_lines)))
 
 
 OWNER_LINE = ("- antigravity: levels 1-5; works on design, video, image-generation, transcription; models "
@@ -704,7 +721,7 @@ class PlanKindTest(unittest.TestCase):
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--kind", "plan", "--level", "4"])
         self.assertEqual((code, output.getvalue()), (0, "claudealt claude-opus-5-5 effort=medium why=matrix-model,level-4 reason-required\n"
-                            "claude claude-opus-5-5 effort=medium why=matrix-plan-4,level-4 reason-required\n"
+                            "claude claude-opus-5-5 effort=medium why=matrix-plan-4,level-4 reason-required self\n"
                             "codex gpt-6.2-sol effort=high why=matrix-plan-4,level-4 reason-required\n"))
 
 

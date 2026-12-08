@@ -4,6 +4,8 @@ What every delegate dispatch shares, whichever agent coordinates; each family's 
 
 By agent judgment, dispatch only families recorded present in host config's `Agents on this machine`, as `SKILL.md` "Route" says. A missing section keeps previous routing behavior and suggests `/setup scan`; recorded presence never grants reachability, model access or permissions.
 
+Only the coordinator's exact install is its own host. A different install of the same family is a dispatch. Run `ledger.py start --agent <family> --install <label> --model <model>` with the picked values and other dispatch fields, then launch it through `delegate_env.py`. See [Route](route.md) for how the picker marks `self`.
+
 Common to every headless dispatch: first lint the saved brief with `brief_check.py` from `handoff` (a required dependency for dispatch). Set `umask 077`; create `.finolabs/logs/` with `mkdir -p -m 700` before log redirection. `delegate_env.py` creates/checks that folder through `log_scan.py` and refuses an existing wider mode before starting the agent. Then run it in the background from the task's worktree, pass the brief from its file, close stdin (`delegate_env.py` gives the child `/dev/null` itself, except a brief file redirected to an Antigravity run (script); a command run without it needs `< /dev/null`, or `codex exec` waits for an end of input that never comes), wrap it in a hard-cap timer (`timeout`, or `perl -e 'alarm N; exec @ARGV'` where `timeout` is missing; exit 142 or 124 at the cap means `timeout`), and write the log and final message into the logs folder (`.finolabs/logs/`).
 
 The wrapper is called only by these dispatch forms, never by a hook. `run_env.py` builds only
