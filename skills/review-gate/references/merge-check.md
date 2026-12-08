@@ -24,7 +24,7 @@ A code or security verdict marked ` lane=yes` (the retired low-risk lane) blocks
 
 ## Review carry
 
-Rule 2. Design: `docs/specs/review-carry.md` in the plugin's repository. `merge_check.py` walks back from the head over base merges (at most 10). The walk has two uses. Carrying a verdict: when the head lacks a verdict of a required kind, the check counts the review of an earlier head of the walk. Authorship: `--independent` leaves the walk's merges out of the author families, even when every required review names the head itself. Neither use applies with `--fallback-family` or for an author without write access. Run it from a clone that holds the base branch and the pull request's head; it fetches nothing. Every commit walked must:
+Rule 2. Design: `docs/specs/review-carry.md` in the plugin's repository. `merge_check.py` walks back from the head over base merges (at most 10). The walk has two uses. Carrying a verdict: when the head lacks a verdict of a required kind, the check counts the review of an earlier head of the walk. Authorship: review routing and `--independent` leave the walk's merges out of the author families, even before the first verdict or when every review names the head itself. In the merge check, neither use applies with `--fallback-family` or for an author without write access. Run it from a clone that holds the base branch and the pull request's head; it fetches nothing. Every commit walked must:
 
 - have two parents, the second already in the pull request's base branch;
 - equal the merge git computes from them, byte for byte. The one exception is a conflict in the root `CHANGELOG.md` alone whose `## [Unreleased]` section keeps exactly both sides' entries, each in its group and in order;
