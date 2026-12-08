@@ -20,7 +20,7 @@ FAMILIES = ('claude', 'codex', 'antigravity', 'zcode')
 AGENTS = {'claude': 'claude', 'claude-session': 'claude', 'subagent': 'claude',
           'codex': 'codex', 'antigravity': 'antigravity', 'zcode': 'zcode'}
 HOST_LIMIT = 262144
-LEDGER_LIMIT = 4 * 1024 * 1024
+LEDGER_LIMIT = 16 * 1024 * 1024  # a coordinator's ledger passed 4 MiB within five weeks
 DEFAULT_LIMIT = 3
 # agybird 0.4.8 holds one desktop lock per machine, so Antigravity has one slot across every project
 # (docs/specs/antigravity-desktop.md, owner decision 4, 28/11/2026). Raise it in a release that follows
