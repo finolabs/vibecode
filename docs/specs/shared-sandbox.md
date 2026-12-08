@@ -133,7 +133,7 @@ The policy file is generated per run in the data root's private state folder (ow
 | --- | --- | --- |
 | Codex | `codex exec --dangerously-bypass-approvals-and-sandbox ...` (no `-s`, no `--add-dir`, no network proxy override) | OpenAI API and ChatGPT sign-in hosts |
 | Claude Code | `claude -p ...` with its own Bash sandbox off for the run | Claude API host |
-| Antigravity CLI | `agy -p ...` without `--sandbox` and with its terminal sandbox off; its allow-rules still apply | Google API and sign-in hosts |
+| Antigravity CLI | `agy -p ...` without `--sandbox`, with its terminal sandbox off and with `--dangerously-skip-permissions` (owner decision, 07/12/2026) | Google API and sign-in hosts |
 | Antigravity desktop (`agybird`) | never wrapped: it drives a desktop app through `osascript`, which needs Apple Events. While the shared sandbox is on, only the exact command the user confirmed starts (E6) | none |
 
 `delegate_env.py` refuses a host-sandbox bypass flag in an argv for any run it has not wrapped (decision B2).
