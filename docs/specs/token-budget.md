@@ -28,16 +28,16 @@ print(size(description), size(body))
 
 These are plugin-owned payload subtotals, not measured host token usage. The Codex subtotal assumes trusted hooks. The Antigravity subtotal includes the plugin's static rule.
 
-| Surface | Claude Code | Codex | Antigravity |
-| --- | ---: | ---: | ---: |
-| 15 model-invocable skill descriptions | 1,127 | 1,127 | 1,127 |
-| 3 native agent descriptions | 258.75 | Not wired | Not wired |
-| `session_start.py` stdout | 977 | 977 | No hook |
-| `update_check.py` stdout | 43.5 | 43.5 | No hook |
-| `metrics_hook.py` startup stdout | 0 | 0 | Not bundled as a hook |
-| `proof_nudge.py start` stdout | 0 | Not declared | Not declared |
-| Static rule `rules/AGENTS.md`, counted only when loaded separately | Included in hook | Included in hook | 775.75 |
-| **Measured subtotal** | **2,406.25** | **2,147.50** | **1,902.75** |
+| Surface | Claude Code | Codex | Antigravity | Ceiling |
+| --- | ---: | ---: | ---: | ---: |
+| 15 model-invocable skill descriptions | 1,127 | 1,127 | 1,127 | 1,239.7 |
+| 3 native agent descriptions | 258.75 | Not wired | Not wired | 284.625 |
+| `session_start.py` stdout | 977 | 977 | No hook | 1,074.7 |
+| `update_check.py` stdout | 43.5 | 43.5 | No hook | 47.85 |
+| `metrics_hook.py` startup stdout | 0 | 0 | Not bundled as a hook | 0 |
+| `proof_nudge.py start` stdout | 0 | Not declared | Not declared | 0 |
+| Static rule `rules/AGENTS.md`, counted only when loaded separately | Included in hook | Included in hook | 775.75 | 853.325 |
+| **Measured subtotal** | **2,406.25** | **2,147.50** | **1,902.75** | **2,646.875 / 2,362.25 / 2,093.025** |
 
 - **Claude Code.** `.claude-plugin/plugin.json` uses default discovery under `skills/` and `agents/` and points to `.claude-plugin/hooks.json`. Its `startup` event runs the router and status hook, the update hook, async metrics and the proof startup marker. The marker is silent at startup. The 43.5 is the upgrade-notes reminder, not a newer-release notice. The older test sums the first three numeric Claude Code rows only, giving 2,362.75 before rounding to about 2,400.
 - **Codex.** `.codex-plugin/plugin.json` points to `skills/` and `.codex-plugin/hooks.json`, with no native agent registration. The catalog metadata mentions agents, but the review routes use separate runs. The trusted startup wiring runs the same router and update hooks plus async metrics. With no hook trust, the measured declared skill-description subtotal alone is 1,127. Live injection of the update notice is unverified.
@@ -48,18 +48,18 @@ These are plugin-owned payload subtotals, not measured host token usage. The Cod
 
 No bundled hook adds model-facing text on every prompt or on every tool call. These hooks are eligible repeatedly, but each message has a trigger. The table gives the largest fixed message or a labeled fixed portion, not the sum of mutually exclusive variants.
 
-| Host and event | Hook | Largest text payload | When it can print |
-| --- | --- | ---: | --- |
-| Claude Code prompt | `compact_nudge.py` | 74.5 | One nudge per threshold band. Longest rendering uses the 400K assumed auto-compact threshold. |
-| Codex prompt | `compact_nudge.py --host codex` | 72.75 | One nudge per threshold band after hook trust. Longest rendering uses a five-character size and `auto-compact threshold`. |
-| Claude Code prompt | `open_dispatch_nudge.py` | 38 fixed | Overdue or ended dispatches without outcomes. Count and up to five IDs are variable. Five synthetic IDs and a count of five give a 66.5 payload. |
-| Claude Code prompt and matched tools | `metrics_hook.py` | 42 | Prompt handling is silent. The router reminder is limited to an eligible first edit without a router receipt (62.5 stdout with JSON). |
-| Codex matched tools | `metrics_hook.py --host codex` | 0 | No tool-event message on Codex. |
-| Claude Code after Bash | `merge_notice_hook.py` | 104.5 | The manual cleanup variant after a recognized successful merge is longest (125 stdout with JSON). |
-| Claude Code before writes | `auto_gate_hook.py` | 13.5 | Opt-in denial on an eligible write, subject to the repository decision and throttle (41.5 stdout with JSON). |
-| Claude Code before a question | `away_gate_hook.py` | 38 | Denial during a live away lease (66.5 stdout with JSON). |
-| Claude Code before Bash, opt-in installation | `heavy_gate_hook.py` | 54 | Denial of an unwrapped heavy job (82 stdout with JSON). |
-| Antigravity, opt-in pre-invocation hook | `compact_stop_hook.py` | 25.75 | User-facing stop message only when the size rule trips, not recurring model context. |
+| Host and event | Hook | Largest text payload | Ceiling | When it can print |
+| --- | --- | ---: | ---: | --- |
+| Claude Code prompt | `compact_nudge.py` | 74.5 | 81.95 | One nudge per threshold band. Longest rendering uses the 400K assumed auto-compact threshold. |
+| Codex prompt | `compact_nudge.py --host codex` | 72.75 | 80.025 | One nudge per threshold band after hook trust. Longest rendering uses a five-character size and `auto-compact threshold`. |
+| Claude Code prompt | `open_dispatch_nudge.py` | 38 fixed | 41.8 | Overdue or ended dispatches without outcomes. Count and up to five IDs are variable. Five synthetic IDs and a count of five give a 66.5 payload. |
+| Claude Code prompt and matched tools | `metrics_hook.py` | 42 | 46.2 | Prompt handling is silent. The router reminder is limited to an eligible first edit without a router receipt (62.5 stdout with JSON). |
+| Codex matched tools | `metrics_hook.py --host codex` | 0 | — | No tool-event message on Codex. |
+| Claude Code after Bash | `merge_notice_hook.py` | 104.5 | 114.95 | The manual cleanup variant after a recognized successful merge is longest (125 stdout with JSON). |
+| Claude Code before writes | `auto_gate_hook.py` | 13.5 | 14.85 | Opt-in denial on an eligible write, subject to the repository decision and throttle (41.5 stdout with JSON). |
+| Claude Code before a question | `away_gate_hook.py` | 38 | 41.8 | Denial during a live away lease (66.5 stdout with JSON). |
+| Claude Code before Bash, opt-in installation | `heavy_gate_hook.py` | 54 | 59.4 | Denial of an unwrapped heavy job (82 stdout with JSON). |
+| Antigravity, opt-in pre-invocation hook | `compact_stop_hook.py` | 25.75 | 28.325 | User-facing stop message only when the size rule trips, not recurring model context. |
 
 Stop, permission-request and compaction events are not prompt or tool-call instruction loads. The Antigravity metrics protocol reply is also not model instructions.
 
@@ -71,100 +71,100 @@ These totals count unique plugin files for the stated path, once per path. `SKIL
 
 A single bounded behavior fix at MIN depth with the `none` adapter, clear acceptance, a targeted regression check and no handoff. The baseline ends at local proof, before a commit or review gate. Those steps are still required when their triggers apply.
 
-| File under `skills/` | Size | Load |
-| --- | ---: | --- |
-| `coding-router/SKILL.md` | 2,352.25 | Route and choose depth |
-| `coding-router/references/proportion.md` | 302 | Before selecting the workflow |
-| `coding-router/references/workflows/none.md` | 1,114.5 | Selected adapter |
-| `checks/SKILL.md` | 1,355.75 | Targeted proof |
-| `checks/references/proportion.md` | 708 | Choose test level and scope |
-| **Scenario total** | **5,832.5** | |
-| `coding-router/references/workflows/speckit.md` | 1,719.75 | Conditional, replaces `none.md` in a Spec Kit project |
-| `coding-router/references/workflows/mattpocock.md` | 657.25 | Conditional, replaces `none.md` with this workflow pack |
-| `coding-router/references/workflows/superpowers.md` | 597.5 | Conditional, replaces `none.md` with this workflow pack |
-| `coding-router/references/decisions.md` | 170 | Conditional, if producing a spec or plan |
-| `coding-router/references/checkpoint.md` | 245.25 | Conditional, if repeated failures or another checkpoint trigger change the route |
-| `coding-router/references/pr-marker.md` | 373.75 | Conditional, if opening a pull request |
-| `checks/references/checks.md` | 2,344.25 | Conditional, if using a stored check list |
-| `checks/references/ci.md` | 1,463.25 | Conditional, if using the cloud workflow |
-| `tidy/SKILL.md` | 1,561.5 | Conditional read if title guidance is not in context |
-| `tidy/references/titles.md` | 1,493.5 | Conditional with the title procedure |
-| `commit-messages/SKILL.md` | 1,173.25 | Conditional, when committing |
-| `commit-messages/references/branches.md` | 1,354 | Conditional, for branch operations |
-| `review-gate/SKILL.md` | 2,274.75 | Conditional at the review step |
-| `review-gate/references/routing-and-posting.md` | 4,091.25 | Conditional with review routing |
-| `review-gate/references/reviewers.md` | 2,643.75 | Conditional with review routing |
-| `review-gate/references/convergence.md` | 598.25 | Conditional before reviewing or briefing |
-| `security-review-gate/SKILL.md` | 1,428.5 | Conditional on a sensitive boundary, outside this MIN fixture |
-| `ui-review-gate/SKILL.md` | 2,709 | Conditional on user-facing UI, outside this fixture |
+| File under `skills/` | Size | Ceiling | Load |
+| --- | ---: | ---: | --- |
+| `coding-router/SKILL.md` | 2,352.25 | — | Route and choose depth |
+| `coding-router/references/proportion.md` | 302 | — | Before selecting the workflow |
+| `coding-router/references/workflows/none.md` | 1,114.5 | — | Selected adapter |
+| `checks/SKILL.md` | 1,355.75 | — | Targeted proof |
+| `checks/references/proportion.md` | 708 | — | Choose test level and scope |
+| **Scenario total** | **5,832.5** | **6,415.75** |  |
+| `coding-router/references/workflows/speckit.md` | 1,719.75 | 1,891.725 | Conditional, replaces `none.md` in a Spec Kit project |
+| `coding-router/references/workflows/mattpocock.md` | 657.25 | 722.975 | Conditional, replaces `none.md` with this workflow pack |
+| `coding-router/references/workflows/superpowers.md` | 597.5 | 657.25 | Conditional, replaces `none.md` with this workflow pack |
+| `coding-router/references/decisions.md` | 170 | 187 | Conditional, if producing a spec or plan |
+| `coding-router/references/checkpoint.md` | 245.25 | 269.775 | Conditional, if repeated failures or another checkpoint trigger change the route |
+| `coding-router/references/pr-marker.md` | 373.75 | 411.125 | Conditional, if opening a pull request |
+| `checks/references/checks.md` | 2,344.25 | 2,578.675 | Conditional, if using a stored check list |
+| `checks/references/ci.md` | 1,463.25 | 1,609.575 | Conditional, if using the cloud workflow |
+| `tidy/SKILL.md` | 1,561.5 | 1,717.65 | Conditional read if title guidance is not in context |
+| `tidy/references/titles.md` | 1,493.5 | 1,642.85 | Conditional with the title procedure |
+| `commit-messages/SKILL.md` | 1,173.25 | 1,290.575 | Conditional, when committing |
+| `commit-messages/references/branches.md` | 1,354 | 1,489.4 | Conditional, for branch operations |
+| `review-gate/SKILL.md` | 2,274.75 | 2,502.225 | Conditional at the review step |
+| `review-gate/references/routing-and-posting.md` | 4,091.25 | 4,500.375 | Conditional with review routing |
+| `review-gate/references/reviewers.md` | 2,643.75 | 2,908.125 | Conditional with review routing |
+| `review-gate/references/convergence.md` | 598.25 | 658.075 | Conditional before reviewing or briefing |
+| `security-review-gate/SKILL.md` | 1,428.5 | 1,571.35 | Conditional on a sensitive boundary, outside this MIN fixture |
+| `ui-review-gate/SKILL.md` | 2,709 | 2,979.9 | Conditional on user-facing UI, outside this fixture |
 
 ### Delegated code review through `delegate`, then `review-gate`
 
 One Codex headless code-review leg for an existing pull request. The coordinator has host config, uses the handoff template and title guidance, and accepts a directly posted review. This is not the entire merge gate for a code pull request. It excludes the separate security leg, rework, parallel siblings and merging.
 
-| File under `skills/` | Size | Load |
-| --- | ---: | --- |
-| `delegate/SKILL.md` | 730.75 | Delegation procedure |
-| `delegate/references/entry.md` | 582.75 | Before dispatch |
-| `delegate/references/delegation-mode.md` | 679 | Mode |
-| `delegate/references/loop.md` | 1,880.5 | Grade through record |
-| `delegate/references/grade.md` | 831.25 | Grade |
-| `delegate/references/route.md` | 3,673.25 | Route, reachability and quota |
-| `delegate/references/capabilities-and-budget.md` | 353.75 | Capabilities and budget |
-| `delegate/references/models.md` | 4,691.5 | Model and effort matrix |
-| `delegate/references/agents.md` | 1,272 | Common dispatch contract |
-| `delegate/references/agents/codex.md` | 1,409.75 | Selected family |
-| `delegate/references/budget-and-liveness.md` | 501.5 | Cap and check deadline |
-| `delegate/references/where-files-go.md` | 303.5 | Brief and log placement |
-| `delegate/references/ledger.md` | 3,682 | Start and finish |
-| `delegate/references/accept.md` | 857.25 | Posted-review acceptance exception |
-| `handoff/SKILL.md` | 1,037 | Selected brief procedure |
-| `handoff/references/brief-template.md` | 1,099 | Before drafting |
-| `tidy/SKILL.md` | 1,561.5 | Title and dispatch naming procedure |
-| `tidy/references/titles.md` | 1,493.5 | Run name |
-| `review-gate/SKILL.md` | 2,274.75 | Review gate |
-| `review-gate/references/routing-and-posting.md` | 4,091.25 | Route, packet and posting |
-| `review-gate/references/reviewers.md` | 2,643.75 | Reviewer selection and scope |
-| `review-gate/references/convergence.md` | 598.25 | Before writing the review brief |
-| `review-gate/references/relay-and-posting-setup.md` | 1,222.25 | Posting path, even when no relay is needed |
-| `review-gate/references/rework.md` | 258.75 | Existing pull request round-cap rules |
-| `checks/SKILL.md` | 1,355.75 | Before accepting delegated work. The posted review needs no separate check receipt. |
-| **Scenario total** | **39,084.5** | |
-| `delegate/references/agents/claude-code.md` | 1,242.5 | Conditional, replaces the Codex family file |
-| `delegate/references/agents/antigravity.md` | 3,330.25 | Conditional, replaces the Codex family file |
-| `delegate/references/agents/zcode.md` | 1,082.75 | Conditional if an approved route selects this family instead |
-| `delegate/references/host-template.md` | 3,798.25 | Conditional if the host config is missing |
-| `delegate/references/dispatch.md` | 1,603.5 | Conditional for quota fallback, parallel, heavy or interrupted work |
-| `delegate/references/parallel-dispatch.md` | 2,118.75 | Conditional for parallel dispatch and pool or slot handling |
-| `delegate/references/heavy-jobs.md` | 349.5 | Conditional for heavy jobs |
-| `delegate/references/handover-after-an-interrupted-run.md` | 64.5 | Conditional for interruption |
-| `delegate/references/route-judgment.md` | 555.75 | Conditional for unresolved route judgment |
-| `delegate/references/coordinator-sessions.md` | 1,372 | Conditional for a spec run with one app session per task |
-| `review-gate/references/merge-check.md` | 3,930.25 | Conditional for merge checking, batching, review carry or relay authority checks |
-| `checks/references/proportion.md` | 708 | Conditional if selecting tests |
-| `checks/references/accepting.md` | 1,043.25 | Conditional for a verification receipt instead of posted-review acceptance |
-| `checks/references/judgments.md` | 840.5 | Conditional for semantic verification |
-| `tidy/references/context-pressure.md` | 1,587 | Conditional on context pressure or a handover |
-| `tidy/references/handover.md` | 776.75 | Conditional when saving or continuing a handover |
+| File under `skills/` | Size | Ceiling | Load |
+| --- | ---: | ---: | --- |
+| `delegate/SKILL.md` | 730.75 | — | Delegation procedure |
+| `delegate/references/entry.md` | 582.75 | — | Before dispatch |
+| `delegate/references/delegation-mode.md` | 679 | — | Mode |
+| `delegate/references/loop.md` | 1,880.5 | — | Grade through record |
+| `delegate/references/grade.md` | 831.25 | — | Grade |
+| `delegate/references/route.md` | 3,673.25 | — | Route, reachability and quota |
+| `delegate/references/capabilities-and-budget.md` | 353.75 | — | Capabilities and budget |
+| `delegate/references/models.md` | 4,691.5 | — | Model and effort matrix |
+| `delegate/references/agents.md` | 1,272 | — | Common dispatch contract |
+| `delegate/references/agents/codex.md` | 1,409.75 | — | Selected family |
+| `delegate/references/budget-and-liveness.md` | 501.5 | — | Cap and check deadline |
+| `delegate/references/where-files-go.md` | 303.5 | — | Brief and log placement |
+| `delegate/references/ledger.md` | 3,682 | — | Start and finish |
+| `delegate/references/accept.md` | 857.25 | — | Posted-review acceptance exception |
+| `handoff/SKILL.md` | 1,037 | — | Selected brief procedure |
+| `handoff/references/brief-template.md` | 1,099 | — | Before drafting |
+| `tidy/SKILL.md` | 1,561.5 | — | Title and dispatch naming procedure |
+| `tidy/references/titles.md` | 1,493.5 | — | Run name |
+| `review-gate/SKILL.md` | 2,274.75 | — | Review gate |
+| `review-gate/references/routing-and-posting.md` | 4,091.25 | — | Route, packet and posting |
+| `review-gate/references/reviewers.md` | 2,643.75 | — | Reviewer selection and scope |
+| `review-gate/references/convergence.md` | 598.25 | — | Before writing the review brief |
+| `review-gate/references/relay-and-posting-setup.md` | 1,222.25 | — | Posting path, even when no relay is needed |
+| `review-gate/references/rework.md` | 258.75 | — | Existing pull request round-cap rules |
+| `checks/SKILL.md` | 1,355.75 | — | Before accepting delegated work. The posted review needs no separate check receipt. |
+| **Scenario total** | **39,084.5** | **42,992.95** |  |
+| `delegate/references/agents/claude-code.md` | 1,242.5 | 1,366.75 | Conditional, replaces the Codex family file |
+| `delegate/references/agents/antigravity.md` | 3,330.25 | 3,663.275 | Conditional, replaces the Codex family file |
+| `delegate/references/agents/zcode.md` | 1,082.75 | 1,191.025 | Conditional if an approved route selects this family instead |
+| `delegate/references/host-template.md` | 3,798.25 | 4,178.075 | Conditional if the host config is missing |
+| `delegate/references/dispatch.md` | 1,603.5 | 1,763.85 | Conditional for quota fallback, parallel, heavy or interrupted work |
+| `delegate/references/parallel-dispatch.md` | 2,118.75 | 2,330.625 | Conditional for parallel dispatch and pool or slot handling |
+| `delegate/references/heavy-jobs.md` | 349.5 | 384.45 | Conditional for heavy jobs |
+| `delegate/references/handover-after-an-interrupted-run.md` | 64.5 | 70.95 | Conditional for interruption |
+| `delegate/references/route-judgment.md` | 555.75 | 611.325 | Conditional for unresolved route judgment |
+| `delegate/references/coordinator-sessions.md` | 1,372 | 1,509.2 | Conditional for a spec run with one app session per task |
+| `review-gate/references/merge-check.md` | 3,930.25 | 4,323.275 | Conditional for merge checking, batching, review carry or relay authority checks |
+| `checks/references/proportion.md` | 708 | 778.8 | Conditional if selecting tests |
+| `checks/references/accepting.md` | 1,043.25 | 1,147.575 | Conditional for a verification receipt instead of posted-review acceptance |
+| `checks/references/judgments.md` | 840.5 | 924.55 | Conditional for semantic verification |
+| `tidy/references/context-pressure.md` | 1,587 | 1,745.7 | Conditional on context pressure or a handover |
+| `tidy/references/handover.md` | 776.75 | 854.425 | Conditional when saving or continuing a handover |
 
 ### Release pass through `versioning`
 
 Prepare the plugin release proposal and release pull request, including its README checklist and upgrade-note entry. Stop before tagging or publishing. Release-specific product docs and review of the release pull request itself are outside this versioning load.
 
-| File under `skills/` | Size | Load |
-| --- | ---: | --- |
-| `versioning/SKILL.md` | 1,777.75 | Release procedure |
-| `plugin-packaging/references/readme.md` | 3,372.25 | Required checklist for this plugin |
-| `update/references/upgrades.json` | 10,101.5 | Required upgrade-note review for this plugin |
-| **Scenario total** | **15,251.5** | |
-| `plugin-packaging/SKILL.md` | 2,131.5 | Conditional if packaging work is needed beyond the checklist |
-| `commit-messages/SKILL.md` | 1,173.25 | Conditional for release commits or maintaining a release branch |
-| `commit-messages/references/branches.md` | 1,354 | Conditional when creating or feeding a maintenance branch |
-| `tidy/SKILL.md` | 1,561.5 | Conditional after the authorized release completes |
-| `tidy/references/handover.md` | 776.75 | Conditional when saving the release handover |
-| `tidy/references/knowledge.md` | 1,058 | Conditional for decision and lesson writeback |
-| `tidy/references/titles.md` | 1,493.5 | Conditional for rename or retirement |
-| `tidy/references/context-pressure.md` | 1,587 | Conditional when passing work to a fresh session or writer |
+| File under `skills/` | Size | Ceiling | Load |
+| --- | ---: | ---: | --- |
+| `versioning/SKILL.md` | 1,777.75 | — | Release procedure |
+| `plugin-packaging/references/readme.md` | 3,372.25 | — | Required checklist for this plugin |
+| `update/references/upgrades.json` | 10,101.5 | — | Required upgrade-note review for this plugin |
+| **Scenario total** | **15,251.5** | **16,776.65** |  |
+| `plugin-packaging/SKILL.md` | 2,131.5 | 2,344.65 | Conditional if packaging work is needed beyond the checklist |
+| `commit-messages/SKILL.md` | 1,173.25 | 1,290.575 | Conditional for release commits or maintaining a release branch |
+| `commit-messages/references/branches.md` | 1,354 | 1,489.4 | Conditional when creating or feeding a maintenance branch |
+| `tidy/SKILL.md` | 1,561.5 | 1,717.65 | Conditional after the authorized release completes |
+| `tidy/references/handover.md` | 776.75 | 854.425 | Conditional when saving the release handover |
+| `tidy/references/knowledge.md` | 1,058 | 1,163.8 | Conditional for decision and lesson writeback |
+| `tidy/references/titles.md` | 1,493.5 | 1,642.85 | Conditional for rename or retirement |
+| `tidy/references/context-pressure.md` | 1,587 | 1,745.7 | Conditional when passing work to a fresh session or writer |
 
 ## Ten largest loadable files
 
