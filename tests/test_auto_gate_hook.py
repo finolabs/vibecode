@@ -679,6 +679,24 @@ auto_gate.fcntl.flock = contend
             with self.subTest(first=first, mode=mode, tasks=tasks):
                 self.state.unlink(missing_ok=True)
                 self.routed_config(first)
+    def test_keep_count_cap_follows_the_canonical_mode_the_gate_reads(self):
+        # Canonical host config says auto; the ordinary config override says suggest. The cap and the
+        # decision writer read the same canonical mode, so the keep is refused and nothing is recorded.
+        self.routed_config("codex")
+        override = self.home / "override.md"
+        override.write_text(self.config.read_text().replace("## Delegation mode\nauto", "## Delegation mode\nsuggest"))
+        self.env["ORCHESTRATION_HOST_CONFIG"] = str(override)
+        result = self.keep_tasks(2, "--reason", "needs-context")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("route picks another install", result.stderr)
+        self.assertFalse(self.folder.exists())
+        # The environment may only turn the gate off: then no decision is written either way.
+        self.env["FNL_DELEGATION_MODE"] = "suggest"
+        result = self.keep_tasks(2, "--reason", "needs-context")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.folder.exists())
+
                 if mode != "auto":
                     self.config.write_text(self.config.read_text().replace("## Delegation mode\nauto",
                                                                            "## Delegation mode\n" + mode))

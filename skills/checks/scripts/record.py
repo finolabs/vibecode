@@ -184,6 +184,20 @@ def delegation_mode():
     return effective(keys=["delegation_mode"])["delegation_mode"]
 
 
+def gate_enabled():
+    """Whether the auto gate is on for the canonical mode, as auto_gate.py beside this script reads it.
+
+    False when auto_gate.py is absent (copies outside delegate) or on any error."""
+    try:
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
+        from mode import effective
+        from auto_gate import enabled
+        return enabled(effective)
+    except Exception:
+        return False
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -246,6 +260,9 @@ def main():
         print("judge receipt: site=%s grader=%s result=%s followed=%s" %
               (args.site, args.grader, args.result, args.followed))
         return
+    # One canonical reading decides both the keep cap and whether a keep decision is published,
+    # so a project-level mode override cannot skip the cap and still record the decision.
+    gate_on = gate_enabled()
     try:
         route = keep_route(args)
     except Exception:
@@ -259,19 +276,16 @@ def main():
                            "never-delegated or user-choice --route-by user\n" % (agent, model))
         if agent and not own and args.tasks > 1 and not (args.reason == "user-choice" and args.route_by == "user"):
             try:
-                auto = delegation_mode() == "auto"
+                auto = gate_on or delegation_mode() == "auto"
             except Exception:
-                auto = False
+                auto = gate_on
             if auto:
                 parser.exit(2, "record: keep refused: under Delegation mode auto the route picks another install, "
                                "so keep at most one task; dispatch the others with ledger.py start\n")
         print("keep route: %s %s" % (agent, model) if agent else "keep route: none")
     try:
-        sys.dont_write_bytecode = True
-        sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
-        from mode import effective
-        from auto_gate import enabled, repository_key, write_decision
-        if enabled(effective):
+        from auto_gate import repository_key, write_decision
+        if gate_on:
             key = repository_key(os.getcwd())
             if key:
                 write_decision(key, "keep")
