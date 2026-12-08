@@ -52,7 +52,7 @@ The existing auto gate entry in `.claude-plugin/hooks.json` widens its matcher t
 - **An allowed keep** prints one fixed line before the receipt, `keep route: <agent> <model>` (or `keep route: none`), so the agent sees what it overrides. The receipt line stays byte-identical; no metrics field is added.
 - **Routing error** (the routing modules missing from that copy's folder, an unreadable config, an unknown coordinator family, any exception): the receipt prints as today, the gate decision is written as today, and one fixed warning goes to standard error. This keeps the gate's fail-open rule.
 
-The usage-metrics hook reads the keep command's own arguments, not its output, as before.
+The usage-metrics hook reads the keep command's own arguments, not its output, as before; it skips a keep whose tool response reports a failure (Fix 3).
 
 ### Choices this spec made
 
@@ -60,6 +60,16 @@ The usage-metrics hook reads the keep command's own arguments, not its output, a
 - An unknown coordinator family is a routing error (fail open with the warning), because the check cannot tell own from other.
 - `user-choice` counts as an override only with `--route-by user`.
 - Copies of `record.py` in skills that do not ship `route_pick.py` always fall back to the warning; `delegate` is the documented copy.
+
+## Fix 3: tighten the keep decision (owner decision, 08/12/2026)
+
+Two task sessions under `auto`, each denied at its first write, kept every task within seconds with self-declared reasons: `never-delegated` for code that stores a credential, and `needs-context` for the stack they had just read. A coordinator also opened a desktop session of its own family for the work instead of headless runs.
+
+1. **Reason definitions** (`skills/delegate/references/keep-receipt.md` and the never-delegated list in `skills/delegate/references/route.md`; enforcer: agent judgment, advisory, backed by rule 2). `never-delegated` covers only the "Never delegated" list: seeing or handling secret or credential values, merges, pushes, deploys, publishing, shared settings, the acceptance verdict and user-only decisions. Writing or changing code that stores, reads or checks credentials is delegable. `needs-context` covers only context that lives in this conversation and cannot be written into a brief: a decision or preference the user stated here and not yet recorded. Code, specs and files a delegate can read are never that context.
+2. **Count cap** (enforcer: `record.py`, every copy). Under Delegation mode `auto`, when the in-process route's top usable candidate is another family, a keep with `--tasks` above 1 is refused with one fixed line naming `ledger.py start`, exit 2 and no gate decision, whatever the reason, except `user-choice` with `--route-by user`. Under `suggest` or `manual`, or on an own-family route, nothing changes. An error reading the mode applies no cap.
+3. **Task sessions count as keeping** (`skills/delegate/references/route.md` and `skills/delegate/references/coordinator-sessions.md`; enforcer: agent judgment, advisory). Under `auto` a coordinator dispatches implementation tasks as headless runs routed by `route_pick.py`, and opens a session only to coordinate a body of work of its own (which then dispatches its tasks headless under the same rules), for work that needs a running conversation with the user, or when every headless candidate for that kind and level is out of quota or unreachable, saying which in one line.
+4. **Decide before reading** (`coding-router` step 4, the router receipt, the session-start compaction reminder; enforcer: `record.py` prints the line, the step is agent judgment). `record.py router` prints, after its byte-identical receipt line and only when Delegation mode resolves to `auto`, `Delegation mode auto: run delegate keep-or-hand-off now, before reading code; context you build by reading is not a reason to keep.` On any error reading the mode it prints nothing extra. `coding-router` ships a copy of `mode.py` for this (CI keeps the copies identical); the `checks` and `review-gate` copies have none and print the receipt alone.
+5. **Fail-open gaps.** `record.py keep --kind` takes only the `route_pick.py` kinds through argparse `choices` (a test keeps the copied list equal), so an invalid kind is a usage error. Only the `delegate` copy routes a keep. The metrics hook skips the `kept` event when the tool response reports a non-zero `exit_code`, `exitCode` or `returncode`, or `is_error`/`isError` true; it reads only those fields. A host whose response carries none of them still records the keep from the command's arguments.
 
 ## Acceptance criteria
 
@@ -72,3 +82,9 @@ The usage-metrics hook reads the keep command's own arguments, not its output, a
 7. With the route on the coordinator's own family any reason is allowed.
 8. On a routing error the receipt prints, the decision is written and one warning line goes to standard error.
 9. Every shared copy of a changed script stays identical (CI copy check).
+10. Under `auto` with the route on another family, `record.py keep --tasks 2 --reason needs-context` exits 2 with the count-cap line and writes no decision file.
+11. Under the same route, `--tasks 1`, `user-choice --route-by user --tasks 3`, an own-family route with `--tasks 3`, and mode `suggest` with `--tasks 3` are allowed.
+12. `record.py keep --kind nonsense` exits 2 with a usage error; every copy's kind list equals `route_pick.py`'s.
+13. `record.py router` prints the decide-first line after the unchanged receipt under `auto` (from the `coding-router` and `delegate` copies), and only the receipt under `suggest` or when the mode cannot be read.
+14. The metrics hook records no `kept` event for a keep whose tool response reports a failure.
+15. The session-start compaction reminder keeps its length cap and its other fixed text.

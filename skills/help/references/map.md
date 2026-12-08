@@ -156,7 +156,7 @@ Paths below are relative to the full plugin root. There are three agent definiti
 | `scripts/project_store.py` | Resolves a validated repository identity (a linked worktree only when its metadata points back) and reads or writes the approved project settings file. |
 | `scripts/quota_limit_hook.py` | Records only Claude family/time on opt-in StopFailure `rate_limit`; starts no reading. |
 | `scripts/quota_probe.py` | Reads quota on demand before routing and reports cached per-install pools (including each configured Codex home) and advisory markers; a reading counts until its earliest pool reset, a pool past its reset shows `reset passed at <time>`, and an API-billed Claude install shows `no plan limits`; `status` shows an install's weekly floor; `quota_state` is the one quota answer routing and the merge check share (out when a pool the run spends is below 10%, `reserve` under a weekly floor). |
-| `scripts/record.py` | Router, keep, task, judge and relay metadata receipts; persists current-head verification metadata. |
+| `scripts/record.py` | Router, keep, task, judge and relay metadata receipts; persists current-head verification metadata. Under Delegation mode `auto` the router receipt adds a line to decide keep or hand off before reading code, and a keep of more than one task against another family's route is refused unless the user chose it. |
 | `scripts/review_config.py` | Reads canonical role/posting settings; writes nothing. |
 | `scripts/review_limits.py` | The one reader of `Rework limit` and `Fix-now cap` in the canonical host config, for review routing, the merge gate, the ledger, brief lint and setup doctor. |
 | `scripts/review_pr.py` | Shares the bounded pull request reader and counts distinct heads with a posted `REWORK` marker. |
