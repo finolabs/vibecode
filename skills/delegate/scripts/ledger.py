@@ -196,13 +196,52 @@ def model_id(value):
     return value
 
 
+def review_pick(args, family, runner):
+    """Resolve the requested review first, then rank the install for its effective kind."""
+    import quota_probe
+    import review_route
+    import route_pick
+    requested = args.review_kind or "code"
+    kinds = ("code", "security") if requested == "both" else (requested,)
+    text = route_pick.host_text()
+    lines = route_pick.quota_lines()
+    configured = quota_probe.configured_labels()
+    rank = review_route.model_rank(args.author, args.author_model)
+    ranks = {args.author: (rank, True)} if rank else {}
+    rows = review_route.route(args.author, text, lines, kinds=kinds, level=args.level, ranks=ranks,
+                              dispatcher=args.coordinator, configured=configured)
+    row = rows[-1]
+    if requested == "both" and not all(r[2].endswith("-one-run-two-comments") for r in rows):
+        sys.exit("ledger: refused: code and security need separate review dispatches")
+    if row[0] != family:
+        sys.exit(f"ledger: refused: review_route.py assigned this review to {row[0]}")
+    if len(row) > 3 and (runner, args.model) != row[3:5]:
+        sys.exit("ledger: refused: install or model differs from the assigned higher-model review")
+    effective = kinds[-1]
+    if len(row) == 3:
+        effective = review_route.effective_kind(text, lines, effective, {args.author}, args.level,
+                                                configured=configured)
+    kind = effective + "-review"
+    if args.pick_kind and args.pick_kind != kind:
+        sys.exit(f"ledger: refused: the routed pick kind is {kind}")
+    # The review router alone can authorize an author's own family.
+    excluded = args.author if family != args.author else None
+    return route_pick.pick(text, None, args.level, author=excluded, quota_lines=lines, dispatcher=args.coordinator,
+                           kind=kind, retry=args.retry, author_model=args.author_model, configured=configured)
+
+
 def pick_fields(args):
     """Enforce the routing answer before writing a start (routing-resolver.md decision 11)."""
     fields = {"level": args.level}
     fields.update({k: v for k, v in (("install", args.install), ("work_type", args.work_type)) if v is not None})
     kind = args.pick_kind or PICK_DEFAULT[args.kind]
-    if args.kind == "review" and not kind.endswith("-review"):
-        sys.exit("ledger: refused: --pick-kind must name a review kind")
+    if args.kind == "review":
+        if not args.author:
+            sys.exit("ledger: refused: a review requires --author")
+        if args.work_type:
+            sys.exit("ledger: refused: --work-type does not apply to reviews")
+    elif args.review_kind:
+        sys.exit("ledger: refused: --review-kind requires --kind review")
     family = "claude" if args.agent in ("claude-session", "subagent") else args.agent
     runner = args.install or family
     query = {"kind": kind, "work_type": args.work_type, "level": args.level, "author": args.author,
@@ -211,8 +250,14 @@ def pick_fields(args):
     first = None
     try:
         import route_pick
-        result = route_pick.answer(args.work_type, args.level, author=args.author, dispatcher=args.coordinator,
-                                   kind=kind, retry=bool(args.retry), author_model=args.author_model)
+        if args.kind == "review":
+            result = review_pick(args, family, runner)
+            query.update(kind=result.kind, review_kind=args.review_kind or "code")
+        else:
+            result = route_pick.answer(args.work_type, args.level, author=args.author, dispatcher=args.coordinator,
+                                       kind=kind, retry=bool(args.retry), author_model=args.author_model)
+        if result.state == "invalid":
+            sys.exit("ledger: refused: invalid assignment matrix; repair it through setup")
         first = route_pick.lines(result)[0]
         if result.survivors:
             first = " ".join(first.split()[:2])
@@ -220,7 +265,8 @@ def pick_fields(args):
         fields["pick_result"] = [agent for agent, _ in result.survivors][:route_pick.MAX_LINES]
         same_family = route_pick.family(runner) == family
     except Exception:
-        retry = f"route: {first}" if first else "rerun route_pick.py before dispatching"
+        router = "review_route.py" if args.kind == "review" else "route_pick.py"
+        retry = f"route: {first}" if first else f"rerun {router} before dispatching"
         sys.exit(f"ledger: refused: routing query failed; {retry}")
     if not same_family:
         sys.exit(f"ledger: refused: install belongs to a different agent family; route: {first}")
@@ -2080,7 +2126,9 @@ def build_parser():
     s.add_argument("--pick-kind", choices=PICK_KINDS,
                    help="the route_pick.py --kind this dispatch was routed with; default implement for --kind implement, "
                         "advisor for advise and committee, code-review for review")
-    s.add_argument("--author", choices=FAMILIES, help="the route_pick.py --author this dispatch was routed with")
+    s.add_argument("--review-kind", choices=("code", "security", "docs", "ui", "both"),
+                   help="the review requested, before routing fallbacks; defaults to code for a review")
+    s.add_argument("--author", choices=FAMILIES, help="the author family used for routing; required on review starts")
     s.add_argument("--author-model", type=model_id, help="the route_pick.py --author-model this dispatch was routed with")
     s.add_argument("--retry", action="store_true", help="the dispatch was routed with route_pick.py --retry")
     s.add_argument("--effort", choices=EFFORTS, help="the effort word of the route_pick.py pick line (effort=<value>)")

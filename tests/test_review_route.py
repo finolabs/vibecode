@@ -1302,6 +1302,12 @@ class LocalEvidenceTest(unittest.TestCase):
         path.unlink()
         path.symlink_to(self.checkout / "sample.txt")
         self.assertEqual(config.host_text(), "")
+        sys.path.insert(0, str(ROOT / "skills/delegate/scripts"))
+        import route_pick
+        self.assertIs(route_pick.host_text, route.routing_host_text)
+        for reader in (route_pick.host_text, route.routing_host_text):
+            with self.assertRaises((OSError, ValueError)):
+                reader()
 
     def test_main_no_process_no_socket_no_model_and_exact_lines(self):
         dr.write_data("host.md", host().encode())

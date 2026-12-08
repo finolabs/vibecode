@@ -29,7 +29,7 @@ import data_root as dr
 import assignments as am
 import quota_probe
 import review_config as config
-from review_limits import rework_limit
+from review_limits import rework_limit, routing_host_text
 import run_choice
 from run_choice import below_floor, install_labels, model_state, quota_pool  # noqa: F401
 import review_pr
@@ -951,7 +951,7 @@ def main(argv=None):
     elif args.repo is not None or args.owner_scope is not None:
         return 2
     try:
-        text = config.host_text()
+        text = routing_host_text()
         if args.pr is not None:
             pr = review_pr.read_pull_request(args.pr, args.repo, "comments", review_pr.gh)
             comments = pr.get("comments")

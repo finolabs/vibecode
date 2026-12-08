@@ -159,13 +159,12 @@ model with the printed one, so following the second word never puts a dispatch o
 
 ## Compliance and token cost
 
-- Install identity: the ledger's `--agent` accepts only `claude`, `claude-session`, `codex`, `antigravity` and `subagent`,
-  so `claudealt` cannot be recorded as itself today. `ledger.py start` gains an optional `--install <name>` (the same
-  name pattern as the matrix agents, local ledger only) recorded on the start line; the comparison uses the install when
-  given and the agent otherwise, so a legitimate `claudealt` dispatch compares as `claudealt`.
+- The ledger records the agent separately from its install. `--agent` accepts `claude`, `claude-session`, `subagent`,
+  `codex`, `antigravity` and `zcode`. `--install <name>` records the matrix install on the start line. An omitted
+  install means the default for that family.
 - `ledger.py start` requires the numeric `--level <1-5>` and reruns the pick with the supplied query. It records the
   1-based survivor rank, warns above rank 1, and refuses a rank-0 dispatch or a failed query before writing.
-  With no usable matrix it allows the no-preference fallback without a rank. `--reason user-choice` is record-only.
+  An absent matrix allows the no-preference fallback without a rank. An invalid matrix refuses the start. `--reason user-choice` is record-only.
 - `ledger.py summary` includes historical rank-0 dispatches and counts dispatches without a rank separately.
 - Session start prints one fixed line, `Assignments: <n> agents set; dispatch with route_pick.py's model and effort`, about 20 tokens,
   instead of the roles summary only; the roles summary stays.

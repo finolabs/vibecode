@@ -25,7 +25,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import assignments as am
-import data_root as dr
+from review_limits import routing_host_text as host_text
 import review_config as config
 import run_choice
 from run_choice import (EXTRA_KINDS, MATRIX, ORCHESTRATOR_CARBON, ORCHESTRATOR_NEON, SUFFIX, capped, cell, choice,  # noqa: F401
@@ -64,7 +64,7 @@ def reviews_own_family(agent, kind, model, author_model):
 
 
 def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, kind="implement", retry=False,
-         author_model=None):
+         author_model=None, configured=None):
     if kind not in am.KINDS + EXTRA_KINDS:
         raise ValueError("kind")
     matrix = am.parse(text)
@@ -75,7 +75,7 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
         return result
     review = kind.endswith("-review")
     families = set()
-    runs = run_choice.runs(text, quota_lines, kind, level, work_type, dispatcher, retry)
+    runs = run_choice.runs(text, quota_lines, kind, level, work_type, dispatcher, retry, configured)
     if review:
         # Review routing spends the weekly reserve only when it has no ordinary install of that family.
         runs.sort(key=lambda run: run.state == "reserve")
@@ -130,14 +130,6 @@ def rank(result, name, model):
         if agent == name:
             return 0, f"{name}: {reason}"
     return 0, f"{name} not listed for {result.work_type or result.kind}"
-
-
-def host_text():
-    # A missing file means no matrix. An unsafe or unreadable file is a failed routing query.
-    try:
-        return dr.read_data("host.md").decode("utf-8")
-    except FileNotFoundError:
-        return ""
 
 
 def quota_lines():

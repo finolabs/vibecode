@@ -342,6 +342,10 @@ auto_gate.fcntl.flock = contend
             script = folder / "ledger.py"
             args = ["start", "--project", "fixture", "--task", "fixture", "--kind", kind,
                     "--grade", "easy", "--agent", "subagent", "--budget", "5", "--level", "1"]
+        if kind == "review":
+            from tests.test_route_pick import MACHINE
+            self.config.write_text(self.config.read_text() + "\n" + MACHINE)
+            args += ["--author", "codex"]
         setup = 'sys.path.insert(0, ' + repr(str(folder)) + ')\n' + setup
         result = subprocess.run([sys.executable, "-I", "-c", BOOT.format(setup=setup),
                                  str(self.home), str(script), *args], cwd=self.repo,
