@@ -96,7 +96,7 @@ class HeavyRunTest(unittest.TestCase):
         self.assertEqual(heavy.lock_state(), 'held')
 
     def test_load_and_memory_gate_the_start(self):
-        for attribute, value in (('load', 30.0), ('free', 0.5)):
+        for attribute, value in (('load', 30.0), ('load', None), ('free', 0.5)):
             setattr(self, attribute, value)
             code, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', sys.executable, '-c', 'pass')
             self.assertEqual(code, 75, attribute)
@@ -104,6 +104,102 @@ class HeavyRunTest(unittest.TestCase):
             self.assertTrue(err.startswith(f'no test ran: {gate}'), err)
             self.load, self.free = 1.0, 8.0
         self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'pass')[0], 0)
+
+    def test_plain_unit_tests_can_start_at_load_limit_with_readable_fallback(self):
+        self.load, self.free, self.pressure = heavy.DEFAULTS['load'], 1.0, None
+        with mock.patch.object(heavy.subprocess, 'Popen', side_effect=OSError) as start:
+            code, _, _ = self.run_cli('run', '--wait-seconds', '0.1', '--',
+                                      'python3', '-m', 'unittest', 'tests.test_one', 'tests.test_two')
+        self.assertEqual(code, 127)  # admission reached the deliberately failing launch
+        self.assertEqual(start.call_count, 1)
+
+    def test_unit_test_fallback_requires_free_memory_and_swapouts_and_respects_critical_pressure(self):
+        for free, pressure, swapped, reason in (
+                (None, None, 0, 'free memory is unreadable'),
+                (0.1, None, 0, 'memory minimum'),
+                (1.0, None, None, 'the swap-out count is unreadable'),
+                (1.0, 'critical', 0, 'memory pressure is critical')):
+            with self.subTest(reason=reason):
+                self.free, self.pressure, self.swapped = free, pressure, swapped
+                code, _, err = self.run_cli('run', '--wait-seconds', '0.06', '--',
+                                            'python3', '-m', 'unittest', 'tests.test_one')
+                self.assertEqual(code, 75)
+                self.assertIn(reason, err)
+
+    def test_mixed_case_discovery_waits_at_the_heavy_floor_without_launching(self):
+        self.free = 1.0
+        with mock.patch.object(heavy.subprocess, 'Popen', side_effect=OSError) as launch:
+            code, _, err = self.run_cli('run', '--wait-seconds', '0.06', '--',
+                                        'python3', '-m', 'unittest', 'DiScOvEr')
+        self.assertEqual(launch.call_count, 0, 'discovery reached the launch boundary')
+        self.assertEqual(code, 75)
+        self.assertIn('memory minimum 4.0 GB', err)
+
+    def test_unit_ceiling_samples_group_rss_and_stops_surviving_workers(self):
+        command = ['python3', '-m', 'unittest', 'tests.some_module']
+        config = self.root / 'host.md'
+        config.write_text('## Heavy jobs\n- Unit test memory ceiling GB: 1\n')
+        config.chmod(0o600)
+        for argv, second, expected, message in (
+                (command, 2 ** 30 + 1, 125, 'heavy_run: Unit test memory ceiling GB exceeded'),
+                (command, None, 125, 'heavy_run: could not check Unit test memory ceiling GB'),
+                (['python3', 'build.py'], None, 0, '')):
+            with self.subTest(argv=argv, reading=second):
+                clock, signals, samples = [0], [], []
+                # The leader exits at t=1. A worker stays until SIGKILL, or until t=30 for a normal exit.
+                child = mock.Mock(pid=42)
+                child.poll.side_effect = lambda: 0 if clock[0] else None
+
+                def sleep(seconds):
+                    clock[0] += 1
+
+                def sample(group):
+                    self.assertEqual(group, child.pid)
+                    samples.append(clock[0])
+                    return 2 ** 30 if len(samples) == 1 else second
+
+                def alive(group):
+                    return clock[0] < 30 and not any(sig == signal.SIGKILL for _, _, sig in signals)
+
+                with mock.patch.object(heavy, 'resource_wait_kind', return_value=(None, None)), \
+                        mock.patch.object(heavy.time, 'monotonic', lambda: clock[0]), \
+                        mock.patch.object(heavy.time, 'sleep', sleep), mock.patch.object(heavy, 'group_alive', alive), \
+                        mock.patch.object(heavy.subprocess, 'Popen', return_value=child), \
+                        mock.patch.object(heavy, 'group_rss_bytes', sample), mock.patch.object(heavy.signal, 'signal'), \
+                        mock.patch.object(heavy.os, 'killpg', lambda g, sig: signals.append((clock[0], g, sig))):
+                    code, _, err = self.run_cli('run', '--', *argv)
+                self.assertEqual((code, err), (expected, message + '\n' if message else ''))
+                self.assertEqual(samples, [0, 15] if expected else [])
+                self.assertEqual(signals, [(15, 42, signal.SIGTERM), (25, 42, signal.SIGKILL)] if expected else [])
+                self.assertEqual(self.lock_path().read_bytes(), b'')
+
+    def test_finished_unit_group_keeps_its_status_when_it_disappears_during_a_sample(self):
+        child = mock.Mock(pid=42)
+        child.poll.side_effect = [None, 7]
+        with mock.patch.object(heavy, 'group_rss_bytes', return_value=None) as sample, \
+                mock.patch.object(heavy.subprocess, 'Popen', return_value=child), \
+                mock.patch.object(heavy, 'group_alive', return_value=False), mock.patch.object(heavy.signal, 'signal'), \
+                mock.patch.object(heavy.os, 'killpg') as send:
+            code, _, err = self.run_cli('run', '--', 'python3', '-m', 'unittest', 'tests.some_module')
+        self.assertEqual((code, err), (7, ''))
+        sample.assert_called_once_with(child.pid)
+        send.assert_not_called()
+
+    def test_other_commands_do_not_use_the_unit_test_memory_tier(self):
+        self.pressure = None
+        for command in (('docker', 'compose', 'up'), ('python3', '-m', 'unittest'),
+                        ('python3', '-m', 'unittest', 'discover'),
+                        ('python3', '-m', 'unittest', '-k', 'pattern'),
+                        ('python3', '-m', 'unittest', 'tests.a', 'tests.b', 'tests.c')):
+            with self.subTest(command=command):
+                self.free = 1.0
+                code, _, err = self.run_cli('run', '--wait-seconds', '0.06', '--', *command)
+                self.assertEqual(code, 75)
+                self.assertIn('memory minimum 4.0 GB', err)
+                self.free = 8.0
+                code, _, err = self.run_cli('run', '--wait-seconds', '0.06', '--', *command)
+                self.assertEqual(code, 75)
+                self.assertIn('memory pressure is unreadable', err)
 
     def test_memory_pressure_warning_only_blocks_below_the_memory_minimum(self):
         for level, free, status, reason in (
@@ -130,10 +226,14 @@ class HeavyRunTest(unittest.TestCase):
         self.pressure = None
         self.assertIn('pressure: unknown', self.run_cli('status')[1])
 
-    def test_without_a_memory_reading_only_load_is_checked(self):
-        with mock.patch.object(heavy, 'read_free_gb', lambda: None):
+    def test_unreadable_free_memory_waits_on_macos_but_not_on_platforms_without_readings(self):
+        self.free = None
+        code, _, err = self.run_cli('run', '--wait-seconds', '0.06', '--', sys.executable, '-c', 'pass')
+        self.assertEqual(code, 75)
+        self.assertIn('free memory is unreadable', err)
+        self.assertIn('memory: unknown', self.run_cli('status')[1])
+        with mock.patch.object(heavy, 'memory_gates_available', lambda: False):
             self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'pass')[0], 0)
-            self.assertIn('memory: unknown', self.run_cli('status')[1])
 
     def test_two_processes_racing_for_a_free_lock_start_exactly_one(self):
         children = [self.spawn('run', '--wait-seconds', '0.3', '--', 'sleep', '0.6', wait_held=False) for _ in range(2)]
@@ -501,6 +601,19 @@ class HeavyRunTest(unittest.TestCase):
         self.assertNotIn('FNL_TEST_OTHER', got)
         self.assertEqual(self.run_cli('run', '--pass-env', 'GIT_DIR', '--', sys.executable, '-c', 'pass')[0], 2)
 
+    def test_unit_test_minimum_override_is_scoped_and_bounded(self):
+        config = self.root / 'host.md'
+        config.write_text('## Heavy jobs\n- Unit test memory minimum GB: 1.25\n'
+                          '- Unit test memory minimum GB: 0\n- Unit test memory minimum GB: 5\n'
+                          '## Other\n- Unit test memory minimum GB: 3\n')
+        self.assertEqual(heavy.limits()['unit_test_memory_gb'], 1.25)
+        self.assertEqual(heavy.limits()['memory_gb'], 4.0)
+        self.free = 1.0
+        code, _, err = self.run_cli('run', '--wait-seconds', '0.06', '--',
+                                    'python3', '-m', 'unittest', 'tests.test_one')
+        self.assertEqual(code, 75)
+        self.assertIn('memory minimum', err)
+
     def test_label_is_bounded_and_plain(self):
         for label in ('x' * 41, 'a/b', ''):
             self.assertEqual(self.run_cli('run', '--label', label, '--', sys.executable, '-c', 'pass')[0], 2, label)
@@ -560,6 +673,47 @@ def routed_run(vm, pressure=None, memsize='17179869184\n', error=None):
             return subprocess.CompletedProcess(argv, 0, memsize, '')
         return subprocess.CompletedProcess(argv, 0, vm, '')
     return run
+
+
+class GroupMemoryTest(unittest.TestCase):
+    def test_linux_sums_only_members_and_rejects_incomplete_snapshots(self):
+        for snapshot, result in (
+                ((0, '81 1000000\n42 32\n42 64\n'), 96 * 1024),
+                ((0, '42 0\n'), 0), ((0, '81 3\n'), None),
+                ((0, '42 32\n42 -1\n'), None), ((1, '42 32\n'), None), (None, None)):
+            with self.subTest(snapshot=snapshot), mock.patch.object(heavy.sys, 'platform', 'linux'), \
+                    mock.patch.object(heavy, 'bounded_output', return_value=snapshot) as read:
+                self.assertEqual(heavy.group_rss_bytes(42), result)
+                read.assert_called_once_with([heavy.TOOLS['ps'], '-ax', '-o', 'pgid=', '-o', 'rss='])
+
+    def test_mac_reads_only_group_members_and_refuses_a_partial_or_denied_read(self):
+        import ctypes
+        api = mock.Mock()
+        group, workers = 42, {71: 30, 79: 50}
+
+        def list_pids(kind, group_id, pids, size):
+            self.assertEqual((kind, group_id), (2, group))
+            for index, pid in enumerate(workers):
+                pids[index] = pid
+            return len(workers) * ctypes.sizeof(ctypes.c_int)
+
+        def info(pid, flavor, arg, buffer, size):
+            self.assertEqual(flavor, 4)  # PROC_PIDTASKINFO
+            self.assertEqual(size, 96)
+            # The SDK places resident size in bytes immediately after virtual size.
+            ctypes.cast(buffer, ctypes.POINTER(ctypes.c_uint64))[1] = workers[pid]
+            return size
+
+        api.proc_listpids.side_effect = list_pids
+        api.proc_pidinfo.side_effect = info
+        with mock.patch.object(heavy.sys, 'platform', 'darwin'), mock.patch.object(ctypes, 'CDLL', return_value=api):
+            self.assertEqual(heavy.group_rss_bytes(group), 80)
+            api.proc_pidinfo.side_effect = PermissionError
+            self.assertIsNone(heavy.group_rss_bytes(group))
+            api.proc_pidinfo.reset_mock()
+            api.proc_listpids.side_effect = lambda kind, group_id, pids, size: size
+            self.assertIsNone(heavy.group_rss_bytes(group))
+            api.proc_pidinfo.assert_not_called()
 
 
 class MeasureTest(unittest.TestCase):
@@ -660,6 +814,8 @@ class MeasureTest(unittest.TestCase):
             self.assertIsNone(heavy.read_swapout_bytes())
 
     def test_unreadable_vm_stat_is_none(self):
+        with mock.patch.object(heavy.subprocess, 'run', fake_run(vm_text(1, 2, 3), returncode=1)):
+            self.assertIsNone(heavy.vm_stat_free_gb())
         self.assertIsNone(self.free_gb('nothing useful'))
         self.assertIsNone(self.free_gb(vm_text(1, 2, 3).replace('Pages free', 'Pages gone')))
 
@@ -693,6 +849,17 @@ class MemoryWatchTest(unittest.TestCase):
         self.assertIn('acceptable for', self.at(90))  # the pressure window starts again
         self.assertIn('acceptable for', self.at(120))
         self.assertIsNone(self.at(150))
+
+    def test_unit_test_fallback_keeps_the_swap_window_and_restarts_after_low_memory(self):
+        watch = heavy.MemoryWatch(unit_test=True)
+        self.pressure = None
+        self.config['memory_gb'] = self.config['unit_test_memory_gb']
+        self.assertIn('acceptable for', watch.reason(self.config, 0, free=1.0))
+        self.assertIn('unreadable', watch.reason(self.config, 30, free=0.1))
+        self.assertIn('acceptable for 0', watch.reason(self.config, 60, free=1.0))
+        self.swapped = 400 * 2 ** 20
+        self.assertIn('swap-out', watch.reason(self.config, 120, free=1.0))
+        self.assertIsNone(watch.reason(self.config, 180, free=1.0))
 
     def test_swap_out_above_the_limit_over_the_window_waits(self):
         self.at(0, swapped_mb=0)

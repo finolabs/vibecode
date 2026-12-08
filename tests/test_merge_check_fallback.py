@@ -188,6 +188,22 @@ class SameFamilyFallbackTest(unittest.TestCase):
                     f"week weekly: 2% remaining, resets {(current + timedelta(days=1)).isoformat()}")
             self.assertEqual(out_from([line], current, {"codex": {"default"}}), expected)
 
+    def test_claude_session_depletion_requires_live_evidence_for_every_install(self):
+        from datetime import datetime, timedelta, timezone
+        current = datetime.now(timezone.utc)
+
+        def line(label, minutes, remaining):
+            return (f"Quota claude/{label}: measured {(current - timedelta(minutes=minutes)).isoformat()}; "
+                    f"session 5h: {remaining}% remaining, resets {(current + timedelta(hours=1)).isoformat()}; "
+                    f"week-all weekly: 80% remaining, resets {(current + timedelta(days=1)).isoformat()}")
+
+        default = line("default", 5, 0)
+        configured = {"claude": {"default", "alt"}}
+        self.assertEqual(out_from([default, line("alt", 5, 0)], current, configured), {"claude"})
+        self.assertEqual(out_from([default, line("alt", 5, 50)], current, configured), set())
+        self.assertEqual(out_from([default, line("alt", 20, 0)], current, configured), set())
+        self.assertEqual(out_from([default], current, configured), set())
+
     def test_real_status_forms_are_not_out_evidence(self):
         import quota_probe as qp
         from contextlib import nullcontext
