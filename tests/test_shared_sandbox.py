@@ -31,7 +31,7 @@ DISPATCH = 'd20261203-101500-abcd'
 VERSION = '0.0.83'
 BYPASS = '--dangerously-bypass-approvals-and-sandbox'
 AGY_SKIP_PERMISSIONS = '--dangerously-skip-permissions'
-REFUSED_LINE = re.compile(re.escape(sp.UNAVAILABLE) + r' \(cause: ([a-zA-Z ,]+)\); [a-z /.-]+\n')
+REFUSED_LINE = re.compile(re.escape(sp.UNAVAILABLE) + r' \(cause: ([a-zA-Z ,]+)\); [a-z /.:,-]+\n')
 SHIPPED_PLATFORMS = sp.PLATFORMS
 
 FAKE_SRT = '''#!{python}
