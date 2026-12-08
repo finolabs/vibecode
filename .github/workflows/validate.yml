@@ -124,7 +124,7 @@ jobs:
                     ["scripts/compact_setup.py", "skills/setup/scripts/compact_setup.py"],
                     ["scripts/auto_gate.py", "skills/delegate/scripts/auto_gate.py"],
                     ["scripts/handover_state.py", "skills/delegate/scripts/handover_state.py"],
-                    ["scripts/mode.py", "skills/delegate/scripts/mode.py", "skills/setup/scripts/mode.py"]]
+                    ["scripts/mode.py", "skills/delegate/scripts/mode.py", "skills/setup/scripts/mode.py", "skills/coding-router/scripts/mode.py"]]
           bad = [g for g in groups if not all(filecmp.cmp(g[0], p, shallow=False) for p in g[1:])]
           print(bad or "shared copies match")
           sys.exit(bool(bad))
