@@ -59,6 +59,16 @@ Base and new commit SHAs, the test output, uncommitted files, open points.
 
 **Secrets and environments.** Run `python3 -I <this skill folder>/scripts/brief_check.py <brief>` before dispatch. This rule-1 lint requires the headings and environment constraint and refuses rule-4 secret patterns; diagnostics name only the rule and line. It is a lint, not the allowlist control.
 
+**Multi-unit mechanical batches only.** Add these standalone lines outside code fences to the batch brief. Omit them for ordinary briefs, including individual pilot units.
+
+```text
+Batch: mechanical
+Plan acknowledgment: [Who reviewed the plan and what they acknowledged. Record before the pilot.]
+Pilot result and scale decision: [Observed pilot result and whether to proceed or stop. Record before fan-out.]
+```
+
+The pre-dispatch `brief_check.py` refuses a marked brief if either field has no text on its line (`rule_b3_plan_acknowledgment` or `rule_b3_pilot_and_scale`). The plan review, timing, pilot quality and scale decision are advisory (agent judgment). Fill the fields with actual evidence before using the batch brief to fan out.
+
 **Review and rework briefs.** Mark the brief with `review` or `rework` in its first heading or file name and add `## Proportion` to avoid `rule_6_proportion`. For rework, add `## Dispositions` and list each immediate fix under `### Fix now` as a top-level list item. A missing section or more items than `Fix-now cap` under `## Reviews` in the host config (default 5) produces `rule_5_dispositions`.
 
 **Test level.** `## Tests to run` has exactly one line `Level: <0 to 4>`, outside code fences; levels 3 and 4 also need a filled `Question:`, `Cost:` and `Stop:` line there. Otherwise the lint prints `warning rule_7_test_level` and still accepts the brief; fix the line before dispatch (advisory). Whether the level fits the change is agent judgment (advisory).
