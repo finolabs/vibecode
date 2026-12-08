@@ -641,6 +641,13 @@ class CheckupTest(unittest.TestCase):
         self.write(config, "```\n## Route judgment\n```\n## Instruction check\n- Instruction check: on\n")
         self.assertFalse([r for r in self.data()["setup"] if r["check"] == "legacy host settings"])
 
+    def test_compaction_nudge_bands_show_the_effective_values(self):
+        for pair, expected in ((None, "85% and 95%"), ("70 88", "70% and 88%"), ("98 60", "85% and 95%")):
+            with self.subTest(pair=pair):
+                if pair:
+                    self.write(self.home / ".finolabs/vibecode/host.md", f"## Compaction stop\nNudge bands: {pair}\n")
+                self.assertIn("compaction nudge bands=" + expected, self.setup_item("effective settings")["reason"])
+
     def test_contradictory_compaction_settings_get_a_row_with_names_only(self):
         settings = self.home / ".claude/settings.json"
         self.write(settings, json.dumps({"autoCompactWindow": 400000, "theme": "zq-theme"}))

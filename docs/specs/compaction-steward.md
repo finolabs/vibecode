@@ -82,14 +82,13 @@ Sources: Claude Code [hooks](https://code.claude.com/docs/en/hooks.md) and [cont
 
 | Condition | action |
 |---|---|
-| used < 80% of threshold | `ok` |
-| 80% of threshold up to threshold | `prepare` (write the handover now) |
+| used below the first band (default 85% of threshold) | `ok` |
+| first band up to threshold | `prepare` (write the handover now) |
 | used >= threshold and boundary `no` | `wait` (finish the unit of work first) |
 | used >= threshold and boundary `yes` or `unknown` | `compact` (ask the user, or fresh session with handover when the story just closed) |
 
 All numbers are integers in range; anything else is refused with exit 2 and a
-fixed message. The script reads no file and runs nothing. Pure function, fully
-tested. The threshold is the one the user chose in `setup`; the steward
+fixed message. The CLI reads the first nudge band from the canonical host config as specified in `compaction-nudge.md`. The threshold is the one the user chose in `setup`; the steward
 never invents one.
 
 ### 4. Steward agent
@@ -131,7 +130,7 @@ CHANGELOG `Unreleased`.
 1. `handover_state.py`: write/read round trip; refuses over 8 KiB, symlink,
    wrong owner, group/world-writable folder or file, expired file; keeps 20 files;
    exits 0 with no output on any failure of `read`.
-2. `context_steward.py`: every row of the table, boundary values at 80% and
+2. `context_steward.py`: every row of the table, boundary values at the first band and
    100%, refusal of non-integers, negatives, zero window, used above window by
    more than 10x.
 3. `session_start.py` with stdin `{"source":"compact","session_id":...}` appends

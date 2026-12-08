@@ -334,6 +334,12 @@ class CompactStopSetupTest(unittest.TestCase):
         self.assertEqual(custom.read_text(), '{}')
         self.refuse('preview', '--limit', '50000', '--config', 'relative.json')
 
+    def test_editing_or_disabling_the_stop_preserves_the_nudge_bands(self):
+        self.host.write_text("## Compaction stop\nNudge bands: 70 88\n")
+        for args in (("--limit", "50000"), ("--remove",)):
+            self.apply(self.preview(*args))
+            self.assertIn("Nudge bands: 70 88", self.host.read_text().splitlines())
+
     def test_host_section_fences_and_other_sections_preserved(self):
         original = b'# Host\n```\n## Compaction stop\nexample\n```\n\n## Other\nKeep\n\n'
         self.host.write_bytes(original)

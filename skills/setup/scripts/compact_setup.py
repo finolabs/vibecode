@@ -16,7 +16,10 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import compaction_bands
 import data_root as dr
+import fcntl
+from load_guard_config import LIMIT as HOST_LIMIT, heavy_jobs
 
 try:
     import tomllib
@@ -441,14 +444,47 @@ def target_notice(host, raw, clear_models=False, model=None):
                   "--clear-model-overrides to remove them in this same write.")
 
 
-def preview(host, folders, tokens, project=None, clear_models=False, model=None):
+def compaction_fields(raw, keys, fields):
+    """Replace just the named fields in the active section, preserving its other settings."""
+    text = raw.decode() if raw is not None else ""
+    heading, entries = heavy_jobs(text, compaction_bands.SECTION)
+    newline = "\r\n" if "\r\n" in text else "\n"
+    lines = text.splitlines(keepends=True)
+    if heading is None:
+        if text and not text.endswith(newline * 2):
+            lines.append(newline if text.endswith(newline) else newline * 2)
+        lines.extend([compaction_bands.SECTION + newline, newline])
+        insertion = len(lines)
+    else:
+        replaced = [i for i, line in entries.items() if line.strip().removeprefix("- ").startswith(keys)]
+        insertion = replaced[0] if replaced else heading + 1
+        for index in replaced:
+            lines[index] = ""
+        if not lines[heading].endswith(("\r", "\n")):
+            lines[heading] += newline
+    lines[insertion:insertion] = [field + newline for field in fields]
+    result = "".join(lines).encode()
+    if len(result) > HOST_LIMIT:
+        raise Refusal("host file too large")
+    return result
+
+
+def band_field(bands):
+    try:
+        first, second = compaction_bands.validate(bands)
+    except ValueError as error:
+        raise Refusal(str(error)) from None
+    return f"Nudge bands: {first} {second}"
+
+
+def preview(host, folders, tokens, project=None, clear_models=False, model=None, bands=None):
     validate_choice(host, tokens, clear_models, model)
     if project is not None:
         if host != "claude":
             raise Refusal("--project is for Claude only")
         if folders:
             raise Refusal("--project and --folder are exclusive")
-        return preview_project(project, tokens, clear_models, model)
+        return preview_project(project, tokens, clear_models, model, bands)
     if host == "codex":
         if folders:
             raise Refusal("--folder is for Claude only")
@@ -478,7 +514,7 @@ def preview(host, folders, tokens, project=None, clear_models=False, model=None)
             backup = backup_name(folder, path.name)
             targets.append({"path": str(path), "sha256": content_hash(raw), "mode": mode, "backup": backup})
             displays.append((path, raw is not None, change, backup, result != raw))
-    value = store_plan(host, tokens, root, targets, "user", clear_models, model)
+    value = store_plan(host, tokens, root, targets, "user", clear_models, model, bands)
     for path, exists, change, backup, changed in displays:
         print(f"Target: {path}\nExists: {'yes' if exists else 'no'}\n{change}")
         print(f"Backup: {path.parent / backup}" + (" (not needed)" if not exists or not changed else ""))
@@ -488,9 +524,20 @@ def preview(host, folders, tokens, project=None, clear_models=False, model=None)
     print("Digest: " + value)
 
 
-def store_plan(host, tokens, root, targets, scope, clear_models=False, model=None):
+def store_plan(host, tokens, root, targets, scope, clear_models=False, model=None, bands=None):
     plan = {"host": host, "tokens": tokens, "created": time.time(), "root": str(root), "targets": targets,
             "scope": scope, "clear_models": clear_models, "model": model}
+    if bands is not None:
+        field = band_field(bands)
+        try:
+            with dr.root_folder() as folder:
+                raw, mode = read_target(folder, "host.md")
+        except FileNotFoundError:
+            raw, mode = None, 0o600
+        compaction_fields(raw, (compaction_bands.KEY,), [field])
+        plan["bands"] = bands
+        plan["host_sha256"], plan["host_mode"] = content_hash(raw), mode
+        print(f"Target: {root / 'host.md'}\nScope: both hosts, all repositories\n{field}")
     value = digest(plan)
     with dr.data_folder("state/compact", create=True, private=True) as state:
         # An existing unsafe preview is never silently replaced.
@@ -502,7 +549,7 @@ def store_plan(host, tokens, root, targets, scope, clear_models=False, model=Non
     return value
 
 
-def preview_project(project, tokens, clear_models=False, model=None):
+def preview_project(project, tokens, clear_models=False, model=None, bands=None):
     """One repository's untracked `.claude/settings.local.json`: this checkout on this machine only."""
     root = dr.consent_root()
     if root is None:
@@ -514,7 +561,7 @@ def preview_project(project, tokens, clear_models=False, model=None):
         target_notice("claude", raw, clear_models, model)
         backup = backup_name(folder, path.name) if folder is not None else path.name + ".bak-" + datetime.now().strftime("%Y%m%d")
     targets = [{"path": str(path), "sha256": content_hash(raw), "mode": mode, "backup": backup}]
-    value = store_plan("claude", tokens, root, targets, "project", clear_models, model)
+    value = store_plan("claude", tokens, root, targets, "project", clear_models, model, bands)
     print(f"Target: {path}\nScope: this repository on this machine (untracked local settings)")
     print(f"Exists: {'yes' if raw is not None else 'no'}" + ("" if folder is not None else " (.claude folder will be created)"))
     print(change)
@@ -555,8 +602,8 @@ def apply(value, yes):
                 or saved["digest"] != value or digest(saved["plan"]) != value):
             raise Refusal("digest mismatch; preview again")
         plan = saved["plan"]
-        if not isinstance(plan, dict) or set(plan) != {"host", "tokens", "created", "root", "targets", "scope",
-                                                       "clear_models", "model"}:
+        keys = {"host", "tokens", "created", "root", "targets", "scope", "clear_models", "model"}
+        if not isinstance(plan, dict) or set(plan) not in (keys, keys | {"bands", "host_sha256", "host_mode"}):
             raise Refusal("invalid plan")
         validate_choice(plan["host"], plan["tokens"], plan["clear_models"], plan["model"])
         scope = plan["scope"]
@@ -566,6 +613,14 @@ def apply(value, yes):
             raise Refusal("data root changed; preview again")
         if type(plan["created"]) not in (int, float) or not 0 <= time.time() - plan["created"] <= 3600:
             raise Refusal("preview expired; preview again")
+        if "bands" in plan:
+            field = band_field(plan["bands"])
+            host_folder = stack.enter_context(dr.root_folder())
+            fcntl.flock(host_folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            host_raw, host_mode = read_target(host_folder, "host.md")
+            if content_hash(host_raw) != plan["host_sha256"] or host_mode != plan["host_mode"]:
+                raise Refusal("host config changed; preview again")
+            host_result = compaction_fields(host_raw, (compaction_bands.KEY,), [field])
         targets = plan["targets"]
         if not isinstance(targets, list) or not 1 <= len(targets) <= (4 if plan["host"] == "claude" and scope == "user" else 1):
             raise Refusal("invalid targets")
@@ -622,6 +677,9 @@ def apply(value, yes):
                     os.fsync(stream.fileno())
             write_target(folder, path.name, result, mode)
             print(f"Updated: {path}")
+        if "bands" in plan and host_result != host_raw:
+            write_target(host_folder, "host.md", host_result, host_mode)
+            print("Updated: " + str(Path(plan["root"]) / "host.md"))
         os.unlink("preview.json", dir_fd=state)
         os.fsync(state)
         notices(plan["host"])
@@ -645,6 +703,7 @@ def main():
         pre.add_argument("--project")
         pre.add_argument("--clear-model-overrides", action="store_true")
         pre.add_argument("--model")
+        pre.add_argument("--bands", nargs=2, type=int, metavar=("FIRST", "SECOND"))
         choice = pre.add_mutually_exclusive_group(required=True)
         choice.add_argument("--tokens", type=int)
         choice.add_argument("--off", action="store_true")
@@ -653,7 +712,7 @@ def main():
         app.add_argument("--yes", action="store_true")
         args = parser.parse_args()
         if args.action == "preview":
-            preview(args.host, args.folder, args.tokens, args.project, args.clear_model_overrides, args.model)
+            preview(args.host, args.folder, args.tokens, args.project, args.clear_model_overrides, args.model, args.bands)
         else:
             apply(args.digest, args.yes)
         return 0

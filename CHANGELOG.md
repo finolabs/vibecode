@@ -13,6 +13,8 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 - Usage metrics no longer list the removed skills; events recorded before keep their names and the dashboard still reads them.
 
 ### Changed
+
+- Choose the two compaction reminder bands for Claude Code and Codex in `/setup compaction`. The defaults move from 80% and 90% to 85% and 95%, and `tidy` prepares the handover at the first band.
 - Unit-tier tests stop with exit 125 when their process group exceeds the sampled `Unit test memory ceiling GB` (default 2 GiB) or its resident memory cannot be read. Mixed-case `unittest discover` uses the heavy tier.
 - Targeted `python3 -m unittest` runs with one or two modules use the same [machine-wide lock](docs/specs/heavy-jobs.md) as heavy work, with a separate `Unit test memory minimum GB` (default 0.5 GiB). If the macOS sandbox blocks pressure, these runs require readable free memory and the existing swap-out window instead. Heavy jobs retain the 4 GiB default and require readable pressure on macOS. Load at the limit is allowed, and a running review or delegate is not a test blocker by itself.
 - `/setup instructions` drafts a project instruction file with one existing starting check listed first among the commands when the repository or you identify one clear command, and omits the field when there is none; it never invents a command. Advisory (agent judgment); the preview approval still comes before anything is written. Two evals cover a repository with one command and one with none.
@@ -25,6 +27,9 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 - `README.md` and `help` list the skills in two groups: the ones you type (`setup`, `update`, `status`, `help`, `afk`, `advisor`, `shape`, `tidy`, `handoff`, `brief-review`) and the ones agents use on their own. The grouping changes no skill's invocation. The skills architecture diagram follows.
 - `models.md` names Neon as Antigravity's general frontier model and Carbon for vision-grounded, UI and security work, says that `gpt-6.2-sol` codes below Sonnet 5.5 and above Hydrogen and is kept for quota and price, and records BenchLM's scores of 06/12/2026. The capability order for code stays Claude Code, then Codex, then Antigravity, as a default the assignment matrix overrides; the routing matrix cells are unchanged.
 
+- Example install names are synthetic (`claudealt`, `claudelite`, `codexalt`, `codexspare`) across the docs, references and tests; `check-references.py` refuses a tracked text file that names a listed real install, matching SHA-256 digests only, and reports the file and line without the word.
+- The plugin description states what loads at session start on Claude Code (about 2,400 tokens: 15 skill descriptions the model can call, 3 agent descriptions and the session-start note; 5 commands load only when typed) instead of a skill count, and a test computes the figure from the files (owner decision 05/12/2026).
+
 ### Added
 
 - Design for review rounds ([spec](docs/specs/review-rounds.md), owner decisions 07/12/2026 and 08/12/2026): qualifying later rounds review the delta and its impact set at the Critical/High threshold, with a whole review otherwise and security NEEDS-VALIDATION always blocking. Both sides check exact earlier-finding ids. A stalled review stays visible without blocking a merge; spec only, the review gate is unchanged.
@@ -33,11 +38,6 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 - The README shows an example assignment matrix (work against the claude, codex and antigravity families, with model and effort per cell), marked as an example configuration, not a rule; its sources are `docs/diagrams/assignment-matrix-light.html` and `-dark.html`.
 - Test levels (owner decision 04/12/2026): before an agent runs, proposes or briefs a test, a paid eval or a trial by the user, `checks` has it take the lowest of five levels that answers an open question, and say the question, the cost and the stop from level 3 up. `brief_check.py` warns about a brief whose `## Tests to run` has no `Level: <0 to 4>` line, or at levels 3 and 4 no `Question:`, `Cost:` and `Stop:` (`warning rule_7_test_level`), and still accepts it; add the line to briefs you keep, because the next MINOR release may refuse them.
 - Run names rule ([spec](docs/specs/run-names.md), owner decision 07/12/2026): a delegated run must carry its ledger label in the Bash description and its log file names. A new Claude Code hook, the run-name gate, will deny a dispatch that does not, on by default and off with `FNL_RUN_NAME_GATE=off`; it reads only the command, the description and the ledger, checks log names only after `setup` has migrated the saved host config, stores nothing and sends nothing (`PRIVACY.md` "Run-name gate"). The code follows in a later release.
-
-### Changed
-
-- Example install names are synthetic (`claudealt`, `claudelite`, `codexalt`, `codexspare`) across the docs, references and tests; `check-references.py` refuses a tracked text file that names a listed real install, matching SHA-256 digests only, and reports the file and line without the word.
-- The plugin description states what loads at session start on Claude Code (about 2,400 tokens: 15 skill descriptions the model can call, 3 agent descriptions and the session-start note; 5 commands load only when typed) instead of a skill count, and a test computes the figure from the files (owner decision 05/12/2026).
 
 ### Fixed
 
