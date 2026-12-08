@@ -134,7 +134,7 @@ Agents are `claude`, `codex`, `antigravity`, `zcode` or an extra Claude Code or 
 
 ## Dispatch marker
 
-Each headless command below starts with `FNL_DISPATCH_ID=<ledger id>`, the id `ledger.py start` printed. `delegate_env.py` checks the open record, family and model before starting a covered command. Usage metrics also use the id to identify delegated sessions. It is a short label and carries no task data.
+Each headless command below starts with `FNL_DISPATCH_ID=<ledger id>`, the id `ledger.py start` printed. `delegate_env.py` requires an unused start for the routed agent and install, and checks the model when the command takes one. Usage metrics also use the id to identify delegated sessions. It is a short label and carries no task data.
 
 ## Claude Code
 
