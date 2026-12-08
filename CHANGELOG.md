@@ -32,6 +32,7 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 
 ### Added
 
+- Explicitly marked multi-unit mechanical batch briefs record plan acknowledgment before the pilot and its result and scale decision before fan-out. The existing `brief_check.py` step requires both fields for `Batch: mechanical` briefs. Ordinary handoffs are unchanged.
 - `ui-review-gate` now requires images of rendered web pages, app screens, slides, artifacts and data visualizations before giving a visual verdict. It checks the matching source and applies tiered anti-slop criteria, using a spec or moodboard when supplied. Missing or wrong images block the visual verdict. Existing measurements and merge enforcement are unchanged.
 - Design for review rounds ([spec](docs/specs/review-rounds.md), owner decisions 07/12/2026 and 08/12/2026): qualifying later rounds review the delta and its impact set at the Critical/High threshold, with a whole review otherwise and security NEEDS-VALIDATION always blocking. Both sides check exact earlier-finding ids. A stalled review stays visible without blocking a merge; spec only, the review gate is unchanged.
 - Design for one decision matrix ([spec](docs/specs/decision-matrix.md), owner decisions 07/12/2026): every choice of helper, model and effort is to come from one resolver and one per-user table, built with the user in `setup`; spec only, routing is unchanged.
