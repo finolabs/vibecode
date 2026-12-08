@@ -2,6 +2,8 @@
 
 Status: draft; spec only (no code); owner decisions 08/12/2026; proposed for 0.4.0.
 
+Review bar (owner decision, 08/12/2026): this spec is a draft plan, not a final contract; a review of it blocks only a design defect that no implementing pull request could fix, and an implementation-level defect goes into part 13, which the implementing pull requests must close.
+
 This spec moves every setting that a script parses from the canonical host config `host.md` (under the plugin's data root) into one structured JSON file with a schema and a version, `machine-settings.json`. The move is one way: `setup` converts after a preview and the user's yes, and moves the converted sections out of `host.md` in the same step. In 0.4.0 an install that has not converted keeps its sections in `host.md` and is read as today; a prose-only `host.md`, read by the host agent alone, is what conversion leaves and what a new install starts with. It is Pillar E of [release 0.4.0](release-0.4.0.md). It follows the migration pattern of [decision-matrix.md](decision-matrix.md) parts E7 (source states and refusal), I (setup conversation), J (migration and parity) and L (plan of pull requests), and it moves keys only: no new setting and no new behaviour, and one new field, `quota_probe.changed`, which records what the modification time of `host.md` records today (part 6.3).
 
 ## 1. Why
@@ -375,7 +377,17 @@ Each pull request carries its tests, runs the test modules `select_tests.py` lis
 - `tests/test_data_root.py` (which holds today's `data_location.py` tests) gains the source-lock, concurrent-write and refused-file cases; `tests/test_matrix_setup.py` (Pillar A's) gains the both-orders discovery and stale-preview tests of part 8.3 item 8 in the pull request that wires them (part 10).
 - Existing reader tests (`test_delegation_mode`, `test_quota_probe`, `test_heavy_gate`, `test_heavy_run`, `test_load_guard_setup`, `test_shared_sandbox`, `test_sandbox_setup`, `test_afk`, `test_compact_stop_hook`, `test_agent_processes`, `test_project_progress`, `test_setup_features`, `test_agent_scan`, and the others `select_tests.py` lists) keep passing unchanged against the wrappers in state `legacy`, and gain a state `settings` variant where they test a parsed value.
 
-## 13. Open questions
+## 13. Implementation checks
+
+Implementation-level findings from the reviews of this spec. Each item is closed by the pull request it names (part 10), with the test it names; the review gate on that pull request checks it.
+
+1. **Quota cache invalidation on a rebind (round 6, finding 1).** A JSON update or either rollback that changes which folder or executable an install label points to removes that label's cached readings and backoffs under the quota-state lock before the new settings are published, with the same lock order as today's quota setup writer, and an in-flight reading rechecks the executable view before it stores. Closed by E4. Test: a same-label rebind through ordinary routing (not only the fallback evidence path) with a cached reading, a backoff and an in-flight reading, none of which counts for the new folder.
+2. **A generic save never approves a separate opt-in (round 6, finding 2).** An area update or a rollback that turns on a key whose scoped rule requires its own consent (auto-merge, instruction check and the others) asks that key's own question before the one final token for the write; `matrix_setup.py migrate` keeps the JSON answer authoritative, so an old `## Route judgment` value never overrides a newer explicit off. Closed by E4. Test: a generic save yes, a rollback yes or a migration yes alone leaves a revoked consent off, including the old-on, newer-off instruction check case.
+3. **Runtime overrides are never persisted (round 6, finding 3).** Conversion stores the canonical values before any runtime override (the external Delegation mode override and the mode variable), and overrides apply only at read time. Closed by E4, on the canonical (pre-override) views the E1 getters expose. Test: conversion with a synthetic override present, then removed, restores the canonical value (such as `manual`) in the getters, the auto gate and the canonical `session_start.py` view.
+4. **Prose inside an otherwise convertible section (round 6, finding 4).** A paragraph in a machine section that no reader parses (for example a user's run instruction inside `## Heavy jobs`) is either kept in `host.md` as prose or makes the whole conversion refuse with `not converted: <area> <class>`; it is never removed from the live `host.md` and kept only in a backup. Closed by E1 (the boundary check that decides `not converted`) and E4 (the conversion write). Test: a fixture with user-authored prose inside an otherwise unambiguous machine section, whose prose survives in the converted `host.md` or whose conversion refuses and writes nothing.
+5. **The agent scan reads its previous rows through the settings snapshot (round 6, finding 5).** `agent_scan.py` reads the previous inventory (confirmed model cells, Checked dates, model proposal seeding) through the `agents` getter of the same snapshot it writes from, not from the `host.md` section. Closed by E2c (the read moves to the getter) and E4 (the write path on a converted install). Test: a scan after conversion, with an existing custom model list and no refresh request, keeps the custom allowlist and the matching Checked dates.
+
+## 14. Open questions
 
 For the owner:
 

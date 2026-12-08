@@ -141,6 +141,8 @@ Machine-read configuration moves out of the canonical `host.md` into one schema-
   - *Checked by:* git history on `origin/main` (the rule pull request E3 merges before the activation pull request E4), the legacy-only test in CI and the review gate.
 - [ ] Owner migration rehearsal: on a copy of the owner's real host configuration, `settings_setup.py show` gives the same answers before and after `convert` (compared before any intentional edit), and the converted `host.md` holds the marker and its prose unchanged; then one intentional `set`, a `rollback` to the settings backup and a `rollback` to the conversion `host.md` backup, after each of which `settings_setup.py show` equals the target its preview stated; doctor clean throughout. Recorded before tagging with states, class words and digests only, no machine paths, labels or values.
   - *Checked by:* owner manual run, recorded with the Pillar A rehearsal.
+- [ ] Implementation checks: every item in `docs/specs/settings-file.md` part 13 ("Implementation checks") is closed by the pull request it names, with the test it names.
+  - *Checked by:* the review gate on that pull request.
 
 ## Completion
 
