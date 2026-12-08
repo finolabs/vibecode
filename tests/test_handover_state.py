@@ -76,6 +76,50 @@ class HandoverStateTest(unittest.TestCase):
     def assert_silent_read(self):
         self.assertEqual(self.cli("read", "--session", "synthetic"), (0, "", ""))
 
+    def read_line(self):
+        script = os.path.realpath(hs.__file__)
+        return f"Read the handover: python3 -I {script} read --session synthetic"
+
+    def test_focus_prints_host_blocks_after_storing(self):
+        focus = "Keep the goal and PR 12."
+        fence = "```"
+        cases = {
+            "claude": f"{fence}\n/compact {focus} {self.read_line()}\n{fence}\n",
+            "codex": f"{fence}\n/compact\n{fence}\n{fence}\n{self.read_line()}\n{fence}\n",
+            "antigravity": f"{fence}\n/new\n{fence}\n{fence}\n{self.read_line()}\n{fence}\n",
+        }
+        for host, expected in cases.items():
+            with self.subTest(host=host):
+                code, out, err = self.cli("write", "--session", "synthetic", "--focus", focus, "--host", host, raw=b"Next\n")
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(out, expected)
+                self.assertTrue(self.path.exists())
+        code, out, _ = self.cli("write", "--session", "synthetic", "--focus", focus, raw=b"Next\n")
+        self.assertEqual(out, cases["claude"])
+
+    def test_no_focus_prints_nothing_even_with_host(self):
+        self.assertEqual(self.cli("write", "--session", "synthetic", "--host", "codex", raw=b"Next\n"), (0, "", ""))
+
+    def test_bad_focus_refused_and_nothing_stored(self):
+        for focus in ("has `tick`", "two\nlines", "x" * 401, "", "ctl\x07char"):
+            with self.subTest(focus=focus[:12]):
+                code, out, err = self.cli("write", "--session", "synthetic", "--focus", focus, raw=b"Next\n")
+                self.assertEqual((code, out, err), (2, "", "Handover refused: invalid input.\n"))
+                self.assertFalse(self.path.exists())
+        self.assertEqual(self.cli("write", "--session", "synthetic", "--focus", "x" * 400, raw=b"Next\n")[0], 0)
+
+    def test_unknown_host_refused(self):
+        code, out, _ = self.cli("write", "--session", "synthetic", "--focus", "f", "--host", "vim", raw=b"Next\n")
+        self.assertEqual((code, out), (2, ""))
+        self.assertFalse(self.path.exists())
+
+    def test_storage_failure_with_focus_prints_nothing(self):
+        self.folder.parent.mkdir(parents=True, exist_ok=True)
+        self.folder.mkdir(exist_ok=True)
+        self.folder.chmod(0o777)
+        code, out, err = self.cli("write", "--session", "synthetic", "--focus", "f", raw=b"Next\n")
+        self.assertEqual((code, out, err), (0, "", ""))
+
     def test_round_trip_utf8_exact_limit_private_modes_and_hashed_identity(self):
         text = "\u03bb" * 4096
         self.assertEqual(self.cli("write", "--session", "synthetic", "--repo", "sample", raw=text.encode()), (0, "", ""))
