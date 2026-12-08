@@ -1,0 +1,34 @@
+# Anti-slop criteria
+
+Enforcer for every rule in this file: agent judgment (advisory).
+
+Open the rendered images first. Say what the audience needs to read or do and what the result already does well. Use lint and measurements as evidence, not as the verdict. Judge a pattern by its purpose and its cost to the user, not by whether it looks like the work of a particular tool.
+
+## Tiers
+
+| Tier | Disposition |
+| --- | --- |
+| Floor | A confirmed defect in usability, correctness or honesty blocks approval. Examples include unreadable essential content, fabricated metrics or endorsements shown as fact, or a form that reports success when no submission occurred. |
+| Reflex | A default pattern that weakens the result needs a fix or a waiver on the record. For a waiver, cite what the image and source show, and explain why keeping the pattern serves this audience or task. An unanswered Reflex is not approval. |
+| Finish | Small craft issues, such as an awkward line break or slightly uneven alignment, are notes and never block on their own. A defect that makes essential content unreadable is Floor, not Finish. |
+
+## Patterns to inspect
+
+- **Composition.** Flag repeated grids of interchangeable cards, pill-shaped chrome that does not signal a control or state, and sections that take space without adding information. A regular grid can help users compare peers. A pill can distinguish a real filter or status.
+- **Product representation.** Flag fake browser or device frames and mock product screens that add the appearance of substance without showing it. A clearly labelled mock can explain a concept. A mock presented as proof of a real capability is a Floor defect when the misrepresentation is confirmed.
+- **Words and actions.** Flag copy that could fit any product, stock calls to action without a clear destination, and repeated labels that add nothing. Trace proof points, numbers and endorsements to their sources. A success message proves only what was displayed. Check the actual outcome before claiming that a form sent anything or that its confirmation was false.
+- **Hierarchy.** Look for a label above every heading, widely tracked capitals used as default chrome, or one coloured word in a headline drawing attention without adding meaning. A real category, a design-system convention or an emphasis that clarifies meaning can justify the choice.
+
+## Apply by surface
+
+| Surface | What to look for |
+| --- | --- |
+| Web | Can visitors tell what the page offers, trust its proof and find the real next action? Check where decorative bands, copy and repeated calls to action interrupt that path. |
+| App | Can users see the primary action, scan dense information and distinguish states? Repeated rows can help scanning. Avoid judging a working screen by landing-page conventions. |
+| Slides | Give each slide one main idea. Flag filler bullets and decoration that compete with it. Check that the takeaway and supporting evidence are readable at presentation size. |
+| Artifacts | Check that headings, reading order and page breaks serve the actual document or output. Flag generic modules and recurring ornament that make information harder to find. |
+| Charts and dashboards | Check the marks against the data and the scales against the claim. Bars need a zero baseline. Label units and disclose zoomed or truncated scales where appropriate. Flag misleading comparisons, missing context that changes the reading, and fabricated data as Floor when confirmed. Treat gauges, heavy grids, 3D effects or crowded series as Reflex when they obscure what matters. |
+
+## Report
+
+For each finding, give its tier, the labelled image and exact region, the source location (file and line, or the native slide, layer or object), and the user impact. State what to fix or record the waiver with its evidence. Separate what the image shows from behavior verified by source tracing or an authorized interaction. Mark behavior that was not verified as unverified.
