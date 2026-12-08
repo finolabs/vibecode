@@ -10,6 +10,8 @@ Typed by the user only.
 
 ## Tips
 
+- When drafting instructions, defer a new orchestration layer without a baseline and an observed improvement tied to an acceptance criterion (advisory, agent judgment). Approve the preview for each file before setup writes it.
+
 - `/setup doctor` changes no setting: run it to see what is set up and what happens automatically.
 - The `/setup doctor` limits block shows where the effective values came from and flags approved check wrappers that appear to set their own load gate.
 - Configuration is local by default. Plugin and agent settings go in the data root or untracked local files. Use a tracked file only when you name it.
