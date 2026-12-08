@@ -1656,10 +1656,12 @@ def higher(family, model, author_model):
     mine = ranks.get(word(model))
     if mine is None:
         return False
-    if author_model is None:
-        return family == "claude" and mine == ranks.get("fable")
+    # `review_route.higher_model` at the baseline: an author model the family's ladder cannot rank leaves the evidence
+    # incomplete, as an unrecorded one does, so only Claude Fable and Mythos count (spec E8 "Higher model. Unchanged").
     theirs = ranks.get(word(author_model))
-    return theirs is not None and mine > theirs
+    if theirs is None:
+        return family == "claude" and mine == ranks.get("fable")
+    return mine > theirs
 
 
 class ConversionParity(unittest.TestCase):
@@ -1703,8 +1705,28 @@ class ConversionParity(unittest.TestCase):
         return found
 
     def e8(self, text, kind, level, holder, entries, drops, authors):
-        """Class 2's keep rule, with each candidate's pin read from the original host (never from the converter)."""
-        kept, dropped = [], list(drops)
+        """Class 2's keep rule, with each candidate's pin read from the original host (never from the converter). It
+        also decides the installs `route_pick` dropped as `author family`: its author rule keeps no same-family review
+        whose author model it cannot rank, where part E8 (unchanged from `review_route.higher_model`) keeps Claude
+        Fable and Mythos; such an install comes back in its line place, the holder first (J2 class 2)."""
+        kept, dropped = [], []
+        agents = am.parse(text).agents
+        order = ([holder] if holder else []) + [name for name in agents if name != holder]
+        for install, reason in drops:
+            options = rc.options(install, agents[install], kind, level) if install in agents else []
+            if reason != "author family" or len(options) != 1:
+                dropped.append([install, reason])
+                continue
+            run = options[0]
+            family, mfamily = dm.family_of(install), model_family_of(install, run.model)
+            if family == mfamily and self.first_explicit(text, kind, level, holder, mfamily, install) and \
+                    higher(mfamily, run.model, authors.get(mfamily)):
+                entry = [install, run.model, run.effort, run.reason_required, False]
+                later = [i for i, e in enumerate(entries) if e[0] in order and
+                         order.index(e[0]) > order.index(install)]
+                entries = entries[:later[0]] + [entry] + entries[later[0]:] if later else entries + [entry]
+            else:
+                dropped.append([install, reason])
         for entry in entries:
             install, model = entry[0], entry[1]
             family, mfamily = dm.family_of(install), model_family_of(install, model)
