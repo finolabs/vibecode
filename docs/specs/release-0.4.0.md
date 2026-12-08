@@ -92,8 +92,8 @@ Translate Anthropic's published engineering lessons on agentic workflows and vib
 - **Enforcer rule:** Only changes with an explicit, named enforcer enter the release: a host setting, a hook, the review gate, or agent judgment explicitly marked advisory. Unenforced rules are excluded.
 
 #### Acceptance criteria
-- [x] Every lesson from the sources named in the gap table is evaluated in `docs/specs/vibe-coding-lessons.md`.
-  - *Checked by:* Review against the source inventory the gap table names: every lesson ID of that inventory, grouped into rows, as counted in `docs/specs/vibe-coding-lessons.md`, is evaluated (#487). Lessons added to the live pages since that inventory are a follow-up.
+- [ ] Every lesson from the sources named in the gap table is evaluated in `docs/specs/vibe-coding-lessons.md`.
+  - *Checked by:* #487 evaluates every lesson of its pinned source inventory (113 lesson IDs in 85 rows) in `docs/specs/vibe-coding-lessons.md`. The box stays open until the live-page re-sweep listed in "Known follow-ups" confirms the live pages add no lesson beyond that inventory.
 - [x] Every adopted rule specifies its exact enforcer (host setting, hook, review gate, or advisory agent judgment).
   - *Checked by:* the review gate on each pull request that adopts a rule; each adopted item names its enforcer, approved by an independent review (#500, #501, #502, #504).
 - [ ] Required hook, script, or documentation changes are implemented with corresponding automated tests.
@@ -112,9 +112,9 @@ Measure the token overhead introduced by the plugin across host environments and
 
 #### Acceptance criteria
 - [x] Baseline token counts documented for Claude Code, Codex, and Antigravity at session start and during typical tasks.
-  - *Checked by:* the recorded tables in `docs/specs/token-budget.md` (Claude Code, Codex and Antigravity session-start subtotals and the three task scenarios), measured as characters ÷ 4; `tests/test_token_budget.py` reproduces each number.
+  - *Checked by:* the recorded tables in `docs/specs/token-budget.md` (Claude Code, Codex and Antigravity session-start subtotals and the three task scenarios), measured as characters ÷ 4; `tests/test_token_budget.py` applies the same counting method to enforce the ceilings.
 - [x] Ceilings (baseline plus 10%) recorded in `docs/specs/token-budget.md`.
-  - *Checked by:* the review gate on the pull request that adds them; `docs/specs/token-budget.md` records every baseline and the plus-10% rule, with the re-measured exceptions in "Targets", and the literal ceilings live in `tests/test_token_budget.py`.
+  - *Checked by:* the review gate on the pull request that adds them; `docs/specs/token-budget.md` records every baseline and its ceiling (the plus-10% rule, with the re-measured exceptions in "Targets"), and `tests/test_token_budget.py` asserts those ceilings.
 - [x] CI test implemented (e.g. `tests/test_token_budget.py`) that fails if any monitored surface or task exceeds its token ceiling.
   - *Checked by:* Automated CI test run; `tests/test_token_budget.py` (#495, re-baselined in #495 and #512).
 
