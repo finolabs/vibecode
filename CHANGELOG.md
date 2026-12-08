@@ -13,6 +13,7 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 - Usage metrics no longer list the removed skills; events recorded before keep their names and the dashboard still reads them.
 
 ### Changed
+- `route_pick.py pick` marks only the exact coordinator install with trailing `self` (pass `--coordinator-install <label>` for a named coordinator install). A different install of the same family is a dispatch, not work the coordinator keeps.
 - A headless Antigravity run inside the shared sandbox passes `--dangerously-skip-permissions`, as a wrapped Codex run bypasses its approvals: the sandbox is the boundary, so a review or task no longer stops on a command its allow-rules deny. Never used outside the sandbox or on the desktop transport, and `delegate_env.py` refuses the flag for any run it has not wrapped.
 
 - `quota_probe.py read` ends an `unverified` line from a failed reading with `; reason <word>`, a fixed word from the script (such as `line`, `missing line`, `zone`, `parse`, `timeout` or `execution`), so a misread reply can be told from a logged-out install. The word is printed only, never stored, and carries no provider text; the backoff record is unchanged.

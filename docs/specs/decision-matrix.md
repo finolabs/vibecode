@@ -427,6 +427,8 @@ codexwork gpt-6.2-astra effort=medium scale=medium transport=headless quota=code
 drop codex: out of quota
 ```
 
+The resolver and its A2 consumers preserve the trailing `self` marker only for the exact coordinator install, never for a family match alone.
+
 For a level-5 `implement.*` row it prints the `plan` row's lines first, their step ids starting `plan.`, then the run lines, starting `run.`. `summary` gives the session-start and review-config readers their closed facts (source state, families with a candidate, the first family per review and advice row). `show` renders the grid for setup and doctor (including the effective grid per repository, decision B24 / Q1); `render-models` the generated part of `models.md`.
 
 `route_pick.py pick` keeps its arguments and output format and becomes a caller of `resolve`, so existing prose and the ledger keep working; it gains `--shape`, `--ui` and the new kinds. `run_choice.py` keeps the functions others import (`runs`, `options`, `choice`, `install_labels`) as thin wrappers, and `route_pick.MATRIX` stays as a re-export, until the last reader of part G2 moves; then both go.
