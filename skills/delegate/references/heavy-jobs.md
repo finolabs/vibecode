@@ -1,3 +1,9 @@
 ## Heavy jobs
 
-Heavy jobs (container-backed suites, scale measurements, end-to-end runs; the host config lists them) run one at a time per machine through `scripts/heavy_run.py` ([references/dispatch.md](dispatch.md) "Heavy-job lock"). A light targeted test (one worker, about a minute, well under 512 MB extra, no browser, container, database or large build) skips the lock and the load gate, but still waits while memory pressure is critical: `heavy_run.py status` prints the `pressure:` line on macOS. Advisory (agent judgment). Test scope follows the `checks` skill.
+Run manual targeted tests and heavy jobs through `scripts/heavy_run.py` ([references/dispatch.md](dispatch.md) "Heavy-job lock"). They share one machine-wide lock and start only when the one-minute load is at or below the limit. A running review or delegated run does not by itself block admission. Run at most two test modules per command.
+
+The exact form `python3 -m unittest <module> [<module>]` uses `Unit test memory minimum GB` (default 0.5 GiB). Discovery in any letter case uses the heavy tier. On macOS the unit tier can use readable free memory and the swap-out window when pressure is unreadable. Critical pressure still blocks.
+
+A sampled ceiling replaces the acknowledged limitation that a named module can turn into a heavy suite. The wrapper sums RSS for its child process group at launch and every 15 seconds, including workers that outlive the leader. A total above `Unit test memory ceiling GB` (default 2 GiB), or a live group whose RSS cannot be read, triggers SIGTERM, then SIGKILL after 10 seconds if needed. The wrapper prints one line naming the ceiling and exits 125. Set the floor and ceiling under `## Heavy jobs` in the canonical host config.
+
+Use the heavy gate for known Docker, real database, browser and build jobs. It uses `Memory minimum GB` (default 4 GiB). Test scope follows the `checks` skill. Choosing the wrapper is advisory (agent judgment).

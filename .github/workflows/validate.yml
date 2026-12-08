@@ -77,6 +77,10 @@ jobs:
         run: |
           python3 - <<'PY'
           import filecmp, sys
+          from pathlib import Path
+          launcher = Path("scripts/heavy_run.py")
+          if not launcher.is_symlink() or launcher.resolve(strict=True) != Path("skills/delegate/scripts/heavy_run.py").resolve(strict=True):
+              sys.exit("scripts/heavy_run.py must link to the delegate launcher")
           groups = [['scripts/run_env.py', 'skills/delegate/scripts/run_env.py', 'skills/checks/scripts/run_env.py', 'skills/setup/scripts/run_env.py', 'skills/update/scripts/run_env.py'],
                     ['scripts/checks_list.py', 'skills/setup/scripts/checks_list.py', 'skills/checks/scripts/checks_list.py', 'skills/review-gate/scripts/checks_list.py'],
                     ['skills/delegate/scripts/heavy_run.py', 'skills/checks/scripts/heavy_run.py'],
