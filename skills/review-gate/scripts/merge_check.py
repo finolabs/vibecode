@@ -18,6 +18,8 @@ Usage:
   merge_check.py <number> --repo owner/name --kinds  the review kinds the changed files need
   merge_check.py <number> --repo owner/name --lane   alias of --kinds; exits 0 only for docs alone
   merge_check.py <number> --repo owner/name --independent  require other-family reviews
+  merge_check.py <number> --repo owner/name --independent --preflight
+                                                       report blockers without recording a verdict or receipt
   merge_check.py <number> --repo owner/name --independent --fallback-family <family>
                                                        same-family reviews while away, no other family reachable
   merge_check.py <number> --repo owner/name --ci-context <name>
@@ -46,6 +48,8 @@ With --independent during a live away lease, MERGE OK also writes a receipt
 (repository, number, head, time) to the lease's private state folder. Since
 0.3.3 afk has one mode and `afk.py check` no longer reads it
 (docs/specs/afk-one-mode.md).
+With --preflight the plain or independent check keeps its exit codes and
+blockers, prints PREFLIGHT OK on success, and writes no metrics event or receipt.
 
 With --independent (docs/specs/routing-resolver.md), independent_families reads the
 pull request's author families from review_route.author_families: every family the
@@ -1117,6 +1121,8 @@ def main(argv=None):
     parser.add_argument("--kinds", action="store_true", help="only report the review kinds the changed files need")
     parser.add_argument("--lane", action="store_true", help="alias of --kinds that exits 0 only when docs alone is needed")
     parser.add_argument("--independent", action="store_true", help="require each review to come from another family than the author's, or from a higher model of it")
+    parser.add_argument("--preflight", action="store_true",
+                        help="preview the plain or independent check without recording metrics or an away receipt")
     parser.add_argument("--fallback-family", choices=("claude", "codex", "antigravity"),
                         help="with --independent, during an away lease or with the recorded same-family security fallback: accept the author's own family when no other is reachable")
     parser.add_argument("--auto-merge", action="store_true",
@@ -1124,6 +1130,10 @@ def main(argv=None):
     parser.add_argument("--ci-context", metavar="NAME",
                         help="run as the hosted status NAME: ignore that status, accept merge state BLOCKED, exit 3 while checks run")
     args = parser.parse_args(argv)
+    if args.preflight and (args.lane or args.kinds or args.fallback_family or args.auto_merge
+                           or args.ci_context is not None):
+        print("UNKNOWN --preflight takes only the plain check or --independent")
+        return 2
     if (args.lane or args.kinds) and args.independent:
         print("UNKNOWN --kinds and --lane cannot verify independent merge reviews")
         return 2
@@ -1217,15 +1227,18 @@ def main(argv=None):
                 lines.append(f"checkpoint due: {count}/{limit}")
     except (Unknown, ValueError, KeyError, TypeError, AttributeError) as error:
         print(f"UNKNOWN {error}")
-        if not (args.lane or args.kinds) and args.ci_context is None:
+        if not (args.lane or args.kinds or args.preflight) and args.ci_context is None:
             record_gate(args.repo, args.number, False, ["unknown"], [], gate_mode, pr, can_write)
         return 2
     print("\n".join(lines))
     if pending:
         print("MERGE PENDING: hosted checks are still running")
         return 3
+    if ok and args.preflight:
+        print("PREFLIGHT OK: run the merge gate again before merging")
+        return 0
     print("MERGE OK: merge pinned to the head above" if ok else "MERGE BLOCKED")
-    if args.ci_context is None:
+    if args.ci_context is None and not args.preflight:
         record_gate(args.repo, args.number, ok, [] if ok else gate_reasons(lines) or ["unknown"],
                     [kind for kind in KIND_ORDER if kind in kinds and not (kind == "docs" and "code" in kinds)],
                     gate_mode, pr, can_write)

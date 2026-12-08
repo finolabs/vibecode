@@ -55,30 +55,27 @@ Review of this spec (Codex, 19/11/2026) narrowed two points: a repository with n
 
 `/afk start`, run by the user, wakes the sessions that already coordinate each repository (decision 1). The user's invocation is the authority to message those sessions; it covers this one start only.
 
-1. After `afk.py start` succeeds, list the host's sessions with its session tool. The host facts (which tool, which fields) belong in `delegate` `references/agents/<host>.md`, never in the skill body.
+1. During preflight, before `afk.py start`, list the host's sessions with its session tool. The host facts (which tool, which fields) belong in `delegate` `references/agents/<host>.md`, never in the skill body.
 2. Candidates are sessions that are not archived, were not started by another session, and whose working folder lies in a repository's main checkout or one of its worktrees. A child session is never messaged; its coordinator hands it work.
 3. Keep a repository only when it is set up for afk (decision 2): run `afk.py effective` in that folder and keep it when the new `Project settings: recorded` line shows. The list of repositories is never stored; it is rebuilt from the sessions at each start, so no path is written anywhere. A consequence: a repository set up for afk with no open session is not seen at all, and the start says so in one line ("repositories with no open session are not covered").
 4. One session per repository: the one whose title marks it as the coordinator (`tidy` "Titles"), else the most recently active candidate. Two or more marked coordinators in one repository: message none, and list the repository as ambiguous.
-5. Send each one the same fixed message, with only the repository's name filled in. It tells the session to check whether an away lease is live, and only if `afk.py goal` accepts, to load the afk lease rules, build its queue, set the host goal to the line it prints, start a self-paced loop, settle every question through afk "Decide", and end a turn only through `afk.py log --kind idle`.
+5. Only after the interview, summary and successful new start (G), initialize the reviewed queue in each covered repository. Then send each coordinator the same fixed message with only the repository's name filled in. It tells the session to check that the lease is live, read the seeded queue through `afk.py goal` with an empty list, load the lease rules, set the goal, loop, use Decide and end turns through `afk.py log --kind idle`. It does not rebuild the initial queue.
 6. Report, in the start summary: each repository messaged and its session; each ambiguous repository; each candidate repository that is not set up for afk; and the one line about repositories with no open session.
-7. This session builds its own queue the same way.
+7. This session uses its reviewed queue for its own goal and loop.
 
-Where the host has no tool that lists and messages sessions (Codex and Antigravity today), the start cannot see other sessions either: it prints the message once, without a repository name, for the user to paste into each coordinator session they want covered, and says so.
+Where the host has no tool that lists and messages sessions (Codex and Antigravity today), the start cannot see other sessions either. It covers only its own repository and prints the message for use with an initialized queue, with no remote coverage implied.
 
-The message is a notification, never a grant. It carries no task data, no lease time and no authority. The authority is the lease the user started, read from canonical state: `afk.py goal` refuses when no lease is live, so a message sent with no lease, after expiry or after the user's stop changes nothing. A receiving session ignores a message that names another repository than its own. A message replayed or sent by another session during a live lease asks for nothing the lease does not already cover, because one lease covers every session on the machine (afk-per-project A): it can only make the session build its queue under that lease, and every action still passes `afk.py check`.
+The message is a notification, never a grant. It carries no task data, no lease time and no authority. The authority is the lease the user started, read from canonical state: `afk.py goal` refuses when no lease is live, so a message sent with no lease, after expiry or after the user's stop changes nothing. A receiving session ignores a message that names another repository than its own. A message replayed or sent by another session during a live lease asks for nothing the lease does not already cover, because one lease covers every session on the machine (afk-per-project A): it can only make the session read its queue under that lease, and every action still passes `afk.py check`.
 
 Enforcer: agent judgment (advisory) for finding and messaging sessions and for ignoring a message about another repository; `afk.py effective` (script) for the set-up test; `afk.py goal` (script) for refusing without a live lease.
 
 ### D. Merge-blocker preflight
 
-Before the user leaves, and only when the repository's `Merge` setting lets the lease merge, the starting session checks each covered repository's open pull requests for what would park a merge, and reports it with the fix. It fixes nothing in another repository without the user's answer.
+During the pre-lease scan (G), check each queued merge in its matching checkout with `merge_check.py <n> --repo <owner/name> --independent --preflight`. This uses the existing gate's verdict and blocker lines, without emitting a merge authorization, recording usage or writing an away receipt. The lease's later merge gate still runs. No CI logs are needed.
 
-- It runs `merge_check.py <n> --repo <owner/name>` for each open pull request the queue names, and `--independent` where the lease merges by independent review. It reports each `BLOCK` line once per cause:
-  - no checks reported and no local receipt mode: "turn on local receipts with `/setup checks` in that repository";
-  - an author family it cannot tell;
-  - a missing review marker.
-- It reads the repository's instruction files for a rule that keeps merges for the owner's own session. When it finds one and no afk overlay is in force, it reports it with the fix: "add an override entry with `/setup instructions` in that repository". This reading is agent judgment.
-- Enforcer: `merge_check.py` (script) for the blockers it prints. The instruction reading and the report are agent judgment (advisory).
+Group blockers by cause (for example, no checks and no local receipts, unknown author family, missing review marker). Ask the user about the specific fix or park the affected merge. If instructions reserve merging for the owner and no valid approved overlay replaces that rule during the lease, point to `/setup instructions`. A constitution rule is not eligible for an overlay. A reply does not silently change a permission or instruction. The `Merge` setup key is retired (see [afk-one-mode.md](afk-one-mode.md)).
+
+Enforcers: `merge_check.py` for the reported blockers and read-only preview, agent judgment for the instruction scan and interview.
 
 ### E. Lease scope
 
@@ -91,6 +88,14 @@ Before the user leaves, and only when the repository's `Merge` setting lets the 
 ### F. Permissions for the new commands
 
 `goal` joins the afk lease commands the permission hook allows without a prompt (`log`, `stop`, `review`, `effective`, `rules`, `check`, `packet-check`), under the same conditions: this install's own `afk.py`, plain arguments only, no other tool-input key. The native allow rules `/afk start` prints gain the same command. This changes the twelfth scoped exception in [CLAUDE.md](../../CLAUDE.md) (its list of lease commands) and the "afk permission hook" section of [PRIVACY.md](../../PRIVACY.md), in the same commit as the code, with a test that `goal --items-file <file>` is allowed and that `goal` with a shell metacharacter is not. `--items-file` names a file under `.finolabs/briefs/`, the same folder `packet-check` reads.
+
+### G. Pre-lease interview (owner request, 09/12/2026)
+
+A user-invoked `/afk start` first verifies there is no live lease and discovers the candidate queues without waking sessions. The preflight scans merge blockers and owner-only instructions (D), unresolved owner choices, host allow-rules and classifier risks for the actual dispatch form, cached quota and recorded reachability for the required families, required login status (exit code only), estimates against the lease minutes, and actions the user must perform. It runs no delegation or live quota probe, writes no permissions and finishes before the interview.
+
+Collect all open choices in a single interview, batched to the host's native question limit with the recommended answer first. An explicit "start now" skips unanswered questions, not the preflight. Exclude work whose prerequisites or decisions remain unresolved. Record queue choices in the planned queue and future decisions in a private source already read by Decide, scoped to the question and upcoming lease by default. Write no answers to repository files. The short pre-start summary names covered work, parked work and why, and any questions skipped.
+
+Only then run the existing `afk.py start`. Initialize each reviewed queue after the new lease starts and before waking its coordinator, so the coordinator uses the same queue rather than rebuilding it. A second start while a lease is live conducts no interview and does not reinitialize anything. This is an advisory skill procedure, not a new lease mode or an enforcement gate. The away question gate, stop hook, permission hook and `afk.py` are unchanged.
 
 ## What enforces what
 
@@ -128,6 +133,7 @@ Before the user leaves, and only when the repository's `Merge` setting lets the 
 - `start --hours` keeps its bounds (existing tests).
 - `effective` prints `Project settings: recorded` only for a repository with its own afk section.
 - The session-start away line carries the goal sentence.
+- For part G, the merge preview keeps pass, block and unknown exit codes and does not record metrics or an away receipt. Token-budget and reference checks cover the instruction edits. The sequence, skipped-interview path and coordinator delivery remain agent procedures, not script-enforced tests.
 
 ## Surfaces to update in the code pull request
 
