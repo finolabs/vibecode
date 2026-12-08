@@ -20,7 +20,7 @@ End plainly: “Auto is never 100%. Files show what is configured; a task you wa
 
 ## Report groups
 
-Include the `limits` block in the report. It shows the load limit, memory minimum, wait cap, rework limit, fix-now cap, parallel limit and load guard setting with their sources, and flags any directly named approved check wrapper that appears to set its own load gate.
+Include the `limits` block in the report. It shows the load limit, heavy memory minimum, unit-test memory floor and ceiling, wait cap, rework limit, fix-now cap, parallel limit and load guard setting with their sources, and flags any directly named approved check wrapper that appears to set its own load gate.
 
 ### User scope
 
