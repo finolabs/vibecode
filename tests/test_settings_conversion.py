@@ -188,6 +188,7 @@ class Conversion(legacy.TemporaryRoot):
                                              self.semantic_answer(view, answers[view]))
                     with mock.patch.object(settings, "_TEST_JSON_PATH", True):
                         snap = settings.load(TODAY)
+                    self.assert_matrix_views(raw.decode(), host.decode(), snap)
                     for (area, key), original in original_provenance.items():
                         with self.subTest(provenance=key):
                             expected = "machine settings" if original.startswith("host config line ") else original
@@ -199,6 +200,28 @@ class Conversion(legacy.TemporaryRoot):
                     "heavy_commands_65", "afk_retired", "afk_defaults", "quota_inventory", "sandbox",
                     "delegate_valid", "delegate_legacy_state"}
         self.assertEqual(expected - converted, set())
+
+    def assert_matrix_views(self, original, converted, snap):
+        frozen = legacy.BASE["matrix_setup"]
+        row = snap.data.get("agents")
+        inventory = None
+        if row is not None:
+            inventory = {family: ({"yes": True, "no": False}.get(entry.get("present"), "unverified"),
+                                  entry.get("checked"))
+                         for family, entry in row.get("inventory", {}).items()}
+        self.assertEqual(frozen.inventory_rows(original), ((row or {}).get("coordinator"), inventory))
+        models = [model.strip() for entry in (row or {}).get("inventory", {}).values()
+                  if not set(entry.get("allowed_models", "")) <= set("- ")
+                  for model in entry["allowed_models"].split(",")]
+        # The structural column title cannot match any valid model ID in matrix_setup.show.
+        self.assertEqual([pattern for pattern in frozen.allowed_models(original)
+                          if pattern != "Allowed models (confirmed by user)"], models)
+        summary = ", ".join(f"{family} {entry['state']}" for family, entry in snap.data.get("review_posting", {}).items()
+                            if family in ("claude", "codex", "antigravity")) or "not recorded"
+        self.assertEqual(frozen.posting_summary(original), summary)
+        self.assertEqual(frozen.inventory_rows(converted), (None, None))
+        self.assertEqual(frozen.allowed_models(converted), [])
+        self.assertEqual(frozen.posting_summary(converted), "not recorded")
 
     def test_afk_digest_and_ordered_notices(self):
         frozen = legacy.BASE["afk"]
@@ -264,6 +287,7 @@ class Conversion(legacy.TemporaryRoot):
             stack.enter_context(mock.patch.object(frozen, "config", lambda: settings.quota_config(snap)))
             after = frozen.live_evidence(now)
         self.assertEqual(before["configs"], after["configs"])
+        self.assertEqual(list(before["configs"]), list(after["configs"]))
         self.assertEqual(after["configs"]["claude"], {"configs": {"claudealt": "/synthetic/claude"}})
         self.assertEqual(before["refused"], {"claude", "agy"})
         self.assertEqual(before["refused"], after["refused"])
