@@ -283,3 +283,70 @@ class Conversion(legacy.TemporaryRoot):
                     self.assertEqual(original, [])
                     self.assertEqual(frozen.project_tracking(host.decode(), self.home), original)
                     self.assertTrue(json.loads(stored)["project_progress"]["enabled"])
+
+    def test_diagnostics_can_only_contain_fixed_words(self):
+        cases = list(self.fixtures())
+        cases.extend((
+            ("synthetic", "size", b"## Heavy jobs\n" + b"large_synthetic_value " * (settings.MAX_BYTES // 22 + 20)),
+            ("synthetic", "quota", self.fixture("quota_views", "conversion")),
+        ))
+        for folder, name, raw in cases:
+            with self.subTest(folder=folder, fixture=name):
+                self.host(raw.decode())
+                legacy_snap = settings.load(TODAY)
+                for area in settings.AREAS:
+                    self.assertIn(settings.state(area, legacy_snap), ("legacy", "none"))
+                self.assertEqual(settings.show(legacy_snap),
+                                 [f"{area} source={settings.state(area, legacy_snap)}" for area in settings.AREAS])
+                try:
+                    stored, host = self.convert(raw)
+                except ValueError as error:
+                    allowed = {f"not converted: {area} {word}" for area in settings.AREAS
+                               for word in ("rejected", "ambiguous", "views", "size")}
+                    self.assertTrue(str(error).splitlines())
+                    self.assertLessEqual(set(str(error).splitlines()), allowed)
+                else:
+                    path = self.install(stored, host)
+                    try:
+                        with mock.patch.object(settings, "_TEST_JSON_PATH", True):
+                            snap = settings.load(TODAY)
+                        expected = {area: "settings" if area in json.loads(stored) else "missing"
+                                    for area in settings.AREAS}
+                        self.assertEqual({area: settings.state(area, snap) for area in settings.AREAS}, expected)
+                        self.assertEqual(settings.show(snap),
+                                         [f"{area} source={word}" for area, word in expected.items()]
+                                         + [f"settings missing: {area}" for area, word in expected.items()
+                                            if word == "missing"])
+                    finally:
+                        path.unlink()
+
+                # With an invalid whole file even the rejected key must stay out of diagnostics.
+                invalid = b'{"schema":1,"converted":"2026-12-08","synthetic_path_or_label":"/synthetic/private"}'
+                path = self.install(invalid, MARKER)
+                try:
+                    with mock.patch.object(settings, "_TEST_JSON_PATH", True):
+                        snap = settings.load(TODAY)
+                    self.assertEqual({settings.state(area, snap) for area in settings.AREAS}, {"invalid"})
+                    self.assertEqual(settings.show(snap), [f"{area} source=invalid class=unknown-key"
+                                                          for area in settings.AREAS]
+                                     + ["settings invalid: unknown-key"])
+                finally:
+                    path.unlink()
+
+    def test_project_file_in_home_checkout_is_ignored(self):
+        (self.home / ".git").mkdir()
+        path = self.install(b'{"schema":1,"converted":"2026-12-08","project_progress":{"enabled":false}}',
+                            b"# Host\n")
+        with mock.patch.object(settings, "_TEST_JSON_PATH", True), \
+                mock.patch.object(settings.dr, "read_settings_file", side_effect=AssertionError("opened")):
+            snap = settings.load(TODAY)
+            self.assertTrue(snap.coinciding)
+            self.assertFalse(snap.converted)
+            self.assertEqual(settings.state("project_progress", snap), "none")
+            self.assertEqual(settings.project_progress(snap), {})
+            self.host(MARKER.decode())
+            snap = settings.load(TODAY)
+            self.assertTrue(snap.converted)
+            self.assertEqual(settings.state("project_progress", snap), "missing")
+            self.assertIsNone(settings.project_progress(snap))
+        self.assertTrue(path.is_file())
