@@ -13,7 +13,11 @@ none; its second line must say it was relayed. No repository argument, browser,
 editing or generic gh command is allowed.
 The repository comes only from the checkout's origin remote.
 
-Content beyond the first line is not inspected. A comment in a public repository
+Beyond the first line, only the review-round structure is read (docs/specs/review-rounds.md 4.3, 5.3, grammar in
+review_pr.py): a REWORK's count line and blocker ids, an APPROVE's lack of both, and the rulings under
+`### Earlier findings`, which must be exactly the open earlier ids of the kind on this pull request (read from its
+comments by writers, whose access is looked up with `gh api`). A refusal prints one fixed reason naming the rule and
+exits 2. A comment in a public repository
 is public. This wrapper narrows commands, not the credential's underlying powers;
 it never reads, stores or searches for a token. Credential injection belongs to
 the user's approved host setup. Preparing a file is not permission to post.
@@ -46,6 +50,7 @@ import data_root as dr
 import fnl_metrics as fm
 import git_metadata as metadata
 import record
+import review_pr
 
 CAP = 64 * 1024
 SYSTEM_ROOTS = "/etc/ssl/cert.pem"
@@ -55,6 +60,10 @@ RUN = re.compile(r"post-[0-9a-f]{32}")
 BRIEF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.md")
 ROOT = Path("state/review-posting")
 REASONS = {"no-cli", "no-network", "no-auth", "no-permission", "other"}
+
+
+class Refused(ValueError):
+    """The report breaks a review-round rule; the reason is a fixed text from review_pr, never body text."""
 
 
 class CannotPost(Exception):
@@ -300,8 +309,8 @@ def trusted_gh():
     raise CannotPost("no-cli")
 
 
-def gh_call(executable, args, body=None):
-    """Only the two fixed call sites below supply argv; never a shell."""
+def gh_call(executable, args, body=None, not_found=None):
+    """Only the three fixed call sites below supply argv; never a shell. With `not_found`, GitHub's 404 returns it."""
     try:
         result = subprocess.run([executable, *args], input=body, text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -314,6 +323,8 @@ def gh_call(executable, args, body=None):
     except OSError:
         raise CannotPost("other") from None
     if result.returncode:
+        if not_found is not None and "(HTTP 404)" in result.stderr:
+            return not_found
         error = result.stderr.lower()
         if any(word in error for word in ("authentication", "not logged", "http 401", "gh auth login")):
             reason = "no-auth"
@@ -342,6 +353,26 @@ def view(executable, pr, repo):
         raise CannotPost("other") from None
 
 
+LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\[bot\])?")
+
+
+def writer_check(executable, repo):
+    """Write access of a comment author, looked up once per login; 404 means none, any other failure cannot post."""
+    owner, name = repo.split("/")[1:]
+    cache = {}
+
+    def can_write(who):
+        if not isinstance(who, str) or not LOGIN.fullmatch(who):
+            return False
+        if who not in cache:
+            answer = gh_call(executable, ["api", f"repos/{owner}/{name}/collaborators/{who}/permission",
+                                          "--jq", ".permission"], not_found="")
+            cache[who] = answer.strip() in review_pr.WRITE
+        return cache[who]
+
+    return can_write
+
+
 def check_relay(body, relay):
     """The relay receipt's fields, refused when they or the record do not fit this body's review kind; None when not relayed."""
     if relay is None:
@@ -364,12 +395,20 @@ def post(pr, path, checkout, relay=None):
     body = read_body(path)
     marker = marker_line(body)
     relayed = check_relay(body, relay)
+    problem = review_pr.structure_problem(MARKER.fullmatch(marker)[3], body)
+    if problem:
+        raise Refused(problem)
     executable = trusted_gh()
     before = view(executable, pr, repo)
     if MARKER.fullmatch(marker)[2] != before["headRefOid"]:
         raise ValueError("reviewed head changed")
+    if len(before["comments"]) >= review_pr.PAGE:
+        raise Refused(f"{review_pr.PAGE} or more comments; an earlier report may be cut off")
+    problem = review_pr.report_problem(body, before["comments"], writer_check(executable, repo))
+    if problem:
+        raise Refused(problem)
     # Supply the already verified bytes on stdin, so gh never reopens a swapped
-    # body pathname. Everything after the marker is intentionally opaque.
+    # body pathname. Beyond the round structure checked above, the body is opaque.
     gh_call(executable, ["pr", "comment", str(pr), "--repo", repo, "--body-file", "-"], body)
     after = view(executable, pr, repo)
     if after["headRefOid"] != before["headRefOid"]:
@@ -429,6 +468,9 @@ def main(argv=None):
     except CannotPost as error:
         print("cannot-post: " + error.reason)
         return 1
+    except Refused as error:
+        print("refused: " + str(error), file=sys.stderr)
+        return 2
     except (OSError, ValueError, UnicodeError, configparser.Error):
         print("invalid or unsafe review input", file=sys.stderr)
         return 2
