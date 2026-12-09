@@ -848,6 +848,11 @@
           "id": "0.4.0/restore-point-cleanup",
           "kind": "info",
           "text": "Plain git update-ref -d runs configured hooks; where policy allows, git -c core.hooksPath=/dev/null update-ref -d <ref> skips them. It deletes the ref only: objects and copies already made stay."
+        },
+        {
+          "id": "0.4.0/review-kind-required",
+          "kind": "info",
+          "text": "ledger.py start --kind review now needs --review-kind (code, security, docs, ui or both); it defaulted to code. Update your scripts or briefs that start a review without it; they exit non-zero."
         }
       ]
     }
