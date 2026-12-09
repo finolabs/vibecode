@@ -1379,14 +1379,31 @@ class LegacyParity(unittest.TestCase):
         self.same(machine() + reach())
 
     def test_line_bound(self):
-        # A pinned review holder on the seventh line moves ahead of six installs: `route_pick` prints six lines.
+        # A pinned review holder on the seventh line moves ahead of six installs: `route_pick` still prints five lines,
+        # and only the first install of each family survives (owner decision, 08/12/2026).
         text = host(["claude: levels 1-5", "claudealt: levels 1-5", "claudebeta: levels 1-5", "codex: levels 1-5",
                      "codexalt: levels 1-5", "codexbeta: levels 1-5",
                      "antigravity: levels 1-5; model gemini-4-neon; roles code-review"])
         answers = self.same(text, levels=(3,), types=(None,), kinds=("code-review", "implement"))
         review = next(a for a in answers if a["survivors"] and a["survivors"][0][0] == "antigravity")
-        self.assertEqual(len(review["lines"]), 6)
-        self.assertTrue(any(len(a["lines"]) == 5 and len(a["survivors"]) > 5 for a in answers))
+        self.assertEqual(len(review["lines"]), 5)
+        self.assertEqual([s[0] for s in review["survivors"]], ["antigravity", "claude", "codex"])
+        self.assertIn(["claudealt", "earlier eligible install of the same family"], review["drops"])
+        self.assertTrue(all(len(a["lines"]) == 5 for a in answers))
+
+    def test_base_merge_and_self(self):
+        # Part F: a base merge takes the author family's lowest mechanical cell, ignoring pins, retries and level bands;
+        # `self` marks only the exact coordinator install.
+        text = host(["claude: levels 3-5; model claude-opus-5-5", "claudealt: levels 1-5", "codex: levels 1-5"])
+        for retry in (False, True):
+            case = pick_case(text, "base-merge", 5, None, {"claude": None}, [], "claude", retry, {})
+            expected = run_baseline([case])[0]
+            source = dm.source_state(text, None)
+            ctx = dm.Context(text, None, source.state, "claude", [], authors={"claude": None})
+            self.assertEqual(dm.pick_lines(ctx, "base-merge", 5, None, retry), expected["lines"])
+        self.assertEqual(expected["lines"][0].split()[:3], ["claude", "claude-sonnet-5-5", "effort=low"])
+        self.assertTrue(expected["lines"][0].endswith(" self"))
+        self.assertIn("drop codex: not the author family", expected["lines"])
 
     def test_quota_floors_and_two_author_families(self):
         text = host(["claude: levels 1-5", "claudealt: levels 1-5", "codex: levels 1-5", "codexalt: levels 1-5"])
@@ -1395,7 +1412,7 @@ class LegacyParity(unittest.TestCase):
             self.same(text, quota=quota, authors={"claude": "claude-sonnet-5-5", "codex": None}, levels=(3, 5),
                       types=(None,), counts={"claudealt": 1})
 
-    THEN = host(["antigravity: levels 1-5; models gemini-4-neon then claude-opus-5-5 for code-review",
+    THEN = host(["antigravity: levels 1-5; models gemini-4-neon then claude-opus-5-5 for code-review, implement",
                  "codex: levels 1-5"])
     THEN_CASES = {("ready", "ready"): ("gemini-4-neon-medium", None, False),
                   ("out", "ready"): ("claude-opus-5-5-medium", None, True),
@@ -1404,6 +1421,11 @@ class LegacyParity(unittest.TestCase):
                   ("out", "out"): ("gemini-4-neon-medium", "out of quota", None),
                   ("out", "reserve"): ("claude-opus-5-5-medium", "out of quota", None),
                   ("reserve", "out"): ("gemini-4-neon-medium", "out of quota", None)}
+    # Reviews spend a weekly reserve after every ordinary candidate (`route_pick.pick`): a slot whose representative
+    # is on reserve routes with it instead of being dropped.
+    REVIEW_CASES = {**THEN_CASES, ("reserve", "reserve"): ("gemini-4-neon-medium", None, False),
+                    ("out", "reserve"): ("claude-opus-5-5-medium", None, True),
+                    ("reserve", "out"): ("gemini-4-neon-medium", None, False)}
 
     @staticmethod
     def then_case(primary, alternative):
@@ -1420,22 +1442,21 @@ class LegacyParity(unittest.TestCase):
 
     def test_then_transitions(self):
         # Each case asserts the representative option, its drop reason and the routing outcome against the baseline.
-        for (primary, alternative), (model, drop, fell_back) in self.THEN_CASES.items():
-            quota = self.then_case(primary, alternative)
-            with self.subTest(primary=primary, alternative=alternative):
-                answers = self.same(self.THEN, quota=quota, levels=(3,), types=(None,), kinds=("code-review",))
-                expected = answers[0]
-                agy = next((s for s in expected["survivors"] if s[0] == "antigravity"), None)
-                if drop is None:
-                    self.assertEqual((agy[1], agy[5]), (model, fell_back))
-                else:
-                    self.assertIsNone(agy)
-                    self.assertIn(["antigravity", drop], expected["drops"])
-                    source = dm.source_state(self.THEN, None)
-                    ctx = dm.Context(self.THEN, None, source.state, "claude", quota)
-                    shown = [r.model for r in dm.legacy_runs(self.THEN, quota, "code-review", 3)
-                             if r.agent == "antigravity"]
-                    self.assertEqual(shown, [model])  # the representative option
+        for kind, table in (("implement", self.THEN_CASES), ("code-review", self.REVIEW_CASES)):
+            for (primary, alternative), (model, drop, fell_back) in table.items():
+                quota = self.then_case(primary, alternative)
+                with self.subTest(kind=kind, primary=primary, alternative=alternative):
+                    answers = self.same(self.THEN, quota=quota, levels=(3,), types=(None,), kinds=(kind,))
+                    expected = answers[0]
+                    agy = next((s for s in expected["survivors"] if s[0] == "antigravity"), None)
+                    if drop is None:
+                        self.assertEqual((agy[1], agy[5]), (model, fell_back))
+                    else:
+                        self.assertIsNone(agy)
+                        self.assertIn(["antigravity", drop], expected["drops"])
+                        shown = [r.model for r in dm.legacy_runs(self.THEN, quota, kind, 3)
+                                 if r.agent == "antigravity"]
+                        self.assertEqual(shown, [model])  # the representative option
 
 
 # The advisor procedures at the baseline, composed in the runner from `route_pick.pick`, `run_choice` and the role
@@ -1638,8 +1659,13 @@ REFUSALS = {"not converted: pool order", "not converted: pool holder", "not conv
 
 
 def widened(text, install):
-    """The host text with one line's levels set to 1-5 (J2 class 1, computed on the baseline)."""
-    return re.sub(rf"^(- {re.escape(install)}: )levels [1-5]-[1-5]", r"\g<1>levels 1-5", text, flags=re.M)
+    """The host text with one line's levels set to 1-5 (J2 class 1) and that line moved first in the section (J2
+    class 2: the holder's place no longer depends on its pin, so it takes its family's one install before any
+    earlier line of that family), computed on the baseline."""
+    text = re.sub(rf"^(- {re.escape(install)}: )levels [1-5]-[1-5]", r"\g<1>levels 1-5", text, flags=re.M)
+    line = re.search(rf"^- {re.escape(install)}: .*\n", text, flags=re.M)[0]
+    text = text.replace(line, "", 1)
+    return text.replace("- Judge: host\n", "- Judge: host\n" + line, 1)
 
 
 def model_family_of(install, model):
@@ -1704,11 +1730,12 @@ class ConversionParity(unittest.TestCase):
             found.append([install, model, effort, reason, fell_back])
         return found
 
-    def e8(self, text, kind, level, holder, entries, drops, authors):
+    def e8(self, text, kind, level, holder, entries, drops, authors, quota=()):
         """Class 2's keep rule, with each candidate's pin read from the original host (never from the converter). It
         also decides the installs `route_pick` dropped as `author family`: its author rule keeps no same-family review
         whose author model it cannot rank, where part E8 (unchanged from `review_route.higher_model`) keeps Claude
-        Fable and Mythos; such an install comes back in its line place, the holder first (J2 class 2)."""
+        Fable and Mythos; such an install comes back in its line place, the holder first (J2 class 2). An author family's
+        install on weekly reserve never reviews, in either state."""
         kept, dropped = [], []
         agents = am.parse(text).agents
         order = ([holder] if holder else []) + [name for name in agents if name != holder]
@@ -1720,7 +1747,8 @@ class ConversionParity(unittest.TestCase):
             run = options[0]
             family, mfamily = dm.family_of(install), model_family_of(install, run.model)
             if family == mfamily and self.first_explicit(text, kind, level, holder, mfamily, install) and \
-                    higher(mfamily, run.model, authors.get(mfamily)):
+                    higher(mfamily, run.model, authors.get(mfamily)) and \
+                    dm.quota_of(list(quota), install, run.model) != "reserve":
                 entry = [install, run.model, run.effort, run.reason_required, False]
                 later = [i for i, e in enumerate(entries) if e[0] in order and
                          order.index(e[0]) > order.index(install)]
@@ -1740,14 +1768,37 @@ class ConversionParity(unittest.TestCase):
                     dropped.append([install, "author family"])
             else:
                 kept.append(entry)
-        return kept, dropped
+        # One install per family (owner decision, 08/12/2026): an install `route_pick` dropped behind an earlier one
+        # of its family takes the family's place when part E8 dropped that earlier one, under the same keep rule.
+        held = {dm.family_of(entry[0]) for entry in kept}
+        for position, (install, reason) in enumerate(list(dropped)):
+            family = dm.family_of(install)
+            if reason != "earlier eligible install of the same family":
+                continue
+            run = rc.options(install, agents[install], kind, level)[0]
+            mfamily = model_family_of(install, run.model)
+            if mfamily == "unknown":
+                dropped[position] = [install, "family unknown"]
+            elif {family, mfamily} & set(authors) and not (
+                    family == mfamily and self.first_explicit(text, kind, level, holder, mfamily, install)
+                    and higher(mfamily, run.model, authors.get(mfamily))
+                    and dm.quota_of(list(quota), install, run.model) != "reserve"):
+                dropped[position] = [install, "author family"]
+            elif family in held:
+                continue
+            else:
+                held.add(family)
+                dropped[position] = None
+                entry = [install, run.model, run.effort, run.reason_required, False]
+                later = [i for i, e in enumerate(kept) if order.index(e[0]) > order.index(install)]
+                kept = kept[:later[0]] + [entry] + kept[later[0]:] if later else kept + [entry]
+        return kept, [drop for drop in dropped if drop]
 
     @staticmethod
     def first_explicit(text, kind, level, holder, mfamily, install):
         """From the original host and today's `run_choice.options`: the first line in the configured order (the
         review holder, then the lines whose levels cover `level`) whose first option pins a model of `mfamily`; True
-        when `install` is that line or one of its twins (same family, same line apart from roles), which share its
-        candidate."""
+        when `install` is that line (conversion writes no pool, so a twin is a candidate of its own)."""
         agents = am.parse(text).agents
         order = ([holder] if holder else []) + [name for name in agents if name != holder]
         for name in order:
@@ -1756,9 +1807,7 @@ class ConversionParity(unittest.TestCase):
                 continue
             first = rc.options(name, entry, kind, level)[0]
             if first.pinned and model_family_of(name, first.model) == mfamily:
-                twin = dm.family_of(name) == dm.family_of(install) and \
-                    rc.line_of(entry) == rc.line_of(agents[install])
-                return name == install or twin
+                return name == install
         return False
 
     def test_generated_hosts_differ_only_by_class(self):
@@ -1802,15 +1851,12 @@ class ConversionParity(unittest.TestCase):
                 expected = untyped
             entries, drops = self.survivors(expected), [list(d) for d in expected["drops"]]
             if holder:
-                classes.append(1)
-                ordered = [e for e in entries if e[0] == holder] + [e for e in entries if e[0] != holder]
-                if ordered != entries:
-                    classes.append(2)
-                entries = ordered
+                # Class 2 is computed by `widened`, which moves the holder's line first on the baseline side.
+                classes += [1, 2] if list(am.parse(text).agents).index(holder) else [1]
                 if asked:
-                    entries, drops = self.e8(text, dm.LEGACY_KIND[row], level, holder, entries, drops, asked)
+                    entries, drops = self.e8(text, dm.LEGACY_KIND[row], level, holder, entries, drops, asked, quota)
             elif asked:
-                entries, drops = self.e8(text, dm.LEGACY_KIND[row], level, None, entries, drops, asked)
+                entries, drops = self.e8(text, dm.LEGACY_KIND[row], level, None, entries, drops, asked, quota)
             if row in dm.VOLUME:
                 capped = self.capped(entries, frontier)
                 if capped != entries:
@@ -1849,7 +1895,7 @@ class ConversionParity(unittest.TestCase):
     def test_then_slot_switches_with_quota_after_conversion(self):
         data, problems = dm.convert_legacy(LegacyParity.THEN, TODAY)
         self.assertEqual(problems, [])
-        for (primary, alternative), (model, drop, fell_back) in LegacyParity.THEN_CASES.items():
+        for (primary, alternative), (model, drop, fell_back) in LegacyParity.REVIEW_CASES.items():
             quota = LegacyParity.then_case(primary, alternative)
             expected = run_baseline([pick_case(LegacyParity.THEN, "code-review", 3, None, None, quota, "claude", False,
                                                {})])[0]
@@ -1940,7 +1986,7 @@ class ConversionParity(unittest.TestCase):
         data, _ = dm.convert_legacy(text, TODAY)
         typed, untyped = run_baseline([pick_case(text, "implement", 3, "video", None, [], "claude", False, {}),
                                        pick_case(text, "implement", 3, None, None, [], "claude", False, {})])
-        self.assertEqual(typed["lines"], [dm.NO_PREFERENCE])
+        self.assertEqual(typed["lines"], [dm.NO_SURVIVORS])
         phases, _, _, lines = self.matrix_answer(text, data, "implement.feature", 3, "video", [], "claude", None, {})
         self.assertEqual(phases["run"], self.survivors(untyped))
         self.assertTrue(all("type-fallback" in line for line in lines if " effort=" in line))

@@ -180,21 +180,23 @@ def random_host(rng, twins=None):
     return text, installs, quota, family, authors, counts
 
 
-# Part J3's pinned baseline: byte copies of the scripts at the `main` commit pull request 1 starts from, checked by
-# their git blob ids (no git needed at test time), and run only in an interpreter of their own.
-BASELINE_COMMIT = "41e46dee79e3b00e68690b27f5a343ec7585d967"
+# Part J3's pinned baseline: byte copies of the scripts at the `main` commit spec pull request 2 starts from (re-pinned
+# 09/12/2026 from the commit pull request 1 started from, so the legacy reader keeps today's routing, decision B11;
+# coordinator decision under B11, the owner may override), checked by their git blob ids (no git needed at test time),
+# and run only in an interpreter of their own.
+BASELINE_COMMIT = "ca32290ff1dbb143b74643c9e0b94a31f2afdd97"
 BASELINE_DIR = ROOT / "tests/fixtures/parity-baseline"
 BASELINE_BLOBS = {
     "assignments": "866b675bf998d0d74b2f4736092927d13c1c7f19",
     "data_root": "9330e004a76ee97cdbc7fd1edaf387e75c0dd366",
     "git_metadata": "62388de963d8a10d322c2bd476214fd2c2dc3f4a",
-    "quota_probe": "223c443b2c032db1621f70241a82cd2ee2055db9",
+    "quota_probe": "7a88b65dc0079b9ea7b4228b6e4ee0d242a82f7b",
     "review_config": "75d63eefed34b97151f3d453b221c61b17c1be15",
-    "review_limits": "4f16a728f4a67e0b97bc9738263e33d570e0dc39",
-    "review_pr": "e43f6bcab03f1946b68e9ea04559ffb31446d3df",
-    "review_route": "e454292c67b44e4dd3e57bd67f762068f3a9dc76",
-    "route_pick": "000774b30c552ffcb153bb4be42e33342b593aca",
-    "run_choice": "69e826709470ff7a43f190c8b3af401501d6194d",
+    "review_limits": "1982b7a4f242939c9568f40825a8668229d14f5c",
+    "review_pr": "d58a5b48c42bbc695781538f30389b6cea5cbfbf",
+    "review_route": "a324ebddfff29babf075ad71b85fa3ca3f8c9f86",
+    "route_pick": "a9204635b7c7c5987bdf3c3015d1874b48da3a45",
+    "run_choice": "129ff6e0d69e3c1738a64f6bb716923d54f73496",
 }
 
 
@@ -227,8 +229,8 @@ def resolver_pick(text, row, level, work_type, authors, quota, coordinator, retr
     """The resolver's legacy reader on the same case, in the baseline's shape."""
     source = dm.source_state(text, None)
     ctx = dm.Context(text, None, source.state, coordinator, quota, lambda: dict(counts or {}), authors=authors)
-    state, entries, drops, _ = dm.legacy_pick(text, dm.LEGACY_KIND[row], level, work_type, authors, ctx.lines,
-                                              coordinator, retry, ctx.open_runs)
+    state, entries, drops = dm.legacy_pick(text, dm.LEGACY_KIND[row], level, work_type, authors, ctx.lines,
+                                           coordinator, retry)
     survivors = [[e.install, e.model, e.effort, e.why, bool(e.reason), e.fell_back] for e in entries]
     return {"state": state, "survivors": survivors, "drops": [list(d) for d in drops],
             "lines": dm.pick_lines(ctx, row, level, work_type, retry)}
