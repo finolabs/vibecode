@@ -484,14 +484,15 @@ def author_evidence(checkout, ledger_text=None, *, base=None, head="HEAD", carri
 `ORDER`, and {family: (highest model rank known, complete)} (docs/specs/higher-model-reviews.md). `complete` means every
 binding of that family in the range names a ranked model. An alias or a trailer can only raise the rank.
 
-A family counts only when the local ledger binds it to a commit inside the range: an implementation finish with
-`--head` or a `ledger.py bind-head` line. The head itself must be bound, and a malformed binding record of a commit in
-the range refuses. Every commit in the range except a merge commit needs at least one `Co-Authored-By` trailer in its
+A family counts only when the local ledger binds it to a counted commit inside the range: an implementation finish
+with `--head` or a `ledger.py bind-head` line. A malformed binding of any commit in the range refuses. Every counted
+commit except a merge commit needs at least one `Co-Authored-By` trailer in its
 trailer block (`trailer_block`); every co-author line of that block, merges included, must be a recognized trailer of a
 bound family. Trailers are corroboration only: repository authors cannot choose their family.
 
-`carried` is the review carry walk from the head (`review_carry.carried_heads`): the head, then each earlier head
-behind a base merge that changes nothing of the pull request. Those merges (every entry but the last) count toward no
+By default run `review_carry.carried_heads` without needing a verdict. A caller can pass that walk as `carried`, or
+an empty sequence to disable the exemption. The walk starts at the head, then names each earlier head behind a
+base merge that changes nothing of the pull request. Those merges (every entry but the last) count toward no
 family, neither by binding nor by trailer, and the last head of the walk (the newest commit that is not such a merge)
 must be bound in their place; a binding on one of those merges never stands in for it (owner decision, 09/12/2026;
 docs/specs/review-carry.md). A walk that does not start at the head is ignored.
@@ -499,10 +500,6 @@ docs/specs/review-carry.md). A walk that does not start at the head is ignored.
     git, common = git_dirs(checkout)
     head = resolve_ref(git, common, head)
     bound, doubtful = bindings(ledger_records(ledger_text))
-    chain = list(carried) if carried and list(carried)[0] == head else [head]
-    verified = set(chain[:-1])
-    if chain[-1] not in bound:
-        raise ValueError("unverified ledger author")
     if base is None:
         raise ValueError("review base required")
     base = resolve_ref(git, common, base)
@@ -529,11 +526,19 @@ docs/specs/review-carry.md). A walk that does not start at the head is ignored.
 
     excluded = ancestry(base)
     reviewed = ancestry(head) - excluded
+    if carried is None and len(parents_of[head]) == 2:
+        import review_carry
+        carried, _ = review_carry.carried_heads(checkout, head, base, review_pr.carry_path_is_docs)
+    chain = list(carried or ())
+    if not chain or chain[0] != head:
+        chain = [head]
+    if chain[-1] not in bound:
+        raise ValueError("unverified ledger author")
     if not reviewed:
         raise ValueError("empty review range")
     if reviewed & doubtful:
         raise ValueError("unverified ledger author")
-    counted = reviewed - verified
+    counted = reviewed.difference(chain[:-1])
     families = {family for oid in counted for family, _ in bound.get(oid, ())}
     if not families:
         raise ValueError("unverified ledger author")
