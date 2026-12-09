@@ -796,6 +796,12 @@
           "text": "Compaction reminders now default to 85% and 95% (previously 80% and 90%). Choose both percentages in /setup compaction. The first also tells tidy when to prepare a handover."
         },
         {
+          "id": "0.4.0/heavy-gate-launch",
+          "kind": "setup",
+          "text": "If you already enabled the heavy-job gate on Claude Code, rerun its preview and apply step to replace the old shell hook with the exec-form hook from the current plugin copy.",
+          "setup": "/setup delegation"
+        },
+        {
           "id": "0.4.0/brief-test-level",
           "kind": "info",
           "text": "Add 'Level: <0 to 4>' under '## Tests to run' in briefs you keep, and 'Question:', 'Cost:' and 'Stop:' at 3 and 4; brief_check.py warns without them. See checks, 'Test levels'."

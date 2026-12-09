@@ -597,17 +597,17 @@ class CompactNudgeTest(ConfiguredBands, unittest.TestCase):
 class ManifestTest(unittest.TestCase):
     def test_nudge_has_its_own_group_and_always_exits_zero(self):
         groups = json.loads((ROOT / ".claude-plugin/hooks.json").read_text())["hooks"]["UserPromptSubmit"]
-        mine = [g for g in groups if any("compact_nudge.py" in h["command"] for h in g["hooks"])]
+        mine = [g for g in groups if any("compact_nudge.py" in h["args"][0] for h in g["hooks"])]
         self.assertEqual(len(mine), 1)
         self.assertEqual(len(mine[0]["hooks"]), 1)
         self.assertNotIn("matcher", mine[0])
         hook = mine[0]["hooks"][0]
-        self.assertTrue(hook["command"].endswith("; exit 0"))
-        self.assertTrue(hook["command"].startswith("python3 -I "))
+        self.assertEqual(hook["onFailure"], "continue")
+        self.assertEqual(hook["args"], ["${CLAUDE_PLUGIN_ROOT}/scripts/compact_nudge.py"])
         self.assertFalse(hook.get("async", False))
         for group in groups:
             if group is not mine[0]:
-                self.assertFalse(any("compact_nudge.py" in h["command"] for h in group["hooks"]))
+                self.assertFalse(any("compact_nudge.py" in h["args"][0] for h in group["hooks"]))
         path = ROOT / ".antigravity-plugin/hooks.json"
         if path.exists():
             self.assertNotIn("compact_nudge.py", path.read_text())
@@ -623,13 +623,13 @@ class ManifestTest(unittest.TestCase):
         self.assertFalse(group["hooks"][0].get("async", False))
 
     def test_script_exits_zero_silently_on_any_input(self):
-        command = json.loads((ROOT / ".claude-plugin/hooks.json").read_text())["hooks"]["UserPromptSubmit"][-1]["hooks"][0]["command"]
+        hook = json.loads((ROOT / ".claude-plugin/hooks.json").read_text())["hooks"]["UserPromptSubmit"][-1]["hooks"][0]
         with tempfile.TemporaryDirectory() as tmp:
             home = account(self, Path(tmp) / "home")
             for raw in (b"", b"{malformed\xff", b"x" * (2 * 1024 * 1024), b"[]",
                         json.dumps({"session_id": SESSION, "transcript_path": 5}).encode()):
                 with self.subTest(size=len(raw)):
-                    result = subprocess.run(["sh", "-c", command], input=raw, capture_output=True, timeout=10,
+                    result = subprocess.run([sys.executable, "-I", hook["args"][0].replace("${CLAUDE_PLUGIN_ROOT}", str(ROOT))], input=raw, capture_output=True, timeout=10,
                                             env={"PATH": os.defpath, "CLAUDE_PLUGIN_ROOT": str(ROOT),
                                                  "HOME": str(home)})
                     self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))

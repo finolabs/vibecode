@@ -6,6 +6,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 The next release is 0.4.0: in phase 0 the removals below are breaking, so they bump MINOR, and the 0.3.8 work ships with them ([spec](docs/specs/advisor-goal-and-verify.md), owner decisions 05/12/2026).
 
+### Security
+
+- Claude Code hooks now use direct spawn and fixed interpreter paths. A project shell prefix cannot intercept their stdin. Hook failures return to normal permission checks, and the heavy-job gate ignores Monitor commands. Reapply the heavy-job gate through setup to replace an older installed shell group.
+
 ### Removed
 
 - **Breaking.** The aliases `ask`, `brb`, `gtg` and `session-hygiene` are gone, with no alias: type `help`, `afk` and `tidy`. `/setup doctor` lists instruction files that still name them, and `check-references.py` refuses them on current surfaces.

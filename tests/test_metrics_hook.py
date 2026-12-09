@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from tests.hook_fixture import target
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
@@ -277,8 +278,14 @@ class HookTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertEqual([e["host"] for e in self.events()], ["codex"])
 
-    def test_every_shipped_hook_command_ends_with_exit_zero(self):
-        for name in (".claude-plugin/hooks.json", ".codex-plugin/hooks.json"):
+    def test_claude_metrics_events_run_through_exec_form(self):
+        groups = json.loads((ROOT / ".claude-plugin/hooks.json").read_text())["hooks"]
+        events = {event for event, entries in groups.items() for group in entries for hook in group["hooks"]
+                  if "${CLAUDE_PLUGIN_ROOT}/scripts/metrics_hook.py" in hook.get("args", [])}
+        self.assertEqual(events, {"SessionStart", "Stop", "PostToolUse", "UserPromptSubmit"})
+
+    def test_shell_only_host_commands_end_with_exit_zero(self):
+        for name in (".codex-plugin/hooks.json",):
             config = json.loads((ROOT / name).read_text())
             for groups in config["hooks"].values():
                 for group in groups:
@@ -646,7 +653,7 @@ class HookTest(unittest.TestCase):
             for group in config["hooks"]["Stop"]:
                 # The proof nudge and the afk stop hook must run synchronously so their output reaches the host.
                 hooks = [h for h in group["hooks"]
-                         if "proof_nudge.py" not in h["command"] and "afk_stop_hook.py" not in h["command"]]
+                         if "proof_nudge.py" not in target(h) and "afk_stop_hook.py" not in target(h)]
                 self.assertTrue(all(h["async"] for h in hooks), name)
 
     def test_session_start_prunes_files_past_retention(self):
@@ -751,9 +758,9 @@ class HookTest(unittest.TestCase):
     def test_the_prompt_hook_is_registered_async_on_claude_code_only(self):
         hooks = json.loads((ROOT / ".claude-plugin/hooks.json").read_text())["hooks"]["UserPromptSubmit"]
         # The open-dispatch reminder and the compaction nudge have their own groups; the metrics group holds only the metrics hook.
-        entries = [h for group in hooks for h in group["hooks"] if "open_dispatch_nudge.py" not in h["command"] and "compact_nudge.py" not in h["command"]]
+        entries = [h for group in hooks for h in group["hooks"] if "open_dispatch_nudge.py" not in target(h) and "compact_nudge.py" not in target(h)]
         self.assertEqual(len(entries), 1)
-        self.assertIn("metrics_hook.py", entries[0]["command"])
+        self.assertIn("metrics_hook.py", target(entries[0]))
         self.assertTrue(entries[0]["async"])
         codex = json.loads((ROOT / ".codex-plugin/hooks.json").read_text())["hooks"].get("UserPromptSubmit", [])
         self.assertFalse(any("metrics_hook.py" in h["command"] for g in codex for h in g["hooks"]))

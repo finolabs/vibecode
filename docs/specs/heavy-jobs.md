@@ -136,7 +136,7 @@ rule in part C. `setup delegation` asks for the values, each write after a yes.
 
 ## D. The gate (opt-in, Claude Code only)
 
-A `PreToolUse` hook on the `Bash` tool, in its own group in the user's Claude Code hook configuration, installed and removed by a script with a dry run and a backup.
+A `PreToolUse` hook with a `Bash|Monitor` matcher (it makes no decision for `Monitor`), in its own group in the user's Claude Code hook configuration, installed and removed by a script with a dry run and a backup.
 
 - Off unless `Heavy-job gate: on` is recorded under `## Heavy jobs` in the canonical host config after a consent question of its own and a shown preview in `setup delegation`. Unresolvable config means off. `FNL_HEAVY_GATE=off` disables it.
 - Canonical launch form: `python3 -I <path>/heavy_run.py run [--label <text>] [--pass-env NAME]... -- <command...>`, or

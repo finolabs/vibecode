@@ -7,8 +7,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/session_start.py\"; exit 0",
-            "timeout": 10
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
+            "timeout": 10,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/session_start.py"
+            ],
+            "onFailure": "continue"
           }
         ]
       },
@@ -17,8 +21,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/update_check.py\" 2>/dev/null; exit 0",
-            "timeout": 5
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
+            "timeout": 5,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/update_check.py"
+            ],
+            "onFailure": "continue"
           }
         ]
       },
@@ -26,9 +34,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/metrics_hook.py\"; exit 0",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
             "timeout": 10,
-            "async": true
+            "async": true,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/metrics_hook.py"
+            ],
+            "onFailure": "continue"
           }
         ]
       },
@@ -36,8 +48,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/proof_nudge.py\" start 2>/dev/null; exit 0",
-            "timeout": 5
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
+            "timeout": 5,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/proof_nudge.py",
+              "start"
+            ],
+            "onFailure": "continue"
           }
         ]
       }
@@ -48,9 +65,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/metrics_hook.py\"; exit 0",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
             "timeout": 5,
-            "async": true
+            "async": true,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/metrics_hook.py"
+            ],
+            "onFailure": "continue"
           }
         ]
       },
@@ -59,8 +80,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/merge_notice_hook.py\" 2>/dev/null; exit 0",
-            "timeout": 5
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
+            "timeout": 5,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/merge_notice_hook.py"
+            ],
+            "onFailure": "continue"
           }
         ]
       }
@@ -70,9 +95,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/metrics_hook.py\"; exit 0",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
             "timeout": 5,
-            "async": true
+            "async": true,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/metrics_hook.py"
+            ],
+            "onFailure": "continue"
           }
         ]
       },
@@ -80,8 +109,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/open_dispatch_nudge.py\"; exit 0",
-            "timeout": 5
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
+            "timeout": 5,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/open_dispatch_nudge.py"
+            ],
+            "onFailure": "continue"
           }
         ]
       },
@@ -89,8 +122,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/compact_nudge.py\" 2>/dev/null; exit 0",
-            "timeout": 5
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
+            "timeout": 5,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/compact_nudge.py"
+            ],
+            "onFailure": "continue"
           }
         ]
       }
@@ -100,9 +137,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/metrics_hook.py\"; exit 0",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
             "timeout": 10,
-            "async": true
+            "async": true,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/metrics_hook.py"
+            ],
+            "onFailure": "continue"
           }
         ]
       },
@@ -110,8 +151,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/proof_nudge.py\" 2>/dev/null; exit 0",
-            "timeout": 5
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
+            "timeout": 5,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/proof_nudge.py"
+            ],
+            "onFailure": "continue"
           }
         ]
       },
@@ -119,8 +164,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/afk_stop_hook.py\" 2>/dev/null; exit 0",
-            "timeout": 5
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
+            "timeout": 5,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/afk_stop_hook.py"
+            ],
+            "onFailure": "continue"
           }
         ]
       }
@@ -130,8 +179,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/afk_permit_hook.py\" 2>/dev/null; exit 0",
-            "timeout": 5
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
+            "timeout": 5,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/afk_permit_hook.py"
+            ],
+            "onFailure": "continue"
           }
         ]
       }
@@ -141,8 +194,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/precompact.py\" 2>/dev/null; exit 0",
-            "timeout": 5
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
+            "timeout": 5,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/precompact.py"
+            ],
+            "onFailure": "continue"
           }
         ]
       }
@@ -153,8 +210,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/auto_gate_hook.py\" 2>/dev/null; exit 0",
-            "timeout": 5
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
+            "timeout": 5,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/auto_gate_hook.py"
+            ],
+            "onFailure": "continue"
           }
         ]
       },
@@ -163,8 +224,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/away_gate_hook.py\" 2>/dev/null; exit 0",
-            "timeout": 5
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
+            "timeout": 5,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/away_gate_hook.py"
+            ],
+            "onFailure": "continue"
           }
         ]
       }
@@ -174,8 +239,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/quota_limit_hook.py\" 2>/dev/null; exit 0",
-            "timeout": 5
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
+            "timeout": 5,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/quota_limit_hook.py"
+            ],
+            "onFailure": "continue"
           }
         ]
       }
