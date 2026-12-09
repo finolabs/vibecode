@@ -14,8 +14,8 @@ Status: accepted; owner decisions 05/12/2026 and 09/12/2026 in part B; for 0.4.0
 - [ ] AC9 An upgrade note in `upgrades.json` for each removed or renamed name gives its replacement or says it has none; `/setup doctor` lists old names it finds in instruction files.
 - [ ] AC10 Every surface in the "Docs that describe the product" list that these changes touch is updated in the same pull request.
 - [ ] AC11 `coding-router` lists the over signals of part I and, on one of them, sends the host to `/advisor goal` with the proportion question before more work; the advisor's answer is `continue`, `narrow` or `stop`, and the user (or afk "Decide" under a lease) chooses.
-- [ ] AC12 The goal report's drift kinds include `proportion` (work, diff, tests or follow-ups larger than the goal and its criteria need), with the same report schema.
-- [ ] AC13 When `review_route.py` reports a round cap or a stop due for a kind, its message names the `/advisor goal` proportion check as the next step; it routes nothing more than today and blocks nothing new.
+- [ ] AC12 The goal report names `proportion` (work, diff, tests or follow-ups larger than the goal and its criteria need) as a sixth drift kind in its explanation, and renders `continue`, `narrow` or `stop` as its recommended option with the cost; the report schema and `check-report` are unchanged.
+- [ ] AC13 `review_route.py` adds one advisory line naming the `/advisor goal` proportion check to its two routing refusals: the round cap (`round cap: <n>/<limit>`) and the per-kind stop of the review rounds rule (pull request 530). Output, routing, exit status and the owner's continuation are otherwise unchanged, and `merge_check.py`'s `stop due:` line does not change.
 
 ## A. Why
 
@@ -98,14 +98,14 @@ The navigator and the advisor are the same act (another model reads the situatio
 Case behind it (09/12/2026): a version-support update of about 190 lines of code grew through 12 review rounds that fixed every finding, then proposed a follow-up chain (one pull request of +516 lines for a risk unchanged from the base), whose session opened another session. The owner stopped the chain. The rules in `coding-router` "Proportion" and "Checkpoint" existed and were self-applied; nothing sent the host to a second reader.
 
 1. **Over signals.** `coding-router` gains a short list beside "Checkpoint: stop repeated local fixes" (which keeps its own stop conditions):
-   - Thinking: planning, exploring or asking questions for several turns with no edit and no new evidence; a plan longer than the change it plans.
-   - Engineering: the diff grows well past the code the acceptance criteria need (most of it tests, docs or hardening around a small core); a review round fixes every finding instead of the blocking ones; a follow-up proposed for a risk that was there before the change or is only theoretical; a task session that starts another session.
-   - Testing: tests above the level `checks` chose, more than one test per behavior, or a suite rerun with no new question.
+   - Thinking: repeated planning, exploring or questions that produce no new evidence or decision; a plan that adds steps no criterion or required proof needs.
+   - Engineering: hunks, hardening or docs that trace to no criterion; a review round spent fixing `### Deferrable` findings no one authorized; a follow-up proposed for a risk that was there before the change or is only theoretical; a task session that starts another session the router did not direct. A large diff is not a signal by itself.
+   - Testing: redundant proof: tests above the level `verify` chose, a second test of the same boundary, or a rerun with no new question. Several cases that prove different boundaries, and the final scoped run, are not signals.
 2. **The check.** On a signal the host stops adding work and runs `/advisor goal` with the proportion question: given the goal, its acceptance criteria, the diff summary (`git diff --stat` against the base and the core files) and the plan or open follow-ups, is the next step needed for a criterion? The run follows part C.3 (another family, read-only, the advisor's routing at level 2 unless the work is higher) and costs one short run.
 3. **The answer.** `continue` (the work traces to a criterion), `narrow` (named hunks, tests or follow-ups to drop or defer) or `stop` (the goal is met; record what waits for a real failure). The user decides, or afk "Decide" under a lease; the host never widens the work on the advisor's word alone.
-4. **Drift kind.** `references/goal.md` adds a sixth drift kind, `proportion`, to the five carried over from the navigator; `nav_state.py` and the report schema need no new field.
-5. **Script trigger.** `review_route.py`'s round-cap and stop-due messages add one line naming the proportion check (decision 15). Enforcers stay as they are: the router's signals are advisory (agent judgment), and no hook or counter is added.
-6. **Docs.** `coding-router` (the signal list and the route), `skills/advisor/references/goal.md`, `help` (map and the advisor page) and the `review-gate` convergence reference, per AC10.
+4. **Drift kind.** `references/goal.md` adds a sixth drift kind, `proportion`, to the five carried over from the navigator. The report schema, `nav_state.py` and `check-report` stay as they are: the judgment and its context go in the report's explanation, and the answer is the recommended option with its cost. Work with no collected ref yet (a plan, a pending test, an uncommitted diff) is described in the explanation; the run stays advisory and read-only, with C.3's fallback to a fresh subagent of the host.
+5. **Script trigger.** `review_route.py` adds one advisory line naming the proportion check to its two routing refusals: the round cap and the per-kind stop of the review rounds rule (pull request 530). Nothing else changes: not the output otherwise, routing, exit status or the owner's continuation, and not `merge_check.py`'s informational `stop due:` line (decision 15). The host reads the line and runs the check by judgment. Enforcers stay as they are: the router's signals are advisory (agent judgment), and no hook or counter is added.
+6. **Docs.** T6 walks the "Docs that describe the product" list in `CLAUDE.md` against what ships and updates the surfaces it touches; at least `coding-router` (the signals and the route), `skills/advisor/references/goal.md`, `help` (map and the `advisor`, `coding-router` and `review-gate` pages), the `review-gate` convergence and rework references, the README paths that summarize them and the lifecycle diagram source.
 
 ## H. Rules this touches
 
@@ -128,7 +128,7 @@ Three pull requests, in order, each with its docs (AC10), upgrade notes and targ
 ### US3 advisor goal
 - [ ] T4 Add `references/goal.md`, move `nav_state.py`, route and describe the mode.
 - [ ] T5 Retire the agent and the role with the read-as-advisor fallback; metrics list; upgrade note.
-- [ ] T6 Add the over signals and the proportion route to `coding-router`, the `proportion` drift kind to `goal.md`, and the line in `review_route.py`'s round-cap and stop-due messages; docs per AC10.
+- [ ] T6 Add the over signals and the proportion route to `coding-router`, the `proportion` drift kind to `goal.md`, and the advisory line on `review_route.py`'s two routing refusals, with tests that assert the line and unchanged behavior on those two paths; docs per I.6 and AC10.
 
 ## Evidence
 Pending.
