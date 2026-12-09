@@ -1786,11 +1786,11 @@ class LedgerReviewFixesTest(unittest.TestCase):
         self.assertIn("closed late as cancelled, left out of the rates and medians: 2", text)
 
     # 4. Field validation.
-    def test_rework_rounds_above_two_need_a_reason(self):
+    def test_rework_rounds_above_the_limit_need_a_reason(self):
         ident = self.run_ledger(*START).stdout.strip()
         refused = self.run_ledger("finish", ident, "--outcome", "rejected", "--rework-rounds", "6", check=False)
         self.assertEqual(refused.returncode, 1)
-        self.assertIn("--rework-rounds above 2 needs a --reason", refused.stderr)
+        self.assertIn("--rework-rounds above 4 needs a --reason", refused.stderr)
         negative = self.run_ledger("finish", ident, "--outcome", "rejected", "--rework-rounds", "-1", check=False)
         self.assertEqual(negative.returncode, 1)
         self.assertEqual(len(self.records()), 1)
