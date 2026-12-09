@@ -1101,6 +1101,185 @@ def load_prefs(path):
     return prefs
 
 
+# The method of part D2 over the catalog's dated evidence (`evidence` in the defaults file) and the user's ledger.
+
+EVIDENCE = dm.D.get('evidence') or {}
+CLASSES = tuple(EVIDENCE.get('classes') or ())
+LEDGER_ROWS = lambda row: row.startswith('implement.') or row == 'plan'  # noqa: E731  (the ledger measures acceptance)
+QUALITY_FREE = lambda row: row.startswith(('review.', 'advisor')) or row == 'committee'  # noqa: E731
+DRIFT_STATE = 'matrix-drift-offers.json'
+DRIFT_DAYS = 30
+
+
+def tuple_of(item):
+    return item.get('install'), item.get('model'), item.get('effort')
+
+
+def name_of(item):
+    return ' '.join(str(part) for part in tuple_of(item))
+
+
+def score(bench, item):
+    """A benchmark's score for a candidate: the `model effort` key first, then the `model` key, else None."""
+    scores = bench.get('scores') or {}
+    for key in (f"{item.get('model')} {item.get('effort')}", item.get('model')):
+        if isinstance(scores.get(key), (int, float)):
+            return scores[key]
+    return None
+
+
+def cohort_source(row, items, evidence=None):
+    """Part D2 step 2: the one benchmark of the highest class that covers the most candidates (at least two) of this
+    row; a tie goes to the newer reading, then to the benchmark name. Classes are never averaged."""
+    evidence = EVIDENCE if evidence is None else evidence
+    classes = list(evidence.get('classes') or ())
+    found = []
+    for bench in evidence.get('benchmarks') or ():
+        if row not in (bench.get('rows') or ()) or bench.get('class') not in classes:
+            continue
+        covered = sum(score(bench, item) is not None for item in items)
+        if covered >= 2:
+            read = datetime.date.fromisoformat(bench['read']).toordinal()
+            found.append(((classes.index(bench['class']), -covered, -read, bench['name']), bench))
+    return min(found, key=lambda pair: pair[0])[1] if found else None
+
+
+def tie_groups(scored, margin):
+    """Candidates sorted by score, highest first, into groups: a new group starts at the first candidate whose score
+    is at least the margin below the current group's first member, so the result is a total order of groups."""
+    groups = []
+    for value, item in sorted(scored, key=lambda pair: -pair[0]):
+        if groups and groups[-1][0] - value < margin:
+            groups[-1][1].append(item)
+        else:
+            groups.append([value, [item]])
+    return [members for _, members in groups]
+
+
+def evidence_order(row, items, order, evidence=None):
+    """(candidates, evidence line per candidate) by part D2 steps 2 and 4. `order` gives each install's place in
+    `installs`; a tie keeps that order (the catalog records no cost class, so cost decides nothing)."""
+    evidence = EVIDENCE if evidence is None else evidence
+    place = {id(item): (order.get(item.get('install'), len(order)), n) for n, item in enumerate(items)}
+    by_install = lambda group: sorted(group, key=lambda item: place[id(item)])  # noqa: E731
+    bench = cohort_source(row, items, evidence)
+    if bench is None:
+        ranked = by_install(items)
+        return ranked, {id(item): 'no evidence: installs order; the user decides' for item in ranked}
+    margin = bench.get('margin', evidence.get('tie_margin', 2))
+    covered = [(score(bench, item), item) for item in items if score(bench, item) is not None]
+    ranked, lines = [], {}
+    label = f"{bench['name']} ({bench['class']}, read {bench['read']})"
+    for group in tie_groups(covered, margin):
+        for item in by_install(group):
+            ranked.append(item)
+            lines[id(item)] = f'{label} {score(bench, item)}' + ('; tie, cost unknown' if len(group) > 1 else '')
+    for item in by_install([item for item in items if score(bench, item) is None]):
+        ranked.append(item)
+        lines[id(item)] = f"incomparable: {bench['name']} does not cover it; the user places it"
+    return ranked, lines
+
+
+def ledger_stats(text_today, rows=None):
+    """Finished dispatches per (row, level, install, model, effort) within the catalog's window: [runs, first-pass,
+    completed]. Reads `ledger.jsonl` in the data root; a missing or unreadable ledger is an empty one."""
+    window = (EVIDENCE.get('ledger') or {}).get('days', 90)
+    since = text_today - datetime.timedelta(days=window)
+    try:
+        text = dr.read_data('ledger.jsonl', 16 * 1024 * 1024).decode('utf-8')
+    except (OSError, ValueError, UnicodeError):
+        return {}
+    starts, finishes = {}, {}
+    for line in text.split('\n'):
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict) and isinstance(record.get('id'), str):
+            if record.get('event') == 'start':
+                starts[record['id']] = record
+            elif record.get('event') == 'finish':
+                finishes[record['id']] = record
+    stats = {}
+    for ident, finish in finishes.items():
+        start = starts.get(ident)
+        try:
+            day = datetime.date.fromisoformat(str(finish.get('ts', ''))[:10])
+        except ValueError:
+            continue
+        if start is None or day < since or type(start.get('level')) is not int or not isinstance(start.get('row'), str):
+            continue
+        if rows is not None and start['row'] not in rows:
+            continue
+        key = (start['row'], start['level'], start.get('install') or start.get('agent'), start.get('model'),
+               start.get('effort'))
+        entry = stats.setdefault(key, [0, 0, 0])
+        entry[0] += 1
+        entry[1] += finish.get('outcome') == 'accepted' and finish.get('rework_rounds') == 0
+        entry[2] += finish.get('outcome') in ('accepted', 'rejected')
+    return stats
+
+
+def sample(stats, row, levels, item):
+    """[runs, first-pass, completed] of one candidate over the levels of a cell."""
+    total = [0, 0, 0]
+    for level in levels:
+        for n, value in enumerate(stats.get((row, level, *tuple_of(item)), (0, 0, 0))):
+            total[n] += value
+    return total
+
+
+def ledger_order(row, levels, items, stats):
+    """Part D2 step 3 for `implement.*` and `plan`: only when every candidate has the minimum sample (proposal P2),
+    tie groups by first-pass rate with the P2 margin, the evidence order kept within each group; else None."""
+    rule = EVIDENCE.get('ledger') or {}
+    if not LEDGER_ROWS(row) or len(items) < 2:
+        return None
+    counts = [sample(stats, row, levels, item) for item in items]
+    if any(runs < rule.get('min_runs', 20) for runs, _, _ in counts):
+        return None
+    rates = {id(item): 100 * first / runs for item, (runs, first, _) in zip(items, counts)}
+    keep = {id(item): n for n, item in enumerate(items)}
+    groups = tie_groups([(rates[id(item)], item) for item in items], rule.get('margin', 15))
+    return [item for group in groups for item in sorted(group, key=lambda item: keep[id(item)])]
+
+
+def ledger_note(row, levels, item, stats, best):
+    runs, first, completed = sample(stats, row, levels, item)
+    if not runs:
+        return ''
+    rule = EVIDENCE.get('ledger') or {}
+    note = f'; ledger first pass {round(100 * first / runs)}% of {runs} runs'
+    if (QUALITY_FREE(row) and runs >= rule.get('min_runs', 20) and best is not None
+            and 100 * completed / runs < best - rule.get('margin', 15)):
+        note += ', unreliable (completion below the row best); the user decides'
+    return note
+
+
+def method(ctx, row, level, items, stats, evidence=None):
+    """(candidates, {id: evidence line}) for one cell by part D2 steps 2 to 5, before the floor fillers."""
+    order = {name: n for n, name in enumerate(ctx.data.get('installs') or {})}
+    ranked, lines = evidence_order(row, items, order, evidence)
+    reordered = ledger_order(row, [level], ranked, stats)
+    if reordered is not None and reordered != ranked:
+        ranked = reordered
+        for item in ranked:
+            lines[id(item)] += '; reordered by the ledger (minimum sample met)'
+    if row.startswith('review.') and ranked and dm.family_of(ranked[0].get('install', '')) == ctx.coordinator:
+        other = next((item for item in ranked if dm.family_of(item.get('install', '')) != ctx.coordinator), None)
+        if other is not None:
+            ranked.remove(other)
+            ranked.insert(0, other)
+            lines[id(other)] += "; placed first: a family other than the coordinator's"
+    rule = EVIDENCE.get('ledger') or {}
+    done = [sample(stats, row, [level], item) for item in ranked]
+    sampled = [100 * completed / runs for runs, _, completed in done if runs >= rule.get('min_runs', 20)]
+    best = max(sampled) if sampled else None
+    for item in ranked:
+        lines[id(item)] += ledger_note(row, [level], item, stats, best)
+    return ranked, lines
+
+
 def propose(path):
     prefs = load_prefs(path)
     with dr.root_folder() as folder:
@@ -1113,8 +1292,9 @@ def propose(path):
     if not data['installs']:
         raise Refusal('no installs: run /setup scan first')
     ctx = dm.Context(text, data, 'matrix')
+    stats = ledger_stats(today_date())
     step = {'economical': -1, 'balanced': 0, 'best': 1}[prefs.get('cost', 'balanced')]
-    rows, evidence, thin = {}, [], []
+    rows, evidence, thin, incomparable = {}, [], [], []
     for row in PROPOSED:
         avoid = set(next((v for g, v in prefs.get('avoid', {}).items() if GROUPS[g](row)), []))
         cells = {}
@@ -1131,11 +1311,17 @@ def propose(path):
                 item = {'install': cand.install, 'model': cand.model, 'effort': effort}
                 if item not in items and allowed_tuple(ctx, row, level, cand.install, cand.model, effort):
                     items.append(item)
+            items, lines = method(ctx, row, level, items, stats)
+            lines = {tuple_of(item): lines[id(item)] for item in items}  # `fill` copies the candidates
             items = items[:APPLY_CAP]
             items, added = fill(ctx, row, level, items)
             for item in items:
-                why = 'added to reach the candidate floor' if item in added else 'built-in default for this row'
-                evidence.append(f"evidence {row} {level} {item['install']} {item['model']} {item['effort']}: {why}")
+                why = 'added to reach the candidate floor' if item in added else lines[tuple_of(item)]
+                evidence.append(f'evidence {row} {level} {name_of(item)}: {why}')
+            loose = [name_of(item) for item in items
+                     if item not in added and lines[tuple_of(item)].startswith('incomparable')]
+            if loose:
+                incomparable.append(f"incomparable {row} {level}: {', '.join(loose)}")
             if len(items) < 2:
                 thin.append(f'thin row {row} {level}: the eligible set offers {len(items)} candidate(s)')
             if not items:
@@ -1147,7 +1333,10 @@ def propose(path):
         if any(cell is None for cell in cells.values()):
             continue
         rows[row] = cells
-    print(json.dumps({'cells': {'rows': rows}, 'evidence': evidence, 'thin': thin}, indent=1))
+    result = {'cells': {'rows': rows}, 'evidence': evidence, 'thin': thin}
+    if incomparable:
+        result['incomparable'] = incomparable
+    print(json.dumps(result, indent=1))
     return 0
 
 
@@ -1175,11 +1364,13 @@ def discover():
     return 0 if picked['inventory'] == 'current' else 3
 
 
-def drift():
+def drift(ledger=False):
     """What a new catalog or rule changes for the confirmed file: models no longer served, cells a rule now refuses."""
     with dr.root_folder() as folder:
         _, text, _, source = state_of(folder)
     print(f'drift source={source.state}')
+    if ledger:
+        return drift_ledger(source, text)
     if source.state != 'matrix':
         print(source.note or 'no confirmed matrix: nothing to compare')
         return 0
@@ -1200,6 +1391,51 @@ def drift():
                         found.append(f'drift {row} {key}: {install} {model} unavailable')
     found += [f'thin row {item}' for item in source.thin]
     print('\n'.join(found) or 'no drift')
+    return 0
+
+
+def read_offers(folder):
+    try:
+        raw = dr.read_file(folder, DRIFT_STATE, 65536)
+        offers = json.loads(raw.decode('utf-8'))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, UnicodeError):
+        return {}  # an unreadable mark offers again; it is rewritten below
+    return {k: v for k, v in offers.items() if isinstance(k, str) and isinstance(v, str)} if isinstance(offers, dict) else {}
+
+
+def drift_ledger(source, text):
+    """Part I1: confirmed cells whose ledger sample now meets the minimum and would change the recommendation, each
+    offered at most once per 30 days. The mark holds only row keys, level ranges and dates."""
+    if source.state != 'matrix':
+        print(source.note or 'no confirmed matrix: nothing to compare')
+        return 0
+    day = today_date()
+    stats = ledger_stats(day)
+    found = []
+    for row, cells in source.data['rows'].items():
+        if not LEDGER_ROWS(row) or not isinstance(cells, dict):
+            continue
+        for key, levels, cell in spans(row, cells):
+            own = cell.get('run') if isinstance(cell, dict) and 'plan' in cell else cell
+            if not isinstance(own, list):
+                continue
+            reordered = ledger_order(row, list(levels), own, stats)
+            if reordered is not None and reordered != own:
+                found.append((f'{row} {key}', ' > '.join(name_of(item) for item in reordered)))
+    with dr.data_folder('state', create=True, private=True) as folder:
+        offers = read_offers(folder)
+        offers = {cell: when for cell, when in offers.items()
+                  if (day - datetime.date.fromisoformat(when)).days < DRIFT_DAYS} if offers else {}
+        due = [(cell, order) for cell, order in found if cell not in offers]
+        for cell, order in due:
+            print(f'drift ledger {cell}: the ledger now meets the minimum sample; recommended order {order}')
+            offers[cell] = day.isoformat()
+        if due:
+            dr.atomic_write(folder, DRIFT_STATE, json.dumps(offers, sort_keys=True).encode())
+    if not due:
+        print('no ledger drift')
     return 0
 
 
@@ -1239,7 +1475,8 @@ def run(argv=None):
         which.add_argument('--to', metavar='BACKUP')
         which.add_argument('--none', action='store_true')
         sub.add_argument('--yes', metavar='TOKEN')
-        commands.add_parser('drift')
+        sub = commands.add_parser('drift')
+        sub.add_argument('--ledger', action='store_true')
         commands.add_parser('migrate')
         commands.add_parser('show')
         commands.add_parser('candidates')
@@ -1256,7 +1493,7 @@ def run(argv=None):
         if args.action == 'rollback':
             return rollback(args.to, args.none, args.yes)
         if args.action == 'drift':
-            return drift()
+            return drift(args.ledger)
         if args.action == 'preview' and args.cells:
             preview_cells(args.cells)
             return 0
