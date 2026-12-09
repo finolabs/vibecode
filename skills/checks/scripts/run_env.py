@@ -7,12 +7,22 @@ import stat
 import subprocess
 import sys
 
-BASE_NAMES = ('PATH', 'HOME', 'LANG', 'TMPDIR', 'FNL_DISPATCH_ID')
+BASE_NAMES = ('PATH', 'HOME', 'LANG', 'TMPDIR', 'FNL_DISPATCH_ID', 'FNL_RUN_ROLE')
+# The ids `ledger.py start` writes; with FNL_RUN_ROLE=worker they mark a run `delegate_env.py` launched (worker mode).
+DISPATCH_ID = re.compile(r'd[0-9]{8}-[0-9]{6}-[0-9a-f]{4}')
 # Plugin hooks a caller may switch off in a child; the only explicit value they take is `off`.
 HOOK_SWITCHES = ('FNL_AFK_STOP', 'FNL_AFK_PERMIT', 'FNL_PROOF_NUDGE')
 NAME = re.compile(r'^[A-Z][A-Z0-9_]{0,63}$')
 SENSITIVE = re.compile(r'KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|SESSIONID|SESSID|(?:^|_)(?:PASS|PASSWD|PASSPHRASE|AUTH|COOKIE|COOKIES|SESSION|PRIVATE)(?:_|$)')
 DENIED = re.compile(r'^(?:LD_|DYLD_|PYTHON|PERL5|RUBY|GIT_)|^(?:BASH_ENV|ENV|NODE_OPTIONS|NODE_EXTRA_CA_CERTS|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|NODE_TLS_REJECT_UNAUTHORIZED|NODE_PATH|PERLLIB|SHELLOPTS|PS4|PROMPT_COMMAND|JAVA_TOOL_OPTIONS)$|_PROXY$|^SSL_CERT_')
+
+
+def worker_mode(source=None):
+    """True only when FNL_RUN_ROLE is `worker` and FNL_DISPATCH_ID is a valid dispatch id (docs/specs/worker-mode.md)."""
+    source = os.environ if source is None else source
+    ident = source.get('FNL_DISPATCH_ID')
+    return (source.get('FNL_RUN_ROLE') == 'worker' and isinstance(ident, str)
+            and DISPATCH_ID.fullmatch(ident) is not None)
 
 
 def validate_name(name):

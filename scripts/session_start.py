@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read-only SessionStart reminder for Claude Code and Codex; fail open, exit 0.
 
+In worker mode (a run `delegate_env.py` launched; docs/specs/worker-mode.md) it prints one fixed line and nothing else.
 After the reminder it prints the plugin's state from local files only: the
 delegation mode, roles and posting state, cached quota and this project's open ledger
 dispatches (per-family words only for the families the host config lists as present), a fixed warning when the repository's main checkout is off its default
@@ -291,11 +292,34 @@ def state_block():
             f"{checkout_line()}")
 
 
+WORKER_LINE = ("Delegated run: follow the brief; skip coding-router; do not run merge_check.py or gh pr; "
+               "the coordinator owns gates and reviews.\n")
+
+
+def worker():
+    """Worker mode (docs/specs/worker-mode.md): a valid FNL_DISPATCH_ID and FNL_RUN_ROLE=worker; any error is not."""
+    try:
+        from run_env import worker_mode
+        return worker_mode() is True
+    except Exception:
+        return False
+
+
 def main():
     routing = "on"
     try:
         sys.dont_write_bytecode = True
         sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
+    except Exception:
+        pass
+    if worker():
+        # A delegated run gets this one line and nothing else: never the id, state, router or handover text.
+        try:
+            print(WORKER_LINE, end="")
+        except (OSError, UnicodeError):
+            pass
+        return 0
+    try:
         from mode import effective
         routing = effective()["routing"]
     except Exception:
