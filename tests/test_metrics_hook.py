@@ -346,6 +346,16 @@ class HookTest(unittest.TestCase):
         self.assertEqual(got, [("kept", 3, "needs-context", "table"), ("kept", 2, "user-choice", "user")])
         self.assertEqual(set(self.events()[0]), {"ts", "sid", "repo", "event", "tasks", "reason", "route_by"})
 
+    def test_a_refused_keep_with_a_failed_response_is_not_recorded(self):
+        self.consent()
+        command = {"command": 'python3 -I "/a/skills/delegate/scripts/record.py" keep --tasks 2 --reason needs-context'}
+        for response in ({"exit_code": 2}, {"exitCode": 2}, {"returncode": 2}, {"is_error": True}, {"isError": True}):
+            self.post("Bash", command, tool_response=response)
+        self.assertEqual(self.events(), [])
+        for response in ({"exit_code": 0}, {"stdout": "x"}, "text", {"exit_code": True}):
+            self.post("Bash", command, tool_response=response)
+        self.assertEqual([e["event"] for e in self.events()], ["kept"] * 4)
+
     def test_invalid_route_by_never_defaults_to_table(self):
         self.consent()
         keep = "python3 -I record.py keep --tasks 3 --reason no-delegate "
@@ -542,11 +552,16 @@ class HookTest(unittest.TestCase):
 
     def test_the_keep_receipt_command_prints_one_line_and_offers_the_schema_values(self):
         record = ROOT / "skills/delegate/scripts/record.py"
-        ok = subprocess.run([sys.executable, "-I", str(record), "keep", "--tasks", "2", "--reason", "no-delegate"],
-                            capture_output=True, text=True)
+        # A lone copy has no routing or gate modules beside it, so it reads no host config or gate state.
+        with tempfile.TemporaryDirectory() as folder:
+            lone = Path(folder) / "record.py"
+            lone.write_bytes(record.read_bytes())
+            ok = subprocess.run([sys.executable, "-I", str(lone), "keep", "--tasks", "2", "--reason", "no-delegate",
+                                 "--level", "2"], capture_output=True, text=True, cwd=folder)
         self.assertEqual((ok.returncode, ok.stdout.strip()), (0, "keep receipt: tasks=2 reason=no-delegate route_by=table"))
         for bad in (["--tasks", "0", "--reason", "no-delegate"], ["--tasks", "2", "--reason", "other"],
-                    ["--tasks", "2", "--reason", "no-delegate", "--route-by", "me"], ["--task", "2", "--rea", "no-delegate"]):
+                    ["--tasks", "2", "--reason", "no-delegate", "--route-by", "me"], ["--task", "2", "--rea", "no-delegate"],
+                    ["--tasks", "2", "--reason", "no-delegate"]):
             self.assertNotEqual(subprocess.run([sys.executable, "-I", str(record), "keep", *bad], capture_output=True).returncode, 0, bad)
         spec = importlib.util.spec_from_file_location("fnl_keep_record", record)
         module = importlib.util.module_from_spec(spec)

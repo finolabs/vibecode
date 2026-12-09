@@ -6,6 +6,8 @@ The session a spec starts in is its **coordinator**. It works at the level of sp
 
 Coordinate a feature that has three or more user stories, or ten or more tasks in total. A smaller one runs in a single session, because each extra session costs context and quota.
 
+Under Delegation mode `auto`, a task runs as a headless run routed by `route_pick.py`, not in an app session: a session opened for a few implementation tasks keeps them in your family. Open a session only to coordinate a body of work of its own, for work that needs a running conversation with the user, or when every headless candidate is out of quota or unreachable, and say which in one line (owner decision, 08/12/2026; `route.md` "Keep or hand off"; enforcer: agent judgment, advisory).
+
 ## Ownership
 
 - **The coordinator owns** the Spec Kit artifacts (`spec.md`, `plan.md`, `tasks.md`, research and review records), task order, the review gate after each user story, and the PR. It writes no application code or tests, however small the edit, and commits the artifacts it changes.
