@@ -293,7 +293,8 @@ def state_block():
 
 
 WORKER_LINE = ("Delegated run: follow the brief; skip coding-router; do not run merge_check.py or gh pr; "
-               "the coordinator owns gates and reviews.\n")
+               "the coordinator owns gates and reviews. In a delegated run, run every command in the foreground. "
+               "Never start a background command or end your turn while one runs. Commit before you report.\n")
 
 
 def worker():

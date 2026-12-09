@@ -31,7 +31,7 @@ The signal is metadata the plugin's own scripts read. It is not a security bound
 
 ## A2. Hooks in worker mode
 
-- **Session start** (`session_start.py`, Claude Code and Codex) prints only this fixed line and nothing else: `Delegated run: follow the brief; skip coding-router; do not run merge_check.py or gh pr; the coordinator owns gates and reviews.` No router reminder, user-only line, plugin state, quota, ledger, parallel slots, away or overlay text, checkout warning, session id, context counts, compaction title or handover. It never prints the dispatch id.
+- **Session start** (`session_start.py`, Claude Code and Codex) prints only this fixed line and nothing else: `Delegated run: follow the brief; skip coding-router; do not run merge_check.py or gh pr; the coordinator owns gates and reviews. In a delegated run, run every command in the foreground. Never start a background command or end your turn while one runs. Commit before you report.` No router reminder, user-only line, plugin state, quota, ledger, parallel slots, away or overlay text, checkout warning, session id, context counts, compaction title or handover. It never prints the dispatch id.
 - **Compaction nudge** (`compact_nudge.py`, Claude Code and Codex) prints nothing. A worker's context is the coordinator's to manage through the budget and the brief.
 - **Update notice** (`update_check.py` with no arguments, the session-start hook) prints nothing and starts no fetch worker. Its other commands (`status`, `whats-new`, `target` and the rest) are unchanged; a worker has no reason to run them.
 - No hook blocks. Every one of them exits 0.
@@ -43,6 +43,8 @@ Antigravity session start is out of scope.
 ## A3. The brief rule
 
 The brief template's "Constraints" carries: "A delegated run does not run `merge_check.py`, `gh pr` or post reviews; pushing and gates stay with the coordinator unless the brief says otherwise." `brief_check.py` requires it in "Constraints", as it requires the environment rule: a fixed text matched with whitespace collapsed, case and backticks ignored, from its start through "stay with the coordinator". A brief that is missing it is refused with `rule_1_worker`. A review brief says otherwise in its own task text (post your review with `post_review.py`) and keeps the line: the line's own "unless the brief says otherwise" covers it.
+
+Foreground rule (owner's coordinator, 09/12/2026): "Constraints" also carries "In a delegated run, run every command in the foreground. Never start a background command or end your turn while one runs. Commit before you report." Twice a headless worker started its tests as background commands and ended its turn; the `-p` run then exited, the tests died with it and the changes stayed uncommitted. The worker-mode session line repeats the rule. `brief_check.py` requires the line in "Constraints" the same way as the worker rule (`rule_1_foreground`). Enforcer: `brief_check.py` for the line's presence in the brief; following it is agent judgment (advisory), because no hook denies a background command (see "No new denying hook").
 
 Second rule (owner's coordinator, 09/12/2026): an implementation brief's "Tests to run" ends with one `verify_claim.py` run, last, at the worker's final committed head, with the JSON brief path and the full base SHA the brief gives; the worker reports its exit and PASS/FAIL lines. `brief_check.py` refuses a brief whose "Tests to run" names no `verify_claim.py` with `rule_8_final_verify`, except an advice or review brief (the word in its title or file name, and not a rework) and a brief at `Level: 0`. A rework brief is an implementation brief.
 
@@ -138,4 +140,4 @@ A hook that denies, for example, a Bash call to `gh pr` would need a new scoped 
 - `compact_nudge.py` and `update_check.py`: nothing printed in worker mode, exit 0.
 - `heavy_run.py`: the receipt's exact fields, owner-only and atomic; nothing written outside worker mode; a write failure leaves exit code and output unchanged.
 - `verify_claim.py`: a matching receipt accepted without a rerun; a rerun for a moved head, a dirty tree, a failed run, a missing module, another dispatch, no open start record and a receipt not written by `heavy_run.py`.
-- `brief_check.py`: a brief without the worker rule is refused; an implementation brief without a final `verify_claim.py` step is refused, and advice, review and level 0 briefs are not; the template passes.
+- `brief_check.py`: a brief without the worker rule or the foreground rule is refused; an implementation brief without a final `verify_claim.py` step is refused, and advice, review and level 0 briefs are not; the template passes.

@@ -262,6 +262,10 @@ class SessionStartTest(SyntheticStateTest):
     WORKER_ID = "d20261209-101500-a1b2"
 
     def test_worker_mode_prints_only_the_worker_line(self):
+        self.assertEqual(hook.WORKER_LINE, (
+            "Delegated run: follow the brief; skip coding-router; do not run merge_check.py or gh pr; the coordinator "
+            "owns gates and reviews. In a delegated run, run every command in the foreground. Never start a background "
+            "command or end your turn while one runs. Commit before you report.\n"))
         # docs/specs/worker-mode.md A2: one fixed line on every source, never the id, session id or handover.
         session = "00000000-0000-4000-8000-0000000000a1"
         with mock.patch.dict(os.environ, {"FNL_DISPATCH_ID": self.WORKER_ID, "FNL_RUN_ROLE": "worker"}):

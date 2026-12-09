@@ -13,12 +13,14 @@ import brief_check
 
 WORKER_LINE = ('- A delegated run does not run `merge_check.py`, `gh pr` or post reviews; pushing and gates stay with '
                'the coordinator unless the brief says otherwise.')
+FOREGROUND_LINE = ('- In a delegated run, run every command in the foreground. Never start a background command '
+                   'or end your turn while one runs. Commit before you report.')
 VERIFY_LINE = 'Last step, once, after your final commit: `python3 -I checks/scripts/verify_claim.py --brief b.json`.'
 
 
 class BriefCheckTest(unittest.TestCase):
     def brief(self):
-        body = {'Constraints': brief_check.ENV_RULE + '\n' + WORKER_LINE, 'Tests to run': 'Level: 1\n' + VERIFY_LINE}
+        body = {'Constraints': brief_check.ENV_RULE + '\n' + WORKER_LINE + '\n' + FOREGROUND_LINE, 'Tests to run': 'Level: 1\n' + VERIFY_LINE}
         return '\n'.join('## ' + name + '\n' + body.get(name, 'none') for name in brief_check.HEADINGS)
 
     def test_missing_heading_and_rule_refuse(self):
@@ -149,6 +151,15 @@ class BriefCheckTest(unittest.TestCase):
         self.assertEqual(brief_check.lint(wrapped), [])
         elsewhere = missing.replace('## Task\nnone', '## Task\n' + WORKER_LINE)
         self.assertIn('rule_1_worker', [rule for rule, _ in brief_check.lint(elsewhere)])
+
+    def test_the_foreground_rule_is_required_in_constraints(self):
+        # docs/specs/worker-mode.md A3: the template's line, wrapping aside; anywhere else it does not count.
+        self.assertIn(FOREGROUND_LINE, (ROOT / 'skills/handoff/references/brief-template.md').read_text())
+        missing = self.brief().replace(FOREGROUND_LINE, '')
+        self.assertEqual([rule for rule, _ in brief_check.lint(missing)], ['rule_1_foreground'])
+        self.assertEqual(brief_check.lint(self.brief().replace('. Never start', '.\n  Never start')), [])
+        elsewhere = missing.replace('## Task\nnone', '## Task\n' + FOREGROUND_LINE)
+        self.assertEqual([rule for rule, _ in brief_check.lint(elsewhere)], ['rule_1_foreground'])
 
     def test_an_implementation_brief_ends_its_tests_with_verify_claim(self):
         # docs/specs/worker-mode.md A3: advice, review and level 0 briefs may omit the final step; rework may not.
