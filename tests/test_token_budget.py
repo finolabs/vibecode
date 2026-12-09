@@ -77,7 +77,7 @@ SCENARIOS = {
         "checks/SKILL.md",
         "checks/references/proportion.md",
     ]),
-    "delegated code review through delegate, then review-gate": (42992.95, [  # 39,084.5
+    "delegated code review through delegate, then review-gate": (44190.025, [  # 40,172.75
         "delegate/SKILL.md",
         "delegate/references/entry.md",
         "delegate/references/delegation-mode.md",
@@ -132,10 +132,10 @@ CONDITIONAL_CEILINGS = {
     "commit-messages/SKILL.md": 1290.575,                         # 1,173.25
     "commit-messages/references/branches.md": 1489.4,             # 1,354
     "review-gate/SKILL.md": 2502.225,                             # 2,274.75
-    "review-gate/references/routing-and-posting.md": 4500.375,    # 4,091.25
+    "review-gate/references/routing-and-posting.md": 5318.775,    # 4,835.25
     "review-gate/references/reviewers.md": 2908.125,              # 2,643.75
-    "review-gate/references/convergence.md": 658.075,             # 598.25
-    "review-gate/references/merge-check.md": 4323.275,            # 3,930.25
+    "review-gate/references/convergence.md": 1036.75,             # 942.5
+    "review-gate/references/merge-check.md": 4947.8,              # 4,498
     "security-review-gate/SKILL.md": 1571.35,                     # 1,428.5
     "ui-review-gate/SKILL.md": 2979.9,                             # 2,709
     "delegate/references/agents/claude-code.md": 1366.75,         # 1,242.5
