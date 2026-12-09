@@ -5,6 +5,8 @@ Brief: {"scope": ["relative/file"], "tests": [["executable", "arg"]],
 "criteria": [{"id": "C1", "question": "English statement"}]}.
 For document comparisons replace question with documents: two objects containing
 path and question; compare their independently judged answers in code.
+A passing heavy_run.py test receipt of the dispatch that covers every brief test at the same clean head stands in for
+the rerun (docs/specs/worker-mode.md); otherwise the tests run as listed.
 """
 import argparse
 import fnmatch
@@ -146,6 +148,55 @@ def run_test(argv, checkout, timeout):
     return process.returncode == 0 and not failed, output, "limit" if failed else str(process.returncode)
 
 
+PYTHON = re.compile(r"python3(?:\.[0-9]+)?")
+RECEIPT_OUTPUT = "Passed per the heavy_run.py test receipt of this dispatch at this head; not rerun.\n"
+
+
+def brief_modules(argv):
+    """The modules of a plain `python3 [-I] -m unittest <module>...` command, else None (never guessed)."""
+    rest = argv[1:]
+    if rest[:1] == ["-I"]:
+        rest = rest[1:]
+    if (not PYTHON.fullmatch(Path(argv[0]).name) or rest[:2] != ["-m", "unittest"] or not rest[2:]
+            or not all(record.TEST_MODULE.fullmatch(word) for word in rest[2:])):
+        return None
+    return rest[2:]
+
+
+def open_start(dispatch):
+    """Exactly one `start` record for the dispatch and no `finish` in the local ledger; read only."""
+    import data_root as dr
+    starts = finishes = 0
+    for line in dr.read_data("ledger.jsonl", 16 * 1024 * 1024).decode("utf-8").split("\n"):
+        if line.strip():
+            rec = json.loads(line)  # a corrupt line raises: the caller reruns
+            if isinstance(rec, dict) and rec.get("id") == dispatch:
+                starts += rec.get("event") == "start"
+                finishes += rec.get("event") == "finish"
+    return starts == 1 and finishes == 0
+
+
+def receipt_covers(tests, dispatch, head, checkout):
+    """True only when heavy_run.py's test receipt covers every brief test at this clean head (worker-mode.md A4).
+
+    Per module, the latest recorded run at this head that lists it must be clean before and after, exit 0 and have
+    no failure. Any doubt, missing piece or error is False, and the tests rerun as before."""
+    try:
+        wanted = [brief_modules(argv) for argv in tests]
+        if not wanted or None in wanted:
+            return False
+        receipt = record.read_test_receipt(dispatch)
+        if (not open_start(dispatch) or record.current_head(checkout) != head
+                or record.git(checkout, "status", "--porcelain", "--untracked-files=all")):
+            return False
+        latest = {module: run for run in receipt["runs"] if run["head"] == head for module in run["modules"]}
+        return all(module in latest and latest[module]["clean_before"] and latest[module]["clean_after"]
+                   and latest[module]["exit"] == 0 and latest[module]["failed"] == 0
+                   for modules in wanted for module in modules)
+    except Exception:
+        return False
+
+
 def ask(question, evidence, identifier, source, answers):
     """The small host judge's saved answer, bound to this exact question and current evidence."""
     packet = answers.get(identifier)
@@ -183,7 +234,13 @@ def verify(brief, base, head, dispatch, checkout, source, answers, timeout=300):
     check("scope", not outside, json.dumps(outside if outside else paths))
     diff = record.git(checkout, "diff", "--no-ext-diff", "--no-textconv", "--stat", base, head, "--")
     outputs, tests_passed = [], True
-    for index, argv in enumerate(brief["tests"], 1):
+    reused = receipt_covers(brief["tests"], dispatch, head, checkout)
+    if reused:  # the worker's own recorded run stands in for the rerun; the receipt below is written as before
+        for index in range(1, len(brief["tests"]) + 1):
+            check(f"test {index}", True, "exit=0 receipt")
+            print(RECEIPT_OUTPUT, end="")
+            outputs.append(f"Test {index}: PASS\n{RECEIPT_OUTPUT}")
+    for index, argv in enumerate([] if reused else brief["tests"], 1):
         try:
             passed, output, code = run_test(argv, checkout, timeout)
         except OSError:

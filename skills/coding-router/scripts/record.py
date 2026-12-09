@@ -4,7 +4,8 @@
 When the user has turned usage metrics on, the plugin's hook reads this command
 after it runs and records only the receipt's metadata with the session.
 
-The verify command writes private local metadata, never a usage event.
+The verify command writes private local metadata, never a usage event; so do the test receipts heavy_run.py writes
+through append_test_run in a delegated run (docs/specs/worker-mode.md).
 write_relay, called by post_review.py after it observed a relayed review, leaves one
 pending relay receipt for the metrics hook, only when the user consented to metrics.
 For keep, the command first answers the routing query in process (route_pick, cached quota only): a keep
@@ -137,6 +138,62 @@ def read_verification(dispatch):
     if rec["id"] != dispatch:
         raise ValueError("receipt belongs to another dispatch")
     return rec
+
+# Test receipts `heavy_run.py` writes for a worker's plain unittest runs (docs/specs/worker-mode.md A4).
+TEST_RECEIPTS = "state/test-receipts"
+TEST_RUN_KEYS = {"head", "clean_before", "clean_after", "modules", "exit", "passed", "failed", "skipped", "time"}
+TEST_RUNS = 32
+TEST_MODULE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", re.ASCII)
+
+
+def bounded_count(value, high=10 ** 7):
+    return type(value) is int and 0 <= value <= high
+
+
+def validate_test_receipt(rec):
+    """Metadata only: the dispatch, then per run the head, clean state, modules, exit code, counts and time."""
+    if (not isinstance(rec, dict) or set(rec) != {"v", "writer", "id", "runs"} or rec["v"] != 1
+            or rec["writer"] != "heavy_run" or not isinstance(rec["id"], str) or dispatch_id(rec["id"]) != rec["id"]
+            or not isinstance(rec["runs"], list) or not 1 <= len(rec["runs"]) <= TEST_RUNS):
+        raise ValueError("invalid test receipt")
+    for run in rec["runs"]:
+        if (not isinstance(run, dict) or set(run) != TEST_RUN_KEYS
+                or not isinstance(run["head"], str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", run["head"])
+                or type(run["clean_before"]) is not bool or type(run["clean_after"]) is not bool
+                or not isinstance(run["modules"], list) or not 1 <= len(run["modules"]) <= 50
+                or not all(isinstance(m, str) and len(m) <= 200 and TEST_MODULE.fullmatch(m) for m in run["modules"])
+                or type(run["exit"]) is not int or not -255 <= run["exit"] <= 255
+                or not all(bounded_count(run[key]) for key in ("passed", "failed", "skipped"))
+                or not bounded_count(run["time"], 2 ** 40)):
+            raise ValueError("invalid test run")
+    return rec
+
+
+def append_test_run(dispatch, run):
+    """Add one run to the dispatch's test receipt (newest 32 kept): private folder, folder lock, atomic replace."""
+    import fcntl
+    import data_root as dr
+    dispatch_id(dispatch)
+    with dr.data_folder(TEST_RECEIPTS, create=True, private=True) as folder:
+        fcntl.flock(folder, fcntl.LOCK_EX)  # released when the folder descriptor closes
+        try:
+            runs = validate_test_receipt(json.loads(dr.read_file(folder, dispatch + ".json", 65536)))["runs"]
+        except (FileNotFoundError, ValueError):
+            runs = []  # a missing or invalid receipt starts again; an unsafe one fails the write below
+        rec = validate_test_receipt(dict(v=1, writer="heavy_run", id=dispatch, runs=[*runs, run][-TEST_RUNS:]))
+        dr.atomic_write(folder, dispatch + ".json", json.dumps(rec).encode())
+    return rec
+
+
+def read_test_receipt(dispatch):
+    import data_root as dr
+    dispatch_id(dispatch)
+    with dr.data_folder(TEST_RECEIPTS, private=True) as folder:
+        rec = validate_test_receipt(json.loads(dr.read_file(folder, dispatch + ".json", 65536)))
+    if rec["id"] != dispatch:
+        raise ValueError("receipt belongs to another dispatch")
+    return rec
+
 
 def write_relay(run, reviewer, kind, by, authority):
     """Leave one pending relay receipt (four enum fields) for the metrics hook; True when written.

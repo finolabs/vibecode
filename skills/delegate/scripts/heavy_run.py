@@ -18,7 +18,9 @@ gets the kernel lock still waits for as long as that group is alive, whatever th
 descriptor and however old the record is. A recycled process group id can keep a start waiting until the wait cap
 (exit 75); the message says why and `status` shows it. A worker that starts its own session or process group is
 outside the lock's process group and is not tracked. The only gap is the instant between starting the command
-and writing that record. Nothing here prints or stores the environment or the command.
+and writing that record. Nothing here prints or stores the environment or the command, except that in worker mode a
+plain targeted unittest also adds one run to the dispatch's test receipt (`record.append_test_run`): the head, the
+clean state before and after, the module names, the exit code and counts, and the time (docs/specs/worker-mode.md).
 """
 import argparse
 try:
@@ -34,6 +36,7 @@ import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
 
 sys.dont_write_bytecode = True
@@ -787,6 +790,84 @@ def plain_unit_test(argv):
             and all(word.lower() != 'discover' and MODULE.fullmatch(word) for word in argv[3:]))
 
 
+TAIL_BYTES = 8192
+SUMMARY_RAN = re.compile(rb'^Ran ([0-9]{1,7}) tests? in ', re.M)
+SUMMARY_END = re.compile(rb'^(OK|FAILED)(?: \(([a-z =0-9,]{1,200})\))?[ \t]*\r?$', re.M)
+
+
+def receipt_dispatch(command):
+    """The worker's dispatch id when this run records a test receipt, else None (docs/specs/worker-mode.md A4)."""
+    try:
+        return os.environ['FNL_DISPATCH_ID'] if plain_unit_test(command) and run_env.worker_mode() else None
+    except Exception:
+        return None
+
+
+def worktree_state():
+    """(HEAD, clean) of the working folder; raises when either cannot be read."""
+    import record
+    return record.current_head('.'), not record.git('.', 'status', '--porcelain', '--untracked-files=all')
+
+
+def test_counts(tail):
+    """(passed, failed, skipped) from the last unittest summary in `tail`, else None."""
+    ran, end = SUMMARY_RAN.findall(tail), SUMMARY_END.findall(tail)
+    if not ran or not end:
+        return None
+    total, (word, detail) = int(ran[-1]), end[-1]
+    fields = {}
+    for part in detail.decode('ascii').split(', ') if detail else ():
+        key, _, value = part.partition('=')
+        if key not in ('failures', 'errors', 'skipped', 'expected failures', 'unexpected successes') or key in fields:
+            return None
+        fields[key] = int(value)
+    failed = fields.get('failures', 0) + fields.get('errors', 0) + fields.get('unexpected successes', 0)
+    skipped = fields.get('skipped', 0)
+    if (word == b'OK') != (failed == 0) or failed + skipped > total:
+        return None
+    return total - failed - skipped, failed, skipped
+
+
+def copy_stderr(stream, tail):
+    """Pass every byte of the command's stderr through unchanged; keep only the last TAIL_BYTES to parse."""
+    try:
+        while True:
+            chunk = os.read(stream.fileno(), 65536)
+            if not chunk:
+                return
+            view = memoryview(chunk)
+            while view:
+                try:
+                    view = view[os.write(2, view):]
+                except OSError:
+                    break  # a closed stderr loses the copy, never the drain
+            tail += chunk
+            del tail[:-TAIL_BYTES]
+    except Exception:
+        return
+
+
+def write_receipt(dispatch, modules, before, status, tail):
+    """Record one finished run; any failure writes nothing and changes nothing else."""
+    try:
+        import record
+        counts = test_counts(bytes(tail))
+        if counts is None:
+            return False
+        head, clean = before
+        try:
+            after = worktree_state()
+        except Exception:
+            after = (None, False)
+        record.append_test_run(dispatch, {
+            'head': head, 'clean_before': clean, 'clean_after': after == (head, True),
+            'modules': list(modules),
+            'exit': status, 'passed': counts[0], 'failed': counts[1], 'skipped': counts[2], 'time': int(time.time())})
+        return True
+    except Exception:
+        return False
+
+
 def run(args):
     if not LABEL.fullmatch(args.label):
         print('heavy_run: label must be 1 to 40 plain characters', file=sys.stderr)
@@ -874,15 +955,25 @@ def run(args):
             return refuse_paused()
     finally:
         dequeue(ticket)
+    dispatch, before, tail, copier = receipt_dispatch(args.command), None, bytearray(), None
+    if dispatch is not None:
+        try:
+            before = worktree_state()
+        except Exception:
+            dispatch = None
     started = time.monotonic()
     waited = started - entry
     try:
-        child = subprocess.Popen(args.command, env=run_env.environment(names=extra), pass_fds=(fd,), start_new_session=True)
+        child = subprocess.Popen(args.command, env=run_env.environment(names=extra), pass_fds=(fd,), start_new_session=True,
+                                 stderr=subprocess.PIPE if dispatch is not None else None)
     except OSError:
         os.close(fd)
         print('heavy_run: could not start the command', file=sys.stderr)
         record_job('ran', 'start-failed', last_wait, waited, 0, queue)
         return 127
+    if dispatch is not None:
+        copier = threading.Thread(target=copy_stderr, args=(child.stderr, tail), daemon=True)
+        copier.start()
     record(fd, source(args.label, args.command, max_seconds, child.pid))
 
     def forward(number, _frame):
@@ -937,11 +1028,17 @@ def run(args):
                 pass
     finally:
         os.close(fd)
+        if copier is not None:
+            copier.join(5)  # the group is gone, so its stderr has closed; a stray holder only delays this
+            if not copier.is_alive():
+                child.stderr.close()
     ran = time.monotonic() - started
     if stop_message:
         print(stop_message, file=sys.stderr)
         record_job('ran', 'stopped', last_wait, waited, ran, queue)
         return stop_code
+    if copier is not None and not copier.is_alive():
+        write_receipt(dispatch, args.command[3:], before, status, tail)
     record_job('ran', 'ok' if status == 0 else 'failed', last_wait, waited, ran, queue)
     return status if status >= 0 else 128 - status
 
