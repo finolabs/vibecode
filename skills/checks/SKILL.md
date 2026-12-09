@@ -42,7 +42,7 @@ Never print, dump, log or assert on the process environment; test synthetic mapp
 
 ## Accepting someone else's work
 
-Before accepting a delegated report, the coordinator checks the branch and base, every hunk's acceptance-criterion trace, and the targeted test output (advisory, agent judgment), and runs the self-contained `<this skill folder>/scripts/verify_claim.py`. Read [references/accepting.md](references/accepting.md) for its command, the JSON brief, what it checks, the receipt and the ledger gate.
+Before accepting a delegated report, the coordinator checks the branch and base, every hunk's acceptance-criterion trace, and the targeted test output (advisory, agent judgment), and runs the self-contained `<this skill folder>/scripts/verify_claim.py`. Read [references/accepting.md](references/accepting.md) for its command, the JSON brief, what it checks, the worker's test receipts it can count instead of a rerun, the receipt and the ledger gate.
 
 ## Claims
 
