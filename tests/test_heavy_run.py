@@ -88,11 +88,48 @@ class HeavyRunBase(unittest.TestCase):
             child.kill()
         child.wait()
 
+    def lock_descriptors_seen_by_child(self):
+        """Run a child that lists its open descriptors referring to the lock, intent or slot files."""
+        report = self.root / 'report.json'
+        probe = ('import json, os, sys\n'
+                 'root = sys.argv[1]\n'
+                 'files = {}\n'
+                 'for name in os.listdir(root):\n'
+                 '    if name.endswith(".lock"):\n'
+                 '        info = os.stat(os.path.join(root, name))\n'
+                 '        files[(info.st_dev, info.st_ino)] = name\n'
+                 'seen = []\n'
+                 'for fd in range(256):\n'
+                 '    try:\n'
+                 '        info = os.fstat(fd)\n'
+                 '    except OSError:\n'
+                 '        continue\n'
+                 '    if (info.st_dev, info.st_ino) in files:\n'
+                 '        seen.append(files[(info.st_dev, info.st_ino)])\n'
+                 'json.dump({"seen": seen, "files": sorted(files.values())}, open(sys.argv[2], "w"))\n')
+        code, _, err = self.run_cli('run', '--', sys.executable, '-c', probe, str(self.root), str(report))
+        self.assertEqual(code, 0, err)
+        return json.loads(report.read_text())
+
 
 class HeavyRunTest(HeavyRunBase):
     def test_runs_the_command_and_returns_its_exit_status(self):
         self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'raise SystemExit(7)')[0], 7)
         self.assertEqual(heavy.lock_state(), 'free')
+
+    def test_a_heavy_child_inherits_no_lock_or_intent_descriptor(self):
+        result = self.lock_descriptors_seen_by_child()
+        self.assertIn('heavy.lock', result['files'])
+        self.assertIn('heavy-intent.lock', result['files'])
+        self.assertEqual(result['seen'], [])
+
+    def test_a_command_exiting_a_reserved_code_is_reported_as_1(self):
+        for status in (75, 77):
+            with self.subTest(status=status):
+                code, _, err = self.run_cli('run', '--', sys.executable, '-c', 'raise SystemExit(%d)' % status)
+                self.assertEqual(code, 1)
+                self.assertEqual(err, 'heavy_run: the command exited %d, a code heavy_run reserves; reported as 1\n'
+                                 % status)
 
     def test_waits_then_exits_75_without_starting_or_touching_the_holder(self):
         child = self.hold()
@@ -671,6 +708,12 @@ class LightSlotTest(HeavyRunBase):
     def light(self, wait='0.1'):
         return self.run_cli('run', '--wait-seconds', wait, '--', sys.executable, '-c', 'pass')
 
+    def test_a_light_child_inherits_no_lock_slot_or_intent_descriptor(self):
+        result = self.lock_descriptors_seen_by_child()
+        self.assertIn('heavy.lock', result['files'])
+        self.assertIn('light-1.lock', result['files'])
+        self.assertEqual(result['seen'], [])
+
     def test_light_runs_share_slots_up_to_the_limit_and_the_next_waits(self):
         import fcntl
         self.take('heavy.lock', fcntl.LOCK_SH)
@@ -765,7 +808,7 @@ class LightSlotTest(HeavyRunBase):
         self.assertEqual(waiter.wait(timeout=20), 0)
         self.assertEqual(heavy.lock_state(heavy.INTENT_NAME), 'free')
 
-    def test_light_run_records_itself_in_its_slot_and_its_child_keeps_both_locks(self):
+    def test_light_run_records_itself_in_its_slot_and_its_child_gets_no_lock_descriptor(self):
         seen = {}
         child = mock.Mock(pid=4242)
 
@@ -778,7 +821,8 @@ class LightSlotTest(HeavyRunBase):
         with mock.patch.object(heavy.subprocess, 'Popen', return_value=child) as start, \
                 mock.patch.object(heavy, 'group_alive', return_value=False), mock.patch.object(heavy.signal, 'signal'):
             self.assertEqual(self.run_cli('run', '--label', 'lighty', '--', 'python3', '-m', 'unittest', 'tests.x')[0], 0)
-        self.assertEqual(len(start.call_args.kwargs['pass_fds']), 2)
+        self.assertNotIn('pass_fds', start.call_args.kwargs)
+        self.assertIs(start.call_args.kwargs['close_fds'], True)
         self.assertEqual(seen['lock'], b'')
         self.assertEqual(json.loads(seen['slot'])['label'], 'lighty')
         self.assertEqual((self.root / 'light-1.lock').read_bytes(), b'')

@@ -12,13 +12,14 @@ must stay within the sampled RSS ceiling (exit 125 on an over-limit or unreadabl
 held, the light slots in use and whether a heavy job is waiting. Exit 64: detached work refused; 75: the wait cap
 ended; 77: a pause is active (`pause.py`, checked at entry and
 again with the lock held; a missing, invalid or expired marker or any error means not paused); 78: the lock location
-is unsafe; 124: stopped after the maximum run time; 2: bad usage.
+is unsafe; 124: stopped after the maximum run time; 2: bad usage. Exit 75 means the wait cap ended and no command ran;
+exit 77 means a pause refused the start; a command that itself exits 75 or 77 is reported as 1.
 
 The lock is a kernel advisory lock on one regular file in the plugin's fixed anchor folder, so it does not move
 when the data root is relocated. The wrapper holds it until the command's process group is empty or the maximum
-run time ends. If the wrapper is killed, the lock file also records the command's process group; a later start that
-gets the kernel lock still waits for as long as that group is alive, whatever the command did with the inherited
-descriptor and however old the record is. A recycled process group id can keep a start waiting until the wait cap
+run time ends. The command inherits no lock, slot or intent descriptor. If the wrapper is killed, its kernel locks
+end with it, and the protection rests on the holder record: the lock file (a light run's slot file) records the
+command's process group, and a later start still waits for as long as that group is alive, however old the record is. A recycled process group id can keep a start waiting until the wait cap
 (exit 75); the message says why and `status` shows it. A worker that starts its own session or process group is
 outside the lock's process group and is not tracked. The only gap is the instant between starting the command
 and writing that record. Nothing here prints or stores the environment or the command.
@@ -61,6 +62,7 @@ PGREP_PIDS = 200
 EXE = re.compile(r'[A-Za-z0-9._+-]{1,40}')
 PRESSURE_LEVELS = {1: 'normal', 2: 'warning', 4: 'critical'}
 MODULE = re.compile(r'[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*', re.ASCII)
+RESERVED = (75, 77)  # heavy_run's own no-command codes: the wait cap and a pause
 TOOLS = {'vm_stat': '/usr/bin/vm_stat', 'ps': '/bin/ps', 'memory_pressure': '/usr/bin/memory_pressure',
          'sysctl': '/usr/sbin/sysctl', 'pgrep': '/usr/bin/pgrep'}
 
@@ -952,8 +954,9 @@ def run(args):
     started = time.monotonic()
     waited = started - entry
     try:
-        child = subprocess.Popen(args.command, env=run_env.environment(names=extra),
-                                 pass_fds=(fd,) if slot is None else (fd, slot), start_new_session=True)
+        # The command inherits no lock, slot or intent descriptor, so it cannot touch exclusion or the holder record.
+        child = subprocess.Popen(args.command, env=run_env.environment(names=extra), close_fds=True,
+                                 start_new_session=True)
     except OSError:
         release(fd, slot)
         os.close(fd)
@@ -1023,6 +1026,9 @@ def run(args):
         record_job('ran', 'stopped', last_wait, waited, ran, queue)
         return stop_code
     record_job('ran', 'ok' if status == 0 else 'failed', last_wait, waited, ran, queue)
+    if status in RESERVED:
+        print('heavy_run: the command exited %d, a code heavy_run reserves; reported as 1' % status, file=sys.stderr)
+        return 1
     return status if status >= 0 else 128 - status
 
 

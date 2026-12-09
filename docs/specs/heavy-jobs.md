@@ -102,15 +102,23 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   holds an exclusive `flock` on a separate intent file from its first poll until it starts, then takes the main lock
   exclusively, so it waits for every shared holder. A light run probes the intent file without blocking and waits
   while it is held, then takes a shared `flock` on the main lock and an exclusive one on one of `Light slots` slot
-  files, all non-blocking. The child inherits the main lock and its slot, as a heavy child inherits the lock. A light
-  run whose slot records a live process group of a stopped wrapper takes another slot; a light run waits while the
-  main lock records such a heavy group, and a heavy run waits while any slot file records one. The intent lock works
+  files, all non-blocking. The child inherits no lock, slot or intent descriptor (it starts with `close_fds` and none
+  passed), so the command cannot change exclusion or a holder record; only the wrapper holds the kernel locks, until
+  the command and its process group have ended. A killed wrapper's kernel locks end with it, and protection then rests
+  on the holder record, written right after the command starts: a light run whose slot records a live process group
+  of a stopped wrapper takes another slot; a light run waits while the main lock records such a heavy group; and a
+  heavy run waits while the main lock or any slot file records one. The intent lock works
   without metrics consent; the queue tickets stay a metrics count only.
 - Detached work: `run` refuses a command that asks for detached work: `-d` or `--detach` as an option of `up` or `run`
   in any Compose spelling (`docker compose`, `docker-compose`) or of `docker run` and `docker container run`; exit 64
   with a fixed message that tells the caller to wrap a foreground script that starts, tests and tears down.
 - Signals: SIGINT and SIGTERM sent to the wrapper reach the child and the lock is kept until the child has exited;
-  a wrapper killed outright with a child alive keeps the lock held.
+  a wrapper killed outright with a child alive releases its kernel lock, and its holder record keeps every later start
+  waiting while that child's process group is alive.
+- Exit codes: 64 detached work refused, 75 wait cap, 77 pause, 78 unsafe lock location, 124 maximum run time, 125
+  unit test memory ceiling, 2 bad usage; otherwise the command's own status. Exit 75 means the wait cap ended and no
+  command ran; exit 77 means a pause refused the start; a command that itself exits 75 or 77 is reported as 1. In that
+  case `run` prints one fixed stderr line: `heavy_run: the command exited <n>, a code heavy_run reserves; reported as 1`.
 - Environment: the child and the script's own `vm_stat` launches start with the allowlisted environment of
   `run_env.py` (`run_env.environment()`), the same helper that `verify_claim.py` and `delegate_env.py` use, plus only
   the variable names the caller lists in `--pass-env NAME`; the structural launch-site test in `test_run_hygiene.py`
@@ -194,7 +202,8 @@ A `PreToolUse` hook with a `Bash|Monitor` matcher (it makes no decision for `Mon
 2. With load above or free memory below its limit, `run` waits. Equality is allowed. Tests inject the readings.
 3. Two processes racing for a free lock: exactly one starts its command.
 4. A signal sent to the wrapper reaches the child; the lock stays until the child exits. A wrapper killed while a child
-   or grandchild runs leaves the lock held, and the next `run` can start only after they end, with no manual cleanup.
+   or grandchild runs leaves a holder record, and the next `run` can start only after they end, with no manual cleanup.
+   Neither a heavy nor a light child holds a descriptor of the lock, slot or intent files.
 5. Relocating the data root while a job holds the lock does not admit a second job.
 6. `status` prints held or free, load and free memory, and a label or age only when tied to the current holder;
    otherwise "held, owner unknown". It prints nothing from the environment or the command.
@@ -212,6 +221,8 @@ A `PreToolUse` hook with a `Bash|Monitor` matcher (it makes no decision for `Mon
     light run or another heavy run.
 14. `Light slots` and `Light load` come from the canonical host config; invalid values use 3 and 15.
 15. `status` shows the light slots in use and a waiting heavy job; its heavy lines are unchanged.
+16. A command that exits 75 or 77 makes `run` exit 1 with the fixed reserved-code line; the wait cap still exits 75
+    with `no test ran:` and a pause 77.
 
 ## Out of scope
 
