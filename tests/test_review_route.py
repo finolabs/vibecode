@@ -1492,9 +1492,26 @@ class ReviewRoundsTest(unittest.TestCase):
         self.m1 = self.commit("Add docs", trailer=False, **{"docs.md": "synthetic docs\n"})
         self.git("checkout", "-q", "pr")
 
+    GIT_ENV = ("PATH", "HOME", "LC_ALL", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL")
+
     def git(self, *args, cwd=None):
+        # A synthetic environment: nothing of the process environment but the search path (spec 12).
+        env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(self.base), "LC_ALL": "C",
+               "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
         return subprocess.run(["git", *args], cwd=cwd or self.checkout, check=True, capture_output=True, text=True,
-                              env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}).stdout
+                              env=env).stdout
+
+    def test_the_fixture_git_environment_is_synthetic(self):
+        # Code review B7 of PR 530: compare variable names only, never values.
+        names = []
+        real = subprocess.run
+
+        def spy(argv, *args, **kwargs):
+            names.append(sorted((kwargs.get("env") or {}).keys()))
+            return real(argv, *args, **kwargs)
+        with mock.patch.object(subprocess, "run", side_effect=spy):
+            self.git("rev-parse", "HEAD")
+        self.assertEqual(names, [sorted(self.GIT_ENV)])
 
     def commit(self, message, trailer=True, cwd=None, **files):
         where = cwd or self.checkout
@@ -1660,6 +1677,26 @@ class ReviewRoundsTest(unittest.TestCase):
         approve = marker(101, self.h0, verdict="APPROVE", rulings=["102#B1"], created="2026-12-01T03:00:00Z")
         self.assertEqual(self.view([marker(102, self.h0), approve], h1)["scope"], "narrowed")
 
+    def test_a_retry_at_an_earlier_reviewed_head_keeps_its_round(self):
+        # Code review B1 of PR 530: back at the first reviewed head after another, the head keeps round 1 and the later
+        # head is no baseline for it; at the second head only the first can be.
+        h1 = self.amend()
+        tied = self.ledger() + "\n" + self.ledger(h1, comments=(102,), ident="r2")
+        comments = [marker(101, self.h0), marker(102, h1, rulings=["101#B1"])]
+        view = self.view(comments, self.h0, ledger=tied)
+        self.assertEqual((view["next"], view["scope"], view["baseline"]), (1, "whole:first-round", None))
+        view = self.view(comments, h1, ledger=tied)
+        self.assertEqual((view["next"], view["scope"], view["baseline"]), (2, "narrowed", self.h0))
+
+    def test_the_baseline_marker_on_a_creation_time_tie_is_the_one_the_merge_check_keeps(self):
+        # Code review B2 of PR 530: two approvals at one time; the merge check keeps the first, so only its tie counts.
+        h1 = self.amend()
+        same = "2026-12-01T03:00:00Z"
+        comments = [marker(101, self.h0, verdict="APPROVE", created=same),
+                    marker(102, self.h0, verdict="APPROVE", created=same)]
+        self.assertEqual(self.view(comments, h1, ledger=self.ledger(comments=(102,)))["scope"], "whole:no-baseline")
+        self.assertEqual(self.view(comments, h1, ledger=self.ledger(comments=(101,)))["scope"], "narrowed")
+
     def test_without_an_established_first_review_the_round_is_whole(self):
         h1 = self.amend()
         for comments in ([], [marker(101, h1)], [marker(101, self.h0, edited=True)],
@@ -1742,6 +1779,28 @@ class RoutingStopTest(unittest.TestCase):
         self.assertTrue(lines and all(line.endswith("-scope=delta") for line in lines), lines)
         # Only the requested kinds stop routing.
         self.assertEqual(self.run_route(self.STALLED, kinds="security"), (1, [self.SECURITY_STOP]))
+
+    def test_a_continuation_scope_marks_only_the_kinds_whose_stop_it_lifted(self):
+        # Code review B4 of PR 530: a stale or unrelated checkpoint lifts nothing, so its route carries no scope.
+        scope = ["--owner-scope", "delta"]
+        for head, checkpoints, expected in (
+            ("b" * 40, ["code:102"], ["", ""]),  # the checkpoint is not at this head
+            (HEAD, ["code:999"], None),  # names no current stop: both stops still hold
+        ):
+            with self.subTest(head=head[:4], checkpoints=checkpoints):
+                code, lines = self.run_route(self.STALLED, *scope, *sum((["--checkpoint", c] for c in checkpoints), []),
+                                             head=head)
+                if expected is None:
+                    self.assertEqual((code, lines), (1, [self.CODE_STOP, self.SECURITY_STOP]))
+                else:
+                    self.assertEqual(code, 0)
+                    self.assertEqual(len(lines), 2)
+                    self.assertFalse(any("-scope=" in line for line in lines), lines)
+        # Only code stopped: a continuation naming it scopes the code route, never the security one.
+        code_only = self.STALLED[:2] + [marker(201, HEAD, kind="security", count=2)]
+        code, lines = self.run_route(code_only, *scope, "--checkpoint", "code:102")
+        self.assertEqual(code, 0)
+        self.assertEqual(["-scope=delta" in line for line in lines], [True, False])
 
     def test_a_new_head_clears_the_stops(self):
         code, lines = self.run_route(self.STALLED, head="b" * 40)

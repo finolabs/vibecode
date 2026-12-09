@@ -19,10 +19,11 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import sys
-import tempfile
 import zlib
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 sys.dont_write_bytecode = True
@@ -1009,6 +1010,18 @@ def fetch_once(git, common, oid):
         return
 
 
+@contextmanager
+def private_folder():
+    """An empty, owner-only folder under the data root's `tmp`, removed afterwards (as `quota_probe` makes one)."""
+    name = "rounds-" + os.urandom(16).hex()
+    with dr.data_folder("tmp", create=True, private=True) as parent:
+        os.mkdir(name, 0o700, dir_fd=parent)
+        try:
+            yield dr.consent_root() / "tmp" / name
+        finally:
+            shutil.rmtree(name, dir_fd=parent)
+
+
 def record_d(checkout, h0, h1, tip, fetch=True):
     """(shared base B, `git diff --find-renames --function-context H0 H1` bytes) from review carry's isolated Git
     (docs/specs/review-rounds.md 5.2); raises Whole with `missing-object`, `base-moved` or `error`."""
@@ -1017,7 +1030,7 @@ def record_d(checkout, h0, h1, tip, fetch=True):
             raise Whole("error")
         _, common = git_dirs(checkout)
         common = Path(common)
-        with tempfile.TemporaryDirectory(prefix="fnl-rounds-") as folder:
+        with private_folder() as folder:
             git = review_carry.Objects(Path(folder).resolve(), common / "objects")
             if fetch and not has_commit(git, h0):
                 fetch_once(git, common, h0)
@@ -1038,10 +1051,13 @@ def record_d(checkout, h0, h1, tip, fetch=True):
 
 def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True):
     """One kind's round view: {next, latest, count, baseline, base, scope, diff, open, unresolved}. `ledger` is the
-    local ledger's text or None. The baseline is the latest earlier reviewed head's latest counted marker (REWORK wins a
-    tie), never an older one; it qualifies only through today's ledger tie by a family that did not write that head."""
+    local ledger's text or None. A head already reviewed keeps its round, ordered by its first attempt, and only a
+    round before it can be the baseline. The baseline is that earlier head's final counted marker as the merge check
+    selects it (`review_pr.final_report`), never an older one; it qualifies only through today's ledger tie by a
+    family that did not write that head."""
     history = review_pr.attempts(comments, can_write, kind)
-    earlier = [head for head in review_pr.review_rounds(comments, can_write, kind) if head != h1]
+    rounds = review_pr.review_rounds(comments, can_write, kind)
+    earlier = rounds[:rounds.index(h1)] if h1 in rounds else rounds
     state = review_pr.kind_state(comments, can_write, kind)
     view = {"next": len(earlier) + 1, "latest": history[-1]["head"] if history else None,
             "count": history[-1]["count"] if history else None, "known": bool(history), "baseline": None,
@@ -1053,8 +1069,7 @@ def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True)
         if ledger is None:
             raise Whole("no-ledger")
         h0 = earlier[-1]
-        marker = max((report for report in history if report["head"] == h0),
-                     key=lambda report: (report["created"], report["verdict"] == "REWORK", report["index"]))
+        marker = review_pr.final_report(history, h0)
         second = marker_second(marker)
         family = marker_family(second)
         try:
@@ -1145,19 +1160,24 @@ def show_rounds(args, kinds):
 
 
 def held_lines(args, kinds, text):
-    """The routing stops (6.1, 6.2) and the round cap (6.3) that no `--checkpoint` of this continuation names."""
+    """(held, lifted): the routing stops (6.1, 6.2) and the round cap (6.3) that no `--checkpoint` of this continuation
+    names, and the kinds a named checkpoint actually lifted a current stop of (every kind when it lifted the cap)."""
     pr, comments = pull_request(args, "comments,headRefOid")
-    can_write, named, held = review_pr.writer_check(args.repo), set(args.checkpoint), []
+    can_write, named, held, lifted = review_pr.writer_check(args.repo), set(args.checkpoint), [], set()
     for kind in kinds:
         for stop in review_pr.due_stops(comments, can_write, kind, pr["headRefOid"]):
             if stop["checkpoint"] not in named:
                 held.append("stop:" + review_pr.stop_line(kind, stop)[len("stop due:"):])
+            else:
+                lifted.add(kind)
     count, limit = review_pr.rework_rounds(comments, can_write), rework_limit(text)
     if count >= limit:
         latest = latest_rework(comments, can_write)
         if latest is None or latest not in named:
             held.append(f"round cap: {count}/{limit} checkpoint={latest or 'unknown'}")
-    return held
+        else:
+            lifted.update(kinds)
+    return held, lifted
 
 
 def kind_list(value):
@@ -1208,8 +1228,9 @@ def main(argv=None):
         return show_rounds(args, kinds)
     try:
         text = routing_host_text()
+        lifted = set()
         if args.pr is not None:
-            held = held_lines(args, kinds, text)
+            held, lifted = held_lines(args, kinds, text)
             if held:
                 print("\n".join(held))
                 return 1
@@ -1219,8 +1240,9 @@ def main(argv=None):
         authors, ranks = author_evidence(Path.cwd(), base=args.base)
         rows = route(authors, text, quota_probe.status_lines(), lane=args.lane, kinds=args.kind, level=args.level,
                      configured=quota_probe.configured_labels(), ranks=ranks, dispatcher=args.coordinator)
-        scope = f"-scope={args.owner_scope}" if args.owner_scope else ""
-        for row in rows:
+        # The continuation's scope applies only where a named checkpoint lifted a current stop or the cap (6.2).
+        for kind, row in zip(kinds, rows):
+            scope = f"-scope={args.owner_scope}" if args.owner_scope and kind in lifted else ""
             print(" ".join((*row[:2], row[2] + scope, *row[3:])))
         return 1 if args.security_trigger and any("same-family" in row[2] for row in rows) else 0
     except NoFallbackFamily as error:
