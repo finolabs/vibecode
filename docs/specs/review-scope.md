@@ -1,6 +1,6 @@
 # Review scope: one pull request per spec, diagrams per release, owner exceptions, and a generated review brief
 
-Status: draft; spec only (no code); proposed for 0.4.0. Owner decision 09/12/2026 settles part B; owner decisions 09/12/2026 also settle parts C and D; owner decisions 09/12/2026 settle Q3 to Q6 in section G as recommended; Q7 waits for the owner. Nothing here changes a rule until the owner approves the `CLAUDE.md` text in section F.
+Status: in progress for 0.4.0; the spec and its code land in one pull request (part C0). Owner decision 09/12/2026 settles part B; owner decisions 09/12/2026 also settle parts C and D; owner decisions 09/12/2026 settle Q3 to Q6 in section G as recommended; Q7 waits for the owner. The `CLAUDE.md` text of section F was approved on 09/12/2026 by a Codex advisor under the owner's delegation, with the changes recorded in `CLAUDE.md`, which governs where the two differ.
 
 ## A. Why
 
@@ -170,7 +170,9 @@ The coordinator adds one paragraph of its own: what the pull request changes and
 - **Mixed pull request.** Code and docs changed: docs is `covered by code`.
 - **Budget.** Every printed brief carries the test budget.
 
-## F. Rule text for `CLAUDE.md` (for the owner's approval)
+## F. Rule text for `CLAUDE.md` (approved 09/12/2026)
+
+The drafts below were approved with editorial changes (an advisor of another model family, under the owner's delegation, 09/12/2026); the approved paragraphs are in `CLAUDE.md` ("Diagrams that describe the product", "One pull request per spec", "Owner exceptions") and govern.
 
 Three additions. In "Docs that describe the product", the list loses "and the `docs/diagrams/` sources", and this sentence follows the list:
 
