@@ -49,6 +49,14 @@ On 01–09/12/2026 the repository opened more than 100 pull requests, with a med
 - a rule that no code lands before its rule is merged split each feature into a rule pull request and a code pull request;
 - follow-ups and deferred findings opened new pull requests instead of joining an open one.
 
+### C0. What counts as a spec
+
+Owner decision, 09/12/2026: the unit of one branch and one pull request comes from the plan, whatever made it. Spec Kit has no such rule, so the host decides. The branch and the pull request are shaped at the start of the work, never by gathering finished work afterwards: the reviewer then gets one scope, set up front, that it can review in few rounds and few tokens.
+- **With a plan.** The unit is the plan's top-level item that has acceptance criteria of its own: a Spec Kit spec, a phase of a plan–phase–task breakdown, a pillar of a release, or the equivalent in another workflow pack (`coding-router` "2. Pick the workflow path"). When it plans, the host fixes the units, creates each unit's integration branch and opens its draft pull request with the unit's tasks listed in the body, all before the first task starts.
+- **Without a plan.** The host groups the tasks of one area itself, by the same test (tasks that land, are reviewed and could be reverted together share a branch), and it does so before the first task starts, as above.
+- **No gathering afterwards.** Work that already landed on separate branches is not merged into one pull request after the fact to save a review; such branches keep their own pull requests.
+- **Enforcer.** Advisory (agent judgment), carried by `coding-router`, `delegate` and `handoff`; no script reads the plan.
+
 ### C1. Rule
 
 1. **An integration branch per spec.** When work on a spec starts, the coordinator creates one branch from `main` for it and opens its pull request as a draft at once, so CI runs while the work goes on.
@@ -161,7 +169,7 @@ Three additions. In "Docs that describe the product", the list loses "and the `d
 
 In "Reviews", after the first paragraph:
 
-> One pull request per spec (owner decision, 09/12/2026; design in `docs/specs/review-scope.md` part C): a spec or a release pillar lands as one integration branch and one pull request; parallel tasks work on sub-branches that the coordinator merges into it locally, without a pull request or review each; reviews run once the pull request leaves draft, and a branch keeps one writing family. Where a rule in this file says no code for it lands before the rule is merged, the rule and its code may land in the same pull request when the owner approved that rule text before the pull request leaves draft (enforcer: `review_route.py` for drafts; the rest is agent judgment, advisory).
+> One pull request per spec (owner decision, 09/12/2026; design in `docs/specs/review-scope.md` part C): a spec or a release pillar lands as one integration branch and one pull request (the unit is the plan's top-level item with acceptance criteria of its own, whatever workflow made the plan, fixed by the host when it plans; without a plan the host groups tasks of one area; either way the branch and its draft pull request exist before the first task starts, never gathered from finished work); parallel tasks work on sub-branches that the coordinator merges into it locally, without a pull request or review each; reviews run once the pull request leaves draft, and a branch keeps one writing family. Where a rule in this file says no code for it lands before the rule is merged, the rule and its code may land in the same pull request when the owner approved that rule text before the pull request leaves draft (enforcer: `review_route.py` for drafts; the rest is agent judgment, advisory).
 
 In "Reviews", after "Independence":
 
