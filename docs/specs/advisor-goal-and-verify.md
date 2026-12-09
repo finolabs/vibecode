@@ -16,6 +16,8 @@ Status: accepted; owner decisions 05/12/2026 and 09/12/2026 in part B; for 0.4.0
 - [ ] AC11 `coding-router` lists the over signals of part I and, on one of them, sends the host to `/advisor goal` with the proportion question before more work; the advisor's answer is `continue`, `narrow` or `stop`, and the user (or afk "Decide" under a lease) chooses.
 - [ ] AC12 The goal report names `proportion` (work, diff, tests or follow-ups larger than the goal and its criteria need) as a sixth drift kind in its explanation, and renders `continue`, `narrow` or `stop` as its recommended option with the cost; the report schema and `check-report` are unchanged.
 - [ ] AC13 `review_route.py` adds one advisory line naming the `/advisor goal` proportion check to its two routing refusals: the round cap (`round cap: <n>/<limit>`) and the per-kind stop of the review rounds rule (pull request 530). Output, routing, exit status and the owner's continuation are otherwise unchanged, and `merge_check.py`'s `stop due:` line does not change.
+- [ ] AC14 `coding-router` states the coordinator action matrix of part I.7: what the host does without asking, what it proposes and then waits on, and what it leaves to a runner, a script or nobody, each row with its enforcer; a row the measured data does not support says so.
+- [ ] AC15 `delegate_env.py`, when a child it started exits, runs `event_drain.py` once in shadow mode: the script reads the run's ledger record, its log scan result and, for a pull request, the head, and appends one line (time, run id, head, one of `ignore`, `record`, `route`, `merge-ready`, `escalate`, and a fixed reason word) to a file in the data root's private state. It holds no command text, output or content, never records a ledger outcome, never wakes, blocks or answers for the host, and changes nothing the host sees.
 
 ## A. Why
 
@@ -57,6 +59,7 @@ The navigator and the advisor are the same act (another model reads the situatio
 | 13 | Script names in the renamed folder | Kept (`checks.py`, `checks_setup.py`, `verify_claim.py`, `heavy_run.py`): they name the stored checks list, and other tools call them by path | Renamed to `verify*.py` |
 | 14 | Guard against overthinking, overengineering and overtesting (owner, 09/12/2026) | The goal check becomes a `coding-router` route: on an over signal the host asks `/advisor goal` a proportion question before it spends more | A new agent or skill; a hook that counts tokens or edits |
 | 15 | How the over signals are enforced (owner, 09/12/2026) | Advisory (agent judgment), except one script trigger where the data already exists: `review_route.py`'s round cap and stop due | Script detectors for diff size, plan length or test count |
+| 16 | Cut the coordinator's own cost (owner, 09/12/2026) | Record the coordinator action matrix in `coding-router`, and run an event drain in shadow mode at the end of each delegated run; suppressing any host turn waits for a later owner decision on the shadow results | A permission-mode change; suppressing events in 0.4.0; a hook that wakes, blocks or counts the host's turns |
 
 ## C. Part 1: `advisor goal`
 
@@ -107,6 +110,18 @@ Case behind it (09/12/2026): a version-support update of about 190 lines of code
 5. **Script trigger.** `review_route.py` adds one advisory line naming the proportion check to its two routing refusals: the round cap and the per-kind stop of the review rounds rule (pull request 530). Nothing else changes: not the output otherwise, routing, exit status or the owner's continuation, and not `merge_check.py`'s informational `stop due:` line (decision 15). The host reads the line and runs the check by judgment. Enforcers stay as they are: the router's signals are advisory (agent judgment), and no hook or counter is added.
 6. **Docs.** T6 walks the "Docs that describe the product" list in `CLAUDE.md` against what ships and updates the surfaces it touches; at least `coding-router` (the signals and the route), `skills/advisor/references/goal.md`, `help` (map and the `advisor`, `coding-router` and `review-gate` pages), the `review-gate` convergence and rework references, the README paths that summarize them and the lifecycle diagram source.
 
+7. **The coordinator action matrix (decision 16).** Case behind it (09/12/2026): an analysis of 847 turns of one coordinator session over three days, weighting cached input at 0.1, cache writes at 1.25 and output at 5. Turns woken by events (a background run or subagent finishing, a pull request's CI or review monitor) took 53% of the host's cost, turns from the owner 40%. Starting work nobody asked for took 0.3%, so a gate on initiative alone saves little; the cost sat in work the host did itself: setup and turn administration (15%), reading code broadly (6%), writing fixes and resolving conflicts (5%), diagnosing CI and tests (4%) and handling log scans and redaction (3%). 18% could not be classified from the summary and is not claimed as savings. `coding-router` gains the matrix beside "Proportion":
+
+   | Class | Rule | Enforcer |
+   | --- | --- | --- |
+   | Do | Dispatch assigned work and in-scope reviews; accept a result after reading it, record it once and report one line on what changed; route a clear `REWORK`; merge only on `AUTO-MERGE OK` at the exact head; answer a child session from a recorded decision; save the handover at the compaction threshold; answer the owner's question. | Agent judgment, advisory; `merge_check.py` for merges |
+   | Propose, then wait | A session, pull request or spec outside the assigned work; growing the scope; an advisor or committee nobody asked for; an owner-only choice; a change to shared settings. | Agent judgment, advisory. A host permission rule that asks before `start_session` or a pull request is created is the user's to add; the plugin recommends it in the docs and never writes it |
+   | Hand off | Broad code reading, writing fixes, resolving conflicts and diagnosing a failing test go to a runner with the failing gate and head; benchmark or source research goes to a cheaper runner, and the host synthesizes when asked. | Agent judgment, advisory (`delegate` "Keep or hand off") |
+   | Do not do | Wake on a timer only to see whether work finished; reopen a child's transcript or event list when its note answers the question; repeat a scan, a ledger write or a check on an unchanged head; review again an accepted head with no new head, missing evidence or conflicting evidence. | Agent judgment, advisory, until part I.8 shows which events a script can settle |
+
+   Rows supported by the analysis: dispatch, accept, merge, reply from a decision, propose a session, hand off reading and fixing, no timer wakes, no transcript pickup. The handover row and the re-review row are reasoned, not measured.
+8. **The event drain, shadow mode (decision 16).** `event_drain.py` lives in `skills/delegate/scripts/`. `delegate_env.py` calls it once when a child it started exits, after the `ended` line. It reads the run's ledger records, the result of `log_scan.py scan` on the run's log when one exists, and, for a run bound to a pull request, the head; it writes one line per run as AC15 says and nothing else. The verdict words mean: `ignore` (no state changed), `record` (a result to accept with nothing waiting on it), `route` (a review or `REWORK` to send on), `merge-ready` (a head that `merge_check.py` would now judge) and `escalate` (a scan finding, a failed or timed-out run, or a missing owner decision). In 0.4.0 the host still handles every event as today: the owner rule that an outcome is recorded only after reading the run's output stands, and the drain records no outcome. Pull request CI and review events come from the host app, not from the plugin, and stay out of scope. After a period of shadow lines, a runner compares them with the ledger and the pull request history (which turns the host actually spent on each event); only with that comparison does the owner decide whether any verdict may settle an event without a host turn. A failure in the drain writes nothing and never changes the run's exit status. Enforcer: the script for what it writes; the matrix stays advisory.
+
 ## H. Rules this touches
 
 No `CLAUDE.md` scoped exception changes. The `CLAUDE.md` line on agent names ("The agents lose the prefix too (`reviewer`, `security-reviewer`, `navigator`)") drops `navigator` with a dated note; its "Agent skills" block says `verify` where it says `checks`. Both edits are instruction-file changes and need code and security reviews.
@@ -117,7 +132,7 @@ Three pull requests, in order, each with its docs (AC10), upgrade notes and targ
 
 1. Parts 4 and 5: removals and the two-group docs (deletions, smallest risk).
 2. Part 3: `verify` (mechanical and widest).
-3. Parts 1, 2 and 6: the navigator into `advisor goal`, and the proportion check. The `review_route.py` line lands after the review rounds code (pull request 530) merges, since both change that script.
+3. Parts 1, 2 and 6: the navigator into `advisor goal`, the proportion check, the coordinator action matrix and the event drain in shadow mode. The `review_route.py` line lands after the review rounds code (pull request 530) merges, since both change that script.
 
 ## Tasks
 ### US1 fewer skills
@@ -129,6 +144,8 @@ Three pull requests, in order, each with its docs (AC10), upgrade notes and targ
 - [ ] T4 Add `references/goal.md`, move `nav_state.py`, route and describe the mode.
 - [ ] T5 Retire the agent and the role with the read-as-advisor fallback; metrics list; upgrade note.
 - [ ] T6 Add the over signals and the proportion route to `coding-router`, the `proportion` drift kind to `goal.md`, and the advisory line on `review_route.py`'s two routing refusals, with tests that assert the line and unchanged behavior on those two paths; docs per I.6 and AC10.
+  - [ ] T6.1 Add the coordinator action matrix (I.7) to `coding-router` and point `delegate` "Keep or hand off" to it; docs per AC10.
+  - [ ] T6.2 Add `event_drain.py` and its call at child exit in `delegate_env.py` (I.8), with tests: one line per run with only the AC15 fields, no line and an unchanged exit status when the drain fails, no ledger outcome written; `PRIVACY.md` names the shadow file.
 
 ## Evidence
 Pending.
