@@ -826,6 +826,8 @@ class ProjectFileTest(unittest.TestCase):
         self.assertIn('Heavy (queue for the heavy-job lock): e2e\n', out)
         self.assertIn('"heavy": false', out)
         self.assertLess(out.index('Light (every check'), out.index('Digest: '))
+        # The whole preview agrees with itself: no check is said to skip the lock or its gates.
+        self.assertNotRegex((out + err).lower(), r'outside the [a-z -]*lock|bypass|skips? the [a-z -]*(?:lock|gate)')
 
     def test_light_and_heavy_flags_override_the_default(self):
         self.save('unit=["python3","-m","unittest","tests.test_a"]', 'lint=["make","lint"]')
