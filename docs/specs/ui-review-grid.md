@@ -8,7 +8,7 @@ Owner direction, 09/12/2026: a set of slide mocks looked unbalanced, and nobody 
 
 A second owner direction the same day refined the rule. Sizes and gaps on 8 px were not enough. Text must also start on a major column (64 px), and a box hangs its padding outside its text, so the text is what aligns, not the box edge.
 
-`ui-review-gate` today checks contrast, target size, overflow and forms. It has no way to see or measure alignment, so a reviewer can pass a screen that the owner then rejects as unbalanced. This spec adds that: an overlay to see the grid, a snippet to measure it, a grid mode with its rules, and six review lessons from the pilot.
+`ui-review-gate` today measures contrast, target size, overflow and forms. Audit mode and the anti-slop criteria already ask the reviewer to look for inconsistent and uneven alignment, but only by eye: there is no overlay to see a grid and no measurement to find what sits off it, so a reviewer can pass a screen that the owner then rejects as unbalanced. This spec adds that: an overlay to see the grid, a snippet to measure it, a grid mode with its rules, and six review lessons from the pilot.
 
 ## Owner direction (09/12/2026)
 
@@ -49,17 +49,22 @@ Read 09/12/2026 through plain HTTP and the shared headless browser.
 | [spec.fm, The 8-Point Grid][specfm] | Use multiples of 8 for the dimensions, padding and margin of block and inline elements. The author pairs the 8pt UI grid with a 4pt baseline grid for type, because line-heights do not always fit the 8 grid. Hard grid (snap containers) versus soft grid (measure 8pt between elements). Frame icons in a fixed box so their measurements stay consistent. Borders usually do not count toward spacing in design tools. |
 | [IBM Carbon, 2x Grid][carbon-2x] | The mini unit is an 8 px square; columns, rows, boxes, margins and padding are multiples of it. Padding is 16 px at all standard breakpoints. "Always align type to the edge of box padding": type sits against the padding, never on it. At 1056 px: 16 columns of 64 px with 16 px margins. |
 | [IBM Carbon, Spacing][carbon-spacing] | The spacing scale uses multiples of 2, 4 and 8: small steps for detail, large ones for layout density. |
-| [Atlassian, Spacing][atl-spacing] | An 8 px base unit; every space token is a multiple of it, from 0 to 80 px, including 4 px and 12 px steps for compact and medium UI. Optical adjustment may deviate from the scale to balance visual weight, still in scale units. |
-| [Apple HIG, Layout][apple-layout] | No 8 pt grid. Apple asks for alignment, consistent spacing, system margins, layout guides and safe areas; its own platform metrics (tvOS grid spacing 40 pt, for instance) are not multiples of 8. |
+| [Atlassian, Spacing][atl-spacing] | An 8 px base unit; the space tokens run from 0 to 80 px and are named by their percentage of the base, so the scale includes fractional steps such as 4 px (`space.050`) and 12 px (`space.150`) for compact and medium UI. Optical adjustment may deviate from the scale to balance visual weight, still in scale units. |
+| [Apple HIG, Layout][apple-layout] | No 8 pt grid. Apple asks for alignment, consistent spacing, system margins, layout guides and safe areas; its platform metrics are given per platform rather than derived from a base unit. |
 | [Tailwind CSS, Theme variables][tw-theme] and [Font size][tw-font] | The default spacing unit is `--spacing: 0.25rem` (4 px), and padding, margin and line-height utilities are multiples of it. The default type scale pairs sizes with 4 px line-height steps: `text-sm` 0.875rem / 1.25rem (14/20 px), `text-base` 1rem / 1.5rem (16/24), `text-lg` 1.125rem / 1.75rem (18/28), `text-3xl` 1.875rem / 2.25rem (30/36). |
 | [Figma, Layout guides][figma-grid] | Uniform, column and row guides with margin, gutter and offset. Guides can be hidden without removing them, all at once with Shift+G, and they keep working while hidden. Design review toggles the grid on and off rather than deleting it. |
 
 ### The four open points, settled from the sources
 
-1. **Line-height: on 8 or on a 4 baseline?** The sources agree that type uses a 4 baseline: Material ("Type aligns to the 4dp baseline grid"), spec.fm (8pt UI grid with a 4pt baseline grid), Carbon (spacing scale includes 4), and Tailwind's defaults (line-heights 20, 24, 28, 36 px on a 4 px spacing unit). Boxes, positions and gaps stay on 8. Proposal: a line-height that is a multiple of 4 but not of 8 (20, 28) is reported as `baseline-4`, informational, not off-grid. Slides and other fixed canvases use line-heights on 8 (24, 32, 48), as the pilot did, because their type is large and a 4 step is invisible there. Owner question Q1 confirms the split; until the owner's yes, the spec follows it.
+1. **Line-height: on 8 or on a 4 baseline?** The sources agree that type uses a 4 baseline: Material ("Type aligns to the 4dp baseline grid"), spec.fm (8pt UI grid with a 4pt baseline grid), Carbon (spacing scale includes 4), and Tailwind's defaults (line-heights 20, 24, 28, 36 px on a 4 px spacing unit). Boxes, positions and gaps stay on 8. Proposal, provisional until the owner answers Q1, and scoped by surface:
+   - **Fixed canvas** (slides, fixed-size artifacts and charts): line-heights on 8 (24, 32, 48), as the pilot did, because the type is large and a 4 step is invisible there. A 20 px line-height on a fixed canvas is off-grid, `medium`.
+   - **Web on an 8 px base**: a line-height that is a multiple of 4 but not of 8 (20, 28) is reported as `baseline-4`, `low`, not off-grid.
+   - **Web on a declared 4 px base** (Q4): line-heights are measured on 4 like everything else; `baseline-4` does not apply.
+
+   If the owner answers Q1 no, `baseline-4` is dropped and web line-heights are measured on the base like any other value; the follow-up code PR waits for that answer before it fixes the line-height rule and its test expectations.
 2. **Icons and borders.** Icons follow Material and spec.fm: the icon's frame is on the grid (16, 24, 32 px) and sits on whole pixels; the glyph inside the frame (live area, 2 px stroke, optical corrections) is free. Borders: a border inside a `border-box` frame does not move the grid; a border that changes a box's outer size (`content-box`, outlines, strokes drawn outside a shape) is measured on the outer size. A border width itself (1, 2 px) is never reported.
-3. **Tolerance for centred text in a grid box.** Material allows type off the grid when it is centred within a component. Proposal: text whose `text-align` is `center` or that is centred within its parent (both sides within 1 px) is exempt when the parent box is on the grid; the parent is measured instead. The pilot reached the same place: its remaining off-grid items were only centred text in grid boxes, baseline units, a right-aligned page number and a stroke inset.
-4. **Slide columns and margins versus web.** The web systems scale: Material uses 12 columns with 200dp margins at 1240 to 1439dp, and Carbon 16 columns of 64 px with 16 px margins at 1056 px. A slide is a fixed 1280 by 720 canvas, not a viewport, so it takes the fixed grid: 64 px margins, 18 major columns of 64 px across the 1152 px content width, 8 px fine lines, no gutter (Carbon's gutterless grid, with padding hung outside the text). Text left edges fall on 128, 384, 640, 896 and the other multiples of 64. 720 is not a multiple of 64 (11.25), so the vertical rhythm is checked on 8 only; majors apply to the horizontal axis. For responsive web, the major columns are the product's own layout grid where its tokens declare one; otherwise the gate reports only the fine 8 px grid and skips the major-column check (Q2).
+3. **Tolerance for centred text in a grid box.** Material allows type off the grid when it is centred within a component. Proposal, one rule: the text-edge check applies only to start-aligned text. Text is exempt from it when its computed `text-align` is `center`, `right` or `end` (aligned by CSS), or when its first line box is centred in its parent within 1 px on both sides (centred by layout, such as flex or grid centring). Exempt text is never reported itself; its parent box is measured by the box checks instead, so centred text in an on-grid parent gives no finding, and centred text in an off-grid parent gives one finding, on the parent. The pilot reached the same place: its remaining off-grid items were only centred text in grid boxes, baseline units, a right-aligned page number and a stroke inset.
+4. **Slide columns and margins versus web.** The web systems scale: Material uses 12 columns with 200dp margins at 1240 to 1439dp, and Carbon 16 columns of 64 px with 16 px margins at 1056 px. A slide is a fixed 1280 by 720 canvas, not a viewport, so it takes the fixed grid: 64 px margins, 18 major columns of 64 px across the 1152 px content width, 8 px fine lines, no gutter (Carbon's gutterless grid, with padding hung outside the text). Text left edges fall on 128, 384, 640, 896 and the other multiples of 64. 720 is not a multiple of 64 (11.25), so the vertical rhythm is checked on 8 only; majors apply to the horizontal axis. For responsive web, the major columns are the product's own layout grid where its tokens declare one, resolved to actual column start positions at each captured width; otherwise there are no majors: the gate draws and measures only the fine grid on the declared base and skips the major-column check (Q2, Q4).
 
 ## Proposal
 
@@ -67,10 +72,10 @@ Read 09/12/2026 through plain HTTP and the shared headless browser.
 
 One expression, like the other snippets, passed to the host's page-evaluation tool. It draws the grid over the page under review:
 
-- 8 px fine lines and 64 px major lines, both axes, in two muted colours at low opacity, plus a stronger line on each content margin;
-- origin and size from the grid root (see "Configuration"), so a slide scaled to fit the window still shows its own 8 px grid;
+- fine lines every `base` px on both axes, and a major line at each position in `majors` (none when the grid profile has no majors), in two muted colours at low opacity, plus a stronger line on each content margin;
+- origin, size and scale from the grid root of the current grid profile (see "Grid profile"), so a slide scaled to fit the window still shows its own grid;
 - `pointer-events: none`, fixed above the page, so clicks and keyboard passes behave as without it;
-- a second run removes it (toggle). It reports `{"snippet":"grid-overlay","on":true|false,"root":...}`.
+- a second run removes it (toggle). It reports `{"snippet":"grid-overlay","on":true|false,"root":...,"majors":<count>}`, or `{"on":false,"reason":...}` when it cannot draw (no grid root found, a root with no box, a page that is not HTML).
 
 It changes the review tab's rendered DOM only: one element with a fixed `data-fnl-grid` attribute, which it removes on the next run. It writes no source file, storage or network. This is a narrow exception to the current snippet rule ("no change to the DOM"), so it is listed apart from the measurement snippets and owner question Q3 settles it.
 
@@ -78,7 +83,7 @@ When the product already ships its own overlay (a `g8` class on `<html>` or a `?
 
 ### 2. Off-grid snippet: `scripts/grid.js`
 
-A read-only measurement snippet beside `contrast.js` and `targets.js`, with the same contract: one expression, no network, no storage, no navigation, no DOM change, JSON out, capped at 300 results, `"uncertain": true` where a reading cannot be trusted.
+A read-only measurement snippet beside `contrast.js` and `targets.js`, with the same contract: one expression, no network, no storage, no navigation, no DOM change, JSON out and `"uncertain": true` where a reading cannot be trusted. It caps its results at 300, like `targets.js`.
 
 It measures, in canvas pixels relative to the grid root (dividing by the root's scale, never resetting the page's transform):
 
@@ -86,34 +91,48 @@ It measures, in canvas pixels relative to the grid root (dividing by the root's 
 | --- | --- |
 | Box position and size | Each visible box (own background, border or shadow) whose left, top, width or height is not a multiple of the base unit, with the nearest grid value. |
 | Spacing | `padding`, `margin`, `gap` and `row-gap`/`column-gap` values that are not multiples of the base unit. |
-| Line-height | Computed line-heights not on the base unit; multiples of 4 reported as `baseline-4`, informational (open point 1). |
-| Text left edge | The first line's left edge (from a text range, not the box) of left-aligned text that is not on a major column, with the nearest major. Centred and right-aligned text is exempt (open point 3). |
+| Line-height | Computed line-heights not on the profile's line-height unit: 8 on a fixed canvas, the declared base on web. On web with an 8 px base, a multiple of 4 is reported as `baseline-4`, `low` (open point 1, provisional until Q1). |
+| Text left edge | Only when the profile has majors: the first line's left edge (from a text range, not the box) of start-aligned text that is not on a major position, with the nearest one. Text aligned by CSS (`center`, `right`, `end`) or centred by layout within 1 px is exempt and its parent box is measured instead (open point 3). |
 | Icons | Frames of 48 px or less with an `svg`, `img` or icon font: frame size and position on the grid and on whole pixels; the glyph inside is not measured (open point 2). |
 | Charts | In an `svg` larger than 48 px: positions and sizes of `rect`, `line` and `text`, with axis-tick positions against the majors. |
 
 Each result carries `severity` (see "Grid mode") and a `rule` name, so the report can cite it. Sub-pixel values within 0.5 px of the grid are reported as `subpixel`, low, because they come from rounding, not from a design value.
 
-**Configuration.** Snippets take no arguments today. `grid.js` and `grid-overlay.js` read one optional global, `globalThis.__fnlGrid = { root, base, major, margin }`, which the reviewer sets with a one-line evaluation before running them; reading it changes nothing. Defaults: the document root, base 8, major 64, margin 0 for web; for a slide, the root is the slide element and the margin 64. The global holds a selector and numbers only.
+**Grid profile.** The overlay and the measurement share one grid profile per captured width, so what the reviewer sees is what the snippet measures. Snippets take no arguments today; both read one optional global, `globalThis.__fnlGrid = { root, base, majors, margin }`, which the reviewer sets with a one-line evaluation before running them at each width. Reading it changes nothing, and it holds a selector and numbers only.
+
+- `root`: a selector for the grid root (the slide element, or the page's layout container).
+- `base`: the fine unit, 8 by default, 4 when the repository's tokens declare 4 (Q4).
+- `majors`: a list of x positions, in root pixels, where text may start, or `null` for no majors.
+- `margin`: the content margin, drawn as a stronger line.
+
+The reviewer resolves the profile before each run:
+
+- **Fixed canvas**: base 8, margin 64, and majors every 64 px from the margin across the content width (64, 128, ... 1216 on a 1280 px slide).
+- **Web with grid tokens**: base from the tokens, and majors resolved to the actual column start positions at that width, from the tokens' column count, column width, gutter and margin or from the layout container's computed `grid-template-columns`. A grid with gutters gives a column start list, not one period. The profile is resolved again at each breakpoint the responsive mode captures, because the columns change there.
+- **Web without grid tokens**: base from the tokens (default 8) and `majors: null`. The overlay draws no major lines and `grid.js` skips the text-edge check.
+
+Without the global, both snippets use the document root, base 8, no majors and margin 0, and say so in their output, so a missing profile never produces a major-column finding.
 
 ### 3. Grid mode in `ui-review-gate`
 
 A new mode file, `references/grid.md`, beside audit, forms, responsive and accessibility.
 
-- **When it runs:** every slide, artifact or chart with a fixed canvas; a web change when the repository's design tokens declare an 8 px base (or a 4 px base, read as such, Q4) or when the user names it. It runs with **audit** and **responsive** where those run: audit reads the existing spacing scale, and responsive runs the grid check at each width it captures.
-- **Evidence:** at each size, one capture with the grid on and one with it off, labelled as such ([visual evidence](../../skills/ui-review-gate/references/visual-evidence.md), step 3). Findings cite the grid-on capture.
+- **When it runs:** every slide, artifact or chart with a fixed canvas; a web change when the repository's design tokens declare an 8 px base (or a 4 px base, read as such, Q4) or when the user names it. It runs with **audit** and **responsive** where those run: audit reads the existing spacing scale, and responsive runs the grid check at each width it captures. Enforcer for mode selection: agent judgment, advisory.
+- **Evidence:** the delivery images that [visual evidence](../../skills/ui-review-gate/references/visual-evidence.md) requires stay required, captured as it says (native export for slides, native rendering for non-HTML artifacts), and a missing one still leaves the visual verdict **BLOCKED** (step 4). Grid evidence is extra: where the surface renders in the review browser, one capture with the grid on beside the delivery capture, labelled as such (step 3), and the `grid.js` result. Grid evidence is never required for the merge verdict. When the overlay or the snippet cannot run on a surface (a native export, a non-HTML artifact, no browser), the grid pass is `n/a` with the reason, and grid checks that could have run but did not are `unverified`. Neither blocks. Enforcer for evidence: agent judgment, advisory.
 - **Rules:** the off-grid checks above, plus the lessons below that a grid shows.
-- **Severity:** off-grid positions, sizes and gaps are `medium`; a text left edge off a major column on a fixed canvas is `medium`; `baseline-4` and `subpixel` are `low`. Nothing in grid mode is `blocking` (Q5, settled).
-- **Receipt:** the receipt line gains `grid=<on|off|n/a>`, and the counts include grid findings.
+- **Severity:** off-grid positions, sizes and gaps are `medium`; a text left edge off a major position is `medium`; `baseline-4` and `subpixel` are `low`. Nothing in grid mode is `blocking` (Q5, settled).
+- **Disposition:** `review-gate` applies its blocking rule at every severity, so grid findings go under `### Deferrable` with that reason (Q5): a grid finding alone never makes the verdict `REWORK`. This waives nothing else: a finding from another mode, or a defect a grid capture happens to show that blocks on its own terms (clipped text, overlap, broken layout), keeps its own disposition.
+- **Receipt:** the receipt line gains `grid=<on|n/a|unverified>`, and the counts include grid findings.
 
 ### 4. The grid on, then off
 
 Rule: design and review with the grid on; the owner's final look is with it off.
 
 - The designer, or the implementer, keeps the overlay on while placing and adjusting.
-- The UI reviewer opens grid-on captures for the verdict and grid-off captures for the anti-slop read.
+- The UI reviewer reads grid findings from the grid-on captures, and the verdict and the anti-slop read from the delivery captures, which are grid-off.
 - When work goes to the owner for a decision on a component, it goes one component at a time with the grid on (lesson 5). The owner's final look at the finished set is with the grid off; the gate never ships a deliverable with the overlay on.
 
-Enforcer: agent judgment, advisory. The receipt's `grid=` field records which captures were taken.
+Enforcer: agent judgment, advisory. The receipt's `grid=` field records whether grid evidence was taken.
 
 ## Review lessons (owner, 09/12/2026)
 
@@ -137,11 +156,19 @@ One pull request for code, after this spec merges.
 1. `skills/ui-review-gate/scripts/grid.js` and `scripts/grid-overlay.js`.
 2. `skills/ui-review-gate/references/grid.md` (the mode); additions to `anti-slop.md` (lessons 2, 6) and `visual-evidence.md` (lessons 3, 5 and the grid-on, grid-off captures).
 3. `skills/ui-review-gate/SKILL.md`: the mode list in "Steps", the snippet table in "Measurements" (with the overlay listed apart), the receipt line, the rule in section 4.
-4. Tests in `tests/test_ui_review_gate.py` over the fake DOM of `tests/ui_snippet_runner.js`: a fixture with on-grid and off-grid boxes, a scaled root, centred and left-aligned text, an icon frame and a `baseline-4` line-height. `grid.js` joins the read-only snippet test; `grid-overlay.js` gets its own test (adds exactly one `data-fnl-grid` element, a second run removes it, nothing else changes).
-5. Docs that describe the product: `README.md` (skill table), `skills/help/references/skills/ui-review-gate.md`, `skills/help/references/map.md`, `CHANGELOG.md` under `Unreleased`, and [ui-review-gate.md](ui-review-gate.md) "Measurements".
-6. A live run in the shared Chromium (attach over CDP, never launch) on a synthetic slide and a synthetic web page, with grid-on and grid-off captures.
+4. Tests in `tests/test_ui_review_gate.py`, with `tests/ui_snippet_runner.js` extended: today it evaluates a snippet once against a read-only fake DOM without text ranges or mutation methods, so it gains first-line text rectangles, a root scale, and the append and remove calls the overlay needs, with two evaluations in one page. Cases:
+   - on-grid and off-grid boxes, spacing values and a scaled root;
+   - text: start-aligned on and off a major; CSS-centred, layout-centred and right-aligned text, each in an on-grid and in an off-grid parent;
+   - line-heights: 20 px on a fixed canvas (off-grid), 20 px on web with an 8 px base (`baseline-4`, provisional on Q1), 20 px on web with a 4 px base (no finding);
+   - profiles: web with a 4 px base and no majors (no text-edge findings, overlay draws no major lines); a declared grid whose column starts change between two widths; no profile set (defaults, no majors);
+   - icons: an icon frame on and off the grid;
+   - overlay: one `data-fnl-grid` element added, removed on the second run, nothing else changed; `on: false` with a reason when no root is found.
 
-Review kinds for that pull request: code, security (instruction files and scripts change) and ui.
+   `grid.js` joins the read-only snippet test. The fake DOM cannot prove real rendering, so the live run in step 6 stays required.
+5. Docs that describe the product: `README.md` (skill table), `skills/help/references/skills/ui-review-gate.md`, `skills/help/references/map.md`, `CHANGELOG.md` under `Unreleased`, and [ui-review-gate.md](ui-review-gate.md) "Measurements".
+6. A live run in the shared Chromium (attach over CDP, never launch) on a synthetic slide and a synthetic web page, with grid-on and grid-off captures, and one surface where the overlay cannot run, to show the grid pass reported `n/a` without blocking.
+
+Review kinds for that pull request: code and security, from its changed files (`scripts/`, instruction Markdown and test fixtures classify as code before UI files), plus ui. Its router marker carries `add=ui` unless the changed-file floor `merge_check.py --kinds` prints already includes ui.
 
 ## Open questions for the owner
 
@@ -149,7 +176,7 @@ Q2 to Q8 are settled (see "Settled decisions"); their rows stay here for the rec
 
 | # | Question | Recommended |
 | --- | --- | --- |
-| Q1 (pending) | Line-heights: allow multiples of 4 for web body text (as Material, spec.fm, Carbon and Tailwind's defaults do), and keep multiples of 8 on slides and fixed canvases? | Yes: 4 on web text as informational `baseline-4`, 8 on fixed canvases. |
+| Q1 (pending) | Line-heights: allow multiples of 4 for web body text on an 8 px base (as Material, spec.fm, Carbon and Tailwind's defaults do), and keep multiples of 8 on slides and fixed canvases? | Yes: 4 on web text as `baseline-4`, `low`; 8 on fixed canvases; a declared 4 px base measures everything on 4. |
 | Q2 (settled 09/12/2026) | Major columns on responsive web: use the product's own layout grid when its tokens declare one, and otherwise skip the major-column check (fine grid only)? Or always 64 px from the content edge? | The product's grid, else skip. A 64 px major on a scaling web layout would flag correct pages. |
 | Q3 (settled 09/12/2026) | May the overlay snippet add and remove one `data-fnl-grid` element in the review tab, as a narrow exception to "no change to the DOM"? | Yes, listed apart from the read-only snippets, with its own test. The alternative (drawing the grid onto the captured image) needs an image library the plugin does not ship. |
 | Q4 (settled 09/12/2026) | Web products on a 4 px spacing scale (Tailwind's default step): measure them on 4 when their tokens say 4, or always on 8? | Read the repository's base; default 8. |
