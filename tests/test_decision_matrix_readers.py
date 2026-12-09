@@ -255,7 +255,8 @@ class LedgerCli(unittest.TestCase):
                               check=True).stdout.strip()
 
     def repo(self, commits):
-        repo = Path(self.dir.name) / "repo"
+        # The git metadata reader refuses a symlink in the path (macOS `/var` and `/tmp` are links): use the real path.
+        repo = Path(self.dir.name).resolve() / "repo"
         repo.mkdir()
         self.git(repo, "init", "-q")
         heads = []
