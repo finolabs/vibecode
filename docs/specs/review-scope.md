@@ -26,8 +26,8 @@ Owner decision, 09/12/2026: diagrams are redesigned against the repository all a
 ### B1. Rule
 
 1. **Feature pull requests leave diagrams alone.** A pull request that changes what a diagram shows leaves `docs/diagrams/` unchanged and adds one row to the release record's drift review: the diagram, and what in it no longer matches. Its review kinds then follow its own files, so it needs no UI review for a diagram.
-2. **One diagram pull request per release.** Before the release tag, one pull request redesigns every diagram the drift review lists, against the repository at that time, and nothing else apart from the alt text and links that describe those diagrams. It needs the kinds its files need today: docs and UI for diagram sources (`merge_check.py`).
-3. **One UI review, done once.** That pull request's UI review covers every redesigned diagram in one pass. A base merge into it that conflicts outside `CHANGELOG.md` still needs new reviews under today's carry rule; since it changes only diagrams and their descriptions, such conflicts should be rare.
+2. **One diagram pull request per release.** Before the release tag, one pull request redesigns every diagram the drift review lists, against the repository at that time, and nothing else apart from the published renders of those diagrams (the `assets/*.png` pairs that `README.md` embeds) and the alt text and links that describe them. It needs the kinds its files need today: docs and UI for diagram sources (`merge_check.py`).
+3. **One UI review, done once.** That pull request's UI review covers every redesigned diagram and its published renders in one pass. A base merge into it that conflicts outside `CHANGELOG.md` still needs new reviews under today's carry rule; since it changes only diagrams and their descriptions, such conflicts should be rare.
 4. **The release waits for it.** The release gate in `versioning` lists an open drift row for a diagram as not done until the diagram pull request has merged or the owner defers the row.
 
 ### B2. Enforcer
@@ -38,7 +38,7 @@ Owner decision, 09/12/2026: diagrams are redesigned against the repository all a
 ### B3. Acceptance
 
 - **Feature pull request.** A pull request changing a skill a diagram shows, with a drift row and no diagram edit: `merge_check.py --kinds` prints no `ui`.
-- **Diagram pull request.** The 0.4.0 diagram pull request changes only `docs/diagrams/` and the alt text and links that describe them, closes every drift row it lists, and merges with one docs and one UI review.
+- **Diagram pull request.** The 0.4.0 diagram pull request changes only `docs/diagrams/`, the published renders of the diagrams it redesigns and the alt text and links that describe them; each light and dark render it embeds in `README.md` is regenerated from the reviewed source at its head, and the UI review checks each pair against its source; it closes every drift row it lists and merges with one docs and one UI review.
 
 ## C. One pull request per spec
 
@@ -61,9 +61,11 @@ Owner decision, 09/12/2026: the unit of one branch and one pull request comes fr
 ### C1. Rule
 
 1. **An integration branch per spec.** When work on a spec starts, the coordinator creates one branch from `main` for it and opens its pull request as a draft at once, so CI runs while the work goes on.
-2. **Tasks on sub-branches.** Each parallel task runs in its own worktree on a sub-branch cut from the integration branch, because two agents cannot share one working tree. When a task passes its own tests and `checks`, the coordinator merges its sub-branch into the integration branch locally. No pull request and no review per task. The ledger still binds each task's commits to the family that wrote them.
+2. **Tasks on sub-branches.** Each parallel task runs in its own worktree on a sub-branch cut from the integration branch, because two agents cannot share one working tree. When a task passes its own tests and `checks`, its sub-branch is merged into the integration branch locally. No pull request and no review per task. The ledger still binds each task's commits to the family that wrote them.
 3. **One review, when ready.** The pull request is marked ready only when every task of the spec has landed on the integration branch. Reviews run on ready pull requests only, never on drafts. Fixes are new commits on the same branch; later rounds follow [review rounds](review-rounds.md).
+   Inside a draft, each user story passes only its own `checks` and tests before the next story starts; there is no per-story review, posted or internal (owner decision, 09/12/2026). For work under part C this supersedes the per-story review gate in [review-gate](../../skills/review-gate/SKILL.md) and [coordinator-sessions.md](../../skills/delegate/references/coordinator-sessions.md); the code pull request for part C updates both.
 4. **One writing family per branch.** Every task of one integration branch is written by one model family, so another family can review it independently. A branch that two families wrote needs a third family or a higher model to review it (the "Independence" rule in `CLAUDE.md`).
+4a. **Who integrates and binds.** The draft seed and every local integration merge, conflict resolutions included, are made by the writing family: by the coordinator when it is of that family, else by a run of that family. Each integration head is bound with `ledger.py bind-head` to that family, so a merge commit never adds another author family.
 5. **Few base merges.** The coordinator merges `main` into the integration branch once, right before the pull request is marked ready, and again only when a merge conflict or a failing check needs it.
 6. **Follow-ups join the open pull request.** A deferred finding or follow-up in the same area goes into the open integration branch of that area, not a new pull request.
 7. **Size.** A pull request that would pass `PR size limit` changed lines (a new setting under `## Reviews`, default 1,500, owner question Q6) is split by pillar, not by task. The review brief lists the commits by task so the reviewer can read them in order.
@@ -71,9 +73,10 @@ Owner decision, 09/12/2026: the unit of one branch and one pull request comes fr
 
 ### C2. Enforcer
 
-- Rules 1, 2, 5, 6 and 7 are advisory (agent judgment), carried by `delegate` (dispatch from the integration branch, local integration), `commit-messages` "Branches" and `handoff`.
+- Rules 1, 2, 4a, 5, 6 and 7 and the no-per-story-review part of rule 3 are advisory (agent judgment), carried by `delegate` (dispatch from the integration branch, local integration), `commit-messages` "Branches" and `handoff`.
 - Rule 3: `review_route.py` routes no review for a draft pull request (new); GitHub itself refuses to merge a draft.
-- Rule 4: `review_route.py` and `merge_check.py` already compute author families from the ledger's bindings.
+- Rule 4: `review_route.py` and `merge_check.py` already compute author families from the ledger's bindings, and refuse an unbound head; they stay the enforcer of bindings and reviewer eligibility.
+- Marking a pull request ready only when every task has landed is advisory (agent judgment), carried by `delegate` and `review-gate`; only the draft refusal is scripted.
 - Rule 8 is the `CLAUDE.md` text in part F.
 
 ### C3. Acceptance
@@ -81,6 +84,8 @@ Owner decision, 09/12/2026: the unit of one branch and one pull request comes fr
 - **Draft.** `review_route.py --pr <n>` on a draft pull request routes nothing and says why.
 - **Two tasks, one pull request.** Two tasks by one family, integrated locally, give one pull request whose author families are that family alone.
 - **Two families.** A task by a second family on the same branch makes `review_route.py` route away from both.
+- **Non-fast-forward integration.** Two parallel tasks by one family, the second merged with a merge commit (a conflict resolved in it), with that head bound to the same family: the author families stay that family alone. The same merge left unbound blocks routing.
+- **Two stories in one draft.** Story A passes its tests, story B starts without a review, both land, and the first review runs when the pull request is ready.
 
 ## D. Owner exceptions instead of host edits
 
@@ -91,20 +96,22 @@ On 09/12/2026 two coordinators hit this. One edited `host.md` for two UI reviews
 ### D1. Rule
 
 1. **Two choices only.** When `review_route.py` finds no independent reviewer with quota for a kind (another family out of quota, or the same-family rule), the coordinator asks the owner one question with two answers: wait until a named time (the earliest quota reset it can read), or grant an exception for this pull request. It does not offer to edit `host.md`, the assignment matrix or any other shared setting.
-2. **The exception is one comment.** The owner grants it with one comment on the pull request whose first line is `<!-- fnl-exception kind=<kind> head=<sha> reviewer=<family> -->`, posted from the owner's own account. It covers that kind, that head and that reviewer family only.
+2. **The exception is one comment.** The owner grants it with one comment on the pull request whose first line is `<!-- fnl-exception kind=<kind> head=<sha> reviewer=<family> -->`, posted from the owner's own account; a comment by any other account, another admin included, is not an exception (owner decision, 09/12/2026). It covers that kind, that head and that reviewer family only. While Q7 is open, the named family must not be an author family of the pull request; an exception that names one is refused.
 3. **Routing and the ledger accept it.** `review_route.py --pr <n>` reads the exception and routes that kind to the named family. `ledger.py start` accepts that family for that pull request, kind and head, and records the exception comment's id.
 4. **It never counts as independent.** The review marker's second line names the exception: `Reviewer: <family> model=<id> exception=<comment-id>`. `merge_check.py` counts the review as an owner exception, prints a line saying so, and never as an independent review; under auto-merge it prints `AUTO-MERGE NO` for that pull request, so the owner merges it by hand.
-5. **A new head needs a new exception,** unless the review carries under today's carry rule.
+5. **Bound to its head.** An exception covers only the head it names (owner decision, 09/12/2026). Review carry never extends it: after any new commit, a clean base merge included, a review made under it no longer counts until the owner comments a new exception for the new head.
 
 ### D2. Enforcer
 
-`review_route.py`, `ledger.py` and `merge_check.py` (script), reading only comments whose author is the repository owner or an admin. Rule 1 is advisory (agent judgment).
+`review_route.py`, `ledger.py` and `merge_check.py` (script), reading only comments whose author is the repository owner's own account. Rule 1 is advisory (agent judgment).
 
 ### D3. Acceptance
 
 - **No exception.** The route refuses an out-of-route reviewer, as today.
 - **Exception at the head.** The route and the ledger accept the named family for that kind; `merge_check.py` prints the exception line and `AUTO-MERGE NO`.
-- **Exception at an older head, or by another account.** Ignored.
+- **Clean base merge after an exception.** A base merge that review carry would accept follows an exception-backed approval: `merge_check.py` does not count that approval at the new head until a new exception names it.
+- **Exception at an older head, or by another account.** Ignored; an exception by an admin who is not the owner is ignored.
+- **Author family while Q7 is open.** An exception naming an author family is refused by the route and the ledger.
 
 ## E. A generated review brief
 
@@ -166,7 +173,7 @@ The coordinator adds one paragraph of its own: what the pull request changes and
 
 Three additions. In "Docs that describe the product", the list loses "and the `docs/diagrams/` sources", and this sentence follows the list:
 
-> The `docs/diagrams/` sources are the exception (owner decision, 09/12/2026; design in `docs/specs/review-scope.md`): a pull request that changes what a diagram shows leaves the diagram unchanged and records the drift in the release record's drift review, and one pull request per release redesigns every diagram that drifted, against the repository at that time, with its own docs and UI reviews, before the release is tagged (enforcer: review gate and agent judgment, advisory).
+> The `docs/diagrams/` sources are the exception (owner decision, 09/12/2026; design in `docs/specs/review-scope.md`): a pull request that changes what a diagram shows leaves the diagram unchanged and records the drift in the release record's drift review, and one pull request per release redesigns every diagram that drifted, against the repository at that time, together with the published renders the README embeds, with its own docs and UI reviews, before the release is tagged (enforcer: review gate and agent judgment, advisory).
 
 In "Reviews", after the first paragraph:
 
@@ -174,7 +181,7 @@ In "Reviews", after the first paragraph:
 
 In "Reviews", after "Independence":
 
-> Owner exceptions (owner decision, 09/12/2026; design in `docs/specs/review-scope.md` part D): when no independent reviewer with quota exists for a kind, the coordinator asks the owner to wait until a named time or to grant an exception for that pull request, and never proposes editing the host config to get around the route. An exception is one comment by the owner naming the kind, the head and the reviewer family; it lets routing and the ledger accept that family for that head only, and a review made under it never counts as independent and never auto-merges (enforcer: `review_route.py`, `ledger.py`, `merge_check.py`).
+> Owner exceptions (owner decision, 09/12/2026; design in `docs/specs/review-scope.md` part D): when no independent reviewer with quota exists for a kind, the coordinator asks the owner to wait until a named time or to grant an exception for that pull request, and never proposes editing the host config to get around the route. An exception is one comment from the owner's own account naming the kind, the head and the reviewer family (no other account, and while the same-family question is open, no author family); it lets routing and the ledger accept that family for that head only, review carry never extends it, and a review made under it never counts as independent and never auto-merges (enforcer: `review_route.py`, `ledger.py`, `merge_check.py`).
 
 ## G. Open questions for the owner
 
