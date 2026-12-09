@@ -83,7 +83,7 @@ Each result carries `severity` (see "Grid mode") and a `rule` name, so the repor
 A new mode file, `references/grid.md`, beside audit, forms, responsive and accessibility.
 
 - **When it runs:** every slide, artifact or chart with a fixed canvas; a web change when the repository's design tokens declare an 8 px base (or a 4 px base, read as such, Q4) or when the user names it. It runs with **audit** and **responsive** where those run: audit reads the existing spacing scale, and responsive runs the grid check at each width it captures.
-- **Evidence:** at each size, one capture with the grid on and one with it off, labelled as such (`visual-evidence.md` "Label and open"). Findings cite the grid-on capture.
+- **Evidence:** at each size, one capture with the grid on and one with it off, labelled as such ([visual evidence](../../skills/ui-review-gate/references/visual-evidence.md), step 3). Findings cite the grid-on capture.
 - **Rules:** the off-grid checks above, plus the lessons below that a grid shows.
 - **Severity:** off-grid positions, sizes and gaps are `medium`; a text left edge off a major column on a fixed canvas is `medium`; `baseline-4` and `subpixel` are `low`. Nothing in grid mode is `blocking` unless the owner decides otherwise (Q5).
 - **Receipt:** the receipt line gains `grid=<on|off|n/a>`, and the counts include grid findings.
@@ -100,7 +100,7 @@ Enforcer: agent judgment, advisory. The receipt's `grid=` field records which ca
 
 ## Review lessons (owner, 09/12/2026)
 
-Each lesson becomes a candidate rule, with the file it lands in and its enforcer, as `CLAUDE.md` "Conventions" requires.
+Each lesson becomes a candidate rule, with the file it lands in and its enforcer, as the root [CLAUDE.md](../../CLAUDE.md) "Conventions" requires.
 
 | # | Lesson | Rule | Lands in | Enforcer |
 | --- | --- | --- | --- | --- |
@@ -121,7 +121,7 @@ One pull request for code, after this spec merges.
 2. `skills/ui-review-gate/references/grid.md` (the mode); additions to `anti-slop.md` (lessons 2, 6) and `visual-evidence.md` (lessons 3, 5 and the grid-on, grid-off captures).
 3. `skills/ui-review-gate/SKILL.md`: the mode list in "Steps", the snippet table in "Measurements" (with the overlay listed apart), the receipt line, the rule in section 4.
 4. Tests in `tests/test_ui_review_gate.py` over the fake DOM of `tests/ui_snippet_runner.js`: a fixture with on-grid and off-grid boxes, a scaled root, centred and left-aligned text, an icon frame and a `baseline-4` line-height. `grid.js` joins the read-only snippet test; `grid-overlay.js` gets its own test (adds exactly one `data-fnl-grid` element, a second run removes it, nothing else changes).
-5. Docs that describe the product: `README.md` (skill table), `skills/help/references/skills/ui-review-gate.md`, `skills/help/references/map.md`, `CHANGELOG.md` under `Unreleased`, and `docs/specs/ui-review-gate.md` "Measurements".
+5. Docs that describe the product: `README.md` (skill table), `skills/help/references/skills/ui-review-gate.md`, `skills/help/references/map.md`, `CHANGELOG.md` under `Unreleased`, and [ui-review-gate.md](ui-review-gate.md) "Measurements".
 6. A live run in the shared Chromium (attach over CDP, never launch) on a synthetic slide and a synthetic web page, with grid-on and grid-off captures.
 
 Review kinds for that pull request: code, security (instruction files and scripts change) and ui.
