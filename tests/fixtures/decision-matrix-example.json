@@ -1,0 +1,121 @@
+{
+  "schema": 1,
+  "consent": "2026-12-07",
+  "source": { "legacy_digest": null, "converted": null },
+  "installs": { "claude": { "levels": [1, 5] }, "codex": { "levels": [1, 5] }, "antigravity": { "levels": [1, 5] } },
+  "pools": {},
+  "modifiers": { "ui": { "claude": { "from": "claude-sonnet-5-5", "to": "claude-opus-5-5" }, "levels": "1-5" } },
+  "rows": {
+    "implement.mechanical": {
+      "1-2": [ { "install": "claude", "model": "claude-sonnet-5-5", "effort": "medium" },
+               { "install": "codex", "model": "gpt-6.1-terra", "effort": "low" } ],
+      "3":   [ { "install": "claude", "model": "claude-sonnet-5-5", "effort": "medium" },
+               { "install": "codex", "model": "gpt-6.1-terra", "effort": "medium" } ],
+      "4":   [ { "install": "claude", "model": "claude-sonnet-5-5", "effort": "medium" },
+               { "install": "codex", "model": "gpt-6.2-sol", "effort": "medium" } ],
+      "5":   { "plan": true,
+               "run": [ { "install": "claude", "model": "claude-sonnet-5-5", "effort": "medium" },
+                        { "install": "codex", "model": "gpt-6.2-sol", "effort": "medium" } ] }
+    },
+    "implement.feature": {
+      "1-2": [ { "install": "claude", "model": "claude-sonnet-5-5", "effort": "medium" },
+               { "install": "codex", "model": "gpt-6.1-terra", "effort": "medium" } ],
+      "3":   [ { "install": "claude", "model": "claude-opus-5-5", "effort": "medium" },
+               { "install": "codex", "model": "gpt-6.2-sol", "effort": "medium" } ],
+      "4":   [ { "install": "claude", "model": "claude-opus-5-5", "effort": "medium" },
+               { "install": "codex", "model": "gpt-6.2-astra", "effort": "medium" } ],
+      "5":   { "plan": true,
+               "run": [ { "install": "claude", "model": "claude-opus-5-5", "effort": "medium" },
+                        { "install": "codex", "model": "gpt-6.2-astra", "effort": "medium" } ] }
+    },
+    "implement.fix": {
+      "1-2": [ { "install": "claude", "model": "claude-sonnet-5-5", "effort": "medium" },
+               { "install": "codex", "model": "gpt-6.2-sol", "effort": "medium" } ],
+      "3":   [ { "install": "claude", "model": "claude-opus-5-5", "effort": "medium" },
+               { "install": "codex", "model": "gpt-6.2-sol", "effort": "medium" } ],
+      "4":   [ { "install": "claude", "model": "claude-opus-5-5", "effort": "high" },
+               { "install": "codex", "model": "gpt-6.2-astra", "effort": "medium" } ],
+      "5":   { "plan": true,
+               "run": [ { "install": "claude", "model": "claude-opus-5-5", "effort": "high" },
+                        { "install": "codex", "model": "gpt-6.2-astra", "effort": "medium" } ] }
+    },
+    "implement.migrate": {
+      "1-2": [ { "install": "claude", "model": "claude-sonnet-5-5", "effort": "medium" },
+               { "install": "codex", "model": "gpt-6.1-terra", "effort": "medium" } ],
+      "3":   [ { "install": "claude", "model": "claude-sonnet-5-5", "effort": "medium" },
+               { "install": "codex", "model": "gpt-6.2-sol", "effort": "medium" } ],
+      "4-5": { "plan": true,
+               "run": [ { "install": "claude", "model": "claude-sonnet-5-5", "effort": "medium" },
+                        { "install": "codex", "model": "gpt-6.2-sol", "effort": "medium" } ] }
+    },
+    "implement.design": {
+      "1-2": { "as": "implement.feature" },
+      "3":   [ { "install": "claude", "model": "claude-opus-5-5", "effort": "medium" },
+               { "install": "codex", "model": "gpt-6.2-astra", "effort": "medium" } ],
+      "4":   [ { "install": "claude", "model": "claude-opus-5-5", "effort": "high" },
+               { "install": "codex", "model": "gpt-6.2-astra", "effort": "medium" } ],
+      "5":   { "plan": true, "advisor": true,
+               "run": [ { "install": "claude", "model": "claude-opus-5-5", "effort": "medium" },
+                        { "install": "codex", "model": "gpt-6.2-astra", "effort": "medium" } ] }
+    },
+    "plan": {
+      "1-3": [ { "install": "claude", "model": "claude-opus-5-5", "effort": "medium" },
+               { "install": "codex", "model": "gpt-6.2-sol", "effort": "medium" } ],
+      "4-5": [ { "install": "claude", "model": "claude-opus-5-5", "effort": "high" },
+               { "install": "codex", "model": "gpt-6.2-astra", "effort": "medium" } ]
+    },
+    "review.code": {
+      "1-3": [ { "install": "codex", "model": "gpt-6.2-sol", "effort": "medium" },
+               { "install": "antigravity", "model": "gemini-4-neon", "effort": "medium" },
+               { "install": "claude", "model": "claude-opus-5-5", "effort": "medium" } ],
+      "4-5": [ { "install": "codex", "model": "gpt-6.2-astra", "effort": "medium" },
+               { "install": "antigravity", "model": "gemini-4-neon", "effort": "medium" },
+               { "install": "claude", "model": "claude-opus-5-5", "effort": "medium" } ]
+    },
+    "review.security": {
+      "1-3": [ { "install": "codex", "model": "gpt-6.2-sol", "effort": "medium" },
+               { "install": "antigravity", "model": "gemini-4-neon", "effort": "medium" },
+               { "install": "claude", "model": "claude-opus-5-5", "effort": "medium" } ],
+      "4-5": [ { "install": "codex", "model": "gpt-6.2-astra", "effort": "medium" },
+               { "install": "antigravity", "model": "gemini-4-neon", "effort": "medium" },
+               { "install": "claude", "model": "claude-opus-5-5", "effort": "medium" } ]
+    },
+    "review.docs": {
+      "1-5": [ { "install": "codex", "model": "gpt-6.2-sol", "effort": "medium" },
+               { "install": "claude", "model": "claude-sonnet-5-5", "effort": "medium" } ]
+    },
+    "review.ui": {
+      "1-5": [ { "install": "antigravity", "model": "gemini-4-carbon", "effort": "medium" },
+               { "install": "claude", "model": "claude-opus-5-5", "effort": "medium" } ]
+    },
+    "advisor": {
+      "1-5": [ { "install": "codex", "model": "gpt-6.2-astra", "effort": "medium" },
+               { "install": "claude", "model": "claude-opus-5-5", "effort": "medium" } ]
+    },
+    "advisor.goal": {
+      "1-5": [ { "install": "codex", "model": "gpt-6.2-astra", "effort": "medium" },
+               { "install": "claude", "model": "claude-opus-5-5", "effort": "medium" } ]
+    },
+    "advisor.choose": {
+      "1-5": [ { "install": "codex", "model": "gpt-6.2-sol", "effort": "medium" },
+               { "install": "antigravity", "model": "gemini-4-neon", "effort": "medium" },
+               { "install": "claude", "model": "claude-opus-5-5", "effort": "medium" } ]
+    },
+    "committee": {
+      "all": { "coordinator": { "claude": { "install": "claude", "model": "claude-opus-5-5", "effort": "medium" },
+                                "codex": { "install": "codex", "model": "gpt-6.2-astra", "effort": "medium" },
+                                "antigravity": { "install": "antigravity", "model": "gemini-4-neon", "effort": "medium" } },
+               "seats": [ { "install": "codex", "model": "gpt-6.2-astra", "effort": "medium" },
+                          { "install": "claude", "model": "claude-opus-5-5", "effort": "medium" },
+                          { "install": "antigravity", "model": "gemini-4-neon", "effort": "medium" } ] }
+    },
+    "mechanical": {
+      "1-4": [ { "install": "codex", "model": "gpt-6.1-terra", "effort": "low" },
+               { "install": "claude", "model": "claude-haiku-5-5", "effort": "low" } ]
+    },
+    "image": {
+      "all": [ { "install": "codex", "model": "default", "effort": "medium" },
+               { "install": "antigravity", "model": "app", "effort": "app" } ]
+    }
+  }
+}

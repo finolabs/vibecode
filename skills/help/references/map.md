@@ -135,6 +135,8 @@ Paths below are relative to the full plugin root. There are three agent definiti
 | `scripts/context_snapshot.py` | Records/reads Claude Code or Antigravity status-line context counts, probes Claude Code or Codex on request through the confirmed program, and feeds the steward. |
 | `scripts/context_steward.py` | Applies the deterministic action table to supplied counts, threshold and boundary; never compacts. |
 | `scripts/data_root.py` | Resolves account-owned canonical storage and checks safe paths; environment overrides cannot select trusted state. |
+| `scripts/decision_matrix.py` | The decision matrix resolver (Pillar A, dark: no consumer calls it yet): checks the user's `decision-matrix.json` (one refusal class per defect), resolves who runs a kind of work at a level from it or from the legacy assignment matrix, with the retry sequence and choose mode; reads files only, starts no process. Copies in `delegate` and `review-gate`. |
+| `scripts/matrix_defaults.json` | The resolver's built-in default matrix and model catalog, equal to `run_choice.py`'s table and `review_route.py`'s model ranks (a test keeps them equal). |
 | `scripts/delegate_env.py` | Checks the dispatch id, agent, install and applicable model before launching with approved environment names. HOME remains reachable. On child exit it appends one `ended` ledger line with the id, time and numeric exit or `load_guard`. |
 | `scripts/fnl_metrics.py` | Shared consent, metadata schema, storage, retention and event helpers. |
 | `scripts/git_metadata.py` | Reads bounded local Git metadata without starting Git. |
