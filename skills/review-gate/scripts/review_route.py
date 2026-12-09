@@ -764,22 +764,17 @@ def review_states(text, lines, kind, level=None, current=None, configured=None, 
                             configured=configured.get(entry.quota)))
         return {family: min(found[family], key=quota_probe.STATES.index) if family in found else "out"
                 for family in ORDER}
-    matrix = am.parse(text)
-    entries = matrix.agents if config.usable(matrix) else {}
+    lined = dm.legacy_review_installs(text, kind, level)
     states = {}
     for family in ORDER:
-        if family == "antigravity" and "antigravity" in entries:
-            found = [model_state(lines, family, option.model, current, configured=configured.get(family))
-                     for option in dm.legacy_options("antigravity", entries["antigravity"], kind, level)]
-            states[family] = min(found, key=quota_probe.STATES.index)
-        elif family in ("claude", "codex") and any(config.family_of(a) == family for a in entries):
-            # With a matrix in force a Claude or Codex family reviews only through its own matrix lines that fit the
+        if family in lined:
+            # With a matrix in force a family reviews only through its own matrix lines the resolver lists for the
             # level: none fits, it is out; else it is the best state of those installs (an unassigned default install
             # never makes the family available). Codex-installs review round 3.
-            fit = [agent for agent, entry in entries.items() if config.family_of(agent) == family
-                   and (level is None or entry["levels"][0] <= level <= entry["levels"][1])]
-            found = [model_state(lines, family, None, current, labels=install_labels(agent),
-                                 configured=configured.get(family)) for agent in fit]
+            found = [model_state(lines, family, model, current, configured=configured.get(family)) if model is not None
+                     or family == "antigravity" else
+                     model_state(lines, family, None, current, labels=install_labels(install),
+                                 configured=configured.get(family)) for install, model in lined[family]]
             states[family] = min(found, key=quota_probe.STATES.index) if found else "out"
         else:
             states[family] = model_state(lines, family, None, current, configured=configured.get(family))

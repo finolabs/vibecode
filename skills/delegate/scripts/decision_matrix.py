@@ -443,6 +443,25 @@ def legacy_runs(text, lines, kind, level, work_type=None, dispatcher=None, retry
     return found
 
 
+def legacy_review_installs(text, kind, level=None):
+    """The legacy reader's review installs per family for `review_route.review_states` (part J1, line levels kept,
+    decision B11): {family: [(install, model or None)]}. Antigravity's line gives each model its options offer for
+    `kind` at `level`; a Claude or Codex family gives its lines that fit the level (all lines without one), judged on
+    the install, so a family whose lines none fit is listed with none; any other family is absent."""
+    matrix = am.parse(text)
+    entries = matrix.agents if config.usable(matrix) else {}
+    found = {}
+    if "antigravity" in entries:
+        found["antigravity"] = [("antigravity", option.model)
+                                for option in legacy_options("antigravity", entries["antigravity"], kind, level)]
+    for family in ("claude", "codex"):
+        lines = [agent for agent in entries if family_of(agent) == family]
+        if lines:
+            found[family] = [(agent, None) for agent in lines
+                             if level is None or entries[agent]["levels"][0] <= level <= entries[agent]["levels"][1]]
+    return found
+
+
 class Entry:
     """One printed candidate: the tuple, where it came from and the fields of part E8."""
 
