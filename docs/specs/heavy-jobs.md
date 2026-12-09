@@ -27,10 +27,11 @@ Two gaps caused it:
 - **Light slots (owner, 2026-12-09, replacing the 2026-12-08 rule that every manual test run serialises on the
   machine-wide lock):** tests still run only through the wrapper, at most two modules per command; only the
   serialisation of light runs changes. A command is heavy when the part B patterns mark it heavy (the gate's own
-  matcher in `heavy_gate_hook.py`, copied unchanged into the `delegate` and `checks` script folders; an unreadable
-  pattern list uses the built-in list); every other command is light. Heavy runs keep the exclusive lock and every gate.
+  matcher in `heavy_gate_hook.py`, copied unchanged into the `delegate` and `checks` script folders; with no host config or no `Heavy command:`
+  line it uses the built-in list, and a `Heavy command:` line that is empty or that `shlex` cannot split makes every
+  command heavy, so an unreadable user list fails closed); every other command is light. Heavy runs keep the exclusive lock and every gate.
   Up to `Light slots` light runs (default 3, accepted 1 to 6) share the machine; each starts only at a one-minute load
-  at or below `Light load` (default 15, any positive number) with the memory gates of its tier, and never while a heavy
+  at or below `Light load` (default 15, any positive number), never above `Load limit`, with the memory gates of its tier, and never while a heavy
   job holds the lock or waits for it. A waiting heavy job blocks every new light start, waits for the running light
   runs to drain and then starts alone. Both values are optional lines under `## Heavy jobs`; an invalid or
   out-of-range value uses the default. The artificial-load refusal stays first for both classes.
@@ -95,7 +96,7 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   names the holder's label and age when known. Load and memory come from `os.getloadavg()` and `vm_stat`, run once per
   poll as fixed argv with no shell; on a platform without `vm_stat` only load is checked and `status` says so. The
   memory gates above add `sysctl -n kern.memorystatus_vm_pressure_level` and the `vm_stat` Swapouts count to each poll.
-  A light run checks `Light load` instead of `Load limit`, and waits while a heavy job holds or waits for the lock or
+  A light run checks the lower of `Light load` and `Load limit` instead of `Load limit` alone, and waits while a heavy job holds or waits for the lock or
   every light slot is taken; at the cap it exits 75 the same way, naming the gate that held it.
 - Light slots (mechanism, 2026-12-09; kernel locks only, so a killed process leaves nothing to clean up): a heavy run
   holds an exclusive `flock` on a separate intent file from its first poll until it starts, then takes the main lock

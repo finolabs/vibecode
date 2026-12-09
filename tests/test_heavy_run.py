@@ -810,6 +810,17 @@ class LightSlotTest(HeavyRunBase):
         self.load = 6.0
         self.assertTrue(self.light()[2].startswith('no test ran: load 6.0 is above 5.0'))
 
+    def test_light_load_never_exceeds_the_load_limit(self):
+        config = self.root / 'host.md'
+        config.write_text('## Heavy jobs\n- Load limit: 10\n- Light load: 15\n')
+        config.chmod(0o600)
+        self.load = 12.0
+        code, _, err = self.light()
+        self.assertEqual(code, 75)
+        self.assertTrue(err.startswith('no test ran: load 12.0 is above 10.0'), err)
+        self.load = 10.0
+        self.assertEqual(self.light()[0], 0)
+
     def test_classification_uses_the_gate_patterns_else_the_built_in_list(self):
         with mock.patch.object(heavy, 'heavy_command', HEAVY_COMMAND):
             for argv, expected in ((['python3', '-m', 'unittest', 'tests.a', 'tests.b'], False),
@@ -824,8 +835,22 @@ class LightSlotTest(HeavyRunBase):
             config.chmod(0o600)
             self.assertTrue(heavy.heavy_command(['make', 'e2e', '--fast']))
             self.assertFalse(heavy.heavy_command(['docker', 'compose', 'up']))  # patterns replace the built-in list
-            config.write_text('## Heavy jobs\n- Heavy command: "unclosed\n')
-            self.assertTrue(heavy.heavy_command(['docker', 'compose', 'up']))
+            # An unreadable user pattern list fails closed: every command is heavy, the user's own pattern included.
+            for line in ('- Heavy command: "unclosed', '- Heavy command:', '- Heavy command: pnpm test:e2e\n- Heavy command: \'x'):
+                with self.subTest(line=line):
+                    config.write_text('## Heavy jobs\n%s\n' % line)
+                    for argv in (['docker', 'compose', 'up'], ['pnpm', 'test:e2e'], ['python3', '-m', 'unittest', 'tests.a']):
+                        self.assertTrue(heavy.heavy_command(argv), argv)
+            # No `Heavy command:` line in the section, or one only outside it, or no host config: the built-in list.
+            for text in ('## Heavy jobs\n- Light slots: 2\n', '## Other\n- Heavy command: "unclosed\n## Heavy jobs\n', None):
+                with self.subTest(text=text):
+                    if text is None:
+                        config.unlink()
+                    else:
+                        config.write_text(text)
+                    self.assertFalse(heavy.heavy_command(['python3', '-m', 'unittest', 'tests.a']))
+                    self.assertFalse(heavy.heavy_command(['pnpm', 'test:e2e']))
+                    self.assertTrue(heavy.heavy_command(['docker', 'compose', 'up']))
 
     def test_status_shows_light_slots_and_a_waiting_heavy_job(self):
         import fcntl
@@ -881,6 +906,70 @@ def routed_run(vm, pressure=None, memsize='17179869184\n', error=None):
             return subprocess.CompletedProcess(argv, 0, memsize, '')
         return subprocess.CompletedProcess(argv, 0, vm, '')
     return run
+
+
+class TimerTest(HeavyRunBase):
+    """The maximum run time counts from the command's start; the wait before it has its own cap. Fake clock, no sleeps."""
+
+    def setUp(self):
+        super().setUp()
+        self.now = 0.0
+        self.load = 30.0  # above the default Load limit 25, so the wrapper waits
+        self.ready_at = None  # fake time when the load drops
+        self.started = self.killed = None
+        self.run_for = None
+
+        def sleep(seconds):
+            self.now += seconds
+            if self.ready_at is not None and self.now >= self.ready_at:
+                self.load = 1.0
+
+        clock = types.SimpleNamespace(monotonic=lambda: self.now, sleep=sleep, time=time.time)
+        for target, name, value in ((heavy, 'time', clock), (heavy, 'group_alive', lambda group: False),
+                                    (heavy.signal, 'signal', lambda *a: None), (heavy.os, 'killpg', self.kill)):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        child = mock.Mock(pid=4242)
+        child.poll.side_effect = lambda: 0 if self.killed is not None or self.now >= self.started + self.run_for else None
+        start = mock.patch.object(heavy.subprocess, 'Popen', side_effect=self.popen(child))
+        self.start = start.start()
+        self.addCleanup(start.stop)
+
+    def popen(self, child):
+        def start(*_args, **_kwargs):
+            self.started = self.now
+            return child
+        return start
+
+    def kill(self, group, number):
+        if self.killed is None:
+            self.killed = self.now
+
+    def timed(self, wait, max_seconds):
+        return self.run_cli('run', '--wait-seconds', wait, '--max-seconds', max_seconds, '--', 'make', 'build', poll='5')
+
+    def test_the_wait_does_not_count_toward_the_maximum_run_time(self):
+        self.ready_at, self.run_for = 50.0, 50.0
+        code, _, err = self.timed('100', '60')  # 50 s waiting plus 50 s running is past 60 s in all
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.started, 50.0)
+        self.assertIsNone(self.killed)
+
+    def test_the_maximum_run_time_counts_from_the_start_after_admission(self):
+        self.ready_at, self.run_for = 50.0, 1000.0
+        code, _, err = self.timed('100', '60')
+        self.assertEqual(code, 124)
+        self.assertIn('stopped after the maximum run time', err)
+        self.assertAlmostEqual(self.killed - self.started, 60.0, delta=0.2)
+
+    def test_the_wait_has_its_own_cap(self):
+        code, _, err = self.timed('30', '600')  # load never drops
+        self.assertEqual(code, 75)
+        self.assertTrue(err.startswith('no test ran: load 30.0 is above 25.0'), err)
+        self.start.assert_not_called()
+        self.assertGreaterEqual(self.now, 30.0)
+        self.assertLess(self.now, 40.0)
 
 
 class GroupMemoryTest(unittest.TestCase):

@@ -4,7 +4,7 @@
 `run [--label L] [--pass-env NAME]... -- <command...>` waits for the machine-wide lock and for load and memory to
 allow a start, then runs the command and returns its exit status. A command the heavy-job gate's patterns mark heavy
 holds the lock alone; any other command holds it shared plus one of `Light slots` slot files, starts only at or below
-`Light load`, and never while a heavy job holds the lock or waits for it (a waiting heavy job holds an intent lock).
+`Light load` (never above `Load limit`), and never while a heavy job holds the lock or waits for it (a waiting heavy job holds an intent lock).
 On macOS the whole window before the start needs acceptable pressure (normal, or warning without low free memory) and swap-outs averaging at most the limit.
 An unreadable pressure or swap-out reading waits. Only a plain targeted unittest may substitute a readable,
 sufficient free-memory estimate for unreadable pressure, with the same swap-out window. After admission its process group
@@ -432,10 +432,36 @@ def slot_held(index):
         os.close(fd)
 
 
+def heavy_patterns_unreadable():
+    """True when `## Heavy jobs` in the canonical host config has a `Heavy command:` line that `shlex` cannot split or
+    that is empty. A missing or unreadable host config, or a section with no such line, is False (built-in list)."""
+    import shlex
+    try:
+        text = data_root.read_data('host.md').decode('utf-8')
+    except (OSError, ValueError, UnicodeError):
+        return False
+    in_section = False
+    for line in text.splitlines():
+        if line.startswith('## '):
+            in_section = line.strip() == '## Heavy jobs'
+            continue
+        entry = line.strip()
+        entry = entry[2:] if entry.startswith('- ') else entry
+        if in_section and entry.startswith('Heavy command:'):
+            try:
+                if not shlex.split(entry[len('Heavy command:'):]):
+                    return True
+            except ValueError:
+                return True
+    return False
+
+
 def heavy_command(argv):
     """True when the heavy-job gate's matcher marks the command heavy: the host config's `Heavy command:` patterns,
-    else the built-in list. An unreadable or unparsable pattern list uses the built-in list."""
+    else the built-in list. An unreadable or unparsable user pattern list makes every command heavy (fail closed)."""
     import heavy_gate_hook as gate
+    if heavy_patterns_unreadable():
+        return True
     try:
         _on, patterns = gate.gate_on()
     except Exception:
@@ -876,7 +902,7 @@ def run(args):
         print('heavy_run: light slots unavailable (lock location refused); waiting for the lock alone', file=sys.stderr)
         light = False
     if light:
-        config['load'] = config['light_load']
+        config['load'] = min(config['light_load'], config['load'])  # a light run never starts above the heavy limit
     queue, ticket = enqueue()
     slot = None
     try:
