@@ -56,7 +56,10 @@ class ChooseModeTests(unittest.TestCase):
     def test_the_documented_check_uses_options_the_script_has(self):
         text = CHOOSE.read_text()
         self.assertIn("`afk.py check --argv-json '<the real argv>'`", text)
-        self.assertNotIn("--coordinator", text)
+        # `--coordinator` belongs to the resolver's command, never to `afk.py check`.
+        checks = [span for span in re.findall(r"`([^`]*afk\.py check[^`]*)`", text)]
+        self.assertTrue(checks)
+        self.assertFalse([span for span in checks if "--coordinator" in span])
 
     def test_tier_and_family_rule(self):
         for rule in ("frontier or strong tier", "the one the decision's difficulty needs", "resolve --row advisor.choose", "Nothing below strong", "is not yours",
