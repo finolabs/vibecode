@@ -69,15 +69,52 @@ class BriefCheckTest(unittest.TestCase):
         return code, [line.split()[0] for line in output.getvalue().splitlines()]
 
     def test_review_and_rework_require_their_sections(self):
+        round_fields = 'Round: 1\nScope: whole (first-round)\n## Earlier findings\nnone\n'
         for name, title, sections, rules in (
             ('brief.md', '# Rework brief\n', '## Proportion\n', ['rule_5_dispositions']),
             ('rework_brief.md', '', '## Dispositions\n', ['rule_6_proportion']),
-            ('review_brief.md', '', '```md\n## Proportion\n```\n', ['rule_6_proportion']),
-            ('brief.md', '# Code review\n', '## Proportion\n', []),
+            ('review_brief.md', '', '```md\n## Proportion\n```\n' + round_fields, ['rule_6_proportion']),
+            ('brief.md', '# Code review\n', '## Proportion\n' + round_fields, []),
         ):
             with self.subTest(name=name, title=title):
                 self.assertEqual(self.check_file(name, title + self.brief() + '\n' + sections, ''),
                                  (int(bool(rules)), rules))
+
+    def test_review_brief_is_whole_or_narrowed_with_earlier_findings(self):
+        head, base = 'a' * 40, 'b' * 40
+        whole = 'Round: 1\nScope: whole (first-round)\n'
+        narrowed = f'Round: 2\nReviewed head: {head}\nShared base: {base}\n## Delta\nnone\n'
+        threshold = '## Proportion\nCritical and High block; Medium and Low are Deferrable.\n'
+        earlier = '## Earlier findings\nnone\n'
+        for fields, rules in (
+            (whole + earlier, []),
+            (narrowed + earlier, []),
+            (whole + 'Scope: whole (second)\n' + earlier, ['rule_8_scope']),
+            ('Round: 2\nScope: whole ( )\n' + earlier, ['rule_8_scope']),
+            (whole + f'Reviewed head: {head}\n' + earlier, ['rule_8_scope']),
+            (narrowed.replace('Round: 2', 'Round: 1') + earlier, ['rule_8_scope']),
+            (narrowed.replace(base, base[:12]) + earlier, ['rule_8_scope']),
+            (narrowed.replace('## Delta\nnone\n', '') + earlier, ['rule_8_scope']),
+            ('Round: 2\n' + earlier, ['rule_8_scope']),
+            (whole, ['rule_8_earlier_findings']),
+            (narrowed, ['rule_8_earlier_findings']),
+        ):
+            with self.subTest(fields=fields):
+                text = '# Code review\n' + self.brief() + '\n' + threshold + fields
+                self.assertEqual(self.check_file('brief.md', text, ''), (int(bool(rules)), rules))
+        no_threshold = '# Code review\n' + self.brief() + '\n' + whole + earlier
+        self.assertEqual(self.check_file('brief.md', no_threshold, ''), (1, ['rule_6_proportion']))
+        rework = '# Rework brief\n' + self.brief() + '\n## Dispositions\n' + threshold
+        self.assertEqual(self.check_file('brief.md', rework, ''), (0, []))
+
+    def test_missing_round_warns_and_reads_as_round_one(self):
+        start = '# Code review\n' + self.brief() + '\n## Proportion\nnone\n## Earlier findings\nnone\n'
+        self.assertEqual(self.check_file('brief.md', start + 'Scope: whole (first-round)\n', ''), (0, ['warning']))
+        self.assertIn(('rule_8_round', 1), brief_check.lint(start + 'Scope: whole (first-round)\n'))
+        self.assertIn(('rule_8_round', len(start.splitlines()) + 1),
+                      brief_check.lint(start + 'Round: 02\nScope: whole (first-round)\n'))
+        narrowed = f'Reviewed head: {"a" * 40}\nShared base: {"b" * 40}\n## Delta\nnone\n'
+        self.assertEqual(self.check_file('brief.md', start + narrowed, ''), (1, ['warning', 'rule_8_scope']))
 
     def test_fix_now_cap_counts_only_fix_now_items(self):
         for count, host, rules in (
