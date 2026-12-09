@@ -4,24 +4,27 @@ Review rounds (docs/specs/review-rounds.md 4.3, 5.3, 6.1). The marker's first li
 
 - Count line: a `REWORK` has `<!-- fnl-review-blocking <n> -->` (n 1 to 99, no leading zero) as its third line, right
   after the `Reviewer:` line. An `APPROVE` has no such line anywhere.
-- Blocker ids: under the heading `### Blocking findings` (to the next heading of level 1 to 3), each blocker is a list
-  item starting `- B<k>:` (k 1 to 99, no leading zero). A `REWORK` lists exactly `B1..Bn` once each, n its count; an
-  `APPROVE` lists none. Any other list item there is ignored; one that starts `- B<digits>` but is not a valid id
-  makes the ids unreadable.
+- Blocker ids: under the heading `### Blocking findings` (to the next heading of level 1 to 3), every top-level list
+  item (`-`, `*`, `+` or `<digits>.`/`<digits>)` then a space) is one blocker, `- B<k>: <finding>` (k 1 to 99, no
+  leading zero, finding non-empty). A `REWORK` lists exactly `B1..Bn` once each, n its count; an `APPROVE` lists no
+  item there. Any other item there makes the ids unreadable.
 - Rulings: under the heading `### Earlier findings`, every list item is one ruling,
   `- <comment-id>#B<k>: <ruling>; <severity>; <disposition>; <evidence>`, where comment-id is the source report's
   GitHub issue-comment number, ruling one of `fixed`, `not fixed`, `partly fixed`, `does not hold` (only when the
   source report's head is the reviewed head), severity `Critical`, `High`, `Medium` or `Low`, disposition `blocking`
-  or `deferrable`, evidence any non-empty text. Tokens are case-sensitive.
+  or `deferrable`, evidence any non-empty text. Tokens are case-sensitive. An `APPROVE` may not leave an id
+  `not fixed` or `partly fixed` and `blocking`.
 - Open ids per marker kind, over its counted reports in creation order, then comment order: a report whose rulings
-  are exactly the open set, each line valid, retires every open id; otherwise none. A `REWORK` then adds
-  `<cid>#B1..B<n>`, or, when its count or ids cannot be read, an unresolved source `<cid>`, which fails every later
-  exact-set check until an owner reconciles it.
-- Reconciliation: an unedited comment by a writer whose first line is exactly
-  `<!-- fnl-review-reconcile source=<comment-id> blocking=<n> -->` (n 0 to 99), followed by list items `- B<k>: <text>`
-  for exactly `B1..Bn`, gives an unreadable counted `REWORK` source the ids `<cid>#B1..B<n>`. A malformed one, or two
-  that disagree, leave the source unresolved. It enumerates ids only and never rules on them.
-- Attempts are counted markers of a kind (docs: docs and code markers), ordered by creation time then comment order;
+  are exactly the open set, each line valid, retires every open id except those it rules `not fixed` or
+  `partly fixed` and `blocking`, which stay open (5.3); otherwise none. A `REWORK` then adds `<cid>#B1..B<n>`, or,
+  when its count or ids cannot be read, an unresolved source `<cid>`, which fails every later exact-set check until
+  the owner reconciles it.
+- Reconciliation: an unedited comment by the owner (admin access to the repository; a writer is not enough) whose
+  first line is exactly `<!-- fnl-review-reconcile source=<comment-id> blocking=<n> -->` (n 1 to 99), followed by list
+  items `- B<k>: <text>` for exactly `B1..Bn`, gives an unreadable counted `REWORK` source the ids `<cid>#B1..B<n>`.
+  A malformed one, or two that disagree, leave the source unresolved. It enumerates ids only and never rules on them.
+- Attempts are counted markers of a kind (docs: docs markers, and code markers only while the docs kind has no open or
+  unresolved earlier findings, as `merge_check.docs_verdict` decides), ordered by creation time then comment order;
   an `APPROVE` whose structure or rulings fail is not counted and is no attempt. A stop fires at attempt i when it and
   attempt i-1 are both `REWORK` and either count is unknown or the later is not lower, or when attempt i is a `REWORK`
   and the third or later attempt at its head. Its checkpoint is `<kind>:<comment id of attempt i>`.
@@ -36,6 +39,7 @@ MARKER = re.compile(
 PAGE = 100  # `gh pr view` returns at most this many comments or reviews
 TIMEOUT = 60  # seconds for each gh call
 WRITE = {"admin", "maintain", "write"}
+OWNER = "admin"  # the repository role that may reconcile a legacy report (docs/specs/review-rounds.md 3.1, 5.3)
 
 
 # The former low-risk lane's strict conditions (owner decisions 15/11 and 17/11/2026), now the docs class of
@@ -140,18 +144,25 @@ def login(node):
     return ((node or {}).get("author") or {}).get("login")
 
 
-def permission(repo, who):
-    """Write access for a login; GitHub's 404 means no access, any other failure is unknown."""
+def role(repo, who):
+    """A login's repository role (`.permission`); GitHub's 404 means none (""), any other failure is unknown."""
     result = run_gh("api", f"repos/{repo}/collaborators/{who}/permission", "--jq", ".permission")
     if result.returncode == 0:
-        return result.stdout.strip() in WRITE
+        return result.stdout.strip()
     if "(HTTP 404)" in result.stderr:
-        return False
+        return ""
     raise Unknown(f"permission lookup for {who} failed: {result.stderr.strip()[:200]}")
 
 
-def writer_check(repo, lookup=permission):
-    cache = {}
+def permission(repo, who):
+    """Write access for a login; GitHub's 404 means no access, any other failure is unknown."""
+    return role(repo, who) in WRITE
+
+
+def writer_check(repo, lookup=permission, owner_lookup=None):
+    """`can_write(login)`, with `can_write.owner(login)` for the owner's role (admin) that a reconciliation needs."""
+    cache, owners = {}, {}
+    owner_lookup = owner_lookup or (lambda repo, who: role(repo, who) == OWNER)
 
     def can_write(who):
         if not who:
@@ -160,7 +171,21 @@ def writer_check(repo, lookup=permission):
             cache[who] = lookup(repo, who)
         return cache[who]
 
+    def owner(who):
+        if not who:
+            return False
+        if who not in owners:
+            owners[who] = owner_lookup(repo, who)
+        return owners[who]
+
+    can_write.owner = owner
     return can_write
+
+
+def owner_check(can_write):
+    """The owner check a writer check carries, or one that answers no: without it no reconciliation counts."""
+    check = getattr(can_write, "owner", None)
+    return check if callable(check) else (lambda who: False)
 
 
 def check_review_pages(*pages):
@@ -177,11 +202,12 @@ def comment_marker(comment):
 
 COUNT_LINE = re.compile(r"<!-- fnl-review-blocking ([1-9][0-9]?) -->")
 COUNT_ANY = re.compile(r"<!--\s*fnl-review-blocking\b")
-BLOCKER_ITEM = re.compile(r"- B([0-9]+)(:?)")
-BLOCKER = re.compile(r"[1-9][0-9]?")
+BLOCKER_ITEM = re.compile(r"- B([1-9][0-9]?): \S.*")
+LIST_ITEM = re.compile(r"(?:[-*+]|[0-9]+[.)])(?: |$)")
+UNRESOLVED = ("not fixed", "partly fixed")
 RULING = re.compile(r"- ([1-9][0-9]{0,19})#B([1-9][0-9]?): (fixed|not fixed|partly fixed|does not hold); "
                     r"(Critical|High|Medium|Low); (blocking|deferrable); (\S.*)")
-RECONCILE = re.compile(r"<!-- fnl-review-reconcile source=([1-9][0-9]{0,19}) blocking=(0|[1-9][0-9]?) -->")
+RECONCILE = re.compile(r"<!-- fnl-review-reconcile source=([1-9][0-9]{0,19}) blocking=([1-9][0-9]?) -->")
 RECONCILE_ITEM = re.compile(r"- B([1-9][0-9]?): \S.*")
 HEADING = re.compile(r"#{1,3} ")
 # A marker comment's own number, from the comment URL GitHub returns; it ties the marker to its dispatch.
@@ -200,24 +226,24 @@ def body_lines(body):
 
 
 def section(body, title):
-    """The top-level list items (lines starting `- `) under every heading `title`, up to the next heading of level 1-3."""
+    """The top-level list items (`LIST_ITEM` at the start of a line) under every heading `title`, up to the next
+    heading of level 1-3."""
     items, inside = [], False
     for line in body_lines(body):
         if HEADING.match(line):
             inside = line.rstrip() == title
-        elif inside and line.startswith("- "):
+        elif inside and LIST_ITEM.match(line):
             items.append(line.rstrip())
     return items
 
 
 def blocker_ids(body):
-    """The `B<k>` numbers listed under `### Blocking findings`, in order; None when an item there is a malformed id."""
+    """The `B<k>` numbers listed under `### Blocking findings`, in order; None when any item there is not a numbered,
+    non-empty finding."""
     found = []
     for item in section(body, "### Blocking findings"):
-        match = BLOCKER_ITEM.match(item)
+        match = BLOCKER_ITEM.fullmatch(item)
         if not match:
-            continue
-        if not match[2] or not BLOCKER.fullmatch(match[1]):
             return None
         found.append(int(match[1]))
     return found
@@ -260,9 +286,10 @@ def rulings(body):
     return found
 
 
-def rulings_problem(body, head, state):
-    """None when the report at `head` rules exactly the open ids of `state` (`kind_state`), each line valid and
-    `does not hold` only for a source at the same head; else a fixed reason."""
+def rulings_problem(body, head, state, verdict="REWORK"):
+    """None when the report at `head` rules exactly the open ids of `state` (`kind_state`), each line valid,
+    `does not hold` only for a source at the same head and, for an `APPROVE`, no id left blocking; else a fixed
+    reason."""
     if state["unresolved"]:
         return "an earlier REWORK of this kind has no readable blocker ids; the owner must reconcile it first"
     found = rulings(body)
@@ -272,16 +299,25 @@ def rulings_problem(body, head, state):
         return "the rulings under `### Earlier findings` are not exactly the open earlier ids"
     if any(ruling == "does not hold" and state["open"][key] != head for key, (ruling, _, _) in found.items()):
         return "`does not hold` is allowed only on a same-head retry"
+    if verdict == "APPROVE" and still_blocking(found):
+        return "an APPROVE leaves an earlier finding `not fixed` or `partly fixed` and blocking"
     return None
 
 
+def still_blocking(found):
+    """The ruled ids a report leaves open: `not fixed` or `partly fixed` with a blocking disposition (5.3)."""
+    return {key for key, (ruling, _, disposition) in found.items()
+            if ruling in UNRESOLVED and disposition == "blocking"}
+
+
 def reconciliations(comments, can_write):
-    """{source comment id: [B numbers] or None (ambiguous or malformed)} from unedited writers' reconcile comments."""
-    found = {}
+    """{source comment id: [B numbers] or None (ambiguous or malformed)} from the owner's unedited reconcile comments;
+    a writer without the owner's role reconciles nothing (`owner_check`)."""
+    found, is_owner = {}, owner_check(can_write)
     for comment in comments:
         lines = body_lines(comment.get("body"))
         match = RECONCILE.fullmatch(lines[0])
-        if not match or comment.get("includesCreatedEdit") is not False or not can_write(login(comment)):
+        if not match or comment.get("includesCreatedEdit") is not False or not is_owner(login(comment)):
             continue
         source, count = int(match[1]), int(match[2])
         items = [line.rstrip() for line in lines[1:] if line.startswith("- ")]
@@ -302,7 +338,7 @@ def reports(comments, can_write, kind):
         if not match or match[1] != kind or not can_write(login(comment)):
             continue
         body = comment.get("body") or ""
-        found.append({"index": index, "cid": comment_id(comment), "head": match[2], "verdict": match[3],
+        found.append({"index": index, "kind": kind, "cid": comment_id(comment), "head": match[2], "verdict": match[3],
                       "created": comment.get("createdAt") or "", "body": body,
                       "count": blocking_count(match[3], body)})
     return sorted(found, key=lambda report: (report["created"], report["index"]))
@@ -316,12 +352,13 @@ def kind_history(comments, can_write, kind, reconciled=None):
     state = {"open": {}, "unresolved": {}}
     found = reports(comments, can_write, kind)
     for report in found:
-        matched = rulings_problem(report["body"], report["head"], state) is None
+        matched = rulings_problem(report["body"], report["head"], state, report["verdict"]) is None
         if report["verdict"] == "APPROVE":
             matched = matched and report["count"] == 0
         report["counted"] = report["verdict"] == "REWORK" or matched
         if matched:
-            state = {"open": {}, "unresolved": {}}
+            kept = still_blocking(rulings(report["body"]))
+            state = {"open": {key: head for key, head in state["open"].items() if key in kept}, "unresolved": {}}
         if report["verdict"] != "REWORK":
             continue
         cid, numbers = report["cid"], None
@@ -347,7 +384,7 @@ def report_problem(body, comments, can_write):
     if not match:
         return "the first line is not a review marker"
     problem = structure_problem(match[3], body)
-    return problem or rulings_problem(body, match[2], kind_state(comments, can_write, match[1]))
+    return problem or rulings_problem(body, match[2], kind_state(comments, can_write, match[1]), match[3])
 
 
 def uncounted_approvals(comments, can_write):
@@ -361,15 +398,41 @@ def uncounted_approvals(comments, can_write):
     return skipped
 
 
+def code_serves_docs(state):
+    """Whether code markers decide the docs kind: only while docs has no open or unresolved earlier finding, the rule
+    `merge_check.docs_verdict` applies (docs/specs/review-rounds.md 3.1)."""
+    return not state["open"] and not state["unresolved"]
+
+
 def attempts(comments, can_write, kind):
-    """Counted attempts of a review kind (docs: docs and code markers), ordered by creation time then comment order:
-    [{cid, head, verdict, created, count}] with count None when unknown."""
+    """Counted attempts of a review kind (docs: docs markers, and code markers when `code_serves_docs`), ordered by
+    creation time then comment order: [{kind, cid, head, verdict, created, count}] with count None when unknown."""
     reconciled = reconciliations(comments, can_write)
-    found = []
-    for marker_kind in (("docs", "code") if kind == "docs" else (kind,)):
+    found, marker_kinds = [], (kind,)
+    if kind == "docs":
+        docs, state = kind_history(comments, can_write, "docs", reconciled)
+        found.extend(report for report in docs if report["counted"])
+        marker_kinds = ("code",) if code_serves_docs(state) else ()
+    for marker_kind in marker_kinds:
         found.extend(report for report in kind_history(comments, can_write, marker_kind, reconciled)[0]
                      if report["counted"])
     return sorted(found, key=lambda report: (report["created"], report["index"]))
+
+
+def final_report(history, head):
+    """The counted report that decides `head` as `merge_check.verdicts` and `docs_verdict` choose it: per marker kind
+    the latest by creation time, a later REWORK winning a tie and otherwise the first in comment order; for docs, the
+    later of the docs and code choices, REWORK winning a tie and otherwise docs. None when the head has none."""
+    chosen = {}
+    for report in history:
+        if report["head"] != head:
+            continue
+        current = chosen.get(report["kind"])
+        if current is None or report["created"] > current["created"] or (
+                report["created"] == current["created"] and report["verdict"] == "REWORK"):
+            chosen[report["kind"]] = report
+    candidates = [chosen[kind] for kind in ("docs", "code", "security", "ui") if kind in chosen]
+    return max(candidates, key=lambda report: (report["created"], report["verdict"] == "REWORK"), default=None)
 
 
 def review_rounds(comments, can_write, kind):

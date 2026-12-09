@@ -63,10 +63,11 @@ elif args[0] == "api" and len(args) == 4 and args[2:] == ["--jq", ".permission"]
     parts = args[1].split("/")
     assert parts[:4] == ["repos", "sample-owner", "sample-repository", "collaborators"] and parts[5:] == ["permission"]
     writers = (root / "writers").read_text().split() if (root / "writers").exists() else []
-    if parts[4] not in writers:
+    admins = (root / "admins").read_text().split() if (root / "admins").exists() else []
+    if parts[4] not in writers + admins:
         print("gh: Not Found (HTTP 404)", file=sys.stderr)
         sys.exit(1)
-    print("write")
+    print("admin" if parts[4] in admins else "write")
 else:
     raise AssertionError("forbidden gh argv")
 ''')
@@ -434,9 +435,24 @@ else:
     def test_an_unreconciled_legacy_report_refuses_every_report(self):
         self.earlier(f"<!-- fnl-review kind=code head={HEAD} verdict=REWORK -->\nold free-form report\n")
         self.assertIn("reconcile", self.refused(BODY))
+        ruled = BODY + "### Earlier findings\n- 900#B1: does not hold; Low; deferrable; same head\n"
+        # Security review B2 of PR 530: a writer's enumeration is not the owner's; only the admin role reconciles.
         self.earlier("<!-- fnl-review-reconcile source=900 blocking=1 -->\n- B1: the old finding\n", cid=902)
-        self.body.write_text(BODY + "### Earlier findings\n- 900#B1: does not hold; Low; deferrable; same head\n")
+        self.assertIn("reconcile", self.refused(ruled))
+        (self.base / "admins").write_text("sample-admin")
+        self.earlier("<!-- fnl-review-reconcile source=900 blocking=1 -->\n- B1: the old finding\n",
+                     who="sample-admin", cid=903)
+        self.body.write_text(ruled)
         self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
+
+    def test_an_approve_that_leaves_an_earlier_finding_blocking_is_refused(self):
+        # Security review B1 of PR 530.
+        self.earlier(f"<!-- fnl-review kind=code head={HEAD} verdict=REWORK -->\nReviewer: codex\n"
+                     "<!-- fnl-review-blocking 1 -->\n### Blocking findings\n- B1: a finding\n")
+        for verdict in ("not fixed", "partly fixed"):
+            with self.subTest(verdict=verdict):
+                error = self.refused(BODY + f"### Earlier findings\n- 900#B1: {verdict}; High; blocking; seen\n")
+                self.assertIn("leaves an earlier finding", error)
 
     def test_same_login_relay_and_missing_edit_evidence_do_not_verify(self):
         for body, edited in ((MARKER + "\nRelayed by coordinator; reviewer: codex; approval: record\n", False), (BODY, None)):

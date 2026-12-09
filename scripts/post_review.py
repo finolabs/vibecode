@@ -357,19 +357,24 @@ LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\[bot\])?")
 
 
 def writer_check(executable, repo):
-    """Write access of a comment author, looked up once per login; 404 means none, any other failure cannot post."""
+    """Write access of a comment author, looked up once per login; 404 means none, any other failure cannot post.
+    `can_write.owner(login)` answers the owner's role (admin) that a reconciliation needs."""
     owner, name = repo.split("/")[1:]
     cache = {}
 
-    def can_write(who):
+    def role(who):
         if not isinstance(who, str) or not LOGIN.fullmatch(who):
-            return False
+            return ""
         if who not in cache:
             answer = gh_call(executable, ["api", f"repos/{owner}/{name}/collaborators/{who}/permission",
                                           "--jq", ".permission"], not_found="")
-            cache[who] = answer.strip() in review_pr.WRITE
+            cache[who] = answer.strip()
         return cache[who]
 
+    def can_write(who):
+        return role(who) in review_pr.WRITE
+
+    can_write.owner = lambda who: role(who) == review_pr.OWNER
     return can_write
 
 

@@ -15,6 +15,9 @@ def can_write(who):
     return who in WRITERS
 
 
+can_write.owner = lambda who: who == "owner"  # the admin role; "bot-reviewer" only writes
+
+
 def marker(kind, verdict, head=HEAD):
     return f"<!-- fnl-review kind={kind} head={head} verdict={verdict} -->"
 
@@ -82,10 +85,26 @@ class StructureTest(unittest.TestCase):
             with self.subTest(body=body[-60:]):
                 self.assertIn("APPROVE carries no", rp.structure_problem("APPROVE", body))
 
-    def test_other_items_and_nested_items_are_not_ids(self):
-        body = report("code", "REWORK", blockers=1) + "\n### Blocking findings\n- Bug note\n  - B7: nested"
+    def test_nested_items_are_not_ids(self):
+        body = report("code", "REWORK", blockers=1) + "\n  - B7: nested detail of B1"
+        body = body.replace("- B1: finding 1", "- B1: finding 1\n  - B7: nested detail")
         self.assertEqual(rp.blocking_count("REWORK", body), 1)
         self.assertEqual(rp.blocking_count("REWORK", body.replace("\n", "\r\n")), 1)
+
+    def test_every_blocking_entry_is_a_numbered_nonempty_finding(self):
+        # Security review B3 of PR 530: an unnumbered or empty entry under the heading makes the ids unreadable, so a
+        # REWORK's count is unknown and an APPROVE with any entry there is refused.
+        good = report("code", "REWORK", blockers=1)
+        for extra in ("- Bug note", "* B2: starred", "1. numbered", "+ plus", "- B2:", "- B2: ", "-"):
+            with self.subTest(extra=extra):
+                body = good.replace("- B1: finding 1", "- B1: finding 1\n" + extra)
+                self.assertIsNone(rp.blocking_count("REWORK", body))
+                approve = report("code", "APPROVE") + "\n### Blocking findings\n" + extra
+                self.assertIn("APPROVE carries no", rp.structure_problem("APPROVE", approve))
+        self.assertIsNone(rp.blocking_count("REWORK", good.replace("- B1: finding 1", "- B1:")))
+        self.assertIn("APPROVE carries no",
+                      rp.structure_problem("APPROVE", report("code", "APPROVE") + "\n### Blocking findings\n- None."))
+        self.assertIsNone(rp.structure_problem("APPROVE", report("code", "APPROVE") + "\n### Blocking findings\nNone."))
 
 
 class RulingTest(unittest.TestCase):
@@ -133,6 +152,29 @@ class RulingTest(unittest.TestCase):
         self.assertIsNone(self.problem(report("security", "APPROVE")))
         self.assertIsNotNone(self.problem(report("code", "APPROVE")))
 
+    def test_an_approve_may_not_leave_an_earlier_finding_blocking(self):
+        # Security review B1 of PR 530: an unresolved, blocking ruling contradicts an APPROVE.
+        for verdict in ("not fixed", "partly fixed"):
+            with self.subTest(verdict=verdict):
+                body = report("code", "APPROVE", rulings=[ruling(self.first, 1), ruling(self.first, 2, verdict)])
+                self.assertIn("leaves an earlier finding", self.problem(body))
+                h = History()
+                h.comments = list(self.h.comments)
+                h.add(body)
+                self.assertEqual(rp.uncounted_approvals(h.comments, can_write), {1})
+        deferred = report("code", "APPROVE", rulings=[ruling(self.first, 1),
+                                                       ruling(self.first, 2, "not fixed", "Medium", "deferrable")])
+        self.assertIsNone(self.problem(deferred))
+
+    def test_a_rework_keeps_a_still_blocking_earlier_id_open(self):
+        # Security review B1 of PR 530: a REWORK that leaves an id unresolved and blocking does not retire it.
+        second = self.h.add(report("code", "REWORK", NEW, rulings=[ruling(self.first, 1),
+                                                                    ruling(self.first, 2, "partly fixed")]))
+        self.assertEqual(sorted(rp.kind_state(self.h.comments, can_write, "code")["open"]),
+                         [(self.first, 2), (second, 1)])
+        self.assertIn("not exactly", self.problem(report("code", "APPROVE", rulings=[ruling(second, 1)])))
+        self.assertIsNone(self.problem(report("code", "APPROVE", rulings=[ruling(second, 1), ruling(self.first, 2)])))
+
     def test_items_outside_the_rulings_section_are_ignored(self):
         body = report("code", "APPROVE", rulings=[ruling(self.first, 1), ruling(self.first, 2)])
         self.assertIsNone(self.problem(body + "\n### Notes\n" + ruling(self.first, 3)))
@@ -156,9 +198,30 @@ class LegacyTest(unittest.TestCase):
         self.assertIsNone(self.problem(report("code", "APPROVE", rulings=[ruling(self.legacy, 1), ruling(self.legacy, 2)])))
         self.assertIsNotNone(self.problem(report("code", "APPROVE", rulings=[ruling(self.legacy, 1)])))
 
-    def test_zero_blockers_reconcile_to_an_empty_set(self):
+    def test_a_zero_blocker_enumeration_leaves_it_unresolved(self):
+        # Security review B2 of PR 530: an enumeration names blockers; none named is no reconciliation.
         self.h.add(f"<!-- fnl-review-reconcile source={self.legacy} blocking=0 -->\nnothing blocked")
-        self.assertIsNone(self.problem(report("code", "APPROVE")))
+        self.assertIn("reconcile", self.problem(report("code", "APPROVE")))
+
+    def test_only_the_owner_reconciles(self):
+        # Security review B2 of PR 530: write access alone does not enumerate a legacy report's blockers.
+        reconcile = f"<!-- fnl-review-reconcile source={self.legacy} blocking=1 -->\n- B1: one"
+        approve = report("code", "APPROVE", rulings=[ruling(self.legacy, 1)])
+        for checker, who, expected in ((can_write, "bot-reviewer", False), (can_write, "owner", True),
+                                       (lambda who: who in WRITERS, "owner", False)):
+            with self.subTest(who=who, owner_check=hasattr(checker, "owner")):
+                h = History()
+                h.comments = list(self.h.comments)
+                h.add(reconcile, who=who)
+                problem = rp.report_problem(approve, h.comments, checker)
+                self.assertIsNone(problem) if expected else self.assertIn("reconcile", problem)
+
+    def test_writer_check_asks_for_the_admin_role(self):
+        roles = {"owner": "admin", "bot-reviewer": "write", "visitor": "read"}
+        check = rp.writer_check("acme/demo", lambda repo, who: roles.get(who) in rp.WRITE,
+                                lambda repo, who: roles.get(who) == rp.OWNER)
+        self.assertEqual([check(who) for who in roles], [True, True, False])
+        self.assertEqual([check.owner(who) for who in roles], [True, False, False])
 
     def test_malformed_conflicting_or_ineligible_reconciliations_leave_it_unresolved(self):
         for bodies, who, edited in (
@@ -166,8 +229,8 @@ class LegacyTest(unittest.TestCase):
             ([f"<!-- fnl-review-reconcile source={self.legacy} blocking=1 -->\n- B1: one\n- note"], "owner", False),
             ([f"<!-- fnl-review-reconcile source={self.legacy} blocking=1 -->\n- B1: one",
               f"<!-- fnl-review-reconcile source={self.legacy} blocking=2 -->\n- B1: one\n- B2: two"], "owner", False),
-            ([f"<!-- fnl-review-reconcile source={self.legacy} blocking=0 -->"], "stranger", False),
-            ([f"<!-- fnl-review-reconcile source={self.legacy} blocking=0 -->"], "owner", True),
+            ([f"<!-- fnl-review-reconcile source={self.legacy} blocking=1 -->\n- B1: one"], "stranger", False),
+            ([f"<!-- fnl-review-reconcile source={self.legacy} blocking=1 -->\n- B1: one"], "owner", True),
         ):
             with self.subTest(bodies=bodies, who=who, edited=edited):
                 h = History()
@@ -197,12 +260,26 @@ class StopTest(unittest.TestCase):
 
     def test_docs_uses_docs_and_code_markers(self):
         h = History()
-        h.add(report("docs", "REWORK", OLD))
-        h.add(report("code", "REWORK", HEAD))
+        h.add(report("code", "REWORK", OLD))
+        h.add(report("code", "REWORK", HEAD, rulings=[ruling(101)]))
         self.assertEqual(rp.review_rounds(h.comments, can_write, "docs"), [OLD, HEAD])
-        self.assertEqual(rp.review_rounds(h.comments, can_write, "code"), [HEAD])
+        self.assertEqual(rp.review_rounds(h.comments, can_write, "code"), [OLD, HEAD])
         self.assertEqual(self.stops(h, "docs"), [f"stop due: docs attempt 1 1 blocking, attempt 2 1 blocking checkpoint=docs:102"])
-        self.assertEqual(self.stops(h, "code"), [])
+
+    def test_code_serves_docs_only_while_docs_has_no_open_findings(self):
+        # Code review B3 of PR 530: as `docs_verdict`, a code marker cannot serve docs while docs has open ids, so it
+        # neither resets the docs trend nor counts as a docs round.
+        h = History()
+        h.add(report("docs", "REWORK", OLD))
+        h.add(report("code", "APPROVE", NEW))
+        h.add(report("docs", "REWORK", HEAD, rulings=[ruling(101, 1, "not fixed")]))
+        self.assertEqual(rp.review_rounds(h.comments, can_write, "docs"), [OLD, HEAD])
+        self.assertEqual([a["kind"] for a in rp.attempts(h.comments, can_write, "docs")], ["docs", "docs"])
+        self.assertEqual(self.stops(h, "docs"),
+                         ["stop due: docs attempt 1 1 blocking, attempt 2 1 blocking checkpoint=docs:103"])
+        h.add(report("docs", "APPROVE", HEAD, rulings=[ruling(101, 1), ruling(103, 1)]))
+        self.assertEqual([a["kind"] for a in rp.attempts(h.comments, can_write, "docs")],
+                         ["docs", "code", "docs", "docs"])
 
     def test_shrinking_count_fires_no_stop_and_stalled_count_does(self):
         h = History()

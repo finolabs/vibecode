@@ -883,9 +883,12 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
                 f" at {heads[steps][:12]}, carried over {steps} base merge{'s' if steps > 1 else ''}" if steps else ""))
     if stopped:
         lines.append(f"note  no review carries past {stopped}")
-    # A due stop is a notice only: it never changes the verdict or exit status (docs/specs/review-rounds.md 6.2).
+    # A due stop is a notice only: it never changes the verdict or exit status (docs/specs/review-rounds.md 6.2). It is
+    # shown for every kind reviewed on the pull request, inside the floor or not (decision C).
+    reviewed_kinds = {match[1] for comment in pr["comments"] if (match := comment_marker(comment))
+                      and can_write(login(comment))}
     for kind in KIND_ORDER:
-        if kind in kinds:
+        if kind in kinds or kind in reviewed_kinds:
             lines.extend(stop_line(kind, stop) for stop in due_stops(pr["comments"], can_write, kind, head)[:1])
     if carried:
         # A carried review never saw the merged tree, so hosted checks must have proved it (review-carry.md D).

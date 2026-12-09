@@ -41,11 +41,26 @@ class MergeCheckTest(unittest.TestCase):
 
     def test_an_approve_after_a_legacy_rework_needs_a_reconciliation(self):
         legacy = comment(marker("security", "REWORK"), at="2026-11-02T01:00:00Z", cid=101)
-        approve = comment(marker("security", "APPROVE"), at="2026-11-02T04:00:00Z")
+        approve = comment(report("security", "APPROVE", rulings=[ruling(101)]), at="2026-11-02T04:00:00Z")
         data = pr(comments=[comment(marker("code", "APPROVE")), legacy, approve])
         self.assertBlocked(data, "security review: latest verdict is REWORK")
-        reconcile = comment("<!-- fnl-review-reconcile source=101 blocking=0 -->\nnone", at="2026-11-02T02:00:00Z")
-        self.assertTrue(run(pr(comments=[comment(marker("code", "APPROVE")), legacy, reconcile, approve]))[0])
+
+        def can_write(who):
+            return who in WRITERS
+        can_write.owner = lambda who: who == "owner"  # the admin role
+        # Security review B2 of PR 530: only the owner's enumeration of at least one blocker reconciles.
+        for who, body, passed in (
+                ("owner", "<!-- fnl-review-reconcile source=101 blocking=1 -->\n- B1: the finding", True),
+                ("bot-reviewer", "<!-- fnl-review-reconcile source=101 blocking=1 -->\n- B1: the finding", False),
+                ("owner", "<!-- fnl-review-reconcile source=101 blocking=0 -->\nnone", False)):
+            with self.subTest(who=who, body=body[-12:]):
+                reconcile = comment(body, who=who, at="2026-11-02T02:00:00Z")
+                ok, lines = mc.evaluate(pr(comments=[comment(marker("code", "APPROVE")), legacy, reconcile, approve]),
+                                        can_write, adopted=False)
+                self.assertEqual(ok, passed, lines)
+        reconcile = comment("<!-- fnl-review-reconcile source=101 blocking=1 -->\n- B1: x", at="2026-11-02T02:00:00Z")
+        self.assertBlocked(pr(comments=[comment(marker("code", "APPROVE")), legacy, reconcile, approve]),
+                           "security review: latest verdict is REWORK")  # a writer check with no owner role
 
     def test_an_edited_verdict_does_not_count(self):
         data = pr(comments=[comment(marker("code", "APPROVE"), edited=True), comment(marker("security", "APPROVE"))])
@@ -373,7 +388,9 @@ class ReviewRoundsTest(unittest.TestCase):
         self.assertTrue(run(pr(comments=self.comments([ruling(101, 1), ruling(101, 2)])))[0])
         for rulings in ([ruling(101, 1)], [ruling(101, 1), ruling(101, 3)], [ruling(101, 1), ruling(101, 1)],
                         [ruling(101, 1), ruling(101, 2, disposition="soon")], [],
-                        [ruling(101, 1), ruling(101, 2, "does not hold")]):
+                        [ruling(101, 1), ruling(101, 2, "does not hold")],
+                        # Security review B1 of PR 530: an approval may not leave an earlier finding blocking.
+                        [ruling(101, 1), ruling(101, 2, "not fixed")], [ruling(101, 1), ruling(101, 2, "partly fixed")]):
             with self.subTest(rulings=rulings):
                 ok, lines = run(pr(comments=self.comments(rulings)))
                 self.assertFalse(ok, lines)
@@ -464,6 +481,18 @@ class ReviewRoundsTest(unittest.TestCase):
         code, lines = self.main(pr(comments=self.stalled(OLD)))
         self.assertEqual(code, 1, lines)
         self.assertFalse(any(line.startswith("stop due") for line in lines), lines)
+
+    def test_stop_due_prints_for_a_reviewed_kind_outside_the_floor(self):
+        # Code review B5 of PR 530: the floor is code and security, yet a stalled ui review at the head still shows.
+        comments = self.stalled() + [
+            comment(report("ui", "REWORK"), at="2026-11-02T02:00:00Z", cid=201),
+            comment(report("ui", "REWORK", rulings=[ruling(201)]), at="2026-11-02T02:10:00Z", cid=202)]
+        for extra in ([], ["--auto-merge"]):
+            with self.subTest(extra=extra):
+                code, lines = self.main(pr(comments=comments), *extra)
+                self.assertEqual(code, 0, lines)
+                self.assertEqual([line for line in lines if line.startswith("stop due")], [
+                    self.STOP, "stop due: ui attempt 1 1 blocking, attempt 2 1 blocking checkpoint=ui:202"])
 
     def test_stop_due_beside_checkpoint_due_and_first_per_kind(self):
         comments = [comment(report("code", "REWORK", OLD), at="2026-11-02T01:00:00Z", cid=101),
