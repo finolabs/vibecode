@@ -1,6 +1,6 @@
 # UI review grid: an 8 px grid for design and review
 
-Status: draft; spec only (no code); owner direction 09/12/2026; open questions Q1 to Q8 wait for the owner before any code.
+Status: draft; spec only (no code); owner direction 09/12/2026; Q2 to Q8 settled by the owner on 09/12/2026; Q1 pending the owner's yes.
 
 ## Why
 
@@ -19,7 +19,23 @@ A second owner direction the same day refined the rule. Sizes and gaps on 8 px w
 | Text starts on a major column (every 64 px); a box hangs its padding (16 px) outside its text. | Owner, 09/12/2026 |
 | Six review lessons (below, "Review lessons") become candidate rules. | Owner, 09/12/2026 |
 
-These are directions, not yet settled rules of the plugin. The open questions below decide how they ship.
+The decisions below settle how they ship.
+
+## Settled decisions (owner, 09/12/2026)
+
+Relayed by the coordinating session from the owner's chat, 09/12/2026.
+
+| # | Decision | Date |
+| --- | --- | --- |
+| Q2 | Major columns on responsive web come from the product's own grid tokens; without such tokens, the major-column check is skipped and only the fine grid is measured. | 09/12/2026 |
+| Q3 | The overlay snippet may add and remove one `data-fnl-grid` element in the review tab, as a narrow exception to "no change to the DOM", listed apart from the read-only snippets and covered by its own test. | 09/12/2026 |
+| Q4 | The grid base comes from the repository's design tokens (4 when they declare 4); the default is 8. | 09/12/2026 |
+| Q5 | Grid findings are `medium` at most, so grid mode never blocks a merge by itself. | 09/12/2026 |
+| Q6 | Grid mode runs automatically on slides, artifacts and charts with a fixed canvas; on web, only when the tokens declare a base or the user asks. | 09/12/2026 |
+| Q7 | During design the owner sees one component at a time with the grid on; the finished set goes once with the grid off. | 09/12/2026 |
+| Q8 | All six lessons go into `ui-review-gate` as advisory rules; only the text-edge check is measured by a script. | 09/12/2026 |
+
+Q1 (line-heights) stays open: see "Open questions for the owner".
 
 ## Research: what the published systems say
 
@@ -35,11 +51,12 @@ Read 09/12/2026 through plain HTTP and the shared headless browser.
 | [IBM Carbon, Spacing][carbon-spacing] | The spacing scale uses multiples of 2, 4 and 8: small steps for detail, large ones for layout density. |
 | [Atlassian, Spacing][atl-spacing] | An 8 px base unit; every space token is a multiple of it, from 0 to 80 px, including 4 px and 12 px steps for compact and medium UI. Optical adjustment may deviate from the scale to balance visual weight, still in scale units. |
 | [Apple HIG, Layout][apple-layout] | No 8 pt grid. Apple asks for alignment, consistent spacing, system margins, layout guides and safe areas; its own platform metrics (tvOS grid spacing 40 pt, for instance) are not multiples of 8. |
+| [Tailwind CSS, Theme variables][tw-theme] and [Font size][tw-font] | The default spacing unit is `--spacing: 0.25rem` (4 px), and padding, margin and line-height utilities are multiples of it. The default type scale pairs sizes with 4 px line-height steps: `text-sm` 0.875rem / 1.25rem (14/20 px), `text-base` 1rem / 1.5rem (16/24), `text-lg` 1.125rem / 1.75rem (18/28), `text-3xl` 1.875rem / 2.25rem (30/36). |
 | [Figma, Layout guides][figma-grid] | Uniform, column and row guides with margin, gutter and offset. Guides can be hidden without removing them, all at once with Shift+G, and they keep working while hidden. Design review toggles the grid on and off rather than deleting it. |
 
 ### The four open points, settled from the sources
 
-1. **Line-height: on 8 or on a 4 baseline?** The sources agree that type uses a 4 baseline: Material ("Type aligns to the 4dp baseline grid"), spec.fm (8pt UI grid with a 4pt baseline grid), Carbon (spacing scale includes 4). Boxes, positions and gaps stay on 8. Proposal: a line-height that is a multiple of 4 but not of 8 (20, 28) is reported as `baseline-4`, informational, not off-grid. Slides and other fixed canvases use line-heights on 8 (24, 32, 48), as the pilot did, because their type is large and a 4 step is invisible there. Owner question Q1 confirms the split.
+1. **Line-height: on 8 or on a 4 baseline?** The sources agree that type uses a 4 baseline: Material ("Type aligns to the 4dp baseline grid"), spec.fm (8pt UI grid with a 4pt baseline grid), Carbon (spacing scale includes 4), and Tailwind's defaults (line-heights 20, 24, 28, 36 px on a 4 px spacing unit). Boxes, positions and gaps stay on 8. Proposal: a line-height that is a multiple of 4 but not of 8 (20, 28) is reported as `baseline-4`, informational, not off-grid. Slides and other fixed canvases use line-heights on 8 (24, 32, 48), as the pilot did, because their type is large and a 4 step is invisible there. Owner question Q1 confirms the split; until the owner's yes, the spec follows it.
 2. **Icons and borders.** Icons follow Material and spec.fm: the icon's frame is on the grid (16, 24, 32 px) and sits on whole pixels; the glyph inside the frame (live area, 2 px stroke, optical corrections) is free. Borders: a border inside a `border-box` frame does not move the grid; a border that changes a box's outer size (`content-box`, outlines, strokes drawn outside a shape) is measured on the outer size. A border width itself (1, 2 px) is never reported.
 3. **Tolerance for centred text in a grid box.** Material allows type off the grid when it is centred within a component. Proposal: text whose `text-align` is `center` or that is centred within its parent (both sides within 1 px) is exempt when the parent box is on the grid; the parent is measured instead. The pilot reached the same place: its remaining off-grid items were only centred text in grid boxes, baseline units, a right-aligned page number and a stroke inset.
 4. **Slide columns and margins versus web.** The web systems scale: Material uses 12 columns with 200dp margins at 1240 to 1439dp, and Carbon 16 columns of 64 px with 16 px margins at 1056 px. A slide is a fixed 1280 by 720 canvas, not a viewport, so it takes the fixed grid: 64 px margins, 18 major columns of 64 px across the 1152 px content width, 8 px fine lines, no gutter (Carbon's gutterless grid, with padding hung outside the text). Text left edges fall on 128, 384, 640, 896 and the other multiples of 64. 720 is not a multiple of 64 (11.25), so the vertical rhythm is checked on 8 only; majors apply to the horizontal axis. For responsive web, the major columns are the product's own layout grid where its tokens declare one; otherwise the gate reports only the fine 8 px grid and skips the major-column check (Q2).
@@ -85,7 +102,7 @@ A new mode file, `references/grid.md`, beside audit, forms, responsive and acces
 - **When it runs:** every slide, artifact or chart with a fixed canvas; a web change when the repository's design tokens declare an 8 px base (or a 4 px base, read as such, Q4) or when the user names it. It runs with **audit** and **responsive** where those run: audit reads the existing spacing scale, and responsive runs the grid check at each width it captures.
 - **Evidence:** at each size, one capture with the grid on and one with it off, labelled as such ([visual evidence](../../skills/ui-review-gate/references/visual-evidence.md), step 3). Findings cite the grid-on capture.
 - **Rules:** the off-grid checks above, plus the lessons below that a grid shows.
-- **Severity:** off-grid positions, sizes and gaps are `medium`; a text left edge off a major column on a fixed canvas is `medium`; `baseline-4` and `subpixel` are `low`. Nothing in grid mode is `blocking` unless the owner decides otherwise (Q5).
+- **Severity:** off-grid positions, sizes and gaps are `medium`; a text left edge off a major column on a fixed canvas is `medium`; `baseline-4` and `subpixel` are `low`. Nothing in grid mode is `blocking` (Q5, settled).
 - **Receipt:** the receipt line gains `grid=<on|off|n/a>`, and the counts include grid findings.
 
 ### 4. The grid on, then off
@@ -128,16 +145,18 @@ Review kinds for that pull request: code, security (instruction files and script
 
 ## Open questions for the owner
 
+Q2 to Q8 are settled (see "Settled decisions"); their rows stay here for the record. Q1 waits for the owner's yes; until then the spec follows its recommendation.
+
 | # | Question | Recommended |
 | --- | --- | --- |
-| Q1 | Line-heights: allow multiples of 4 for web body text (as Material, spec.fm and Carbon do), and keep multiples of 8 on slides and fixed canvases? | Yes: 4 on web text as informational `baseline-4`, 8 on fixed canvases. |
-| Q2 | Major columns on responsive web: use the product's own layout grid when its tokens declare one, and otherwise skip the major-column check (fine grid only)? Or always 64 px from the content edge? | The product's grid, else skip. A 64 px major on a scaling web layout would flag correct pages. |
-| Q3 | May the overlay snippet add and remove one `data-fnl-grid` element in the review tab, as a narrow exception to "no change to the DOM"? | Yes, listed apart from the read-only snippets, with its own test. The alternative (drawing the grid onto the captured image) needs an image library the plugin does not ship. |
-| Q4 | Web products on a 4 px spacing scale (Tailwind's default step): measure them on 4 when their tokens say 4, or always on 8? | Read the repository's base; default 8. |
-| Q5 | Severity: keep every grid finding at `medium` or below, so grid mode never blocks a merge by itself? | Yes, for now; revisit after the grid mode has run on a few products. |
-| Q6 | When grid mode runs: automatically on slides, artifacts and charts with a fixed canvas, and on web only when tokens declare a base or the user asks? | Yes. |
-| Q7 | Lesson 5 and section 4 together: one component at a time with the grid on during design, and the finished set once with the grid off. Is that the order you meant? | Yes. |
-| Q8 | The six lessons: land them as advisory rules in `ui-review-gate` (all agent judgment except the text-edge measurement), or keep lessons 2 and 6 out of the gate, as design guidance only? | In the gate, advisory. |
+| Q1 (pending) | Line-heights: allow multiples of 4 for web body text (as Material, spec.fm, Carbon and Tailwind's defaults do), and keep multiples of 8 on slides and fixed canvases? | Yes: 4 on web text as informational `baseline-4`, 8 on fixed canvases. |
+| Q2 (settled 09/12/2026) | Major columns on responsive web: use the product's own layout grid when its tokens declare one, and otherwise skip the major-column check (fine grid only)? Or always 64 px from the content edge? | The product's grid, else skip. A 64 px major on a scaling web layout would flag correct pages. |
+| Q3 (settled 09/12/2026) | May the overlay snippet add and remove one `data-fnl-grid` element in the review tab, as a narrow exception to "no change to the DOM"? | Yes, listed apart from the read-only snippets, with its own test. The alternative (drawing the grid onto the captured image) needs an image library the plugin does not ship. |
+| Q4 (settled 09/12/2026) | Web products on a 4 px spacing scale (Tailwind's default step): measure them on 4 when their tokens say 4, or always on 8? | Read the repository's base; default 8. |
+| Q5 (settled 09/12/2026) | Severity: keep every grid finding at `medium` or below, so grid mode never blocks a merge by itself? | Yes, for now; revisit after the grid mode has run on a few products. |
+| Q6 (settled 09/12/2026) | When grid mode runs: automatically on slides, artifacts and charts with a fixed canvas, and on web only when tokens declare a base or the user asks? | Yes. |
+| Q7 (settled 09/12/2026) | Lesson 5 and section 4 together: one component at a time with the grid on during design, and the finished set once with the grid off. Is that the order you meant? | Yes. |
+| Q8 (settled 09/12/2026) | The six lessons: land them as advisory rules in `ui-review-gate` (all agent judgment except the text-edge measurement), or keep lessons 2 and 6 out of the gate, as design guidance only? | In the gate, advisory. |
 
 ## Out of scope
 
@@ -154,4 +173,6 @@ Review kinds for that pull request: code, security (instruction files and script
 [carbon-spacing]: https://carbondesignsystem.com/elements/spacing/overview/
 [atl-spacing]: https://atlassian.design/foundations/spacing
 [apple-layout]: https://developer.apple.com/design/human-interface-guidelines/layout
+[tw-theme]: https://tailwindcss.com/docs/theme
+[tw-font]: https://tailwindcss.com/docs/font-size
 [figma-grid]: https://help.figma.com/hc/en-us/articles/360040450513-Create-layout-grids-with-grid-styles
