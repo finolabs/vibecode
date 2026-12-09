@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Preview and apply only the canonical host's Assignment matrix section; run no command, make no network call."""
+"""Preview and apply the canonical host's Assignment matrix section, and discover, propose, preview, apply, convert,
+roll back and check drift of `decision-matrix.json` beside it; run no command, make no network call."""
 try:
     import fcntl
 except ImportError:
@@ -589,19 +590,656 @@ def recommend(table=None, works_entries=()):
     return result
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# The decision matrix writer (docs/specs/decision-matrix.md parts I, J2, J4): `decision-matrix.json` only, never
+# `host.md`. Every write needs the token its preview printed: the SHA-256 of the exact bytes to be written together
+# with the digest of the `host.md` the preview read. Writes take the setup lock (the data root folder), keep at most
+# five backups, each published atomically, and publish the new file through a temporary file that is flushed,
+# checked and renamed, so a crash at any step leaves the old file or the new one.
+# ---------------------------------------------------------------------------------------------------------------
+
+import hashlib  # noqa: E402
+import decision_matrix as dm  # noqa: E402
+
+BACKUP = re.compile(r'decision-matrix\.json\.bak-\d{8}T\d{6}(?:-[1-9])?')
+KEEP = 5
+APPLY_CAP = 4  # Proposed P9: `apply` writes at most four candidates per list; `convert` up to eight
+CELL_KEYS = {'rows', 'installs', 'pools', 'modifiers'}
+GROUPS = {'implementation': lambda row: row.startswith('implement.') or row in ('plan', 'mechanical'),
+          'reviews': lambda row: row.startswith('review.'),
+          'advice': lambda row: row.startswith('advisor') or row == 'committee'}
+PROPOSED = [row for row in dm.ROWS if row not in ('judge', 'committee', 'image')]
+CHANGE_CLASSES = {1: 'review holders now review at every level',
+                  3: 'level-5 implement cells plan first',
+                  4: 'volume shapes are capped at medium',
+                  5: '--retry follows part D5',
+                  6: 'default image row'}
+
+
+class Refusal(Exception):
+    """A fixed refusal line for the decision matrix writer; it never repeats a value from a file."""
+
+
+def today_date():
+    return datetime.date.fromisoformat(today())
+
+
+def token_of(new, host_raw):
+    return hashlib.sha256(new + b'\n' + (cs.content_hash(host_raw) or 'absent').encode()).hexdigest()
+
+
+def encode(data):
+    raw = (json.dumps(data, indent=1, ensure_ascii=True) + '\n').encode()
+    if len(raw) > dm.SIZE_CAP:
+        raise Refusal('matrix invalid: too large')
+    return raw
+
+
+def read_private(folder, name):
+    """Bytes of a regular owner-only file in the data root, opened without following a symlink; None when absent."""
+    try:
+        return dr.read_file(folder, name, dm.SIZE_CAP)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        raise Refusal('matrix invalid: unsafe file') from None
+
+
+def state_of(folder):
+    """(host bytes, host text, current matrix bytes or None, Source) under one snapshot of the data root."""
+    host_raw, _ = read_host(folder)
+    text = host_raw.decode('utf-8') if host_raw is not None else ''
+    current, refused = dm.read_snapshot(folder)
+    return host_raw, text, current, dm.source_state(text, current, today_date(), refused=refused)
+
+
+def checked(raw, text):
+    """Part E7 `check` on the exact bytes, and the state they resolve to against this host config: `matrix` only."""
+    try:
+        data, thin = dm.check(raw, text, today_date())
+    except dm.Refused as refused:
+        raise Refusal('matrix invalid: ' + refused.args[0]) from None
+    if dm.source_state(text, raw, today_date()).state != 'matrix':
+        raise Refusal('matrix stale: the assignment matrix changed after conversion')
+    return data, thin
+
+
+def lock(folder):
+    try:
+        fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise Refusal('setup busy: another setup step holds the lock; try again') from None
+
+
+def publish(folder, name, raw, text=None):
+    """Temporary file, flush, fsync, `check` (when text is given), rename; the target is never moved away first."""
+    temporary = '.matrix-' + os.urandom(12).hex()
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if text is not None:
+            checked(dr.read_file(folder, temporary, dm.SIZE_CAP), text)
+        os.replace(temporary, name, src_dir_fd=folder, dst_dir_fd=folder)
+        os.fsync(folder)
+    finally:
+        try:
+            os.unlink(temporary, dir_fd=folder)
+        except FileNotFoundError:
+            pass
+
+
+def backups(folder):
+    return sorted(name for name in os.listdir(folder) if BACKUP.fullmatch(name))
+
+
+def keep_backup(folder, raw):
+    """Publish the current bytes as a new backup, then keep only the newest five."""
+    base = 'decision-matrix.json.bak-' + time.strftime('%Y%m%dT%H%M%S')
+    name, number = base, 0
+    while name in os.listdir(folder):
+        number += 1
+        if number > 9:
+            raise Refusal('setup busy: too many backups this second; try again')
+        name = f'{base}-{number}'
+    publish(folder, name, raw)
+    for old in backups(folder)[:-KEEP]:
+        os.unlink(old, dir_fd=folder)
+    os.fsync(folder)
+    return name
+
+
+def write_matrix(folder, raw, text, current):
+    if current is not None:
+        keep_backup(folder, current)
+    publish(folder, dm.MATRIX_FILE, raw, text)
+
+
+def lists(cell):
+    """Every candidate list of a cell (plain, typed, the run of a plan cell, committee seats)."""
+    if isinstance(cell, list):
+        yield cell
+    elif isinstance(cell, dict):
+        if isinstance(cell.get('types'), dict):
+            yield from (items for items in cell['types'].values() if isinstance(items, list))
+        if 'run' in cell:
+            yield from lists(cell['run'])
+        for key in ('seats', 'third'):
+            if isinstance(cell.get(key), list):
+                yield cell[key]
+
+
+def spans(row, cells):
+    for key, cell in cells.items():
+        span = dm.parse_range(key, dm.ROWS.get(row)) if row in dm.ROWS else None
+        if span is not None:
+            yield key, range(max(span[0], 1), span[1] + 1), cell
+
+
+def product_rules(data, row, cells):
+    """Part F rules `matrix_setup.py` enforces on a row the user wrote; (refusal or None, levels over the ceiling)."""
+    if not isinstance(cells, dict):
+        return None, []
+    if 'holder' in cells:
+        return 'holder is written only by convert', []
+    over = []
+    for key, levels, cell in spans(row, cells):
+        for items in lists(cell):
+            if len(items) > APPLY_CAP:
+                return 'at most four candidates per list', []
+            for index, item in enumerate(items):
+                if not isinstance(item, dict):
+                    continue
+                if 'pin' in item or 'when' in item:
+                    return 'pin and when are written only by convert', []
+                install = item.get('install') or next(iter((data.get('pools') or {}).get(item.get('pool'), [])), None)
+                effort, model = item.get('effort'), item.get('model')
+                if row in dm.VOLUME and effort in ('high', 'xhigh', 'max'):
+                    return 'no high or above for volume shapes', []
+                if index == 0 and effort in ('xhigh', 'max'):
+                    return 'xhigh and max are never a first pick', []
+                if (install and dm.family_of(install) == 'claude' and not dm.gateway(data, install)
+                        and any(dm.below_floor(model, level) for level in levels)):
+                    return 'Fable from level 4 and Mythos at level 5 only', []
+                if effort in dm.SCALE and any(dm.SCALE.index(effort) > dm.SCALE.index(dm.D['ceiling'][str(level)])
+                                              for level in levels):
+                    over.append(f'{row} {key}')
+    return None, sorted(set(over))
+
+
+def present_installs(text):
+    _, rows = inventory_rows(text)
+    return {family: {'levels': [1, 5]} for family, (present, _) in (rows or {}).items() if present is True}
+
+
+def compose(cells, source, text):
+    """The whole file `apply` would write: the confirmed rows over the current file's rows."""
+    if not isinstance(cells, dict) or not set(cells) <= CELL_KEYS or not isinstance(cells.get('rows'), dict):
+        raise Refusal('cells file invalid: an object with rows, and optionally installs, pools and modifiers')
+    base = source.data if source.state == 'matrix' else {}
+    data = {'schema': dm.SCHEMA, 'consent': today(),
+            'source': {'legacy_digest': dm.legacy_digest(text),
+                       'converted': (base.get('source') or {}).get('converted')}}
+    data['installs'] = cells.get('installs') or base.get('installs') or present_installs(text)
+    for key in ('pools', 'modifiers'):
+        value = cells[key] if key in cells else base.get(key)
+        if value:
+            data[key] = value
+    rows = dict(base.get('rows') or {})
+    changed = []
+    for row, cell in cells['rows'].items():
+        if cell is None:
+            rows.pop(row, None)
+        elif rows.get(row) != cell:
+            rows[row] = cell
+        else:
+            continue
+        changed.append(row)
+    data['rows'] = rows
+    return data, changed
+
+
+def load_cells(path):
+    try:
+        with open(path, 'rb') as stream:
+            raw = stream.read(dm.SIZE_CAP + 1)
+        return dm.parse_bytes(raw)
+    except dm.Refused as refused:
+        raise Refusal('cells file invalid: ' + refused.args[0]) from None
+    except OSError:
+        raise Refusal('cells file unreadable') from None
+
+
+def guard(source, text):
+    if source.state == 'unsupported':
+        raise Refusal('matrix written by a newer version; update the plugin')
+    if source.state != 'matrix' and dm.config.usable(am.parse(text)):
+        raise Refusal('convert first: the assignment matrix is still the routing source (matrix_setup.py convert)')
+
+
+def plan_apply(folder, cells):
+    host_raw, text, current, source = state_of(folder)
+    guard(source, text)
+    data, changed = compose(cells, source, text)
+    for row in changed:
+        if row in data['rows']:
+            refused, _ = product_rules(data, row, data['rows'][row])
+            if refused:
+                raise Refusal(f'refused by product rule: {refused} ({row})')
+    raw = encode(data)
+    data, thin = checked(raw, text)
+    over = sorted({item for row in changed if row in data['rows']
+                   for item in product_rules(data, row, data['rows'][row])[1]})
+    return host_raw, text, current, source, data, raw, changed, thin, over
+
+
+def entries_of(text, data, state, row, level):
+    """The configured candidates of a row at a level. The legacy view drops the coordinator's family from advice,
+    which every state does at dispatch, so advice rows compare without it."""
+    ctx = dm.Context(text, data, state)
+    entries, _ = dm.configured_entries(ctx, dm.Source(state, data), row, level)
+    return [f'{e.phase}:{e.install} {e.model} {e.effort}' for e in entries
+            if not (row in dm.ADVICE and e.quota == ctx.coordinator)]
+
+
+def grid(text, data):
+    return dm.show_lines(dm.Context(text, data, 'matrix'), dm.Source('matrix', data))
+
+
+def parity_lines(text, source, data, rows):
+    lines = []
+    for row in rows:
+        for level in dm.all_levels(row):
+            before = entries_of(text, source.data, source.state, row, level) if source.state in ('matrix', 'none') else []
+            after = entries_of(text, data, 'matrix', row, level)
+            if before != after:
+                lines.append(f'parity {row} {level}: routing changes from today')
+    return lines
+
+
+def preview_cells(path):
+    with dr.root_folder() as folder:
+        host_raw, text, current, source, data, raw, changed, thin, over = plan_apply(folder, load_cells(path))
+    print('Target: decision-matrix.json in the data root; host.md is not changed.')
+    print('\n'.join(grid(text, data)))
+    print('\n'.join(f'change {row}: ' + ('back to defaults' if row not in data['rows'] else 'confirmed cells')
+                    for row in changed) or 'change none')
+    for line in parity_lines(text, source, data, changed):
+        print(line)
+    for item in thin:
+        print(f'thin row {item}: fewer than two candidates; the eligible set offers no more, written only as shown')
+    if over:
+        print('Warning: these confirmed cells bypass the default first-dispatch effort ceiling and run at their '
+              'stated effort, with reason-required: ' + ', '.join(over))
+    print('Backup: the current file is kept as a backup (at most 5).' if current is not None else 'Backup: none (no file yet).')
+    print('Token: ' + token_of(raw, host_raw))
+    print('Nothing written; apply --cells <file> --yes <token> after the user says yes.')
+
+
+def apply_cells(path, value):
+    with dr.root_folder() as folder:
+        lock(folder)
+        host_raw, text, current, _, _, raw, _, _, _ = plan_apply(folder, load_cells(path))
+        if value != token_of(raw, host_raw):
+            raise Refusal('preview stale: preview again')
+        write_matrix(folder, raw, text, current)
+    print('decision-matrix.json saved; host.md unchanged; no command was run.')
+
+
+def classify(row, level):
+    if row.startswith('review.'):
+        return 1
+    if row.startswith('implement.') and level == 5:
+        return 3
+    if row in dm.VOLUME:
+        return 4
+    if row == 'image':
+        return 6
+    return None
+
+
+def plan_convert(folder):
+    host_raw, text, current, source = state_of(folder)
+    if source.state == 'matrix':
+        raise Refusal('nothing to convert: decision-matrix.json is already the routing source')
+    if not dm.config.usable(am.parse(text)):
+        raise Refusal('nothing to convert: no usable assignment matrix')
+    data, problems = dm.convert_legacy(text, today_date())
+    if problems:
+        return host_raw, text, current, None, None, problems
+    return host_raw, text, current, data, encode(data), []
+
+
+def convert(value=None):
+    with dr.root_folder() as folder:
+        if value is not None:
+            lock(folder)
+        host_raw, text, current, data, raw, problems = plan_convert(folder)
+        if problems:
+            for problem in problems:
+                print(problem)
+            print('Nothing written; routing keeps reading the assignment matrix, fully supported.')
+            return 3
+        _, thin = checked(raw, text)
+        if value is not None:
+            if value != token_of(raw, host_raw):
+                raise Refusal('preview stale: preview again')
+            write_matrix(folder, raw, text, current)
+            print('decision-matrix.json saved from the assignment matrix; host.md unchanged; no command was run.')
+            return 0
+    print('Target: decision-matrix.json in the data root; host.md and its assignment matrix stay unchanged.')
+    print('\n'.join(grid(text, data)))
+    changes = {}
+    for row in dm.ROWS:
+        if row in ('judge', 'committee'):  # the committee keeps its seats (Q5); only its candidates are rows
+            continue
+        for level in dm.all_levels(row):
+            if entries_of(text, None, 'legacy', row, level) != entries_of(text, data, 'matrix', row, level):
+                changes.setdefault(classify(row, level), []).append(f'{row} {level}')
+    for number in sorted(n for n in changes if n is not None):
+        print(f'expected change {number} ({CHANGE_CLASSES[number]}): ' + ', '.join(changes[number]))
+    print(f'expected change 5 ({CHANGE_CLASSES[5]}): every row')
+    if None in changes:
+        print('change outside the expected classes: ' + ', '.join(changes[None]))
+    for item in thin:
+        row, key = item.split(' ')
+        added = fill_hint(text, data, row, key)
+        print(f'thin row {item}: conversion adds no candidate' + (f'; propose would add {added}' if added else ''))
+    print('Backup: the current file is kept as a backup (at most 5).' if current is not None else 'Backup: none (no file yet).')
+    print('Token: ' + token_of(raw, host_raw))
+    print('Nothing written; convert --yes <token> after the user says yes.')
+    return 0
+
+
+def rollback_targets(folder, text):
+    found = []
+    for name in reversed(backups(folder)):
+        try:
+            raw = read_private(folder, name)
+            checked(raw, text)
+            found.append((name, raw))
+        except Refusal:
+            continue
+    return found
+
+
+def plan_rollback(folder, target, none):
+    host_raw, text, current, _ = state_of(folder)
+    if current is None:
+        raise Refusal('nothing to roll back: no decision-matrix.json')
+    if none:
+        if not dm.config.usable(am.parse(text)):
+            raise Refusal('no rollback target: no usable assignment matrix; run /setup delegation')
+        return host_raw, text, current, None, token_of(b'remove ' + hashlib.sha256(current).hexdigest().encode(), host_raw)
+    if not BACKUP.fullmatch(target or ''):
+        raise Refusal('no rollback target: name one backup that rollback lists')
+    raw = read_private(folder, target)
+    if raw is None:
+        raise Refusal('no rollback target: backup missing')
+    checked(raw, text)
+    return host_raw, text, current, raw, token_of(raw, host_raw)
+
+
+def rollback(target=None, none=False, value=None):
+    with dr.root_folder() as folder:
+        if target is None and not none:
+            _, text, current, source = state_of(folder)
+            usable = dm.config.usable(am.parse(text))
+            targets = rollback_targets(folder, text)
+            print(f'source={source.state}')
+            for name, _ in targets:
+                print(f'backup {name}: usable')
+            print('legacy section: ' + ('usable (rollback --none)' if usable else 'absent or unusable'))
+            if not targets and not usable:
+                print('no rollback target; run /setup delegation')
+                return 3
+            return 0
+        if value is not None:
+            lock(folder)
+        host_raw, text, current, raw, token = plan_rollback(folder, target, none)
+        if value is None:
+            if raw is not None:
+                print('\n'.join(grid(text, dm.parse_bytes(raw))))
+            else:
+                print('decision-matrix.json would be removed; the assignment matrix in host.md routes again (source=legacy).')
+            print('Backup: the current file is kept as a backup (at most 5).')
+            print('Token: ' + token)
+            print('Nothing written; rollback ' + ('--none' if none else '--to <backup>') + ' --yes <token> after the user says yes.')
+            return 0
+        if value != token:
+            raise Refusal('preview stale: preview again')
+        keep_backup(folder, current)
+        if raw is None:
+            os.unlink(dm.MATRIX_FILE, dir_fd=folder)
+            os.fsync(folder)
+        else:
+            publish(folder, dm.MATRIX_FILE, raw, text)
+    print('Rolled back; host.md unchanged; no command was run.')
+    return 0
+
+
+# Proposing (part I2 step 3, E10): the defaults the resolver gives each row, shaped by the user's preferences and
+# filled to the candidate floor with other efforts or models the same installs serve.
+
+def shift(family, effort, step):
+    words = dm.FAM.get(family, {}).get('words', [])
+    if effort not in dm.SCALE or effort not in words:
+        return effort
+    index = dm.SCALE.index(effort) + step
+    if 0 <= index < len(dm.SCALE) and dm.SCALE[index] in words and dm.SCALE[index] not in ('xhigh', 'max'):
+        return dm.SCALE[index]
+    return effort
+
+
+def allowed_tuple(ctx, row, level, install, model, effort):
+    family = dm.family_of(install)
+    if family not in dm.FAM or not dm.serves(ctx.data, install, model, effort, ctx.allowed):
+        return False
+    if not dm.effort_ok(install, model, effort) or effort in dm.FAM[family].get('never', []):
+        return False
+    if dm.UNAVAILABLE.search(model) or (model == dm.LUNA and row != 'mechanical'):
+        return False
+    if family == 'claude' and not dm.gateway(ctx.data, install) and dm.below_floor(model, level):
+        return False
+    return not (row in dm.VOLUME and effort in ('high', 'xhigh', 'max')) and effort not in ('xhigh', 'max')
+
+
+def extras(ctx, row, level, items):
+    """Other tuples the installs already in the list serve: another effort, then another model at that effort."""
+    for item in list(items):
+        install = item.get('install')
+        if not install:
+            continue
+        family = dm.family_of(install)
+        for step in (-1, 1):
+            yield {'install': install, 'model': item['model'], 'effort': shift(family, item['effort'], step)}
+        models = dm.FAM.get(family, {}).get('models', {})
+        tiers = sorted(models, key=lambda m: (dm.TIERS.index(models[m].get('tier', 'fast'))
+                                              if models[m].get('tier') in dm.TIERS else 0), reverse=True)
+        for model in tiers:
+            yield {'install': install, 'model': model, 'effort': item['effort']}
+
+
+def fill(ctx, row, level, items, target=3):
+    found = [dict(item) for item in items]
+    keys = {json.dumps(item, sort_keys=True) for item in found}
+    added = []
+    for extra in extras(ctx, row, level, found):
+        if len(found) >= target:
+            break
+        key = json.dumps(extra, sort_keys=True)
+        if key in keys or not allowed_tuple(ctx, row, level, extra['install'], extra['model'], extra['effort']):
+            continue
+        keys.add(key)
+        found.append(extra)
+        added.append(extra)
+    return found, added
+
+
+def fill_hint(text, data, row, key):
+    ctx = dm.Context(text, data, 'matrix')
+    cell = data['rows'][row][key]
+    level = (dm.parse_range(key, dm.ROWS[row]) or (1, 1))[0] or 1
+    for items in lists(cell):
+        if len(items) < 2:
+            _, added = fill(ctx, row, level, [i for i in items if 'install' in i], target=2)
+            return ', '.join(f"{a['install']} {a['model']} {a['effort']}" for a in added)
+    return ''
+
+
+def load_prefs(path):
+    prefs = load_cells(path)
+    avoid = prefs.get('avoid', {}) if isinstance(prefs, dict) else None
+    if (not isinstance(prefs, dict) or not set(prefs) <= {'cost', 'avoid', 'pool'}
+            or prefs.get('cost', 'balanced') not in ('economical', 'balanced', 'best')
+            or not isinstance(avoid, dict) or not set(avoid) <= set(GROUPS)
+            or any(not isinstance(v, list) or not set(v) <= set(dm.FAMILY_ORDER) for v in avoid.values())
+            or type(prefs.get('pool', False)) is not bool):
+        raise Refusal('preferences invalid: cost (economical, balanced, best), avoid per group, pool yes or no')
+    return prefs
+
+
+def propose(path):
+    prefs = load_prefs(path)
+    with dr.root_folder() as folder:
+        _, text, _, source = state_of(folder)
+    installs = (source.data or {}).get('installs') if source.state == 'matrix' else None
+    data = {'schema': dm.SCHEMA, 'consent': today(), 'installs': installs or present_installs(text),
+            'rows': {}}
+    if source.state == 'matrix' and source.data.get('pools') and prefs.get('pool', True):
+        data['pools'] = source.data['pools']
+    if not data['installs']:
+        raise Refusal('no installs: run /setup scan first')
+    ctx = dm.Context(text, data, 'matrix')
+    step = {'economical': -1, 'balanced': 0, 'best': 1}[prefs.get('cost', 'balanced')]
+    rows, evidence, thin = {}, [], []
+    for row in PROPOSED:
+        avoid = set(next((v for g, v in prefs.get('avoid', {}).items() if GROUPS[g](row)), []))
+        cells = {}
+        for level in dm.all_levels(row):
+            phases = dm.configured_phases(ctx, row, level, None, False)
+            cands = next((c for phase, c, _ in phases if phase == 'run'), phases[-1][1] if phases else [])
+            items = []
+            for cand in cands:
+                if cand.drop or not cand.install or dm.family_of(cand.install) in avoid:
+                    continue
+                effort = shift(dm.family_of(cand.install), cand.effort, step)
+                if not allowed_tuple(ctx, row, level, cand.install, cand.model, effort):
+                    effort = cand.effort
+                item = {'install': cand.install, 'model': cand.model, 'effort': effort}
+                if item not in items and allowed_tuple(ctx, row, level, cand.install, cand.model, effort):
+                    items.append(item)
+            items = items[:APPLY_CAP]
+            items, added = fill(ctx, row, level, items)
+            for item in items:
+                why = 'added to reach the candidate floor' if item in added else 'built-in default for this row'
+                evidence.append(f"evidence {row} {level} {item['install']} {item['model']} {item['effort']}: {why}")
+            if len(items) < 2:
+                thin.append(f'thin row {row} {level}: the eligible set offers {len(items)} candidate(s)')
+            if not items:
+                cells[str(level)] = {'default': True} if not (row.startswith('implement.') and level == 5) else None
+            elif row.startswith('implement.') and level == 5:
+                cells[str(level)] = {'plan': True, 'run': items}
+            else:
+                cells[str(level)] = items
+        if any(cell is None for cell in cells.values()):
+            continue
+        rows[row] = cells
+    print(json.dumps({'cells': {'rows': rows}, 'evidence': evidence, 'thin': thin}, indent=1))
+    return 0
+
+
+def discover():
+    """Installs from host.md with their allowed models, gateway ids, quota state and the current source state."""
+    picked = choices()
+    with dr.root_folder() as folder:
+        _, text, _, source = state_of(folder)
+    allowed = dm.host_allowed(text)
+    filed = (source.data or {}).get('installs', {}) if source.state == 'matrix' else {}
+    installs = []
+    for helper in picked['helpers']:
+        entry = {'name': helper['name'], 'family': helper['family'], 'present': helper['present'],
+                 'allowed': allowed.get(helper['family']), 'in_matrix': helper['name'] in filed}
+        if 'gateway' in filed.get(helper['name'], {}):
+            entry['gateway'] = filed[helper['name']]['gateway']
+        installs.append(entry)
+    result = {'inventory': picked['inventory'], 'coordinator': picked['coordinator'], 'source': source.state,
+              'installs': installs, 'quota': dm.quota_lines(text)}
+    if source.note:
+        result['note'] = source.note
+    if 'advice' in picked:
+        result['advice'] = picked['advice']
+    print(json.dumps(result, separators=(',', ':')))
+    return 0 if picked['inventory'] == 'current' else 3
+
+
+def drift():
+    """What a new catalog or rule changes for the confirmed file: models no longer served, cells a rule now refuses."""
+    with dr.root_folder() as folder:
+        _, text, _, source = state_of(folder)
+    print(f'drift source={source.state}')
+    if source.state != 'matrix':
+        print(source.note or 'no confirmed matrix: nothing to compare')
+        return 0
+    data, found = source.data, []
+    ctx = dm.Context(text, data, 'matrix')
+    for row, cells in data['rows'].items():
+        refused, _ = product_rules(data, row, {k: v for k, v in cells.items() if k != 'holder'})
+        if refused and 'convert' not in refused and 'four' not in refused:
+            found.append(f'drift {row}: refused by product rule now: {refused}')
+        for key, levels, cell in spans(row, cells):
+            for items in lists(cell):
+                for item in items:
+                    install, model = item.get('install'), item.get('model')
+                    if install and not dm.gateway(data, install) and model not in ('app', 'default') and \
+                            not dm.serves(data, install, model, item.get('effort'), ctx.allowed):
+                        found.append(f'drift {row} {key}: {install} {model} not served or not in the catalog')
+                    elif install and dm.UNAVAILABLE.search(str(model)):
+                        found.append(f'drift {row} {key}: {install} {model} unavailable')
+    found += [f'thin row {item}' for item in source.thin]
+    print('\n'.join(found) or 'no drift')
+    return 0
+
+
 def main(argv=None):
+    try:
+        return run(argv)
+    except Refusal as refusal:
+        print('Decision matrix setup refused: ' + refusal.args[0], file=sys.stderr)
+        return 3
+
+
+def run(argv=None):
     try:
         parser = cs.Parser(description=__doc__)
         commands = parser.add_subparsers(dest='action', required=True)
         for name in ('validate', 'preview'):
             sub = commands.add_parser(name)
             sub.add_argument('--line', action='append', default=[], metavar='AGENT_LINE')
-            sub.add_argument('--judge', required=True, choices=('jev', 'host'))
-            sub.add_argument('--consent', required=True, choices=('yes', 'no'))
+            sub.add_argument('--judge', required=name == 'validate', choices=('jev', 'host'))
+            sub.add_argument('--consent', required=name == 'validate', choices=('yes', 'no'))
+            if name == 'preview':
+                sub.add_argument('--cells', metavar='FILE')
         app = commands.add_parser('apply')
-        app.add_argument('--digest', required=True)
+        target = app.add_mutually_exclusive_group(required=True)
+        target.add_argument('--digest')
+        target.add_argument('--cells', metavar='FILE')
+        app.add_argument('--yes', metavar='TOKEN')
         app.add_argument('--consent', choices=('yes',))
         app.add_argument('--ack-dropped', action='store_true')
+        commands.add_parser('discover')
+        sub = commands.add_parser('propose')
+        sub.add_argument('--prefs', required=True, metavar='FILE')
+        sub = commands.add_parser('convert')
+        sub.add_argument('--yes', metavar='TOKEN')
+        sub = commands.add_parser('rollback')
+        which = sub.add_mutually_exclusive_group()
+        which.add_argument('--to', metavar='BACKUP')
+        which.add_argument('--none', action='store_true')
+        sub.add_argument('--yes', metavar='TOKEN')
+        commands.add_parser('drift')
         commands.add_parser('migrate')
         commands.add_parser('show')
         commands.add_parser('candidates')
@@ -609,6 +1247,26 @@ def main(argv=None):
         recommend_parser = commands.add_parser('recommend')
         recommend_parser.add_argument('--works', action='append', default=[], metavar='HELPER=TYPES')
         args = parser.parse_args(argv)
+        if args.action == 'discover':
+            return discover()
+        if args.action == 'propose':
+            return propose(args.prefs)
+        if args.action == 'convert':
+            return convert(args.yes)
+        if args.action == 'rollback':
+            return rollback(args.to, args.none, args.yes)
+        if args.action == 'drift':
+            return drift()
+        if args.action == 'preview' and args.cells:
+            preview_cells(args.cells)
+            return 0
+        if args.action == 'apply' and args.cells:
+            if not args.yes:
+                raise Refusal('apply --cells needs --yes <token> from its preview')
+            apply_cells(args.cells, args.yes)
+            return 0
+        if args.action == 'preview' and (args.judge is None or args.consent is None):
+            raise ValueError('preview needs --cells, or --judge and --consent')
         if args.action == 'show':
             return show()
         if args.action == 'candidates':
