@@ -227,12 +227,19 @@ class Run:
 
     def __init__(self, agent):
         self.agent, self.family = agent, family_of(agent)
-        self.listed = self.model = self.effort = self.why = self.state = self.drop = None
-        self.reason_required = self.fell_back = self.pinned = self.handed = False
+        self.listed = self.model = self.effort = self.why = self.pool = self.state = self.drop = None
+        self.reason_required = self.fell_back = self.pinned = False
 
 
 def legacy_options(agent, entry, kind, level, work_type=None, retry=False):
-    if entry.get("models"):
+    """`run_choice.options`: the runs one line offers, in order."""
+    if kind == "base-merge":
+        # Part F: a base merge takes the lowest mechanical cell the install serves, never a pin or a retry step.
+        kind, level = "mechanical", entry["levels"][0]
+        if legacy_cell(family_of(agent), kind, work_type, level) is None:
+            return []
+        first, fallback = None, None
+    elif entry.get("models"):
         first, fallback, _ = am.choose_model(entry, kind, work_type, level)
     else:
         first, fallback = entry.get("model"), None
@@ -387,56 +394,35 @@ def spread_key(lines, counts, order):
     return key
 
 
-def legacy_spread(found, matrix, kind, lines, open_runs):
-    """`run_choice.spread`, unchanged."""
-    order = list(matrix.agents)
-    holder = matrix.roles.get(kind) if kind == "plan" or kind.endswith("-review") else None
-    left_runs = [run for run in found if run.drop is None]
-    names = [run.agent for run in left_runs]
-    groups = {}
-    for agent in names:
-        groups.setdefault((family_of(agent), line_of(matrix.agents[agent])), []).append(agent)
-    out = any(run.agent == holder and run.drop in ("out of quota", "below weekly floor") for run in found)
-    if not names or (not out and not any(len(group) > 1 for group in groups.values())):
-        return found
-    key = spread_key(lines, open_runs() or {}, order)
-    by_agent = {run.agent: run for run in left_runs}
-    fixed = names[0] if names[0] == holder and (kind == "plan" or by_agent[holder].pinned) else None
-    ordered = list(names)
-    for group in groups.values():
-        members = [agent for agent in group if agent != fixed]
-        slots = [index for index, agent in enumerate(names) if agent in members]
-        for index, agent in zip(slots, sorted(members, key=key)):
-            ordered[index] = agent
-    if out:
-        twins = [agent for agent in ordered if family_of(agent) == family_of(holder)
-                 and line_of(matrix.agents[agent]) == line_of(matrix.agents[holder])
-                 and (kind == "plan" or by_agent[agent].pinned)]
-        if twins:
-            ordered.remove(twins[0])
-            ordered.insert(0, twins[0])
-            by_agent[twins[0]].handed = True
-    return [by_agent[agent] for agent in ordered] + [run for run in found if run.drop is not None]
-
-
 def legacy_runs(text, lines, kind, level, work_type=None, dispatcher=None, retry=False, configured=None,
-                open_runs=dict, reach=True):
-    """`run_choice.runs`, unchanged; `reach=False` skips the reachability rule (for `configured`)."""
+                reach=True, author=None):
+    """`run_choice.runs`, unchanged: matrix order, the runnable plan holder or pinned review holder first, and a holder
+    out of quota or below its weekly floor handing off to the first eligible matching line of its family. No spread
+    (owner decision, 08/12/2026). `reach=False` skips the reachability rule (for `configured`)."""
+    base_merge = kind == "base-merge"
+    if base_merge and author not in config.FAMILIES:
+        raise ValueError("base-merge requires --author")
     matrix = am.parse(text)
     if not config.usable(matrix):
         return []
     own, unreached = unreachable(text, dispatcher) if reach else (None, set())
     found = []
     for agent, entry in matrix.agents.items():
-        if work_type is not None and work_type not in entry["works"]:
-            continue
         run, (low, high) = Run(agent), entry["levels"]
-        if not low <= level <= high:
+        if base_merge and run.family != author:
+            run.drop = "not the author family"
+        elif work_type is not None and work_type not in entry["works"]:
+            continue
+        elif not base_merge and not low <= level <= high:
             run.drop = f"level {level} outside {low}-{high}"
         elif run.family in unreached:
             run.drop = f"unreachable from {own}"
         else:
             offered = legacy_options(agent, entry, kind, level, work_type, retry)
+            if not offered:
+                run.drop = "no mechanical matrix cell"
+                found.append(run)
+                continue
             for option in offered:
                 option.state = quota_of(lines, agent, option.model, (configured or {}).get(option.family))
             left = [option for option in offered if option.state not in ("out", "reserve")]
@@ -447,7 +433,14 @@ def legacy_runs(text, lines, kind, level, work_type=None, dispatcher=None, retry
         found.append(run)
     holder = matrix.roles.get(kind) if kind == "plan" or kind.endswith("-review") else None
     found.sort(key=lambda run: not (run.agent == holder and run.drop is None and (kind == "plan" or run.pinned)))
-    return legacy_spread(found, matrix, kind, lines, open_runs)
+    if any(run.agent == holder and run.drop in ("out of quota", "below weekly floor") for run in found):
+        twin = next((run for run in found if run.drop is None and run.family == family_of(holder)
+                     and line_of(matrix.agents[run.agent]) == line_of(matrix.agents[holder])
+                     and (kind == "plan" or run.pinned)), None)
+        if twin is not None:
+            found.remove(twin)
+            found.insert(0, twin)
+    return found
 
 
 class Entry:
@@ -460,6 +453,7 @@ class Entry:
         self.needs_yes = False
         self.capped = None
         self.gateway = False
+        self.listed = None  # the legacy line's own model, before the cell and the rules (`route_pick` survivors)
 
     @property
     def quota(self):
@@ -491,46 +485,60 @@ def legacy_author_drop(run_family, model, kind, authors):
 
 
 def legacy_pick(text, kind, level, work_type=None, authors=None, lines=(), dispatcher=None, retry=False,
-                open_runs=dict, reach=True):
-    """route_pick.pick, unchanged apart from taking several author families: (state, entries, drops, line limit)."""
+                reach=True, author=None, configured=None):
+    """`route_pick.pick`, unchanged apart from taking several author families, each with its own author model:
+    (state, entries, drops). Reviews spend a weekly reserve only when no ordinary install of that family is left, and
+    only the first eligible install of each family survives (owner decision, 08/12/2026)."""
     matrix = am.parse(text)
     state = "absent" if matrix.state == "absent" else "valid" if config.usable(matrix) else "invalid"
     if state != "valid":
-        return state, [], [], PICK_LINES
-    entries, drops, handed = [], [], False
-    for run in legacy_runs(text, list(lines), kind, level, work_type, dispatcher, retry, open_runs=open_runs,
-                           reach=reach):
-        if run.drop is None and legacy_author_drop(run.family, run.model, kind, authors):
+        return state, [], []
+    review = kind.endswith("-review")
+    entries, drops, families = [], [], set()
+    runs = legacy_runs(text, list(lines), kind, level, work_type, dispatcher, retry, configured, reach=reach,
+                       author=author)
+    if review:
+        runs.sort(key=lambda run: run.state == "reserve")
+    for run in runs:
+        reserve = review and run.state == "reserve"
+        if reserve:
+            run.drop = None
+        if kind != "base-merge" and run.drop is None and (
+                reserve and run.family in (authors or {}) or legacy_author_drop(run.family, run.model, kind, authors)):
             run.drop = "author family"
+        if run.drop is None and run.family in families:
+            run.drop = "earlier eligible install of the same family"
         if run.drop is not None:
             drops.append((run.agent, run.drop))
             continue
-        handed = handed or (run.handed and not entries)
+        families.add(run.family)
         entries.append(Entry(run.agent, run.model, run.effort, run.why, run.reason_required,
                              "explicit" if run.pinned else "default", fell_back=run.fell_back))
+        entries[-1].listed = run.listed
     order = list(matrix.agents)
-    limit = PICK_LINES
-    ranked = sorted((entry.install for entry in entries), key=order.index)
-    if (kind.endswith("-review") or handed) and ranked and ranked.index(entries[0].install) >= PICK_LINES:
-        limit += 1  # the holder takes no line from an install that was listed before it moved
     drops.sort(key=lambda drop: order.index(drop[0]))
-    return state, entries, drops, limit
+    return state, entries, drops
 
 
-PICK_LINES = 5  # `route_pick.py pick` prints at most five lines (six when a moved holder was beyond the fifth)
+PICK_LINES = 5  # `route_pick.py pick` prints at most five lines, except for base merges
+NO_SURVIVORS = "no eligible runner"
 
 
-def pick_lines(ctx, row, level, work_type=None, retry=False):
-    """The lines `route_pick.py pick` prints for a row in the legacy reader, with its line bound (part G1 keeps that
-    command's format; pull request 2 makes it a caller of this resolver)."""
-    state, entries, drops, limit = legacy_pick(ctx.text, LEGACY_KIND[row], level, work_type, ctx.authors, ctx.lines,
-                                               ctx.coordinator, retry, ctx.open_runs)
+def pick_lines(ctx, row, level, work_type=None, retry=False, coordinator_install=None):
+    """The lines `route_pick.py pick` prints for a row in the legacy reader, with its line bound and the `self` marker
+    on the exact coordinator install (by default the coordinator family's default install)."""
+    kind = "base-merge" if row == "base-merge" else LEGACY_KIND[row]
+    author = next(iter(ctx.authors or {}), None) if kind == "base-merge" else None
+    state, entries, drops = legacy_pick(ctx.text, kind, level, work_type, ctx.authors, ctx.lines, ctx.coordinator,
+                                        retry, author=author)
+    me = coordinator_install or ctx.coordinator
     answer = [f"{e.install} {e.model} effort={e.effort} why={e.why}" + (" reason-required" if e.reason else "")
-              + (" quota-fallback" if e.fell_back else "") for e in entries] or [NO_PREFERENCE]
+              + (" quota-fallback" if e.fell_back else "") + (" self" if e.install == me else "") for e in entries]
+    answer = answer or [NO_SURVIVORS if state == "valid" or kind == "base-merge" else NO_PREFERENCE]
     if state == "invalid":
         answer.append("matrix invalid")
     answer += [f"drop {install}: {reason}" for install, reason in drops]
-    return answer[:limit]
+    return answer if kind == "base-merge" else answer[:PICK_LINES]
 
 
 def present(text):
@@ -1561,9 +1569,39 @@ def is_first_explicit(firsts, cand, member, model, effort):
     return firsts.get(model_family(family_of(member), printed(member, model, effort))) is cand
 
 
+def reserve_member(ctx, row, cand, member, fell_back, reserved, drops):
+    """Review rows spend a weekly reserve only after every ordinary candidate (`route_pick.pick`); an author family's
+    reserve never reviews, and the rest of the author rule still applies."""
+    shown = printed(member, cand.model, cand.effort)
+    if {family_of(member), model_family(family_of(member), shown, gateway(ctx.data, member))} & set(ctx.authors or {}):
+        drops.append((member, "author family"))
+        return
+    reason = author_drop(ctx, row, cand, member, False)
+    if reason:
+        drops.append((member, reason))
+    else:
+        reserved.append((cand, member, fell_back))
+
+
+def first_per_family(runnable, data=None):
+    """Part F: new runs use the first eligible install of each family; an install of a family an earlier candidate
+    already holds is dropped (owner decision, 08/12/2026). A repeated install is not another install, the members of
+    one pool candidate stay in their spread order, and gateway installs count apart from the family's own program."""
+    kept, drops, first = [], [], {}
+    for item in runnable:
+        cand, member = item[0], item[1]
+        holder = first.setdefault((family_of(member), gateway(data, member)), (cand, member))
+        if holder[1] != member and not (cand.pool and holder[0] is cand):
+            drops.append((member, "earlier eligible install of the same family"))
+            continue
+        kept.append(item)
+    return kept, drops
+
+
 def dispatch(ctx, row, cands):
     """Step 6 over one list: (runnable (cand, member, fell_back) in order, drops)."""
-    runnable, drops = [], []
+    runnable, drops, reserved = [], [], []
+    review = bool(row) and row.startswith("review.")
     firsts = first_explicits(cands)
     index = 0
     while index < len(cands):
@@ -1605,6 +1643,10 @@ def dispatch(ctx, row, cands):
             if blocked and len(blocked) == 2:
                 drops.append((member, blocked[0]))
                 continue
+            if review and "reserve" in states:
+                held = states.index("reserve")
+                reserve_member(ctx, row, slot[held], member, held == 1, reserved, drops)
+                continue
             drops.append((member, "out of quota" if "out" in states else "below weekly floor"))
             continue
         cand = live[0]
@@ -1612,7 +1654,9 @@ def dispatch(ctx, row, cands):
         for member in cand.members:
             first_explicit = firsts.get(model_family(family_of(member), printed(member, cand.model, cand.effort))) is cand
             reason = member_drop(ctx, row, cand, member, first_explicit, quota=True)
-            if reason:
+            if review and reason == "below weekly floor":
+                reserve_member(ctx, row, cand, member, False, reserved, drops)
+            elif reason:
                 drops.append((member, reason))
             else:
                 ready.append(member)
@@ -1622,7 +1666,7 @@ def dispatch(ctx, row, cands):
             cand.why.append("pool-spread")
         for member in ready:
             runnable.append((cand, member, False))
-    return runnable, drops
+    return runnable + reserved, drops
 
 
 def dispatch_advice(ctx, row, cands, level_drops):
@@ -1635,6 +1679,8 @@ def dispatch_advice(ctx, row, cands, level_drops):
     picks = [cand for cand in cands if "pick" in cand.why]
     # The independent pick sees levels, reach and quota. Only its surviving lines enter the advice family filter.
     picked, pick_drops = dispatch(ctx, None, picks)
+    picked, family_drops = first_per_family(picked, ctx.data)
+    pick_drops += family_drops
     for cand, member, fell_back in picked:
         if member in seen:
             continue
@@ -1851,8 +1897,8 @@ def legacy_entries(ctx, row, level, work_type, retry=False, reach=True):
                    for agent in matrix.agents if family_of(agent) == "codex"]
         return entries, [], None
     kind = LEGACY_KIND[row]
-    state, entries, drops, _ = legacy_pick(text, kind, level, work_type, ctx.authors, ctx.lines, ctx.coordinator,
-                                           retry, ctx.open_runs, reach)
+    state, entries, drops = legacy_pick(text, kind, level, work_type, ctx.authors, ctx.lines, ctx.coordinator,
+                                        retry, reach)
     return entries, drops, "matrix invalid" if state == "invalid" else None
 
 
@@ -1896,8 +1942,7 @@ def legacy_advice(ctx, row, level, retry=False, reach=True):
     holder = matrix.roles.get("advisor") if usable else None
     order = ([("named", ctx.named)] if ctx.named else []) + ([("holder", holder)] if holder else [])
     if not choose and usable:  # choose mode goes from the holder straight to contrast (`choose.md`)
-        _, picks, pick_drops, _ = legacy_pick(text, "advisor", level, None, None, ctx.lines, coordinator, retry,
-                                              ctx.open_runs, reach)
+        _, picks, pick_drops = legacy_pick(text, "advisor", level, None, None, ctx.lines, coordinator, retry, reach)
         order += [("pick", entry) for entry in picks] + [("pick-drop", drop) for drop in pick_drops]
     order += [("contrast", family) for family in contrast_installs(text, coordinator)]
     seen, entries, drops = set(), [], []
@@ -2134,6 +2179,9 @@ def matrix_answer(ctx, row, level, work_type=None, ui=False):
             staged = True
         else:
             runnable, more = dispatch(ctx, row, cands)
+            if row not in ADVICE:
+                runnable, family_drops = first_per_family(runnable, ctx.data)
+                more += family_drops
             phase_drops = install_order(ctx, dedupe_drops(level_drops + more))
         drops += phase_drops
         steps = step_ids(ctx, row, level, phase, cands)
@@ -2340,20 +2388,18 @@ def convert_legacy(text, today=None):
         installs[name] = {"levels": list(entry["levels"])}
         if entry["works"]:
             installs[name]["works_on"] = list(entry["works"])
-    groups = {}
-    for name, entry in matrix.agents.items():
-        groups.setdefault((family_of(name), line_of(entry)), []).append(name)
+    # Part E2: a pool only where today's picker spreads installs, which it does nowhere since the owner decision of
+    # 08/12/2026 (first eligible install per family), so conversion writes no pool (coordinator decision 09/12/2026
+    # under B11; the owner may override).
     pools = {}
     roles = {kind: agent for kind, agent in matrix.roles.items() if kind == "plan" or kind.endswith("-review")}
-    for (family, _), members in groups.items():
-        if len(members) < 2:
-            continue
-        indexes = [names.index(m) for m in members]
-        if indexes != list(range(indexes[0], indexes[0] + len(indexes))):
-            problems.append("not converted: pool order")
-        if any(agent in members for agent in roles.values()):
+    # Today's picker hands an out holder's role to its first twin (same family, same line apart from roles), which a
+    # cell of single installs cannot express: such a section is not converted (part J2 "What cannot convert").
+    for agent in set(roles.values()):
+        if any(name != agent and family_of(name) == family_of(agent)
+               and line_of(entry) == line_of(matrix.agents[agent]) for name, entry in matrix.agents.items()):
             problems.append("not converted: pool holder")
-        pools[f"{family}-twins-{len(pools) + 1}"] = members
+            break
     for entry in matrix.agents.values():
         for model in [entry["model"]] + [m for r in entry.get("models", []) for m in (r["model"], r["then"])]:
             if model and SUFFIX.search(model) and not model.startswith("gemini-"):
@@ -2674,6 +2720,18 @@ def build_parser():
     return parser
 
 
+def recorded_installs(text, source):
+    """The installs `host.md` records: the matrix file's columns, the legacy section's lines and the present families'
+    own programs."""
+    found = set(present(text))
+    matrix = am.parse(text)
+    if config.usable(matrix):
+        found.update(matrix.agents)
+    if source.state == "matrix":
+        found.update(source.data["installs"])
+    return found
+
+
 def main(argv=None, today=None):
     args = build_parser().parse_args(argv)
     if args.cmd == "defaults":
@@ -2729,6 +2787,9 @@ def main(argv=None, today=None):
         return 2
     if ROWS[args.row] is not None and args.level is None and args.row != "judge":
         print("--level is required for this row")
+        return 2
+    if args.named and args.named not in recorded_installs(text, source):
+        print("--named names an install this machine has not recorded")
         return 2
     hosts = None if args.lease_hosts is None else {h for h in args.lease_hosts.split(",") if h}
     ctx = Context(text, source.data, source.state, args.coordinator, quota_lines(text), ledger_counts, hosts,
