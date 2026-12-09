@@ -18,6 +18,7 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 
 ### Changed
 - Base merges into a pull request's branch route to its latest implementation head's author family at any level. Use `--kind base-merge --author <family>` for the pick and `--pick-kind base-merge --author <family>` for the implementation start.
+- Choose the two compaction reminder bands for Claude Code and Codex in `/setup compaction`. The defaults move from 80% and 90% to 85% and 95%, and `tidy` prepares the handover at the first band.
 - `/afk start` now checks for blockers, interviews you and summarizes covered and parked work before starting the lease. Say "start now" to skip unanswered questions.
 - `review-gate` asks the independent reviewer to trace each written acceptance criterion and specified edge case to proof and to flag any without it, accepting equivalent proof without a duplicate test (`reviewers.md` "Criteria trace"; advisory (agent judgment); no change to `merge_check.py` or the marker; [spec](docs/specs/vibe-coding-lessons.md) B2).
 - Routing and the existing review gate defer new orchestration layers without an observed improvement over the current simple route on the same outcome tied to an acceptance criterion (advisory, agent judgment).

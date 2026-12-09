@@ -218,12 +218,22 @@ class ContextSnapshotTest(unittest.TestCase):
 
     def test_check_uses_real_counts_and_steward_actions(self):
         self.seed()
-        for threshold, boundary, action in ((180000, "yes", "ok"), (150000, "unknown", "prepare"),
+        # docs/specs/compaction-steward.md:85-86: prepare starts at 85% by default.
+        # The snapshot has 124000 used, below 85% of 150000 and above 85% of 140000.
+        for threshold, boundary, action in ((180000, "yes", "ok"), (150000, "unknown", "ok"),
+                                             (140000, "unknown", "prepare"),
                                              (120000, "no", "wait"), (120000, "yes", "compact")):
             code, out, err = self.cli("check", "--session", "synthetic", "--threshold", str(threshold), "--boundary", boundary)
             self.assertEqual((code, err), (0, ""))
             self.assertEqual(json.loads(out)["action"], action)
         self.refused("check", "--session", "synthetic", "--threshold", "0")
+
+        # docs/specs/context-snapshot.md:24 and compaction-steward.md:91 require
+        # the same configured first band for snapshot and standalone checks.
+        (self.root / "host.md").write_text("## Compaction stop\nNudge bands: 80 90\n")
+        code, out, err = self.cli("check", "--session", "synthetic", "--threshold", "155000")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(json.loads(out)["action"], "prepare")  # 124000 is exactly 80%.
 
     def test_latest_is_explicit_and_never_falls_back_from_bad_newest(self):
         self.seed()

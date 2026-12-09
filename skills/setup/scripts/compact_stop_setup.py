@@ -143,41 +143,9 @@ def hooks_change(raw, command, remove):
     return (text[:start] + ','.join(members) + suffix).encode('utf-8')
 
 
-def section(limit):
-    return ('## Compaction stop\n\nEnabled: ' + ('no' if limit is None else 'yes')
-            + ('\n' if limit is None else f'\nLimit bytes: {limit}\n') + '\n')
-
-
 def host_change(raw, limit):
-    # Same fenced-heading handling as quota_setup, without loading its probe.
-    text = raw.decode('utf-8') if raw is not None else ''
-    headings, fence, offset = [], None, 0
-    for line in text.splitlines(keepends=True):
-        match = re.match(r'^\s*(`{3,}|~{3,})', line)
-        if match:
-            token = match[1]
-            if fence is None:
-                fence = token
-            elif token[0] == fence[0] and len(token) >= len(fence):
-                fence = None
-        elif fence is None and re.match(r'^#{1,2} ', line):
-            headings.append((offset, line.strip()))
-        offset += len(line)
-    matches = [i for i, (_, title) in enumerate(headings) if title == '## Compaction stop']
-    if len(matches) > 1:
-        raise cs.Refusal('duplicate compaction stop section')
-    newline = '\r\n' if '\r\n' in text else '\n'
-    new = section(limit).replace('\n', newline)
-    if matches:
-        i = matches[0]
-        end = headings[i + 1][0] if i + 1 < len(headings) else len(text)
-        result = text[:headings[i][0]] + new + text[end:]
-    else:
-        separator = newline * (2 if not text.endswith(newline) else 1) if text and not text.endswith(newline * 2) else ''
-        result = text + separator + new
-    if len(result.encode()) > 262144:
-        raise cs.Refusal('host file too large')
-    return result.encode()
+    fields = ["Enabled: no"] if limit is None else ["Enabled: yes", f"Limit bytes: {limit}"]
+    return cs.compaction_fields(raw, ("Enabled:", "Limit bytes:"), fields)
 
 
 def checked_root():

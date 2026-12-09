@@ -12,18 +12,20 @@ Yes: Choose a limit measured in tokens, small pieces of text, and where it appli
 No: Leave conversation settings unchanged; Claude Code's reminder to save work usually assumes 400,000 tokens. Ask later.
 Undo: Cancel before applying; after applying, approve a removal plan.
 Choices: "Yes, choose a limit" / "No, keep current settings".
-After a clear yes, recheck the installed host's documented control from `tidy` "Context pressure". For Claude Code, ask: "Where should this limit apply?" Choices: "Every repository (user scope)" / "This repository only", none preselected. User scope writes the account's settings.json (every repository of that install); this repository writes its untracked `.claude/settings.local.json`, this machine only, overriding the user value there (managed settings win). Codex: user scope only. The answer picks the preview; the save approval still decides (advisory, agent judgment).
-Say the threshold is when it is shortened, not the window; show the "Recommended threshold" row for the session kind, its reason and (Claude Code) the coordinator line from [compaction-details.md](../compaction-details.md), never preselected or prefilled, and ask the token value as free text: "How many tokens should the conversation reach before it is shortened?" This value is for task sessions. On Claude Code ask next, as skippable free text, "Which threshold should coordinator sessions use?", and put it in the launch line.
-Description: Enter a token count to prepare a local plan; nothing sent or applied. Skip to keep settings; choose later or change the number before approval.
+After yes, recheck the host control in `tidy` "Context pressure". For Claude Code ask: "Where should this limit apply?" Choices: "Every repository (user scope)" / "This repository only", none preselected. User scope covers every repository of that install. Repository scope writes untracked `.claude/settings.local.json` on this machine, overriding the user value (managed settings win). Codex supports user scope only. Preview the chosen scope.
+Explain when shortening occurs. Show the "Recommended threshold" row and reason for this session kind and the Claude coordinator line in [compaction-details.md](../compaction-details.md), never preselected or prefilled, and ask the token value as free text: "How many tokens should the conversation reach before it is shortened?" This is the task limit. On Claude Code ask as optional free text "Which threshold should coordinator sessions use?", and put it in the launch line.
+Description: Enter a token count for the local preview. Skip to keep settings or edit before saving.
 Claude Code allows 100000 to 1000000; Codex 1000 to 10000000. Explain that `auto` is 400K on current 1M models from 2.1.334 (rolling out); lower compacts earlier; the user picks the number (advisory, agent judgment). Antigravity docs through 1.5.3 (07/11/2026) show no threshold or off switch, and `/compact` may not exist: skip this, offer the stop below and `/new` or `/fork` (advisory, agent judgment).
 
-Before the limit approval, follow the native preview procedure in [compaction-details.md](../compaction-details.md).
-"Save the shown limit for shortening future conversations?"
-Yes: Change only the shown key in the listed Claude settings.json or settings.local.json, or Codex config.toml, with backups. It affects new sessions; saving sends nothing.
+Ask once as free text, with nothing prefilled: "At what two percentages should the reminder to save your work appear? The defaults are 85% and 95%." Accept two whole numbers from 50 through 99, lower first. Accept “defaults” or ask again on invalid input. Both hosts share these bands across repositories.
+
+Preview the limit and bands using [compaction-details.md](../compaction-details.md).
+"Save the shown limit and both reminder percentages?"
+Yes: Save the shown threshold in the listed host settings with backups and the shown reminder bands in local host.md. The native threshold applies to new sessions. Saving sends nothing.
 No: Leave those files unchanged; ask later.
-Undo: Approve a plan using --off to remove this key, or restore the backup.
-Choices: "Yes, save this limit" / "No, leave settings unchanged".
-After its yes, follow the native apply procedure and enforcers in [compaction-details.md](../compaction-details.md).
+Undo: Preview --off for the limit or choose new bands in setup.
+Choices: "Yes, save these settings" / "No, leave settings unchanged".
+After yes, apply as in [compaction-details.md](../compaction-details.md).
 
 ## Context reading
 
@@ -32,8 +34,7 @@ Yes: Prepare a local display-command plan for this host; save nothing in its set
 No: Leave this host’s display and recording unchanged; ask later.
 Undo: Cancel now, or later approve removal of this command.
 Choices: "Yes, prepare the space display" / "No, leave the display unchanged".
-A No leaves it off.
-After a yes follow [../context-reading.md](../context-reading.md): the previewed `statusline_setup.py` plan with its own separate approval, including in Quick setup, or the printed recipe when a status line already exists. Asking is advisory (agent judgment); the script enforces the plan, digest, expiry and safe writes. The reading is no compaction trigger; Codex is not covered.
+After yes follow [../context-reading.md](../context-reading.md): the previewed `statusline_setup.py` plan with its own separate approval, including in Quick setup, or the printed recipe when a status line already exists. Asking is advisory (agent judgment); the script enforces the plan, digest, expiry and safe writes. The reading is no compaction trigger; Codex is not covered.
 Reading the current session's size on request instead (the context probe, Claude Code and Codex) needs `/setup quota`, which confirms the program it runs. Antigravity uses `--host antigravity` and keeps its separate byte-proxy stop.
 
 ## Antigravity stop

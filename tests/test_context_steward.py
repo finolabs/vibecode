@@ -5,8 +5,11 @@ import io
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest import mock
+
+from tests.data_root_fixture import account
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("context_steward", ROOT / "scripts/context_steward.py")
@@ -15,6 +18,20 @@ spec.loader.exec_module(cs)
 
 
 class ContextStewardTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = account(self, Path(tmp.name) / "home")
+
+    def test_check_uses_the_configured_first_band(self):
+        config = self.home / ".finolabs/vibecode/host.md"
+        config.parent.mkdir(parents=True)
+        config.write_text("## Compaction stop\nNudge bands: 70 88\n")
+        for used, action in ((69, "ok"), (70, "prepare")):
+            code, out, err = self.cli("check", "--used", str(used), "--window", "100", "--threshold", "100")
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(json.loads(out)["action"], action)
+
     def cli(self, *args):
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(sys, "argv", ["context_steward.py", *args]), \
@@ -22,9 +39,9 @@ class ContextStewardTest(unittest.TestCase):
             code = cs.main()
         return code, out.getvalue(), err.getvalue()
 
-    def test_every_row_and_exact_eighty_and_hundred_percent_boundaries(self):
+    def test_every_row_and_exact_first_band_and_hundred_percent_boundaries(self):
         for boundary in ("yes", "no", "unknown"):
-            for used, expected in ((0, "ok"), (79, "ok"), (80, "prepare"), (99, "prepare"),
+            for used, expected in ((0, "ok"), (84, "ok"), (85, "prepare"), (99, "prepare"),
                                    (100, "wait" if boundary == "no" else "compact"),
                                    (1000, "wait" if boundary == "no" else "compact")):
                 with self.subTest(used=used, boundary=boundary):
@@ -37,9 +54,9 @@ class ContextStewardTest(unittest.TestCase):
                     self.assertEqual((code, err), (0, ""))
                     self.assertEqual(len(out.splitlines()), 1)
                     self.assertEqual(json.loads(out), result)
-        self.assertEqual(cs.check(80, 1000, 101)["action"], "ok")
-        self.assertEqual(cs.check(81, 1000, 101)["action"], "prepare")
-        self.assertEqual(cs.check(800, 1000, 1000)["action"], "prepare")
+        self.assertEqual(cs.check(85, 1000, 101)["action"], "ok")
+        self.assertEqual(cs.check(86, 1000, 101)["action"], "prepare")
+        self.assertEqual(cs.check(850, 1000, 1000)["action"], "prepare")
 
     def test_invalid_numbers_boundaries_and_fixed_cli_errors(self):
         for name in ("used", "window", "threshold"):

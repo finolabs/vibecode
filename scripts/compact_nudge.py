@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compaction nudge (UserPromptSubmit): one fixed line at 80% and 90% of the base.
+"""Compaction nudge (UserPromptSubmit): one fixed line at each configured band of the base.
 
 Claude Code: the base is the user's own auto-compact threshold for the session's model, else an
 assumed 400,000 tokens while the session is below that size (owner decision, 03/12/2026), else the
@@ -293,11 +293,6 @@ def size(tokens):
     return f"{round(tokens / 1000)}K" if tokens >= 1000 else str(tokens)
 
 
-def band(used, limit):
-    percent = used * 100 // limit
-    return 90 if percent >= 90 else 80 if percent >= 80 else 0
-
-
 def safe_mark(info):
     return (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
             and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1 and info.st_size <= MARK_LIMIT)
@@ -306,8 +301,11 @@ def safe_mark(info):
 def decide(session, used, limit):
     """Return the percent to print after the mark (the last band) is written, else None."""
     import data_root as dr
+    from compaction_bands import configured
     name = hashlib.sha256(session.encode()).hexdigest()[:16]
-    current = band(used, limit)
+    first, second = configured()
+    percent = used * 100 // limit
+    current = second if percent >= second else first if percent >= first else 0
     try:
         with dr.data_folder(FOLDER, private=True) as folder:
             fcntl.flock(folder, fcntl.LOCK_SH)
@@ -315,7 +313,7 @@ def decide(session, used, limit):
             if not safe_mark(info):
                 return None
             raw = dr.read_file(folder, name, MARK_LIMIT).decode("ascii")
-            if raw not in {"0", "80", "90"}:
+            if not re.fullmatch(r"0|[5-9][0-9]", raw):
                 return None
             last = int(raw)
     except FileNotFoundError:
@@ -335,7 +333,7 @@ def decide(session, used, limit):
             for _, entry in sorted(marks)[:max(0, len(marks) - MAX_MARKS + 1)]:
                 os.unlink(entry, dir_fd=folder)
         dr.atomic_write(folder, name, str(current if current > stored else stored).encode("ascii"))
-    return used * 100 // limit if current > stored else None
+    return percent if current > stored else None
 
 
 def main(argv=()):
