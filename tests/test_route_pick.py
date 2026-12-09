@@ -60,6 +60,16 @@ MATRIX = """## Assignment matrix
 
 """
 
+BASE_MERGE_MATRIX = """## Assignment matrix
+
+- Consent: yes (2026-12-09)
+- Judge: host
+- claude: levels 1-2; model claude-opus-5-5
+- claudealt: levels 1-2
+- codexalt: levels 3-5; model gpt-6.2-astra
+
+"""
+
 
 def picked(result):
     """The pick itself (agent, the matrix's model or default, fallback) without the printed model and effort."""
@@ -333,6 +343,25 @@ class CommandTest(unittest.TestCase):
     def run_pick(self, *args):
         return subprocess.run([sys.executable, "-I", str(SCRIPT), "pick", *args],
                               capture_output=True, text=True, env=self.env)
+
+    def test_base_merge_routes_only_to_the_author_even_outside_the_level_band(self):
+        (self.root / "host.md").write_text(host(BASE_MERGE_MATRIX))
+        for author, level, expected in (
+            ("codex", "1", "codexalt gpt-6.1-terra effort=low why=matrix-mechanical-3,level-3\n"
+             "drop claude: not the author family\ndrop claudealt: not the author family\n"),
+            ("claude", "4", "claude claude-haiku-5-5 effort=low why=matrix-mechanical-1,level-1 self\n"
+             "drop claudealt: earlier eligible install of the same family\ndrop codexalt: not the author family\n"),
+        ):
+            with self.subTest(author=author):
+                result = self.run_pick("--kind", "base-merge", "--author", author, "--level", level, "--retry")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, expected)
+
+    def test_base_merge_requires_an_author(self):
+        result = self.run_pick("--kind", "base-merge", "--level", "1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("base-merge requires --author", result.stderr)
+        self.assertEqual(result.stdout, "")
 
     def test_reads_canonical_host_config_and_prints_no_path(self):
         (self.root / "host.md").write_text(host())

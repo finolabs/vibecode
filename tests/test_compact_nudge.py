@@ -28,7 +28,47 @@ def message(percent, size="1M", base=None):
     return cn.MESSAGE.format(percent, size, base or cn.THRESHOLD)
 
 
-class CompactNudgeTest(unittest.TestCase):
+class ConfiguredBands:
+    def check_bands(self, first, second):
+        for percent, prints in ((first - 1, False), (first, True), (second - 1, False),
+                                (second, True), (second, False), (first, True), (first - 1, False)):
+            used = percent * self.band_base // 100
+            self.turn(used)
+            self.assertEqual(self.run_hook(), message(percent, cn.size(self.band_base)) if prints else "")
+
+    def test_custom_bands_from_canonical_section(self):
+        config = self.home / ".finolabs/vibecode/host.md"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text("## Other\nNudge bands: 60 75\n## Compaction stop\n"
+                          "```\nNudge bands: 60 77\n```\nNudge bands: 70 88\n")
+        self.check_bands(70, 88)
+
+    def test_an_override_or_a_symlink_cannot_supply_the_bands(self):
+        config = self.home / ".finolabs/vibecode/host.md"
+        config.parent.mkdir(parents=True)
+        decoy = self.base / "other-host.md"
+        decoy.write_text("## Compaction stop\nNudge bands: 70 88\n")
+        self.turn(self.band_base * 70 // 100)
+        self.assertEqual(self.run_hook(env={"ORCHESTRATION_HOST_CONFIG": str(decoy)}), "")
+        config.symlink_to(decoy)
+        self.check_bands(85, 95)
+
+    def test_missing_invalid_or_unreadable_setting_uses_both_defaults(self):
+        config = self.home / ".finolabs/vibecode/host.md"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        for value in (None, "88 70", "88 88", "49 88", "70 100", "70.5 88", "70", "unreadable"):
+            with self.subTest(value=value):
+                if value == "unreadable":
+                    config.unlink()
+                    config.mkdir()
+                elif value is not None:
+                    config.write_text(f"## Compaction stop\nNudge bands: {value}\n")
+                self.check_bands(85, 95)
+
+
+class CompactNudgeTest(ConfiguredBands, unittest.TestCase):
+    band_base = WINDOW
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -95,17 +135,17 @@ class CompactNudgeTest(unittest.TestCase):
     # Bands and reset
 
     def test_bands_print_once_each_and_reset_after_a_drop(self):
-        for used, expected in ((790000, ""), (800000, message(80)), (850000, ""), (890000, ""),
-                               (900000, message(90)), (950000, ""),
-                               (100000, ""), (790000, ""), (800000, message(80)), (900000, message(90))):
+        for used, expected in ((849999, ""), (850000, message(85)), (890000, ""), (949999, ""),
+                               (950000, message(95)), (990000, ""),
+                               (100000, ""), (849999, ""), (850000, message(85)), (950000, message(95))):
             with self.subTest(used=used):
                 self.turn(used)
                 self.assertEqual(self.run_hook(), expected)
 
     def test_message_is_fixed_and_names_tidy(self):
-        self.turn(810000)
+        self.turn(860000)
         output = self.run_hook()
-        self.assertEqual(output, message(81))
+        self.assertEqual(output, message(86))
         self.assertIn("run tidy now", output)
         self.assertTrue(output.isascii())
 
@@ -161,15 +201,15 @@ class CompactNudgeTest(unittest.TestCase):
         self.assertLessEqual(sum(sizes), cn.TAIL + 4096)  # the tail plus the small synthetic settings file
         tail = cn.transcript_tail(str(self.transcript), self.config / "projects")
         self.assertLessEqual(len(tail), cn.TAIL)
-        self.turn(820000)
-        self.assertEqual(self.run_hook(), message(82))
+        self.turn(860000)
+        self.assertEqual(self.run_hook(), message(86))
 
     def test_content_beside_usage_never_reaches_output_or_mark(self):
         self.turn(930000, text=SECRET)
         output = self.run_hook()
         self.assertEqual(output, message(93))
         self.assertNotIn(SECRET, output)
-        self.assertEqual(self.mark().read_text(), "90")
+        self.assertEqual(self.mark().read_text(), "85")
         self.assertNotIn(SECRET.encode(), b"".join(p.read_bytes() for p in self.mark_folder().iterdir()))
 
     def test_invalid_usage_shapes_are_skipped(self):
@@ -186,10 +226,10 @@ class CompactNudgeTest(unittest.TestCase):
                 stream.write(json.dumps(entry) + "\n")
             stream.write("{not json\n")
         self.assertEqual(self.run_hook(), "")
-        self.turn(800000)
+        self.turn(850000)
         with open(self.transcript, "a") as stream:
             stream.write(json.dumps(bad[0]))  # an incomplete last line is ignored
-        self.assertEqual(self.run_hook(), message(80))
+        self.assertEqual(self.run_hook(), message(85))
 
     # Threshold resolution
 
@@ -234,8 +274,8 @@ class CompactNudgeTest(unittest.TestCase):
         for value in ("0", "150", "abc", "50%", "-5", ""):
             with self.subTest(value=value):
                 self.assertEqual(self.threshold({"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": value}), WINDOW)
-        self.turn(420000)
-        self.assertEqual(self.run_hook(env={"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50"}), message(84, "500K"))
+        self.turn(430000)
+        self.assertEqual(self.run_hook(env={"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50"}), message(86, "500K"))
 
     def test_invalid_values_are_ignored(self):
         self.settings("project", "{not json")
@@ -291,12 +331,12 @@ class CompactNudgeTest(unittest.TestCase):
     def test_model_id_from_the_transcript_selects_the_per_model_value(self):
         self.settings("user", {"autoCompactWindow": WINDOW,
                                "modelSettings": {"model-a": {"autoCompactWindow": 500000}}})
-        self.turn(410000, model="model-a")
-        self.assertEqual(self.run_hook(), message(82, "500K"))
-        self.turn(820000, model="model-b")  # another model: top-level window, 82% again but band unchanged
+        self.turn(430000, model="model-a")
+        self.assertEqual(self.run_hook(), message(86, "500K"))
+        self.turn(860000, model="model-b")  # another model: top-level window, 86% again but band unchanged
         self.assertEqual(self.run_hook(), "")
-        self.turn(920000, model="model-b")
-        self.assertEqual(self.run_hook(), message(92))
+        self.turn(960000, model="model-b")
+        self.assertEqual(self.run_hook(), message(96))
 
     def test_dots_and_brackets_are_literal_key_characters(self):
         model = "model-a.5[1m]"
@@ -305,8 +345,8 @@ class CompactNudgeTest(unittest.TestCase):
                                                  "model-a": {"autoCompactWindow": 200000},
                                                  "model-a.5": {"autoCompactWindow": 300000}}})
         self.assertEqual(self.model_threshold(model), 500000)
-        self.turn(410000, model=model)
-        self.assertEqual(self.run_hook(), message(82, "500K"))
+        self.turn(430000, model=model)
+        self.assertEqual(self.run_hook(), message(86, "500K"))
 
     def test_invalid_model_ids_fall_back_to_the_top_level(self):
         for model in ("Model-a", "m" * 65, "model/a", "model a", 5, ["model-a"], "-model", ""):
@@ -323,9 +363,9 @@ class CompactNudgeTest(unittest.TestCase):
         self.assertEqual(cn.used_tokens(self.transcript.read_bytes()), (450000, "m" * 64))
 
     def test_entry_without_model_works_as_before(self):
-        self.turn(810000)
-        self.assertEqual(cn.used_tokens(self.transcript.read_bytes()), (810000, None))
-        self.assertEqual(self.run_hook(), message(81))
+        self.turn(860000)
+        self.assertEqual(cn.used_tokens(self.transcript.read_bytes()), (860000, None))
+        self.assertEqual(self.run_hook(), message(86))
 
     def test_model_id_never_reaches_output_or_mark(self):
         model = "synthetic-model-9z4"
@@ -372,15 +412,15 @@ class CompactNudgeTest(unittest.TestCase):
         self.assertEqual(cn.base({"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50"}, [], WINDOW, 1000), (500000, cn.THRESHOLD))
         self.assertIsNone(cn.base({"DISABLE_AUTO_COMPACT": "1"}, [], WINDOW, 1000))
 
-    def test_owner_case_auto_on_a_1m_window_waits_for_80_percent_of_the_window(self):
+    def test_owner_case_auto_on_a_1m_window_waits_for_the_first_band_of_the_window(self):
         self.settings("user", {"autoCompactWindow": 700000,
                                "modelSettings": {"model-a": {"autoCompactWindow": "auto"}}})
         self.turn(575000, model="model-a")
-        self.assertEqual(self.run_hook(), "")  # no window known: silent, never 80% of 700K
+        self.assertEqual(self.run_hook(), "")  # no window known: silent, never uses the top-level 700K
         self.snapshot(WINDOW)
         self.assertEqual(self.run_hook(), "")
-        self.turn(800000, model="model-a")
-        self.assertEqual(self.run_hook(), message(80, "1M", cn.WINDOW))
+        self.turn(850000, model="model-a")
+        self.assertEqual(self.run_hook(), message(85, "1M", cn.WINDOW))
 
     # Assumed base under "auto" (owner decision, 03/12/2026)
 
@@ -395,24 +435,24 @@ class CompactNudgeTest(unittest.TestCase):
                     shutil.rmtree(self.home / ".finolabs/vibecode/state/context", ignore_errors=True)
                     if window:
                         self.snapshot(window)
-                    for used, expected in ((319999, ""), (320000, self.assumed(80)), (350000, ""),
-                                           (360000, self.assumed(90)), (366000, ""), (30000, "")):
+                    for used, expected in ((339999, ""), (340000, self.assumed(85)), (350000, ""),
+                                           (380000, self.assumed(95)), (386000, ""), (30000, "")):
                         self.turn(used)
                         self.assertEqual(self.run_hook(), expected, used)
 
     def test_a_session_past_the_assumed_size_is_measured_against_its_window(self):
         self.settings("user", {"autoCompactWindow": "auto"})
         self.snapshot(WINDOW)
-        for used, expected in ((399999, self.assumed(99)), (400000, ""), (799999, ""),
-                               (800000, message(80, "1M", cn.WINDOW)), (900000, message(90, "1M", cn.WINDOW)),
-                               (50000, ""), (320000, self.assumed(80))):
+        for used, expected in ((399999, self.assumed(99)), (400000, ""), (849999, ""),
+                               (850000, message(85, "1M", cn.WINDOW)), (950000, message(95, "1M", cn.WINDOW)),
+                               (50000, ""), (340000, self.assumed(85))):
             self.turn(used)
             self.assertEqual(self.run_hook(), expected, used)
 
     def test_the_mark_at_the_change_of_base(self):
         # The nine cases of the spec's table: the mark left by the assumed base, then the window's band.
-        for before, expected in ((100000, (None, 83, 93)), (330000, (None, None, 93)), (370000, (None, 83, None))):
-            for window, percent, mark in zip((WINDOW, 480000, 430000), expected, ("0", "80", "90")):
+        for before, expected in ((100000, (None, 86, 97)), (350000, (None, None, 97)), (390000, (None, 86, None))):
+            for window, percent, mark in zip((WINDOW, 460000, 410000), expected, ("0", "85", "95")):
                 with self.subTest(before=before, window=window):
                     session = f"{before}-{window}"
                     printed = [cn.decide(session, used, cn.base({}, [], window, used)[0])
@@ -448,8 +488,8 @@ class CompactNudgeTest(unittest.TestCase):
 
     def test_window_from_a_1m_model_id_and_its_canonical_key(self):
         self.settings("user", {"modelSettings": {"model-a": {"autoCompactWindow": "auto"}}})
-        self.turn(810000, model="model-a[1m]")
-        self.assertEqual(self.run_hook(), message(81, "1M", cn.WINDOW))
+        self.turn(860000, model="model-a[1m]")
+        self.assertEqual(self.run_hook(), message(86, "1M", cn.WINDOW))
         # The canonical key also matches the [1m] spelling, as Claude Code documents.
         self.settings("user", {"modelSettings": {"model-a": {"autoCompactWindow": 500000}}})
         self.assertEqual(self.threshold(model="model-a[1m]"), 500000)
@@ -459,7 +499,7 @@ class CompactNudgeTest(unittest.TestCase):
         self.snapshot(WINDOW)
         snapshot, = (self.home / ".finolabs/vibecode/state/context").glob("*.json")
         snapshot.write_text("{")
-        for used, expected in ((320000, self.assumed(80)), (400000, ""), (800000, "")):
+        for used, expected in ((340000, self.assumed(85)), (400000, ""), (800000, "")):
             self.turn(used)
             self.assertEqual(self.run_hook(), expected, used)
 
@@ -476,10 +516,10 @@ class CompactNudgeTest(unittest.TestCase):
             with self.subTest(tokens=tokens):
                 self.assertEqual(cn.size(tokens), text)
         self.settings("user", {"autoCompactWindow": 700000})
-        self.turn(560000)
+        self.turn(595000)
         output = self.run_hook()
-        self.assertEqual(output, message(80, "700K"))
-        self.assertTrue(output.startswith("Context is at 80% of the 700K auto-compact threshold."))
+        self.assertEqual(output, message(85, "700K"))
+        self.assertTrue(output.startswith("Context is at 85% of the 700K auto-compact threshold."))
         self.assertTrue(output.isascii())
 
     def test_settings_symlink_is_not_read(self):
@@ -499,19 +539,28 @@ class CompactNudgeTest(unittest.TestCase):
             real(folder, name, data)
             events.append("mark")
 
-        self.turn(800000)
+        self.turn(850000)
         with mock.patch.object(dr, "atomic_write", side_effect=write):
-            self.assertEqual(self.run_hook(events=events), message(80))
+            self.assertEqual(self.run_hook(events=events), message(85))
         self.assertEqual(events, ["mark", "print"])
         info = self.mark().lstat()
         self.assertEqual(stat.S_IMODE(info.st_mode), 0o600)
-        self.assertEqual(self.mark().read_text(), "80")
+        self.assertEqual(self.mark().read_text(), "85")
 
     def test_unwritable_mark_prints_nothing(self):
         self.turn(950000)
         with mock.patch.object(dr, "atomic_write", side_effect=OSError("synthetic")):
             self.assertEqual(self.run_hook(), "")
         self.assertFalse(self.mark().exists())
+
+    def test_existing_mark_from_the_previous_defaults_still_allows_the_new_bands(self):
+        self.turn(850000)
+        self.run_hook()
+        self.mark().write_text("80")
+        self.assertEqual(self.run_hook(), message(85))
+        self.turn(950000)
+        self.assertEqual(self.run_hook(), message(95))
+        self.assertEqual(self.run_hook(), "")
 
     def test_unsafe_mark_prints_nothing(self):
         self.turn(950000)
@@ -527,8 +576,8 @@ class CompactNudgeTest(unittest.TestCase):
         self.turn(200000)
         self.assertEqual(self.run_hook(), "")
         self.assertEqual(self.mark().read_text(), "0")
-        self.turn(810000)
-        self.assertEqual(self.run_hook(), message(81))
+        self.turn(860000)
+        self.assertEqual(self.run_hook(), message(86))
 
     def test_eviction_keeps_at_most_200_marks_oldest_first(self):
         with dr.data_folder(cn.FOLDER, create=True, private=True) as folder:
@@ -536,8 +585,8 @@ class CompactNudgeTest(unittest.TestCase):
                 dr.atomic_write(folder, f"{index:016x}", b"1")
         for index in range(cn.MAX_MARKS):
             os.utime(self.mark_folder() / f"{index:016x}", (1000000 + index, 1000000 + index))
-        self.turn(800000)
-        self.assertEqual(self.run_hook(), message(80))
+        self.turn(850000)
+        self.assertEqual(self.run_hook(), message(85))
         names = {p.name for p in self.mark_folder().iterdir()}
         self.assertEqual(len(names), cn.MAX_MARKS)
         self.assertNotIn(f"{0:016x}", names)
@@ -595,8 +644,10 @@ class ManifestTest(unittest.TestCase):
 
 
 
-class CodexNudgeTest(unittest.TestCase):
+class CodexNudgeTest(ConfiguredBands, unittest.TestCase):
     """--host codex: two integers of the latest token_count event, one config.toml key."""
+
+    band_base = WINDOW * 9 // 10
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -643,20 +694,20 @@ class CodexNudgeTest(unittest.TestCase):
         return b"".join(out).decode()
 
     def test_default_threshold_is_nine_tenths_of_the_window(self):
-        # threshold 900000: 80% = 720000, 90% = 810000
-        for used, expected in ((719999, ""), (720000, message(80, "900K")), (800000, ""),
-                               (810000, message(90, "900K")), (100000, ""), (720000, message(80, "900K"))):
+        # threshold 900000: 85% = 765000, 95% = 855000
+        for used, expected in ((764999, ""), (765000, message(85, "900K")), (800000, ""),
+                               (855000, message(95, "900K")), (100000, ""), (765000, message(85, "900K"))):
             with self.subTest(used=used):
                 self.turn(used)
                 self.assertEqual(self.run_hook(), expected)
 
     def test_configured_limit_wins_only_below_the_default(self):
         self.config('model_auto_compact_token_limit = 500000\n[profiles.big]\nmodel_auto_compact_token_limit = 10000\n')
-        self.turn(400000)
-        self.assertEqual(self.run_hook(), message(80, "500K"))
+        self.turn(425000)
+        self.assertEqual(self.run_hook(), message(85, "500K"))
         self.config("model_auto_compact_token_limit = 5000000\n")
-        self.turn(810000)
-        self.assertEqual(self.run_hook(), message(90, "900K"))
+        self.turn(855000)
+        self.assertEqual(self.run_hook(), message(95, "900K"))
 
     def test_bad_config_prints_nothing(self):
         for text in ("model_auto_compact_token_limit = 'x'\n", "not = = toml\n", "model_auto_compact_token_limit = 5\n"):
@@ -669,31 +720,31 @@ class CodexNudgeTest(unittest.TestCase):
         other = self.base / "other-codex"
         (other / "sessions").mkdir(parents=True)
         moved = other / "sessions" / "rollout.jsonl"
-        self.turn(720000, path=moved)
+        self.turn(765000, path=moved)
         self.assertEqual(self.run_hook(transcript=moved), "")
-        self.assertEqual(self.run_hook(transcript=moved, env={"CODEX_HOME": str(other)}), message(80, "900K"))
+        self.assertEqual(self.run_hook(transcript=moved, env={"CODEX_HOME": str(other)}), message(85, "900K"))
         claude = self.home / ".claude" / "projects"
         claude.mkdir(parents=True)
-        self.turn(720000, path=claude / "x.jsonl")
+        self.turn(765000, path=claude / "x.jsonl")
         self.assertEqual(self.run_hook(transcript=claude / "x.jsonl"), "")
 
     def test_symlink_content_and_off_switch(self):
-        self.turn(720000)
+        self.turn(765000)
         link = self.transcript.parent / "link.jsonl"
         link.symlink_to(self.transcript)
         self.assertEqual(self.run_hook(transcript=link), "")
         self.assertEqual(self.run_hook(env={"FNL_COMPACT_NUDGE": "off"}), "")
         out = self.run_hook()
-        self.assertEqual(out, message(80, "900K"))
+        self.assertEqual(out, message(85, "900K"))
         self.assertNotIn(SECRET, out)
         mark = self.home / ".finolabs/vibecode/state/compaction-nudge" / cn.hashlib.sha256(SESSION.encode()).hexdigest()[:16]
-        self.assertEqual(mark.read_text(), "80")
+        self.assertEqual(mark.read_text(), "85")
 
     def test_unknown_arguments_and_claude_shape_print_nothing(self):
-        self.turn(720000)
+        self.turn(765000)
         self.assertEqual(self.run_hook(argv=("--host", "antigravity")), "")
         self.assertEqual(self.run_hook(argv=("--host",)), "")
-        self.transcript.write_text(json.dumps({"type": "assistant", "message": {"usage": {"input_tokens": 720000}}}) + "\n")
+        self.transcript.write_text(json.dumps({"type": "assistant", "message": {"usage": {"input_tokens": 765000}}}) + "\n")
         self.assertEqual(self.run_hook(), "")
 
     def test_hook_command_exits_zero_silently(self):

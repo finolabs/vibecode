@@ -207,7 +207,7 @@ class RunHygieneTest(unittest.TestCase):
         references = ROOT / 'skills/delegate/references'
         agents = '\n'.join(path.read_text() for path in [references / 'agents.md', *sorted((references / 'agents').glob('*.md'))])
         for family in ('claude', 'codex', 'antigravity'):
-            self.assertIn('delegate_env.py --family ' + family + ' --', agents)
+            self.assertIn(f'delegate_env.py --family {family} --dispatch-id <id> --hard-cap-minutes <minutes> --', agents)
         for expected in ('brief_check.py', 'agybird runner', 'environment-only',
                          'in-session subagents are not covered', 'never by a hook'):
             self.assertIn(expected, agents)

@@ -57,7 +57,7 @@ ENDED = {"id", "ts", "exit"}
 BIND = {"ts", "head", "agent"}
 # The routing kinds `--pick-kind` names (route_pick.py `--kind`), and the defaults per ledger kind.
 PICK_KINDS = ["implement", "code-review", "security-review", "docs-review", "ui-review", "advisor", "navigator", "plan",
-              "mechanical"]
+              "mechanical", "base-merge"]
 PICK_DEFAULT = {"implement": "implement", "advise": "advisor", "committee": "advisor", "review": "code-review"}
 FAMILIES = ["claude", "codex", "antigravity", "zcode"]
 # A posted review comment, checked by pattern only and never fetched.
@@ -144,7 +144,7 @@ def load_away():
 
 def valid_ended(rec):
     code = rec.get("exit")
-    valid_exit = code == "load_guard" or (type(code) is int and -255 <= code <= 255)
+    valid_exit = code in ("load_guard", "hard_cap") or (type(code) is int and -255 <= code <= 255)
     return ENDED <= rec.keys() and isinstance(rec["id"], str) and valid_exit
 
 
@@ -241,6 +241,13 @@ def pick_fields(args):
     kind = args.pick_kind or PICK_DEFAULT[args.kind]
     # One value per author family, de-duplicated, in family order; a single --author keeps today's string field.
     args.author = [f for f in FAMILIES if f in (args.author or ())]
+    if kind == "base-merge":
+        if args.kind != "implement":
+            sys.exit("ledger: refused: base-merge requires --kind implement")
+        if not args.author:
+            sys.exit("ledger: refused: base-merge requires --author")
+        if len(args.author) != 1:
+            sys.exit("ledger: refused: base-merge requires a single author family")
     if args.kind == "review":
         if not args.author:
             sys.exit("ledger: refused: a review requires --author")
@@ -267,6 +274,8 @@ def pick_fields(args):
                                        kind=kind, retry=bool(args.retry), author_model=args.author_model)
         if result.state == "invalid":
             sys.exit("ledger: refused: invalid assignment matrix; repair it through setup")
+        if kind == "base-merge" and result.state == "absent":
+            sys.exit("ledger: refused: base-merge requires an assignment matrix")
         first = route_pick.lines(result)[0]
         if result.survivors:
             first = " ".join(first.split()[:2])
@@ -285,6 +294,8 @@ def pick_fields(args):
     rank, reason = ranked
     if rank == 0:
         sys.exit(f"ledger: refused: {reason}; route: {first}")
+    if kind == "base-merge" and args.effort is not None and args.effort != result.emitted[runner][1]:
+        sys.exit(f"ledger: refused: effort not listed for {runner}; route: {first}")
     fields["pick_rank"] = rank
     return fields, f"off the preferred order: rank {rank}" if rank > 1 else None
 
@@ -2139,7 +2150,7 @@ def build_parser():
                    help="the review requested, before routing fallbacks; defaults to code for a review")
     s.add_argument("--author", choices=FAMILIES, action="append",
                    help="an author family used for routing, repeated once per family that wrote the change; "
-                        "required on review starts")
+                        "required on review and base-merge starts")
     s.add_argument("--author-model", type=model_id,
                    help="the route_pick.py --author-model this dispatch was routed with; with several --author "
                         "families it ranks the one whose model id it is")

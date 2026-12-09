@@ -48,7 +48,7 @@ def due_ids(raw, coord_session, current):
             finished.add(rec["id"])
         elif event == "ended":
             code = rec.get("exit")
-            if type(code) is int or code == "load_guard":
+            if type(code) is int or code in ("load_guard", "hard_cap"):
                 ended.add(rec["id"])
     due = []
     for ident, rec in starts.items():

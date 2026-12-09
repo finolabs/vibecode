@@ -17,7 +17,7 @@ svg{width:100%;min-width:900px;display:block}
 <p class="sub">tidy names the session, watches its context size and writes a handover before compaction, so the work picks up where it left off.</p>
 <svg viewBox="0 0 1280 568" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="session-health-dark-title session-health-dark-desc">
 <title id="session-health-dark-title">Keeping a long session healthy</title>
-<desc id="session-health-dark-desc">Loop of session hygiene: the agent names the session in its first turn whatever the task, when the phase changes and when a spec, story or large pull request is done; reads the context size from the status line snapshot or, on request, the probe (Claude Code&#x27;s /context or Codex&#x27;s app-server); context_steward.py answers ok, prepare from 80 percent, wait or compact at your threshold; on Claude Code the compaction nudge hook prints a line asking for tidy at 80 and 90 percent; on prepare the agent writes a private handover; the host compacts at its threshold or you run /compact; the compact hook at session start re-injects the handover and reminds the agent to check the title.</desc>
+<desc id="session-health-dark-desc">Loop of session hygiene: the agent names the session in its first turn whatever the task, when the phase changes and when a spec, story or large pull request is done; reads the context size from the status line snapshot or, on request, the probe (Claude Code&#x27;s /context or Codex&#x27;s app-server); context_steward.py answers ok, prepare from the first band, wait or compact at your threshold; on Claude Code and Codex the compaction nudge asks for tidy at both chosen bands; on prepare the agent writes a private handover; the host compacts at its threshold or you run /compact; the compact hook at session start re-injects the handover and reminds the agent to check the title.</desc>
 <defs><marker id="session-health-dark-default" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#BCBCD0"/></marker><marker id="session-health-dark-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#E5D2F4"/></marker><marker id="session-health-dark-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#87D3E1"/></marker></defs>
 <rect width="100%" height="100%" fill="#050510"/>
 <path d="M360,96 H480" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#session-health-dark-default)"/>
@@ -49,7 +49,7 @@ svg{width:100%;min-width:900px;display:block}
 <rect x="920" y="40" width="320" height="112" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
 <text x="1080" y="72" fill="#FFFFFF" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Steward check</text>
 <text x="1080" y="96" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">context_steward.py check</text>
-<text x="1080" y="116" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">ok · prepare from 80%</text>
+<text x="1080" y="116" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">ok · prepare from first band</text>
 <text x="1080" y="136" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">wait or compact at threshold</text>
 </g>
 <g class="node">
@@ -77,7 +77,7 @@ svg{width:100%;min-width:900px;display:block}
 <text x="200" y="368" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">reminds to check the title</text>
 </g>
 <text x="40" y="436" fill="#BCBCD0" font-size="16" font-weight="400" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Re-injection is declared on Claude Code and Codex; live delivery is unverified. Antigravity keeps the manual handover,</text>
-<text x="40" y="460" fill="#BCBCD0" font-size="16" font-weight="400" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">and the probe does not cover it. On Claude Code and Codex a nudge hook asks for tidy at 80% and 90%; the rest is agent judgment.</text>
+<text x="40" y="460" fill="#BCBCD0" font-size="16" font-weight="400" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">and the probe does not cover it. On Claude Code and Codex the nudge asks for tidy at both chosen bands.</text>
 <line x1="40" y1="496" x2="1240" y2="496" stroke="rgba(255,255,255,0.12)" stroke-width="0.8"/>
 <text x="40" y="528" fill="#BCBCD0" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.14em" text-anchor="start">LEGEND</text>
 <rect x="160" y="516" width="32" height="16" rx="4" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>

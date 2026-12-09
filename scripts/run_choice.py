@@ -95,7 +95,7 @@ SUFFIX = re.compile(r"-(low|medium|high|xhigh|max)$")
 # 4-5; `--retry` (the run at the printed effort fell short) steps one level up, and `xhigh` only after `high`.
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 TOP = {"claude": "xhigh", "codex": "xhigh", "antigravity": "xhigh"}
-EXTRA_KINDS = ("mechanical",)
+EXTRA_KINDS = ("mechanical", "base-merge")
 DISPLAY = {"Claude Code": "claude", "Codex": "codex", "Antigravity": "antigravity", "ZCode": "zcode"}
 
 
@@ -251,7 +251,13 @@ class Run:
 def options(agent, entry, kind, level, work_type=None, retry=False):
     """The runs one line offers, in order: its rule's or line's model, then a rule's `then` (Antigravity only). With no
     level no level-bound rule matches and a cell reads as level 3; no family's pool depends on a cell's level."""
-    if entry.get("models"):
+    if kind == "base-merge":
+        # Base merges take the lowest mechanical cell, never an assignment pin or a retry escalation.
+        kind, level = "mechanical", entry["levels"][0]
+        if cell(config.family_of(agent), kind, work_type, level) is None:
+            return []
+        first, fallback = None, None
+    elif entry.get("models"):
         first, fallback, _ = am.choose_model(entry, kind, work_type, level)
     else:
         first, fallback = entry.get("model"), None
@@ -281,26 +287,35 @@ def line_of(entry):
     return json.dumps({key: value for key, value in entry.items() if key != "roles"}, sort_keys=True)
 
 
-def runs(text, lines, kind, level, work_type=None, dispatcher=None, retry=False, configured=None):
+def runs(text, lines, kind, level, work_type=None, dispatcher=None, retry=False, configured=None, *, author=None):
     """Return assignment lines in matrix order, with the runnable plan holder or pinned review holder first.
     A holder out of quota or below its weekly floor hands off to the first eligible matching line of its family.
     Remaining quota above the cutoff and open-run counts never reorder installs (owner decision, 08/12/2026)."""
+    base_merge = kind == "base-merge"
+    if base_merge and author not in config.FAMILIES:
+        raise ValueError("base-merge requires --author")
     matrix = am.parse(text)
     if not config.usable(matrix):
         return []
     own, unreached = unreachable(text, dispatcher)
     found = []
     for agent, entry in matrix.agents.items():
-        if work_type is not None and work_type not in entry["works"]:
-            continue
         run, (low, high) = Run(agent), entry["levels"]
-        if not low <= level <= high:
+        if base_merge and run.family != author:
+            run.drop = "not the author family"
+        elif work_type is not None and work_type not in entry["works"]:
+            continue
+        elif not base_merge and not low <= level <= high:
             run.drop = f"level {level} outside {low}-{high}"
         elif run.family in unreached:
             run.drop = f"unreachable from {own}"
         else:
             # Quota is judged on the model the run would print, after an excluded pin is replaced and the cell chosen.
             offered = options(agent, entry, kind, level, work_type, retry)
+            if not offered:
+                run.drop = "no mechanical matrix cell"
+                found.append(run)
+                continue
             for option in offered:
                 option.state = option_state(lines, option, (configured or {}).get(option.family))
             left = [option for option in offered if option.state not in ("out", "reserve")]
