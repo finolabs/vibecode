@@ -1401,6 +1401,7 @@ class RoundCapTest(unittest.TestCase):
         self.args = ["--base", HEAD, "--kind", "code", "--pr", "7", "--repo", "owner/demo"]
 
     def test_round_cap_counts_distinct_rework_heads_and_respects_owner_scope(self):
+        CAP_2 = "## Reviews\n- Rework limit: 2\n"  # the default is 4 (docs/specs/review-rounds.md Q6)
         comments = [{"body": f"<!-- fnl-review kind={kind} head={head} verdict={verdict} -->\nReview text",
                      "includesCreatedEdit": edited, "author": {"login": author}}
                     for kind, head, verdict, edited, author in (
@@ -1420,9 +1421,9 @@ class RoundCapTest(unittest.TestCase):
 
         with mock.patch.object(subprocess, "run", side_effect=fake_gh):
             for configured, scope, code, line in (
-                ("", [], 1, "round cap: 2/2"),
-                ("", ["--owner-scope", "delta"], 0, "claude agent capability-scope=delta"),
-                ("", ["--owner-scope", "bar"], 0, "claude agent capability-scope=bar"),
+                (CAP_2, [], 1, "round cap: 2/2"),
+                (CAP_2, ["--owner-scope", "delta"], 0, "claude agent capability-scope=delta"),
+                (CAP_2, ["--owner-scope", "bar"], 0, "claude agent capability-scope=bar"),
                 ("## Reviews\n- Rework limit: 3\n", [], 0, "claude agent capability"),
             ):
                 with self.subTest(configured=configured, scope=scope), contextlib.redirect_stdout(io.StringIO()) as out:
@@ -1430,7 +1431,7 @@ class RoundCapTest(unittest.TestCase):
                     self.assertEqual(route.main(self.args + scope), code)
                     self.assertEqual(out.getvalue().splitlines(), [line])
             # The cap answers before the base is looked at.
-            dr.write_data("host.md", host().encode())
+            dr.write_data("host.md", (host() + CAP_2).encode())
             bare = [word for index, word in enumerate(self.args) if "--base" not in self.args[max(index - 1, 0):index + 1]]
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(route.main(bare), 1)

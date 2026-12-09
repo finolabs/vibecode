@@ -95,13 +95,13 @@ class BriefCheckTest(unittest.TestCase):
         import review_limits
         huge = '9' * 5000  # more digits than int() converts
         for host, rework, cap, lines in (
-            ('', 2, 5, {}),
+            ('', 4, 5, {}),
             ('## Reviews\n- Rework limit: 03\n- Fix-now cap: 0\n', 3, 0, {'Rework limit': 2, 'Fix-now cap': 3}),
-            ('## Reviews\n- Rework limit: 5\n- Fix-now cap: 1234567\n', 2, 1234567, {'Fix-now cap': 3}),
-            (f'## Reviews\n- Rework limit: 1\n- Fix-now cap: {huge}\n', 2, 5, {}),
-            ('## Reviews\n- Fix-now cap: 4\n- Fix-now cap: 3\n', 2, 5, {}),
-            ('## Reviews\n- Fix-now cap: -1\n- Rework limit: four\n', 2, 5, {}),
-            ('## Reviews\n- Fix-now cap: 4\n## Reviews\n- Rework limit: 3\n', 2, 5, {}),
+            ('## Reviews\n- Rework limit: 5\n- Fix-now cap: 1234567\n', 4, 1234567, {'Fix-now cap': 3}),
+            (f'## Reviews\n- Rework limit: 1\n- Fix-now cap: {huge}\n', 4, 5, {}),
+            ('## Reviews\n- Fix-now cap: 4\n- Fix-now cap: 3\n', 4, 5, {}),
+            ('## Reviews\n- Fix-now cap: -1\n- Rework limit: four\n', 4, 5, {}),
+            ('## Reviews\n- Fix-now cap: 4\n## Reviews\n- Rework limit: 3\n', 4, 5, {}),
             ('## Reviews\n```\n- Fix-now cap: 4\n```\n- Rework limit: 4 \n', 4, 5, {'Rework limit': 5}),
         ):
             with self.subTest(host=host[:60]):
