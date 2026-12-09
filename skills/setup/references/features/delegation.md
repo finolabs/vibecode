@@ -6,7 +6,7 @@ Every question follows [interview.md](../interview.md) (advisory, agent judgment
 
 Reuse this run's scan answer if given; otherwise run the scan procedure with the running host passed explicitly, including its model confirmation, preview and clear yes before its section-only write. If it is unavailable, leave the inventory unverified and point to `/setup scan`; never guess which families exist.
 
-Then record what each helper takes with the assignment matrix in [matrix.md](../matrix.md): helpers and roles by multiple choice, then levels, types and model for those, and the judge. It is the only source of levels, roles and the judge (`migrate` converts the unread `## Agent roles` and `## Agent levels`); declining it records none of them.
+Then record what each helper takes with the assignment matrix in [matrix.md](../matrix.md): helpers and roles by multiple choice, then levels, types and model for those, and the judge. It is the only source of levels, roles and the judge (`migrate` converts the unread `## Agent roles` and `## Agent levels`); declining it records none of them. Then offer the decision matrix in [matrix.md](../matrix.md) "Decision matrix": convert an assignment matrix to `decision-matrix.json`, or build one with `matrix_setup.py discover`, `propose`, `preview` and `apply`; `rollback` and `drift` are offered there too.
 
 Ask: "Save how this computer starts and shares work with other AI helpers?"
 Yes: Fill the shown local host.md from the delegate template; the saved helper list stays intact. Saving sends nothing; later helper work uses its provider.
