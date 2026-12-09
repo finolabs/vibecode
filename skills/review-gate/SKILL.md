@@ -30,6 +30,8 @@ Route before starting a reviewer. Use `review_route.py` with the arguments in [r
 
 Build a self-contained packet with `review_route.build_packet(...)` (script; contents: [reviewers.md](references/reviewers.md) "The reviewer packet"). Give the reviewer a time budget and a check deadline (`delegate`), and start it under a name that says its role and the pull request (`code review: <project> PR <n>`, `sec review: <project> PR <n>`; `tidy` "Titles").
 
+For a pull request, start the brief from `review_brief.py` ([review-brief.md](references/review-brief.md)) (advisory, agent judgment).
+
 ## Review scope
 
 A review covers two rings, in order: the change itself, then what the change can break. The rest of the repository stays out of scope.

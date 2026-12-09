@@ -106,8 +106,22 @@ class BriefCheckTest(unittest.TestCase):
         ):
             with self.subTest(host=host[:60]):
                 self.assertEqual(review_limits.review_settings(host),
-                                 ({'Rework limit': rework, 'Fix-now cap': cap}, lines))
+                                 ({'Rework limit': rework, 'Fix-now cap': cap, 'Review test modules': 4,
+                                   'PR size limit': 1500}, lines))
                 self.assertEqual((review_limits.rework_limit(host), review_limits.fix_now_cap(host)), (rework, cap))
+
+    def test_review_brief_settings_default_and_bounds(self):
+        import review_limits
+        for host, modules, size in (
+            ('', 4, 1500),
+            ('## Reviews\n- Review test modules: 6\n- PR size limit: 2000\n', 6, 2000),
+            ('## Reviews\n- Review test modules: 0\n- PR size limit: 100\n', 0, 100),
+            ('## Reviews\n- Review test modules: 21\n- PR size limit: 99\n', 4, 1500),
+            ('## Reviews\n- Review test modules: many\n- PR size limit: -5\n', 4, 1500),
+        ):
+            with self.subTest(host=host[:60]):
+                self.assertEqual((review_limits.review_test_modules(host), review_limits.pr_size_limit(host)),
+                                 (modules, size))
 
     def test_repeated_private_markers_lint_in_bounded_time(self):
         from tests.scan_timing import timed_scan
