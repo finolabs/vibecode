@@ -18,6 +18,8 @@ Usage:
   merge_check.py <number> --repo owner/name --kinds  the review kinds the changed files need
   merge_check.py <number> --repo owner/name --lane   alias of --kinds; exits 0 only for docs alone
   merge_check.py <number> --repo owner/name --independent  require other-family reviews
+  merge_check.py <number> --repo owner/name --independent --preflight
+                                                       report blockers without recording a verdict or receipt
   merge_check.py <number> --repo owner/name --independent --fallback-family <family>
                                                        same-family reviews while away, no other family reachable
   merge_check.py <number> --repo owner/name --ci-context <name>
@@ -46,6 +48,8 @@ With --independent during a live away lease, MERGE OK also writes a receipt
 (repository, number, head, time) to the lease's private state folder. Since
 0.3.3 afk has one mode and `afk.py check` no longer reads it
 (docs/specs/afk-one-mode.md).
+With --preflight the plain or independent check keeps its exit codes and
+blockers, prints PREFLIGHT OK on success, and writes no metrics event or receipt.
 
 With --independent (docs/specs/routing-resolver.md), independent_families reads the
 pull request's author families from review_route.author_families: every family the
@@ -100,7 +104,10 @@ review of an earlier head counts if only base merges that change nothing of the 
 (review_carry.py proves it from the local clone's objects). The newest head with a marker of that kind decides, the
 hosted checks must then have passed on the current head with at least one SUCCESS and no local receipt stands in,
 and a carried marker's posting record is looked up at the head it names. Nothing carries with --fallback-family or
-for an author without write access; an owner's approving review stays bound to the head.
+for an author without write access; an owner's approving review stays bound to the head. With --independent, the
+base merges that walk proves count toward no author family, neither by binding nor by trailer, and a head reached
+only through them after the last bound head needs no binding (owner decision, 09/12/2026); any other merge counts
+for whoever made it, and with --fallback-family or for an author without write access every merge counts.
 
 With --ci-context <name> (the repository's merge-check workflow, which posts
 the result as the commit status <name>), the status named <name> is left out of
@@ -131,7 +138,8 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from review_limits import host_text, rework_limit
-from review_pr import (PAGE, TIMEOUT, Unknown, check_review_pages, comment_marker, gh, login, permission,
+from review_pr import (CODE, PAGE, TIMEOUT, Unknown, carry_path_is_docs, check_review_pages, comment_marker,
+                       gh, instruction_path, login, path_class, permission,
                        read_pull_request, rework_rounds, run_gh, writer_check)
 
 KIND_ORDER = ("code", "security", "docs", "ui")
@@ -274,77 +282,10 @@ def two_models(markers, family, kinds=("code", "security"), families=None):
             return False, f"the {kind} models' markers share one dispatch"
     return True, "two models approved each kind"
 
-# The former low-risk lane's strict conditions (owner decisions 15/11 and 17/11/2026), now the docs class of
-# `required_kinds` (docs/specs/review-kinds.md decision 6): a plugin manifest is docs only when modified in its
-# top-level "version", a plugin catalog only as `catalog_pin_only` says.
-LANE_VERSION_ONLY = {".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".antigravity-plugin/plugin.json"}
-# A catalog pin (owner decision, 17/11/2026): a plugin catalog may change only an
-# existing entry's `source.ref`, to a release tag vX.Y.Z, and its `description`;
-# no entry is added, removed or moved and no source, repository or URL changes.
-LANE_CATALOG = {".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json"}
 RELEASE_TAG = re.compile(r"v\d+\.\d+\.\d+")
-
-# Review kinds by content (docs/specs/review-kinds.md, owner decisions 29/11/2026). The first class that matches wins.
-CODE = frozenset(("code", "security"))
-UI_EXTENSIONS = {".tsx", ".jsx", ".vue", ".svelte", ".astro", ".html", ".htm", ".css", ".scss", ".sass", ".less"}
-TOKEN_FILE = re.compile(r"(?:design-)?tokens(?:\.[a-z0-9]+)+|.+\.tokens\.json")
-DOC_EXTENSIONS = {".md", ".mdx", ".markdown", ".rst", ".adoc", ".txt", ".png", ".jpg", ".jpeg", ".gif", ".webp"}
-DOC_ROOT_NAMES = {"license", "notice", "authors"}
-INSTRUCTION_NAMES = {"skill.md", "claude.md", "agents.md", "gemini.md"}
-INSTRUCTION_FOLDERS = {".claude", ".codex", ".agents", ".specify", ".cursor", ".gemini", ".github", "agents", "commands",
-                       "prompts"}
-INSTRUCTION_FILE = re.compile(r"(?:claude|agents)\..+\.md|.+\.(?:instructions|prompt|agent|chatmode)\.md|copilot-instructions\.md")
-# A file in these folders runs or configures a tool, whatever its extension (Codex review of PR 411).
-CODE_FOLDERS = {"scripts", "hooks", "bin"}
 REGULAR = "100644"  # the only git mode a docs file may have on each side: no symlink, executable or submodule
-TEST_FOLDERS = {"tests", "test", "evals"}
 STATUSES = {"added", "modified", "removed", "renamed"}
 FLOOR_CAP = 3  # files named per class on the kinds line
-
-
-def instruction_path(name):
-    """Whether the review floor classes `name` as an instruction, or its file name is an instruction name wherever it
-    sits (a nested `AGENTS.md` under `scripts/` too): the two-model rule's scope (routing-resolver.md 12)."""
-    if not isinstance(name, str) or not name:
-        return False
-    parts = name.casefold().split("/")
-    base, folders = parts[-1], parts[:-1]
-    # Instruction names and folders are checked first, so a code or test folder elsewhere in the path never masks
-    # them (`rules/scripts/review.md`, `scripts/AGENTS.md`).
-    return (base in INSTRUCTION_NAMES or bool(INSTRUCTION_FILE.fullmatch(base)) or "rules" in folders
-            or any(part in INSTRUCTION_FOLDERS for part in folders) or path_class(name)[0] == "instruction")
-
-
-def path_class(name):
-    """(class, kinds) for one path by name alone; manifests and catalogs return their class for a content check."""
-    if not isinstance(name, str) or not name or name.startswith("/") or "\\" in name:
-        return "code", CODE
-    folded = name.casefold()
-    parts = folded.split("/")
-    base, folders = parts[-1], parts[:-1]
-    extension = "." + base.rsplit(".", 1)[1] if "." in base.lstrip(".") else ""
-    if name in LANE_VERSION_ONLY:
-        return "manifest", CODE
-    if name in LANE_CATALOG:
-        return "catalog", CODE
-    if any(part in TEST_FOLDERS for part in folders):
-        return "tests", CODE
-    if any(part in CODE_FOLDERS for part in folders):
-        return "code", CODE
-    if (base in INSTRUCTION_NAMES or INSTRUCTION_FILE.fullmatch(base) or "rules" in folders
-            or any(part in INSTRUCTION_FOLDERS for part in folders)
-            or ("skills" in folders and extension in {".md", ".mdx", ".markdown"}
-                and not folded.startswith("skills/help/references/"))):
-        return "instruction", CODE
-    # Diagram sources are illustrations that do not run: docs + ui (owner decision 30/11/2026).
-    if folders == ["docs", "diagrams"] and extension in {".html", ".htm"}:
-        return "diagram", frozenset(("docs", "ui"))
-    if (extension in UI_EXTENSIONS or base.startswith("tailwind.config.") or TOKEN_FILE.fullmatch(base)
-            or any(part in {"tokens", "design-tokens"} for part in folders)):
-        return "UI", CODE | {"ui"}
-    if extension in DOC_EXTENSIONS or (not folders and base in DOC_ROOT_NAMES):
-        return "docs", frozenset(("docs",))
-    return "code", CODE
 
 
 def regular_file(entry, name, mode):
@@ -630,10 +571,12 @@ def added_kinds(body):
     return added | ({"ui"} if match.group(3) == "yes" else set())
 
 
-def independent_families(pr, kinds=("code", "security")):
+def independent_families(pr, kinds=("code", "security"), carry=None):
     """{"authors": the pull request's verified author families, "posted": families with an accepted review dispatch at
     the head}, from the local ledger and the commits (docs/specs/routing-resolver.md decisions 8 and 9); None when
-    either cannot be read. Never a routing pick: who would review now is not who reviewed."""
+    either cannot be read. Never a routing pick: who would review now is not who reviewed.
+    `carry()` is the review carry walk (`carry_heads`); the base merges it proves add no author family and need no
+    binding (owner decision, 09/12/2026). None, where no review may carry, leaves every merge counted."""
     from pathlib import Path
     # Standard-library modules load first, so a new sibling file can never shadow them inside this gate.
     import struct
@@ -645,8 +588,9 @@ def independent_families(pr, kinds=("code", "security")):
         # One ledger snapshot for both checks, so a line appended between them cannot pair an older author set with a
         # newer review (round 15 of PR 418).
         ledger_text = review_route.read_ledger()
+        carried = carry()[0] if carry is not None else ()
         authors, ranks = review_route.author_evidence(Path.cwd(), ledger_text, base=pr.get("baseRefOid"),
-                                                      head=pr["headRefOid"])
+                                                      head=pr["headRefOid"], carried=carried)
         reviews = review_route.posted_reviews(pr["headRefOid"], ledger_text)
         posted = {family for _, family in reviews}
         if not authors or any(f not in review_config.FAMILIES for f in (*authors, *posted)):
@@ -874,11 +818,9 @@ def at_head(families, named, head):
 
 def carry_heads(pr):
     """The heads a review of `pr` may name, from the clone in the working folder (`review_carry.carried_heads`)."""
-    def is_docs(name):  # a .txt file can be a tool's input (requirements.txt, CMakeLists.txt)
-        return "docs" in path_class(name)[1] and not name.casefold().endswith(".txt")
     try:
         import review_carry
-        return review_carry.carried_heads(Path.cwd(), pr["headRefOid"], pr.get("baseRefOid"), is_docs)
+        return review_carry.carried_heads(Path.cwd(), pr["headRefOid"], pr.get("baseRefOid"), carry_path_is_docs)
     except Exception:  # noqa: BLE001 - a broken install or a removed working folder carries nothing
         return [pr["headRefOid"]], f"{pr['headRefOid'][:12]}: the local clone or review_carry.py could not be read"
 
@@ -1110,6 +1052,8 @@ def main(argv=None):
     parser.add_argument("--kinds", action="store_true", help="only report the review kinds the changed files need")
     parser.add_argument("--lane", action="store_true", help="alias of --kinds that exits 0 only when docs alone is needed")
     parser.add_argument("--independent", action="store_true", help="require each review to come from another family than the author's, or from a higher model of it")
+    parser.add_argument("--preflight", action="store_true",
+                        help="preview the plain or independent check without recording metrics or an away receipt")
     parser.add_argument("--fallback-family", choices=("claude", "codex", "antigravity"),
                         help="with --independent, during an away lease or with the recorded same-family security fallback: accept the author's own family when no other is reachable")
     parser.add_argument("--auto-merge", action="store_true",
@@ -1117,6 +1061,10 @@ def main(argv=None):
     parser.add_argument("--ci-context", metavar="NAME",
                         help="run as the hosted status NAME: ignore that status, accept merge state BLOCKED, exit 3 while checks run")
     args = parser.parse_args(argv)
+    if args.preflight and (args.lane or args.kinds or args.fallback_family or args.auto_merge
+                           or args.ci_context is not None):
+        print("UNKNOWN --preflight takes only the plain check or --independent")
+        return 2
     if (args.lane or args.kinds) and args.independent:
         print("UNKNOWN --kinds and --lane cannot verify independent merge reviews")
         return 2
@@ -1186,14 +1134,22 @@ def main(argv=None):
         required, reasons = floor()
         kinds = required | (added_kinds(pr["body"]) if adopted else set())
         reviewed = [kind for kind in ("code", "security", "docs") if kind in kinds and not (kind == "docs" and "code" in kinds)]
-        families = independent_families(pr, reviewed) if args.independent else None
+        walk = []
+
+        def carry():  # one walk serves the author families and the carried reviews
+            if not walk:
+                walk.append(carry_heads(pr))
+            return walk[0]
+        # Nothing carries with --fallback-family or for an author without write access, so no merge is left out there.
+        families = independent_families(pr, reviewed, carry=carry if args.fallback_family is None
+                                        and can_write(login(pr)) else None) if args.independent else None
 
         ok, lines = evaluate(pr, can_write, adopted=adopted, required=required, reasons=reasons,
                              independent=args.independent, families=families,
                              local_receipt=None if args.ci_context is not None or args.auto_merge else local_receipt,
                              repo=args.repo, fallback_family=args.fallback_family, changed_files=changed_files,
                              blocked_ok=args.ci_context is not None, need_success=args.auto_merge,
-                             carry=lambda: carry_heads(pr))
+                             carry=carry)
         pending = not ok and args.ci_context is not None and checks_pending(pr)
         if not ok and not pending:
             count = rework_rounds(pr["comments"], can_write)
@@ -1202,15 +1158,18 @@ def main(argv=None):
                 lines.append(f"checkpoint due: {count}/{limit}")
     except (Unknown, ValueError, KeyError, TypeError, AttributeError) as error:
         print(f"UNKNOWN {error}")
-        if not (args.lane or args.kinds) and args.ci_context is None:
+        if not (args.lane or args.kinds or args.preflight) and args.ci_context is None:
             record_gate(args.repo, args.number, False, ["unknown"], [], gate_mode, pr, can_write)
         return 2
     print("\n".join(lines))
     if pending:
         print("MERGE PENDING: hosted checks are still running")
         return 3
+    if ok and args.preflight:
+        print("PREFLIGHT OK: run the merge gate again before merging")
+        return 0
     print("MERGE OK: merge pinned to the head above" if ok else "MERGE BLOCKED")
-    if args.ci_context is None:
+    if args.ci_context is None and not args.preflight:
         record_gate(args.repo, args.number, ok, [] if ok else gate_reasons(lines) or ["unknown"],
                     [kind for kind in KIND_ORDER if kind in kinds and not (kind == "docs" and "code" in kinds)],
                     gate_mode, pr, can_write)

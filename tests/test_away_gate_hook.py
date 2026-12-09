@@ -124,12 +124,12 @@ class AwayGateHookTest(unittest.TestCase):
 
     def test_the_manifest_declares_one_own_group_for_the_question_tool_only(self):
         manifest = json.loads((ROOT / ".claude-plugin/hooks.json").read_text())
-        groups = [g for g in manifest["hooks"]["PreToolUse"] if any("away_gate_hook.py" in h["command"] for h in g["hooks"])]
+        groups = [g for g in manifest["hooks"]["PreToolUse"] if any("away_gate_hook.py" in h["args"][0] for h in g["hooks"])]
         self.assertEqual(len(groups), 1)
         self.assertEqual(groups[0]["matcher"], "AskUserQuestion")
         self.assertEqual(len(groups[0]["hooks"]), 1)
         hook = groups[0]["hooks"][0]
-        self.assertEqual(hook["command"], 'python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/away_gate_hook.py" 2>/dev/null; exit 0')
+        self.assertEqual(hook["args"], ["${CLAUDE_PLUGIN_ROOT}/scripts/away_gate_hook.py"])
         self.assertFalse(hook.get("async", False))
         for name in (".codex-plugin/hooks.json",):
             self.assertNotIn("away_gate_hook.py", (ROOT / name).read_text())

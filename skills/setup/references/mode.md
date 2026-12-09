@@ -16,7 +16,7 @@ Yes: Write shown local host.md sections; nothing sent now; helpers use providers
 No: Keep the sections; answer later.
 Undo: /setup mode.
 Choices: "Yes, save preferences" / "No, keep preferences".
-3. Only for effective auto, preview `set --auto-gate on|off`. Claude Code hook may deny first repository write absent decision/prior denial in eight hours; excludes shell, grants no security/approval. Ask: "Require a handoff decision before the first file edit in a repository?"
+3. Only for effective auto, preview `set --auto-gate on|off`. Claude Code hook may deny first repository write absent decision/prior denial in eight hours; Bash not yet; grants no security/approval. Ask: "Require a handoff decision before the first file edit in a repository?"
 Yes: Save Auto gate in local host.md; Claude may refuse that edit; elsewhere advisory. Nothing sent.
 No: Keep that setting; ask later.
 Undo: /setup mode auto-gate off.

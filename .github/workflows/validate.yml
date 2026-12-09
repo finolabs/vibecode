@@ -77,6 +77,10 @@ jobs:
         run: |
           python3 - <<'PY'
           import filecmp, sys
+          from pathlib import Path
+          launcher = Path("scripts/heavy_run.py")
+          if not launcher.is_symlink() or launcher.resolve(strict=True) != Path("skills/delegate/scripts/heavy_run.py").resolve(strict=True):
+              sys.exit("scripts/heavy_run.py must link to the delegate launcher")
           groups = [['scripts/run_env.py', 'skills/delegate/scripts/run_env.py', 'skills/checks/scripts/run_env.py', 'skills/setup/scripts/run_env.py', 'skills/update/scripts/run_env.py'],
                     ['scripts/checks_list.py', 'skills/setup/scripts/checks_list.py', 'skills/checks/scripts/checks_list.py', 'skills/review-gate/scripts/checks_list.py'],
                     ['skills/delegate/scripts/heavy_run.py', 'skills/checks/scripts/heavy_run.py'],
@@ -98,7 +102,10 @@ jobs:
                     ["skills/help/references/plain-terms.md", "skills/setup/references/plain-terms.md"],
                     ["scripts/quota_probe.py", "skills/setup/scripts/quota_probe.py", "skills/delegate/scripts/quota_probe.py", "skills/update/scripts/quota_probe.py", "skills/review-gate/scripts/quota_probe.py", "skills/tidy/scripts/quota_probe.py"],
                     ["scripts/review_route.py", "skills/delegate/scripts/review_route.py", "skills/review-gate/scripts/review_route.py"],
+                    ["scripts/review_carry.py", "skills/delegate/scripts/review_carry.py", "skills/review-gate/scripts/review_carry.py"],
                     ["scripts/run_choice.py", "skills/delegate/scripts/run_choice.py", "skills/review-gate/scripts/run_choice.py"],
+                    ["scripts/decision_matrix.py", "skills/delegate/scripts/decision_matrix.py", "skills/review-gate/scripts/decision_matrix.py"],
+                    ["scripts/matrix_defaults.json", "skills/delegate/scripts/matrix_defaults.json", "skills/review-gate/scripts/matrix_defaults.json"],
                     ["scripts/review_config.py", "skills/delegate/scripts/review_config.py", "skills/review-gate/scripts/review_config.py"],
                     ["scripts/review_limits.py", "skills/delegate/scripts/review_limits.py", "skills/handoff/scripts/review_limits.py", "skills/review-gate/scripts/review_limits.py", "skills/setup/scripts/review_limits.py"],
                     ["scripts/review_pr.py", "skills/delegate/scripts/review_pr.py", "skills/review-gate/scripts/review_pr.py"],
@@ -106,7 +113,7 @@ jobs:
                     ["scripts/post_review.py", "skills/review-gate/scripts/post_review.py"],
                     ["scripts/project_progress.py", "skills/status/scripts/project_progress.py", "skills/setup/scripts/project_progress.py", "skills/checks/scripts/project_progress.py", "skills/review-gate/scripts/project_progress.py"],
                     ["scripts/agent_processes.py", "skills/delegate/scripts/agent_processes.py", "skills/status/scripts/agent_processes.py", "skills/setup/scripts/agent_processes.py"],
-                    ["scripts/load_guard_config.py", "skills/delegate/scripts/load_guard_config.py", "skills/setup/scripts/load_guard_config.py"],
+                    ["scripts/load_guard_config.py", "skills/delegate/scripts/load_guard_config.py", "skills/setup/scripts/load_guard_config.py", "skills/tidy/scripts/load_guard_config.py"],
                     ["scripts/judge.py", "skills/delegate/scripts/judge.py", "skills/tidy/scripts/judge.py", "skills/checks/scripts/judge.py"],
                     ["scripts/assignments.py", "skills/setup/scripts/assignments.py", "skills/delegate/scripts/assignments.py", "skills/review-gate/scripts/assignments.py", "skills/tidy/scripts/assignments.py", "skills/checks/scripts/assignments.py"],
                     ["scripts/verify_claim.py", "skills/checks/scripts/verify_claim.py"],
@@ -117,10 +124,11 @@ jobs:
                     ["scripts/parallel_slots.py","skills/delegate/scripts/parallel_slots.py", "skills/status/scripts/parallel_slots.py", "skills/checks/scripts/parallel_slots.py", "skills/setup/scripts/parallel_slots.py"],
                     ["scripts/context_snapshot.py", "skills/tidy/scripts/context_snapshot.py"],
                     ["scripts/statusline_setup.py", "skills/setup/scripts/statusline_setup.py"],
+                    ["scripts/compaction_bands.py", "skills/setup/scripts/compaction_bands.py", "skills/tidy/scripts/compaction_bands.py"],
                     ["scripts/compact_setup.py", "skills/setup/scripts/compact_setup.py"],
                     ["scripts/auto_gate.py", "skills/delegate/scripts/auto_gate.py"],
                     ["scripts/handover_state.py", "skills/delegate/scripts/handover_state.py"],
-                    ["scripts/mode.py", "skills/delegate/scripts/mode.py", "skills/setup/scripts/mode.py"]]
+                    ["scripts/mode.py", "skills/delegate/scripts/mode.py", "skills/setup/scripts/mode.py", "skills/coding-router/scripts/mode.py"]]
           bad = [g for g in groups if not all(filecmp.cmp(g[0], p, shallow=False) for p in g[1:])]
           print(bad or "shared copies match")
           sys.exit(bool(bad))

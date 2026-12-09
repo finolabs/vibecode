@@ -5,6 +5,7 @@ import os
 import socket
 import subprocess
 import sys
+from tests.hook_fixture import argv, target
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -52,8 +53,8 @@ class PreCompactTest(unittest.TestCase):
             config = json.loads((ROOT / f".{host}-plugin/hooks.json").read_text())
             hook = config["hooks"]["PreCompact"][0]["hooks"][0]
             self.assertFalse(hook.get("async", False))
-            self.assertIn("/scripts/precompact.py", hook["command"])
-            result = subprocess.run(["sh", "-c", hook["command"]], input=b"{}",
+            self.assertIn("/scripts/precompact.py", target(hook))
+            result = subprocess.run(argv(hook, ROOT), input=b"{}",
                                     env={"PATH": os.defpath, variable: str(ROOT)},
                                     capture_output=True, timeout=5)
             self.assertEqual((result.returncode, result.stdout, result.stderr), (0, REMINDER, b""))

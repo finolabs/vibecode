@@ -69,7 +69,7 @@ Written only by `/setup auto-merge` after its own question and preview. `on (<YY
 - Quota probe: off
 - Date: <YYYY-MM-DD>
 
-Advisory (agent judgment): use `/setup quota` to opt in after the scan and confirm its path preview. The setup script writes `Agents`, `Executable <agent>`, optional `Interpreter <agent>`, `Claude config: <label>: <absolute folder>` lines, `Codex home: <label>: <absolute folder>` lines (none for the default `~/.codex` alone; with any, `default` names exactly `~/.codex`, at most four per family) and an optional `Weekly floor: <family>/<label>=<percent>, ...` line (10 to 95: weekly quota left below which that install counts as out of quota); replace this explanation with that generated section when enabling. The on-demand `quota_probe.py read --family <f>` command enforces the canonical opt-in, a minimum 15-minute age, backoff, one in-flight reading and `FNL_QUOTA_PROBE=off`; hooks start no reading. Before routing, run `read` for each candidate family, then `status`. Claude Code alone can record a family-and-time StopFailure rate-limit marker; a newer successful reading overrides it and its advisory exclusion expires at the eligible reset or after one hour, never over five hours. They store only usage pools and measured times in `state/quota/quota.json`, with no environment redirect. Routing is advisory: below 10% with a future reset is out (below an install's weekly floor for its weekly pools), a reading whose earliest group reset has passed, or whose measured time is in the future, is unverified and excludes nothing, the user's statement wins, and Claude uses `week-all` separately for each install.
+Advisory (agent judgment): use `/setup quota` to opt in after the scan and confirm its path preview. The setup script writes `Agents`, `Executable <agent>`, optional `Interpreter <agent>`, `Claude config: <label>: <absolute folder>` lines, `Codex home: <label>: <absolute folder>` lines (none for the default `~/.codex` alone; with any, `default` names exactly `~/.codex`, at most four per family) and an optional `Weekly floor: <family>/<label>=<percent>, ...` line (10 to 95: weekly quota left below which that install counts as a reserve unless it is already out); replace this explanation with that generated section when enabling. The on-demand `quota_probe.py read --family <f>` command enforces the canonical opt-in, a minimum 15-minute age, backoff, one in-flight reading and `FNL_QUOTA_PROBE=off`; hooks start no reading. Before routing, run `read` for each candidate family, then `status`. Claude Code alone can record a family-and-time StopFailure rate-limit marker; a newer successful reading overrides it and its advisory exclusion expires at the eligible reset or after one hour, never over five hours. They store only usage pools and measured times in `state/quota/quota.json`, with no environment redirect. Routing is advisory: a fresh reading below 10% on a pool the run spends makes the install out. An install below its weekly floor on a weekly pool it spends is a reserve if it is not out. An expired or otherwise unverified reading excludes nothing, and the user's statement wins. Claude uses `session` (5h) and `week-all` separately for each install.
 
 ## Machine rules
 
@@ -83,6 +83,8 @@ The parallel run limit, ledger name, task file and display label live in each re
 
 - Load limit: 25
 - Memory minimum GB: 4
+- Unit test memory minimum GB: 0.5
+- Unit test memory ceiling GB: 2
 - Memory window seconds: 60
 - Swap-out limit MB per second: 5
 - Wait cap minutes: 40
@@ -134,11 +136,11 @@ Agents are `claude`, `codex`, `antigravity`, `zcode` or an extra Claude Code or 
 
 ## Dispatch marker
 
-Each headless command below starts with `FNL_DISPATCH_ID=<ledger id>`, the id `ledger.py start` printed. `delegate_env.py` requires an unused start for the routed agent and install, and checks the model when the command takes one. Usage metrics also use the id to identify delegated sessions. It is a short label and carries no task data.
+Each headless command below passes the id printed by `ledger.py start` with the wrapper’s `--dispatch-id` option. Use the recorded absolute executable path. A saved shell-function or third-party launcher that lacks an executable record can still use its inherited dispatch id in 0.4.0. `delegate_env.py` requires an unused start for the routed agent and install, and checks the model when the command takes one. Usage metrics also use the id to identify delegated sessions. It is a short label and carries no task data.
 
 ## Claude Code
 
-- First lint the brief with `brief_check.py` from `handoff`; set `umask 077` and create the private log folder as the common procedure in `agents.md` requires; the wrapper checks its mode. Headless command: FNL_DISPATCH_ID=<ledger id> python3 -I <delegate skill folder>/scripts/delegate_env.py --family claude -- <hard-cap wrapper> <claude path> -p "$(cat "$B")" --model <full model id> --effort <effort> --output-format json --max-turns <n> --max-budget-usd <cap> --allowedTools "<tools the brief needs>" < /dev/null; add `--no-session-persistence` for a one-shot run (review, advice, a small task with no rework round expected).
+- First lint the brief with `brief_check.py` from `handoff`; set `umask 077` and create the private log folder as the common procedure in `agents.md` requires; the wrapper checks its mode. Headless command: python3 -I <delegate skill folder>/scripts/delegate_env.py --family claude --dispatch-id <id> --hard-cap-minutes <minutes> -- <claude path> -p "$(cat "$B")" --model <full model id> --effort <effort> --output-format json --max-turns <n> --max-budget-usd <cap> --allowedTools "<tools the brief needs>" < /dev/null; add `--no-session-persistence` for a one-shot run (review, advice, a small task with no rework round expected).
 - Allowed models: <full model ids>.
 - With `## Sandbox` on: the same command with its shared sandbox form (`agents/claude-code.md`).
 - How task sessions start on this host: <desktop app session tools | `claude -p` headless>.
@@ -153,22 +155,22 @@ B="<brief file>"; O="<logs folder>"; W="<worktree>"; T="<ledger id>-<slug>"  # s
 umask 077
 # Prepare the private log folder first, as the common procedure in agents.md requires.
 python3 -I <handoff skill folder>/scripts/brief_check.py "$B" || exit 1
-FNL_DISPATCH_ID="<ledger id>" python3 -I <delegate skill folder>/scripts/delegate_env.py --family codex -- <hard-cap wrapper, e.g. perl -e 'alarm 5400; exec @ARGV'> <codex path> exec \
+python3 -I <delegate skill folder>/scripts/delegate_env.py --family codex --dispatch-id <id> --hard-cap-minutes <minutes> -- <codex path> exec \
   -m <model> -c model_reasoning_effort=<effort> -s workspace-write -C "$W" -o "$O/$T-last.txt" "$(cat "$B")" \
   < /dev/null > "$O/$T-codex.log" 2>&1; echo "$T=$?"
 ```
 
 - Allowed models: <list>.
 - One-shot runs (reviews, advice, small tasks with no rework round expected): add `--ephemeral` after `exec`, so no session file is saved.
-- Reviews and advice: `-s read-only`, or `FNL_DISPATCH_ID=<ledger id> delegate_env.py --family codex -- codex exec review --ephemeral -m <model> -c model_reasoning_effort=<effort> --base <branch>`.
+- Reviews and advice: `-s read-only`, or `python3 -I <delegate skill folder>/scripts/delegate_env.py --family codex --dispatch-id <id> --hard-cap-minutes <minutes> -- <codex path> exec review --ephemeral -m <model> -c model_reasoning_effort=<effort> --base <branch>`.
 - With `## Sandbox` on: the same command with its shared sandbox form (`agents/codex.md`) in place of `-s`, `--add-dir` and the network overrides.
 - Machine quirks: <e.g. broken Node shim on PATH, missing `timeout`>.
 
 ## Antigravity
 
 - Transport: <desktop (agybird `--via desktop`, macOS, the signed-in app with Accessibility granted to the coordinator's app) / cli>. Desktop comes first; `agy -p` is used only when desktop cannot be, or when the work must run a chosen model (`agents/antigravity.md` "Transport: the desktop app first"). agybird version: <version, which sets the machine-wide desktop slot>. App permissions preset: <Request Review / Default / Auto / Turbo>, the user's own, as a record only. Projects open in the app: <the long-lived worktree per repository>.
-- Desktop command: FNL_DISPATCH_ID=<ledger id> python3 -I <delegate skill folder>/scripts/delegate_env.py --family antigravity -- <hard-cap wrapper> <agybird runner> ... --via desktop, with no `--model` (the app's model; the ledger records `--model app`).
-- First lint with `brief_check.py` from `handoff`; set `umask 077` and create the private log folder as the common procedure in `agents.md` requires; the wrapper checks its mode. Fallback command: FNL_DISPATCH_ID=<ledger id> python3 -I <delegate skill folder>/scripts/delegate_env.py --family antigravity -- <hard-cap wrapper> <agy path> -p "$(cat "$B")" --model <model id with its effort suffix> --mode accept-edits --output-format json --print-timeout 30m, or the `agybird` runner through the same `delegate_env.py --family antigravity --` wrapper when installed: <how to look up the runner's install path at each dispatch, for example a command that reads it from the host's plugin list; not a path>. Resolve it at each dispatch, never from a pinned version folder or the highest folder in the plugin cache, which keeps old versions after an upgrade.
+- Desktop command: FNL_DISPATCH_ID=<id> python3 -I <delegate skill folder>/scripts/delegate_env.py --hard-cap-minutes <minutes> --family antigravity -- <recorded node> <recorded desktop.mjs> ... --via desktop, with no `--model` (the app's model; the ledger records `--model app`).
+- First lint with `brief_check.py` from `handoff`; set `umask 077` and create the private log folder as the common procedure in `agents.md` requires; the wrapper checks its mode. Fallback command: python3 -I <delegate skill folder>/scripts/delegate_env.py --family antigravity --dispatch-id <id> --hard-cap-minutes <minutes> -- <agy path> -p "$(cat "$B")" --model <model id with its effort suffix> --mode accept-edits --output-format json --print-timeout 30m.
 - With `## Sandbox` on: the fallback command with its shared sandbox form (`agents/antigravity.md`).
 - Allowed models and their pools: <list>.
 - For runs outside the shared sandbox, per-run settings file with allow-rules: <path>. Global allow-rules: <file path and the command prefixes allowed>. Everything else is soft-denied.
@@ -176,8 +178,9 @@ FNL_DISPATCH_ID="<ledger id>" python3 -I <delegate skill folder>/scripts/delegat
 
 ## ZCode
 
-- Executable: <absolute path the user confirmed: the `zcode` single executable, or node plus the absolute path of `zcode.cjs`>. ZCode version and the date of the permission check in `agents/zcode.md` "ZCode": <version, date, result>.
-- Command: FNL_DISPATCH_ID=<ledger id> python3 -I <delegate skill folder>/scripts/delegate_env.py --family zcode -- <hard-cap wrapper> <executable> --prompt "$(cat "$B")" --cwd <worktree, absolute> --mode edit --disallowed-tools "AskUserQuestion EnterPlanMode ExitPlanMode" --output-format json --no-color. Use `--mode plan` for advice. Never `yolo`, `guarded` or `build`.
+- Executable: <confirmed absolute path to the zcode executable>
+- ZCode version and the date of the permission check in `agents/zcode.md` "ZCode": <version, date, result>.
+- Command: python3 -I <delegate skill folder>/scripts/delegate_env.py --family zcode --dispatch-id <id> --hard-cap-minutes <minutes> -- <executable> --prompt "$(cat "$B")" --cwd <worktree, absolute> --mode edit --disallowed-tools "AskUserQuestion EnterPlanMode ExitPlanMode" --output-format json --no-color. Use `--mode plan` for advice. Never `yolo`, `guarded` or `build`.
 - Model the user configured in ZCode for delegation, as a record only (ZCode takes no model flag): <model id>.
 - ZCode's configuration folder on this machine, if the user wants it recorded: <path>.
 

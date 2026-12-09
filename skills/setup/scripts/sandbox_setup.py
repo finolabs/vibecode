@@ -257,6 +257,9 @@ def preview(args):
         show_policy(results)
         print('\nWhile it is on, a Codex, Claude Code or Antigravity command-line run started by delegate_env.py runs '
               'inside this policy or is refused; it never starts without it. FNL_SHARED_SANDBOX=off turns it off.')
+    else:
+        print('Claude Code dispatch permissions remain in each install until removed. '
+              'Preview their removal with claude_rules_setup.py remove for each install that has them.')
     print('\nTarget: ' + str(root / 'host.md'))
     if result == raw:
         print('No difference.')

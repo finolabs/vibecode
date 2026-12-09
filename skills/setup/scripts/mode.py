@@ -59,7 +59,7 @@ def gate_host_text():
     return dr.read_data("host.md", MAX_BYTES).decode("utf-8")
 
 
-def effective(details=False, keys=None, gate_opt_in=False):
+def effective(details=False, keys=None, gate_opt_in=False, environment=True):
     values = {key: DEFAULTS[key] for key in (DEFAULTS if keys is None else keys)}
     sources = {}
     overridden = {}
@@ -78,7 +78,7 @@ def effective(details=False, keys=None, gate_opt_in=False):
         parts = re.split(r"^## (.+?)\s*$", selected, flags=re.M)
         heading, variable, allowed = SETTINGS[key]
         sections = [parts[i + 1].strip() for i in range(1, len(parts), 2) if parts[i] == heading]
-        override = variable in os.environ
+        override = environment and variable in os.environ
         env_value = os.environ.get(variable, "")
         if key == "auto_gate":
             # The environment is an off switch, never an opt-in.

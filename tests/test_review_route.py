@@ -60,16 +60,17 @@ def matrix(judge="host", **roles):
 
 class ReviewConfigTest(unittest.TestCase):
     def test_owned_script_copies_match(self):
-        for name in ("review_route.py", "run_choice.py", "review_config.py", "post_review.py", "git_metadata.py", "data_root.py",
-                     "quota_probe.py"):
+        for name in ("review_route.py", "review_carry.py", "run_choice.py", "review_config.py", "post_review.py",
+                     "git_metadata.py", "data_root.py", "quota_probe.py"):
             expected = (ROOT / "scripts" / name).read_bytes()
-            skills = ("delegate", "review-gate") if name in {"review_route.py", "run_choice.py", "review_config.py", "git_metadata.py"} else ("review-gate",)
+            shared = {"review_route.py", "review_carry.py", "run_choice.py", "review_config.py", "git_metadata.py"}
+            skills = ("delegate", "review-gate") if name in shared else ("review-gate",)
             for skill in skills:
                 self.assertEqual((ROOT / "skills" / skill / "scripts" / name).read_bytes(), expected)
 
     def test_review_copy_inventory_is_complete_and_listed_in_ci(self):
         ci = (ROOT / ".github/workflows/validate.yml").read_text()
-        for name in ("review_route.py", "run_choice.py", "review_config.py", "post_review.py", "git_metadata.py"):
+        for name in ("review_route.py", "review_carry.py", "run_choice.py", "review_config.py", "post_review.py", "git_metadata.py"):
             skills = ("delegate", "review-gate") if name != "post_review.py" else ("review-gate",)
             if name == "git_metadata.py":  # project_store's identity resolver needs it beside every copy
                 skills += ("checks", "setup", "status")
@@ -363,10 +364,13 @@ class RouteTest(unittest.TestCase):
         self.assertIn("codex", route.review_blocked(host() + both, [line("default", 2), line("alt", 2)],
                                                     "code-review", current=now))
 
-    def test_multiple_claude_installs_week_all_and_threshold(self):
+    def test_multiple_claude_installs_and_spent_pools(self):
         now = qp.now()
-        def line(label, remaining, group="week-all"):
-            return f"Quota claude/{label}: measured {qp.stamp(now)}; {group} week: {remaining}% remaining, resets {qp.stamp(now + timedelta(hours=1))}"
+        def line(label, remaining, group="week-all", window="weekly"):
+            return f"Quota claude/{label}: measured {qp.stamp(now)}; {group} {window}: {remaining}% remaining, resets {qp.stamp(now + timedelta(hours=1))}"
+        session_spent = line("default", 0, "session", "5h")
+        self.assertEqual(route.blocked_families([session_spent], now), {"claude"})
+        self.assertEqual(route.blocked_families([session_spent, line("alt", 50)], now), set())
         self.assertEqual(route.blocked_families([line("default", 1), line("other", 50)], now), set())
         self.assertEqual(route.blocked_families([line("default", 1), line("other", 0)], now), {"claude"})
         self.assertEqual(route.blocked_families([line("default", 0, "week-model")], now), set())
@@ -403,6 +407,20 @@ def owner(roles="code-review, security-review"):
 
 
 class ModelQuotaTest(unittest.TestCase):
+    def test_base_merge_keeps_quota_and_reachability_checks(self):
+        import run_choice
+        from tests.test_route_pick import BASE_MERGE_MATRIX, depleted, host as pick_host
+
+        text = pick_host(BASE_MERGE_MATRIX)
+        quota = depleted("codex")[0].replace("/default:", "/alt:")
+        runs = run_choice.runs(text, [quota], "base-merge", 1, author="codex")
+        self.assertEqual({run.agent: run.drop for run in runs},
+                         {"claude": "not the author family", "claudealt": "not the author family",
+                          "codexalt": "out of quota"})
+        text = text.replace("| Claude Code | — | yes |", "| Claude Code | — | no |")
+        runs = run_choice.runs(text, [], "base-merge", 1, author="codex")
+        self.assertEqual(next(run.drop for run in runs if run.agent == "codexalt"), "unreachable from claude")
+
     """docs/specs/matrix-models.md: Antigravity's quota judged per review kind on the model its rules choose."""
 
     def agy(self, **pools):
@@ -897,14 +915,15 @@ class LocalEvidenceTest(unittest.TestCase):
         self.assertEqual(evidence({"model": "gpt-6.2-sol"}, {"model": "unknown"}), (3, False))
         self.assertEqual(evidence({"model": "astra"}), (4, False))  # round 2 of PR 450: an alias keeps its known rank
 
-    def test_a_merge_of_the_base_branch_needs_no_trailer(self):
-        # Regression (PR 415): syncing main into the branch adds a merge commit without a Co-Authored-By trailer,
-        # which made `merge_check --independent` refuse the whole range.
+    def test_a_non_exempt_merge_needs_no_trailer(self):
+        # A merge that changes the reviewed tree still needs a binding, but not a Co-Authored-By trailer.
         self.git("checkout", "-q", "-b", "upstream", self.first)
         self.git("commit", "--allow-empty", "-qm", "Upstream work")
         upstream = self.git("rev-parse", "HEAD").strip()
         self.git("checkout", "-q", "-")
-        self.git("merge", "-q", "--no-ff", "-m", "Merge upstream into the branch", "upstream")
+        self.git("merge", "-q", "--no-ff", "--no-commit", "upstream")
+        (self.checkout / "sample.txt").write_text("edited in the merge\n")
+        self.git("commit", "-qam", "Merge upstream into the branch")
         merge = self.git("rev-parse", "HEAD").strip()
         ledger = bound(merge, "codex")
         self.assertEqual(route.author_families(self.checkout, ledger, base=upstream), ("codex",))

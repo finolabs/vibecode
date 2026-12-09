@@ -319,7 +319,18 @@ def session_start(sid, cwd, source, host):
             start_detached_refresh(cwd=cwd)
 
 
-def post_tool_use(sid, cwd, tool, data, host="claude"):
+def failed(response):
+    """Whether a tool response reports a non-zero exit or an error. Only these fields are read, in memory."""
+    if not isinstance(response, dict):
+        return False
+    for key in ("exit_code", "exitCode", "returncode"):
+        value = response.get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and value != 0:
+            return True
+    return any(response.get(key) is True for key in ("is_error", "isError"))
+
+
+def post_tool_use(sid, cwd, tool, data, host="claude", response=None):
     if tool == "Skill":
         name = skill_name(data.get("skill"))
         if name:
@@ -354,7 +365,8 @@ def post_tool_use(sid, cwd, tool, data, host="claude"):
             if depth and trigger and depth.group(1) in fm.DEPTHS and trigger.group(1) in fm.TRIGGERS:
                 if fm.record("router", sid, cwd, depth=depth.group(1), trigger=trigger.group(1)):
                     router_mark(sid, True)
-        if "record.py" in command and "<<" not in command:  # text inside a heredoc never ran
+        # A refused keep exits 2 (owner decision, 08/12/2026): when the response reports a failure, nothing was kept.
+        if "record.py" in command and "<<" not in command and not failed(response):  # a heredoc's text never ran
             for keep in KEEP.finditer(command):  # one receipt per command, each read from its own arguments
                 args = keep.group(1)
                 tasks, reason, routed = TASKS.search(args), REASON.search(args), ROUTED.search(args)
@@ -439,7 +451,7 @@ def main():
         if event == "SessionStart":
             session_start(sid, cwd, source, host)
         elif event == "PostToolUse":
-            post_tool_use(sid, cwd, tool, data, host)
+            post_tool_use(sid, cwd, tool, data, host, None if host == "antigravity" else payload.get("tool_response"))
             if host != "antigravity":
                 refresh_if_stale(cwd=cwd)
             else:

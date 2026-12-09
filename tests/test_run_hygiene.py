@@ -207,7 +207,7 @@ class RunHygieneTest(unittest.TestCase):
         references = ROOT / 'skills/delegate/references'
         agents = '\n'.join(path.read_text() for path in [references / 'agents.md', *sorted((references / 'agents').glob('*.md'))])
         for family in ('claude', 'codex', 'antigravity'):
-            self.assertIn('delegate_env.py --family ' + family + ' --', agents)
+            self.assertIn(f'delegate_env.py --family {family} --dispatch-id <id> --hard-cap-minutes <minutes> --', agents)
         for expected in ('brief_check.py', 'agybird runner', 'environment-only',
                          'in-session subagents are not covered', 'never by a hook'):
             self.assertIn(expected, agents)
@@ -222,6 +222,11 @@ class RunHygieneTest(unittest.TestCase):
                              'secret_patterns.py': ['delegate', 'handoff'],
                              'brief_check.py': ['handoff']}.items():
             self.assertIn([f'scripts/{name}', *[f'skills/{s}/scripts/{name}' for s in skills]], groups)
+
+    def test_brief_check_copies_match(self):
+        self.assertTrue((ROOT / 'scripts/brief_check.py').read_bytes()
+                        == (ROOT / 'skills/handoff/scripts/brief_check.py').read_bytes(),
+                        'brief_check.py copies differ')
 
     def test_touched_skill_documents_respect_setup_size_limits(self):
         # Apply the spec's limits to touched skill bodies, feature docs and new reference text.

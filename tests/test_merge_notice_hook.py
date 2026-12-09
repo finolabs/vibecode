@@ -133,11 +133,11 @@ class MergeNoticeHookTest(unittest.TestCase):
 
     def test_the_manifest_declares_it_for_bash_on_claude_code_only(self):
         manifest = json.loads((ROOT / ".claude-plugin/hooks.json").read_text())
-        groups = [g for g in manifest["hooks"]["PostToolUse"] if any("merge_notice_hook.py" in h["command"] for h in g["hooks"])]
+        groups = [g for g in manifest["hooks"]["PostToolUse"] if any("merge_notice_hook.py" in h["args"][0] for h in g["hooks"])]
         self.assertEqual(len(groups), 1)
         self.assertEqual(groups[0]["matcher"], "Bash")
         [hook] = groups[0]["hooks"]
-        self.assertEqual(hook["command"], 'python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/merge_notice_hook.py" 2>/dev/null; exit 0')
+        self.assertEqual(hook["args"], ["${CLAUDE_PLUGIN_ROOT}/scripts/merge_notice_hook.py"])
         self.assertFalse(hook.get("async", False))
         self.assertNotIn("merge_notice_hook.py", (ROOT / ".codex-plugin/hooks.json").read_text())
 

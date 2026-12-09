@@ -2,18 +2,21 @@
 """Answer the routing query from the assignment matrix and local state only.
 
 `pick [--kind <kind>] [--type <type>] --level <1-5> [--author <family>] [--coordinator <family>]
-[--coordinator-install <label>]` prints at most five
-lines: each surviving agent as `<agent> <model> effort=<level> why=<reason>[ reason-required][ quota-fallback][ self]` in
+[--coordinator-install <label>]` prints each surviving agent as
+`<agent> <model> effort=<level> why=<reason>[ reason-required][ quota-fallback][ self]` in
 preference order (`run_choice.runs`, which review routing reads too), then one `drop <agent>: <reason>` line per
-dropped agent. `--kind` (default `implement`) never filters candidates: it chooses the model and effort each candidate would use, and `--kind plan` puts the agent
+dropped agent, capped at five lines except for base merges. `--kind` (default `implement`) chooses the model and
+effort each candidate would use, and `--kind plan` puts the agent
 holding the `plan` role first (docs/specs/plan-kind.md), and a review kind the holder of that review role when its
-line pins the model the review runs (docs/specs/higher-model-reviews.md part F); without `--type` every line is a candidate.
-Without a usable matrix the first line is `no preference: use the strength table`. A valid query with no survivor says so.
+line pins the model the review runs (docs/specs/higher-model-reviews.md part F). `--kind base-merge` requires
+`--author` and restricts the candidates to that family without a level-band filter.
+Without a usable matrix the first line is `no preference: use the strength table`, except that base merges need a
+matrix to route. A valid query with no survivor says so.
 Only the exact coordinator install gets trailing `self`. Without an explicit label, this is the coordinator family's
 default install, as named by `--coordinator` or the existing host config. No environment variable identifies the install.
 Model and effort are chosen per dispatch from the work, never inherited from the coordinator's session (owner
 decisions, 30/11/2026 and 01/12/2026): both come from `MATRIX`, the owner's table in `delegate` references/models.md
-"Matrix", by kind, level and family. A model the assignment matrix pins stays unless it is excluded or the work is
+"Matrix", by kind, level and family. Outside base merges, a model the assignment matrix pins stays unless it is excluded or the work is
 below its level (on a Claude install, Fable from 4, Mythos from 5; `why=` then says `below-level-pin`), and its effort still comes from the cell; a model id that carries its own effort suffix (`-low` ... `-xhigh`) runs at that suffix,
 and Antigravity's app model at `app`. `why=` names where both came from; `reason-required` marks an effort above
 `medium` or a frontier-tier model, whose dispatch line and ledger label must say why.
@@ -70,6 +73,8 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
          author_model=None, configured=None):
     if kind not in am.KINDS + EXTRA_KINDS:
         raise ValueError("kind")
+    if kind == "base-merge" and author not in config.FAMILIES:
+        raise ValueError("base-merge requires --author")
     matrix = am.parse(text)
     state = "absent" if matrix.state == "absent" else "valid" if config.usable(matrix) else "invalid"
     result = Pick(state, work_type, level, kind)
@@ -78,8 +83,10 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
     if state != "valid":
         return result
     review = kind.endswith("-review")
+    # `author` is one family or every author family of the change (`ledger.py start` with a repeated --author).
+    authors = {author} if isinstance(author, str) else set(author or ())
     families = set()
-    runs = run_choice.runs(text, quota_lines, kind, level, work_type, dispatcher, retry, configured)
+    runs = run_choice.runs(text, quota_lines, kind, level, work_type, dispatcher, retry, configured, author=author)
     if review:
         # Review routing spends the weekly reserve only when it has no ordinary install of that family.
         runs.sort(key=lambda run: run.state == "reserve")
@@ -87,7 +94,7 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
         reserve = review and run.state == "reserve"
         if reserve:
             run.drop = None
-        if run.drop is None and run.family == author and (
+        if kind != "base-merge" and run.drop is None and run.family in authors and (
                 reserve or not reviews_own_family(run.agent, kind, run.model, author_model)):
             run.drop = "author family"
         if run.drop is None and run.family in families:
@@ -113,11 +120,11 @@ def lines(result, coordinator_install=None):
         answer.append(f"{agent} {model} effort={effort} why={why}" + (" reason-required" if reason else "")
                       + (" quota-fallback" if agent in result.fallbacks else "")
                       + (" self" if agent == coordinator_install else ""))
-    answer = answer or [NO_SURVIVORS if result.state == "valid" else NO_PREFERENCE]
+    answer = answer or [NO_SURVIVORS if result.state == "valid" or result.kind == "base-merge" else NO_PREFERENCE]
     if result.state == "invalid":
         answer.append("matrix invalid")
     answer += [f"drop {agent}: {reason}" for agent, reason in result.drops]
-    return answer[:MAX_LINES]
+    return answer if result.kind == "base-merge" else answer[:MAX_LINES]
 
 
 def rank(result, name, model):
@@ -152,8 +159,8 @@ def build_parser():
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("pick", help="ordered candidates for one task", allow_abbrev=False)
     p.add_argument("--kind", default="implement", choices=am.KINDS + EXTRA_KINDS,
-                   help="the kind of work; chooses the model and effort, never the candidates; plan lists the plan role holder first, a review "
-                        "kind the holder of that role when its line pins the model the review runs")
+                   help="the kind of work; plan lists the plan role holder first, a review kind the holder of that role "
+                        "when its line pins the model the review runs, and base-merge only the author family")
     p.add_argument("--type", choices=am.TYPES, help="the work type; default: every agent line is a candidate")
     p.add_argument("--level", required=True, type=int, choices=range(1, 6))
     p.add_argument("--author", choices=config.FAMILIES)
@@ -168,7 +175,10 @@ def build_parser():
 
 
 def main(argv=None):
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.kind == "base-merge" and not args.author:
+        parser.error("base-merge requires --author")
     try:
         result = answer(args.type, args.level, args.author, args.coordinator, args.kind, args.retry, args.author_model)
     except (OSError, ValueError):

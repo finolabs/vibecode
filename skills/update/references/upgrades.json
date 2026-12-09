@@ -214,7 +214,7 @@
         {
           "id": "0.2.5/compaction-nudge",
           "kind": "setup",
-          "text": "On Claude Code a hook asks the agent to run tidy at 80% and 90% of the compaction threshold; it needs the window set in compaction setup. FNL_COMPACT_NUDGE=off turns it off.",
+          "text": "On Claude Code a hook asks the agent to run tidy as the compaction threshold approaches. FNL_COMPACT_NUDGE=off turns it off.",
           "setup": "/setup compaction"
         },
         {
@@ -384,7 +384,7 @@
         {
           "id": "0.3.1/codex-compaction-nudge",
           "kind": "info",
-          "text": "On Codex the compaction nudge asks the agent to run tidy at 80% and 90% of model_auto_compact_token_limit, else 90% of the window. FNL_COMPACT_NUDGE=off turns it off."
+          "text": "On Codex the nudge asks for tidy at both bands of model_auto_compact_token_limit, capped at 90% of the window. FNL_COMPACT_NUDGE=off turns it off."
         },
         {
           "id": "0.3.1/afk-unknown-decided",
@@ -592,7 +592,7 @@
         {
           "id": "0.3.5/compaction-nudge-base",
           "kind": "info",
-          "text": "Claude Code: the compaction nudge fires at 80% and 90% of your own auto-compact threshold, else of the context window (/autocompact auto counts as none); with no known window it stays silent."
+          "text": "Claude Code measures both bands against your own auto-compact threshold. In this version, auto uses the context window and an unknown window gives no reminder."
         },
         {
           "id": "0.3.5/review-kinds",
@@ -790,6 +790,33 @@
     {
       "version": "0.4.0",
       "items": [
+        {
+          "id": "0.4.0/keep-level",
+          "kind": "info",
+          "text": "record.py keep now needs --level <1-5>, as for route_pick.py, and checks the route first. Update scripts or instructions that call it without --level; it exits 2 otherwise."
+        },
+        {
+          "id": "0.4.0/auto-gate-files-only",
+          "kind": "info",
+          "text": "The opt-in auto gate denies only the first file write in a repository for now; its Bash matcher for branch and worktree starts ships later. It reads Delegation mode from the canonical host.md."
+        },
+        {
+          "id": "0.4.0/claude-dispatch-rules",
+          "kind": "setup",
+          "text": "If the shared sandbox is on, you may run /setup delegation to preview Claude Code allow-rules for wrapped Codex or headless Antigravity dispatches.",
+          "setup": "/setup delegation"
+        },
+        {
+          "id": "0.4.0/compaction-nudge-bands",
+          "kind": "info",
+          "text": "Compaction reminders now default to 85% and 95% (previously 80% and 90%). Choose both percentages in /setup compaction. The first also tells tidy when to prepare a handover."
+        },
+        {
+          "id": "0.4.0/heavy-gate-launch",
+          "kind": "setup",
+          "text": "If you already enabled the heavy-job gate on Claude Code, rerun its preview and apply step to replace the old shell hook with the exec-form hook from the current plugin copy.",
+          "setup": "/setup delegation"
+        },
         {
           "id": "0.4.0/brief-test-level",
           "kind": "info",

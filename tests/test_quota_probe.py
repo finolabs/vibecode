@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 from types import SimpleNamespace
+from tests.hook_fixture import target
 import unittest
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from unittest import mock
@@ -554,15 +555,19 @@ class QuotaTest(unittest.TestCase):
             for event, entries in hooks.items():
                 for entry in entries:
                     for hook in entry["hooks"]:
-                        command = hook["command"]
-                        seen.add(command.split("/scripts/")[1].split(".py")[0])
-                        command = command.replace("python3 -I ", shlex.join([sys.executable, "-I", "-c", boot]) + " ")
+                        seen.add(target(hook).split("/scripts/")[1].split(".py")[0])
+                        python = [sys.executable, "-I", "-c", boot]
+                        if "args" in hook:
+                            script, *args = hook["args"]
+                            command = [*python, script.replace("${CLAUDE_PLUGIN_ROOT}", str(ROOT)), *args]
+                        else:
+                            command = ["sh", "-c", hook["command"].replace("python3 -I ", shlex.join(python) + " ")]
                         env = {"PATH": os.defpath, "CLAUDE_PLUGIN_ROOT": str(ROOT), "PLUGIN_ROOT": str(ROOT),
                                "FNL_METRICS": "off", "FNL_UPDATE_CHECK": "off"}
                         payload = json.dumps({"hook_event_name": event, "error": "rate_limit", "tool_name": "Write",
                                               "cwd": str(self.base), "session_id": "hook-test"})
                         with self.subTest(manifest=manifest.name, event=event):
-                            result = subprocess.run(["sh", "-c", command], input=payload, env=env, text=True, capture_output=True, timeout=10)
+                            result = subprocess.run(command, input=payload, env=env, text=True, capture_output=True, timeout=10)
                             self.assertEqual(result.returncode, 0)
                             self.assertNotIn("SPAWN", result.stdout)
                             self.assertNotIn("RUN", result.stdout)
@@ -1786,6 +1791,25 @@ class QuotaTest(unittest.TestCase):
         Path(entry["executable"]).write_text("#!" + str(alias) + "\nprint('ok')\n")
         self.assertEqual(qp.checked_executable("agy", entry), [entry["interpreter"], entry["executable"]])
 
+
+    def test_claude_session_and_weekly_quota_states(self):
+        current = MEASURED
+        for name, measured_minutes, reset_minutes, session, weekly, floor, expected in (
+            ("session depleted", -5, 60, 0, 80, "", "out"),
+            ("session reset passed", -120, -1, 0, 80, "", "unknown"),
+            ("stale measurement", -315, 1, 0, 80, "", "unknown"),
+            ("all-model week depleted", -5, 60, 50, 5, "", "out"),
+            ("weekly reserve", -5, 60, 50, 30, "; weekly floor 40%", "reserve"),
+            ("floor does not apply to session", -5, 60, 30, 80, "; weekly floor 40%", "ok"),
+        ):
+            with self.subTest(name=name):
+                measured = qp.stamp(current + qp.timedelta(minutes=measured_minutes))
+                session_reset = qp.stamp(current + qp.timedelta(minutes=reset_minutes))
+                week_reset = qp.stamp(current + qp.timedelta(days=1))
+                line = (f"Quota claude/default: measured {measured}; session 5h: {session}% remaining, "
+                        f"resets {session_reset}; week-all weekly: {weekly}% remaining, resets {week_reset}; "
+                        f"week-model weekly: 0% remaining, resets {week_reset}{floor}")
+                self.assertEqual(qp.quota_state([line], "claude", current=current), expected)
 
     # 0.3.6 follow-ups of PR 418 (owner decision, 01/12/2026).
 

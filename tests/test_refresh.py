@@ -727,7 +727,7 @@ class RefreshTest(unittest.TestCase):
         marks = {agent: [(q['name'], q['floor'], q['below_floor']) for q in pools] for agent, pools in rows.items()}
         self.assertEqual(marks['claude'], [
             ('week-all', 40, True),       # under the floor of this install
-            ('week-opus', None, False),   # review_route reads only week-all of a Claude install
+            ('week-opus', None, False),   # a model-specific weekly pool has no floor
             ('session', None, False),     # not a weekly pool
             ('week-all', None, False),    # no floor recorded for this install
             ('week-all', 40, False)])     # stale reading: counts for nothing

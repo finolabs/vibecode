@@ -19,7 +19,7 @@ Pairs with `tdd` and `diagnosing-bugs` from [mattpocock/skills](https://github.c
 - Run a **full suite** only when the owner asks. Gates and pull requests use targeted tests; CI runs the rest after an authorized push. When the change touches widely shared code whose consumers you cannot trace in full, propose a full suite and wait for the owner's yes.
 - A repository's stored check list (set by `/setup checks`) runs with `<this skill folder>/scripts/checks.py run [--changed] [--base <ref>]`; see [references/checks.md](references/checks.md) for `--changed`, light checks (outside the heavy-job lock), the local receipt and the pre-push hook, and [references/ci.md](references/ci.md) for a cheaper cloud workflow and `checks.py usage`.
 - Before choosing how many tests to write or run, read [Proportion](references/proportion.md) for regression coverage, timing tests, UI iteration, browsers and fixtures.
-- **Heavy jobs** (container-backed suites, scale measurements, end-to-end runs) run one at a time per machine through `delegate`'s `heavy_run.py` (it also waits for load, memory pressure and swap-outs); without it, run one at a time yourself and start only when the one-minute load is below `Load limit` (host config, default 25) and memory pressure is normal. Run at most two test modules per command. Light targeted runs may overlap and skip the lock and the load gate, but still wait while memory pressure is critical (`delegate` "Heavy jobs" defines light). Keep the machine awake for long runs.
+- **Manual targeted tests and heavy jobs** run one at a time per machine through `scripts/heavy_run.py`. Start only at or below the one-minute `Load limit` (host config, default 25). A running review or delegated run does not by itself block tests. Run at most two test modules per command. Only plain targeted unittest commands use the lower memory minimum and the macOS fallback described by `delegate` "Heavy jobs". Keep the machine awake for long runs.
 
 ## Read the evidence
 
@@ -36,7 +36,7 @@ Evidence belongs to the exact revision, contracts, dependencies, configuration a
 Report each check as **PASS**, **FAIL**, **PENDING**, **SKIP**, **WAIVED** (with who waived it and why) or **N/A**. Only the owner waives a check; an agent proposes the waiver with its reason and leaves the check **PENDING** until the owner agrees, unless the project's rules already waive it.
 
 `run_env.py` is the only way the plugin starts a delegate or test command: it builds an allowlisted child environment, shared with `delegate_env.py`, `verify_claim.py` and `checks.py` (script-enforced).
-For a manual targeted test: `python3 -I <this skill folder>/scripts/run_env.py -- <test argv>`.
+For a manual targeted test: `python3 -I <this skill folder>/scripts/heavy_run.py run -- <test argv>`.
 The quota probe and `ps` snapshot keep their own scoped allowlists under the `CLAUDE.md` exceptions.
 Never print, dump, log or assert on the process environment; test synthetic mappings and key names only.
 

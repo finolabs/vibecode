@@ -1,5 +1,5 @@
 """Which earlier heads a review may name: those followed only by base merges that change nothing of the pull request
-(docs/specs/review-carry.md). `merge_check.py` is the only caller; any doubt ends the walk, so the review does not carry.
+(docs/specs/review-carry.md). Routing and the merge check also use the walk for authorship. Any doubt leaves a merge counted.
 
 Reads git objects only, with fixed argv and no shell, in a temporary bare repository that borrows the clone's objects:
 no repository or user configuration, hook, attribute, merge driver, replace ref or graft takes part. Fetches nothing.
@@ -111,13 +111,14 @@ class Objects:
 
 
 def sections(text):
-    """(lines up to the Unreleased heading, {`### ` heading: its entries in order}, lines from the next `## ` heading).
-    An entry is a `- ` line with its indented continuation lines; any other line in the section stops the walk."""
+    """(lines before the first Unreleased group, {`### ` heading: its entries}, lines from the next `## ` heading).
+    An entry is a `- ` line with its indented continuation lines; other nonblank lines in the groups stop the walk."""
     lines = text.split("\n")
     if lines.count(UNRELEASED) != 1:
         raise Stop("CHANGELOG.md has no single Unreleased section")
     start = lines.index(UNRELEASED) + 1
     end = next((n for n in range(start, len(lines)) if lines[n].startswith("## ")), len(lines))
+    start = next((n for n in range(start, end) if lines[n].startswith("### ")), end)
     groups, entries = {}, None
     for line in lines[start:end]:
         if line.startswith("### ") and line not in groups:
