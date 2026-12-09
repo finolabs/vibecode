@@ -38,6 +38,30 @@ def host(present=("claude", "codex", "antigravity"), roles="", posting=""):
 T0, T1 = "2026-12-01T00:00:00+00:00", "2026-12-01T01:00:00+00:00"
 
 
+def url(cid):
+    return f"https://github.com/owner/demo/pull/7#issuecomment-{cid}"
+
+
+def marker(cid, head, verdict="REWORK", kind="code", reviewer="claude model=claude-opus-5-5", count=1, created=None,
+           edited=False, login="reviewer", rulings=()):
+    """One posted review comment; a REWORK carries its count line and `B1..Bn`, unless `count` is None."""
+    body = f"<!-- fnl-review kind={kind} head={head} verdict={verdict} -->\nReviewer: {reviewer}\n"
+    if verdict == "REWORK" and count is not None:
+        body += f"<!-- fnl-review-blocking {count} -->\n\n### Blocking findings\n"
+        body += "".join(f"- B{k}: synthetic finding\n" for k in range(1, count + 1))
+    if rulings:
+        body += "\n### Earlier findings\n" + "".join(f"- {rid}: fixed; Low; deferrable; synthetic\n" for rid in rulings)
+    return {"body": body, "includesCreatedEdit": edited, "author": {"login": login},
+            "createdAt": created or f"2026-12-01T02:{cid % 60:02d}:00Z", "url": url(cid)}
+
+
+def review_dispatch(head, comments, agent="claude", model="claude-opus-5-5", ident="r1", outcome="accepted"):
+    """An accepted review dispatch at `head` that recorded `comments` (`ledger.py finish --review-url`)."""
+    return records({"event": "start", "id": ident, "kind": "review", "agent": agent, "model": model},
+                   {"event": "finish", "id": ident, "outcome": outcome, "reviewed_head": head, "review_posted": True,
+                    "review_comments": list(comments)})
+
+
 def records(*rows):
     """Ledger lines; a start or finish without a time gets the one `ledger.py` would write (start, then finish)."""
     return "\n".join(json.dumps({**({"ts": T0 if r.get("event") == "start" else T1}
@@ -1403,27 +1427,30 @@ class RoundCapTest(unittest.TestCase):
     def test_round_cap_counts_distinct_rework_heads_and_respects_owner_scope(self):
         CAP_2 = "## Reviews\n- Rework limit: 2\n"  # the default is 4 (docs/specs/review-rounds.md Q6)
         comments = [{"body": f"<!-- fnl-review kind={kind} head={head} verdict={verdict} -->\nReview text",
-                     "includesCreatedEdit": edited, "author": {"login": author}}
-                    for kind, head, verdict, edited, author in (
+                     "includesCreatedEdit": edited, "author": {"login": author}, "url": url(index + 1)}
+                    for index, (kind, head, verdict, edited, author) in enumerate((
                         ("code", HEAD, "REWORK", False, "reviewer"),
                         ("security", HEAD, "REWORK", False, "reviewer"),
                         ("docs", "b" * 40, "REWORK", False, "reviewer"),
                         ("code", "c" * 40, "APPROVE", False, "reviewer"),
                         ("code", "d" * 40, "REWORK", True, "reviewer"),
-                        ("code", "e" * 40, "REWORK", False, "visitor"))]
+                        ("code", "e" * 40, "REWORK", False, "visitor")))]
 
         def fake_gh(argv, **kwargs):
             if argv[1:3] == ["pr", "view"]:
-                return subprocess.CompletedProcess(argv, 0, json.dumps({"comments": comments}), "")
+                return subprocess.CompletedProcess(argv, 0, json.dumps({"comments": comments, "headRefOid": HEAD}), "")
             permissions = {"repos/owner/demo/collaborators/reviewer/permission": "write",
                            "repos/owner/demo/collaborators/visitor/permission": "read"}
             return subprocess.CompletedProcess(argv, 0, permissions[argv[2]], "")
 
         with mock.patch.object(subprocess, "run", side_effect=fake_gh):
+            # The latest counted REWORK across kinds is the docs marker, comment 3: the cap's checkpoint.
             for configured, scope, code, line in (
-                (CAP_2, [], 1, "round cap: 2/2"),
-                (CAP_2, ["--owner-scope", "delta"], 0, "claude agent capability-scope=delta"),
-                (CAP_2, ["--owner-scope", "bar"], 0, "claude agent capability-scope=bar"),
+                (CAP_2, [], 1, "round cap: 2/2 checkpoint=docs:3"),
+                (CAP_2, ["--owner-scope", "delta"], 1, "round cap: 2/2 checkpoint=docs:3"),
+                (CAP_2, ["--owner-scope", "delta", "--checkpoint", "code:1"], 1, "round cap: 2/2 checkpoint=docs:3"),
+                (CAP_2, ["--owner-scope", "delta", "--checkpoint", "docs:3"], 0, "claude agent capability-scope=delta"),
+                (CAP_2, ["--owner-scope", "bar", "--checkpoint", "docs:3"], 0, "claude agent capability-scope=bar"),
                 ("## Reviews\n- Rework limit: 3\n", [], 0, "claude agent capability"),
             ):
                 with self.subTest(configured=configured, scope=scope), contextlib.redirect_stdout(io.StringIO()) as out:
@@ -1435,7 +1462,7 @@ class RoundCapTest(unittest.TestCase):
             bare = [word for index, word in enumerate(self.args) if "--base" not in self.args[max(index - 1, 0):index + 1]]
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(route.main(bare), 1)
-            self.assertEqual(out.getvalue(), "round cap: 2/2\n")
+            self.assertEqual(out.getvalue(), "round cap: 2/2 checkpoint=docs:3\n")
 
     def test_round_cap_refuses_to_route_with_a_full_comment_page(self):
         dr.write_data("host.md", host().encode())
@@ -1443,6 +1470,312 @@ class RoundCapTest(unittest.TestCase):
         with mock.patch.object(subprocess, "run", return_value=response), contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(route.main(self.args), 2)
         self.assertEqual(out.getvalue(), "")
+
+class ReviewRoundsTest(unittest.TestCase):
+    """Baselines and record D (docs/specs/review-rounds.md 3.2, 5.2) on synthetic repositories."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.base = Path(folder.name).resolve()
+        account(self, self.base / "account")
+        self.checkout = self.base / "checkout"
+        self.checkout.mkdir()
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.name", "Synthetic Author")
+        self.git("config", "user.email", "author@example.com")
+        self.m0 = self.commit("Add base", trailer=False, **{"README.md": "base\n", "CHANGELOG.md": "# Changes\n"})
+        self.git("checkout", "-q", "-b", "pr")
+        self.a = self.commit("Add app", **{"app.txt": "def run():\n    one\n    two\n    three\n"})
+        self.h0 = self.commit("Add lib", **{"lib.txt": "library\nshared\nlines\n"})
+        self.git("checkout", "-q", "main")
+        self.m1 = self.commit("Add docs", trailer=False, **{"docs.md": "synthetic docs\n"})
+        self.git("checkout", "-q", "pr")
+
+    def git(self, *args, cwd=None):
+        return subprocess.run(["git", *args], cwd=cwd or self.checkout, check=True, capture_output=True, text=True,
+                              env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}).stdout
+
+    def commit(self, message, trailer=True, cwd=None, **files):
+        where = cwd or self.checkout
+        for name, text in files.items():
+            (where / name).write_text(text)
+        self.git("add", "-A", cwd=where)
+        self.git("commit", "-q", "--allow-empty", "-m",
+                 message + ("\n\nCo-Authored-By: Codex <noreply@example.com>" if trailer else ""), cwd=where)
+        return self.git("rev-parse", "HEAD", cwd=where).strip()
+
+    def ledger(self, head=None, comments=(101,), **dispatch):
+        return bound(head or self.h0, "codex") + "\n" + review_dispatch(head or self.h0, comments, **dispatch)
+
+    def view(self, comments, h1, ledger="default", kind="code", tip=None):
+        ledger = self.ledger() if ledger == "default" else ledger
+        return route.kind_round(comments, lambda who: who == "reviewer", kind, h1, tip or self.m1, self.checkout, ledger)
+
+    def amend(self):
+        self.git("checkout", "-q", "-B", "amend", self.a)
+        return self.commit("Add lib", **{"lib.txt": "library\nshared\nlines\nmore\n"})
+
+    def squash(self):
+        self.git("checkout", "-q", "-B", "squash", self.m0)
+        return self.commit("Add app and lib", **{"app.txt": "def run():\n    one\n    2\n    three\n",
+                                                 "lib.txt": "library\nshared\nlines\n"})
+
+    def rebase(self):
+        self.git("checkout", "-q", "-B", "rebase", self.m0)
+        self.git("cherry-pick", self.h0)
+        self.git("cherry-pick", self.a)
+        return self.git("rev-parse", "HEAD").strip()
+
+    def test_a_tied_baseline_narrows_an_amend_a_squash_and_a_rebase_onto_the_same_base(self):
+        for make in (self.amend, self.squash, self.rebase):
+            with self.subTest(make=make.__name__):
+                h1 = make()
+                view = self.view([marker(101, self.h0)], h1)
+                self.assertEqual((view["scope"], view["baseline"], view["base"], view["next"]),
+                                 ("narrowed", self.h0, self.m0, 2))
+                self.assertEqual(view["diff"].decode(), self.git("diff", "--find-renames", "--function-context",
+                                                                 self.h0, h1))
+                self.assertEqual(view["open"], [(101, 1)])
+
+    def test_any_base_movement_and_multiple_merge_bases_are_whole(self):
+        # A base sync that changes only CHANGELOG.md still moves the merge base.
+        self.git("checkout", "-q", "main")
+        tip = self.commit("Note a change", trailer=False, **{"CHANGELOG.md": "# Changes\n- synthetic\n"})
+        self.git("checkout", "-q", "pr")
+        self.git("merge", "-q", "--no-edit", "main")
+        merged = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "-B", "moved", tip)
+        self.git("cherry-pick", self.a, self.h0)
+        rebased = self.git("rev-parse", "HEAD").strip()
+        for h1 in (merged, rebased):
+            with self.subTest(h1=h1):
+                view = self.view([marker(101, self.h0)], h1, tip=tip)
+                self.assertEqual((view["scope"], view["baseline"], view["base"], view["diff"]),
+                                 ("whole:base-moved", None, None, None))
+        # Criss-cross: the new head and the base tip have two merge bases.
+        self.git("checkout", "-q", "-B", "x", self.m0)
+        x = self.commit("Add x", trailer=False, **{"x.txt": "x\n"})
+        self.git("checkout", "-q", "-B", "y", self.m0)
+        y = self.commit("Add y", trailer=False, **{"y.txt": "y\n"})
+        self.git("checkout", "-q", "-B", "cross-base", x)
+        self.git("merge", "-q", "--no-ff", "--no-edit", y)
+        cross_tip = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "-B", "cross-head", y)
+        self.git("merge", "-q", "--no-ff", "--no-edit", x)
+        cross = self.git("rev-parse", "HEAD").strip()
+        self.assertEqual(len(self.git("merge-base", "--all", cross, cross_tip).split()), 2)
+        self.assertEqual(self.view([marker(101, self.h0)], cross, tip=cross_tip)["scope"], "whole:base-moved")
+
+    def test_a_missing_baseline_is_fetched_once_by_sha_and_still_missing_is_whole(self):
+        upstream = self.base / "upstream"
+        self.git("clone", "-q", "--branch", "pr", str(self.checkout), str(upstream), cwd=self.base)
+        self.git("config", "user.name", "Synthetic Author", cwd=upstream)
+        self.git("config", "user.email", "author@example.com", cwd=upstream)
+        remote = self.commit("Extend lib", cwd=upstream, **{"lib.txt": "library\nshared\nlines\nremote\n"})
+        h1 = self.amend()
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.git("cat-file", "-e", remote)
+        missing = "e" * 40
+        fetches = []
+        real = route.fetch_once
+        with mock.patch.object(route, "fetch_once", side_effect=lambda *a: fetches.append(a[2]) or real(*a)):
+            # No origin yet: nothing to fetch from.
+            view = self.view([marker(101, remote)], h1, ledger=self.ledger(remote))
+            self.assertEqual(view["scope"], "whole:missing-object")
+            self.git("remote", "add", "origin", str(upstream))
+            view = self.view([marker(101, missing)], h1, ledger=self.ledger(missing))
+            self.assertEqual(view["scope"], "whole:missing-object")
+            view = self.view([marker(101, remote)], h1, ledger=self.ledger(remote))
+            self.assertEqual((view["scope"], view["baseline"], view["base"]), ("narrowed", remote, self.m0))
+        self.assertEqual(fetches, [remote, missing, remote])
+        self.git("cat-file", "-e", remote)  # fetched into the clone's own objects
+
+    def test_the_comparison_runs_in_review_carrys_isolated_git(self):
+        self.git("checkout", "-q", "-B", "renamed", self.h0)
+        self.git("mv", "lib.txt", "library.txt")
+        h1 = self.commit("Rename lib", **{"app.txt": "def run():\n    one\n    2\n    three\n"})
+        clean = self.git("diff", "--find-renames", "--function-context", self.h0, h1)
+        # Repository config, attributes and replace objects would each change a plain `git diff` here.
+        self.git("config", "diff.noprefix", "true")
+        self.git("config", "diff.renames", "false")
+        self.git("config", "diff.context", "0")
+        (self.checkout / ".git/info/attributes").write_text("* -diff\n")
+        self.git("replace", h1, self.h0)
+        self.assertNotEqual(self.git("diff", "--find-renames", "--function-context", self.h0, h1), clean)
+        calls = []
+        real = subprocess.run
+
+        def spy(argv, *args, **kwargs):
+            calls.append((argv, set((kwargs.get("env") or {}).keys())))
+            return real(argv, *args, **kwargs)
+        with mock.patch.object(subprocess, "run", side_effect=spy):
+            base, diff = route.record_d(self.checkout, self.h0, h1, self.m1)
+        self.assertEqual((base, diff.decode()), (self.m0, clean))
+        self.assertIn("rename from lib.txt", clean)
+        pinned = {"LC_ALL", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_ATTR_NOSYSTEM", "GIT_NO_LAZY_FETCH",
+                  "GIT_NO_REPLACE_OBJECTS"}
+        self.assertTrue(calls)
+        for argv, names in calls:
+            self.assertEqual(argv[0], "git")
+            self.assertTrue(argv[1].startswith("--git-dir=") and str(self.checkout) not in argv[1], argv[:2])
+            self.assertLessEqual(pinned, names)
+            self.assertNotIn("GIT_DIR", names)
+
+    def test_a_baseline_qualifies_only_by_the_current_ledger_tie_of_a_family_that_did_not_write_it(self):
+        h1 = self.amend()
+        tie = [marker(101, self.h0)]
+        for name, comments, ledger, scope in (
+            ("tied", tie, "default", "narrowed"),
+            ("no local ledger", tie, None, "whole:no-ledger"),
+            ("no dispatch", tie, bound(self.h0, "codex"), "whole:no-baseline"),
+            ("another comment", tie, self.ledger(comments=(999,)), "whole:no-baseline"),
+            ("dispatch at another head", tie, bound(self.h0, "codex") + "\n" + review_dispatch(h1, (101,)),
+             "whole:no-baseline"),
+            ("not accepted", tie, self.ledger(outcome="rejected"), "whole:no-baseline"),
+            ("another family", tie, self.ledger(agent="antigravity", model="gemini-4-carbon"), "whole:no-baseline"),
+            ("another model", tie, self.ledger(model="claude-sonnet-5-5"), "whole:no-baseline"),
+            ("no reviewer line", [marker(101, self.h0, reviewer="")], "default", "whole:no-baseline"),
+            ("author family", [marker(101, self.h0, reviewer="codex model=gpt-6.2-sol")],
+             self.ledger(agent="codex", model="gpt-6.2-sol"), "whole:no-baseline"),
+            # A same-family fallback by a higher model never qualifies a baseline either.
+            ("higher model of the author", [marker(101, self.h0, reviewer="codex model=gpt-6.2-astra")],
+             self.ledger(agent="codex", model="gpt-6.2-astra"), "whole:no-baseline"),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.view(comments, h1, ledger=ledger)["scope"], scope)
+
+    def test_no_older_marker_or_round_stands_in_for_a_missed_baseline(self):
+        h1 = self.amend()
+        tied_older_round = self.ledger(self.a, comments=(101,)) + "\n" + bound(self.h0, "codex")
+        view = self.view([marker(101, self.a), marker(102, self.h0)], h1, ledger=tied_older_round)
+        self.assertEqual((view["scope"], view["next"]), ("whole:no-baseline", 3))
+        # At the baseline head the latest marker decides, and a REWORK wins a tie on its creation time.
+        same = "2026-12-01T03:00:00Z"
+        for comments in ([marker(101, self.h0), marker(102, self.h0)],
+                         [marker(101, self.h0, verdict="APPROVE", created=same), marker(102, self.h0, created=same)]):
+            with self.subTest(comments=[c["url"][-3:] for c in comments]):
+                self.assertEqual(self.view(comments, h1)["scope"], "whole:no-baseline")
+        # A later APPROVE that rules the open ids is the latest marker, and its tie qualifies it.
+        approve = marker(101, self.h0, verdict="APPROVE", rulings=["102#B1"], created="2026-12-01T03:00:00Z")
+        self.assertEqual(self.view([marker(102, self.h0), approve], h1)["scope"], "narrowed")
+
+    def test_without_an_established_first_review_the_round_is_whole(self):
+        h1 = self.amend()
+        for comments in ([], [marker(101, h1)], [marker(101, self.h0, edited=True)],
+                         [marker(101, self.h0, login="visitor")]):
+            with self.subTest(comments=comments):
+                view = self.view(comments, h1)
+                self.assertEqual((view["scope"], view["next"], view["baseline"]), ("whole:first-round", 1, None))
+
+    def rounds(self, h1, comments, *extra):
+        pr = {"comments": comments, "headRefOid": h1, "baseRefOid": self.m1}
+        with mock.patch.object(route.review_pr, "read_pull_request", return_value=pr), \
+                mock.patch.object(route.review_pr, "writer_check", return_value=lambda who: who == "reviewer"), \
+                mock.patch.object(route.Path, "cwd", return_value=self.checkout), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            code = route.main(["--rounds", "--pr", "7", "--repo", "owner/demo", *extra])
+        return code, out.getvalue()
+
+    def test_rounds_prints_each_kind_and_its_open_findings_and_routes_nothing(self):
+        h1 = self.amend()
+        dr.write_data("ledger.jsonl", self.ledger().encode())
+        comments = [marker(101, self.h0, count=2), marker(102, self.a, kind="security", count=None)]
+        code, out = self.rounds(h1, comments, "--kind", "code,security,ui")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines(), [
+            f"round code: next=2 latest={self.h0[:12]} count=2 baseline={self.h0} base={self.m0} scope=narrowed",
+            f"open code: 101#B1 {url(101)}",
+            f"open code: 101#B2 {url(101)}",
+            f"round security: next=2 latest={self.a[:12]} count=unknown baseline=none base=none scope=whole:no-baseline",
+            f"unresolved security: 102 {url(102)}",
+            "round ui: next=1 latest=none count=none baseline=none base=none scope=whole:first-round"])
+        code, out = self.rounds(h1, comments, "--kind", "code,security", "--diff")
+        delta = self.git("diff", "--find-renames", "--function-context", self.h0, h1)
+        self.assertEqual(code, 0)
+        self.assertTrue(out.endswith(f"delta code: {self.h0}..{h1}\n" + delta), out)
+        self.assertEqual(out.count("delta "), 1)
+        dr.write_data("ledger.jsonl", b"not json\n")
+        code, out = self.rounds(h1, comments, "--kind", "code")
+        self.assertEqual((code, out.splitlines()[0].split(" scope=")[-1]), (2, "whole:no-ledger"))
+        for extra in (["--owner-scope", "delta"], ["--owner-scope", "delta", "--checkpoint", "code:101"]):
+            self.assertEqual(self.rounds(h1, comments, *extra), (2, ""))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(route.main(["--diff", "--base", self.m0]), 2)
+            self.assertEqual(route.main(["--rounds"]), 2)
+        self.assertEqual(out.getvalue(), "")
+
+
+class RoutingStopTest(unittest.TestCase):
+    """The per-kind stop and its checkpoint-scoped continuation (docs/specs/review-rounds.md 6.1-6.3)."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        account(self, Path(folder.name) / "account")
+        authors = mock.patch.object(route, "author_evidence", return_value=(("codex",), {"codex": (3, True)}))
+        authors.start()
+        self.addCleanup(authors.stop)
+        dr.write_data("host.md", host().encode())
+
+    def run_route(self, comments, *extra, head=HEAD, kinds="code,security"):
+        pr = {"comments": comments, "headRefOid": head}
+        with mock.patch.object(route.review_pr, "read_pull_request", return_value=pr), \
+                mock.patch.object(route.review_pr, "writer_check", return_value=lambda who: True), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            code = route.main(["--base", HEAD, "--kind", kinds, "--pr", "7", "--repo", "owner/demo", *extra])
+        return code, out.getvalue().splitlines()
+
+    STALLED = [marker(101, HEAD, count=2), marker(102, HEAD, count=2),
+               marker(201, HEAD, kind="security", count=1), marker(202, HEAD, kind="security", count=1)]
+    CODE_STOP = "stop: code attempt 1 2 blocking, attempt 2 2 blocking checkpoint=code:102"
+    SECURITY_STOP = "stop: security attempt 1 1 blocking, attempt 2 1 blocking checkpoint=security:202"
+
+    def test_each_stop_routes_nothing_until_a_continuation_names_its_checkpoint(self):
+        self.assertEqual(self.run_route(self.STALLED), (1, [self.CODE_STOP, self.SECURITY_STOP]))
+        scope = ["--owner-scope", "delta"]
+        self.assertEqual(self.run_route(self.STALLED, *scope), (1, [self.CODE_STOP, self.SECURITY_STOP]))
+        self.assertEqual(self.run_route(self.STALLED, *scope, "--checkpoint", "code:102"), (1, [self.SECURITY_STOP]))
+        self.assertEqual(self.run_route(self.STALLED, *scope, "--checkpoint", "security:202"), (1, [self.CODE_STOP]))
+        code, lines = self.run_route(self.STALLED, *scope, "--checkpoint", "code:102", "--checkpoint", "security:202")
+        self.assertEqual(code, 0)
+        self.assertTrue(lines and all(line.endswith("-scope=delta") for line in lines), lines)
+        # Only the requested kinds stop routing.
+        self.assertEqual(self.run_route(self.STALLED, kinds="security"), (1, [self.SECURITY_STOP]))
+
+    def test_a_new_head_clears_the_stops(self):
+        code, lines = self.run_route(self.STALLED, head="b" * 40)
+        self.assertEqual(code, 0)
+        self.assertFalse(any(line.startswith("stop") for line in lines), lines)
+
+    def test_a_checkpoint_needs_an_owner_scope_and_a_well_formed_value(self):
+        self.assertEqual(self.run_route(self.STALLED, "--checkpoint", "code:102"), (2, []))
+        for value in ("code", "code:0", "code:x", "lint:102", "code:102 "):
+            with self.subTest(value=value), self.assertRaises(SystemExit), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                route.main(["--base", HEAD, "--pr", "7", "--repo", "owner/demo", "--owner-scope", "bar",
+                            "--checkpoint", value])
+
+    def test_the_round_cap_is_a_separate_ceiling_with_its_own_checkpoint(self):
+        dr.write_data("host.md", (host() + "## Reviews\n- Rework limit: 2\n").encode())
+        # Two REWORK heads (the cap), a falling code count (no code stop), a stalled security pair at the head, and
+        # the latest REWORK across kinds is code 102.
+        comments = [marker(101, "c" * 40, count=2, created="2026-12-01T01:00:00Z"),
+                    marker(201, HEAD, kind="security", created="2026-12-01T01:01:00Z"),
+                    marker(202, HEAD, kind="security", created="2026-12-01T01:02:00Z"),
+                    marker(102, HEAD, count=1, created="2026-12-01T01:03:00Z")]
+        cap = "round cap: 2/2 checkpoint=code:102"
+        scope = ["--owner-scope", "bar"]
+        self.assertEqual(self.run_route(comments), (1, [self.SECURITY_STOP, cap]))
+        self.assertEqual(self.run_route(comments, *scope, "--checkpoint", "security:202"), (1, [cap]))
+        self.assertEqual(self.run_route(comments, *scope, "--checkpoint", "code:102"), (1, [self.SECURITY_STOP]))
+        code, lines = self.run_route(comments, *scope, "--checkpoint", "code:102", "--checkpoint", "security:202")
+        self.assertEqual(code, 0)
+        self.assertTrue(lines and all(line.endswith("-scope=bar") for line in lines), lines)
+        # The default limit is 4: two REWORK heads route.
+        dr.write_data("host.md", host().encode())
+        self.assertEqual(self.run_route(comments, kinds="code")[0], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
