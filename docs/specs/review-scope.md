@@ -1,6 +1,6 @@
 # Review scope: one pull request per spec, diagrams per release, owner exceptions, and a generated review brief
 
-Status: draft; spec only (no code); proposed for 0.4.0. Owner decision 09/12/2026 settles part B; owner decisions 09/12/2026 also settle parts C and D; questions Q3 to Q7 in section G wait for the owner. Nothing here changes a rule until the owner approves the `CLAUDE.md` text in section F.
+Status: draft; spec only (no code); proposed for 0.4.0. Owner decision 09/12/2026 settles part B; owner decisions 09/12/2026 also settle parts C and D; owner decisions 09/12/2026 settle Q3 to Q6 in section G as recommended; Q7 waits for the owner. Nothing here changes a rule until the owner approves the `CLAUDE.md` text in section F.
 
 ## A. Why
 
@@ -190,10 +190,10 @@ In "Reviews", after "Independence":
 | --- | --- | --- | --- |
 | Q1 | Build per-kind carry for 0.4.0? | Settled 09/12/2026: no. Diagrams move to one pull request per release (part B). | |
 | Q2 | Carry `ui` for `.tsx` or `.css` files? | Withdrawn with Q1. | |
-| Q3 | Build the generated brief (C) for 0.4.0? | Yes, with `Review test modules: 4` as the default. | Only add the budget and `Need:` lines to the brief template, with no script. |
-| Q4 | Should `merge_check.py --auto-merge` warn when merging this pull request would cost another approved open pull request its carry (merge order)? | Yes, as a `note` line that never blocks: on 09/12/2026, merging 525 before 509 cost 509 a full round. | No check; merge order stays agent judgment. |
-| Q5 | Should `merge_check.py` print a `note` line, never blocking, when a pull request other than the release's diagram pull request changes `docs/diagrams/`? | Yes: it reminds the author before a reviewer spends a UI review on it. | No; agent judgment only. |
-| Q6 | What size cap splits a pull request (C1.7)? | 1,500 changed lines, split by pillar. | No cap; agent judgment. |
+| Q3 | Build the generated brief (C) for 0.4.0? | Settled 09/12/2026: yes, with `Review test modules: 4` as the default. | Only add the budget and `Need:` lines to the brief template, with no script. |
+| Q4 | Should `merge_check.py --auto-merge` warn when merging this pull request would cost another approved open pull request its carry (merge order)? | Settled 09/12/2026: yes, a `note` line that never blocks. | No check; merge order stays agent judgment. |
+| Q5 | Should `merge_check.py` print a `note` line, never blocking, when a pull request other than the release's diagram pull request changes `docs/diagrams/`? | Settled 09/12/2026: yes, a `note` line that never blocks. | No; agent judgment only. |
+| Q6 | What size cap splits a pull request (C1.7)? | Settled 09/12/2026: 1,500 changed lines, split by pillar. | No cap; agent judgment. |
 | Q7 | Should an exception also allow the author's own family when every other family is out of quota? | Yes, with the same marker and no auto-merge: it is the same choice the owner makes today by editing `host.md`, made visible on the pull request. | Only another family. |
 
 ## H. Out of scope
