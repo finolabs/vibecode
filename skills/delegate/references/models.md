@@ -72,7 +72,7 @@ Read from ZCode's own CLI documentation on 12/11/2026 (`agents/zcode.md` "ZCode"
 
 ## Matrix
 
-Owner decision, 01/12/2026: the model and effort for each kind of work, by level (1 trivial to 5 very hard; `grade.md`), inside the family that routing chose. Reviews stay with a family other than the author's (`review-gate`), except that a higher model may review a lower model of its own family. `run_choice.py` holds the same table (`MATRIX`) and `route_pick.py` prints the cell; keep the two in step. A model the assignment matrix pins for an install (for example Opus for an install's main implementation) stays, and its effort still comes from the cell; a pinned model listed under "Exclusions", or pinned on a Claude install for work below its level (Fable 4, Mythos 5), is replaced by the cell. Cells are model / effort; C is Claude Code, X Codex, A Antigravity, whose models take the effort as their suffix.
+Owner decision, 01/12/2026: the model and effort for each kind of work, by level (1 trivial to 5 very hard; `grade.md`), inside the family that routing chose. Reviews stay with a family other than the author's (`review-gate`), except that a higher model may review a lower model of its own family. `run_choice.py` holds the same table (`MATRIX`) and `route_pick.py` prints the cell; keep the two in step. A model the assignment matrix pins for an install (for example Opus for an install's main implementation) stays, and its effort still comes from the cell; a pinned model listed under "Exclusions", or pinned on a Claude install for work below its level (Fable 4, Mythos 5), is replaced by the cell. Cells are model / effort; C is Claude Code, X Codex, A Antigravity, whose models take the effort as their suffix. Owner decision 09/12/2026 (decision-matrix spec decisions 37 to 41): Fable reviews code and security at levels 4-5, Astra and Fable run at medium wherever the defaults pick them, the ui review takes Neon on Antigravity and Sol or Astra on Codex, and no review runs on the Antigravity desktop transport.
 
 **implement**
 
@@ -82,7 +82,7 @@ Owner decision, 01/12/2026: the model and effort for each kind of work, by level
 | 2 | Sonnet 5.5 / medium | `gpt-6.2-sol` / low | Hydrogen / medium |
 | 3 | Sonnet 5.5 / medium | `gpt-6.2-sol` / medium | Hydrogen / medium |
 | 4 | Opus 5.5 / medium | `gpt-6.2-sol` / high | orchestrator with a Neon planner |
-| 5 | Opus 5.5 / high | `gpt-6.2-astra` / high | orchestrator with a Carbon planner |
+| 5 | Opus 5.5 / high | `gpt-6.2-astra` / medium | orchestrator with a Carbon planner |
 
 Graphics, frontend, design, video and 3D work on Claude Code takes Opus 5.5 / medium from level 3, and `high` only for complex UI.
 
@@ -92,8 +92,8 @@ Graphics, frontend, design, video and 3D work on Claude Code takes Opus 5.5 / me
 | --- | --- | --- | --- |
 | 1-2 | Sonnet / low | `gpt-6.1-terra` / medium, then `gpt-6.2-sol` / medium | Hydrogen / medium |
 | 3 | Sonnet / medium | `gpt-6.2-sol` / medium | Neon / medium |
-| 4 | Opus / medium | `gpt-6.2-sol` / high | Neon / high, or Carbon / medium |
-| 5 | Opus / high | `gpt-6.2-astra` / high | Carbon / high |
+| 4 | Fable / medium | `gpt-6.2-sol` / high | Neon / high, or Carbon / medium |
+| 5 | Fable / medium | `gpt-6.2-astra` / medium | Carbon / high |
 
 **security-review**
 
@@ -101,8 +101,8 @@ Graphics, frontend, design, video and 3D work on Claude Code takes Opus 5.5 / me
 | --- | --- | --- | --- |
 | 1-2 | Sonnet / medium | `gpt-6.2-sol` / medium | Neon / medium |
 | 3 | Sonnet / medium | `gpt-6.2-sol` / medium | Neon / medium |
-| 4 | Opus / medium | `gpt-6.2-sol` / high | Carbon / medium |
-| 5 | Opus / high | `gpt-6.2-astra` / high | Carbon / high |
+| 4 | Fable / medium | `gpt-6.2-sol` / high | Carbon / medium |
+| 5 | Fable / medium | `gpt-6.2-astra` / medium | Carbon / high |
 
 **docs-review**
 
@@ -117,9 +117,10 @@ Graphics, frontend, design, video and 3D work on Claude Code takes Opus 5.5 / me
 
 | Level | C | X | A |
 | --- | --- | --- | --- |
-| 1-2 | Sonnet / medium | `gpt-6.1-terra` / medium | Hydrogen / medium |
-| 3 | Opus / medium | `gpt-6.1-terra` / medium | Neon / medium |
-| 4-5 | Opus / high | `gpt-6.2-sol` / high | Carbon / high |
+| 1-2 | Sonnet / medium | `gpt-6.2-sol` / medium | Neon / medium |
+| 3 | Opus / medium | `gpt-6.2-sol` / medium | Neon / medium |
+| 4 | Opus / high | `gpt-6.2-sol` / high | Neon / high |
+| 5 | Opus / high | `gpt-6.2-astra` / medium | Neon / high |
 
 **navigator and advisor**
 
@@ -128,7 +129,7 @@ Graphics, frontend, design, video and 3D work on Claude Code takes Opus 5.5 / me
 | 1-2 | Sonnet / low | `gpt-6.1-terra` / medium | Hydrogen / medium |
 | 3 | Sonnet / medium, then Opus / medium | `gpt-6.2-sol` / medium | Neon / medium |
 | 4 | Sonnet / medium, then Opus / medium | `gpt-6.2-sol` / medium to high | Neon / high |
-| 5 | Opus / high | `gpt-6.2-astra` / high | Carbon / high |
+| 5 | Opus / high | `gpt-6.2-astra` / medium | Carbon / high |
 
 **plan** (owner decision, 01/12/2026: Opus from level 3, because a spec error compounds into every later step and planning is mostly input tokens)
 
@@ -137,7 +138,7 @@ Graphics, frontend, design, video and 3D work on Claude Code takes Opus 5.5 / me
 | 1-2 | Sonnet 5.5 / medium | `gpt-6.2-sol` / low | Hydrogen / medium |
 | 3 | Opus 5.5 / medium | `gpt-6.2-sol` / medium | Neon / medium |
 | 4 | Opus 5.5 / medium | `gpt-6.2-sol` / high | Neon / high |
-| 5 | Opus 5.5 / high | `gpt-6.2-astra` / high | Carbon / high |
+| 5 | Opus 5.5 / high | `gpt-6.2-astra` / medium | Carbon / high |
 
 **mechanical** (`route_pick.py pick --kind mechanical`: re-posting a review after a clean merge of main, renames, version bumps, ledger chores)
 
