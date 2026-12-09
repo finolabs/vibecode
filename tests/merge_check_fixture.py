@@ -56,14 +56,15 @@ def reviewed(code, security=None):
 
 class Posted(dict):
     """Stand-in for `review_route.posted_reviews`: every comment that names a family in `families` was recorded by a
-    dispatch of its own of that family, with no recorded model. Real records are a plain dict."""
+    dispatch of its own of that family that observed the model `reviewed` markers name (decision-matrix.md part E8:
+    the evidence model). Real records are a plain dict."""
     def __init__(self, families):
         super().__init__()
         self.families = frozenset(families)
 
     def get(self, key, default=None):
         cid, family = key
-        return (None, f"d-{family}-{cid}") if family in self.families else default
+        return ("synthetic", f"d-{family}-{cid}") if family in self.families else default
 
     def __eq__(self, other):
         return isinstance(other, Posted) and self.families == other.families

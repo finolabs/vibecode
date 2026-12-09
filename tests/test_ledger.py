@@ -2176,7 +2176,9 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
                 self.assertEqual(show(model), shown, model)
         host.assert_not_called()
         cfg.assert_not_called()
-        with mock.patch.dict(sys.modules, {"route_pick": None}):
+        # The catalog's model list, through the resolver (decision-matrix.md part G2); without it, `other`.
+        self.assertEqual(show("claude-fable-5-2"), "claude-fable-5-2")
+        with mock.patch.dict(sys.modules, {"decision_matrix": None}):
             self.assertEqual(show("claude-sonnet-5-5"), "other")
 
     def test_display_runner_is_the_agent_word_never_the_install(self):
@@ -2371,7 +2373,7 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         self.write(measured_pair("m", effort="medium"))
         cards = json.loads(self.run_ledger("summary", "--scorecard", "--json").stdout)
         self.assertEqual(list(cards[0]), ["kind", "level", "runner", "model", "effort", "runs", "first_pass", "rework",
-                                          "escalations", "small"])
+                                          "escalations", "small", "row", "family"])
         quota = json.loads(self.run_ledger("summary", "--quota", "--json").stdout)
         self.assertEqual(set(quota), {"rows", "measured", "unmeasured", "unreadable"})
         self.assertEqual(list(quota["rows"][0]), ["family", "pool", "model", "effort", "pairs", "median_pp", "small"])
