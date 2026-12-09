@@ -693,6 +693,16 @@ def out_families(evidence, text=None, kinds=("code", "security")):
             if labels and labels not in installs[family]:
                 installs[family].append(labels)
             pools[family].add(dm.quota_pool(family, model))
+        # The legacy reader routes a review to every line of a family that fits the level, not only the role holder
+        # (`review_route.review_states`), so each such install must be shown out too.
+        if source.state != "matrix":
+            for route in ((kind, "code") if kind in ("ui", "docs") else (kind,)):
+                for level in (None, 1, 2, 3, 4, 5):
+                    for family, lined in dm.legacy_review_installs(text or "", f"{route}-review", level).items():
+                        for install, _ in lined:
+                            labels = dm.install_labels(install)
+                            if family in installs and labels and labels not in installs[family]:
+                                installs[family].append(labels)
         found = {family for family in review_route.ORDER
                  if all(quota_probe.live_out(evidence, family, pool, installs[family])
                         for pool in (pools[family] or {None}))}
