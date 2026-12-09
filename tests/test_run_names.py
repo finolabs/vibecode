@@ -10,6 +10,13 @@ def read(*parts):
 
 
 class RunNamesTest(unittest.TestCase):
+    def test_shared_hook_launcher_uses_the_run_name_interpreter_order(self):
+        launcher = read("scripts", "launch_hook.sh")
+        self.assertIn("for python in /opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3", launcher)
+        self.assertIn('/Library/Developer/CommandLineTools/usr/bin/python3', launcher)
+        self.assertNotIn("$PATH", launcher)
+        self.assertNotIn("/usr/bin/env", launcher)
+
     def test_titles_defines_the_run_name_and_its_enforcer(self):
         text = " ".join(read("skills", "tidy", "SKILL.md").split())
         self.assertIn("**Background runs and agents.**", text)
