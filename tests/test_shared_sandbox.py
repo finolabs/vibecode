@@ -4,6 +4,7 @@ A fake `srt` and fake agent commands record what they were given (of the environ
 sandbox or load.
 """
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -117,11 +118,11 @@ class SandboxFixture(unittest.TestCase):
         (self.root / 'host.md').write_text(
             f'{before}## Sandbox\n\n- Shared sandbox: {state}\n- srt: {srt or self.srt}, version {version}\n{extra}')
 
-    def run_wrapper(self, *command, family='codex', options=()):
-        argv = ['delegate_env.py', '--family', family, *options, '--', *command]
+    def run_wrapper(self, *command, family='codex', options=(), supervision=(), routed=False):
+        argv = ['delegate_env.py', '--family', family, *supervision, *options, '--', *command]
         error = io.StringIO()
         # Exercise sandbox policy in isolation, including deliberately unsupported command shapes.
-        with mock.patch.object(delegate_env, 'validate_dispatch'), \
+        with mock.patch.object(delegate_env, 'validate_dispatch', wraps=delegate_env.validate_dispatch if routed else None), \
                 mock.patch.dict(os.environ, self.source, clear=True), mock.patch.object(sys, 'argv', argv), \
                 mock.patch.object(log_scan, 'run_log_folder', return_value=self.base / 'run-logs'), \
                 contextlib.redirect_stderr(error):
@@ -140,7 +141,7 @@ class SandboxFixture(unittest.TestCase):
         self.assertEqual(self.run_wrapper(*command, family=family, options=options), (3, ''))
         row = self.rows('srt')[-1]
         # The shell files are named inside the sandbox only: `srt` starts `bash` outside it.
-        temporary = [path for path in row['policy']['filesystem']['allowWrite'] if '/fnl-run-' in path]
+        temporary = [path for path in row['policy']['filesystem']['allowWrite'] if Path(path).parent == self.base and Path(path).name.startswith('fnl-run-')]
         inner = [f'BASH_ENV={temporary[0]}/shell', f'ZDOTDIR={temporary[0]}']
         self.assertEqual(row['args'][3:], [*sp.MARK, *inner, *sp.KEEP_EXIT, *command])
         self.assertFalse({'BASH_ENV', 'ZDOTDIR'} & set(row['names']))
@@ -245,7 +246,7 @@ class SharedSandboxTest(SandboxFixture):
         self.assertEqual(stat.S_IMODE((self.root / 'state/sandbox').stat().st_mode), 0o700)
         child, = self.rows('agent')
         self.assertTrue(child['own'])
-        self.assertEqual(len([path for path in run['policy']['filesystem']['allowWrite'] if '/fnl-run-' in path]), 1)
+        self.assertEqual(len([path for path in run['policy']['filesystem']['allowWrite'] if Path(path).parent == self.base and Path(path).name.startswith('fnl-run-')]), 1)
         # What `srt` keeps of a command in the system log is its first 100 characters.
         self.assertNotIn('codex', ' '.join(run['args'][3:])[:100])
         self.assert_clean()
@@ -285,7 +286,7 @@ class SharedSandboxTest(SandboxFixture):
         self.assertEqual((network['allowUnixSockets'], network['allowAllUnixSockets'], network['allowLocalBinding']),
                          ([], False, True))
         common, codex = self.main / '.git', self.home / '.codex'
-        temporary, = [path for path in files['allowWrite'] if '/fnl-run-' in path]
+        temporary, = [path for path in files['allowWrite'] if Path(path).parent == self.base and Path(path).name.startswith('fnl-run-')]
         self.assertEqual(set(files['allowWrite']) - {temporary}, set(map(str, (
             self.worktree, common, self.root / 'logs', self.root / 'state/review-posting', self.root / 'heavy.lock',
             codex / 'sessions', codex / 'archived_sessions', codex / 'thread-writer-locks', codex / 'log', codex / 'cache',
@@ -1104,14 +1105,51 @@ class SharedSandboxTest(SandboxFixture):
 
     # 7. Load guard
 
+    def test_recorded_programs_run_inside_srt_with_an_argument_id(self):
+        self.source.pop('FNL_DISPATCH_ID')
+        entries = ['## Quota probe', '- Quota probe: on', '- Date: 2026-12-08', '- Agents: codex, agy']
+        for name in ('codex', 'agy'):
+            path = str(self.bin / name)
+            digest = hashlib.sha256(path.encode()).hexdigest()
+            entries.extend([f'- Executable {name}: {path}', f'- Resolved {name}: {path}',
+                            f'- Resolved digest {name}: {digest}'])
+        self.config(before='\n'.join(entries) + '\n\n')
+        for family, name, args in [('codex', 'codex', ['exec', BYPASS]),
+                                   ('antigravity', 'agy', ['-p', 'brief', AGY_SKIP_PERMISSIONS])]:
+            with self.subTest(family=family):
+                start = dict(event='start', id=DISPATCH, agent=family, model='synthetic')
+                self.ledger.write_text(json.dumps(start) + '\n')
+                command = [str(self.bin / name), *args, '--model', 'synthetic']
+                other = self.bin / ('agy' if family == 'codex' else 'codex')
+                self.assertEqual(self.run_wrapper(str(other), *command[1:], family=family,
+                                                  supervision=['--dispatch-id', DISPATCH], routed=True),
+                                 (125, 'delegate_env: refused\n'))
+                self.assertEqual(self.run_wrapper(*command, family=family, supervision=['--dispatch-id', DISPATCH],
+                                                  routed=True), (3, ''))
+                self.assertEqual(self.rows('srt')[-1]['args'][-len(command):], command)
+                self.assertIn('FNL_DISPATCH_ID', self.rows('agent')[-1]['names'])
+                ended = json.loads(self.ledger.read_text().splitlines()[-1])
+                self.assertEqual((ended['event'], ended['id'], ended['exit']), ('ended', DISPATCH, 3))
+
+    def test_hard_cap_stops_the_srt_group_without_the_load_guard(self):
+        self.check_stopped_group(capped=True)
+
+    def test_hard_cap_survives_an_unavailable_load_sample(self):
+        self.check_stopped_group(capped=True, broken_guard=True)
+
     def test_the_load_guard_stops_the_srt_process_group(self):
+        self.check_stopped_group(capped=False)
+
+    def check_stopped_group(self, capped, broken_guard=False):
         ready = self.base / 'ready'
         self.script(self.bin / 'codex', '#!{python}\nimport time\nopen({here!r} + "/ready", "w").close()\ntime.sleep(30)\n')
-        self.config(before='## Heavy jobs\n- Load guard: on\n- Load guard limit: 3\n- Load guard minutes: 1\n\n')
+        self.config(before='' if capped and not broken_guard else '## Heavy jobs\n- Load guard: on\n- Load guard limit: 3\n- Load guard minutes: 1\n\n')
         now, children, signals = [0], [], []
         popen, killpg = subprocess.Popen, os.killpg
 
         def spawn(argv, **kwargs):
+            if argv[0] == '/usr/bin/caffeinate':
+                raise OSError('optional helper unavailable')
             child = popen(argv, **kwargs)
             if not kwargs.get('start_new_session'):
                 return child  # a probe
@@ -1136,18 +1174,22 @@ class SharedSandboxTest(SandboxFixture):
             signals.append((group, number))
             return killpg(group, number)
 
-        clock = mock.Mock(monotonic=lambda: now[0], sleep=lambda seconds: None)
+        clock = mock.Mock(monotonic=lambda: now[0])
         with mock.patch.object(delegate_env, 'time', clock), \
-                mock.patch.object(os, 'getloadavg', return_value=(9, 9, 9)), \
+                mock.patch.object(os, 'getloadavg', return_value=(9, 9, 9),
+                                  side_effect=OSError('unavailable') if broken_guard else None), \
                 mock.patch.object(agent_processes, 'group_load', side_effect=lambda pid: (90, 10)), \
                 mock.patch.object(delegate_env.subprocess, 'Popen', side_effect=spawn), \
                 mock.patch.object(os, 'killpg', side_effect=send):
-            code, error = self.run_wrapper(*self.codex())
+            code, error = self.run_wrapper(*self.codex(), supervision=['--hard-cap-minutes', '1'] if capped else [])
         (argv, child), = children
         self.assertEqual(argv[:2], [str(self.srt), '--settings'])
-        self.assertEqual((code, error), (1, ''))
+        self.assertEqual((code, error), (124 if capped else 1, ''))
+        if capped:
+            self.assertEqual(now[0], 60)
+            clock.sleep.assert_called_once_with(10)
         self.assertEqual(signals, [(child.pid, signal.SIGTERM), (child.pid, signal.SIGKILL)])
-        self.assertEqual(json.loads(self.ledger.read_text().splitlines()[-1])['exit'], 'load_guard')
+        self.assertEqual(json.loads(self.ledger.read_text().splitlines()[-1])['exit'], 'hard_cap' if capped else 'load_guard')
         self.assert_clean()
 
     # 9. The ended line

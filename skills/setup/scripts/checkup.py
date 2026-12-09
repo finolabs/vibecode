@@ -1328,6 +1328,40 @@ def posting_rule_evidence(home):
                  f"{count} post_review.py {'rule points' if count == 1 else 'rules point'} to this install")]
 
 
+def dispatch_rule_evidence(claude_home, sandbox):
+    import claude_rules_setup as setup
+    try:
+        with dr.relocated_folder(claude_home) as folder:
+            raw, _ = setup.cs.read_target(folder, 'settings.json')
+        _, allow = setup.settings(raw)
+    except FileNotFoundError:
+        allow = []
+    except (OSError, ValueError, RecursionError):
+        return [item('claude dispatch rules', 'unverified', 'settings unreadable')]
+    by_family = {}
+    for rule in allow:
+        family = setup.dispatch_family(rule)
+        if family:
+            by_family.setdefault(family, []).append(rule)
+    if not by_family and sandbox != 'on':
+        return []
+    current = stale = 0
+    for family, found in by_family.items():
+        expected = []
+        if sandbox == 'on':
+            try:
+                expected = setup.rules([family])
+            except (OSError, ValueError, RuntimeError):
+                pass  # No current grant can be generated for this family.
+        matches = sum(rule in expected for rule in found)
+        current += matches
+        stale += len(found) - matches
+    reason = f'{current} current, {stale} stale'
+    if stale:
+        reason += '. Preview removal with claude_rules_setup.py remove (add --install <name> for a listed install).'
+    return [item('claude dispatch rules', 'warn' if stale else 'ok', reason)]
+
+
 def collect(payload=False):
     # A local copy keeps this skill usable when installed alone, including under -I.
     sys.dont_write_bytecode = True
@@ -1433,7 +1467,7 @@ def collect(payload=False):
             *sandbox_rows, *compaction_evidence(claude_home, root),
             *other_claude_homes(home, claude_home),
             *claude_plugin_enablement(home, claude_home),
-            *posting_rule_evidence(home),
+            *posting_rule_evidence(home), *dispatch_rule_evidence(claude_home, sandbox),
             retired_evidence([*user_context, *context], reader=context_read),
             *renamed_evidence([*user_context, *context], reader=context_read),
             item("effective settings", "ok", "delegation mode=" + settings["delegation_mode"] +
@@ -1468,7 +1502,9 @@ def main():
             limits = limit_lines(result["limits"]) if "limits" in result else []
             for line in limits:
                 print(line)
-            for line in instruction_lines(result["instructions"], 12 - len(limits)) if "instructions" in result else []:
+            dispatch_rows = sum(row["check"] == "claude dispatch rules" for row in result["setup"])
+            instruction_budget = 12 - len(limits) - dispatch_rows
+            for line in instruction_lines(result["instructions"], instruction_budget) if "instructions" in result else []:
                 print(line)
     except (OSError, UnicodeError):
         pass
