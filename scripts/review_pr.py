@@ -1,4 +1,31 @@
-"""Read pull requests and their posted review markers for routing and merging."""
+"""Read pull requests and their posted review markers for routing and merging.
+
+Review rounds (docs/specs/review-rounds.md 4.3, 5.3, 6.1). The marker's first line is unchanged. A report body has:
+
+- Count line: a `REWORK` has `<!-- fnl-review-blocking <n> -->` (n 1 to 99, no leading zero) as its third line, right
+  after the `Reviewer:` line. An `APPROVE` has no such line anywhere.
+- Blocker ids: under the heading `### Blocking findings` (to the next heading of level 1 to 3), each blocker is a list
+  item starting `- B<k>:` (k 1 to 99, no leading zero). A `REWORK` lists exactly `B1..Bn` once each, n its count; an
+  `APPROVE` lists none. Any other list item there is ignored; one that starts `- B<digits>` but is not a valid id
+  makes the ids unreadable.
+- Rulings: under the heading `### Earlier findings`, every list item is one ruling,
+  `- <comment-id>#B<k>: <ruling>; <severity>; <disposition>; <evidence>`, where comment-id is the source report's
+  GitHub issue-comment number, ruling one of `fixed`, `not fixed`, `partly fixed`, `does not hold` (only when the
+  source report's head is the reviewed head), severity `Critical`, `High`, `Medium` or `Low`, disposition `blocking`
+  or `deferrable`, evidence any non-empty text. Tokens are case-sensitive.
+- Open ids per marker kind, in comment order over its counted reports: a report whose rulings are exactly the open
+  set, each line valid, retires every open id; otherwise none. A `REWORK` then adds `<cid>#B1..B<n>`, or, when its
+  count or ids cannot be read, an unresolved source `<cid>`, which fails every later exact-set check until an owner
+  reconciles it.
+- Reconciliation: an unedited comment by a writer whose first line is exactly
+  `<!-- fnl-review-reconcile source=<comment-id> blocking=<n> -->` (n 0 to 99), followed by list items `- B<k>: <text>`
+  for exactly `B1..Bn`, gives an unreadable counted `REWORK` source the ids `<cid>#B1..B<n>`. A malformed one, or two
+  that disagree, leave the source unresolved. It enumerates ids only and never rules on them.
+- Attempts are counted markers of a kind (docs: docs and code markers), ordered by creation time then comment order;
+  an `APPROVE` whose structure or rulings fail is not counted and is no attempt. A stop fires at attempt i when it and
+  attempt i-1 are both `REWORK` and either count is unknown or the later is not lower, or when attempt i is a `REWORK`
+  and the third or later attempt at its head. Its checkpoint is `<kind>:<comment id of attempt i>`.
+"""
 import json
 import re
 import subprocess
@@ -146,6 +173,239 @@ def check_review_pages(*pages):
 def comment_marker(comment):
     first = (comment.get("body") or "").split("\n", 1)[0].strip()
     return MARKER.fullmatch(first) if comment.get("includesCreatedEdit") is False else None
+
+
+COUNT_LINE = re.compile(r"<!-- fnl-review-blocking ([1-9][0-9]?) -->")
+COUNT_ANY = re.compile(r"<!--\s*fnl-review-blocking\b")
+BLOCKER_ITEM = re.compile(r"- B([0-9]+)(:?)")
+BLOCKER = re.compile(r"[1-9][0-9]?")
+RULING = re.compile(r"- ([1-9][0-9]{0,19})#B([1-9][0-9]?): (fixed|not fixed|partly fixed|does not hold); "
+                    r"(Critical|High|Medium|Low); (blocking|deferrable); (\S.*)")
+RECONCILE = re.compile(r"<!-- fnl-review-reconcile source=([1-9][0-9]{0,19}) blocking=(0|[1-9][0-9]?) -->")
+RECONCILE_ITEM = re.compile(r"- B([1-9][0-9]?): \S.*")
+HEADING = re.compile(r"#{1,3} ")
+# A marker comment's own number, from the comment URL GitHub returns; it ties the marker to its dispatch.
+COMMENT_URL = re.compile(r"https://github\.com/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/pull/[1-9][0-9]{0,9}"
+                         r"#issuecomment-([1-9][0-9]{0,19})")
+
+
+def comment_id(comment):
+    url = comment.get("url")
+    match = COMMENT_URL.fullmatch(url) if isinstance(url, str) else None
+    return int(match[1]) if match else None
+
+
+def body_lines(body):
+    return [line.rstrip("\r") for line in (body or "").split("\n")]
+
+
+def section(body, title):
+    """The top-level list items (lines starting `- `) under every heading `title`, up to the next heading of level 1-3."""
+    items, inside = [], False
+    for line in body_lines(body):
+        if HEADING.match(line):
+            inside = line.rstrip() == title
+        elif inside and line.startswith("- "):
+            items.append(line.rstrip())
+    return items
+
+
+def blocker_ids(body):
+    """The `B<k>` numbers listed under `### Blocking findings`, in order; None when an item there is a malformed id."""
+    found = []
+    for item in section(body, "### Blocking findings"):
+        match = BLOCKER_ITEM.match(item)
+        if not match:
+            continue
+        if not match[2] or not BLOCKER.fullmatch(match[1]):
+            return None
+        found.append(int(match[1]))
+    return found
+
+
+def blocking_count(verdict, body):
+    """A report's blocking count: 0 for a well-formed APPROVE, n for a REWORK whose count line and ids `B1..Bn` agree,
+    None (unknown) otherwise."""
+    lines, ids = body_lines(body), blocker_ids(body)
+    if verdict == "APPROVE":
+        return 0 if ids == [] and not any(COUNT_ANY.search(line) for line in lines) else None
+    match = COUNT_LINE.fullmatch(lines[2]) if len(lines) > 2 else None
+    if not match or ids is None or sorted(ids) != list(range(1, int(match[1]) + 1)):
+        return None
+    return int(match[1])
+
+
+def structure_problem(verdict, body):
+    """None for a well-formed report, else a fixed reason naming the rule (never body text)."""
+    if blocking_count(verdict, body) is not None:
+        return None
+    if verdict == "APPROVE":
+        return "an APPROVE carries no blocking count line and no B<k> blocker ids"
+    return ("a REWORK needs `<!-- fnl-review-blocking <n> -->` as its third line and exactly B1..Bn under "
+            "`### Blocking findings`")
+
+
+def rulings(body):
+    """{(source comment id, k): (ruling, severity, disposition)} under `### Earlier findings`; None when an item there
+    is malformed or an id repeats."""
+    found = {}
+    for item in section(body, "### Earlier findings"):
+        match = RULING.fullmatch(item)
+        if not match:
+            return None
+        key = (int(match[1]), int(match[2]))
+        if key in found:
+            return None
+        found[key] = (match[3], match[4], match[5])
+    return found
+
+
+def rulings_problem(body, head, state):
+    """None when the report at `head` rules exactly the open ids of `state` (`kind_state`), each line valid and
+    `does not hold` only for a source at the same head; else a fixed reason."""
+    if state["unresolved"]:
+        return "an earlier REWORK of this kind has no readable blocker ids; the owner must reconcile it first"
+    found = rulings(body)
+    if found is None:
+        return "an item under `### Earlier findings` is malformed or repeated"
+    if set(found) != set(state["open"]):
+        return "the rulings under `### Earlier findings` are not exactly the open earlier ids"
+    if any(ruling == "does not hold" and state["open"][key] != head for key, (ruling, _, _) in found.items()):
+        return "`does not hold` is allowed only on a same-head retry"
+    return None
+
+
+def reconciliations(comments, can_write):
+    """{source comment id: [B numbers] or None (ambiguous or malformed)} from unedited writers' reconcile comments."""
+    found = {}
+    for comment in comments:
+        lines = body_lines(comment.get("body"))
+        match = RECONCILE.fullmatch(lines[0])
+        if not match or comment.get("includesCreatedEdit") is not False or not can_write(login(comment)):
+            continue
+        source, count = int(match[1]), int(match[2])
+        items = [line.rstrip() for line in lines[1:] if line.startswith("- ")]
+        numbers = [int(m[1]) for item in items if (m := RECONCILE_ITEM.fullmatch(item))]
+        ids = numbers if len(numbers) == len(items) and sorted(numbers) == list(range(1, count + 1)) else None
+        if source in found and found[source] != ids:
+            ids = None
+        found[source] = ids
+    return found
+
+
+def reports(comments, can_write, kind):
+    """Counted reports of one marker kind in comment order: [{index, cid, head, verdict, created, body, count}]."""
+    found = []
+    for index, comment in enumerate(comments):
+        match = comment_marker(comment)
+        if not match or match[1] != kind or not can_write(login(comment)):
+            continue
+        body = comment.get("body") or ""
+        found.append({"index": index, "cid": comment_id(comment), "head": match[2], "verdict": match[3],
+                      "created": comment.get("createdAt") or "", "body": body,
+                      "count": blocking_count(match[3], body)})
+    return found
+
+
+def kind_history(comments, can_write, kind, reconciled=None):
+    """Walk one marker kind's counted reports in comment order. Each report gets `counted` (an APPROVE only when its
+    structure is valid and its rulings retire exactly the open ids) and `ids` it opened; returns (reports, final
+    state). State: {"open": {(cid, k): source head}, "unresolved": {cid: source head}}."""
+    reconciled = reconciliations(comments, can_write) if reconciled is None else reconciled
+    state = {"open": {}, "unresolved": {}}
+    found = reports(comments, can_write, kind)
+    for report in found:
+        matched = rulings_problem(report["body"], report["head"], state) is None
+        if report["verdict"] == "APPROVE":
+            matched = matched and report["count"] == 0
+        report["counted"] = report["verdict"] == "REWORK" or matched
+        if matched:
+            state = {"open": {}, "unresolved": {}}
+        if report["verdict"] != "REWORK":
+            continue
+        cid, numbers = report["cid"], None
+        if report["count"] is not None and cid is not None:
+            numbers = range(1, report["count"] + 1)
+        elif cid is not None and reconciled.get(cid) is not None:
+            numbers = reconciled[cid]
+        if numbers is None:
+            state["unresolved"][cid] = report["head"]
+        else:
+            state["open"].update({(cid, k): report["head"] for k in numbers})
+    return found, state
+
+
+def kind_state(comments, can_write, kind):
+    """The open ids and unresolved sources a new report of marker kind `kind` must rule on now."""
+    return kind_history(comments, can_write, kind)[1]
+
+
+def report_problem(body, comments, can_write):
+    """Why posting `body` (marker first line) on a pull request with `comments` breaks the round rules, or None."""
+    match = MARKER.fullmatch(body_lines(body)[0])
+    if not match:
+        return "the first line is not a review marker"
+    problem = structure_problem(match[3], body)
+    return problem or rulings_problem(body, match[2], kind_state(comments, can_write, match[1]))
+
+
+def uncounted_approvals(comments, can_write):
+    """Indexes into `comments` of eligible APPROVE markers that do not count: malformed, or not ruling exactly the
+    open ids of their marker kind at their position."""
+    reconciled = reconciliations(comments, can_write)
+    skipped = set()
+    for kind in ("code", "security", "docs", "ui"):
+        found, _ = kind_history(comments, can_write, kind, reconciled)
+        skipped.update(report["index"] for report in found if not report["counted"])
+    return skipped
+
+
+def attempts(comments, can_write, kind):
+    """Counted attempts of a review kind (docs: docs and code markers), ordered by creation time then comment order:
+    [{cid, head, verdict, created, count}] with count None when unknown."""
+    reconciled = reconciliations(comments, can_write)
+    found = []
+    for marker_kind in (("docs", "code") if kind == "docs" else (kind,)):
+        found.extend(report for report in kind_history(comments, can_write, marker_kind, reconciled)[0]
+                     if report["counted"])
+    return sorted(found, key=lambda report: (report["created"], report["index"]))
+
+
+def review_rounds(comments, can_write, kind):
+    """The distinct reviewed heads of a kind, in order of their first attempt; a head only carried to is none."""
+    return list(dict.fromkeys(report["head"] for report in attempts(comments, can_write, kind)))
+
+
+def stops(comments, can_write, kind):
+    """Every stop checkpoint of a kind in attempt order: [{checkpoint, head, previous: (ordinal, count),
+    current: (ordinal, count)}], ordinals 1-based within the kind and counts None when unknown."""
+    found, seen = [], {}
+    history = attempts(comments, can_write, kind)
+    for index, current in enumerate(history):
+        seen[current["head"]] = seen.get(current["head"], 0) + 1
+        if not index:
+            continue
+        previous = history[index - 1]
+        both = previous["verdict"] == current["verdict"] == "REWORK"
+        stalled = both and (previous["count"] is None or current["count"] is None
+                            or current["count"] >= previous["count"])
+        if stalled or (current["verdict"] == "REWORK" and seen[current["head"]] >= 3):
+            found.append({"checkpoint": f"{kind}:{current['cid']}", "head": current["head"],
+                          "previous": (index, previous["count"]), "current": (index + 1, current["count"])})
+    return found
+
+
+def due_stops(comments, can_write, kind, head):
+    """The stops of a kind whose checkpoint head is `head`, in attempt order; a new head clears them."""
+    return [stop for stop in stops(comments, can_write, kind) if stop["head"] == head]
+
+
+def stop_line(kind, stop):
+    def count(value):
+        return "unknown" if value is None else str(value)
+    (p, pc), (i, ic) = stop["previous"], stop["current"]
+    return (f"stop due: {kind} attempt {p} {count(pc)} blocking, attempt {i} {count(ic)} blocking "
+            f"checkpoint={stop['checkpoint']}")
 
 
 def rework_rounds(comments, can_write):
