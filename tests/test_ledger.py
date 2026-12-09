@@ -688,6 +688,17 @@ class LedgerTest(unittest.TestCase):
                 self.assertIn("--level", result.stderr)
         self.assertFalse(self.path.exists())
 
+    def test_every_kind_requires_a_level_with_a_usable_matrix(self):
+        self.write_matrix_host()
+        base = START[:-2]
+        for kind in ("implement", "review", "advise", "committee"):
+            argv = [kind if arg == "implement" else arg for arg in base]
+            with self.subTest(kind=kind):
+                result = self.run_ledger(*argv, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("--level", result.stderr)
+                self.assertFalse(self.path.exists())
+
     def test_user_choice_cannot_override_a_routed_model(self):
         self.write_matrix_host()
         result = self.run_ledger(*START, "--level", "1", "--agent", "claude",
