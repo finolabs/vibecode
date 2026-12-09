@@ -13,8 +13,12 @@ effort each candidate would use, and `--kind plan` puts the agent
 holding the `plan` role first (docs/specs/plan-kind.md), and a review kind the holder of that review role when its
 line pins the model the review runs (docs/specs/higher-model-reviews.md part F). `--kind base-merge` requires
 `--author` and restricts the candidates to that family without a level-band filter.
-Without a usable matrix the first line is `no preference: use the strength table`, except that base merges need a
-matrix to route. A valid query with no survivor says so.
+It answers in every source state of the resolver (part E7): a confirmed `decision-matrix.json` through `resolve` (a
+level-5 `implement.*` row lists its plan lines first, and `--retry` points to `resolve --retry-from`); a rejected file
+without a usable legacy section with the resolver's one no-route line; otherwise the legacy reader, followed by the
+resolver's note when it set a file aside. With neither file nor section the first line is `no preference: use the
+strength table`, except that base merges need a matrix to route (base merges always use the legacy reader). A valid
+query with no survivor says so.
 Only the exact coordinator install gets trailing `self`. Without an explicit label, this is the coordinator family's
 default install, as named by `--coordinator` or the existing host config. No environment variable identifies the install.
 Model and effort are chosen per dispatch from the work, never inherited from the coordinator's session (owner
@@ -46,6 +50,7 @@ from run_choice import (EXTRA_KINDS, MATRIX, ORCHESTRATOR_CARBON, ORCHESTRATOR_N
 
 NO_PREFERENCE = dm.NO_PREFERENCE
 NO_SURVIVORS = dm.NO_SURVIVORS
+RETRY_FROM = "retry in a confirmed matrix: run decision_matrix.py resolve --retry-from with the failed step"
 MAX_LINES = dm.PICK_LINES
 # The resolver's row keys a pick can name (proposal P7); the older kind words stay as aliases.
 ROW_KINDS = tuple(row for row in dm.ROWS if row not in ("advisor.choose", "committee", "image", "judge"))
@@ -72,6 +77,8 @@ class Pick:
         self.drops = []
         self.retry = False
         self.emitted = {}  # agent -> (model, effort, why, reason required), the line each survivor prints
+        self.rows = []  # a confirmed matrix's printed lines in order: (agent, model, effort, why, reason, fallback)
+        self.note = None  # the resolver source's note (part E7): a set-aside or rejected file
 
 
 def family(agent):
@@ -79,15 +86,56 @@ def family(agent):
     return config.family_of(agent)
 
 
+def row_of(kind, shape=None):
+    """The resolver row a pick names: a row key as given, an old kind word through the resolver's role rows."""
+    if kind in dm.ROWS:
+        return kind
+    if kind == "implement":
+        return f"implement.{shape or 'feature'}"
+    return dict(dm.ROLE_ROWS, mechanical="mechanical")[kind]
+
+
+def matrix_pick(source, text, work_type, level, authors, quota_lines, dispatcher, kind, retry, shape, ui, open_runs):
+    """A confirmed matrix (source state `matrix`): the resolver's first answer for the row (`resolve`), every rule of
+    part D6 applied, in the `Pick` shape; a level-5 `implement.*` row lists its plan lines first."""
+    result = Pick("valid", work_type, level, legacy_kind(kind, shape))
+    if retry:
+        result.state, result.note = "noroute", RETRY_FROM
+        return result
+    ctx = dm.Context(text, source.data, source.state, dispatcher, quota_lines, open_runs, authors=authors or None)
+    phases, drops = dm.matrix_answer(ctx, row_of(kind, shape), level, work_type, ui)
+    for _, entries, _ in phases:
+        for entry in entries:
+            result.rows.append((entry.install, entry.model, entry.effort, entry.why, entry.reason, entry.fell_back))
+            if entry.install not in result.emitted:
+                result.survivors.append((entry.install, None))
+                result.emitted[entry.install] = (entry.model, entry.effort, entry.why, entry.reason)
+    result.drops = list(drops)
+    result.note = source.note
+    return result
+
+
 def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, kind="implement", retry=False,
-         author_model=None, configured=None, shape=None):
-    """The resolver's legacy reader (`decision_matrix.legacy_pick`) in today's `Pick` shape."""
+         author_model=None, configured=None, shape=None, ui=False, source=None, open_runs=dict):
+    """The resolver's answer in today's `Pick` shape, in every source state of part E7. `source` is the resolver's
+    source (`decision_matrix.load_source`); without it the host text alone decides (no file is read). A confirmed
+    matrix answers through `resolve`; a rejected file without a usable legacy section is an explicit no-route; else
+    the legacy reader (`decision_matrix.legacy_pick`), with the source's note when the file was set aside."""
+    row_kind = kind
     kind = legacy_kind(kind, shape)
     if kind == "base-merge" and author not in config.FAMILIES:
         raise ValueError("base-merge requires --author")
     # `author` is one family or every author family of the change (`ledger.py start` with a repeated --author); the
     # one `author_model` ranks each of them, as before.
     authors = {family: author_model for family in ([author] if isinstance(author, str) else author or ())}
+    source = source or dm.source_state(text, None)
+    if source.state == "matrix" and kind != "base-merge":
+        return matrix_pick(source, text, work_type, level, authors, quota_lines, dispatcher, row_kind, retry, shape,
+                           ui, open_runs)
+    if source.state in ("invalid", "unsupported") and not source.legacy:
+        result = Pick("noroute", work_type, level, kind)
+        result.note = source.note
+        return result
     state, entries, drops = dm.legacy_pick(text, kind, level, work_type, authors, quota_lines, dispatcher, retry,
                                            author=author if kind == "base-merge" else None, configured=configured)
     result = Pick(state, work_type, level, kind)
@@ -99,20 +147,26 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
         if entry.fell_back:
             result.fallbacks.add(entry.install)
     result.drops = list(drops)
+    result.note = source.note if source.state != "none" else None
     return result
 
 
 def lines(result, coordinator_install=None):
+    if result.state == "noroute":
+        return [result.note]
     answer = []
-    for agent, listed in result.survivors:
-        model, effort, why, reason = result.emitted.get(agent) or choice(
-            agent, listed, result.kind, result.level, result.work_type, result.retry)
+    rows = result.rows or [(agent, *(result.emitted.get(agent) or choice(
+        agent, listed, result.kind, result.level, result.work_type, result.retry)), agent in result.fallbacks)
+        for agent, listed in result.survivors]
+    for agent, model, effort, why, reason, fell_back in rows:
         answer.append(f"{agent} {model} effort={effort} why={why}" + (" reason-required" if reason else "")
-                      + (" quota-fallback" if agent in result.fallbacks else "")
+                      + (" quota-fallback" if fell_back else "")
                       + (" self" if agent == coordinator_install else ""))
     answer = answer or [NO_SURVIVORS if result.state == "valid" or result.kind == "base-merge" else NO_PREFERENCE]
     if result.state == "invalid":
         answer.append("matrix invalid")
+    if result.note:
+        answer.append(result.note)
     answer += [f"drop {agent}: {reason}" for agent, reason in result.drops]
     return answer if result.kind == "base-merge" else answer[:MAX_LINES]
 
@@ -140,9 +194,11 @@ def quota_lines():
 
 
 def answer(work_type, level, author=None, dispatcher=None, kind="implement", retry=False, author_model=None,
-           shape=None):
-    return pick(host_text(), work_type, level, author=author, quota_lines=quota_lines(), dispatcher=dispatcher,
-                kind=kind, retry=retry, author_model=author_model, shape=shape)
+           shape=None, ui=False):
+    text = host_text()
+    return pick(text, work_type, level, author=author, quota_lines=quota_lines(), dispatcher=dispatcher,
+                kind=kind, retry=retry, author_model=author_model, shape=shape, ui=ui, source=dm.load_source(text),
+                open_runs=dm.ledger_counts)
 
 
 def build_parser():
@@ -178,7 +234,7 @@ def main(argv=None):
         parser.error("--shape applies to implement only")
     try:
         result = answer(args.type, args.level, args.author, args.coordinator, args.kind, args.retry, args.author_model,
-                        args.shape)
+                        args.shape, args.ui)
     except (OSError, ValueError):
         print("route_pick: routing query failed", file=sys.stderr)
         return 1
