@@ -26,7 +26,7 @@ Tasks and implement only. Specify, clarify and plan are never skipped. After a p
 
 Otherwise run `speckit-tasks`, then `speckit-implement`. When these conditions leave the fit unclear, decide it yourself, and run `speckit-tasks` when you still cannot tell: ambiguity is not evidence that the change is one seam.
 
-A direct path records the chosen path and its reason in the feature's `plan.md` and meets every acceptance criterion and gate. Its acceptance is `checks` against each acceptance criterion with fresh targeted tests, plus the two posted reviews of `review-gate`, whose packet carries the story's acceptance criteria and `plan.md`; it runs no separate analyze or converge step.
+A direct path records the chosen path and its reason in the feature's `plan.md` and meets every acceptance criterion and gate. Its story acceptance is `checks` against each acceptance criterion with fresh targeted tests; the next story starts with no review requested or awaited. The posted reviews of `review-gate` run once, when the unit's pull request is marked ready, and their packet carries every story's acceptance criteria and `plan.md` (the story gate of `delegate`'s `references/coordinator-sessions.md`; advisory, agent judgment). It runs no separate analyze or converge step.
 
 Spec Kit owns the process and artifacts; no work record is created in a Spec Kit repository (advisory, agent judgment).
 
