@@ -180,6 +180,39 @@ class VerificationTest(unittest.TestCase):
     def accept(self, ident, checkout=None):
         return self.ledger('finish', ident, '--outcome', 'accepted', '--checkout', str(checkout or self.checkout))
 
+    def test_a_brief_test_already_wrapped_in_heavy_run_runs_once_unwrapped_under_the_lock(self):
+        held, log = self.root / 'held.py', self.root / 'launches.log'
+        held.write_text(HELD % str(SCRIPTS))
+        wrapper = [sys.executable, '-I', str(SCRIPTS / 'heavy_run.py'), 'run', '--label', 'x', '--pass-env', 'NAME',
+                   '--pass-env', 'OTHER', '--max-minutes', '5', '--']
+        self.brief['tests'] = [wrapper + [sys.executable, '-I', str(held), str(log), 'verify test 1']]
+        passed, _ = self.run_verify()
+        self.assertTrue(passed, self.output.getvalue())
+        self.assertEqual(log.read_text().splitlines(), ['verify test 1 True'])  # inside our own launch, lock held
+        self.brief['tests'] = [[sys.executable, 'heavy_run.py', 'run', '--secret-option', '--', sys.executable, '-c', 'pass']]
+        passed, _ = self.run_verify()
+        self.assertFalse(passed)
+        self.assertEqual(self.receipt()['tests'], 'failed')
+        self.assertIn('Test is not a heavy_run.py launch form; refused', self.output.getvalue())
+        self.assertNotIn('--secret-option', self.output.getvalue())
+
+    def test_a_lock_wait_cap_prints_wait_and_records_not_run_unless_a_test_failed(self):
+        stub = self.root / 'waiting_heavy_run.py'
+        stub.write_text('import subprocess, sys\ncommand = sys.argv[sys.argv.index("--") + 1:]\n'
+                        'sys.exit(75 if command[-1] == "WAIT" else subprocess.call(command))\n')
+        waiting = [sys.executable, '-c', 'pass', 'WAIT']
+        with mock.patch.object(verify, 'HEAVY', stub):
+            self.brief['tests'] = [waiting, [sys.executable, '-c', 'pass']]
+            passed, _ = self.run_verify()
+            self.assertFalse(passed)
+            self.assertIn('WAIT test 1: no test ran (heavy-job lock wait cap)', self.output.getvalue())
+            self.assertNotIn('FAIL test 1', self.output.getvalue())
+            self.assertEqual(self.receipt()['tests'], 'not-run')
+            self.assertEqual(self.receipt()['mechanical'], 'failed')
+            self.brief['tests'] = [waiting, [sys.executable, '-c', 'raise SystemExit(1)']]
+            self.run_verify()
+            self.assertEqual(self.receipt()['tests'], 'failed')
+
     def test_one_delegate_run_launches_each_brief_test_under_the_lock_and_the_ledger_accepts_it(self):
         held, log = self.root / 'held.py', self.root / 'launches.log'
         held.write_text(HELD % str(SCRIPTS))

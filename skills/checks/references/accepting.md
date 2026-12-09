@@ -1,8 +1,8 @@
 # Accepting someone else's work
 
-The procedure that `SKILL.md` "Accepting someone else's work" points to: the coordinator's check of a delegated report, the delegate's receipt, `verify_claim.py` and its brief, and the ledger gate.
+The procedure for `SKILL.md` "Accepting someone else's work": the coordinator's check, the delegate's receipt, `verify_claim.py`, its brief and the ledger gate.
 
-Testing happens once per layer. The delegate writes a failing test first, turns it green on the modules it touches, and its single local run writes the receipt, which is the acceptance evidence. The coordinator checks the branch and base, every hunk's acceptance-criterion trace, and the delegate's test output and receipt, and runs none of the delegate's tests again (advisory, agent judgment). A spec's integrated check runs once, after the spec's last pull request lands.
+Testing happens once per layer. The delegate writes a failing test first, turns it green on the modules it touches, and its single local run writes the receipt, which is the acceptance evidence. The coordinator checks the branch and base, every hunk's acceptance-criterion trace, and the delegate's test output and receipt, and reruns no test (advisory, agent judgment). A spec's integrated check runs once, after its last pull request lands.
 
 With no approved check list, the delegate runs the brief's tests with the self-contained command:
 
@@ -16,7 +16,7 @@ The JSON brief is an explicit execution contract approved by the coordinator (ad
 {"scope":["src/parser.py","tests/test_parser.py"],"tests":[["python3","-I","tests/test_parser.py"]],"criteria":[{"id":"C1","question":"The supplied evidence shows the parser rejects empty input."}]}
 ```
 
-List whole test modules and their traced consumers; never list a full suite (advisory, agent judgment). The script refuses shells and full-suite discovery, runs exactly the listed argv arrays with no shell, each launched through `heavy_run.py` so it takes the machine-wide heavy-job lock (it waits for a held lock, and a wait that ends at the cap reports the holder), limits each command to 300 seconds of run time (exit 124) and 64 KiB combined output, and stops the test's process group past either limit. The coordinator confirms a custom test command is targeted (advisory, agent judgment).
+List whole test modules and their traced consumers, never a full suite; the coordinator confirms a custom command is targeted (advisory, agent judgment). The script refuses shells and full-suite discovery, runs exactly the listed argv arrays with no shell, each through `heavy_run.py` under the machine-wide heavy-job lock (a wait reaching its cap prints `WAIT` and records `not-run`), limits each command to 300 seconds of run time (exit 124) and 64 KiB combined output, and stops the test's process group past either limit. Run `verify_claim.py` directly, never under an outer `heavy_run.py run`: it takes the lock per test, and a wrapped run waits on its own lock until the cap.
 
 `verify_claim.py` checks the reported head, ancestor base, clean checkout before and after testing, changed-file scope and test exits. It prints `PASS`/`FAIL` plus the evidence, then writes a metadata-only `verify` receipt through `record.py` (script-enforced). Exits: 0 for passing mechanics, 1 for failed mechanics, 2 for invalid input or unavailable evidence/storage. Exit 0 grants no acceptance. The receipt holds head, checkout hash, results, an evidence-packet digest and each criterion's identifier, answer, source and fallback flag; no text, commands, output or paths.
 

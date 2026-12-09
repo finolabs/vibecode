@@ -63,6 +63,34 @@ def full_suite(argv):
     return not targets or any(not re.search(r"(?:^|[/.])test_[A-Za-z0-9_]", arg) for arg in targets)
 
 
+def unwrap(argv):
+    """Strip one leading heavy_run.py launch form, which inside our own launch would wait on the lock its parent
+    holds; None when the argv starts with heavy_run.py but is not that form. The command after `--` stays as given."""
+    rest = argv[1:]
+    if not re.fullmatch(r"python(?:[0-9]+(?:\.[0-9]+)*)?t?", Path(argv[0]).name):
+        return argv
+    if rest[:1] == ["-I"]:
+        rest = rest[1:]
+    if not rest or Path(rest[0]).name != "heavy_run.py":
+        return argv
+    if rest[1:2] != ["run"]:
+        return None
+    rest, seen = rest[2:], set()
+    while rest and rest[0] != "--":
+        option = rest[0]
+        if (option not in ("--label", "--pass-env", "--max-minutes") or len(rest) < 2
+                or (option != "--pass-env" and option in seen)):
+            return None
+        if option == "--max-minutes":
+            try:
+                float(rest[1])
+            except ValueError:
+                return None
+        seen.add(option)
+        rest = rest[2:]
+    return rest[1:] if len(rest) > 1 else None
+
+
 def load_brief(path):
     brief = json.loads(judge.read_text(path))
     if not isinstance(brief, dict) or set(brief) != {"scope", "tests", "criteria"}:
@@ -75,10 +103,9 @@ def load_brief(path):
         if (not isinstance(argv, list) or not argv or
                 not all(isinstance(a, str) and a and "\x00" not in a for a in argv)):
             raise ValueError("tests must be argv arrays")
-        words = [Path(a).name for a in argv]
-        if (words[0] in ("sh", "bash", "zsh", "fish", "cmd", "powershell")
-                or full_suite(argv)):
-            raise ValueError("shells and full-suite discovery are refused")
+        for command in (argv, unwrap(argv) or argv):
+            if Path(command[0]).name in ("sh", "bash", "zsh", "fish", "cmd", "powershell") or full_suite(command):
+                raise ValueError("shells and full-suite discovery are refused")
     if not isinstance(brief["criteria"], list) or len(brief["criteria"]) > 50:
         raise ValueError("invalid criteria")
     seen = set()
@@ -173,16 +200,22 @@ def verify(brief, base, head, dispatch, checkout, source, answers, timeout=300):
     outside = [p for p in paths if not any(fnmatch.fnmatchcase(p, pattern) for pattern in brief["scope"])]
     check("scope", not outside, json.dumps(outside if outside else paths))
     diff = record.git(checkout, "diff", "--no-ext-diff", "--no-textconv", "--stat", base, head, "--")
-    outputs, tests_passed = [], True
+    outputs, tests_passed, waited = [], True, False
     for index, argv in enumerate(brief["tests"], 1):
+        command = unwrap(argv)
         try:
-            passed, output, code = run_test(argv, checkout, timeout, f"verify test {index}")
+            passed, output, code = (run_test(command, checkout, timeout, f"verify test {index}") if command
+                                    else (False, "Test is not a heavy_run.py launch form; refused", "refused"))
         except OSError:
             passed, output, code = False, "Test executable unavailable", "unavailable"
-        check(f"test {index}", passed, f"exit={code}")
+        if code == "75":  # heavy_run.py's lock wait reached its cap: no test ran, which is not a pass
+            mechanical, waited = False, True
+            print(f"WAIT test {index}: no test ran (heavy-job lock wait cap)")
+        else:
+            check(f"test {index}", passed, f"exit={code}")
+            tests_passed &= passed
         print(output, end="" if output.endswith("\n") else "\n")
-        outputs.append(f"Test {index}: {'PASS' if passed else 'FAIL'}\n{output}")
-        tests_passed &= passed
+        outputs.append(f"Test {index}: {'WAIT' if code == '75' else 'PASS' if passed else 'FAIL'}\n{output}")
     check("final head", record.current_head(checkout) == head, head)
     check("final checkout", clean(), "no test-induced changes")
     evidence = json.dumps({"head": head, "diff_summary": diff, "test_results": outputs}, ensure_ascii=False)
@@ -219,7 +252,7 @@ def verify(brief, base, head, dispatch, checkout, source, answers, timeout=300):
             combined = "yes" if values == ["yes", "yes"] else "no" if "no" in values else "insufficient"
             criteria.append(dict(id=cid, answer=combined, source="host", fallback=any(a["fallback"] for a in judged)))
             print(f"{cid}: {combined} (document answers compared in code)")
-    record.write_verification(dispatch, head, "passed" if tests_passed else "failed",
+    record.write_verification(dispatch, head, "failed" if not tests_passed else "not-run" if waited else "passed",
                               "passed" if mechanical else "failed", criteria, checkout, evidence_id(requests))
     print("judge validation: unvalidated; coordinator reads every no/insufficient", file=sys.stderr)
     print("PASS verification mechanics" if mechanical else "FAIL verification mechanics")
