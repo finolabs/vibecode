@@ -38,7 +38,13 @@ Today's carry stays as it is. This part adds a second, narrower way for a `ui` v
 A counted `APPROVE` of kind `ui` at head `H0` also counts at a later head `H1` when all of these hold:
 
 1. **Diagrams only.** Every path the classifier gives `ui` in the pull request is a diagram source, and `dep(ui)` is not empty. A `ui` kind added only through the router marker's `add=`, with no diagram path, has an empty set and never carries this way.
-2. **Self-contained.** At `H0` and at `H1`, no file in `dep(ui)` refers to another file of the repository, so no repository file other than itself can change how it renders. Read lexically, every reference in it (`src`, `href`, `xlink:href`, `srcset`, `action`, `poster`, `data`, `url(...)`, `@import`) is either a fragment (`#...`) inside the same file or an absolute `https:` URL. A relative reference, a `file:` URL, a `<base>` element or any reference the check cannot classify with certainty means no carry. External `https:` resources stay outside the proof: a base merge cannot change them.
+2. **Self-contained.** At `H0` and at `H1`, every file in `dep(ui)` stays inside a fixed static subset, so no repository file other than itself can change how it renders. The check reads each file lexically and refuses carry on anything outside the subset or anything it cannot parse with certainty:
+   - **No active or embedding markup:** no `<script>`, `<iframe>`, `<frame>`, `<object>`, `<embed>`, `<base>`, `<meta http-equiv>`, no event-handler attribute (`on...`), no `javascript:` or `data:` URL, and no `<link>` other than `rel="stylesheet"` or `rel="preconnect"`.
+   - **References:** every `src`, `href`, `xlink:href`, `srcset`, `action`, `poster`, `data`, CSS `url(...)` and `@import` is either a fragment (`#...`) inside the same file, or an `https:` URL whose host is on a fixed list of font services in the script: `fonts.googleapis.com` and `fonts.gstatic.com`. These serve only fonts and cannot resolve back to the repository.
+   - **Anything else** (a relative path, another host, a `file:` URL, an unparsable attribute or style block) means no carry.
+
+   The fixed host list is code, never read from a repository file. Today's 20 diagram sources use only same-file fragments and one Google Fonts stylesheet, so all of them pass.
+
 3. **Each step is a base merge.** The walk is review carry's isolated first-parent traversal from `H1` back to `H0`. Each commit `M` on it has two parents, `P` (first) and `S` (second), with `S` already in the pull request's base. The same isolated Git environment and the same error rule ("any doubt means a new review") apply.
 4. **Each step leaves the set untouched.** For every path in `dep(ui)`, at every step:
    - the tree entry at `M` is the same regular file (mode `100644`, same blob) as at `P`, or absent at both; and
@@ -72,6 +78,8 @@ Each case fixes its inputs: the base commit, the eligible review comments, the l
 - **Diagram changed on both sides.** A base merge that edits a diagram source the pull request also changed: no carry.
 - **Added UI kind.** A `ui` kind from `add=` with no diagram path: no carry.
 - **Repository asset.** The diagram loads a stylesheet or image by a relative path, and a base merge changes only that file: no carry, whatever the HTML files show.
+- **Repository-backed HTTPS.** The diagram loads a stylesheet from a raw or Pages URL of the repository: no carry, since the host is not on the font list.
+- **Opaque markup.** The diagram holds a `<script>` or an `onload` attribute, even with no reference the scan finds: no carry.
 - **Component in the pull request.** The pull request also changes a `.tsx` file: no carry under this rule.
 - **`REWORK`.** A UI `REWORK` at `H0`: nothing carries, and the kind is routed.
 - **Unbound step.** A UI-only step whose head is not bound: no carry.
@@ -137,7 +145,7 @@ The coordinator adds one paragraph of its own: what the pull request changes and
 
 Appended to the "Review carry" paragraph:
 
-> Per-kind carry (owner decision, DD/12/2026; design in `docs/specs/review-scope.md`): when the rule above does not carry, a `ui` `APPROVE` still carries over base merges when the pull request has at least one `ui` path, every `ui` path is a diagram source (`docs/diagrams/*.html`), those files and their dark or light counterparts refer to no other repository file at either head, and every merge between the two heads leaves those files and their dark or light counterparts unchanged from its first parent, with no change to them on the base side. It covers how the diagrams render; a code or docs review that does not carry checks their content at the new head. Such a merge counts for whoever made it and needs binding, as any other merge commit does, and every other condition above applies. `code`, `security` and `docs` carry only under the rule above (enforcer: `merge_check.py`).
+> Per-kind carry (owner decision, DD/12/2026; design in `docs/specs/review-scope.md`): when the rule above does not carry, a `ui` `APPROVE` still carries over base merges when the pull request has at least one `ui` path, every `ui` path is a diagram source (`docs/diagrams/*.html`), those files and their dark or light counterparts stay at both heads inside the static subset of `docs/specs/review-scope.md` B2.2 (no script, frame, embed or event handler, and no reference other than a same-file fragment or a fixed list of font hosts, with anything else refused), and every merge between the two heads leaves those files and their counterparts unchanged from its first parent, with no change to them on the base side. It covers how the diagrams render; a code or docs review that does not carry checks their content at the new head. A merge that only this rule accepts counts for whoever made it and needs binding, as any other merge commit does; a merge the rule above accepts keeps its standing. Every other condition above applies. `code`, `security` and `docs` carry only under the rule above (enforcer: `merge_check.py`).
 
 ## E. Open questions for the owner
 
