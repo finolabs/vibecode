@@ -83,25 +83,51 @@ def tuples(lines):
     return [(install, model, fields["effort"]) for install, model, fields in runnable(lines)]
 
 
-class Defaults(unittest.TestCase):
-    """`matrix_defaults.json` was generated once from today's `MATRIX` and constants (part E6)."""
+def baseline_constants():
+    """`run_choice`'s table and constants at the pinned baseline (part J3), read from its byte copy in an interpreter of
+    its own, so the defaults file is compared with the code it was generated from, never with a view of itself."""
+    import shutil
+    import subprocess
+    import sys
+    import tempfile
+    script = ("import json, sys; sys.path.insert(0, sys.argv[1]); import run_choice as rc; "
+              "print(json.dumps({'matrix': {k: {f: {str(l): list(c) for l, c in r.items()} for f, r in v.items()} "
+              "for k, v in rc.MATRIX.items()}, 'excluded': rc.EXCLUDED.pattern, 'frontier': rc.FRONTIER.pattern, "
+              "'suffix': rc.SUFFIX.pattern, 'floor': rc.LEVEL_FLOOR, 'top': rc.TOP, 'efforts': list(rc.EFFORTS), "
+              "'visual': list(rc.VISUAL_TYPES)}))")
+    with tempfile.TemporaryDirectory() as work:
+        for name in ("run_choice", "assignments", "quota_probe", "review_config", "review_limits", "data_root"):
+            shutil.copyfile(BASELINE_DIR / f"{name}.py.baseline", f"{work}/{name}.py")
+        done = subprocess.run([sys.executable, "-I", "-B", "-c", script, work], capture_output=True, text=True, env={},
+                              cwd=work, timeout=60, check=True)
+    return json.loads(done.stdout)
 
-    def test_rows_equal_run_choice_matrix(self):
-        for kind, families in rc.MATRIX.items():
+
+class Defaults(unittest.TestCase):
+    """`matrix_defaults.json` was generated once from the pinned baseline's `MATRIX` and constants (part E6); it is
+    compared with that baseline copy, not with `run_choice`, which now reads the defaults file itself."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.base = baseline_constants()
+
+    def test_rows_equal_the_baseline_matrix(self):
+        for kind, families in self.base["matrix"].items():
             table = dm.D["kinds"][dm.D["kind_alias"].get(kind, kind)]
             for family, rows in families.items():
                 for level in range(1, 6):
                     with self.subTest(kind=kind, family=family, level=level):
-                        self.assertEqual(tuple(table[family][level - 1]), tuple(rows[level]))
+                        self.assertEqual(list(table[family][level - 1]), rows[str(level)])
+        self.assertEqual({dm.D["kind_alias"].get(k, k) for k in self.base["matrix"]}, set(dm.D["kinds"]))
 
-    def test_constants_equal_run_choice(self):
-        self.assertEqual(dm.UNAVAILABLE.pattern, rc.EXCLUDED.pattern)
-        self.assertEqual(dm.FRONTIER.pattern, rc.FRONTIER.pattern)
-        self.assertEqual(dm.SUFFIX.pattern, rc.SUFFIX.pattern)
-        self.assertEqual(dm.LEVEL_FLOOR, rc.LEVEL_FLOOR)
-        self.assertEqual(dm.TOP, rc.TOP)
-        self.assertEqual(dm.SCALE, rc.EFFORTS)
-        self.assertEqual(tuple(dm.VISUAL["types"]), rc.VISUAL_TYPES)
+    def test_constants_equal_the_baseline(self):
+        self.assertEqual(dm.UNAVAILABLE.pattern, self.base["excluded"])
+        self.assertEqual(dm.FRONTIER.pattern, self.base["frontier"])
+        self.assertEqual(dm.SUFFIX.pattern, self.base["suffix"])
+        self.assertEqual(dm.LEVEL_FLOOR, self.base["floor"])
+        self.assertEqual(dm.TOP, self.base["top"])
+        self.assertEqual(list(dm.SCALE), self.base["efforts"])
+        self.assertEqual(dm.VISUAL["types"], self.base["visual"])
         for level in range(1, 6):
             self.assertEqual(dm.D["ceiling"][str(level)], "medium" if level <= 3 else "high")
 

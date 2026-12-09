@@ -99,6 +99,7 @@ def matrix_pick(source, text, work_type, level, authors, quota_lines, dispatcher
     """A confirmed matrix (source state `matrix`): the resolver's first answer for the row (`resolve`), every rule of
     part D6 applied, in the `Pick` shape; a level-5 `implement.*` row lists its plan lines first."""
     result = Pick("valid", work_type, level, legacy_kind(kind, shape))
+    result.coordinator = dispatcher or coordinator(text)
     if retry:
         result.state, result.note = "noroute", RETRY_FROM
         return result
@@ -134,6 +135,7 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
                            ui, open_runs)
     if source.state in ("invalid", "unsupported") and not source.legacy:
         result = Pick("noroute", work_type, level, kind)
+        result.coordinator = dispatcher or coordinator(text)
         result.note = source.note
         return result
     state, entries, drops = dm.legacy_pick(text, kind, level, work_type, authors, quota_lines, dispatcher, retry,
