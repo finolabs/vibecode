@@ -20,6 +20,7 @@ WORKER_RULE = ('a delegated run does not run merge_check.py, gh pr or post revie
 HEADING = re.compile(r'^#{1,6}[ \t]+')
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
 REVIEW = re.compile(r'(?<![a-z0-9])review(?![a-z0-9])', re.I)
+ADVICE = re.compile(r'(?<![a-z0-9])advi(?:ce|sor)(?![a-z0-9])', re.I)
 DISPOSITION = re.compile(r'^(?:#{3,6}[ \t]+)?(?:\*\*)?(fix[ -]now|defer|reject):?(?:\*\*)?:?$', re.I)
 # Reported, never refused: a brief written before 0.4.0 has no level line (docs/specs/review-convergence.md).
 WARNINGS = {'rule_7_test_level'}
@@ -60,16 +61,27 @@ def fix_now_count(lines):
 
 def test_level_ok(lines):
     """One `Level: 0` to `Level: 4` line in "Tests to run"; levels 3 and 4 also say why, at what cost and until when."""
-    section = []
-    for line in lines[lines.index('## Tests to run') + 1:]:
-        if re.match(r'#{1,2}[ \t]', line):
-            break
-        section.append(line)
+    section = tests_section(lines)
     levels = [line[len('Level:'):].strip() for line in section if line.startswith('Level:')]
     if len(levels) != 1 or levels[0] not in ('0', '1', '2', '3', '4'):
         return False
     return levels[0] < '3' or all(any(re.match(name + r':[ \t]*\S', line) for line in section)
                                   for name in ('Question', 'Cost', 'Stop'))
+
+
+def tests_section(lines):
+    section = []
+    for line in lines[lines.index('## Tests to run') + 1:]:
+        if re.match(r'#{1,2}[ \t]', line):
+            break
+        section.append(line)
+    return section
+
+
+def final_verify_ok(lines):
+    """The worker's last step runs verify_claim.py (docs/specs/worker-mode.md A3); level 0 needs none."""
+    section = tests_section(lines)
+    return any(line.strip() == 'Level: 0' for line in section) or any('verify_claim.py' in line for line in section)
 
 
 def lint(text, filename=''):
@@ -97,6 +109,9 @@ def lint(text, filename=''):
         errors.append(('rule_6_proportion', 1))
     if '## Tests to run' in lines and not test_level_ok(lines):
         errors.append(('rule_7_test_level', lines.index('## Tests to run') + 1))
+    advice_or_review = not rework and any(p.search(t) for p in (REVIEW, ADVICE) for t in (title, filename))
+    if '## Tests to run' in lines and not advice_or_review and not final_verify_ok(lines):
+        errors.append(('rule_8_final_verify', lines.index('## Tests to run') + 1))
     batch_line = next((i for i, line in enumerate(lines, 1) if line.rstrip() == 'Batch: mechanical'), None)
     if batch_line is not None:
         for label, rule in (('Plan acknowledgment:', 'rule_b3_plan_acknowledgment'),

@@ -36,6 +36,7 @@ Use every heading that applies and write "none" where one is empty. Use `## Disp
 ## Tests to run
 Level: 1
 [Level 0 to 4 from `checks` `references/proportion.md`, the lowest that fits. Then the exact targeted commands, and only those. From level 3 up, also one line each for `Question:` (what existing evidence does not answer), `Cost:` and `Stop:`.]
+Last step, once, after your final commit: `python3 -I <checks folder>/scripts/verify_claim.py --brief <JSON brief path> --base <full base SHA> --head <your final full head SHA> --ledger-id <dispatch id> --checkout <checkout>`; report its exit and PASS/FAIL lines. [Omit for an advice or review brief or at level 0.]
 
 ## Proportion
 [Review and rework only. Spell out the blocking rule, including security exceptions and the Deferrable verdict, the no-new-layer rule, and the test limits from checks. Carry these rules in the brief itself so the receiving run has them.]
@@ -58,7 +59,7 @@ Level: 1
 Base and new commit SHAs, the test output, uncommitted files, open points.
 ```
 
-**Secrets and environments.** Run `python3 -I <this skill folder>/scripts/brief_check.py <brief>` before dispatch. This rule-1 lint requires the headings, the environment constraint and the worker constraint (`rule_1_worker`; a review brief keeps the line and says otherwise in its task) and refuses rule-4 secret patterns; diagnostics name only the rule and line. It is a lint, not the allowlist control.
+**Secrets and environments.** Run `python3 -I <this skill folder>/scripts/brief_check.py <brief>` before dispatch. This rule-1 lint requires the headings, the environment constraint and the worker constraint (`rule_1_worker`; a review brief keeps the line and says otherwise in its task), and a final `verify_claim.py` step in an implementation brief's tests (`rule_8_final_verify`; not for advice, review or level 0), and refuses rule-4 secret patterns; diagnostics name only the rule and line. It is a lint, not the allowlist control.
 
 **Multi-unit mechanical batches only.** Add these standalone lines outside code fences to the batch brief. Omit them for ordinary briefs, including individual pilot units.
 

@@ -13,11 +13,12 @@ import brief_check
 
 WORKER_LINE = ('- A delegated run does not run `merge_check.py`, `gh pr` or post reviews; pushing and gates stay with '
                'the coordinator unless the brief says otherwise.')
+VERIFY_LINE = 'Last step, once, after your final commit: `python3 -I checks/scripts/verify_claim.py --brief b.json`.'
 
 
 class BriefCheckTest(unittest.TestCase):
     def brief(self):
-        body = {'Constraints': brief_check.ENV_RULE + '\n' + WORKER_LINE, 'Tests to run': 'Level: 1'}
+        body = {'Constraints': brief_check.ENV_RULE + '\n' + WORKER_LINE, 'Tests to run': 'Level: 1\n' + VERIFY_LINE}
         return '\n'.join('## ' + name + '\n' + body.get(name, 'none') for name in brief_check.HEADINGS)
 
     def test_missing_heading_and_rule_refuse(self):
@@ -148,6 +149,17 @@ class BriefCheckTest(unittest.TestCase):
         self.assertEqual(brief_check.lint(wrapped), [])
         elsewhere = missing.replace('## Task\nnone', '## Task\n' + WORKER_LINE)
         self.assertIn('rule_1_worker', [rule for rule, _ in brief_check.lint(elsewhere)])
+
+    def test_an_implementation_brief_ends_its_tests_with_verify_claim(self):
+        # docs/specs/worker-mode.md A3: advice, review and level 0 briefs may omit the final step; rework may not.
+        missing = self.brief().replace(VERIFY_LINE, '')
+        self.assertIn('rule_8_final_verify', [rule for rule, _ in brief_check.lint(missing)])
+        self.assertEqual(brief_check.lint(missing.replace('Level: 1', 'Level: 0')), [])
+        for name, title in (('advice.md', ''), ('brief.md', '# Code review of PR 7\n'), ('brief.md', '# Advisor run\n')):
+            with self.subTest(name=name, title=title):
+                self.assertNotIn('rule_8_final_verify', [r for r, _ in brief_check.lint(title + missing, name)])
+        rework = brief_check.lint('# Rework round 1\n' + missing, 'brief.md')
+        self.assertIn('rule_8_final_verify', [rule for rule, _ in rework])
 
     def test_additional_secret_words_are_refused_without_echoing_values(self):
         for word in ('PASSWD', 'PASSPHRASE', 'SESSIONID', 'COOKIES'):
