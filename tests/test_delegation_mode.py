@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from tests.hook_fixture import target
 import unittest
 from pathlib import Path
 from tests.data_root_fixture import account
@@ -211,13 +212,17 @@ class DelegationModeTest(unittest.TestCase):
     def test_host_hook_commands_obey_switch_and_exit_zero(self):
         for host, variable in (("claude", "CLAUDE_PLUGIN_ROOT"), ("codex", "CODEX_PLUGIN_ROOT")):
             config = json.loads((ROOT / f".{host}-plugin/hooks.json").read_text())
-            commands = [h["command"] for g in config["hooks"]["SessionStart"] for h in g["hooks"]
-                        if "session_start.py" in h["command"]]
-            self.assertEqual(len(commands), 1)
+            handlers = [h for g in config["hooks"]["SessionStart"] for h in g["hooks"]
+                        if "session_start.py" in target(h)]
+            self.assertEqual(len(handlers), 1)
+            [handler] = handlers
+            # Run the script in the account fixture. The launcher itself is exercised with synthetic stdin.
+            command = ([sys.executable, "-I", target(handler).replace("${CLAUDE_PLUGIN_ROOT}", str(ROOT))]
+                       if host == "claude" else ["sh", "-c", handler["command"]])
             for value in ("on", "off", "invalid"):
                 with self.subTest(host=host, routing=value):
                     self.config.write_text(f"## Routing\n{value}\n")
-                    result = subprocess.run(["sh", "-c", commands[0]], input="{}", text=True,
+                    result = subprocess.run(command, input="{}", text=True,
                                             capture_output=True, env={**self.env, variable: str(ROOT)}, timeout=5)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual("coding-router" in result.stdout, value != "off")

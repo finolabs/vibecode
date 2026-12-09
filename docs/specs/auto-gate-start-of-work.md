@@ -76,7 +76,7 @@ The launch below is what this pull request ships for the file tools, and the flo
 
 - The script is named by an absolute path under the plugin root, `"${CLAUDE_PLUGIN_ROOT}/scripts/auto_gate_hook.py"`, quoted; never by a relative path.
 - The interpreter is never looked up through `PATH`, which project settings can change. The command tries a fixed list of absolute paths in order (`/opt/homebrew/bin/python3`, `/usr/local/bin/python3`, then `/usr/bin/python3`, the last on macOS only when the Command Line Tools are installed, so the system stub never prompts) and runs the first executable one with `-I`. If none is found the hook does not run, which is no decision.
-- The hook uses the host's exec form (an argument array, no shell) where the supported Claude Code version accepts it; otherwise the shell form the neighbouring hooks use, built from shell built-ins only, with every expansion quoted, stderr sent to `/dev/null` and `exit 0`.
+- The hook uses the host's exec form (an argument array, no shell): since the shared item landed, the entry launches `"${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh"` with the script as its one argument, like every Claude Code hook, and that launcher applies the fixed interpreter list above ([Hook launch boundary](hook-launch-boundary.md)).
 - At start the script checks that its own real path lies inside the real path of `CLAUDE_PLUGIN_ROOT`; otherwise, or when that variable is unset, it exits with no decision before it reads its input.
 - The hook classifies the command before it reads any config or state, so a Bash call that does not start work costs one Python start and no file access.
 

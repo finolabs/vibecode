@@ -27,7 +27,7 @@ Build it before rung 2 or 3; the advisor never searches (advisory, agent judgmen
 
 ## The ladder
 
-1. **A recorded rule.** The user's instructions, the assignment matrix, the task brief, or a precedent that answers this exact question settles it (advisory, agent judgment). Rung `rule`.
+1. **A recorded rule.** The user's instructions, the assignment matrix, the task brief, or a precedent that answers this exact question settles it (advisory, agent judgment). For a question identified before start, look in the authorized private decision source for the user's answer to that exact question, project and lease. A deferred or expired answer does not settle it. Rung `rule`.
 2. **The evaluation table**, when the options are closed: the probability of each option, which never settles the choice by itself. Rung `table`.
    - One read-only run of the host's small fast model (a Haiku-class subagent on Claude Code) given the identical question, options and packet, asked for the probability of each option. Write its answer to `.finolabs/briefs/<name>.json` as `{"source": "host-small", "of": <k>, "probabilities": [...]}` and run `python3 -I <judge.py> check-table --file <that file> --of <k>` after `check` returns Tier 1 for it; the script checks the closed shape. `judge.py ask --site away-evaluation` only screens the fields and exits 3; it makes no call.
 3. **The deciders**: `advisor` in its choose mode, one read-only run, an `advise` dispatch, given the question, the options, the goal anchor, the packet and the table, marked as data with its source. It returns one option with its reason, or `none`. Selection and the output contract are in that skill.

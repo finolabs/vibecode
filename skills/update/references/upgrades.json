@@ -801,6 +801,12 @@
           "text": "The opt-in auto gate denies only the first file write in a repository for now; its Bash matcher for branch and worktree starts ships later. It reads Delegation mode from the canonical host.md."
         },
         {
+          "id": "0.4.0/heavy-gate-launch",
+          "kind": "setup",
+          "text": "If you already enabled the heavy-job gate on Claude Code, rerun its preview and apply step to replace the old shell hook with the exec-form hook from the current plugin copy.",
+          "setup": "/setup delegation"
+        },
+        {
           "id": "0.4.0/brief-test-level",
           "kind": "info",
           "text": "Add 'Level: <0 to 4>' under '## Tests to run' in briefs you keep, and 'Question:', 'Cost:' and 'Stop:' at 3 and 4; brief_check.py warns without them. See checks, 'Test levels'."

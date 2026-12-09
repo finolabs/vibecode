@@ -529,23 +529,28 @@ auto_gate.fcntl.flock = contend
         self.assertEqual((event, group["matcher"]), ("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit"))
         self.assertEqual([hook.get("onFailure") for hook in group["hooks"]], ["continue"])
 
-    def manifest_command(self):
+    def manifest_hook(self):
         hooks = json.loads((ROOT / ".claude-plugin/hooks.json").read_text())["hooks"]["PreToolUse"]
-        entry = [group for group in hooks if any("auto_gate_hook.py" in hook["command"] for hook in group["hooks"])]
+        entry = [group for group in hooks if any("auto_gate_hook.py" in json.dumps(hook.get("args", []))
+                                                 for hook in group["hooks"])]
         self.assertEqual(len(entry), 1)
         self.assertNotIn("metrics_hook.py", json.dumps(entry))
-        return entry[0]["hooks"][0]["command"]
+        return entry[0]["hooks"][0]
 
     def test_manifest_launch_ignores_path_and_repository_copies(self):
-        command = self.manifest_command()
-        self.assertNotRegex(command, r"(^|[;&|]\s*)python3?\s")
-        self.assertIn('"${CLAUDE_PLUGIN_ROOT}/scripts/auto_gate_hook.py"', command)
+        # Exec form through the shared launcher (docs/specs/hook-launch-boundary.md): no shell, no PATH lookup.
+        hook = self.manifest_hook()
+        self.assertEqual(hook["command"], "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh")
+        self.assertEqual(hook["args"], ["${CLAUDE_PLUGIN_ROOT}/scripts/auto_gate_hook.py"])
         if not any(os.access(p, os.X_OK) for p in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3",
                                                      "/usr/bin/python3")):
             self.skipTest("no interpreter from the fixed list on this machine")
         # A synthetic plugin root whose script only writes a marker, so no real state is read.
         plugin = self.home / "plugin"
         (plugin / "scripts").mkdir(parents=True)
+        launcher = plugin / "scripts/launch_hook.sh"
+        launcher.write_bytes((ROOT / "scripts/launch_hook.sh").read_bytes())
+        launcher.chmod(0o700)
         (plugin / "scripts/auto_gate_hook.py").write_text(
             "import pathlib, sys\npathlib.Path(%r).write_text(sys.executable)\n" % str(self.home / "plugin-ran"))
         (self.repo / "scripts").mkdir()
@@ -558,7 +563,8 @@ auto_gate.fcntl.flock = contend
             shim.write_text("#!/bin/sh\n: > %s\n" % (self.home / ("path-ran-" + name)))
             shim.chmod(0o755)
         env = {"CLAUDE_PLUGIN_ROOT": str(plugin), "PATH": str(shims) + ":/usr/bin:/bin", "HOME": str(self.home)}
-        result = subprocess.run(["/bin/sh", "-c", command], input=self.bash("git switch -c x"), cwd=self.repo,
+        argv = [arg.replace("${CLAUDE_PLUGIN_ROOT}", str(plugin)) for arg in [hook["command"], *hook["args"]]]
+        result = subprocess.run(argv, input=self.bash("git switch -c x"), cwd=self.repo,
                                 env=env, capture_output=True, text=True, timeout=10)
         self.assertEqual((result.returncode, result.stdout), (0, ""))
         self.assertTrue((self.home / "plugin-ran").exists())
