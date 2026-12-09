@@ -48,6 +48,7 @@ Level: 1
 - [Files the agent must leave alone, e.g. the coordinator's task list or plan]
 - The smallest change that meets the acceptance criteria: no extra abstraction, options, tests or scale work, and tests run only as the Tests to run says, at checkpoints (`coding-router` "Proportion").
 - No secrets in code, commands or commits; never read env or credential files; never print, dump, log or assert on the process environment or any credential; tests build a synthetic environment and compare only variable names.
+- A delegated run does not run `merge_check.py`, `gh pr` or post reviews; pushing and gates stay with the coordinator unless the brief says otherwise.
 - [Commit format: atomic commits, subject line, trailers]
 
 ## Budget
@@ -57,7 +58,7 @@ Level: 1
 Base and new commit SHAs, the test output, uncommitted files, open points.
 ```
 
-**Secrets and environments.** Run `python3 -I <this skill folder>/scripts/brief_check.py <brief>` before dispatch. This rule-1 lint requires the headings and environment constraint and refuses rule-4 secret patterns; diagnostics name only the rule and line. It is a lint, not the allowlist control.
+**Secrets and environments.** Run `python3 -I <this skill folder>/scripts/brief_check.py <brief>` before dispatch. This rule-1 lint requires the headings, the environment constraint and the worker constraint (`rule_1_worker`; a review brief keeps the line and says otherwise in its task) and refuses rule-4 secret patterns; diagnostics name only the rule and line. It is a lint, not the allowlist control.
 
 **Multi-unit mechanical batches only.** Add these standalone lines outside code fences to the batch brief. Omit them for ordinary briefs, including individual pilot units.
 

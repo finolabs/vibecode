@@ -13,6 +13,10 @@ HEADINGS = ('Task', 'Checkout', 'Context', 'Relevant files', 'Current state', 'W
             'Acceptance criteria', 'Tests to run', 'Constraints', 'Budget', 'Report')
 ENV_RULE = ('never print, dump, log or assert on the process environment or any credential; '
             'tests build a synthetic environment and compare only variable names')
+# The worker rule (docs/specs/worker-mode.md A3), matched with case and backticks ignored; the template's
+# "unless the brief says otherwise" lets a review brief keep the line and say otherwise in its task.
+WORKER_RULE = ('a delegated run does not run merge_check.py, gh pr or post reviews; '
+               'pushing and gates stay with the coordinator')
 HEADING = re.compile(r'^#{1,6}[ \t]+')
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
 REVIEW = re.compile(r'(?<![a-z0-9])review(?![a-z0-9])', re.I)
@@ -77,6 +81,8 @@ def lint(text, filename=''):
     if ENV_RULE not in ' '.join(constraints.split()):
         errors.append(('rule_1_environment', next((i for i, line in enumerate(lines, 1)
                                                   if line == '## Constraints'), 1)))
+    if WORKER_RULE not in ' '.join(constraints.replace('`', '').lower().split()):
+        errors.append(('rule_1_worker', next((i for i, line in enumerate(lines, 1) if line == '## Constraints'), 1)))
     lines = list(visible_lines(lines))
     title = next((line for line in lines if HEADING.match(line)), '')
     rework = 'rework' in title.lower() or 'rework' in filename.lower()

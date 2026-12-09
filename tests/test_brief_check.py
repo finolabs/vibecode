@@ -11,10 +11,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import brief_check
 
+WORKER_LINE = ('- A delegated run does not run `merge_check.py`, `gh pr` or post reviews; pushing and gates stay with '
+               'the coordinator unless the brief says otherwise.')
+
 
 class BriefCheckTest(unittest.TestCase):
     def brief(self):
-        body = {'Constraints': brief_check.ENV_RULE, 'Tests to run': 'Level: 1'}
+        body = {'Constraints': brief_check.ENV_RULE + '\n' + WORKER_LINE, 'Tests to run': 'Level: 1'}
         return '\n'.join('## ' + name + '\n' + body.get(name, 'none') for name in brief_check.HEADINGS)
 
     def test_missing_heading_and_rule_refuse(self):
@@ -134,6 +137,17 @@ class BriefCheckTest(unittest.TestCase):
         text = (ROOT / 'skills/handoff/references/brief-template.md').read_text().split('```\n', 1)[1].split('\n```', 1)[0]
         self.assertEqual(brief_check.lint(text), [])
         self.assertIn('never read env or credential files; ' + brief_check.ENV_RULE, text)
+
+    def test_the_worker_rule_is_required_in_constraints(self):
+        # docs/specs/worker-mode.md A3: the template's line, case, backticks and wrapping aside.
+        text = (ROOT / 'skills/handoff/references/brief-template.md').read_text()
+        self.assertIn(WORKER_LINE, text)
+        missing = self.brief().replace(WORKER_LINE, '')
+        self.assertIn('rule_1_worker', [rule for rule, _ in brief_check.lint(missing)])
+        wrapped = self.brief().replace(WORKER_LINE, WORKER_LINE.replace('`', '').replace('; pushing', ';\n  Pushing'))
+        self.assertEqual(brief_check.lint(wrapped), [])
+        elsewhere = missing.replace('## Task\nnone', '## Task\n' + WORKER_LINE)
+        self.assertIn('rule_1_worker', [rule for rule, _ in brief_check.lint(elsewhere)])
 
     def test_additional_secret_words_are_refused_without_echoing_values(self):
         for word in ('PASSWD', 'PASSPHRASE', 'SESSIONID', 'COOKIES'):
