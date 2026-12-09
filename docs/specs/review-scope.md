@@ -1,6 +1,6 @@
-# Review scope: one pull request per spec, diagrams per release, and a generated review brief
+# Review scope: one pull request per spec, diagrams per release, owner exceptions, and a generated review brief
 
-Status: draft; spec only (no code); proposed for 0.4.0. Owner decision 09/12/2026 settles part B; owner decision 09/12/2026 also settles part C; questions Q3 to Q6 in section F wait for the owner. Nothing here changes a rule until the owner approves the `CLAUDE.md` text in section E.
+Status: draft; spec only (no code); proposed for 0.4.0. Owner decision 09/12/2026 settles part B; owner decisions 09/12/2026 also settle parts C and D; questions Q3 to Q7 in section G wait for the owner. Nothing here changes a rule until the owner approves the `CLAUDE.md` text in section F.
 
 ## A. Why
 
@@ -65,7 +65,7 @@ On 01–09/12/2026 the repository opened more than 100 pull requests, with a med
 - Rules 1, 2, 5, 6 and 7 are advisory (agent judgment), carried by `delegate` (dispatch from the integration branch, local integration), `commit-messages` "Branches" and `handoff`.
 - Rule 3: `review_route.py` routes no review for a draft pull request (new); GitHub itself refuses to merge a draft.
 - Rule 4: `review_route.py` and `merge_check.py` already compute author families from the ledger's bindings.
-- Rule 8 is the `CLAUDE.md` text in part E.
+- Rule 8 is the `CLAUDE.md` text in part F.
 
 ### C3. Acceptance
 
@@ -73,9 +73,33 @@ On 01–09/12/2026 the repository opened more than 100 pull requests, with a med
 - **Two tasks, one pull request.** Two tasks by one family, integrated locally, give one pull request whose author families are that family alone.
 - **Two families.** A task by a second family on the same branch makes `review_route.py` route away from both.
 
-## D. A generated review brief
+## D. Owner exceptions instead of host edits
 
-### D1. What it prints
+Owner decision, 09/12/2026: when a review cannot be independent, the coordinator asks the owner to wait or to grant an exception for that one pull request. It never proposes editing the host config to get around the route.
+
+On 09/12/2026 two coordinators hit this. One edited `host.md` for two UI reviews, with the owner's yes. Another offered the owner "edit `host.md` yourself" as the alternative to waiting. Both happened because the ledger refuses every reviewer the route did not pick, even with `--route-by user`, so editing the host config was the only way to make an exception.
+
+### D1. Rule
+
+1. **Two choices only.** When `review_route.py` finds no independent reviewer with quota for a kind (another family out of quota, or the same-family rule), the coordinator asks the owner one question with two answers: wait until a named time (the earliest quota reset it can read), or grant an exception for this pull request. It does not offer to edit `host.md`, the assignment matrix or any other shared setting.
+2. **The exception is one comment.** The owner grants it with one comment on the pull request whose first line is `<!-- fnl-exception kind=<kind> head=<sha> reviewer=<family> -->`, posted from the owner's own account. It covers that kind, that head and that reviewer family only.
+3. **Routing and the ledger accept it.** `review_route.py --pr <n>` reads the exception and routes that kind to the named family. `ledger.py start` accepts that family for that pull request, kind and head, and records the exception comment's id.
+4. **It never counts as independent.** The review marker's second line names the exception: `Reviewer: <family> model=<id> exception=<comment-id>`. `merge_check.py` counts the review as an owner exception, prints a line saying so, and never as an independent review; under auto-merge it prints `AUTO-MERGE NO` for that pull request, so the owner merges it by hand.
+5. **A new head needs a new exception,** unless the review carries under today's carry rule.
+
+### D2. Enforcer
+
+`review_route.py`, `ledger.py` and `merge_check.py` (script), reading only comments whose author is the repository owner or an admin. Rule 1 is advisory (agent judgment).
+
+### D3. Acceptance
+
+- **No exception.** The route refuses an out-of-route reviewer, as today.
+- **Exception at the head.** The route and the ledger accept the named family for that kind; `merge_check.py` prints the exception line and `AUTO-MERGE NO`.
+- **Exception at an older head, or by another account.** Ignored.
+
+## E. A generated review brief
+
+### E1. What it prints
 
 `review_brief.py <PR> --repo <owner/name> --kind <K>[,<K>] --head <sha>` prints a brief in the reviewer brief format of `handoff` and `review-gate`. It reports the gate's existing decisions and does not change them. It has these sections, in this order:
 
@@ -113,13 +137,13 @@ On 01–09/12/2026 the repository opened more than 100 pull requests, with a med
 
 The coordinator adds one paragraph of its own: what the pull request changes and where a reviewer should look first.
 
-### D2. Enforcer
+### E2. Enforcer
 
 - The script reports what the gate scripts decide. Using it is advisory (agent judgment).
 - `brief_check.py` keeps checking the fields it checks today and warns when a review brief lacks the `Need:` or budget section.
 - `review_route.py` and `merge_check.py` stay the enforcers of who reviews and what counts.
 
-### D3. Acceptance
+### E3. Acceptance
 
 - **Kind not required.** A brief for `ui` on a pull request whose required set has no `ui`: `not needed: not in the required set`.
 - **Same-head retry.** A `REWORK` of kind `code` at this head, with a retry permitted: `needed`, with its open ids under earlier findings.
@@ -129,9 +153,9 @@ The coordinator adds one paragraph of its own: what the pull request changes and
 - **Mixed pull request.** Code and docs changed: docs is `covered by code`.
 - **Budget.** Every printed brief carries the test budget.
 
-## E. Rule text for `CLAUDE.md` (for the owner's approval)
+## F. Rule text for `CLAUDE.md` (for the owner's approval)
 
-Two additions. In "Docs that describe the product", the list loses "and the `docs/diagrams/` sources", and this sentence follows the list:
+Three additions. In "Docs that describe the product", the list loses "and the `docs/diagrams/` sources", and this sentence follows the list:
 
 > The `docs/diagrams/` sources are the exception (owner decision, 09/12/2026; design in `docs/specs/review-scope.md`): a pull request that changes what a diagram shows leaves the diagram unchanged and records the drift in the release record's drift review, and one pull request per release redesigns every diagram that drifted, against the repository at that time, with its own docs and UI reviews, before the release is tagged (enforcer: review gate and agent judgment, advisory).
 
@@ -139,7 +163,11 @@ In "Reviews", after the first paragraph:
 
 > One pull request per spec (owner decision, 09/12/2026; design in `docs/specs/review-scope.md` part C): a spec or a release pillar lands as one integration branch and one pull request; parallel tasks work on sub-branches that the coordinator merges into it locally, without a pull request or review each; reviews run once the pull request leaves draft, and a branch keeps one writing family. Where a rule in this file says no code for it lands before the rule is merged, the rule and its code may land in the same pull request when the owner approved that rule text before the pull request leaves draft (enforcer: `review_route.py` for drafts; the rest is agent judgment, advisory).
 
-## F. Open questions for the owner
+In "Reviews", after "Independence":
+
+> Owner exceptions (owner decision, 09/12/2026; design in `docs/specs/review-scope.md` part D): when no independent reviewer with quota exists for a kind, the coordinator asks the owner to wait until a named time or to grant an exception for that pull request, and never proposes editing the host config to get around the route. An exception is one comment by the owner naming the kind, the head and the reviewer family; it lets routing and the ledger accept that family for that head only, and a review made under it never counts as independent and never auto-merges (enforcer: `review_route.py`, `ledger.py`, `merge_check.py`).
+
+## G. Open questions for the owner
 
 | # | Question | Recommendation | Alternative |
 | --- | --- | --- | --- |
@@ -149,8 +177,9 @@ In "Reviews", after the first paragraph:
 | Q4 | Should `merge_check.py --auto-merge` warn when merging this pull request would cost another approved open pull request its carry (merge order)? | Yes, as a `note` line that never blocks: on 09/12/2026, merging 525 before 509 cost 509 a full round. | No check; merge order stays agent judgment. |
 | Q5 | Should `merge_check.py` print a `note` line, never blocking, when a pull request other than the release's diagram pull request changes `docs/diagrams/`? | Yes: it reminds the author before a reviewer spends a UI review on it. | No; agent judgment only. |
 | Q6 | What size cap splits a pull request (C1.7)? | 1,500 changed lines, split by pillar. | No cap; agent judgment. |
+| Q7 | Should an exception also allow the author's own family when every other family is out of quota? | Yes, with the same marker and no auto-merge: it is the same choice the owner makes today by editing `host.md`, made visible on the pull request. | Only another family. |
 
-## G. Out of scope
+## H. Out of scope
 
 - Changing what counts as an independent review, or who routes it.
 - Changing review rounds' delta, threshold or stop rule.
