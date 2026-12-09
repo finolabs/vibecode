@@ -59,7 +59,7 @@ class ChooseModeTests(unittest.TestCase):
         self.assertNotIn("--coordinator", text)
 
     def test_tier_and_family_rule(self):
-        for rule in ("frontier or strong tier", "the one the decision's difficulty needs", "at `medium` effort", "Nothing below strong", "is not yours",
+        for rule in ("frontier or strong tier", "the one the decision's difficulty needs", "resolve --row advisor.choose", "Nothing below strong", "is not yours",
                      "Never a subagent of your own host", "a Claude model served through another host counts as Claude",
                      "matrix role `advisor`", "lease's recorded Hosts", "An agent the user named"):
             self.assertIn(rule, self.text)
