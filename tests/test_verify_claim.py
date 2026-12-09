@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 from tests.data_root_fixture import account
@@ -189,7 +190,7 @@ class VerificationTest(unittest.TestCase):
         passed, _ = self.run_verify()
         self.assertTrue(passed, self.output.getvalue())
         self.assertEqual(log.read_text().splitlines(), ['verify test 1 True'])  # inside our own launch, lock held
-        self.brief['tests'] = [[sys.executable, 'heavy_run.py', 'run', '--secret-option', '--', sys.executable, '-c', 'pass']]
+        self.brief['tests'] = [[sys.executable, str(SCRIPTS / 'heavy_run.py'), 'run', '--secret-option', '--', sys.executable, '-c', 'pass']]
         passed, _ = self.run_verify()
         self.assertFalse(passed)
         self.assertEqual(self.receipt()['tests'], 'failed')
@@ -199,7 +200,9 @@ class VerificationTest(unittest.TestCase):
     def test_a_lock_wait_cap_prints_wait_and_records_not_run_unless_a_test_failed(self):
         stub = self.root / 'waiting_heavy_run.py'
         stub.write_text('import subprocess, sys\ncommand = sys.argv[sys.argv.index("--") + 1:]\n'
-                        'sys.exit(75 if command[-1] == "WAIT" else subprocess.call(command))\n')
+                        'if command[-1] == "WAIT":\n'
+                        '    print("no test ran: another heavy job holds the lock", file=sys.stderr)\n    sys.exit(75)\n'
+                        'sys.exit(subprocess.call(command))\n')
         waiting = [sys.executable, '-c', 'pass', 'WAIT']
         with mock.patch.object(verify, 'HEAVY', stub):
             self.brief['tests'] = [waiting, [sys.executable, '-c', 'pass']]
@@ -212,6 +215,77 @@ class VerificationTest(unittest.TestCase):
             self.brief['tests'] = [waiting, [sys.executable, '-c', 'raise SystemExit(1)']]
             self.run_verify()
             self.assertEqual(self.receipt()['tests'], 'failed')
+
+    def test_a_test_that_itself_exits_75_fails_and_is_never_a_wait(self):
+        for code in ('raise SystemExit(75)', 'import sys; print("no test ran"); sys.exit(75)'):
+            with self.subTest(code=code):
+                self.output = io.StringIO()
+                self.brief['tests'] = [[sys.executable, '-c', code]]
+                passed, _ = self.run_verify()
+                self.assertFalse(passed)
+                self.assertIn('FAIL test 1: exit=75', self.output.getvalue())
+                self.assertNotIn('WAIT', self.output.getvalue())
+                self.assertEqual(self.receipt()['tests'], 'failed')
+
+    def timed_run(self, code):
+        start = time.monotonic()
+        with mock.patch.object(verify, 'GRACE', .3):
+            result = verify.run_test([sys.executable, '-c', code], self.checkout, 5)
+        return result, time.monotonic() - start
+
+    def test_a_test_ignoring_term_past_the_output_cap_is_stopped_within_the_grace(self):
+        # The orphan keeps the pipe open well past the grace; the verifier must not wait for it.
+        code = ('import signal, sys, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
+                'sys.stdout.write("a" * 70000)\nsys.stdout.flush()\ntime.sleep(3)\n')
+        (passed, _, reason), elapsed = self.timed_run(code)
+        self.assertFalse(passed)
+        self.assertEqual(reason, 'limit')
+        self.assertLess(elapsed, 2.5)
+
+    def test_a_descendant_holding_the_pipe_does_not_hang_the_verifier(self):
+        code = ('import subprocess, sys\nsubprocess.Popen([sys.executable, "-c", "import time; time.sleep(3)"],'
+                ' start_new_session=True)\nprint("parent done")\n')
+        (passed, output, reason), elapsed = self.timed_run(code)
+        self.assertTrue(passed, output)
+        self.assertEqual(reason, '0')
+        self.assertIn('parent done', output)
+        self.assertLess(elapsed, 2.5)
+
+    def test_only_the_trusted_wrapper_with_valid_options_is_unwrapped(self):
+        tail = ['--', sys.executable, '-c', 'pass']
+        trusted = [sys.executable, '-I', str(SCRIPTS / 'heavy_run.py'), 'run']
+        self.assertEqual(verify.unwrap(trusted + ['--label', 'ok', '--max-minutes', '2.5'] + tail, self.checkout),
+                         tail[1:])
+        lookalike = self.root / 'heavy_run.py'
+        lookalike.write_text('print("not the wrapper")\n')
+        refused = [[sys.executable, '-I', str(lookalike), 'run'] + tail,
+                   [sys.executable, 'heavy_run.py', 'run'] + tail,
+                   [str(SCRIPTS / 'heavy_run.py'), 'run'] + tail]
+        for option, value in (('--label', 'bad/label'), ('--label', 'x' * 41), ('--max-minutes', 'nan'),
+                              ('--max-minutes', '0'), ('--max-minutes', 'soon'), ('--pass-env', 'FNL_STATE_DIR'),
+                              ('--pass-env', 'lower')):
+            refused.append(trusted + [option, value] + tail)
+        for argv in refused:
+            with self.subTest(argv=argv[1:4]):
+                self.assertIsNone(verify.unwrap(argv, self.checkout))
+                self.output = io.StringIO()
+                self.brief['tests'] = [argv]
+                passed, _ = self.run_verify()
+                self.assertFalse(passed)
+                self.assertIn('Test is not a heavy_run.py launch form; refused', self.output.getvalue())
+
+    def test_a_refused_replacement_brief_leaves_no_earlier_receipt(self):
+        self.dispatch = self.start()
+        passed, _ = self.run_verify()
+        self.assertTrue(passed, self.output.getvalue())
+        self.assertEqual(self.receipt()['tests'], 'passed')
+        brief = self.root / 'brief.json'
+        brief.write_text(json.dumps({**self.brief, 'tests': [['sh', '-c', 'true']]}))
+        done = self.cli(SCRIPTS / 'verify_claim.py', '--brief', str(brief), '--base', self.base, '--head', self.head,
+                        '--ledger-id', self.dispatch, '--checkout', str(self.checkout))
+        self.assertEqual(done.returncode, 2)
+        self.assertFalse((self.home / '.finolabs/vibecode/state/verification' / (self.dispatch + '.json')).exists())
+        self.assertNotEqual(self.accept(self.dispatch).returncode, 0)
 
     def test_one_delegate_run_launches_each_brief_test_under_the_lock_and_the_ledger_accepts_it(self):
         held, log = self.root / 'held.py', self.root / 'launches.log'
