@@ -17,6 +17,7 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 - Usage metrics no longer list the removed skills; events recorded before keep their names and the dashboard still reads them.
 
 ### Changed
+- `/afk start` now checks for blockers, interviews you and summarizes covered and parked work before starting the lease. Say "start now" to skip unanswered questions.
 - `review-gate` asks the independent reviewer to trace each written acceptance criterion and specified edge case to proof and to flag any without it, accepting equivalent proof without a duplicate test (`reviewers.md` "Criteria trace"; advisory (agent judgment); no change to `merge_check.py` or the marker; [spec](docs/specs/vibe-coding-lessons.md) B2).
 - Routing and the existing review gate defer new orchestration layers without an observed improvement over the current simple route on the same outcome tied to an acceptance criterion (advisory, agent judgment).
 - Unit-tier tests stop with exit 125 when their process group exceeds the sampled `Unit test memory ceiling GB` (default 2 GiB) or its resident memory cannot be read. Mixed-case `unittest discover` uses the heavy tier.
@@ -32,10 +33,12 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 - `models.md` names Neon as Antigravity's general frontier model and Carbon for vision-grounded, UI and security work, says that `gpt-6.2-sol` codes below Sonnet 5.5 and above Hydrogen and is kept for quota and price, and records BenchLM's scores of 06/12/2026. The capability order for code stays Claude Code, then Codex, then Antigravity, as a default the assignment matrix overrides; the routing matrix cells are unchanged.
 - Example install names are synthetic (`claudealt`, `claudelite`, `codexalt`, `codexspare`) across the docs, references and tests; `check-references.py` refuses a tracked text file that names a listed real install, matching SHA-256 digests only, and reports the file and line without the word.
 - The plugin description states what loads at session start on Claude Code (about 2,400 tokens: 15 skill descriptions the model can call, 3 agent descriptions and the session-start note; 5 commands load only when typed) instead of a skill count, and a test computes the figure from the files (owner decision 05/12/2026).
+- A base merge that review carry proves changes nothing of the pull request counts toward no author family and needs no `ledger.py bind-head`, whoever made it and whatever its trailers name, so any session may sync a pull request's branch (`gh pr update-branch` or a local merge) without a dispatch of the author family. Any other merge counts for whoever made it, as before; with `--fallback-family` or for an author without write access every merge counts ([spec](docs/specs/review-carry.md) part I, owner decision 09/12/2026).
 - Review carry accepts a changelog conflict resolution that keeps both sides' entries and preserves the `Unreleased` lead. The pull request must leave the lead unchanged, and the merge must keep the base branch's lead intact.
 
 ### Added
 
+- Explicitly marked multi-unit mechanical batch briefs record plan acknowledgment before the pilot and its result and scale decision before fan-out. The existing `brief_check.py` step requires both fields for `Batch: mechanical` briefs. Ordinary handoffs are unchanged.
 - `ui-review-gate` now requires images of rendered web pages, app screens, slides, artifacts and data visualizations before giving a visual verdict. It checks the matching source and applies tiered anti-slop criteria, using a spec or moodboard when supplied. Missing or wrong images block the visual verdict. Existing measurements and merge enforcement are unchanged.
 - Design for review rounds ([spec](docs/specs/review-rounds.md), owner decisions 07/12/2026 and 08/12/2026): qualifying later rounds review the delta and its impact set at the Critical/High threshold, with a whole review otherwise and security NEEDS-VALIDATION always blocking. Both sides check exact earlier-finding ids. A stalled review stays visible without blocking a merge; spec only, the review gate is unchanged.
 - Design for one decision matrix ([spec](docs/specs/decision-matrix.md), owner decisions 07/12/2026): every choice of helper, model and effort is to come from one resolver and one per-user table, built with the user in `setup`; spec only, routing is unchanged.
@@ -46,6 +49,11 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 
 ### Fixed
 
+- Review routing now ignores verified base merges when determining authorship, even before the first review. The last head below those merges still needs a ledger binding, as it does for the independent merge check.
+
+- A review of a pull request written by two or more families can be recorded: `ledger.py start --author` repeats, once per author family, and the start checks the route `review_route.py` gives for all of them (a third family, or a qualifying higher model). `pick_query` keeps `author` (the first family) and adds `authors` only when there is more than one; `--author-model` ranks the author family whose model id it is. A single `--author` works as before.
+- Parallel slot accounting reads a dispatch ledger of up to 16 MiB. A ledger past 4 MiB, which an active coordinator reaches within weeks, made every family's slots `unknown`.
+- A session a coordinator opened for one task no longer skips routing: `coding-router` and `delegate` "Keep or hand off" now apply to every task in such a session, a single one included, before its first write, and to a new task a reused session receives by message, matching the session-start text (advisory, agent judgment; no hook or script change).
 - Routing drops a Claude install when a fresh reading shows its five-hour session pool below 10% remaining, even if weekly quota is still available. Another eligible install of the same family can still be selected.
 - The skills that name a missing companion skill give an install command with a release tag; the old one installed the development `main`.
 - The help map says that `/update` installs the official release by default and the development build only on request.

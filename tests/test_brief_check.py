@@ -22,6 +22,23 @@ class BriefCheckTest(unittest.TestCase):
         self.assertIn(('rule_1_heading', 1), brief_check.lint(self.brief().replace('## Task', 'Task')))
         self.assertIn('rule_1_environment', [e[0] for e in brief_check.lint(self.brief().replace('never print', 'print'))])
 
+    def test_mechanical_batch_requires_both_fields(self):
+        base = self.brief() + '\nBatch: mechanical\n'
+        marker_line = len(base.splitlines())
+        plan = 'Plan acknowledgment: Coordinator reviewed the steps.\n'
+        pilot = 'Pilot result and scale decision: Two units passed. Proceed with the rest.\n'
+        for fields, expected in (
+            (pilot, [('rule_b3_plan_acknowledgment', marker_line)]),
+            ('Plan acknowledgment: \t\n' + pilot, [('rule_b3_plan_acknowledgment', marker_line + 1)]),
+            (plan, [('rule_b3_pilot_and_scale', marker_line)]),
+            (plan + 'Pilot result and scale decision: \t\n', [('rule_b3_pilot_and_scale', marker_line + 2)]),
+            (plan + pilot, []),
+        ):
+            with self.subTest(expected=expected):
+                self.assertEqual(brief_check.lint(base + fields), expected)
+                self.assertEqual(self.check_file('brief.md', base + fields, ''),
+                                 (int(bool(expected)), [rule for rule, _ in expected]))
+
     def test_tests_to_run_names_one_level(self):
         why = '\nQuestion: does the agent update the page?\nCost: 1 USD\nStop: after one pass'
         for tests, accepted in (

@@ -223,6 +223,11 @@ class RunHygieneTest(unittest.TestCase):
                              'brief_check.py': ['handoff']}.items():
             self.assertIn([f'scripts/{name}', *[f'skills/{s}/scripts/{name}' for s in skills]], groups)
 
+    def test_brief_check_copies_match(self):
+        self.assertTrue((ROOT / 'scripts/brief_check.py').read_bytes()
+                        == (ROOT / 'skills/handoff/scripts/brief_check.py').read_bytes(),
+                        'brief_check.py copies differ')
+
     def test_touched_skill_documents_respect_setup_size_limits(self):
         # Apply the spec's limits to touched skill bodies, feature docs and new reference text.
         for relative in ('setup/SKILL.md', 'delegate/SKILL.md', 'handoff/SKILL.md', 'tidy/SKILL.md', 'checks/SKILL.md', 'setup/references/features/delegation.md',
