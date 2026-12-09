@@ -238,7 +238,7 @@ def preview(found, action, checks=None, receipt=None, light=frozenset()):
         print(plan['content'], end='')
         print(PREVIEW_NOTICE)
         names = [name for name, _ in checks]
-        print('Light (outside the heavy-job lock): ' + (', '.join(n for n in names if n in light) or 'none'))
+        print('Light (every check still takes the heavy-job lock): ' + (', '.join(n for n in names if n in light) or 'none'))
         print('Heavy (queue for the heavy-job lock): ' + (', '.join(n for n in names if n not in light) or 'none'))
         print(LIGHT_NOTICE)
     if plan['content'] is not None:

@@ -13,11 +13,9 @@ import json
 import os
 from pathlib import Path
 import re
-import selectors
 import signal
 import subprocess
 import sys
-import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -26,6 +24,7 @@ import record
 import run_env
 
 LIMIT = 65536
+HEAVY = Path(__file__).resolve().parent / "heavy_run.py"  # the heavy-job lock checks.py also launches through
 
 
 def relative(value):
@@ -103,47 +102,39 @@ def load_brief(path):
     return brief
 
 
-def run_test(argv, checkout, timeout):
-    """No shell; cap combined output and kill descendants on timeout or overflow."""
-    process = subprocess.Popen(argv, cwd=checkout, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+def run_test(argv, checkout, timeout, label="verify test"):
+    """Launch one test through heavy_run.py's machine-wide lock, in the form checks.py uses, with `timeout` seconds as
+    its maximum run time. No shell; past the combined output cap the test is stopped through the wrapper, which
+    forwards the signal to the test's process group and holds the lock until that group is gone."""
+    launch = [sys.executable, "-I", str(HEAVY), "run", "--label", label, "--max-minutes", repr(timeout / 60),
+              "--", *argv]
+    process = subprocess.Popen(launch, cwd=checkout, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                start_new_session=True, env=run_env.environment())
-    chunks, total, failed = [], 0, False
-    deadline = time.monotonic() + timeout
-    selector = selectors.DefaultSelector()
-    selector.register(process.stdout, selectors.EVENT_READ)
+    chunks, total, over = [], 0, False
     try:
-        while selector.get_map():
-            if time.monotonic() >= deadline:
-                failed = True
+        # Read to the end even past the cap, so neither the wrapper nor the test blocks on a full pipe.
+        while True:
+            chunk = os.read(process.stdout.fileno(), 4096)
+            if not chunk:
                 break
-            for key, _ in selector.select(min(.1, max(0, deadline - time.monotonic()))):
-                chunk = os.read(key.fileobj.fileno(), 4096)
-                if not chunk:
-                    selector.unregister(key.fileobj)
-                    continue
-                total += len(chunk)
-                if total > LIMIT:
-                    failed = True
-                    break
+            total += len(chunk)
+            if total > LIMIT and not over:
+                over = True
+                os.killpg(process.pid, signal.SIGTERM)
+            if not over:
                 chunks.append(chunk)
-            if failed:
-                break
-        # A child can close stdout and keep running: the deadline still applies.
-        if not failed:
-            try:
-                process.wait(timeout=max(.001, deadline - time.monotonic()))
-            except subprocess.TimeoutExpired:
-                failed = True
-    finally:
-        selector.close()
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        # A child can close stdout and keep running: the wrapper's maximum run time still applies.
         process.wait()
+    finally:
+        if process.poll() is None:
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            process.wait()
         process.stdout.close()
     output = b"".join(chunks).decode("utf-8", errors="replace")
-    return process.returncode == 0 and not failed, output, "limit" if failed else str(process.returncode)
+    return process.returncode == 0 and not over, output, "limit" if over else str(process.returncode)
 
 
 def ask(question, evidence, identifier, source, answers):
@@ -185,7 +176,7 @@ def verify(brief, base, head, dispatch, checkout, source, answers, timeout=300):
     outputs, tests_passed = [], True
     for index, argv in enumerate(brief["tests"], 1):
         try:
-            passed, output, code = run_test(argv, checkout, timeout)
+            passed, output, code = run_test(argv, checkout, timeout, f"verify test {index}")
         except OSError:
             passed, output, code = False, "Test executable unavailable", "unavailable"
         check(f"test {index}", passed, f"exit={code}")
