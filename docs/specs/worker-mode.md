@@ -1,6 +1,6 @@
 # Worker mode: a delegated run does its brief, the coordinator does the rest
 
-Status: accepted; owner decision 09/12/2026. Part A (the signal, quiet hooks, the brief rule, test receipts and the tier rule in the accept docs) lands with this spec. Part B (script refusals and skill lines) lands in a later pull request; this spec holds its text.
+Status: accepted; owner decision 09/12/2026. Part A (the signal, quiet hooks, the brief rules, the worker's own final verification, test receipts as its fallback and the tier rule in the accept docs) lands with this spec. Part B (script refusals and skill lines) lands in a later pull request; this spec holds its text.
 
 ## Why
 
@@ -10,7 +10,8 @@ A delegated worker should do only its brief's task; every gate, routing step, re
 
 - Delegated workers do only their brief's task. All coordination belongs to the coordinator.
 - Enforce this in code wherever possible: a signal the plugin's own scripts read, quiet hooks in a worker, and refusals in coordinator-only scripts. Skill text is advisory where no script enforces it.
-- The final rerun at accept is the duplicate to remove: a passing test receipt written by `heavy_run.py` for the dispatch, at the accepted head, counts as the verification evidence.
+- The final rerun at accept is the duplicate to remove. Testing happens once per layer (`docs/specs/release-0.4.0.md` F2): the worker's own run and its receipt are the acceptance evidence, and the coordinator does not rerun.
+- Primary and fallback (owner's coordinator, 09/12/2026): the worker runs `verify_claim.py` as its last step (A3a), and that receipt is the evidence. The `heavy_run.py` test receipt (A4) is the fallback for runs where that last step could not write.
 - No new denying hook.
 
 ## A1. The signal
@@ -43,7 +44,19 @@ Antigravity session start is out of scope.
 
 The brief template's "Constraints" carries: "A delegated run does not run `merge_check.py`, `gh pr` or post reviews; pushing and gates stay with the coordinator unless the brief says otherwise." `brief_check.py` requires it in "Constraints", as it requires the environment rule: a fixed text matched with whitespace collapsed, case and backticks ignored, from its start through "stay with the coordinator". A brief that is missing it is refused with `rule_1_worker`. A review brief says otherwise in its own task text (post your review with `post_review.py`) and keeps the line: the line's own "unless the brief says otherwise" covers it.
 
-## A4. Test receipts
+Second rule (owner's coordinator, 09/12/2026): an implementation brief's "Tests to run" ends with one `verify_claim.py` run, last, at the worker's final committed head, with the JSON brief path and the full base SHA the brief gives; the worker reports its exit and PASS/FAIL lines. `brief_check.py` refuses a brief whose "Tests to run" names no `verify_claim.py` with `rule_8_final_verify`, except an advice or review brief (the word in its title or file name, and not a rework) and a brief at `Level: 0`. A rework brief is an implementation brief.
+
+## A3a. The worker's own verification is the primary evidence
+
+The worker's last-step `verify_claim.py` writes the normal verification receipt for the dispatch and its final head through `record.py`. At accept, when the worker reports that run passed and the checkout's head has not moved, the coordinator reads the output and accepts; `ledger.py finish --outcome accepted` already refuses without a passing receipt for the checkout's current head (script-enforced), and nothing reruns.
+
+Why this path is primary: it closes the gap where the evidence already lives, with one receipt format and one gate in `ledger.py finish`, and the worker that ran the tests already holds the JSON brief, the base and its own head. Coordinators kept running `verify_claim.py` after a worker only because briefs did not ask the worker to, and assembling a valid run afterwards (a full base SHA, the JSON brief, the requests file) was fiddly.
+
+Shared sandbox: a wrapped worker cannot write that receipt. The policy makes the data root's `logs/`, `state/review-posting` and the heavy-job lock folder writable, not `state/verification` (`sandbox_policy.py`), and this spec does not widen it. The worker's `verify_claim.py` then exits 2 (receipt storage refused), and the coordinator runs `verify_claim.py` itself.
+
+## A4. Test receipts (fallback)
+
+The `heavy_run.py` test receipt serves only where the worker's final `verify_claim.py` did not write a receipt: no JSON brief was given, the receipt storage refused it, or the run stopped before its last step. Then the coordinator runs `verify_claim.py`, which counts this receipt instead of a rerun when the conditions below hold. Under the shared sandbox this receipt cannot be written either, so the coordinator's run reruns the tests.
 
 ### What `heavy_run.py` writes
 
@@ -125,4 +138,4 @@ A hook that denies, for example, a Bash call to `gh pr` would need a new scoped 
 - `compact_nudge.py` and `update_check.py`: nothing printed in worker mode, exit 0.
 - `heavy_run.py`: the receipt's exact fields, owner-only and atomic; nothing written outside worker mode; a write failure leaves exit code and output unchanged.
 - `verify_claim.py`: a matching receipt accepted without a rerun; a rerun for a moved head, a dirty tree, a failed run, a missing module, another dispatch, no open start record and a receipt not written by `heavy_run.py`.
-- `brief_check.py`: a brief without the worker rule is refused; the template passes.
+- `brief_check.py`: a brief without the worker rule is refused; an implementation brief without a final `verify_claim.py` step is refused, and advice, review and level 0 briefs are not; the template passes.
