@@ -65,6 +65,10 @@ Settled answers to open questions Q1 to Q9.
 34. **Mechanical level 5** (owner, 08/12/2026). At level 5 the `mechanical` row borrows only the level-4 cell's models and efforts. Install eligibility (an install's `levels`) is checked against the real requested level 5, as today's `run_choice.py` does, for every candidate, explicit cells included. A legacy section whose level-5 `mechanical` answer differs from its level-4 answer in a way the four-level schema cannot represent (a pin that changes at level 5, or an install that covers level 5 but not level 4) is reported `not converted: mechanical level 5` (part J2) and keeps the legacy reader. Changes parts E1 and J2.
 35. **The `plan` holder keeps its line's levels** (owner, 08/12/2026). Conversion puts the `plan` role holder first among the eligible candidates of the `plan` row, at the levels its line covers, as today's code does; only review role holders are widened across levels (decision B14). Changes part J2.
 
+## B2. Owner decisions (09/12/2026)
+
+36. **A review dispatch names its kind** (owner, 09/12/2026). `ledger.py start --kind review` requires `--review-kind` (`code`, `security`, `docs`, `ui` or `both`) and refuses without it, where it used to default to `code`. The ledger data of 25/11 to 09/12/2026 held 218 review dispatches with no kind recorded, so reviews of other kinds could not be told apart from code reviews. Every other start kind is unchanged.
+
 ## C. Inventory: every place that decides or states a helper, model or effort
 
 Searched: `skills/`, `scripts/`, `agents/`, `hooks/`, `docs/`, `rules/`, `.github/`, the three plugin manifests and the two catalogs (07/12/2026, at `d3aee94a`; rows 39 to 49 added at `be23abf4` after the design review). The manifests and catalogs state no model or effort order; the Codex manifest states the host-small-only judge rule (row 29). Copies kept identical by the CI copy groups (`.github/workflows/validate.yml`, step "Copies of shared skill files match"; `tests/test_shared_copies.py`) count as one place.

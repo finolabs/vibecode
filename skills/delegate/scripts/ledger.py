@@ -261,7 +261,7 @@ def review_pick(args, family, runner):
     import quota_probe
     import review_route
     import route_pick
-    requested = args.review_kind or "code"
+    requested = args.review_kind
     kinds = ("code", "security") if requested == "both" else (requested,)
     text = route_pick.host_text()
     lines = route_pick.quota_lines()
@@ -313,6 +313,8 @@ def pick_fields(args):
             sys.exit("ledger: refused: a review requires --author")
         if args.work_type:
             sys.exit("ledger: refused: --work-type does not apply to reviews")
+        if not args.review_kind:
+            sys.exit("ledger: refused: a review requires --review-kind (code, security, docs, ui or both)")
     elif args.review_kind:
         sys.exit("ledger: refused: --review-kind requires --kind review")
     family = "claude" if args.agent in ("claude-session", "subagent") else args.agent
@@ -327,7 +329,7 @@ def pick_fields(args):
         import route_pick
         if args.kind == "review":
             result = review_pick(args, family, runner)
-            query.update(kind=result.kind, review_kind=args.review_kind or "code")
+            query.update(kind=result.kind, review_kind=args.review_kind)
         else:
             authors = author if len(args.author) == 1 else args.author or None
             result = route_pick.answer(args.work_type, args.level, author=authors, dispatcher=args.coordinator,
@@ -2343,7 +2345,7 @@ def build_parser():
                    help="the route_pick.py --kind this dispatch was routed with; default implement for --kind implement, "
                         "advisor for advise and committee, code-review for review")
     s.add_argument("--review-kind", choices=("code", "security", "docs", "ui", "both"),
-                   help="the review requested, before routing fallbacks; defaults to code for a review")
+                   help="the review requested, before routing fallbacks; required for a review")
     s.add_argument("--author", choices=FAMILIES, action="append",
                    help="an author family used for routing, repeated once per family that wrote the change; "
                         "required on review and base-merge starts")
