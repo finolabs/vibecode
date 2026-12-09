@@ -1,5 +1,5 @@
 """Which earlier heads a review may name: those followed only by base merges that change nothing of the pull request
-(docs/specs/review-carry.md). `merge_check.py` is the only caller; any doubt ends the walk, so the review does not carry.
+(docs/specs/review-carry.md). Routing and the merge check also use the walk for authorship. Any doubt leaves a merge counted.
 
 Reads git objects only, with fixed argv and no shell, in a temporary bare repository that borrows the clone's objects:
 no repository or user configuration, hook, attribute, merge driver, replace ref or graft takes part. Fetches nothing.

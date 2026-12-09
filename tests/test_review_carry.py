@@ -489,10 +489,10 @@ class AuthorTest(Repository):
     def data(self):
         return dict(pr(), headRefOid=self.git("rev-parse", "work"), baseRefOid=self.git("rev-parse", "main"))
 
-    def families(self, *binds, walk=True):
+    def families(self, *binds, walk=True, data=None):
         """`independent_families` over the synthetic clone and ledger; `walk` False is a run with no carry walk (the
         fallback, an author without write access)."""
-        data = self.data()
+        data = self.data() if data is None else data
         with patch.object(Path, "cwd", return_value=self.repo), \
                 patch.object(review_route, "read_ledger", return_value="\n".join([*self.binds, *binds])):
             return mc.independent_families(data, carry=(lambda: mc.carry_heads(data)) if walk else None)
@@ -500,6 +500,44 @@ class AuthorTest(Repository):
     def authors(self, *binds, walk=True):
         found = self.families(*binds, walk=walk)
         return found and found["authors"]
+
+    def routing_authors(self, *binds):
+        data = self.data()
+        return review_route.author_families(self.repo, "\n".join([*self.binds, *binds]),
+                                            base=data["baseRefOid"], head=data["headRefOid"])
+
+    def test_first_review_routes_after_an_unbound_base_merge(self):
+        from tests.test_review_route import host
+
+        self.commit({"other.py": "changed\n"}, "main")
+        head = self.merge(message="Merge main")
+        data = dict(self.data(), comments=[], reviews=[])
+        evidence = self.families(data=data)
+        self.assertEqual(evidence["authors"], ("codex",))
+        self.assertEqual(evidence["reviews"], {})
+        self.assertEqual(self.routing_authors(), ("codex",))
+        self.assertEqual(self.routing_authors(self.bind(head, "claude")), ("codex",))
+        rows = review_route.route(self.routing_authors(), host(present=("claude", "codex")), [])
+        self.assertEqual([row[0] for row in rows], ["claude", "claude"])
+
+    def test_first_review_rejects_doubtful_bindings_even_on_verified_merges(self):
+        self.commit({"other.py": "changed\n"}, "main")
+        head = self.merge(message="Merge main")
+        doubtful = json.dumps(dict(json.loads(self.bind(head, "claude")), ts="unknown"))
+        with self.assertRaisesRegex(ValueError, "unverified ledger author"):
+            self.routing_authors(doubtful)
+        self.assertIsNone(self.families(doubtful))
+
+    def test_first_review_refuses_an_unbound_non_exempt_head(self):
+        self.commit({"other.py": "changed\n"}, "main")
+        self.merge({"extra.py": "new\n"}, message="Merge main with an extra edit")
+        with self.assertRaisesRegex(ValueError, "unverified ledger author"):
+            self.routing_authors()
+        self.assertIsNone(self.families())
+        self.commit({"extra.py": "edited\n"}, message=f"Change\n\n{CODEX}")
+        with self.assertRaisesRegex(ValueError, "unverified ledger author"):
+            self.routing_authors()
+        self.assertIsNone(self.families())
 
     def test_a_clean_base_merge_by_another_family_adds_none_and_needs_no_binding(self):
         self.commit({"other.py": "changed\n"}, "main")

@@ -50,9 +50,8 @@ A `PreToolUse` hook on the `Bash` tool, in its own group of the Claude Code mani
 
 ### Launch
 
-- The script is named by an absolute path under the plugin root, `"${CLAUDE_PLUGIN_ROOT}/scripts/run_name_gate.py"`, quoted, as the neighbouring gates name theirs (`.claude-plugin/hooks.json`, the auto gate and away gate entries); never by a relative path, which the host would resolve from the session's working folder.
-- The interpreter is never looked up through `PATH`, which project settings can change. The command tries a fixed list of absolute paths in order (`/opt/homebrew/bin/python3`, `/usr/local/bin/python3`, then `/usr/bin/python3`, the last on macOS only when the Command Line Tools are installed, so the system stub never prompts) and runs the first executable one with `-I`. If none is found the hook does not run, which is no decision.
-- The hook uses the host's exec form (an argument array, no shell) where the supported Claude Code version accepts it; otherwise the shell form the neighbouring hooks use, with every expansion quoted, stderr sent to `/dev/null` and `exit 0`.
+- Use the shared [hook launch boundary](hook-launch-boundary.md). Pass the plugin-root path to `scripts/run_name_gate.py` as a separate argument. The launcher selects an isolated Python from the fixed absolute interpreter list.
+- Set `onFailure` to `continue`. Include Monitor in the matcher to preserve the native tool name and return no decision unless the input names Bash. Enable the gate only on hosts with this launch boundary.
 - At start the script checks that its own real path lies inside the real path of `CLAUDE_PLUGIN_ROOT`; otherwise it exits with no decision.
 
 ### When it denies

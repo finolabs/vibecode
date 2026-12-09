@@ -38,32 +38,59 @@ LINE = re.compile(r'^(?:- )?Heavy-job gate:.*$')
 def hook_command():
     """The hook command for this installed copy; the folder must be owner-checked and outside any git work tree."""
     root = Path(os.path.abspath(__file__)).parents[3]  # not resolved: a symlinked folder must be seen
+    if any(placeholder in str(root) for placeholder in
+           ('${CLAUDE_PROJECT_DIR}', '${CLAUDE_PLUGIN_ROOT}', '${CLAUDE_PLUGIN_DATA}')):
+        raise Refusal('install path contains a host path placeholder')
     try:
         with dr.relocated_folder(root / 'scripts') as folder:
-            info = os.stat(HOOK, dir_fd=folder, follow_symlinks=False)
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
-                raise Refusal('the gate script is not a private regular file')
+            for name in ('launch_hook.sh', HOOK):
+                info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+                    raise Refusal('the gate script is not a private regular file')
+                if name == 'launch_hook.sh' and not info.st_mode & stat.S_IXUSR:
+                    raise Refusal('the hook launcher must be executable')
     except FileNotFoundError:
         raise Refusal('install the whole finolabs-vibecode plugin') from None
     except ValueError as error:
         if isinstance(error, Refusal):
             raise
         raise Refusal('plugin folder is unsafe or inside a git work tree; use the installed copy of the plugin') from None
-    quoted = shlex.quote(str(root / 'scripts' / HOOK))
-    # A missing script (an older plugin copy removed after an update) allows: the command always exits 0.
-    return f'[ -f {quoted} ] && python3 -I {quoted}; exit 0'
+    return handler(root / 'scripts' / HOOK)
+
+
+def handler(script):
+    return {'type': 'command', 'command': str(script.with_name('launch_hook.sh')),
+            'args': [str(script)],
+            'onFailure': 'continue', 'timeout': 5}
 
 
 def group(command):
-    return {'matcher': 'Bash', 'hooks': [{'type': 'command', 'command': command, 'timeout': 5}]}
+    return {'matcher': 'Bash|Monitor', 'hooks': [command]}
 
 
 def ours(entry):
-    """True for a hook group that runs only this gate, from any installed copy."""
-    if not isinstance(entry, dict) or not isinstance(entry.get('hooks'), list) or not entry['hooks']:
+    """Recognize our generated group in either format, including a removed installation."""
+    if not isinstance(entry, dict) or not isinstance(entry.get('hooks'), list) or len(entry['hooks']) != 1:
         return False
-    return all(isinstance(hook, dict) and isinstance(hook.get('command'), str)
-               and ('/scripts/' + HOOK) in hook['command'] for hook in entry['hooks'])
+    hook = entry['hooks'][0]
+    if not isinstance(hook, dict) or hook.get('type') != 'command':
+        return False
+    args = hook.get('args')
+    if isinstance(args, list) and len(args) == 1:
+        script = args[0]
+        return (isinstance(script, str) and os.path.isabs(script) and script.endswith('/scripts/' + HOOK)
+                and entry == group(handler(Path(script))))
+    command = hook.get('command')
+    if args is not None or entry.get('matcher') != 'Bash' or not isinstance(command, str):
+        return False
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+    if len(words) < 3 or not os.path.isabs(words[2]) or not words[2].endswith('/scripts/' + HOOK):
+        return False
+    script = shlex.quote(words[2])
+    return command == f'[ -f {script} ] && python3 -I {script}; exit 0'
 
 
 def settings_change(raw, command):

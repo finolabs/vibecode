@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 from types import SimpleNamespace
+from tests.hook_fixture import target
 import unittest
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from unittest import mock
@@ -554,15 +555,19 @@ class QuotaTest(unittest.TestCase):
             for event, entries in hooks.items():
                 for entry in entries:
                     for hook in entry["hooks"]:
-                        command = hook["command"]
-                        seen.add(command.split("/scripts/")[1].split(".py")[0])
-                        command = command.replace("python3 -I ", shlex.join([sys.executable, "-I", "-c", boot]) + " ")
+                        seen.add(target(hook).split("/scripts/")[1].split(".py")[0])
+                        python = [sys.executable, "-I", "-c", boot]
+                        if "args" in hook:
+                            script, *args = hook["args"]
+                            command = [*python, script.replace("${CLAUDE_PLUGIN_ROOT}", str(ROOT)), *args]
+                        else:
+                            command = ["sh", "-c", hook["command"].replace("python3 -I ", shlex.join(python) + " ")]
                         env = {"PATH": os.defpath, "CLAUDE_PLUGIN_ROOT": str(ROOT), "PLUGIN_ROOT": str(ROOT),
                                "FNL_METRICS": "off", "FNL_UPDATE_CHECK": "off"}
                         payload = json.dumps({"hook_event_name": event, "error": "rate_limit", "tool_name": "Write",
                                               "cwd": str(self.base), "session_id": "hook-test"})
                         with self.subTest(manifest=manifest.name, event=event):
-                            result = subprocess.run(["sh", "-c", command], input=payload, env=env, text=True, capture_output=True, timeout=10)
+                            result = subprocess.run(command, input=payload, env=env, text=True, capture_output=True, timeout=10)
                             self.assertEqual(result.returncode, 0)
                             self.assertNotIn("SPAWN", result.stdout)
                             self.assertNotIn("RUN", result.stdout)

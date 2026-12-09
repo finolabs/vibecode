@@ -72,8 +72,8 @@ class PlatformMessageTests(unittest.TestCase):
                 self.assertNotIn("ModuleNotFoundError", result.stderr)
                 self.assertNotIn("During handling of the above exception", result.stderr)
 
-    def test_hook_commands_end_with_exit_zero(self):
-        for manifest in (".claude-plugin/hooks.json", ".codex-plugin/hooks.json"):
+    def test_shell_only_hook_commands_end_with_exit_zero(self):
+        for manifest in (".codex-plugin/hooks.json",):
             data = json.loads((ROOT / manifest).read_text(encoding="utf-8"))
             commands = [
                 hook["command"]
