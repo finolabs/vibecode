@@ -20,8 +20,10 @@ SCRIPTS = ROOT / 'skills' / 'delegate' / 'scripts'
 sys.path.insert(0, str(SCRIPTS))
 import heavy_run as heavy
 
+HEAVY_COMMAND = heavy.heavy_command
 
-class HeavyRunTest(unittest.TestCase):
+
+class HeavyRunBase(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -44,6 +46,11 @@ class HeavyRunTest(unittest.TestCase):
         window = mock.patch.dict(heavy.DEFAULTS, {'memory_window_seconds': 0.01})
         window.start()
         self.addCleanup(window.stop)
+        # The cases below test the exclusive path; LightSlotTest drives the light path and the real classification.
+        self.classify = lambda argv: True
+        classify = mock.patch.object(heavy, 'heavy_command', lambda argv: self.classify(argv))
+        classify.start()
+        self.addCleanup(classify.stop)
 
     def run_cli(self, *argv, poll='0.02'):
         out, err = io.StringIO(), io.StringIO()
@@ -54,13 +61,14 @@ class HeavyRunTest(unittest.TestCase):
     def lock_path(self):
         return self.root / 'heavy.lock'
 
-    def spawn(self, *cli, wait_held=True, cwd=None, extra_env=None):
+    def spawn(self, *cli, wait_held=True, cwd=None, extra_env=None, light=False):
         """A real second process running the wrapper, as another repository's agent would."""
         pre = ('import sys, pwd, types; sys.path.insert(0, %r); '
                'pwd.getpwuid = lambda uid: types.SimpleNamespace(pw_dir=%r); import heavy_run as h; '
                'h.read_load = lambda: 1.0; h.read_free_gb = lambda: 8.0; h.read_pressure = lambda: "normal"; '
                'h.read_swapout_bytes = lambda: 0; h.DEFAULTS["memory_window_seconds"] = 0.01; '
-               % (str(SCRIPTS), str(self.home)))
+               'h.heavy_command = lambda argv: %r; '
+               % (str(SCRIPTS), str(self.home), not light))
         code = pre + 'sys.exit(h.main(%r))' % (['--poll', '0.02', *cli],)
         child = subprocess.Popen([sys.executable, '-c', code], cwd=cwd, env={'PATH': os.environ['PATH'], **(extra_env or {})})
         self.addCleanup(self.stop, child)
@@ -80,6 +88,8 @@ class HeavyRunTest(unittest.TestCase):
             child.kill()
         child.wait()
 
+
+class HeavyRunTest(HeavyRunBase):
     def test_runs_the_command_and_returns_its_exit_status(self):
         self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'raise SystemExit(7)')[0], 7)
         self.assertEqual(heavy.lock_state(), 'free')
@@ -636,6 +646,204 @@ class HeavyRunTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {'FNL_TEST_SECRET': 'do-not-print'}):
             out = self.run_cli('status')
         self.assertNotIn('FNL_TEST_SECRET', ''.join(out[1:]))
+
+
+class LightSlotTest(HeavyRunBase):
+    """Light runs share slots; held locks are fakes the test process takes itself, readings are injected."""
+
+    def setUp(self):
+        super().setUp()
+        self.classify = lambda argv: False
+        self.held = []
+
+    def take(self, name, mode):
+        import fcntl
+        fd = os.open(self.root / name, os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(fd, mode | fcntl.LOCK_NB)
+        self.held.append(fd)
+        self.addCleanup(lambda: self.held.count(fd) and os.close(fd))
+        return fd
+
+    def drop(self, fd):
+        self.held.remove(fd)
+        os.close(fd)
+
+    def light(self, wait='0.1'):
+        return self.run_cli('run', '--wait-seconds', wait, '--', sys.executable, '-c', 'pass')
+
+    def test_light_runs_share_slots_up_to_the_limit_and_the_next_waits(self):
+        import fcntl
+        self.take('heavy.lock', fcntl.LOCK_SH)
+        first = self.take('light-1.lock', fcntl.LOCK_EX)
+        self.assertEqual(self.light()[0], 0)
+        self.take('light-2.lock', fcntl.LOCK_EX)
+        self.take('light-3.lock', fcntl.LOCK_EX)
+        code, _, err = self.light()
+        self.assertEqual(code, 75)
+        self.assertTrue(err.startswith('no test ran: all 3 light slots are in use'), err)
+        self.drop(first)
+        self.assertEqual(self.light()[0], 0)
+
+    def test_light_run_waits_for_light_load_memory_and_any_heavy_job(self):
+        import fcntl
+        for setting, value, reason in (('load', 15.5, 'load 15.5 is above 15.0'), ('load', None, 'load is unreadable'),
+                                       ('pressure', 'critical', 'memory pressure is critical')):
+            with self.subTest(reason=reason):
+                setattr(self, setting, value)
+                code, _, err = self.light()
+                self.assertEqual(code, 75)
+                self.assertTrue(err.startswith('no test ran: ' + reason), err)
+                self.load, self.pressure = 1.0, 'normal'
+        self.load = 15.0
+        self.assertEqual(self.light()[0], 0)  # equality is allowed
+        for name, reason in (('heavy.lock', 'another heavy job holds the lock'),
+                             ('heavy-intent.lock', 'a heavy job is waiting for the lock')):
+            with self.subTest(reason=reason):
+                fd = self.take(name, fcntl.LOCK_EX)
+                code, _, err = self.light()
+                self.assertEqual(code, 75)
+                self.assertTrue(err.startswith('no test ran: ' + reason), err)
+                self.drop(fd)
+        self.assertEqual(self.light()[0], 0)
+
+    def test_heavy_run_waits_for_light_slots_and_their_orphans(self):
+        import fcntl
+        self.classify = lambda argv: True
+        shared = self.take('heavy.lock', fcntl.LOCK_SH)
+        code, _, err = self.light()
+        self.assertEqual(code, 75)
+        self.assertTrue(err.startswith('no test ran: light runs still hold their slots'), err)
+        self.drop(shared)
+        worker = subprocess.Popen(['sleep', '30'], start_new_session=True)
+        self.addCleanup(self.stop, worker)
+        now = int(time.time())
+        slot = self.root / 'light-2.lock'
+        slot.write_text(json.dumps({'v': 1, 'pid': os.getpid(), 'child': worker.pid, 'started': now,
+                                    'deadline': now + 60, 'label': 'orphan'}) + '\n')
+        slot.chmod(0o600)
+        code, _, err = self.light()
+        self.assertEqual(code, 75)
+        self.assertTrue(err.startswith('no test ran: a light run started by a stopped wrapper'), err)
+        self.stop(worker)
+        self.assertEqual(self.light()[0], 0)
+
+    def test_light_run_waits_while_a_heavy_orphan_runs_and_skips_its_own_orphaned_slot(self):
+        worker = subprocess.Popen(['sleep', '30'], start_new_session=True)
+        self.addCleanup(self.stop, worker)
+        now = int(time.time())
+        orphan = json.dumps({'v': 1, 'pid': os.getpid(), 'child': worker.pid, 'started': now,
+                             'deadline': now + 60, 'label': 'orphan'}) + '\n'
+        self.lock_path().write_text(orphan)
+        self.lock_path().chmod(0o600)
+        code, _, err = self.light()
+        self.assertEqual(code, 75)
+        self.assertTrue(err.startswith('no test ran: a heavy job started by a stopped wrapper'), err)
+        self.lock_path().write_text('')
+        for index in (1, 2, 3):
+            path = self.root / ('light-%d.lock' % index)
+            path.write_text(orphan)
+            path.chmod(0o600)
+        code, _, err = self.light()
+        self.assertTrue(err.startswith('no test ran: all 3 light slots are in use'), err)
+        (self.root / 'light-3.lock').write_text('')
+        self.assertEqual(self.light()[0], 0)
+
+    def test_a_waiting_heavy_job_blocks_new_light_runs_then_starts_alone_after_they_drain(self):
+        import fcntl
+        shared = self.take('heavy.lock', fcntl.LOCK_SH)
+        waiter = self.spawn('run', '--wait-seconds', '20', '--', sys.executable, '-c', 'pass', wait_held=False)
+        for _ in range(250):
+            if heavy.lock_state(heavy.INTENT_NAME) == 'held':
+                break
+            time.sleep(0.02)
+        self.assertEqual(heavy.lock_state(heavy.INTENT_NAME), 'held')
+        code, _, err = self.light()
+        self.assertEqual(code, 75)
+        self.assertTrue(err.startswith('no test ran: a heavy job is waiting for the lock'), err)
+        self.assertIsNone(waiter.poll())
+        self.drop(shared)
+        self.assertEqual(waiter.wait(timeout=20), 0)
+        self.assertEqual(heavy.lock_state(heavy.INTENT_NAME), 'free')
+
+    def test_light_run_records_itself_in_its_slot_and_its_child_keeps_both_locks(self):
+        seen = {}
+        child = mock.Mock(pid=4242)
+
+        def poll():
+            seen['lock'] = self.lock_path().read_bytes()
+            seen['slot'] = (self.root / 'light-1.lock').read_bytes()
+            return 0
+
+        child.poll.side_effect = poll
+        with mock.patch.object(heavy.subprocess, 'Popen', return_value=child) as start, \
+                mock.patch.object(heavy, 'group_alive', return_value=False), mock.patch.object(heavy.signal, 'signal'):
+            self.assertEqual(self.run_cli('run', '--label', 'lighty', '--', 'python3', '-m', 'unittest', 'tests.x')[0], 0)
+        self.assertEqual(len(start.call_args.kwargs['pass_fds']), 2)
+        self.assertEqual(seen['lock'], b'')
+        self.assertEqual(json.loads(seen['slot'])['label'], 'lighty')
+        self.assertEqual((self.root / 'light-1.lock').read_bytes(), b'')
+
+    def test_refused_slot_files_fall_back_to_the_exclusive_lock(self):
+        import fcntl
+        (self.root / 'light-2.lock').symlink_to(self.root / 'elsewhere')
+        shared = self.take('heavy.lock', fcntl.LOCK_SH)
+        code, _, err = self.light()
+        self.assertEqual(code, 75)
+        self.assertIn('light slots unavailable', err)
+        self.assertIn('no test ran: light runs still hold their slots', err)
+        self.drop(shared)
+        self.assertEqual(self.light()[0], 0)
+
+    def test_light_limits_come_from_the_host_config_and_bad_values_fall_back(self):
+        config = self.root / 'host.md'
+        config.write_text('## Heavy jobs\n- Light slots: 2\n- Light load: 5.5\n')
+        config.chmod(0o600)
+        self.assertEqual((heavy.limits()['light_slots'], heavy.limits()['light_load']), (2, 5.5))
+        for slots, load in (('7', '0'), ('2.5', '-1'), ('0', 'many'), ('x', '300')):
+            with self.subTest(slots=slots, load=load):
+                config.write_text('## Heavy jobs\n- Light slots: %s\n- Light load: %s\n' % (slots, load))
+                self.assertEqual((heavy.limits()['light_slots'], heavy.limits()['light_load']), (3, 15.0))
+        config.write_text('## Heavy jobs\n- Light slots: 1\n- Light load: 5\n')
+        import fcntl
+        self.take('light-1.lock', fcntl.LOCK_EX)
+        self.assertTrue(self.light()[2].startswith('no test ran: all 1 light slots are in use'))
+        self.load = 6.0
+        self.assertTrue(self.light()[2].startswith('no test ran: load 6.0 is above 5.0'))
+
+    def test_classification_uses_the_gate_patterns_else_the_built_in_list(self):
+        with mock.patch.object(heavy, 'heavy_command', HEAVY_COMMAND):
+            for argv, expected in ((['python3', '-m', 'unittest', 'tests.a', 'tests.b'], False),
+                                   (['python3', '-m', 'unittest'], True),
+                                   (['python3', '-m', 'unittest', 'discover'], True),
+                                   (['python3', '-m', 'unittest', 'tests.a', 'tests.b', 'tests.c'], True),
+                                   (['docker', 'compose', 'up'], True), (['/usr/bin/playwright', 'test'], True),
+                                   (['make', 'e2e'], False)):
+                self.assertEqual(heavy.heavy_command(argv), expected, argv)
+            config = self.root / 'host.md'
+            config.write_text('## Heavy jobs\n- Heavy command: make e2e\n')
+            config.chmod(0o600)
+            self.assertTrue(heavy.heavy_command(['make', 'e2e', '--fast']))
+            self.assertFalse(heavy.heavy_command(['docker', 'compose', 'up']))  # patterns replace the built-in list
+            config.write_text('## Heavy jobs\n- Heavy command: "unclosed\n')
+            self.assertTrue(heavy.heavy_command(['docker', 'compose', 'up']))
+
+    def test_status_shows_light_slots_and_a_waiting_heavy_job(self):
+        import fcntl
+        text = self.run_cli('status')[1]
+        self.assertIn('heavy lock: free\nlight slots: 0 of 3 in use\nheavy job waiting: no\n', text)
+        self.take('heavy.lock', fcntl.LOCK_SH)
+        slot = self.take('light-2.lock', fcntl.LOCK_EX)
+        now = int(time.time())
+        os.pwrite(slot, (json.dumps({'v': 1, 'pid': os.getpid(), 'child': None, 'started': now, 'deadline': now + 60,
+                                     'label': 'beta', 'repo_name': 'demo', 'dispatch': 'd-1', 'exe': 'python3'}) + '\n').encode(), 0)
+        self.take('heavy-intent.lock', fcntl.LOCK_EX)
+        with mock.patch.object(heavy, 'process_age', return_value=0):
+            text = self.run_cli('status')[1]
+        self.assertIn('heavy lock: free\nlight slots: 1 of 3 in use\nlight slot 2:\n  label: beta\n', text)
+        for part in ('repo: demo', 'dispatch: d-1', 'command: python3', 'heavy job waiting: yes'):
+            self.assertIn(part, text)
+        self.assertNotIn(str(self.home), text)
+
 
 
 def vm_text(free, inactive, speculative, file_backed=None, purgeable=None):
