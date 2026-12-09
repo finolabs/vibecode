@@ -53,6 +53,10 @@ Private HOME is an open owner decision and is not offered or created in this pac
 
 - Rework limit: 2
 - Fix-now cap: 5
+- Review test modules: 4
+- PR size limit: 1500
+
+`Review test modules` caps the test modules one review runs, through `heavy_run.py` and at most two per command; absent means 4. `PR size limit` is the changed-line count above which a unit's pull request is split by pillar, not by task (`commit-messages` "Branches"); absent means 1500. Both are advisory (agent judgment).
 
 How many rework rounds `review-gate` runs before it hands the remaining findings to the owner: 2, 3 or 4; absent or invalid means 2. `/setup delegation` asks it with the roles. `ledger.py finish` refuses more rounds than this without a `--reason` (script-enforced); stopping at it is advisory (agent judgment).
 

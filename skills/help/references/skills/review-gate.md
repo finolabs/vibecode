@@ -2,7 +2,7 @@
 
 Typed by the user, or loaded by the agent when the task matches.
 
-**What it does.** Gates work on an independent code review: after each user story or increment, and before every pull request merges, where the reviews its changed files need are posted on the pull request: a code and a security review for code and instruction files, one docs review for a docs-only change, and a UI review beside them for UI files. Every finding gets a disposition, and every runtime fix gets a regression test.
+**What it does.** Gates work on an independent code review: after each user story or increment outside a draft pull request (inside a unit's draft a story passes only its own checks and tests, and the reviews run once when it leaves draft), and before every pull request merges, where the reviews its changed files need are posted on the pull request: a code and a security review for code and instruction files, one docs review for a docs-only change, and a UI review beside them for UI files. Every finding gets a disposition, and every runtime fix gets a regression test.
 
 **When to use it.** A story is committed, a pull request is about to merge, review findings arrive and need a disposition, or you are deciding whether a fix needs re-review.
 
@@ -10,6 +10,8 @@ Typed by the user, or loaded by the agent when the task matches.
 
 ## Tips
 
+- Reviews never run on a draft pull request: `review_route.py` routes none until it is marked ready, which happens when every task of the unit has landed.
+- A feature pull request leaves diagrams to the release's diagram pull request and records the drift instead, so it needs no UI review for a diagram.
 - The reviewer is a fresh context, preferably another model family; `review_route.py` picks it from local state.
 - Each review's second line names its family (`Reviewer: <family> model=<model>`), and its dispatch is finished `accepted` with `--head` and one `--review-url` per comment it posted: `merge_check.py --independent` counts a marker only when a dispatch of the family it names recorded that marker's own comment (same-family fallback markers too, inside and outside a lease), never the family routing would pick now.
 - A higher model may review a lower model of its own family: Opus a change Sonnet wrote, Fable or Mythos a change Opus wrote, Astra a change Sol wrote. A session then records its model with `ledger.py bind-head --model <model id>`. Reviews go to another family unless you give the review role to an install whose line pins the higher model, for example `claudealt: levels 1-5; models claude-fable-5-2 for code-review, security-review, levels 4-5; roles code-review, security-review` (`/setup delegation`); that install then keeps those reviews at those levels while it has quota. You can also ask for the higher model on one pull request. On Claude Code, Fable is used only for hard work (levels 4 and 5) and Mythos only for the hardest (level 5).
