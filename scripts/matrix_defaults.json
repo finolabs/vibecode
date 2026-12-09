@@ -52,7 +52,8 @@
     },
     "claude-fable-5-2": {
      "tier": "frontier",
-     "top": "xhigh"
+     "top": "xhigh",
+     "default_effort": "medium"
     },
     "claude-mythos-5-2": {
      "tier": "frontier",
@@ -111,7 +112,8 @@
     },
     "gpt-6.2-astra": {
      "tier": "frontier",
-     "top": "xhigh"
+     "top": "xhigh",
+     "default_effort": "medium"
     }
    },
    "ladder": [
@@ -300,7 +302,7 @@
     ],
     [
      "gpt-6.2-astra",
-     "high"
+     "medium"
     ]
    ],
    "antigravity": [
@@ -341,12 +343,12 @@
      "medium"
     ],
     [
-     "claude-opus-5-5",
+     "claude-fable-5-2",
      "medium"
     ],
     [
-     "claude-opus-5-5",
-     "high"
+     "claude-fable-5-2",
+     "medium"
     ]
    ],
    "codex": [
@@ -368,7 +370,7 @@
     ],
     [
      "gpt-6.2-astra",
-     "high"
+     "medium"
     ]
    ],
    "antigravity": [
@@ -409,12 +411,12 @@
      "medium"
     ],
     [
-     "claude-opus-5-5",
+     "claude-fable-5-2",
      "medium"
     ],
     [
-     "claude-opus-5-5",
-     "high"
+     "claude-fable-5-2",
+     "medium"
     ]
    ],
    "codex": [
@@ -436,7 +438,7 @@
     ],
     [
      "gpt-6.2-astra",
-     "high"
+     "medium"
     ]
    ],
    "antigravity": [
@@ -555,15 +557,15 @@
    ],
    "codex": [
     [
-     "gpt-6.1-terra",
+     "gpt-6.2-sol",
      "medium"
     ],
     [
-     "gpt-6.1-terra",
+     "gpt-6.2-sol",
      "medium"
     ],
     [
-     "gpt-6.1-terra",
+     "gpt-6.2-sol",
      "medium"
     ],
     [
@@ -571,17 +573,13 @@
      "high"
     ],
     [
-     "gpt-6.2-sol",
-     "high"
+     "gpt-6.2-astra",
+     "medium"
     ]
    ],
    "antigravity": [
     [
-     "gemini-4-hydrogen",
-     "medium"
-    ],
-    [
-     "gemini-4-hydrogen",
+     "gemini-4-neon",
      "medium"
     ],
     [
@@ -589,11 +587,15 @@
      "medium"
     ],
     [
-     "gemini-4-carbon",
+     "gemini-4-neon",
+     "medium"
+    ],
+    [
+     "gemini-4-neon",
      "high"
     ],
     [
-     "gemini-4-carbon",
+     "gemini-4-neon",
      "high"
     ]
    ]
@@ -640,7 +642,7 @@
     ],
     [
      "gpt-6.2-astra",
-     "high"
+     "medium"
     ]
    ],
    "antigravity": [
@@ -708,7 +710,7 @@
     ],
     [
      "gpt-6.2-astra",
-     "high"
+     "medium"
     ]
    ],
    "antigravity": [

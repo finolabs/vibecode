@@ -199,8 +199,8 @@ class RouteTest(unittest.TestCase):
 
     def test_assigned_family(self):
         rows = self.pick(host() + matrix(code="antigravity", security="codex"))
-        # Antigravity reviews through agybird's desktop transport (owner decision 2, 28/11/2026).
-        self.assertEqual(rows, [("antigravity", "desktop", "assigned"), ("codex", "headless", "assigned")])
+        # Antigravity reviews headless with a named model, never on the desktop transport (owner decision 09/12/2026).
+        self.assertEqual(rows, [("antigravity", "headless", "assigned"), ("codex", "headless", "assigned")])
 
     def test_ui_review_goes_to_its_role_owner_else_the_code_route(self):
         """A `kind=ui` review (ui-review-gate) routes to the ui-review role, else as a code review (28/11/2026)."""
@@ -636,8 +636,8 @@ class HigherModelRouteTest(unittest.TestCase):
         rows = self.pick(text, author="antigravity", ranks={"antigravity": (2, True)})
         self.assertEqual(set(rows), {("antigravity", "headless", "assigned-higher-model-one-run-two-comments", "antigravity",
                                       "gemini-4-carbon-high", "effort=high")})
-        # Any other Antigravity review keeps the desktop transport.
-        self.assertEqual({r[1] for r in self.pick(text)}, {"desktop"})
+        # Every other Antigravity review is headless too (owner decision 09/12/2026).
+        self.assertEqual({r[1] for r in self.pick(text)}, {"headless"})
 
     def test_pins_that_differ_in_their_effort_suffix_are_two_runs(self):
         def rows(pins):
