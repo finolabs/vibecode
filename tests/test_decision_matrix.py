@@ -893,6 +893,14 @@ class Commands(unittest.TestCase):
         code, lines = run_main(["potential", "--row", "review.code"], text)
         self.assertIn("codex pool=- model=gpt-6.2-sol quota=codex", lines)
 
+    def test_named_must_be_a_recorded_install(self):
+        text = host(["claude: levels 1-5", "codexalt: levels 1-5"], present=("claude", "codex"))
+        for named in ("codexalt", "codex"):
+            code, lines = run_main(["resolve", "--row", "advisor", "--level", "3", "--named", named], text)
+            self.assertEqual(code, 0, (named, lines))
+        self.assertEqual(run_main(["resolve", "--row", "advisor", "--level", "3", "--named", "codexbeta"], text),
+                         (2, ["--named names an install this machine has not recorded"]))
+
     def test_no_program_and_no_network(self):
         source = (ROOT / "scripts/decision_matrix.py").read_text()
         for word in ("subprocess", "socket", "urllib", "http.client", "os.system", "os.environ"):

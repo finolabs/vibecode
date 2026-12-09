@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Answer the routing query from the assignment matrix and local state only.
 
-`pick [--kind <kind>] [--type <type>] --level <1-5> [--author <family>] [--coordinator <family>]
-[--coordinator-install <label>]` prints each surviving agent as
+A caller of the one resolver, `decision_matrix.py` (docs/specs/decision-matrix.md part G1): every candidate, model,
+effort and drop below comes from its reader; this script keeps only the arguments and the output format.
+
+`pick [--kind <kind>] [--shape <shape>] [--ui] [--type <type>] --level <1-5> [--author <family>]
+[--coordinator <family>] [--coordinator-install <label>]` prints each surviving agent as
 `<agent> <model> effort=<level> why=<reason>[ reason-required][ quota-fallback][ self]` in
 preference order (`run_choice.runs`, which review routing reads too), then one `drop <agent>: <reason>` line per
 dropped agent, capped at five lines except for base merges. `--kind` (default `implement`) chooses the model and
@@ -23,6 +26,10 @@ and Antigravity's app model at `app`. `why=` names where both came from; `reason
 Only the first eligible install of each family survives (owner decision, 08/12/2026). Both routers use matrix order
 from `run_choice.runs`, after role precedence. Known quota can exclude an install, but balances and open runs do not
 rank installs. `ledger.py start` enforces the returned install and model set.
+`--kind` also takes the resolver's row keys (`implement.<shape>`, `review.code`, `review.security`, `review.docs`,
+`review.ui`, `advisor.goal`, besides `plan`, `advisor`, `mechanical` and `base-merge`); the older words stay as
+aliases (proposal P7). `--shape` names the `implement` row's shape. `--ui` selects the `ui` modifier where the source
+is a confirmed matrix; the legacy reader keeps today's answers, where `--type` alone selects the visual rule.
 """
 import argparse
 import sys
@@ -31,15 +38,27 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import assignments as am
+import decision_matrix as dm
 from review_limits import routing_host_text as host_text
 import review_config as config
-import run_choice
 from run_choice import (EXTRA_KINDS, MATRIX, ORCHESTRATOR_CARBON, ORCHESTRATOR_NEON, SUFFIX, capped, cell, choice,  # noqa: F401
                         coordinator, install_labels, unreachable)
 
-NO_PREFERENCE = "no preference: use the strength table"
-NO_SURVIVORS = "no eligible runner"
-MAX_LINES = 5
+NO_PREFERENCE = dm.NO_PREFERENCE
+NO_SURVIVORS = dm.NO_SURVIVORS
+MAX_LINES = dm.PICK_LINES
+# The resolver's row keys a pick can name (proposal P7); the older kind words stay as aliases.
+ROW_KINDS = tuple(row for row in dm.ROWS if row not in ("advisor.choose", "committee", "image", "judge"))
+KIND_WORDS = am.KINDS + EXTRA_KINDS + tuple(row for row in ROW_KINDS if row not in am.KINDS + EXTRA_KINDS)
+
+
+def legacy_kind(kind, shape=None):
+    """The kind word the legacy reader routes on, from an old word or a row key."""
+    if kind not in KIND_WORDS:
+        raise ValueError("kind")
+    if shape is not None and (shape not in dm.SHAPES or kind not in ("implement", f"implement.{shape}")):
+        raise ValueError("shape")
+    return kind if kind in am.KINDS + EXTRA_KINDS else dm.LEGACY_KIND[kind]
 
 
 class Pick:
@@ -60,55 +79,26 @@ def family(agent):
     return config.family_of(agent)
 
 
-def reviews_own_family(agent, kind, model, author_model):
-    """A review by a model that ranks above the named author model of its family counts
-    (docs/specs/higher-model-reviews.md)."""
-    import review_route
-    name = family(agent)
-    rank = review_route.model_rank(name, author_model)
-    return kind.endswith("-review") and rank is not None and review_route.higher_model(name, model, {name: (rank, True)})
-
-
 def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, kind="implement", retry=False,
-         author_model=None, configured=None):
-    if kind not in am.KINDS + EXTRA_KINDS:
-        raise ValueError("kind")
+         author_model=None, configured=None, shape=None):
+    """The resolver's legacy reader (`decision_matrix.legacy_pick`) in today's `Pick` shape."""
+    kind = legacy_kind(kind, shape)
     if kind == "base-merge" and author not in config.FAMILIES:
         raise ValueError("base-merge requires --author")
-    matrix = am.parse(text)
-    state = "absent" if matrix.state == "absent" else "valid" if config.usable(matrix) else "invalid"
+    # `author` is one family or every author family of the change (`ledger.py start` with a repeated --author); the
+    # one `author_model` ranks each of them, as before.
+    authors = {family: author_model for family in ([author] if isinstance(author, str) else author or ())}
+    state, entries, drops = dm.legacy_pick(text, kind, level, work_type, authors, quota_lines, dispatcher, retry,
+                                           author=author if kind == "base-merge" else None, configured=configured)
     result = Pick(state, work_type, level, kind)
     result.coordinator = dispatcher or coordinator(text)
     result.retry = retry
-    if state != "valid":
-        return result
-    review = kind.endswith("-review")
-    # `author` is one family or every author family of the change (`ledger.py start` with a repeated --author).
-    authors = {author} if isinstance(author, str) else set(author or ())
-    families = set()
-    runs = run_choice.runs(text, quota_lines, kind, level, work_type, dispatcher, retry, configured, author=author)
-    if review:
-        # Review routing spends the weekly reserve only when it has no ordinary install of that family.
-        runs.sort(key=lambda run: run.state == "reserve")
-    for run in runs:
-        reserve = review and run.state == "reserve"
-        if reserve:
-            run.drop = None
-        if kind != "base-merge" and run.drop is None and run.family in authors and (
-                reserve or not reviews_own_family(run.agent, kind, run.model, author_model)):
-            run.drop = "author family"
-        if run.drop is None and run.family in families:
-            run.drop = "earlier eligible install of the same family"
-        if run.drop is not None:
-            result.drops.append((run.agent, run.drop))
-            continue
-        families.add(run.family)
-        result.survivors.append((run.agent, run.listed))
-        result.emitted[run.agent] = (run.model, run.effort, run.why, run.reason_required)
-        if run.fell_back:
-            result.fallbacks.add(run.agent)
-    order = list(matrix.agents)
-    result.drops.sort(key=lambda drop: order.index(drop[0]))
+    for entry in entries:
+        result.survivors.append((entry.install, entry.listed))
+        result.emitted[entry.install] = (entry.model, entry.effort, entry.why, entry.reason)
+        if entry.fell_back:
+            result.fallbacks.add(entry.install)
+    result.drops = list(drops)
     return result
 
 
@@ -149,18 +139,23 @@ def quota_lines():
     return quota_probe.status_lines()
 
 
-def answer(work_type, level, author=None, dispatcher=None, kind="implement", retry=False, author_model=None):
+def answer(work_type, level, author=None, dispatcher=None, kind="implement", retry=False, author_model=None,
+           shape=None):
     return pick(host_text(), work_type, level, author=author, quota_lines=quota_lines(), dispatcher=dispatcher,
-                kind=kind, retry=retry, author_model=author_model)
+                kind=kind, retry=retry, author_model=author_model, shape=shape)
 
 
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("pick", help="ordered candidates for one task", allow_abbrev=False)
-    p.add_argument("--kind", default="implement", choices=am.KINDS + EXTRA_KINDS,
-                   help="the kind of work; plan lists the plan role holder first, a review kind the holder of that role "
-                        "when its line pins the model the review runs, and base-merge only the author family")
+    p.add_argument("--kind", default="implement", choices=KIND_WORDS,
+                   help="the kind of work or the resolver's row key; plan lists the plan role holder first, a review "
+                        "kind the holder of that role when its line pins the model the review runs, and base-merge "
+                        "only the author family")
+    p.add_argument("--shape", choices=dm.SHAPES, help="the implement row's shape (implement only)")
+    p.add_argument("--ui", action="store_true", help="UI work: the matrix's ui modifier (the legacy reader keeps "
+                                                      "today's visual rule, selected by --type)")
     p.add_argument("--type", choices=am.TYPES, help="the work type; default: every agent line is a candidate")
     p.add_argument("--level", required=True, type=int, choices=range(1, 6))
     p.add_argument("--author", choices=config.FAMILIES)
@@ -179,8 +174,11 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.kind == "base-merge" and not args.author:
         parser.error("base-merge requires --author")
+    if args.shape and args.kind not in ("implement", f"implement.{args.shape}"):
+        parser.error("--shape applies to implement only")
     try:
-        result = answer(args.type, args.level, args.author, args.coordinator, args.kind, args.retry, args.author_model)
+        result = answer(args.type, args.level, args.author, args.coordinator, args.kind, args.retry, args.author_model,
+                        args.shape)
     except (OSError, ValueError):
         print("route_pick: routing query failed", file=sys.stderr)
         return 1

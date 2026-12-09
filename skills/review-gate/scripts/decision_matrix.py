@@ -2720,6 +2720,18 @@ def build_parser():
     return parser
 
 
+def recorded_installs(text, source):
+    """The installs `host.md` records: the matrix file's columns, the legacy section's lines and the present families'
+    own programs."""
+    found = set(present(text))
+    matrix = am.parse(text)
+    if config.usable(matrix):
+        found.update(matrix.agents)
+    if source.state == "matrix":
+        found.update(source.data["installs"])
+    return found
+
+
 def main(argv=None, today=None):
     args = build_parser().parse_args(argv)
     if args.cmd == "defaults":
@@ -2775,6 +2787,9 @@ def main(argv=None, today=None):
         return 2
     if ROWS[args.row] is not None and args.level is None and args.row != "judge":
         print("--level is required for this row")
+        return 2
+    if args.named and args.named not in recorded_installs(text, source):
+        print("--named names an install this machine has not recorded")
         return 2
     hosts = None if args.lease_hosts is None else {h for h in args.lease_hosts.split(",") if h}
     ctx = Context(text, source.data, source.state, args.coordinator, quota_lines(text), ledger_counts, hosts,
