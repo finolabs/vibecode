@@ -321,6 +321,8 @@ class SharedSandboxTest(SandboxFixture):
         self.config()
         claude = self.policy(str(self.bin / 'claude'), '-p', 'a brief', family='claude')
         self.assertIn('api.anthropic.com', claude['network']['allowedDomains'])
+        # Claude Code renews an expired access token at its OAuth token host before the first model call.
+        self.assertIn('platform.claude.com', claude['network']['allowedDomains'])
         self.assertNotIn('api.openai.com', claude['network']['allowedDomains'])
         self.assertIn(str(self.home / '.claude/projects'), claude['filesystem']['allowWrite'])
         self.assertIn(str(self.home / '.claude/projects/*/memory'), claude['filesystem']['denyWrite'])
@@ -331,6 +333,7 @@ class SharedSandboxTest(SandboxFixture):
         self.assertNotIn(str(self.home / '.claude'), claude['filesystem']['denyRead'])
         agy = self.policy(str(self.bin / 'agy'), '-p', 'a brief', family='antigravity')
         self.assertIn('cloudcode-pa.googleapis.com', agy['network']['allowedDomains'])
+        self.assertNotIn('platform.claude.com', agy['network']['allowedDomains'])
         # Every family may use local ports, only the Antigravity CLI a terminal, and none the certificate service.
         for body, terminal in ((claude, False), (agy, True)):
             self.assertEqual((body['network']['allowLocalBinding'], body['allowPty']), (True, terminal))

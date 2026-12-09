@@ -54,6 +54,7 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 
 ### Fixed
 
+- A Claude Code run inside the shared sandbox can renew an expired OAuth access token: the policy now allows Claude Code's token host `platform.claude.com` beside `api.anthropic.com`. Before, a run that started after the token expired stopped with HTTP 401.
 - Review routing now ignores verified base merges when determining authorship, even before the first review. The last head below those merges still needs a ledger binding, as it does for the independent merge check.
 
 - A review of a pull request written by two or more families can be recorded: `ledger.py start --author` repeats, once per author family, and the start checks the route `review_route.py` gives for all of them (a third family, or a qualifying higher model). `pick_query` keeps `author` (the first family) and adds `authors` only when there is more than one; `--author-model` ranks the author family whose model id it is. A single `--author` works as before.
