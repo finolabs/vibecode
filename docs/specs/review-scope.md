@@ -22,7 +22,7 @@ Spec Kit does not cover this. `/speckit-analyze` checks that the spec, plan and 
 
 ### B1. What a carried UI verdict covers
 
-A UI review of a diagram source judges how it renders: layout, label fit, contrast, and agreement between its dark and light files. Whether its content matches the code and specs it illustrates is also checked by the review that reads the content: the code review when the pull request has a code kind (a code review also covers the docs in it), else the docs review. Under this rule that review never carries (B2.6), so it runs again at the new head and rechecks the content.
+A UI review of a diagram source judges how it renders: layout, label fit, contrast, and agreement between its dark and light files. Whether its content matches the code and specs it illustrates is also checked by the review that reads the content: the code review when the pull request has a code kind (a code review also covers the docs in it), else the docs review. Under this rule that review never carries (B2.7), so it runs again at the new head and rechecks the content.
 
 The rule therefore carries only the rendering part of a UI verdict, over a dependency set that a base merge must leave untouched.
 
@@ -38,16 +38,17 @@ Today's carry stays as it is. This part adds a second, narrower way for a `ui` v
 A counted `APPROVE` of kind `ui` at head `H0` also counts at a later head `H1` when all of these hold:
 
 1. **Diagrams only.** Every path the classifier gives `ui` in the pull request is a diagram source, and `dep(ui)` is not empty. A `ui` kind added only through the router marker's `add=`, with no diagram path, has an empty set and never carries this way.
-2. **Each step is a base merge.** The walk is review carry's isolated first-parent traversal from `H1` back to `H0`. Each commit `M` on it has two parents, `P` (first) and `S` (second), with `S` already in the pull request's base. The same isolated Git environment and the same error rule ("any doubt means a new review") apply.
-3. **Each step leaves the set untouched.** For every path in `dep(ui)`, at every step:
+2. **Self-contained.** At `H0` and at `H1`, no file in `dep(ui)` refers to another file of the repository, so no repository file other than itself can change how it renders. Read lexically, every reference in it (`src`, `href`, `xlink:href`, `srcset`, `action`, `poster`, `data`, `url(...)`, `@import`) is either a fragment (`#...`) inside the same file or an absolute `https:` URL. A relative reference, a `file:` URL, a `<base>` element or any reference the check cannot classify with certainty means no carry. External `https:` resources stay outside the proof: a base merge cannot change them.
+3. **Each step is a base merge.** The walk is review carry's isolated first-parent traversal from `H1` back to `H0`. Each commit `M` on it has two parents, `P` (first) and `S` (second), with `S` already in the pull request's base. The same isolated Git environment and the same error rule ("any doubt means a new review") apply.
+4. **Each step leaves the set untouched.** For every path in `dep(ui)`, at every step:
    - the tree entry at `M` is the same regular file (mode `100644`, same blob) as at `P`, or absent at both; and
    - the base side did not change it: the entry at `S` equals the entry at the merge base of `P` and `S`.
 
    A step that changes, adds or removes any such path, or that brings in a base-side change to one, ends the carry. This covers a base change to the theme counterpart the pull request did not edit.
-4. **Only `APPROVE` carries.** A `REWORK` is never carried and never outvoted. A newer head with a `REWORK` of kind `ui` ends the carry.
-5. **Steps keep their authors.** A step that review carry's own rule does not accept (a whole-verified merge) is not one under this rule either: it counts toward the author families of whoever made it, and its head must be bound (`ledger.py bind-head`, or the finish of the base-merge dispatch with `--head`), exactly as the "Review carry" rule in `CLAUDE.md` says for any other merge commit. The carried UI verdict counts as independent only if its reviewer's family is none of the author families at `H1`, those steps included.
-6. **Content is reviewed again.** The pull request still needs, at `H1`, a code or docs review that does not carry under this rule. `code`, `security` and `docs` never carry this way.
-7. **Kept conditions.** Every other condition of today's carry still applies: `--fallback-family` never carries; an author without write access never carries; an owner's approval stays bound to its head; the hosted checks must pass at `H1`.
+5. **Only `APPROVE` carries.** A `REWORK` is never carried and never outvoted. A newer head with a `REWORK` of kind `ui` ends the carry.
+6. **Steps keep their authors.** A step that review carry's own rule does not accept (a whole-verified merge) is not one under this rule either: it counts toward the author families of whoever made it, and its head must be bound (`ledger.py bind-head`, or the finish of the base-merge dispatch with `--head`), exactly as the "Review carry" rule in `CLAUDE.md` says for any other merge commit. The carried UI verdict counts as independent only if its reviewer's family is none of the author families at `H1`, those steps included.
+7. **Content is reviewed again.** The pull request still needs, at `H1`, a code or docs review that does not carry under this rule. `code`, `security` and `docs` never carry this way.
+8. **Kept conditions.** Every other condition of today's carry still applies: `--fallback-family` never carries; an author without write access never carries; an owner's approval stays bound to its head; the hosted checks must pass at `H1`.
 
 `docs` is left out of this proposal: a docs-only pull request carries only under today's rule, and a merge resolved by hand outside the `CHANGELOG.md` exception ends it.
 
@@ -70,6 +71,7 @@ Each case fixes its inputs: the base commit, the eligible review comments, the l
 - **Theme counterpart changed.** The pull request edits only the dark diagram, and a base merge changes the light one: no carry.
 - **Diagram changed on both sides.** A base merge that edits a diagram source the pull request also changed: no carry.
 - **Added UI kind.** A `ui` kind from `add=` with no diagram path: no carry.
+- **Repository asset.** The diagram loads a stylesheet or image by a relative path, and a base merge changes only that file: no carry, whatever the HTML files show.
 - **Component in the pull request.** The pull request also changes a `.tsx` file: no carry under this rule.
 - **`REWORK`.** A UI `REWORK` at `H0`: nothing carries, and the kind is routed.
 - **Unbound step.** A UI-only step whose head is not bound: no carry.
@@ -85,7 +87,7 @@ Each case fixes its inputs: the base commit, the eligible review comments, the l
    - `needed: <reason>`;
    - `not needed: <reason>`, only when the kind is not in the required set (the same selection `merge_check.py` makes: the floor plus the router marker's `add=`), or when a counted `APPROVE` holds at this head, carry included;
    - `covered by code`, for docs in a pull request whose required set has a code kind;
-   - `stopped: <checkpoint>`, when review rounds' stop rule holds the kind, until the owner or afk "Decide" names a continuation.
+   - `stopped: <checkpoint>`, when review rounds' stop rule holds the kind at the current head, until the owner or afk "Decide" names a continuation or the head changes.
 
    A kind with a counted `REWORK` and a permitted retry is `needed`. The command exits non-zero only when every requested kind is `not needed` or `covered by code`.
 2. **Scope.** The changed paths the kind covers at this head. For a later round it gives `Reviewed head:`, `Shared base:` and the delta D only when the round qualifies under the "Review rounds" rule: a baseline marker tied in the ledger to an accepted review dispatch by a family that is not an author family there, and review rounds 5.2's same merge base and isolated comparison. Otherwise it gives `Scope: whole (<reason>)`.
@@ -135,7 +137,7 @@ The coordinator adds one paragraph of its own: what the pull request changes and
 
 Appended to the "Review carry" paragraph:
 
-> Per-kind carry (owner decision, DD/12/2026; design in `docs/specs/review-scope.md`): when the rule above does not carry, a `ui` `APPROVE` still carries over base merges when every `ui` path of the pull request is a diagram source (`docs/diagrams/*.html`), and every merge between the two heads leaves those files and their dark or light counterparts unchanged from its first parent, with no change to them on the base side. It covers how the diagrams render; a code or docs review that does not carry checks their content at the new head. Such a merge counts for whoever made it and needs binding, as any other merge commit does, and every other condition above applies. `code`, `security` and `docs` carry only under the rule above (enforcer: `merge_check.py`).
+> Per-kind carry (owner decision, DD/12/2026; design in `docs/specs/review-scope.md`): when the rule above does not carry, a `ui` `APPROVE` still carries over base merges when the pull request has at least one `ui` path, every `ui` path is a diagram source (`docs/diagrams/*.html`), those files and their dark or light counterparts refer to no other repository file at either head, and every merge between the two heads leaves those files and their dark or light counterparts unchanged from its first parent, with no change to them on the base side. It covers how the diagrams render; a code or docs review that does not carry checks their content at the new head. Such a merge counts for whoever made it and needs binding, as any other merge commit does, and every other condition above applies. `code`, `security` and `docs` carry only under the rule above (enforcer: `merge_check.py`).
 
 ## E. Open questions for the owner
 
