@@ -1,6 +1,6 @@
-# Review scope: diagrams in one pull request per release, and a generated review brief
+# Review scope: one pull request per spec, diagrams per release, and a generated review brief
 
-Status: draft; spec only (no code); proposed for 0.4.0. Owner decision 09/12/2026 settles part B; questions Q3 and Q4 in section E wait for the owner. Nothing here changes a rule until the owner approves the `CLAUDE.md` text in section D.
+Status: draft; spec only (no code); proposed for 0.4.0. Owner decision 09/12/2026 settles part B; owner decision 09/12/2026 also settles part C; questions Q3 to Q6 in section F wait for the owner. Nothing here changes a rule until the owner approves the `CLAUDE.md` text in section E.
 
 ## A. Why
 
@@ -40,9 +40,42 @@ Owner decision, 09/12/2026: diagrams are redesigned against the repository all a
 - **Feature pull request.** A pull request changing a skill a diagram shows, with a drift row and no diagram edit: `merge_check.py --kinds` prints no `ui`.
 - **Diagram pull request.** The 0.4.0 diagram pull request changes only `docs/diagrams/` and the alt text and links that describe them, closes every drift row it lists, and merges with one docs and one UI review.
 
-## C. A generated review brief
+## C. One pull request per spec
 
-### C1. What it prints
+Owner decision, 09/12/2026: a spec, or one pillar of a release, lands as one branch and one pull request with one round of reviews, however many tasks built it.
+
+On 01–09/12/2026 the repository opened more than 100 pull requests, with a median of 9 changed files; 41 changed 5 files or fewer. Each paid the fixed cost of a code and a security review, CI, and a base merge after every other merge to `main`. The causes:
+- one dispatch became one worktree, one branch and one pull request;
+- a rule that no code lands before its rule is merged split each feature into a rule pull request and a code pull request;
+- follow-ups and deferred findings opened new pull requests instead of joining an open one.
+
+### C1. Rule
+
+1. **An integration branch per spec.** When work on a spec starts, the coordinator creates one branch from `main` for it and opens its pull request as a draft at once, so CI runs while the work goes on.
+2. **Tasks on sub-branches.** Each parallel task runs in its own worktree on a sub-branch cut from the integration branch, because two agents cannot share one working tree. When a task passes its own tests and `checks`, the coordinator merges its sub-branch into the integration branch locally. No pull request and no review per task. The ledger still binds each task's commits to the family that wrote them.
+3. **One review, when ready.** The pull request is marked ready only when every task of the spec has landed on the integration branch. Reviews run on ready pull requests only, never on drafts. Fixes are new commits on the same branch; later rounds follow [review rounds](review-rounds.md).
+4. **One writing family per branch.** Every task of one integration branch is written by one model family, so another family can review it independently. A branch that two families wrote needs a third family or a higher model to review it (the "Independence" rule in `CLAUDE.md`).
+5. **Few base merges.** The coordinator merges `main` into the integration branch once, right before the pull request is marked ready, and again only when a merge conflict or a failing check needs it.
+6. **Follow-ups join the open pull request.** A deferred finding or follow-up in the same area goes into the open integration branch of that area, not a new pull request.
+7. **Size.** A pull request that would pass `PR size limit` changed lines (a new setting under `## Reviews`, default 1,500, owner question Q6) is split by pillar, not by task. The review brief lists the commits by task so the reviewer can read them in order.
+8. **Rule and code together.** Where a `CLAUDE.md` rule says no code for it lands before the rule is merged, the rule and its code may land in the same pull request, when the owner approved that rule text before the pull request is marked ready.
+
+### C2. Enforcer
+
+- Rules 1, 2, 5, 6 and 7 are advisory (agent judgment), carried by `delegate` (dispatch from the integration branch, local integration), `commit-messages` "Branches" and `handoff`.
+- Rule 3: `review_route.py` routes no review for a draft pull request (new); GitHub itself refuses to merge a draft.
+- Rule 4: `review_route.py` and `merge_check.py` already compute author families from the ledger's bindings.
+- Rule 8 is the `CLAUDE.md` text in part E.
+
+### C3. Acceptance
+
+- **Draft.** `review_route.py --pr <n>` on a draft pull request routes nothing and says why.
+- **Two tasks, one pull request.** Two tasks by one family, integrated locally, give one pull request whose author families are that family alone.
+- **Two families.** A task by a second family on the same branch makes `review_route.py` route away from both.
+
+## D. A generated review brief
+
+### D1. What it prints
 
 `review_brief.py <PR> --repo <owner/name> --kind <K>[,<K>] --head <sha>` prints a brief in the reviewer brief format of `handoff` and `review-gate`. It reports the gate's existing decisions and does not change them. It has these sections, in this order:
 
@@ -80,13 +113,13 @@ Owner decision, 09/12/2026: diagrams are redesigned against the repository all a
 
 The coordinator adds one paragraph of its own: what the pull request changes and where a reviewer should look first.
 
-### C2. Enforcer
+### D2. Enforcer
 
 - The script reports what the gate scripts decide. Using it is advisory (agent judgment).
 - `brief_check.py` keeps checking the fields it checks today and warns when a review brief lacks the `Need:` or budget section.
 - `review_route.py` and `merge_check.py` stay the enforcers of who reviews and what counts.
 
-### C3. Acceptance
+### D3. Acceptance
 
 - **Kind not required.** A brief for `ui` on a pull request whose required set has no `ui`: `not needed: not in the required set`.
 - **Same-head retry.** A `REWORK` of kind `code` at this head, with a retry permitted: `needed`, with its open ids under earlier findings.
@@ -96,13 +129,17 @@ The coordinator adds one paragraph of its own: what the pull request changes and
 - **Mixed pull request.** Code and docs changed: docs is `covered by code`.
 - **Budget.** Every printed brief carries the test budget.
 
-## D. Rule text for `CLAUDE.md` (for the owner's approval)
+## E. Rule text for `CLAUDE.md` (for the owner's approval)
 
-In "Docs that describe the product", the list loses "and the `docs/diagrams/` sources", and this sentence follows the list:
+Two additions. In "Docs that describe the product", the list loses "and the `docs/diagrams/` sources", and this sentence follows the list:
 
 > The `docs/diagrams/` sources are the exception (owner decision, 09/12/2026; design in `docs/specs/review-scope.md`): a pull request that changes what a diagram shows leaves the diagram unchanged and records the drift in the release record's drift review, and one pull request per release redesigns every diagram that drifted, against the repository at that time, with its own docs and UI reviews, before the release is tagged (enforcer: review gate and agent judgment, advisory).
 
-## E. Open questions for the owner
+In "Reviews", after the first paragraph:
+
+> One pull request per spec (owner decision, 09/12/2026; design in `docs/specs/review-scope.md` part C): a spec or a release pillar lands as one integration branch and one pull request; parallel tasks work on sub-branches that the coordinator merges into it locally, without a pull request or review each; reviews run once the pull request leaves draft, and a branch keeps one writing family. Where a rule in this file says no code for it lands before the rule is merged, the rule and its code may land in the same pull request when the owner approved that rule text before the pull request leaves draft (enforcer: `review_route.py` for drafts; the rest is agent judgment, advisory).
+
+## F. Open questions for the owner
 
 | # | Question | Recommendation | Alternative |
 | --- | --- | --- | --- |
@@ -111,10 +148,12 @@ In "Docs that describe the product", the list loses "and the `docs/diagrams/` so
 | Q3 | Build the generated brief (C) for 0.4.0? | Yes, with `Review test modules: 4` as the default. | Only add the budget and `Need:` lines to the brief template, with no script. |
 | Q4 | Should `merge_check.py --auto-merge` warn when merging this pull request would cost another approved open pull request its carry (merge order)? | Yes, as a `note` line that never blocks: on 09/12/2026, merging 525 before 509 cost 509 a full round. | No check; merge order stays agent judgment. |
 | Q5 | Should `merge_check.py` print a `note` line, never blocking, when a pull request other than the release's diagram pull request changes `docs/diagrams/`? | Yes: it reminds the author before a reviewer spends a UI review on it. | No; agent judgment only. |
+| Q6 | What size cap splits a pull request (C1.7)? | 1,500 changed lines, split by pillar. | No cap; agent judgment. |
 
-## F. Out of scope
+## G. Out of scope
 
 - Changing what counts as an independent review, or who routes it.
 - Changing review rounds' delta, threshold or stop rule.
 - Carrying any review kind per kind.
+- Full git flow (`develop`, `release/*` and `hotfix/*` branches): tags and `release/X.Y` maintenance branches already cover releases.
 - Changing which base merges count toward no author family.
