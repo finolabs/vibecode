@@ -37,7 +37,8 @@ INVENTORY = [
     (14, "Choose when Claude Code or Codex shortens a long conversation to make room?", "features/compaction.md"),
     (14, "Where should this limit apply?", "features/compaction.md"),
     (14, "How many tokens should the conversation reach before it is shortened?", "features/compaction.md"),
-    (14, "Save the shown limit for shortening future conversations?", "features/compaction.md"),
+    (14, "At what two percentages should the reminder to save your work appear?", "features/compaction.md"),
+    (14, "Save the shown limit and both reminder percentages?", "features/compaction.md"),
     (15, "Set up Antigravity to ask for a fresh session when a saved conversation grows too large?", "features/compaction.md"),
     (15, "Save the shown Antigravity session stop and its size limit?", "features/compaction.md"),
     (16, "Hide this plugin’s local working files from Git’s untracked-file list?", "core.md"),
@@ -167,7 +168,8 @@ class ConsentInventoryTests(unittest.TestCase):
         for row, sentence, home in INVENTORY:
             with self.subTest(row=row, sentence=sentence):
                 if row in preferences or sentence in ('How many tokens should the conversation reach before it is shortened?',
-                                                      'Where should this limit apply?'):
+                                                      'Where should this limit apply?',
+                                                      'At what two percentages should the reminder to save your work appear?'):
                     continue  # Preferences, the scope choice and free text do not approve a write or grant.
                 following = (REFS / home).read_text().split(sentence, 1)[1]
                 # The block must immediately follow this question, in order; a later

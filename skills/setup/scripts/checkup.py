@@ -1456,6 +1456,8 @@ def collect(payload=False):
         quota["reason"] += " | " + configured[0]
         quota["status"] = "missing" if configured[1] else quota["status"]
     from load_guard_config import configuration as load_guard_configuration
+    from compaction_bands import configured as nudge_bands
+    first, second = nudge_bands()
     load_guard = "on" if load_guard_configuration() is not None else "off"
     sandbox, sandbox_rows = sandbox_evidence()
     return {"principle": PRINCIPLE, "hosts": hosts, "instructions": instruction_block,
@@ -1470,7 +1472,8 @@ def collect(payload=False):
             *renamed_evidence([*user_context, *context], reader=context_read),
             item("effective settings", "ok", "delegation mode=" + settings["delegation_mode"] +
                  "; routing=" + settings["routing"] + "; auto gate=" + settings["auto_gate"] +
-                 "; load guard=" + load_guard + "; shared sandbox=" + sandbox + "; selected values only, not runtime proof"), *repository]}
+                 "; load guard=" + load_guard + "; shared sandbox=" + sandbox +
+                 f"; compaction nudge bands={first}% and {second}%; selected values only, not runtime proof"), *repository]}
 
 
 def main():

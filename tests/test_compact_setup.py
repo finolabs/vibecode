@@ -101,6 +101,45 @@ class CompactSetupTest(unittest.TestCase):
         self.assertEqual(before, after)
         self.assertEqual(stat.S_IMODE(self.plan.stat().st_mode), 0o600)
 
+    def test_preview_and_save_bands_with_threshold(self):
+        host = self.home / ".finolabs/vibecode/host.md"
+        host.parent.mkdir(parents=True)
+        original = "## Compaction stop\nEnabled: yes\nLimit bytes: 50000\n"
+        host.write_text(original)
+        before = self.target.read_bytes()
+        code, out, err = self.run_cli("preview", "--host", "claude", "--tokens", "150000",
+                                      "--bands", "70", "88")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Nudge bands: 70 88", out)
+        digest = out.split("Digest: ")[1].splitlines()[0]
+        self.refuse("apply", "--digest", digest)
+        self.assertEqual(host.read_text(), original)
+        self.assertEqual(self.target.read_bytes(), before)
+        self.apply(digest)
+        self.assertIn("Nudge bands: 70 88", host.read_text())
+        self.assertIn("Limit bytes: 50000", host.read_text())
+        self.assertEqual(json.loads(self.target.read_bytes())["autoCompactWindow"], 150000)
+
+    def test_codex_save_rechecks_host_and_preserves_examples(self):
+        host = self.home / ".finolabs/vibecode/host.md"
+        host.parent.mkdir(parents=True)
+        example = "~~~\n## Compaction stop\nNudge bands: 61 78\n~~~\n"
+        host.write_text(example)
+        args = ("codex", "--tokens", "150000", "--bands", "50", "99")
+        digest = self.preview(*args)
+        host.write_text(example + "## Other\nKeep this edit.\n")
+        self.refuse("apply", "--digest", digest, "--yes")
+        self.assertFalse((self.codex / "config.toml").exists())
+        self.apply(self.preview(*args))
+        self.assertTrue(host.read_text().startswith(example + "## Other\nKeep this edit.\n"))
+        self.assertIn("## Compaction stop\n\nNudge bands: 50 99", host.read_text())
+
+    def test_refuse_invalid_bands_before_saving_preview(self):
+        for pair in (("70", "70"), ("88", "70"), ("49", "88"), ("70", "100"), ("70.5", "88")):
+            with self.subTest(pair=pair):
+                self.refuse("preview", "--host", "codex", "--tokens", "150000", "--bands", *pair)
+                self.assertFalse(self.plan.exists())
+
     def test_claude_preserves_keys_order_and_backup_mode(self):
         before = self.target.read_bytes()
         self.target.chmod(0o640)
