@@ -105,7 +105,7 @@ Plugin-level, not inside a skill: they only exist when the whole plugin is insta
 
 ## Dispatch marker
 
-`delegate`'s host template exports `FNL_DISPATCH_ID=<ledger id>` in each headless dispatch command. The writer copies it into `session_start`. The ledger id is already a short label with no task data.
+`delegate`'s host template passes `--dispatch-id <id>` to the wrapper, which sets `FNL_DISPATCH_ID` in the headless child. The writer copies it into `session_start`. The ledger id is already a short label with no task data.
 
 ## Setup, consent and retention
 
@@ -161,7 +161,7 @@ A reviewable preview with synthetic data is `tests/fixtures/status-sample.json` 
 
 **US2. Router and dispatch marker.**
 - `coding-router` records `router` with a depth and a trigger from the fixed list.
-- A dispatch command from the host template sets `FNL_DISPATCH_ID`, and the matching `session_start` carries it.
+- The wrapper sets `FNL_DISPATCH_ID` for a dispatch from the host template, and the matching `session_start` carries it.
 
 **US3. Dashboard.**
 - After `status`, opening `dashboard.html` shows the dashboard with the ledger's and the store's numbers, with no agent step in between; an open page follows `data.js` as the hooks rebuild it during a session.

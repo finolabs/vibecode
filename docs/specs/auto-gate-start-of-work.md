@@ -76,7 +76,7 @@ The launch below is what this pull request ships for the file tools, and the flo
 
 - The script is named by an absolute path under the plugin root, `"${CLAUDE_PLUGIN_ROOT}/scripts/auto_gate_hook.py"`, quoted; never by a relative path.
 - The interpreter is never looked up through `PATH`, which project settings can change. The command tries a fixed list of absolute paths in order (`/opt/homebrew/bin/python3`, `/usr/local/bin/python3`, then `/usr/bin/python3`, the last on macOS only when the Command Line Tools are installed, so the system stub never prompts) and runs the first executable one with `-I`. If none is found the hook does not run, which is no decision.
-- The hook uses the host's exec form (an argument array, no shell) where the supported Claude Code version accepts it; otherwise the shell form the neighbouring hooks use, built from shell built-ins only, with every expansion quoted, stderr sent to `/dev/null` and `exit 0`.
+- The hook uses the host's exec form (an argument array, no shell): since the shared item landed, the entry launches `"${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh"` with the script as its one argument, like every Claude Code hook, and that launcher applies the fixed interpreter list above ([Hook launch boundary](hook-launch-boundary.md)).
 - At start the script checks that its own real path lies inside the real path of `CLAUDE_PLUGIN_ROOT`; otherwise, or when that variable is unset, it exits with no decision before it reads its input.
 - The hook classifies the command before it reads any config or state, so a Bash call that does not start work costs one Python start and no file access.
 
@@ -108,7 +108,7 @@ The host documentation says that from Claude Code v2.1.314 a `PreToolUse` hook w
 
 The refusal is a command's exit status, not a hook denial: it widens no hook's authority to deny, and a refused keep leaves the gate's state as it was.
 
-The usage-metrics hook reads the keep command's own arguments, not its output, as before.
+The usage-metrics hook reads the keep command's own arguments, not its output, as before; it skips a keep whose tool response reports a failure (Fix 3).
 
 ### Choices this spec made
 
@@ -116,6 +116,16 @@ The usage-metrics hook reads the keep command's own arguments, not its output, a
 - An unknown coordinator family is a routing error (fail open with the warning), because the check cannot tell own from other.
 - `user-choice` counts as an override only with `--route-by user`.
 - Copies of `record.py` in skills that do not ship `route_pick.py` always fall back to the warning; `delegate` is the documented copy.
+
+## Fix 3: tighten the keep decision (owner decision, 08/12/2026)
+
+Two task sessions under `auto`, each denied at its first write, kept every task within seconds with self-declared reasons: `never-delegated` for code that stores a credential, and `needs-context` for the stack they had just read. A coordinator also opened a desktop session of its own family for the work instead of headless runs.
+
+1. **Reason definitions** (`skills/delegate/references/keep-receipt.md` and the never-delegated list in `skills/delegate/references/route.md`; enforcer: agent judgment, advisory, backed by rule 2). `never-delegated` covers only the "Never delegated" list: seeing or handling secret or credential values, merges, pushes, deploys, publishing, shared settings, the acceptance verdict and user-only decisions. Writing or changing code that stores, reads or checks credentials is delegable. `needs-context` covers only context that lives in this conversation and cannot be written into a brief: a decision or preference the user stated here and not yet recorded. Code, specs and files a delegate can read are never that context.
+2. **Count cap** (enforcer: `record.py`, every copy). Under Delegation mode `auto`, when the in-process route's top usable candidate is not the coordinator's exact install (Fix 2), a keep with `--tasks` above 1 is refused with one fixed line naming `ledger.py start`, exit 2 and no gate decision, whatever the reason, except `user-choice` with `--route-by user`. Under `suggest` or `manual`, or on a route to the coordinator's exact install, nothing changes. An error reading the mode applies no cap.
+3. **Task sessions count as keeping** (`skills/delegate/references/route.md` and `skills/delegate/references/coordinator-sessions.md`; enforcer: agent judgment, advisory). Under `auto` a coordinator dispatches implementation tasks as headless runs routed by `route_pick.py`, and opens a session only to coordinate a body of work of its own (which then dispatches its tasks headless under the same rules), for work that needs a running conversation with the user, or when every headless candidate for that kind and level is out of quota or unreachable, saying which in one line.
+4. **Decide before reading** (`coding-router` step 4, the router receipt, the session-start compaction reminder; enforcer: `record.py` prints the line, the step is agent judgment). `record.py router` prints, after its byte-identical receipt line and only when Delegation mode resolves to `auto`, `Delegation mode auto: run delegate keep-or-hand-off now, before reading code; context you build by reading is not a reason to keep.` On any error reading the mode it prints nothing extra. `coding-router` ships a copy of `mode.py` for this (CI keeps the copies identical); the `checks` and `review-gate` copies have none and print the receipt alone.
+5. **Fail-open gaps.** `record.py keep --kind` takes only the `route_pick.py` kinds through argparse `choices` (a test keeps the copied list equal), so an invalid kind is a usage error. Only the `delegate` copy routes a keep. The metrics hook skips the `kept` event when the tool response reports a non-zero `exit_code`, `exitCode` or `returncode`, or `is_error`/`isError` true; it reads only those fields. A host whose response carries none of them still records the keep from the command's arguments.
 
 ## Acceptance criteria
 
@@ -133,3 +143,9 @@ The usage-metrics hook reads the keep command's own arguments, not its output, a
 12. With the route on the coordinator's exact install any reason is allowed; with the route on another install of the coordinator's family, `hard-grade` is refused as in 10.
 13. On a routing error the receipt prints, the decision is written only when the gate is enabled, and one warning line goes to standard error.
 14. Every shared copy of a changed script stays identical (CI copy check).
+15. Under `auto` with the route on another install, `record.py keep --tasks 2 --reason needs-context` exits 2 with the count-cap line and writes no decision file.
+16. Under the same route, `--tasks 1`, `user-choice --route-by user --tasks 3`, a route to the coordinator's exact install with `--tasks 3`, and mode `suggest` with `--tasks 3` are allowed.
+17. `record.py keep --kind nonsense` exits 2 with a usage error; every copy's kind list equals `route_pick.py`'s.
+18. `record.py router` prints the decide-first line after the unchanged receipt under `auto` (from the `coding-router` and `delegate` copies), and only the receipt under `suggest` or when the mode cannot be read.
+19. The metrics hook records no `kept` event for a keep whose tool response reports a failure.
+20. The session-start compaction reminder keeps its length cap and its other fixed text.

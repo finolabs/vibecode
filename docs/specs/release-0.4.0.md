@@ -299,3 +299,11 @@ None.
 - `brief_check.py` accepts an unfilled bracket placeholder and lacks fenced marker and label tests (#500).
 - Pillar B lessons: re-check the four named live pages for lessons added since the #487 inventory, for example deciding whether a hook failure should block the action.
 - Pillar B evals: run the eval cases of #501, #502 and #504, and check the third B criterion when they pass.
+- Hook launch: Codex, and any host without an exec-form hook launch, keeps a shell launch for its hooks as a recorded host limit (owner decision, 09/12/2026). Revisit when the host documents an argument-list launch.
+- Review carry: shipped in #524, not deferred. `review_route.py` now walks verified base merges before the first verdict too, and a binding on such a merge is ignored. The newest non-exempt head still needs its own binding, as before.
+- Review and merge throughput (`docs/specs/review-merge-throughput.md`, #513; on main, not yet on this branch): merge-queue support, extra review lanes and batching, and a new token collector are out of scope for 0.4.0, which ships Lightweight CI and a local merge-tree preflight where configured.
+- Shared sandbox on Linux stays refused until a recorded Linux run proves the policy.
+- Ledger: stale open records can pile up across projects; the stale preview and close exist (#219, #241), so the follow-up is a reminder in `status` or at session start to run `ledger.py stale`.
+- Ledger size: the open-dispatch nudge reads at most 4 MiB of the ledger and says nothing past it, and the run-name gate has the same 4 MiB limit specified in `CLAUDE.md`; read the ledger's tail or rotate it instead of raising each bound.
+- A reused session that receives a new task by message gets no fresh session-start trigger; 0.4.0 fixes the routing text only.
+- Low findings of the #506 code review, unresolved in the UI review gate files: `visual-evidence.md` allows "an accessible reference", which could read as permission to fetch a URL (suggested: a reference the user supplied), and an OS screenshot of a native app can capture unrelated windows (suggested: capture only the app window); `PRIVACY.md` does not say that captures go to the reviewing provider as model context; the help, `how-it-compares.md` and `check.md` surfaces were not stated as untouched in the PR.

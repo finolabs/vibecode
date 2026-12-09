@@ -117,7 +117,7 @@ Paths below are relative to the full plugin root. There are three agent definiti
 | `scripts/artificial_load.py` | Matches artificial-load commands for the heavy-job wrapper and gate. |
 | `scripts/assignments.py` | Parses, validates and renders the host config's `## Assignment matrix`, including each agent's `models` rules (which model for which kind, type or level, with a quota fallback); pure, reads no file and runs nothing. |
 | `scripts/auto_gate.py` | Stores local repository-window handoff/keep decisions for the opt-in auto gate. |
-| `scripts/auto_gate_hook.py` | Claude Code first-write nudge; allows on errors, never covers shell writes. |
+| `scripts/auto_gate_hook.py` | Claude Code first-write nudge (file tools); its reader for Bash calls that start a branch or worktree, read lexically, is not reached until its Bash matcher ships; allows on errors, never covers other shell writes. |
 | `scripts/away_gate_hook.py` | Claude Code question gate: denies `AskUserQuestion` only while a valid away lease exists, never reads the question, allows on every error. |
 | `scripts/afk_overlay.py` | The afk overlay reader, trust anchor and Git index check shared by session start, afk and the instruction writer; `status` prints its state for `/setup doctor`. |
 | `scripts/away_lease.py` | Safe away-lease reader, the permission hook's approval store and away ledger appender shared by afk, the question gate, the afk hooks and session start; any error means no lease. |
@@ -135,6 +135,8 @@ Paths below are relative to the full plugin root. There are three agent definiti
 | `scripts/context_snapshot.py` | Records/reads Claude Code or Antigravity status-line context counts, probes Claude Code or Codex on request through the confirmed program, and feeds the steward. |
 | `scripts/context_steward.py` | Applies the deterministic action table to supplied counts, threshold and boundary; never compacts. |
 | `scripts/data_root.py` | Resolves account-owned canonical storage and checks safe paths; environment overrides cannot select trusted state. |
+| `scripts/decision_matrix.py` | The decision matrix resolver (Pillar A, dark: no consumer calls it yet): checks the user's `decision-matrix.json` (one refusal class per defect), resolves who runs a kind of work at a level from it or from the legacy assignment matrix, with the retry sequence and choose mode; reads files only, starts no process. Copies in `delegate` and `review-gate`. |
+| `scripts/matrix_defaults.json` | The resolver's built-in default matrix and model catalog, equal to `run_choice.py`'s table and `review_route.py`'s model ranks (a test keeps them equal). |
 | `scripts/delegate_env.py` | Checks the dispatch id, agent, install and applicable model before launching with approved environment names. HOME remains reachable. On child exit it appends one `ended` ledger line with the id, time and numeric exit or `load_guard`. |
 | `scripts/fnl_metrics.py` | Shared consent, metadata schema, storage, retention and event helpers. |
 | `scripts/git_metadata.py` | Reads bounded local Git metadata without starting Git. |
@@ -158,7 +160,7 @@ Paths below are relative to the full plugin root. There are three agent definiti
 | `scripts/project_store.py` | Resolves a validated repository identity (a linked worktree only when its metadata points back) and reads or writes the approved project settings file. |
 | `scripts/quota_limit_hook.py` | Records only Claude family/time on opt-in StopFailure `rate_limit`; starts no reading. |
 | `scripts/quota_probe.py` | Reads quota on demand before routing and reports cached per-install pools (including each configured Codex home) and advisory markers; a reading counts until its earliest pool reset, a pool past its reset shows `reset passed at <time>`, and an API-billed Claude install shows `no plan limits`; `status` shows an install's weekly floor; `quota_state` is the one quota answer routing and the merge check share (out when a pool the run spends is below 10%, `reserve` under a weekly floor). |
-| `scripts/record.py` | Router, keep, task, judge and relay metadata receipts; persists current-head verification metadata. |
+| `scripts/record.py` | Router, keep, task, judge and relay metadata receipts; persists current-head verification metadata. Under Delegation mode `auto` the router receipt adds a line to decide keep or hand off before reading code, and a keep of more than one task against another install's route is refused unless the user chose it. |
 | `scripts/review_config.py` | Reads canonical role/posting settings; writes nothing. |
 | `scripts/review_limits.py` | The one reader of `Rework limit` and `Fix-now cap` in the canonical host config, for review routing, the merge gate, the ledger, brief lint and setup doctor. |
 | `scripts/review_pr.py` | Shares the bounded pull request reader and counts distinct heads with a posted `REWORK` marker. |
@@ -200,6 +202,7 @@ Paths below are relative to the full plugin root. There are three agent definiti
 | `skills/setup/scripts/afk_setup.py` | Previews and writes only the `## afk` section of the host config (an older `## Autopilot` section is left for the user to delete), with a digest and backup; the two guards come first, and it never writes a Mode or limit line. |
 | `skills/setup/scripts/checks_setup.py` | Detects a repository's checks without running them, then previews and applies its `.finolabs/vibecode/checks.json` and approved digest after a digest-bound yes (undo: `remove`); a check is an argument array, never a shell string, and the host config is never opened. Also sets the local-receipt mode and installs or removes the optional pre-push hook (resolved hooks folder, refusal under `core.hooksPath`, backup, no silent overwrite). `ci` writes one cheaper CI workflow from the list, previewed; never commits. |
 | `skills/setup/scripts/checkup.py` | Read-only setup and instruction evidence, including effective limits, their sources and possible load gates in approved check wrappers. |
+| `skills/setup/scripts/claude_rules_setup.py` | Previews and adds permissions for direct and capped dispatches. Removal covers current and stale dispatch rules in the selected Claude Code install. |
 | `skills/setup/scripts/agy_rules_setup.py` | Previews/adds Antigravity reviewer allow-rules from a closed list (read-only git prefixes, this install's `post_review.py`), with a backup; prints no other rule. |
 | `skills/setup/scripts/compact_stop_setup.py` | Previews/installs/removes the separately consented Antigravity size-stop hook. |
 | `skills/setup/scripts/data_location.py` | Previews/copies plugin data into an empty approved folder and publishes the pointer last. |

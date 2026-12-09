@@ -144,7 +144,7 @@ def load_away():
 
 def valid_ended(rec):
     code = rec.get("exit")
-    valid_exit = code == "load_guard" or (type(code) is int and -255 <= code <= 255)
+    valid_exit = code in ("load_guard", "hard_cap") or (type(code) is int and -255 <= code <= 255)
     return ENDED <= rec.keys() and isinstance(rec["id"], str) and valid_exit
 
 

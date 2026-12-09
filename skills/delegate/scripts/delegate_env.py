@@ -4,9 +4,9 @@
 The child's stdin is closed (`/dev/null`): briefs travel in argv. Only an Antigravity child gets the caller's stdin, and
 only when it is a regular file, because the `agybird` runner reads its brief there.
 
-FNL_DISPATCH_ID must name an unused start for the launched agent, install and applicable model.
+The dispatch id (argument or inherited FNL_DISPATCH_ID) must name an unused start for the launched agent, install and applicable model.
 After the child exits, when FNL_DISPATCH_ID holds a valid dispatch id, it appends one `ended` line (id, time, exit
-code or `load_guard`) to the dispatch ledger; any failure there is silent.
+code, `hard_cap` or `load_guard`) to the dispatch ledger; any failure there is silent.
 
 With the opt-in shared sandbox on (`sandbox_policy.py`), a covered child runs inside `srt` or is refused. An
 argument that turns a host's own sandbox off is refused for every run outside it.
@@ -156,52 +156,89 @@ def prepare_logs():
         pass
 
 
-def watch_load(child, guard):
-    """Return whether the guard sent TERM. A failed check leaves the child alone."""
-    stopped = False
+def stop_group(child, *, hard_cap):
+    """Keep the leader unreaped throughout the grace period so its group id cannot be reused."""
     try:
-        import math
-        from agent_processes import group_load
+        if child.poll() is not None or os.getpgid(child.pid) != child.pid:
+            return False
+        os.killpg(child.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return False
+    time.sleep(10)
+    if hard_cap:
+        with suppress(ProcessLookupError):
+            os.killpg(child.pid, signal.SIGKILL)
+    else:
+        with suppress(Exception):  # A failed load sample never authorizes escalation.
+            from agent_processes import group_load
+            if group_load(child.pid)[0] is not None:
+                os.killpg(child.pid, signal.SIGKILL)
+    return True
 
-        # An ignored SIGCHLD can auto-reap a child and free its pid before we finish signalling.
-        if signal.getsignal(signal.SIGCHLD) != signal.SIG_DFL:
-            return False
-        limit, window = guard
-        cores = os.cpu_count()
-        if not cores or cores < 1:
-            return False
-        if limit is None:
-            limit = 4 * cores
-        above_since = None
-        while child.poll() is None:
-            now = time.monotonic()
-            load = os.getloadavg()[0]
-            if not math.isfinite(load) or load < 0:
-                break
-            if load <= limit:
-                above_since = None
-            elif above_since is None:
-                above_since = now
-            elif now - above_since >= window:
-                own, other = group_load(child.pid)
-                if own is not None and own > other:
-                    if child.poll() is not None or os.getpgid(child.pid) != child.pid:
-                        break
-                    os.killpg(child.pid, signal.SIGTERM)
-                    stopped = True
-                    # Do not poll or wait here. Even if the leader exits, its unreaped pid reserves the group id.
-                    time.sleep(10)
-                    if group_load(child.pid)[0] is not None:
-                        os.killpg(child.pid, signal.SIGKILL)
-                    break
+
+def watch_load(child, guard, deadline):
+    """Watch until exit or the cap. A failed load sample disables only the load guard."""
+    import math
+    limit = None
+    if guard and signal.getsignal(signal.SIGCHLD) == signal.SIG_DFL:
+        with suppress(Exception):  # The independent deadline still applies without load readings.
+            from agent_processes import group_load
+            cores = os.cpu_count()
+            if cores and cores > 0:
+                configured, window = guard
+                limit = 4 * cores if configured is None else configured
+    above_since = None
+    while child.poll() is None:
+        now = time.monotonic()
+        if deadline is not None and now >= deadline:
+            return 'hard_cap' if stop_group(child, hard_cap=True) else None
+        if limit is not None:
             try:
-                child.wait(timeout=max(0, now + 15 - time.monotonic()))
-            except subprocess.TimeoutExpired:
-                continue
+                load = os.getloadavg()[0]
+                if not math.isfinite(load) or load < 0:
+                    limit = None
+                elif load <= limit:
+                    above_since = None
+                elif above_since is None:
+                    above_since = now
+                elif now - above_since >= window:
+                    own, other = group_load(child.pid)
+                    if own is not None and own > other and stop_group(child, hard_cap=False):
+                        return 'load_guard'
+            except Exception:
+                limit = None
+        wake = now + 15 if limit is not None else deadline
+        if wake is None:
             break
-    except Exception:
-        pass
-    return stopped
+        if deadline is not None:
+            wake = min(wake, deadline)
+        try:
+            child.wait(timeout=max(0, wake - time.monotonic()))
+            break
+        except subprocess.TimeoutExpired:
+            continue
+    return None
+
+
+def check_dispatch_program(family, argv):
+    """Check the actual launch word, never a program nested in another launcher's arguments."""
+    program = Path(argv[0])
+    if not program.is_absolute() or not program.is_file() or not os.access(program, os.X_OK):
+        raise ValueError('unrecorded program')
+    if family == 'zcode':
+        text = dr.read_data('host.md').decode()
+        _, rows = load_guard_config.heavy_jobs(text, '## ZCode')
+        paths = [row[len('- Executable: '):] for row in rows.values() if row.startswith('- Executable: ')]
+        if len(paths) != 1 or not Path(paths[0]).is_absolute():
+            raise ValueError('unrecorded program')
+        if argv[0] != paths[0]:
+            raise ValueError('unrecorded program')
+        return
+    from quota_probe import canonical_config
+    entry = canonical_config(strict=True).get('agy' if family == 'antigravity' else family, {})
+    recorded = entry.get('executable')
+    if argv[0] != recorded or str(program.resolve(strict=True)) != entry.get('resolved'):
+        raise ValueError('unrecorded program')
 
 
 class RouteRefused(ValueError):
@@ -244,7 +281,7 @@ def launch_install(family, program, folder):
     return install
 
 
-def validate_dispatch(family, argv, folder, launch):
+def validate_dispatch(family, argv, folder, launch, ident):
     """Claim the dispatch and match the agent, install and applicable model before spawning."""
     command = sandbox_policy.agent_command(argv)
     names = [Path(item).name for item in command[:2]]
@@ -258,7 +295,6 @@ def validate_dispatch(family, argv, folder, launch):
     if actual != family:
         raise RouteRefused()
 
-    ident = os.environ.get('FNL_DISPATCH_ID', '')
     if not DISPATCH_ID.fullmatch(ident):
         raise RouteRefused()
     try:
@@ -296,14 +332,13 @@ def validate_dispatch(family, argv, folder, launch):
     return release
 
 
-def record_ended(code):
-    """Append `{"event": "ended", "id", "ts", "exit"}` for the dispatch in FNL_DISPATCH_ID; silent on any failure.
+def record_ended(code, ident):
+    """Append `{"event": "ended", "id", "ts", "exit"}` for the validated dispatch; silent on any failure.
 
     Writes nothing for a missing or malformed id, an unresolved data root or a ledger that does not exist yet, and
     never records command text, output or paths."""
     try:
-        ident = os.environ.get('FNL_DISPATCH_ID', '')
-        if not DISPATCH_ID.fullmatch(ident) or (type(code) is not int and code != 'load_guard'):
+        if not DISPATCH_ID.fullmatch(ident) or (type(code) is not int and code not in ('load_guard', 'hard_cap')):
             return False
         root = dr.consent_root()
         if root is None:
@@ -327,6 +362,8 @@ def stdin_is_file():
 
 def main():
     parser = Parser(description=__doc__, allow_abbrev=False)
+    parser.add_argument('--dispatch-id')
+    parser.add_argument('--hard-cap-minutes')
     parser.add_argument('--family', required=True, choices=FAMILIES)
     parser.add_argument('--claude-config-dir')
     parser.add_argument('--codex-home')
@@ -338,10 +375,40 @@ def main():
     try:
         if not argv:
             raise ValueError('missing command')
+        if args.dispatch_id is not None or args.hard_cap_minutes is not None:
+            family = ('--family', args.family)
+            cap = ('--hard-cap-minutes', args.hard_cap_minutes)
+            options = [family, ('--dispatch-id', args.dispatch_id), cap,
+                       ('--claude-config-dir', args.claude_config_dir), ('--codex-home', args.codex_home)]
+            if args.dispatch_id is None and sys.argv[1:2] == ['--hard-cap-minutes']:
+                # Older capped launches carry the id in the environment and put the cap first.
+                options[:3] = [cap, family]
+            expected = [word for option, value in options if value is not None for word in (option, value)]
+            if sys.argv[1:] != [*expected, '--', *argv]:
+                raise ValueError('invalid wrapper arguments')
+            if args.dispatch_id is not None:
+                reserved = {option for option, _ in options}
+                if '--' in argv or any(word.partition('=')[0] in reserved for word in argv):
+                    raise ValueError('repeated wrapper argument')
+        ident = os.environ.get('FNL_DISPATCH_ID')
+        if args.dispatch_id is not None:
+            if not DISPATCH_ID.fullmatch(args.dispatch_id) or (ident is not None and ident != args.dispatch_id):
+                raise ValueError('invalid dispatch id')
+            ident = args.dispatch_id
+            check_dispatch_program(args.family, argv)
+        cap = None
+        if args.hard_cap_minutes is not None:
+            if not re.fullmatch(r'[0-9]+', args.hard_cap_minutes):
+                raise ValueError('invalid cap')
+            cap = int(args.hard_cap_minutes)
+            if not 1 <= cap <= 1440 or signal.getsignal(signal.SIGCHLD) != signal.SIG_DFL:
+                raise ValueError('cannot supervise capped group')
         names, explicit = environment_options(args.family, config_dir=args.claude_config_dir, codex_home=args.codex_home)
         folder = explicit.get('CODEX_HOME', explicit.get('CLAUDE_CONFIG_DIR'))
-        release = validate_dispatch(args.family, argv, folder, launch)
+        release = validate_dispatch(args.family, argv, folder, launch, ident or '')
         env = run_env.environment(names=names, explicit=explicit)
+        if args.dispatch_id is not None:
+            env['FNL_DISPATCH_ID'] = ident
         prepare_logs()
         sandbox = sandbox_policy.prepare(args.family, argv, env)
         if sandbox is not None:
@@ -354,19 +421,32 @@ def main():
         # A piped stdin that never closes makes `codex exec` wait for EOF forever; a file always ends.
         stdin = None if args.family == 'antigravity' and stdin_is_file() else subprocess.DEVNULL
         guard = load_guard_config.configuration()
-        stopped = False
-        if guard is None:
+        stopped = None
+        if guard is None and cap is None:
             code = subprocess.call(argv, env=env, stdin=stdin)
         else:
             child = subprocess.Popen(argv, env=env, stdin=stdin, start_new_session=True)
-            stopped = watch_load(child, guard)
-            code = child.wait()
+            deadline = time.monotonic() + cap * 60 if cap is not None else None
+            awake = None
+            if cap is not None and sys.platform == 'darwin':
+                with suppress(Exception):  # Sleep prevention is optional.
+                    awake = subprocess.Popen(['/usr/bin/caffeinate', '-i', '-w', str(child.pid)],
+                                             env=run_env.environment(source={}), stdin=subprocess.DEVNULL,
+                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                stopped = watch_load(child, guard, deadline)
+                code = child.wait()
+            finally:
+                if awake is not None:
+                    with suppress(OSError, subprocess.SubprocessError):
+                        awake.kill()
+                        awake.wait()
         if sandbox is not None and code < 0:
             code = 128 - code  # a signal that ended `srt` itself reads like one that ended the agent
-        if not record_ended('load_guard' if stopped else code):
+        if not record_ended(stopped or code, ident or ''):
             release.pop_all()  # keep the reservation when the ledger cannot record the exit
         if stopped:
-            return 1
+            return 124 if stopped == 'hard_cap' else 1
         return code if 0 <= code <= 255 and code != REFUSED else 1
     except RouteRefused:
         print('delegate_env: refused: use an open dispatch id and its routed agent, install and model', file=sys.stderr)

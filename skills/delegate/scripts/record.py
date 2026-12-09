@@ -7,8 +7,15 @@ after it runs and records only the receipt's metadata with the session.
 The verify command writes private local metadata, never a usage event.
 write_relay, called by post_review.py after it observed a relayed review, leaves one
 pending relay receipt for the metrics hook, only when the user consented to metrics.
-For keep, when the auto gate is enabled, this command also writes its local repository
-decision file. A failed decision write never changes the receipt or exit code.
+For keep, the command first answers the routing query in process (route_pick, cached quota only): a keep
+that overrides another install's top candidate needs reason needs-context, never-delegated or user-choice
+with --route-by user, else it is refused with exit 2 (docs/specs/auto-gate-start-of-work.md). When the
+auto gate is enabled, an allowed keep also writes its local repository decision file. A routing error or a
+failed decision write never changes the receipt or exit code. Under Delegation mode auto, when that route
+picks another install, a keep of more than one task is refused with exit 2 unless the reason is user-choice with
+--route-by user (owner decision, 08/12/2026). Only the delegate copy holds route_pick.py and mode.py, so only it
+routes a keep; another copy prints the receipt and a warning. The router receipt is followed, only under
+Delegation mode auto, by one fixed line that sends the agent to the keep-or-hand-off step before it reads code.
 """
 
 import argparse
@@ -28,6 +35,12 @@ TRIGGERS = ("none", "contract", "security", "privacy", "permission", "migration"
             "uncertainty", "consumers", "irreversible", "calculation", "prediction", "input")
 REASONS = ("needs-context", "brief-costs-more", "hard-grade", "no-delegate", "never-delegated", "user-choice")
 ROUTE_BY = ("table", "judge", "user")
+OVERRIDE_REASONS = ("needs-context", "never-delegated", "user-choice")
+# A copy of route_pick.py's kinds (assignments.KINDS + run_choice.EXTRA_KINDS); a test keeps them equal.
+KEEP_KINDS = ("implement", "code-review", "security-review", "navigator", "advisor", "ui-review", "docs-review", "plan",
+              "mechanical", "base-merge")
+AUTO_ROUTER_LINE = ("Delegation mode auto: run delegate keep-or-hand-off now, before reading code; "
+                    "context you build by reading is not a reason to keep.")
 
 
 JUDGE_SITES = ("route", "depth", "activity", "instruction")
@@ -146,6 +159,45 @@ def write_relay(run, reviewer, kind, by, authority):
     return True
 
 
+def keep_route(args):
+    """(agent, model, own install) of the top usable candidate, or (None, None, True) when there is none.
+
+    Own means the coordinator's exact install, the one route_pick marks self: --coordinator-install, else the
+    coordinator family's default install. Raises on any routing error, including an unknown coordinator family."""
+    import route_pick
+    result = route_pick.answer(None, args.level, dispatcher=args.coordinator, kind=args.kind)
+    if result.state != "valid" or not result.survivors:
+        return None, None, True
+    agent, _listed = result.survivors[0]
+    model = result.emitted[agent][0]
+    own = result.coordinator
+    if own is None:
+        raise ValueError("coordinator")
+    return agent, model, agent == (args.coordinator_install or own)
+
+
+def delegation_mode():
+    """The effective Delegation mode from mode.py beside this script; raises when it cannot be read."""
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
+    from mode import effective
+    return effective(keys=["delegation_mode"])["delegation_mode"]
+
+
+def gate_enabled():
+    """Whether the auto gate is on for the canonical mode, as auto_gate.py beside this script reads it.
+
+    False when auto_gate.py is absent (copies outside delegate) or on any error."""
+    try:
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
+        from mode import effective
+        from auto_gate import enabled
+        return enabled(effective)
+    except Exception:
+        return False
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -158,6 +210,11 @@ def main():
     keep.add_argument("--tasks", required=True, type=task_count, help="how many tasks you kept for this reason")
     keep.add_argument("--reason", required=True, choices=REASONS)
     keep.add_argument("--route-by", default="table", choices=ROUTE_BY)
+    keep.add_argument("--kind", default="implement", choices=KEEP_KINDS, help="the route_pick.py kind of the kept work")
+    keep.add_argument("--level", required=True, type=int, choices=range(1, 6), help="the work's level, as for route_pick.py")
+    keep.add_argument("--coordinator", help="your family; default: the one recorded on this machine")
+    keep.add_argument("--coordinator-install", metavar="LABEL",
+                      help="your exact install, as for route_pick.py; default: your family's default install")
     judge = sub.add_parser("judge", help="print the judge receipt", allow_abbrev=False)
     judge.add_argument("--site", required=True, choices=JUDGE_SITES)
     judge.add_argument("--grader", required=True, choices=JUDGE_GRADERS)
@@ -186,6 +243,12 @@ def main():
         return
     if args.command == "router":
         print("router receipt: depth=%s trigger=%s" % (args.depth, args.trigger))
+        try:
+            auto = delegation_mode() == "auto"
+        except Exception:
+            auto = False  # the receipt line alone, as before
+        if auto:
+            print(AUTO_ROUTER_LINE)
         return
     if args.command == "task":
         print("task receipt: id=%s" % args.id)
@@ -197,12 +260,32 @@ def main():
         print("judge receipt: site=%s grader=%s result=%s followed=%s" %
               (args.site, args.grader, args.result, args.followed))
         return
+    # One canonical reading decides both the keep cap and whether a keep decision is published,
+    # so a project-level mode override cannot skip the cap and still record the decision.
+    gate_on = gate_enabled()
     try:
-        sys.dont_write_bytecode = True
-        sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
-        from mode import effective
-        from auto_gate import enabled, repository_key, write_decision
-        if enabled(effective):
+        route = keep_route(args)
+    except Exception:
+        route = None
+        print("record: keep route unavailable; recorded without the route check", file=sys.stderr)
+    if route is not None:
+        agent, model, own = route
+        if (agent and not own and args.reason not in OVERRIDE_REASONS) or (
+                agent and not own and args.reason == "user-choice" and args.route_by != "user"):
+            parser.exit(2, "record: keep refused: the route picks %s %s; hand off, or keep with needs-context, "
+                           "never-delegated or user-choice --route-by user\n" % (agent, model))
+        if agent and not own and args.tasks > 1 and not (args.reason == "user-choice" and args.route_by == "user"):
+            try:
+                auto = gate_on or delegation_mode() == "auto"
+            except Exception:
+                auto = gate_on
+            if auto:
+                parser.exit(2, "record: keep refused: under Delegation mode auto the route picks another install, "
+                               "so keep at most one task; dispatch the others with ledger.py start\n")
+        print("keep route: %s %s" % (agent, model) if agent else "keep route: none")
+    try:
+        from auto_gate import repository_key, write_decision
+        if gate_on:
             key = repository_key(os.getcwd())
             if key:
                 write_decision(key, "keep")

@@ -48,15 +48,113 @@ class EndedLineTest(unittest.TestCase):
     def write_starts(self):
         self.ledger.write_text(''.join(json.dumps(row) + '\n' for row in self.starts.values()))
 
-    def run_wrapper(self, child, dispatch=DISPATCH, prefix=(), family='codex'):
+    def run_wrapper(self, child, dispatch=DISPATCH, prefix=(), family='codex', options=(), suffix=(), before_family=()):
         source = dict(self.source)
         if dispatch is not None:
             source['FNL_DISPATCH_ID'] = self.starts[family]['id'] if dispatch == DISPATCH else dispatch
-        argv = ['delegate_env.py', '--family', family, '--', *prefix, self.programs[family],
-                '-I', '-c', child, MARKER, '--model', 'synthetic-model']
+        argv = ['delegate_env.py', *before_family, '--family', family, *options, '--', *prefix, self.programs[family],
+                '-I', '-c', child, MARKER, '--model', 'synthetic-model', *suffix]
         with mock.patch.dict(os.environ, source, clear=True), mock.patch.object(sys, 'argv', argv), \
                 mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs):
             return delegate_env.main()
+
+    def record_program(self):
+        import hashlib
+        path = self.programs['codex']
+        target = str(Path(path).resolve())
+        digest = hashlib.sha256(target.encode()).hexdigest()
+        (self.ledger.parent / 'host.md').write_text(
+            f'## Quota probe\n- Quota probe: on\n- Date: 2026-12-08\n- Agents: codex\n'
+            f'- Executable codex: {path}\n- Resolved codex: {target}\n- Resolved digest codex: {digest}\n')
+
+    def test_argument_id_reaches_child_and_ended_record(self):
+        self.record_program()
+        for inherited in (None, DISPATCH):
+            self.write_starts()
+            code = self.run_wrapper(f'import os; assert os.environ["FNL_DISPATCH_ID"] == {DISPATCH!r}',
+                                    dispatch=inherited, options=['--dispatch-id', DISPATCH])
+            self.assertEqual(code, 0)
+            self.assertEqual((self.lines()[-1]['id'], self.lines()[-1]['exit']), (DISPATCH, 0))
+
+    def test_conflicting_or_invalid_argument_id_is_refused_before_launch(self):
+        self.record_program()
+        for arg, inherited in [(DISPATCH, 'd20261112-101500-dcba'), ('invalid', None)]:
+            with contextlib.redirect_stderr(io.StringIO()) as error:
+                self.assertEqual(self.run_wrapper('pass', dispatch=inherited, options=['--dispatch-id', arg]), 125)
+            self.assertEqual(error.getvalue(), 'delegate_env: refused\n')
+            self.assertEqual(len(self.lines()), 2)
+
+    def test_argument_id_requires_recorded_first_executable(self):
+        self.record_program()
+        other = self.home / 'codex'
+        other.write_text('#!/bin/sh\nexit 9\n')
+        other.chmod(0o700)
+        self.programs['codex'] = str(other)
+        with contextlib.redirect_stderr(io.StringIO()) as error:
+            self.assertEqual(self.run_wrapper('pass', options=['--dispatch-id', DISPATCH]), 125)
+        self.assertEqual(error.getvalue(), 'delegate_env: refused\n')
+        self.assertEqual(len(self.lines()), 2)
+
+    def test_argument_form_reserves_wrapper_options_and_one_delimiter(self):
+        self.record_program()
+        ident = ['--dispatch-id', DISPATCH]
+        cap = ['--hard-cap-minutes', '1']
+        for kwargs in [
+            dict(before_family=ident),
+            dict(options=[*ident, '--family', 'codex']),
+            dict(options=ident + ident),
+            dict(options=ident + cap + cap),
+            dict(options=[*ident, '--codex-home', 'first', '--codex-home', 'last']),
+            dict(options=[*ident, '--hard-cap-minutes', '--family']),
+            dict(options=['--dispatch-id', '--hard-cap-minutes']),
+            dict(options=[*ident, '--']),
+            dict(options=ident + cap + ['--']),
+            dict(options=ident + cap + ['--family', 'codex']),
+            *(dict(options=ident, suffix=[word]) for word in
+              ('--', '--family', '--family=codex', '--dispatch-id', '--hard-cap-minutes')),
+        ]:
+            self.write_starts()
+            with self.subTest(kwargs=kwargs), contextlib.redirect_stderr(io.StringIO()) as error:
+                try:
+                    code = self.run_wrapper('pass', **kwargs)
+                except SystemExit as refused:
+                    code = refused.code
+                self.assertEqual(code, 125)
+                self.assertEqual(error.getvalue(), 'delegate_env: refused\n')
+                self.assertEqual(len(self.lines()), 2)
+
+    def test_argument_id_refuses_an_unrecorded_path_to_the_same_binary(self):
+        self.record_program()
+        alias = self.home / 'codex'
+        alias.symlink_to(self.programs['codex'])
+        self.programs['codex'] = str(alias)
+        with contextlib.redirect_stderr(io.StringIO()) as error:
+            self.assertEqual(self.run_wrapper('pass', options=['--dispatch-id', DISPATCH]), 125)
+        self.assertEqual(error.getvalue(), 'delegate_env: refused\n')
+        self.assertEqual(len(self.lines()), 2)
+
+    def test_argument_id_only_accepts_the_headless_antigravity_executable(self):
+        desktop = [sys.executable, str(self.home / 'desktop.mjs')]
+        with mock.patch.object(delegate_env.sandbox_policy, 'configuration', return_value={'desktop': desktop}), \
+                mock.patch.dict(os.environ, self.source, clear=True), self.assertRaises(ValueError):
+            delegate_env.check_dispatch_program('antigravity', desktop)
+
+    def test_cap_bounds_and_optional_macos_awake_helper(self):
+        for value in ('0', '1441', '1.5', 'later'):
+            self.assertEqual(self.run_wrapper('pass', options=['--hard-cap-minutes', value]), 125)
+        for value, failed in [('1', True), ('1440', False)]:
+            self.write_starts()
+            child, awake = mock.Mock(pid=123), mock.Mock()
+            child.poll.return_value = 0
+            child.wait.return_value = 0
+            with mock.patch.object(sys, 'platform', 'darwin'), mock.patch.object(
+                    subprocess, 'Popen', side_effect=[child, OSError() if failed else awake]) as spawn:
+                # A capped prefix dispatch may still put the cap before the family.
+                self.assertEqual(self.run_wrapper('pass', before_family=['--hard-cap-minutes', value]), 0)
+            self.assertTrue(spawn.call_args_list[0].kwargs['start_new_session'])
+            self.assertEqual(spawn.call_args_list[1].args[0], ['/usr/bin/caffeinate', '-i', '-w', '123'])
+            self.assertEqual(spawn.call_args_list[1].kwargs['env'], {})
+            self.assertEqual(self.lines()[-1]['exit'], 0)
 
     def lines(self):
         return [json.loads(line) for line in self.ledger.read_text().splitlines()]
@@ -445,6 +543,16 @@ class EndedLineTest(unittest.TestCase):
         _, finishes = ledger.load(ended)
         self.assertEqual(finishes, {})
         return ended
+
+    def test_ledger_and_reminder_recognize_a_hard_cap_exit(self):
+        from open_dispatch_nudge import due_ids
+        self.starts['codex']['coord_session'] = 'synthetic-session'
+        self.write_starts()
+        event = dict(event='ended', id=DISPATCH, ts='2026-12-08T01:00:00+00:00', exit='hard_cap')
+        with self.ledger.open('a') as stream:
+            stream.write(json.dumps(event) + '\n')
+        self.assertEqual(due_ids(self.ledger.read_bytes(), 'synthetic-session', 0), [DISPATCH])
+        self.assertEqual(self.read_ended()[DISPATCH], event)
 
     def test_ledger_reads_the_ended_line_as_open_not_finished(self):
         self.run_wrapper('import sys; sys.exit(7)')
