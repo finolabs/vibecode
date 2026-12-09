@@ -1,6 +1,6 @@
 # Review rounds, blocking threshold and stops
 
-Status: draft; spec only (no code); owner decisions 07/12/2026 and 08/12/2026; proposed for 0.4.0.
+Status: in progress; first-slice code in one pull request; owner decisions 07/12/2026 and 08/12/2026; proposed for 0.4.0.
 
 This first slice defines later pull request review rounds, the findings each review must rule on, and when the coordinator stops a stalled review loop. It builds on [review convergence](review-convergence.md), [review kinds](review-kinds.md) and [review carry](review-carry.md). It does not change the review kinds or the family a run counts as.
 
