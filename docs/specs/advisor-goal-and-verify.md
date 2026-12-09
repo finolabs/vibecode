@@ -1,6 +1,6 @@
 # Fewer names: `advisor goal`, `verify`, and the unused skills and old names leave
 
-Status: accepted; owner decisions 05/12/2026 in part B; for 0.4.0.
+Status: accepted; owner decisions 05/12/2026 and 09/12/2026 in part B; for 0.4.0.
 
 ## Goal and acceptance
 - [ ] AC1 `/advisor goal` (and a plain question such as "are we still on track for the goal?") runs the course check the navigator agent ran: `nav_state.py collect`, a screened judge payload, `check-report`, and the same report schema.
@@ -13,6 +13,9 @@ Status: accepted; owner decisions 05/12/2026 in part B; for 0.4.0.
 - [ ] AC8 `README.md` and `help` list skills in two groups: the ones a user types and the ones agents use on their own.
 - [ ] AC9 An upgrade note in `upgrades.json` for each removed or renamed name gives its replacement or says it has none; `/setup doctor` lists old names it finds in instruction files.
 - [ ] AC10 Every surface in the "Docs that describe the product" list that these changes touch is updated in the same pull request.
+- [ ] AC11 `coding-router` lists the over signals of part I and, on one of them, sends the host to `/advisor goal` with the proportion question before more work; the advisor's answer is `continue`, `narrow` or `stop`, and the user (or afk "Decide" under a lease) chooses.
+- [ ] AC12 The goal report's drift kinds include `proportion` (work, diff, tests or follow-ups larger than the goal and its criteria need), with the same report schema.
+- [ ] AC13 When `review_route.py` reports a round cap or a stop due for a kind, its message names the `/advisor goal` proportion check as the next step; it routes nothing more than today and blocks nothing new.
 
 ## A. Why
 
@@ -52,6 +55,8 @@ The navigator and the advisor are the same act (another model reads the situatio
 | 11 | Version | `0.4.0`: in phase 0 these breaking changes bump MINOR (`versioning`), carrying the 0.3.8 test levels with them | Ship as 0.3.8 |
 | 12 | `judge.py`'s `navigator` site | Renamed `goal`, same limits | Folded into the `advisor` site |
 | 13 | Script names in the renamed folder | Kept (`checks.py`, `checks_setup.py`, `verify_claim.py`, `heavy_run.py`): they name the stored checks list, and other tools call them by path | Renamed to `verify*.py` |
+| 14 | Guard against overthinking, overengineering and overtesting (owner, 09/12/2026) | The goal check becomes a `coding-router` route: on an over signal the host asks `/advisor goal` a proportion question before it spends more | A new agent or skill; a hook that counts tokens or edits |
+| 15 | How the over signals are enforced (owner, 09/12/2026) | Advisory (agent judgment), except one script trigger where the data already exists: `review_route.py`'s round cap and stop due | Script detectors for diff size, plan length or test count |
 
 ## C. Part 1: `advisor goal`
 
@@ -88,6 +93,20 @@ The navigator and the advisor are the same act (another model reads the situatio
 1. `README.md`'s skill table and `help`'s contents split into **Skills you type** (`setup`, `update`, `status`, `help`, `afk`, `advisor`, `shape`, `tidy`, `handoff`, `brief-review`) and **Skills agents use on their own** (the rest). The grouping is documentation only; no skill's invocation changes.
 2. `docs/diagrams/skills-architecture-*.html` drop the removed names and the navigator.
 
+## I. Part 6: the proportion check (decisions 14 and 15)
+
+Case behind it (09/12/2026): a version-support update of about 190 lines of code grew through 12 review rounds that fixed every finding, then proposed a follow-up chain (one pull request of +516 lines for a risk unchanged from the base), whose session opened another session. The owner stopped the chain. The rules in `coding-router` "Proportion" and "Checkpoint" existed and were self-applied; nothing sent the host to a second reader.
+
+1. **Over signals.** `coding-router` gains a short list beside "Checkpoint: stop repeated local fixes" (which keeps its own stop conditions):
+   - Thinking: planning, exploring or asking questions for several turns with no edit and no new evidence; a plan longer than the change it plans.
+   - Engineering: the diff grows well past the code the acceptance criteria need (most of it tests, docs or hardening around a small core); a review round fixes every finding instead of the blocking ones; a follow-up proposed for a risk that was there before the change or is only theoretical; a task session that starts another session.
+   - Testing: tests above the level `checks` chose, more than one test per behavior, or a suite rerun with no new question.
+2. **The check.** On a signal the host stops adding work and runs `/advisor goal` with the proportion question: given the goal, its acceptance criteria, the diff summary (`git diff --stat` against the base and the core files) and the plan or open follow-ups, is the next step needed for a criterion? The run follows part C.3 (another family, read-only, the advisor's routing at level 2 unless the work is higher) and costs one short run.
+3. **The answer.** `continue` (the work traces to a criterion), `narrow` (named hunks, tests or follow-ups to drop or defer) or `stop` (the goal is met; record what waits for a real failure). The user decides, or afk "Decide" under a lease; the host never widens the work on the advisor's word alone.
+4. **Drift kind.** `references/goal.md` adds a sixth drift kind, `proportion`, to the five carried over from the navigator; `nav_state.py` and the report schema need no new field.
+5. **Script trigger.** `review_route.py`'s round-cap and stop-due messages add one line naming the proportion check (decision 15). Enforcers stay as they are: the router's signals are advisory (agent judgment), and no hook or counter is added.
+6. **Docs.** `coding-router` (the signal list and the route), `skills/advisor/references/goal.md`, `help` (map and the advisor page) and the `review-gate` convergence reference, per AC10.
+
 ## H. Rules this touches
 
 No `CLAUDE.md` scoped exception changes. The `CLAUDE.md` line on agent names ("The agents lose the prefix too (`reviewer`, `security-reviewer`, `navigator`)") drops `navigator` with a dated note; its "Agent skills" block says `verify` where it says `checks`. Both edits are instruction-file changes and need code and security reviews.
@@ -98,7 +117,7 @@ Three pull requests, in order, each with its docs (AC10), upgrade notes and targ
 
 1. Parts 4 and 5: removals and the two-group docs (deletions, smallest risk).
 2. Part 3: `verify` (mechanical and widest).
-3. Parts 1 and 2: the navigator into `advisor goal`.
+3. Parts 1, 2 and 6: the navigator into `advisor goal`, and the proportion check. The `review_route.py` line lands after the review rounds code (pull request 530) merges, since both change that script.
 
 ## Tasks
 ### US1 fewer skills
@@ -109,6 +128,7 @@ Three pull requests, in order, each with its docs (AC10), upgrade notes and targ
 ### US3 advisor goal
 - [ ] T4 Add `references/goal.md`, move `nav_state.py`, route and describe the mode.
 - [ ] T5 Retire the agent and the role with the read-as-advisor fallback; metrics list; upgrade note.
+- [ ] T6 Add the over signals and the proportion route to `coding-router`, the `proportion` drift kind to `goal.md`, and the line in `review_route.py`'s round-cap and stop-due messages; docs per AC10.
 
 ## Evidence
 Pending.
