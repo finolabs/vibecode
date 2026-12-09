@@ -65,14 +65,25 @@ def present_families(text):
     return machine_families(text)[1]
 
 
-def review_families(text):
-    """Present families that may review: with a usable matrix, only those with an agent line there (an extra command,
-    `claude<suffix>`, `codex<suffix>` or `zcode<suffix>`, is its prefix's family, as in `read_roles`); a present family without a line
-    never reviews. Without a usable matrix, every present family."""
+def facts(text, source=None):
+    """The resolver's closed facts (`decision_matrix.py summary`, part G1) and its source. `source` is the resolver's
+    source state for this host text (`decision_matrix.load_source`); without it, the host text alone decides (no file),
+    so a caller that holds only a synthetic text never reads the data root's matrix file."""
+    import decision_matrix as dm  # the resolver imports this module, so it is loaded on first use
+    source = source or dm.source_state(text, None)
+    return dm.closed_facts(dm.Context(text, source.data, source.state), source), source
+
+
+def review_families(text, source=None):
+    """Present families that may review: while the resolver routes (a confirmed matrix file or a usable legacy
+    section), only those with an install or agent line there (an extra command, `claude<suffix>`, `codex<suffix>` or
+    `zcode<suffix>`, is its prefix's family); a present family without one never reviews. Otherwise every present
+    family."""
     present = present_families(text)
-    if matrix_state(text) != "valid":
+    found, _ = facts(text, source)
+    if not found["routes"]:
         return present
-    return present & {family_of(agent) for agent in am.parse(text).agents}
+    return present & found["lined"]
 
 
 def usable(matrix):
@@ -80,16 +91,17 @@ def usable(matrix):
     return matrix.state == "valid" and matrix.consent == "yes"
 
 
-def matrix_agents(text):
-    """Number of agent lines in a usable matrix; None when the matrix is absent, invalid or without consent."""
-    matrix = am.parse(text)
-    return len(matrix.agents) if usable(matrix) else None
+def matrix_agents(text, source=None):
+    """Number of agent lines (or a confirmed file's installs) while the resolver routes; None otherwise."""
+    found, _ = facts(text, source)
+    return found["agents"] if found["routes"] else None
 
 
-def matrix_state(text):
-    """`absent` leaves roles unset (the no-roles default), `valid` lets the matrix alone decide, `unset` means nothing may be routed."""
-    matrix = am.parse(text)
-    return "absent" if matrix.state == "absent" else "valid" if usable(matrix) else "unset"
+def matrix_state(text, source=None):
+    """`absent` (no file and no section) leaves roles unset (the no-roles default), `valid` lets the resolver's source
+    alone decide, `unset` means nothing may be routed (an unusable section, or a rejected file without a usable one)."""
+    found, source = facts(text, source)
+    return "valid" if found["routes"] else "absent" if source.state == "none" else "unset"
 
 
 def family_of(agent):
@@ -97,13 +109,15 @@ def family_of(agent):
     return next(f for f in FAMILIES if agent.startswith(f))
 
 
-def read_roles(text):
-    """Only a usable matrix sets roles and the judge; the retired `## Agent roles` section is never read."""
-    matrix = am.parse(text)
-    if not usable(matrix):
+def read_roles(text, source=None):
+    """Roles and the judge come only from the resolver's source while it routes: a role is the install family of its
+    row's first candidate, in the legacy reader the role holder's; the retired `## Agent roles` section is never read."""
+    import decision_matrix as dm
+    found, _ = facts(text, source)
+    if not found["routes"]:
         return {"judge": "host"}
-    families = {role.replace("-", " "): family_of(agent) for role, agent in matrix.roles.items()}
-    return {"judge": matrix.judge, **families}
+    rows = {row: role.replace("-", " ") for role, row in dm.ROLE_ROWS.items()}
+    return {"judge": found["judge"], **{rows[row]: family for row, family in found["roles"].items()}}
 
 
 def read_posting(text, today=None):
