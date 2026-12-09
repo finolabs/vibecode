@@ -401,6 +401,128 @@ class Propose(Base):
         self.assertIn('preferences invalid', err)
 
 
+def bench(name, klass, read, scores, rows=('implement.fix',)):
+    return {'name': name, 'class': klass, 'read': read, 'rows': list(rows), 'scores': scores}
+
+
+CLASSES = ['standardized-harness', 'independent-measurement', 'vendor-reported']
+
+
+class Method(Base):
+    """Part D2: one cohort source per row by class, the tie margin of proposal P1 and the ledger minimum of P2."""
+
+    def order(self, items, benches, row='implement.fix'):
+        evidence = {'classes': CLASSES, 'tie_margin': 2, 'benchmarks': benches}
+        ranked, lines = self.writer.evidence_order(row, items, {'claude': 0, 'codex': 1}, evidence)
+        return [self.writer.name_of(item) for item in ranked], [lines[id(item)] for item in ranked]
+
+    def test_the_highest_class_is_the_cohort_source_even_when_it_covers_fewer(self):
+        items = [C('claude', 'model-a', 'medium'), C('codex', 'model-b', 'medium'), C('codex', 'model-c', 'medium')]
+        benches = [bench('Vendor', 'vendor-reported', '2026-12-08', {'model-a': 99, 'model-b': 10, 'model-c': 50}),
+                   bench('Measured', 'independent-measurement', '2026-12-01',
+                         {'model-a': 10, 'model-b': 90, 'model-c': 50}),
+                   bench('Harness', 'standardized-harness', '2026-11-01', {'model-a': 40, 'model-b': 70})]
+        names, lines = self.order(items, benches)
+        self.assertEqual(names, ['codex model-b medium', 'claude model-a medium', 'codex model-c medium'])
+        self.assertTrue(lines[0].startswith('Harness (standardized-harness, read 2026-11-01) 70'))
+        self.assertTrue(lines[2].startswith('incomparable'))  # never placed against the others, never averaged
+        names, _ = self.order(items, benches[:2])  # without the harness: independent above vendor-reported
+        self.assertEqual(names[0], 'codex model-b medium')
+        names, lines = self.order(items, [benches[0], bench('Other', 'other', '2026-12-09', {'model-c': 100})])
+        self.assertEqual(names[0], 'claude model-a medium')  # an unknown class is never a source
+        names, lines = self.order(items, [bench('Thin', 'vendor-reported', '2026-12-08', {'model-a': 1}),
+                                          bench('Elsewhere', 'vendor-reported', '2026-12-08',
+                                                {'model-a': 1, 'model-b': 2}, rows=('plan',))])
+        self.assertEqual(names, ['claude model-a medium', 'codex model-b medium', 'codex model-c medium'])
+        self.assertTrue(all(line.startswith('no evidence') for line in lines))
+
+    def test_a_tie_goes_to_the_newer_reading_and_an_effort_key_wins(self):
+        items = [C('claude', 'model-a', 'medium'), C('claude', 'model-a', 'high'), C('codex', 'model-b', 'medium')]
+        older = bench('Older', 'vendor-reported', '2026-11-01', {'model-a': 90, 'model-b': 10})
+        newer = bench('Newer', 'vendor-reported', '2026-12-01', {'model-a high': 80, 'model-a': 20, 'model-b': 50})
+        names, lines = self.order(items, [older, newer])
+        self.assertEqual(names, ['claude model-a high', 'codex model-b medium', 'claude model-a medium'])
+        self.assertTrue(lines[0].startswith('Newer'))
+
+    def test_tie_margin_of_two_points(self):
+        groups = self.writer.tie_groups([(88.3, 'a'), (88.1, 'b'), (86.4, 'c'), (86.3, 'd'), (80.9, 'e')], 2)
+        self.assertEqual(groups, [['a', 'b', 'c'], ['d'], ['e']])  # a new group starts 2 or more below its first
+        items = [C('codex', 'model-b', 'medium'), C('claude', 'model-a', 'medium'), C('codex', 'model-c', 'medium')]
+        names, lines = self.order(items, [bench('Measured', 'independent-measurement', '2026-12-06',
+                                                {'model-a': 88.1, 'model-b': 88.3, 'model-c': 80.9})])
+        # Within a tie group the cost is unknown, so `installs` order decides, and the line says so.
+        self.assertEqual(names, ['claude model-a medium', 'codex model-b medium', 'codex model-c medium'])
+        self.assertEqual([line.endswith('tie, cost unknown') for line in lines], [True, True, False])
+
+    def ledger(self, runs):
+        """`runs` maps (install, model, first-pass count, total) to finished level-2 implement.fix dispatches."""
+        lines, n = [], 0
+        for (install, model), (first, total) in runs.items():
+            for i in range(total):
+                n += 1
+                lines.append({'event': 'start', 'id': f'd{n}', 'ts': '2026-12-01T10:00:00+00:00', 'row': 'implement.fix',
+                              'level': 2, 'agent': install, 'model': model, 'effort': 'medium'})
+                lines.append({'event': 'finish', 'id': f'd{n}', 'ts': '2026-12-01T11:00:00+00:00',
+                              'outcome': 'accepted', 'rework_rounds': 0 if i < first else 1})
+        path = self.root / 'ledger.jsonl'
+        path.write_text(''.join(json.dumps(line) + '\n' for line in lines))
+        path.chmod(0o600)
+
+    def ledger_order(self, runs):
+        self.set_host(BARE)
+        self.ledger(runs)
+        stats = self.writer.ledger_stats(date.fromisoformat(TODAY))
+        items = [C('claude', 'claude-sonnet-5-5', 'medium'), C('codex', 'gpt-6.2-sol', 'medium')]
+        order = self.writer.ledger_order('implement.fix', [2], items, stats)
+        return None if order is None else [item['install'] for item in order]
+
+    def test_the_ledger_overrides_only_past_the_minimum_sample_and_difference(self):
+        self.assertEqual(self.ledger_order({('claude', 'claude-sonnet-5-5'): (10, 20),
+                                            ('codex', 'gpt-6.2-sol'): (20, 20)}), ['codex', 'claude'])
+        self.assertIsNone(self.ledger_order({('claude', 'claude-sonnet-5-5'): (10, 19),  # one candidate below 20
+                                             ('codex', 'gpt-6.2-sol'): (20, 20)}))
+        self.assertEqual(self.ledger_order({('claude', 'claude-sonnet-5-5'): (17, 20),  # 85% against 95%: a tie
+                                            ('codex', 'gpt-6.2-sol'): (19, 20)}), ['claude', 'codex'])
+        stats = self.writer.ledger_stats(date.fromisoformat('2027-03-15'))  # older than 90 days: not counted
+        self.assertEqual(stats, {})
+        self.assertIsNone(self.writer.ledger_order('review.code', [2], [C('claude', 'claude-sonnet-5-5', 'medium'),
+                                                                       C('codex', 'gpt-6.2-sol', 'medium')],
+                                                   self.writer.ledger_stats(date.fromisoformat(TODAY))))
+
+    def test_propose_prints_one_evidence_line_per_candidate(self):
+        self.set_host(BARE)
+        code, out, err = self.cli('propose', '--prefs', self.cells({'cost': 'balanced'}, 'prefs.json'))
+        self.assertEqual(code, 0, err)
+        result = json.loads(out)
+        for row, cells in result['cells']['rows'].items():
+            for key, cell in cells.items():
+                for items in self.writer.lists(cell):
+                    for item in items:
+                        prefix = f"evidence {row} {key} {item['install']} {item['model']} {item['effort']}: "
+                        self.assertEqual(sum(line.startswith(prefix) for line in result['evidence']), 1, prefix)
+        self.assertTrue(any('(independent-measurement, read ' in line for line in result['evidence']))
+
+    def test_drift_ledger_offers_a_cell_once_per_30_days(self):
+        self.set_host(BARE)
+        fix = [C('claude', 'claude-sonnet-5-5', 'medium'), C('codex', 'gpt-6.2-sol', 'medium')]
+        cells = {'rows': {'implement.fix': {'1-4': fix, '5': {'plan': True, 'run': fix}}}}
+        _, token = self.preview(cells)
+        self.assertEqual(self.cli('apply', '--cells', self.cells(cells), '--yes', token)[0], 0)
+        self.assertIn('no ledger drift', self.cli('drift', '--ledger')[1])
+        self.ledger({('claude', 'claude-sonnet-5-5'): (10, 20), ('codex', 'gpt-6.2-sol'): (20, 20)})
+        code, out, _ = self.cli('drift', '--ledger')
+        self.assertEqual(code, 0)
+        self.assertIn('drift ledger implement.fix 1-4: the ledger now meets the minimum sample; recommended order '
+                      'codex gpt-6.2-sol medium > claude claude-sonnet-5-5 medium', out)
+        self.assertNotIn('implement.fix 5', out)  # level 5 has no sample
+        self.assertIn('no ledger drift', self.cli('drift', '--ledger')[1])  # offered once
+        state = json.loads((self.root / 'state' / 'matrix-drift-offers.json').read_text())
+        self.assertEqual(state, {'implement.fix 1-4': TODAY})  # row keys, ranges and dates only
+        self.assertEqual((self.root / 'state' / 'matrix-drift-offers.json').stat().st_mode & 0o777, 0o600)
+        self.writer.today = lambda: '2027-01-09'  # 31 days later: offered again
+        self.assertIn('drift ledger implement.fix 1-4', self.cli('drift', '--ledger')[1])
+
+
 class Discover(Base):
     def test_discover_and_drift(self):
         self.set_host(BARE)
