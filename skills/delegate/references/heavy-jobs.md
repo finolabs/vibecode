@@ -1,6 +1,6 @@
 ## Heavy jobs
 
-Run manual targeted tests and heavy jobs through `scripts/heavy_run.py` ([references/dispatch.md](dispatch.md) "Heavy-job lock"). They share one machine-wide lock and start only when the one-minute load is at or below the limit. A running review or delegated run does not by itself block admission. Run at most two test modules per command.
+Run manual targeted tests and heavy jobs through `scripts/heavy_run.py` ([references/dispatch.md](dispatch.md) "Heavy-job lock"). A heavy job (`Heavy command:` patterns, else the built-in list) runs alone at or below `Load limit`; other commands share `Light slots` (default 3) at or below `Light load` (default 15); a waiting heavy job blocks new ones. A running review or delegated run does not by itself block admission. Run at most two test modules per command.
 
 The exact form `python3 -m unittest <module> [<module>]` uses `Unit test memory minimum GB` (default 0.5 GiB). Discovery in any letter case uses the heavy tier. On macOS the unit tier can use readable free memory and the swap-out window when pressure is unreadable. Critical pressure still blocks.
 
