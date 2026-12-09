@@ -828,6 +828,13 @@
           "text": "The older names were removed with no alias: type help instead of ask, afk instead of brb, and tidy instead of session-hygiene. /setup doctor lists instruction files that still name them."
         },
         {
+          "id": "0.4.0/decision-matrix",
+          "kind": "setup",
+          "text": "Routing can now read decision-matrix.json. Run /setup delegation to convert your assignment matrix; until then routing reads it as before.",
+          "setup": "/setup delegation",
+          "check": ["skills/setup/scripts/upgrade_state.py", "decision-matrix"]
+        },
+        {
           "id": "0.4.0/removed-pause",
           "kind": "removed",
           "text": "The pause skill and gtg were removed. heavy_run.py still honours a pause marker: use pause.py start or resume from the delegate scripts. /setup doctor lists files that name them."
