@@ -24,6 +24,16 @@ Two gaps caused it:
   and admits load at or below the one-minute limit. A running review or delegated run does not by itself block
   admission. F2 tracks stored light checks in `skills/checks/scripts/checks.py`
   (`run_light`) and the unittest examples in `CONTRIBUTING.md`. Both currently run outside the wrapper.
+- **Light slots (owner, 2026-12-09, replacing the 2026-12-08 rule that every manual test run serialises on the
+  machine-wide lock):** tests still run only through the wrapper, at most two modules per command; only the
+  serialisation of light runs changes. A command is heavy when the part B patterns mark it heavy (the gate's own
+  matcher in `heavy_gate_hook.py`, copied unchanged into the `delegate` and `checks` script folders; an unreadable
+  pattern list uses the built-in list); every other command is light. Heavy runs keep the exclusive lock and every gate.
+  Up to `Light slots` light runs (default 3, accepted 1 to 6) share the machine; each starts only at a one-minute load
+  at or below `Light load` (default 15, any positive number) with the memory gates of its tier, and never while a heavy
+  job holds the lock or waits for it. A waiting heavy job blocks every new light start, waits for the running light
+  runs to drain and then starts alone. Both values are optional lines under `## Heavy jobs`; an invalid or
+  out-of-range value uses the default. The artificial-load refusal stays first for both classes.
 - **Enforcement (owner, 2026-11-08):** script and rules, plus the opt-in `PreToolUse` gate on Claude Code (part D). The
   gate is the fifth scoped exception in `CLAUDE.md`, recorded in the same pull request as this spec, and no gate code
   lands before that rule is merged. It never covers Codex or Antigravity.
@@ -64,14 +74,15 @@ Two gaps caused it:
 `skills/delegate/scripts/heavy_run.py` runs one command while holding the machine-wide lock. This part states what
 must hold. How the lock is kept is an implementation choice, settled in the code pull request and reviewed there.
 
-- Accountability: the holder records, in the lock file, its label, repository code and folder name, dispatch id, the program name
+- Accountability: the holder records, in the lock file (a light run in its own slot file, never the lock file), its label, repository code and folder name, dispatch id, the program name
   (never arguments, paths or environment values), pids, start time and deadline, so that `status` can say which repository
   and which dispatch started the job. A job past its maximum run time (default 90 minutes, `Max job minutes`) is stopped
   with SIGTERM then SIGKILL and the wrapper exits 124.
 - Usage: `heavy_run.py run -- <command> [args...]` and `status` (whether the lock is held, the holder's label and age
-  only when they are known to belong to the current holder, load, free memory).
-- Exclusion: at any moment at most one protected job runs on the machine, across every repository and every agent that
-  uses the script. A waiter that gives up never disturbs the holder. A holder that dies leaves no state that a later run
+  only when they are known to belong to the current holder, load, free memory; also the light slots in use with
+  the same record fields, and whether a heavy job is waiting).
+- Exclusion: at any moment at most one heavy job runs on the machine, across every repository and every agent that
+  uses the script, and never beside a light run; at most `Light slots` light runs run together. A waiter that gives up never disturbs the holder. A holder that dies leaves no state that a later run
   must repair by guesswork, and no cleanup step may race with an acquisition.
 - Lifetime: protection lasts until the protected job's whole foreground lifecycle ends, including descendants that the
   command started and left running. Work the script cannot see (a container owned by the Docker daemon) is outside it,
@@ -84,6 +95,16 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   names the holder's label and age when known. Load and memory come from `os.getloadavg()` and `vm_stat`, run once per
   poll as fixed argv with no shell; on a platform without `vm_stat` only load is checked and `status` says so. The
   memory gates above add `sysctl -n kern.memorystatus_vm_pressure_level` and the `vm_stat` Swapouts count to each poll.
+  A light run checks `Light load` instead of `Load limit`, and waits while a heavy job holds or waits for the lock or
+  every light slot is taken; at the cap it exits 75 the same way, naming the gate that held it.
+- Light slots (mechanism, 2026-12-09; kernel locks only, so a killed process leaves nothing to clean up): a heavy run
+  holds an exclusive `flock` on a separate intent file from its first poll until it starts, then takes the main lock
+  exclusively, so it waits for every shared holder. A light run probes the intent file without blocking and waits
+  while it is held, then takes a shared `flock` on the main lock and an exclusive one on one of `Light slots` slot
+  files, all non-blocking. The child inherits the main lock and its slot, as a heavy child inherits the lock. A light
+  run whose slot records a live process group of a stopped wrapper takes another slot; a light run waits while the
+  main lock records such a heavy group, and a heavy run waits while any slot file records one. The intent lock works
+  without metrics consent; the queue tickets stay a metrics count only.
 - Detached work: `run` refuses a command that asks for detached work: `-d` or `--detach` as an option of `up` or `run`
   in any Compose spelling (`docker compose`, `docker-compose`) or of `docker run` and `docker container run`; exit 64
   with a fixed message that tells the caller to wrap a foreground script that starts, tests and tears down.
@@ -183,6 +204,13 @@ A `PreToolUse` hook with a `Bash|Monitor` matcher (it makes no decision for `Mon
    `docker-compose up -d`, `docker compose run -d SERVICE` and `docker run --detach IMAGE`.
 10. The record carries the repository, dispatch id and program name and nothing path-like; a command past its maximum run time is stopped (exit 124) and the lock is freed.
 11. The test module finishes in seconds and starts no Docker or other heavy work.
+12. Light runs start beside each other up to `Light slots`; the next one waits and exits 75 at the cap naming the
+    slot gate. A light run waits while load is above `Light load`, memory pressure is not normal, or a heavy job holds
+    or waits for the lock.
+13. A heavy run waits while any light slot is held and starts alone when they drain; a heavy run never runs beside a
+    light run or another heavy run.
+14. `Light slots` and `Light load` come from the canonical host config; invalid values use 3 and 15.
+15. `status` shows the light slots in use and a waiting heavy job; its heavy lines are unchanged.
 
 ## Out of scope
 
