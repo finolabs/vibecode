@@ -76,7 +76,7 @@ CONFIG_ENTRY = re.compile(r'[ \t\r]*(?:\[(?:"(?:\\[^\n]|[^"\\\n])*"|[^]"\n])*\][
 API_HOST = 'api.github.com'
 # Each family's recorded run is in the spec, part E7.
 PROVIDER_HOSTS = {
-    'claude': ('api.anthropic.com',),
+    'claude': ('api.anthropic.com', 'platform.claude.com'),
     'codex': ('api.openai.com', 'chatgpt.com', 'auth.openai.com'),
     'antigravity': ('cloudcode-pa.googleapis.com', 'daily-cloudcode-pa.googleapis.com', 'www.googleapis.com',
                     'oauth2.googleapis.com', 'accounts.google.com'),
