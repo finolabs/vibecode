@@ -13,8 +13,10 @@ reads no file and makes no network call; the model is the resolved line's, so
 the line says `model=coordinator`.
 
 Usage:
-  route_task.py --kind implement|review|advise|committee --grade easy|medium|hard|very-hard|ultra-hard
-                --tier fast|strong|frontier --effort low|medium|high|xhigh|max
+  route_task.py --kind <kind> --grade <grade> --tier <tier> --effort <effort>
+
+with the words of KINDS, GRADES, TIERS and EFFORTS below; the tier and the
+effort are the resolved line's.
 
 Exits 0 with the line, 2 on an invalid argument.
 """
