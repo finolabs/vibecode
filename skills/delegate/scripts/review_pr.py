@@ -13,10 +13,10 @@ Review rounds (docs/specs/review-rounds.md 4.3, 5.3, 6.1). The marker's first li
   GitHub issue-comment number, ruling one of `fixed`, `not fixed`, `partly fixed`, `does not hold` (only when the
   source report's head is the reviewed head), severity `Critical`, `High`, `Medium` or `Low`, disposition `blocking`
   or `deferrable`, evidence any non-empty text. Tokens are case-sensitive.
-- Open ids per marker kind, in comment order over its counted reports: a report whose rulings are exactly the open
-  set, each line valid, retires every open id; otherwise none. A `REWORK` then adds `<cid>#B1..B<n>`, or, when its
-  count or ids cannot be read, an unresolved source `<cid>`, which fails every later exact-set check until an owner
-  reconciles it.
+- Open ids per marker kind, over its counted reports in creation order, then comment order: a report whose rulings
+  are exactly the open set, each line valid, retires every open id; otherwise none. A `REWORK` then adds
+  `<cid>#B1..B<n>`, or, when its count or ids cannot be read, an unresolved source `<cid>`, which fails every later
+  exact-set check until an owner reconciles it.
 - Reconciliation: an unedited comment by a writer whose first line is exactly
   `<!-- fnl-review-reconcile source=<comment-id> blocking=<n> -->` (n 0 to 99), followed by list items `- B<k>: <text>`
   for exactly `B1..Bn`, gives an unreadable counted `REWORK` source the ids `<cid>#B1..B<n>`. A malformed one, or two
@@ -294,7 +294,8 @@ def reconciliations(comments, can_write):
 
 
 def reports(comments, can_write, kind):
-    """Counted reports of one marker kind in comment order: [{index, cid, head, verdict, created, body, count}]."""
+    """Counted reports of one marker kind ordered by creation time, then comment order, as `attempts` orders them:
+    [{index, cid, head, verdict, created, body, count}]."""
     found = []
     for index, comment in enumerate(comments):
         match = comment_marker(comment)
@@ -304,11 +305,11 @@ def reports(comments, can_write, kind):
         found.append({"index": index, "cid": comment_id(comment), "head": match[2], "verdict": match[3],
                       "created": comment.get("createdAt") or "", "body": body,
                       "count": blocking_count(match[3], body)})
-    return found
+    return sorted(found, key=lambda report: (report["created"], report["index"]))
 
 
 def kind_history(comments, can_write, kind, reconciled=None):
-    """Walk one marker kind's counted reports in comment order. Each report gets `counted` (an APPROVE only when its
+    """Walk one marker kind's counted reports in creation order (`reports`). Each report gets `counted` (an APPROVE only when its
     structure is valid and its rulings retire exactly the open ids) and `ids` it opened; returns (reports, final
     state). State: {"open": {(cid, k): source head}, "unresolved": {cid: source head}}."""
     reconciled = reconciliations(comments, can_write) if reconciled is None else reconciled
