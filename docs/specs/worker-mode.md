@@ -1,0 +1,128 @@
+# Worker mode: a delegated run does its brief, the coordinator does the rest
+
+Status: accepted; owner decision 09/12/2026. Part A (the signal, quiet hooks, the brief rule, test receipts and the tier rule in the accept docs) lands with this spec. Part B (script refusals and skill lines) lands in a later pull request; this spec holds its text.
+
+## Why
+
+A delegated worker should do only its brief's task; every gate, routing step, review and merge belongs to the coordinator. Text alone has not held this. User instruction files already carry the headless exception, yet 47 of 52 recent Codex implement runs loaded `coding-router`, because the plugin's session-start text tells every session to. In the same 52 logs (coordinator, 09/12/2026), 31 runs read `checks`, 9 read `review-gate`, 7 ran `merge_check.py` (31 times in all) and 13 ran `gh pr`. Each run called `heavy_run.py` a median of 7 times (at most 37), and the coordinator's accept step (`verify_claim.py`) then reran the same modules at the same head.
+
+## Owner decision (09/12/2026)
+
+- Delegated workers do only their brief's task. All coordination belongs to the coordinator.
+- Enforce this in code wherever possible: a signal the plugin's own scripts read, quiet hooks in a worker, and refusals in coordinator-only scripts. Skill text is advisory where no script enforces it.
+- The final rerun at accept is the duplicate to remove: a passing test receipt written by `heavy_run.py` for the dispatch, at the accepted head, counts as the verification evidence.
+- No new denying hook.
+
+## A1. The signal
+
+`delegate_env.py` marks every child it launches as a worker. It sets two variables in the child's environment, on every family path (Claude Code, Codex, Antigravity including the desktop transport, and ZCode), with or without the shared sandbox:
+
+- `FNL_DISPATCH_ID`: the dispatch id it validated against an open ledger start (`d` + 8 digits + `-` + 6 digits + `-` + 4 lowercase hex digits, the id `ledger.py start` writes).
+- `FNL_RUN_ROLE=worker`: a fixed role marker.
+
+Worker mode holds only when both are present, the role is exactly `worker` and the id matches the dispatch id format. Anything else (no id, an invalid id, no role, another role) is coordinator mode: today's behavior, unchanged.
+
+Both names are in `run_env.BASE_NAMES`, the allowlist every child environment the plugin builds starts from, so they reach the hooks the child's host runs and every `heavy_run.py` the worker starts, and they survive the shared sandbox's desktop filter (which keeps only the base names). A host config row that names either variable in `## Delegate environment` is refused as a duplicate, as it already is for the other base names.
+
+One shared helper, `run_env.worker_mode()`, decides. `run_env.py` is already copied beside every script that needs it; the copies stay identical (CI checks).
+
+The signal is metadata the plugin's own scripts read. It is not a security boundary: a process running as the user can set or clear it.
+
+## A2. Hooks in worker mode
+
+- **Session start** (`session_start.py`, Claude Code and Codex) prints only this fixed line and nothing else: `Delegated run: follow the brief; skip coding-router; do not run merge_check.py or gh pr; the coordinator owns gates and reviews.` No router reminder, user-only line, plugin state, quota, ledger, parallel slots, away or overlay text, checkout warning, session id, context counts, compaction title or handover. It never prints the dispatch id.
+- **Compaction nudge** (`compact_nudge.py`, Claude Code and Codex) prints nothing. A worker's context is the coordinator's to manage through the budget and the brief.
+- **Update notice** (`update_check.py` with no arguments, the session-start hook) prints nothing and starts no fetch worker. Its other commands (`status`, `whats-new`, `target` and the rest) are unchanged; a worker has no reason to run them.
+- No hook blocks. Every one of them exits 0.
+
+The other hooks keep today's behavior in part A. A child launched for Claude Code already gets `FNL_AFK_STOP=off`, `FNL_AFK_PERMIT=off` and `FNL_PROOF_NUDGE=off` (owner decision, 19/11/2026).
+
+Antigravity session start is out of scope.
+
+## A3. The brief rule
+
+The brief template's "Constraints" carries: "A delegated run does not run `merge_check.py`, `gh pr` or post reviews; pushing and gates stay with the coordinator unless the brief says otherwise." `brief_check.py` requires it in "Constraints", as it requires the environment rule: a fixed text matched with whitespace collapsed, case and backticks ignored, from its start through "stay with the coordinator". A brief that is missing it is refused with `rule_1_worker`. A review brief says otherwise in its own task text (post your review with `post_review.py`) and keeps the line: the line's own "unless the brief says otherwise" covers it.
+
+## A4. Test receipts
+
+### What `heavy_run.py` writes
+
+When `heavy_run.py run` runs a plain targeted unittest (the form `python3 -m unittest <module> [<module>]`, the one it already recognizes for its memory ceiling) in worker mode, it records one run in the dispatch's receipt. It needs no new option: the worker signal is the trigger. Outside worker mode, and for any other command, it writes nothing.
+
+The receipt is `state/test-receipts/<dispatch id>.json` under the data root, in a private (0700) folder, written owner-only (0600) through `data_root.atomic_write` while it holds an exclusive lock on that folder. It holds only:
+
+```json
+{"v": 1, "writer": "heavy_run", "id": "d20261209-101500-a1b2",
+ "runs": [{"head": "<40 or 64 hex>", "clean_before": true, "clean_after": true,
+           "modules": ["tests.test_x", "tests.test_y"], "exit": 0,
+           "passed": 41, "failed": 0, "skipped": 2, "time": 1765274100}]}
+```
+
+- `head` is the working folder's `HEAD` commit before the run. `clean_before` and `clean_after` are whether `git status --porcelain --untracked-files=all` printed nothing before and after the run; a `HEAD` that moved during the run makes `clean_after` false.
+- `modules` are the module names from the command, which `heavy_run.py` already matches against a plain dotted-name pattern.
+- `exit` is the command's exit code. `passed`, `failed` and `skipped` come from the unittest summary on the command's stderr: `failed` counts failures, errors and unexpected successes; `passed` is the tests run minus failed and skipped.
+- `time` is the Unix time the run ended. `writer` is always `heavy_run`.
+- At most 32 runs are kept per dispatch, the oldest dropped first.
+
+No command output, no environment value and no path is stored. The module names are the same kind of identifier `select_tests.py` prints.
+
+To read the summary, `heavy_run.py` passes the command's stderr through itself in that mode: every byte is copied to its own stderr as it arrives, and only the last 8 KiB are kept in memory to parse. A stopped run (maximum time or memory ceiling), an unparsable summary, a `HEAD` that cannot be read or any error writes nothing. A failure to write never changes the command's exit code or output.
+
+### Shared sandbox
+
+Under the shared sandbox (`docs/specs/shared-sandbox.md`), a wrapped child may write only the data root's `logs/`, `state/review-posting` and the heavy-job lock folder. `state/test-receipts` is not among them, and this spec does not widen the policy: the write fails, nothing is recorded, and accept reruns the tests as today.
+
+### Reuse at accept
+
+`verify_claim.py` reads the receipt before it runs the brief's tests. It counts the receipt as the verification evidence and runs no test only when all of these hold:
+
+1. The receipt validates, names this dispatch and its `writer` is `heavy_run`.
+2. The ledger holds exactly one `start` record for this dispatch and no `finish` record for it (an open start). It reads the ledger and never edits it.
+3. The checkout's `HEAD` equals the head under verification, and the checkout is clean.
+4. Every test command in the brief is a plain unittest (`python3 -m unittest`, optionally `python3 -I -m unittest`, followed only by module names). A command whose module set cannot be read with certainty means rerun.
+5. For every module those commands name, the latest recorded run at that head that lists it was clean before and after, exited 0 and has `failed` 0.
+
+When they hold, it prints `PASS test <n>: exit=0 receipt` for each command and writes the normal verification receipt through `record.py` with `tests` `passed`, as a rerun would. Otherwise it reruns exactly as today. A model's own report of its tests never counts.
+
+### Trust model
+
+This guards workflow integrity, not against a process running as the user. A worker could forge a receipt in the user's own data root, as it could forge any other local state; the same trust model as `docs/specs/review-rounds.md`. The receipt saves the duplicate rerun of a run that the coordinator's own script recorded; it never replaces a hosted check.
+
+## A5. Tiers
+
+Whoever accepts a dispatch owns its verification. A coordinator above that one (a session coordinator reporting to the main coordinator) checks the verification receipt and does not rerun the tests. `delegate` `references/accept.md` and `checks` `references/accepting.md` say so.
+
+## B. Coordinator-only scripts and skill lines (later pull request)
+
+### B1. Script refusals
+
+In worker mode these refuse with one fixed message, `coordinator-only; report to the coordinator`, on stderr and a non-zero exit, before they read or write anything else:
+
+- `ledger.py` `start`, `finish` and `bind-head`;
+- a nested `delegate_env.py` (a worker never delegates further);
+- `route_pick.py`, `review_route.py`, `merge_check.py`, `auto_merge.py`;
+- `quota_probe.py read`;
+- `context_snapshot.py probe`;
+- `handover_state.py write`;
+- `afk.py`.
+
+Exception: a review worker's `post_review.py` stays allowed when it carries a review dispatch id. Every place where the delegate procedure has a worker call one of these today moves to the coordinator.
+
+A session coordinator that a coordinator launched through `delegate_env.py` carries the worker signal too; part B decides how such a session is told apart before any refusal lands.
+
+### B2. Skill lines
+
+`delegate`, `review-gate` (routing and posting), `tidy`, `afk`, `advisor` and `update` each get one line: in a delegated run, do not run this; the coordinator does. Enforcer: the script refusals; advisory where no script enforces.
+
+## No new denying hook
+
+A hook that denies, for example, a Bash call to `gh pr` would need a new scoped exception in `CLAUDE.md`. This spec adds none: the session-start line and the script refusals carry the rule.
+
+## Tests
+
+- `delegate_env.py`: every family path passes `FNL_DISPATCH_ID` and `FNL_RUN_ROLE` to the child (checked by variable name only); the allowlists carry `FNL_RUN_ROLE`.
+- `session_start.py`: valid, invalid and absent signals; the worker line alone; the id value never echoed.
+- `compact_nudge.py` and `update_check.py`: nothing printed in worker mode, exit 0.
+- `heavy_run.py`: the receipt's exact fields, owner-only and atomic; nothing written outside worker mode; a write failure leaves exit code and output unchanged.
+- `verify_claim.py`: a matching receipt accepted without a rerun; a rerun for a moved head, a dirty tree, a failed run, a missing module, another dispatch, no open start record and a receipt not written by `heavy_run.py`.
+- `brief_check.py`: a brief without the worker rule is refused; the template passes.
