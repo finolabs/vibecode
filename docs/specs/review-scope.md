@@ -172,7 +172,7 @@ The coordinator adds one paragraph of its own: what the pull request changes and
 
 ## F. Rule text for `CLAUDE.md` (approved 09/12/2026)
 
-The drafts below were approved with editorial changes (an advisor of another model family, under the owner's delegation, 09/12/2026); the approved paragraphs are in `CLAUDE.md` ("Diagrams that describe the product", "One pull request per spec", "Owner exceptions") and govern.
+The drafts below were approved with editorial changes (an advisor of another model family, under the owner's delegation, 09/12/2026); the approved paragraphs, on diagrams, one pull request per spec and owner exceptions, are in [CLAUDE.md](../../CLAUDE.md) and govern.
 
 Three additions. In "Docs that describe the product", the list loses "and the `docs/diagrams/` sources", and this sentence follows the list:
 
