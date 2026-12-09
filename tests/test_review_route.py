@@ -74,6 +74,8 @@ class ReviewConfigTest(unittest.TestCase):
             skills = ("delegate", "review-gate") if name != "post_review.py" else ("review-gate",)
             if name == "git_metadata.py":  # project_store's identity resolver needs it beside every copy
                 skills += ("checks", "setup", "status")
+            if name == "review_config.py":  # the resolver's copy in setup imports it
+                skills += ("setup",)
             copies ={f"scripts/{name}", *[f"skills/{skill}/scripts/{name}" for skill in skills]}
             actual = {str(p.relative_to(ROOT)) for base in (ROOT / "scripts", ROOT / "skills") for p in base.rglob(name)}
             with self.subTest(script=name):
@@ -663,12 +665,13 @@ class HigherModelRouteTest(unittest.TestCase):
                     for level in range(1, 6):
                         role = kind + "-review"
                         text = host() + self.matrix(f"{family}: levels 1-5{pin.format(role)}; roles {role}", "zcode: levels 1-5")
-                        run = route.family_run(route.run_choice.runs(text, [], role, level), family)
+                        run = route.family_run(route.dm.legacy_runs(text, [], role, level), family)
                         found = route_pick.lines(route_pick.pick(text, None, level, kind=role))[0].split()
                         self.assertEqual([run.agent, run.model, f"effort={run.effort}"], found[:3])
                         if family == "antigravity":
-                            self.assertEqual(route.review_pools(text, family, kind, level), [run.pool])
-                            self.assertEqual(run.pool, route.quota_pool(family, found[1]))
+                            self.assertEqual(route.review_pools(text, family, kind, level),
+                                             [route.quota_pool(family, run.model)])
+                            self.assertEqual(route.quota_pool(family, run.model), route.quota_pool(family, found[1]))
 
     def test_fallback_evidence_reads_the_pool_of_the_replaced_pin(self):
         text = host() + self.matrix("codex: levels 1-5", "antigravity: levels 1-5; models gpt-6-luna for code-review; roles code-review")
@@ -678,8 +681,8 @@ class HigherModelRouteTest(unittest.TestCase):
     def test_every_antigravity_review_cell_reads_one_pool(self):
         # `options` reads a cell as level 3 when the level is unknown.
         for kind in ("code-review", "security-review", "docs-review", "ui-review"):
-            self.assertEqual({route.quota_pool("antigravity", model) for model, _ in
-                              route.run_choice.MATRIX[kind]["antigravity"].values()}, {"gemini"})
+            cells = route.dm.D["kinds"][route.dm.D["kind_alias"].get(kind, kind)]["antigravity"]
+            self.assertEqual({route.quota_pool("antigravity", model) for model, _ in cells}, {"gemini"})
 
 
 class SharedQuotaTest(unittest.TestCase):
@@ -703,7 +706,7 @@ class SharedQuotaTest(unittest.TestCase):
             f"- codex: {pin}; roles code-review\n- codexalt: {pin}; roles security-review\n- codexthird: {pin}\n")
         rows = route.route("claude", text, lines, level=3)
         self.assertEqual(rows, [("codex", "headless", "assigned-one-run-two-comments")] * 2)
-        firsts = {kind: next(run.agent for run in route.run_choice.runs(text, lines, kind + "-review", 3)
+        firsts = {kind: next(run.agent for run in route.dm.legacy_runs(text, lines, kind + "-review", 3)
                              if run.drop is None) for kind in ("code", "security")}
         self.assertEqual(firsts, {"code": "codexalt", "security": "codexalt"})
 

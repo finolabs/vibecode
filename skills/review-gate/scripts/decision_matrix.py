@@ -443,6 +443,25 @@ def legacy_runs(text, lines, kind, level, work_type=None, dispatcher=None, retry
     return found
 
 
+def legacy_review_installs(text, kind, level=None):
+    """The legacy reader's review installs per family for `review_route.review_states` (part J1, line levels kept,
+    decision B11): {family: [(install, model or None)]}. Antigravity's line gives each model its options offer for
+    `kind` at `level`; a Claude or Codex family gives its lines that fit the level (all lines without one), judged on
+    the install, so a family whose lines none fit is listed with none; any other family is absent."""
+    matrix = am.parse(text)
+    entries = matrix.agents if config.usable(matrix) else {}
+    found = {}
+    if "antigravity" in entries:
+        found["antigravity"] = [("antigravity", option.model)
+                                for option in legacy_options("antigravity", entries["antigravity"], kind, level)]
+    for family in ("claude", "codex"):
+        lines = [agent for agent in entries if family_of(agent) == family]
+        if lines:
+            found[family] = [(agent, None) for agent in lines
+                             if level is None or entries[agent]["levels"][0] <= level <= entries[agent]["levels"][1]]
+    return found
+
+
 class Entry:
     """One printed candidate: the tuple, where it came from and the fields of part E8."""
 
@@ -2302,10 +2321,43 @@ def rank_of(ctx, source, row, level, install, model, effort):
     return 0, f"{install} not listed for {row}"
 
 
+# The legacy role words and the row each one holds (part J1); `read_roles` keys them by the word with a space.
+ROLE_ROWS = {"code-review": "review.code", "security-review": "review.security", "ui-review": "review.ui",
+             "docs-review": "review.docs", "navigator": "advisor.goal", "advisor": "advisor", "plan": "plan"}
+
+
+def closed_facts(ctx, source):
+    """The closed facts `summary` gives the review-config and session-start readers (part G1; coordinator decision
+    09/12/2026): `routes` (whether the source routes at all: a confirmed file or a usable legacy section), `agents`
+    (the number of agent lines, or of the file's installs; None when nothing routes), `lined` (the families with such
+    a line or install), `roles` (row -> the install family of its first candidate; in the legacy reader the role
+    holder's family, only for a role a line holds) and `judge` (the legacy section's word, else `host`)."""
+    facts = {"routes": False, "agents": None, "lined": set(), "roles": {}, "judge": "host"}
+    if source.state == "matrix":
+        installs = list(source.data["installs"])
+        facts.update(routes=True, agents=len(installs), lined={family_of(i) for i in installs})
+        for row in ROLE_ROWS.values():
+            entries, _ = configured_entries(ctx, source, row, 1)
+            if entries:
+                facts["roles"][row] = entries[0].quota
+        return facts
+    matrix = am.parse(ctx.text)
+    if source.legacy and config.usable(matrix):
+        facts.update(routes=True, agents=len(matrix.agents), lined={family_of(a) for a in matrix.agents},
+                     judge=matrix.judge)
+        facts["roles"] = {ROLE_ROWS[role]: family_of(agent) for role, agent in matrix.roles.items()}
+    return facts
+
+
 def summary_lines(ctx, source):
     lines = [f"source={source.state}"]
     if source.note:
         lines.append(source.note)
+    facts = closed_facts(ctx, source)
+    lines.append(f"agents {facts['agents'] if facts['routes'] else 'none'}")
+    lines.append("lined " + (",".join(f for f in config.FAMILIES if f in facts["lined"]) or "none"))
+    lines += [f"role {row} {facts['roles'][row]}" for row in ROLE_ROWS.values() if row in facts["roles"]]
+    lines.append(f"judge {facts['judge']}")
     families = set()
     firsts = []
     for row in ROWS:
