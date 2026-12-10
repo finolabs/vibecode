@@ -27,7 +27,7 @@ Dispatch only. Load the `delegate` skill and the host config it names. Requires 
 ## Arguments
 
 1. **Agent and model**: `--agent` and `--model`, or ones named in the text; otherwise the `delegate` routing.
-2. **Isolation**: `--worktree`, or any parallel dispatch → a new git worktree on a short branch named after the task, cut from the integration branch tip (`commit-messages` "Branches").
+2. **Isolation**: `--worktree`, or any parallel dispatch → a new git worktree on a sub-branch named after the task, cut from the tip of its unit's integration branch; the brief names both the sub-branch and the integration branch it merges into, and asks for no pull request (`delegate` "Parallel dispatch"; `commit-messages` "Branches").
 3. **Task**: everything else.
 
 ## The brief
