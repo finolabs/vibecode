@@ -31,10 +31,14 @@ sys.exit(subprocess.call(command))
 GATES_OPEN = ('import sys\nsys.path.insert(0, %r)\nimport heavy_run as h\n'
               'h.memory_gates_available = lambda: False\nh.read_load = lambda: 1.0\nh.read_free_gb = lambda: 8.0\n'
               'sys.exit(h.main())\n')
-# A check that logs its label and whether the heavy-job lock was held for it while it ran.
-HELD = ('import os, sys\nsys.path.insert(0, %r)\nimport heavy_run\nfd = heavy_run.open_lock()\n'
-        'who = heavy_run.read_record(fd)\nos.close(fd)\n'
-        'held = heavy_run.lock_state() == "held" and bool(who) and who["label"] == sys.argv[2]\n'
+# A check that logs its label and whether the heavy-job lock was held for it while it ran: the exclusive lock for a
+# heavy run, or a light slot for a light one (docs/specs/heavy-jobs.md, "Light slots"), each recording that label.
+HELD = ('import os, sys\nsys.path.insert(0, %r)\nimport heavy_run\n'
+        'def ours(fd):\n    try:\n        who = heavy_run.read_record(fd)\n    finally:\n        os.close(fd)\n'
+        '    return bool(who) and who["label"] == sys.argv[2]\n'
+        'held = heavy_run.lock_state() == "held" and ours(heavy_run.open_lock())\n'
+        'held = held or any(heavy_run.slot_held(i) and ours(heavy_run.open_record(heavy_run.SLOT_NAME %% i))\n'
+        '                   for i in range(1, heavy_run.SLOT_MAX + 1))\n'
         'open(sys.argv[1], "a").write("%%s %%s\\n" %% (sys.argv[2], held))\n')
 
 MARK = """import sys
