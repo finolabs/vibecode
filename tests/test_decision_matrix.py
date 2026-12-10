@@ -1027,9 +1027,8 @@ class CommitteeSeats(unittest.TestCase):
 
 
 class OverrideRules(unittest.TestCase):
-    """Part E2a. Dark: the approved project settings reader (`project_store`) does not accept a `decision-matrix`
-    key yet, so no override reaches routing in this version; the checks and the expansion are tested as units
-    (review rework, code finding 4)."""
+    """Part E2a: the approved project settings reader carries a `decision-matrix` object, which the resolver checks
+    against the user's own matrix (end to end in `tests/test_matrix_writer.py`)."""
 
     def test_override_classes(self):
         data = base()
@@ -1056,11 +1055,12 @@ class OverrideRules(unittest.TestCase):
         self.assertEqual([p for p, _, _ in phases], ["plan", "run"])
         self.assertEqual([c.pool or c.install for c in phases[1][1]], ["codex-accounts", "claude"])
 
-    def test_the_approved_reader_cannot_carry_an_override_yet(self):
+    def test_the_approved_reader_carries_an_override_object_only(self):
         import project_store
-        settings = json.dumps({"version": 1, "decision-matrix": {"rows": {}}}).encode()
+        settings = json.dumps({"version": 1, "ledger": "x", "decision-matrix": {"rows": {}, "extra": 1}}).encode()
+        self.assertEqual(project_store.parse_settings(settings)["decision-matrix"], {"rows": {}, "extra": 1})
         with self.assertRaises(ValueError):
-            project_store.parse_settings(settings)
+            project_store.parse_settings(json.dumps({"version": 1, "decision-matrix": "rows"}).encode())
 
 
 class QuotaSnapshot(unittest.TestCase):

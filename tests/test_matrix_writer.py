@@ -610,6 +610,31 @@ class DoctorAndUpgrade(Base):
         self.assertEqual(grid[0], 'project override invalid: forbidden row')
         self.assertIn('| review.docs | 3 | codex gpt-6.2-sol medium > claude claude-opus-5-5 medium |', grid)
 
+    def test_an_approved_project_override_reaches_doctor_and_the_resolver(self):
+        """Decision B24 / Q1 end to end: a real approved settings file, no mock of the approval or the check."""
+        import subprocess
+        import project_store as store
+        fix = [C('claude', 'claude-opus-5-5', 'medium'), C('codex', 'gpt-6.2-sol', 'medium')]
+        cells = {'rows': {'implement.fix': {'1-4': fix, '5': {'plan': True, 'run': fix}}}}
+        self.set_host(BARE)
+        _, token = self.preview(cells)
+        self.assertEqual(self.cli('apply', '--cells', self.cells(cells), '--yes', token)[0], 0)
+        repo = Path(self.temp.name) / 'repo'
+        repo.mkdir()
+        subprocess.run(['git', 'init', '-q', str(repo)], check=True, capture_output=True, stdin=subprocess.DEVNULL)
+        store.write_setting(repo, 'decision-matrix', {'rows': {'implement.fix': {'1-4': list(reversed(fix))}}})
+        self.assertEqual(store.settings_state(repo)[0], 'approved')
+        row = self.row(repo)
+        self.assertEqual(row['status'], 'ok')
+        self.assertIn('this repository: project override in force', row['reason'])
+        self.assertIn('| implement.fix | 2 | codex gpt-6.2-sol medium > claude claude-opus-5-5 medium |',
+                      self.checkup.decision_matrix_grid(repo))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.dm.main(['resolve', '--row', 'implement.fix', '--level', '2', '--repo', str(repo)])
+        first = [line for line in out.getvalue().splitlines() if line.startswith(('claude ', 'codex '))][0]
+        self.assertTrue(first.startswith('codex gpt-6.2-sol '), out.getvalue())
+
 
 if __name__ == '__main__':
     unittest.main()
