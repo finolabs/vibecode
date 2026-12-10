@@ -139,6 +139,65 @@ class SettingsTransactions(E2aRoot):
                     with mock.patch.object(writer.settings, '_TEST_JSON_PATH', True):
                         self.assertFalse(writer.settings.auto_merge())
 
+    def assert_crash_boundaries(self, operation, args, approvals=()):
+        old_host = self.host_path.read_bytes()
+        old_settings = self.path.read_bytes()
+        preview = self.plan(operation, **args)
+        self.assertNotEqual(preview.host, old_host)
+        self.assertNotEqual(preview.file, old_settings)
+        replace, unlink = os.replace, os.unlink
+        for stop in ('host.md', 'settings.json'):
+            for after in (False, True):
+                with self.subTest(operation=operation, stop=stop, after=after):
+                    self.host_path.write_bytes(old_host)
+                    self.path.write_bytes(old_settings)
+                    self.path.chmod(0o600)
+
+                    def interrupt(name, call, *pos, **kw):
+                        if name == stop and not after:
+                            raise RuntimeError('interrupted publication')
+                        result = call(*pos, **kw)
+                        if name == stop and after:
+                            raise RuntimeError('interrupted publication')
+                        return result
+
+                    def on_replace(src, dst, **kw):
+                        return interrupt(dst, replace, src, dst, **kw)
+
+                    def on_unlink(name, **kw):
+                        return interrupt(name, unlink, name, **kw)
+
+                    with mock.patch.object(os, 'replace', side_effect=on_replace), \
+                            mock.patch.object(os, 'unlink', side_effect=on_unlink), \
+                            self.assertRaisesRegex(RuntimeError, 'interrupted publication'):
+                        self.plan(operation, token=preview.token, approvals=approvals, **args)
+                    host_published = stop == 'settings.json' or after
+                    settings_published = stop == 'settings.json' and after
+                    self.assertEqual(self.host_path.read_bytes(), preview.host if host_published else old_host)
+                    saved = self.path.read_bytes() if self.path.exists() else None
+                    self.assertEqual(saved, preview.file if settings_published else old_settings)
+                    snapshot = writer.settings.load(canonical_only=True)
+                    self.assertEqual(writer.settings.auto_merge(snapshot), settings_published)
+
+    def test_update_crash_boundaries_with_marker_repair(self):
+        self.save('convert')
+        self.save('set', area='reviews', value={})
+        self.host('Current prose.\n')
+        self.assert_crash_boundaries('set', {'area': 'reviews', 'value': {
+            'auto_merge': {'value': 'on', 'date': '2026-11-01'}}}, ['reviews.auto_merge'])
+
+    def test_settings_rollback_crash_boundaries_with_marker_repair(self):
+        self.save('convert')
+        self.save('set', area='reviews', value={})
+        target = self.backups('settings.json')[-1].name
+        self.host('Current prose.\n')
+        self.assert_crash_boundaries('rollback', {'target': target}, ['reviews.auto_merge'])
+
+    def test_host_rollback_crash_boundaries_keep_old_consent_until_settings_removed(self):
+        self.save('convert')
+        self.save('set', area='reviews', value={})
+        self.assert_crash_boundaries('rollback', {'target': 'host'}, ['reviews.auto_merge'])
+
     def test_update_keeps_five_settings_backups_and_the_conversion_backup(self):
         self.save('convert')
         for cap in range(7):
