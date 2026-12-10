@@ -764,20 +764,24 @@ class ChecksRunTest(unittest.TestCase):
         self.assertEqual(own.read_bytes(), b'')
         self.assertIn('no verification receipt: a check failed', out)
 
-    def test_with_the_mode_on_a_dispatch_run_still_takes_the_lock(self):
+    def test_with_the_mode_on_a_sandboxed_dispatch_run_skips_the_lock_and_the_local_receipt(self):
+        # A dispatch run writes only its own verification receipt, so the mode does not put it behind the full-run
+        # lock or the local receipts folder, which the shared sandbox leaves read-only.
         self.store(('a', self.mark('a')), receipt=True)
         ident = self.dispatch(self.repo)
-        self.read_only(self.lock_path().parent)
-        code, _, err = self.run_cli(self.module(), 'run', '--dispatch', ident)
-        self.assertEqual(code, 2)
-        self.assertIn('the full-run lock could not be opened; nothing was run', err)
-        self.assertEqual(self.marked(), [])
-        self.lock_path().parent.chmod(0o700)
-        import fcntl
-        with os.fdopen(os.open(self.lock_path(), os.O_RDWR | os.O_CREAT, 0o600), "a") as held:
-            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            self.assertEqual(self.run_cli(self.module(), 'run', '--dispatch', ident)[:3:2], (2, self.BUSY))
-        self.assertEqual(self.marked(), [])
+        self.lock_path().parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        own = self.verification(ident)
+        own.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.close(os.open(own, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        with self.sandboxed(self.lock_path().parent, own.parent, granted=own.name):
+            code, out, err = self.run_cli(self.module(), 'run', '--dispatch', ident)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.marked(), ['a'])
+        self.assertIn('verification receipt written for ' + ident, out)
+        self.assertFalse(self.lock_path().exists())
+        self.assertFalse(self.receipt().exists())
+        done = self.accept(ident, self.repo)
+        self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_a_dispatch_run_in_a_linked_worktree_binds_that_checkout(self):
         self.store(('a', self.mark('a')))

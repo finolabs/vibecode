@@ -28,12 +28,9 @@ import run_env
 
 LIMIT = 65536
 HEAVY = Path(__file__).resolve().parent / "heavy_run.py"  # the heavy-job lock checks.py also launches through
-TRUSTED = HEAVY  # the wrapper a brief may name: this one, or the checkout's own scripts/heavy_run.py
-LABEL = re.compile(r"[A-Za-z0-9 ._-]{1,40}")  # heavy_run.py's label rule
 GRACE = 10  # seconds of reading after the wrapper exits, and of margin past its own deadline handling
 HEAVY_GRACE = 20  # heavy_run.py's own wait after its deadline: TERM to KILL, then KILL to giving up
 NOT_RUN = {"75": "heavy-job lock wait cap", "77": "a pause is active"}  # heavy_run.py's reserved exits
-PYTHON = re.compile(r"python(?:[0-9]+(?:\.[0-9]+)*)?t?")
 
 
 def relative(value):
@@ -72,81 +69,10 @@ def full_suite(argv):
     return not targets or any(not re.search(r"(?:^|[/.])test_[A-Za-z0-9_]", arg) for arg in targets)
 
 
-def trusted(script, checkout):
-    """The wrapper beside this script, or the checkout's own scripts/heavy_run.py with the same bytes; never a
-    look-alike elsewhere or a changed copy."""
-    path, root = (Path(checkout) / script).resolve(), Path(checkout).resolve()
-    if path == TRUSTED.resolve():
-        return True
-    try:
-        return path == root / "scripts" / "heavy_run.py" and path.is_file() and path.read_bytes() == TRUSTED.read_bytes()
-    except OSError:
-        return False
-
-
-def interpreter(name):
-    """A bare python name, or a path to the interpreter running this script; never another program named python."""
-    if "/" not in name and os.sep not in name:
-        return PYTHON.fullmatch(name) is not None
-    try:
-        return os.path.realpath(name) == os.path.realpath(sys.executable)
-    except (OSError, ValueError):
-        return False
-
-
-def valid_option(option, value):
-    """The value check heavy_run.py applies before it starts anything."""
-    if option == "--label":
-        return LABEL.fullmatch(value) is not None
-    if option == "--max-minutes":
-        try:
-            return 0 < float(value) < 10 ** 7
-        except ValueError:
-            return False
-    try:
-        run_env.validate_name(value)
-        return True
-    except ValueError:
-        return False
-
-
-def wrapped(argv, checkout="."):
-    """(command, options): one leading launch of the trusted heavy_run.py stripped, which inside our own launch would
-    wait on the lock its parent holds, with its valid options kept for our launch; (argv, []) for a test that names no
-    heavy_run.py; None when the argv names a heavy_run.py any other way, through another interpreter or with an option
-    value it would refuse. The command after `--` stays as given."""
-    if Path(argv[0]).name == "heavy_run.py":
-        return None
-    if not PYTHON.fullmatch(Path(argv[0]).name):
-        return argv, []
-    flags, rest = [], argv[1:]
-    while rest and re.fullmatch(r"-[IBEOqsuUvVbPdR]+", rest[0]):
-        flags, rest = flags + rest[:1], rest[1:]
-    if not rest or Path(rest[0]).name != "heavy_run.py":
-        return argv, []
-    if (flags not in ([], ["-I"]) or rest[1:2] != ["run"] or not interpreter(argv[0])
-            or not trusted(rest[0], checkout)):
-        return None
-    rest, seen, names, options = rest[2:], set(), [], []
-    while rest and rest[0] != "--":
-        option = rest[0]
-        if (option not in ("--label", "--pass-env", "--max-minutes") or len(rest) < 2
-                or (option != "--pass-env" and option in seen) or not valid_option(option, rest[1])):
-            return None
-        if option == "--pass-env":
-            names.append(rest[1])
-        seen.add(option)
-        options += rest[:2]
-        rest = rest[2:]
-    if len(set(names)) != len(names) or len(rest) < 2:
-        return None
-    return rest[1:], options
-
-
-def unwrap(argv, checkout="."):
-    """The command `wrapped` would launch, or None when it refuses the argv."""
-    found = wrapped(argv, checkout)
-    return found[0] if found else None
+def names_wrapper(argv):
+    """True when any argument names a heavy_run.py: a brief lists the bare test command, and the verifier adds the
+    heavy-job lock itself; it never strips or rebuilds a wrapper launch, whose program and options it cannot vouch for."""
+    return any(Path(arg).name == "heavy_run.py" for arg in argv)
 
 
 def load_brief(path, checkout="."):
@@ -161,9 +87,8 @@ def load_brief(path, checkout="."):
         if (not isinstance(argv, list) or not argv or
                 not all(isinstance(a, str) and a and "\x00" not in a for a in argv)):
             raise ValueError("tests must be argv arrays")
-        for command in (argv, unwrap(argv, checkout) or argv):
-            if Path(command[0]).name in ("sh", "bash", "zsh", "fish", "cmd", "powershell") or full_suite(command):
-                raise ValueError("shells and full-suite discovery are refused")
+        if Path(argv[0]).name in ("sh", "bash", "zsh", "fish", "cmd", "powershell") or full_suite(argv):
+            raise ValueError("shells and full-suite discovery are refused")
     if not isinstance(brief["criteria"], list) or len(brief["criteria"]) > 50:
         raise ValueError("invalid criteria")
     seen = set()
@@ -194,23 +119,16 @@ def signal_group(pid, number):
         pass
 
 
-def run_test(argv, checkout, timeout, label="verify test", options=()):
+def run_test(argv, checkout, timeout, label="verify test"):
     """Launch one test through heavy_run.py's machine-wide lock, in the form checks.py uses, with `timeout` seconds as
-    its maximum run time. No shell. Past the combined output cap the wrapper's process group gets TERM, which the
-    wrapper forwards to the test's own group while it stays the test's deadline supervisor; reading goes on and
-    discards the output until the wrapper exits, and the wrapper gets KILL only when it outlives `timeout` plus its own
-    deadline handling (HEAVY_GRACE) plus GRACE after the cap. Reading never blocks: at end of output it waits for the
-    wrapper, and it stops GRACE seconds after the wrapper exited even when a stray descendant still holds the pipe."""
-    options = list(options)
-    for index in range(0, len(options), 2):  # a brief's own wrapper options: its label, a shorter limit, its names
-        if options[index] == "--label":
-            label = options[index + 1]
-        elif options[index] == "--max-minutes":
-            timeout = min(timeout, float(options[index + 1]) * 60)
-    passed_env = [item for index in range(0, len(options), 2) if options[index] == "--pass-env"
-                  for item in options[index:index + 2]]
+    its maximum run time. No shell. Past the combined output cap the run fails, but the verifier sends no signal: a
+    TERM could reach the wrapper before it installs its handler and leave the test unsupervised. Reading goes on and
+    discards the output until the wrapper exits, at the latest at its own deadline, and the wrapper gets KILL only when
+    it outlives `timeout` plus its own deadline handling (HEAVY_GRACE) plus GRACE after the cap. Reading never blocks:
+    at end of output it waits for the wrapper, and it stops GRACE seconds after the wrapper exited even when a stray
+    descendant still holds the pipe."""
     launch = [sys.executable, "-I", str(HEAVY), "run", "--label", label, "--max-minutes", repr(timeout / 60),
-              *passed_env, "--", *argv]
+              "--", *argv]
     process = subprocess.Popen(launch, cwd=checkout, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                start_new_session=True, env=run_env.environment())
     chunks, total, over, kill_at, exited_at, ended = [], 0, False, None, None, False
@@ -238,8 +156,7 @@ def run_test(argv, checkout, timeout, label="verify test", options=()):
                 continue
             total += len(chunk)
             if total > LIMIT and not over:
-                over, kill_at = True, now + timeout + HEAVY_GRACE + GRACE
-                signal_group(process.pid, signal.SIGTERM)
+                over, kill_at = True, now + timeout + HEAVY_GRACE + GRACE  # no TERM: the wrapper keeps supervising
             if not over:
                 chunks.append(chunk)
         process.wait()
@@ -291,10 +208,9 @@ def verify(brief, base, head, dispatch, checkout, source, answers, timeout=300):
     diff = record.git(checkout, "diff", "--no-ext-diff", "--no-textconv", "--stat", base, head, "--")
     outputs, tests_passed, waited = [], True, False
     for index, argv in enumerate(brief["tests"], 1):
-        found = wrapped(argv, checkout)
         try:
-            passed, output, code = (run_test(found[0], checkout, timeout, f"verify test {index}", found[1]) if found
-                                    else (False, "Test is not a heavy_run.py launch form; refused", "refused"))
+            passed, output, code = ((False, "Test names heavy_run.py; list the bare command; refused", "refused")
+                                    if names_wrapper(argv) else run_test(argv, checkout, timeout, f"verify test {index}"))
         except OSError:
             passed, output, code = False, "Test executable unavailable", "unavailable"
         wait = code in NOT_RUN
@@ -420,6 +336,29 @@ def retire(dispatch):
             record.write_own_file(folder, dispatch + ".json", b"")
 
 
+def named_dispatches(argv):
+    """Every valid dispatch id the arguments name with --ledger-id, read without the parser, which can exit first."""
+    named = []
+    for index, arg in enumerate(argv):
+        value = argv[index + 1] if arg == "--ledger-id" and index + 1 < len(argv) else (
+            arg.split("=", 1)[1] if arg.startswith("--ledger-id=") else None)
+        if value is not None:
+            try:
+                named.append(record.dispatch_id(value))
+            except ValueError:
+                pass
+    return list(dict.fromkeys(named))
+
+
+def retire_all(named):
+    """Best effort for a refusal: retire every named dispatch's receipt; a failure leaves the refusal as it is."""
+    for dispatch in named:
+        try:
+            retire(dispatch)
+        except (OSError, ValueError):
+            pass
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--brief")
@@ -431,17 +370,27 @@ def main():
     parser.add_argument("--host-answers", help="JSON object keyed by criterion id")
     parser.add_argument("--requests-out", help="private local host request packet; contains evidence, never a receipt")
     parser.add_argument("--complete-host", help="complete the exact saved request packet without rerunning tests")
-    early = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
-    early.add_argument("--ledger-id")
-    early.add_argument("--complete-host")
-    known, _ = early.parse_known_args()
-    try:
-        if known.ledger_id and not known.complete_host:
-            retire(known.ledger_id)  # before any refusal, the parser's included: none leaves an earlier receipt
-    except (OSError, ValueError):
+    argv = sys.argv[1:]
+    named = named_dispatches(argv)
+    completing = any(arg == "--complete-host" or arg.startswith("--complete-host=") for arg in argv)
+
+    def refuse():
+        retire_all(named)  # a refused invocation never leaves an earlier receipt of a dispatch it names
         print("verify_claim: refused; invalid brief, evidence, checkout or receipt storage", file=sys.stderr)
         return 2
-    args = parser.parse_args()
+
+    if not completing:
+        try:
+            for dispatch in named:
+                retire(dispatch)  # before the parser: no refusal below leaves an earlier receipt of this dispatch
+        except (OSError, ValueError):
+            return refuse()
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as stop:
+        if stop.code:
+            retire_all(named)
+        raise
     try:
         if not args.head:
             raise ValueError("head required")
@@ -462,8 +411,7 @@ def main():
             write_packet(args.requests_out, requests)
         return 0 if passed else 1
     except (OSError, ValueError, TypeError, subprocess.SubprocessError):
-        print("verify_claim: refused; invalid brief, evidence, checkout or receipt storage", file=sys.stderr)
-        return 2
+        return refuse()
 
 
 if __name__ == "__main__":

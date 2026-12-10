@@ -46,7 +46,7 @@ The receipt is self-reported. It proves only that this machine ran the list at t
 
 ## The dispatch receipt
 
-Accepting a delegated run in the ledger needs a verification receipt for the dispatch, its checkout and that checkout's current head. Run `checks.py run --dispatch <id>` in the task checkout (a linked worktree uses the main checkout's list and gets a receipt for the worktree itself). Before the first check it removes any earlier verification receipt of that dispatch (refusing, with nothing run, when it cannot), so the latest run decides. It writes the receipt through this skill's `record.py`, independent of the local-receipt mode, only when all of these hold (script-enforced):
+Accepting a delegated run in the ledger needs a verification receipt for the dispatch, its checkout and that checkout's current head. Run `checks.py run --dispatch <id>` in the task checkout (a linked worktree uses the main checkout's list and gets a receipt for the worktree itself). Before the first check it removes any earlier verification receipt of that dispatch (refusing, with nothing run, when it cannot), so the latest run decides. It writes the receipt through this skill's `record.py`, independent of the local-receipt mode: a dispatch run never writes or removes the local merge receipt and takes no full-run lock, so it also runs inside the shared sandbox. It writes the receipt only when all of these hold (script-enforced):
 
 - every check of the whole stored list passed;
 - the working tree was clean before and after the run;

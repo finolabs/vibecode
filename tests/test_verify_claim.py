@@ -181,21 +181,24 @@ class VerificationTest(unittest.TestCase):
     def accept(self, ident, checkout=None):
         return self.ledger('finish', ident, '--outcome', 'accepted', '--checkout', str(checkout or self.checkout))
 
-    def test_a_brief_test_already_wrapped_in_heavy_run_runs_once_unwrapped_under_the_lock(self):
-        held, log = self.root / 'held.py', self.root / 'launches.log'
-        held.write_text(HELD % str(SCRIPTS))
-        wrapper = [sys.executable, '-I', str(SCRIPTS / 'heavy_run.py'), 'run', '--label', 'x', '--pass-env', 'NAME',
-                   '--pass-env', 'OTHER', '--max-minutes', '5', '--']
-        self.brief['tests'] = [wrapper + [sys.executable, '-I', str(held), str(log), 'verify test 1']]
-        passed, _ = self.run_verify()
-        self.assertTrue(passed, self.output.getvalue())
-        self.assertEqual(log.read_text().splitlines(), ['verify test 1 True'])  # inside our own launch, lock held
-        self.brief['tests'] = [[sys.executable, str(SCRIPTS / 'heavy_run.py'), 'run', '--secret-option', '--', sys.executable, '-c', 'pass']]
-        passed, _ = self.run_verify()
-        self.assertFalse(passed)
-        self.assertEqual(self.receipt()['tests'], 'failed')
-        self.assertIn('Test is not a heavy_run.py launch form; refused', self.output.getvalue())
-        self.assertNotIn('--secret-option', self.output.getvalue())
+    def test_a_brief_test_naming_heavy_run_is_refused_and_never_launched(self):
+        # The verifier adds the heavy-job lock itself; it never strips a wrapper whose program or options it cannot
+        # vouch for, so a brief lists the bare command.
+        launched = self.root / 'launched'
+        tail = ['--', sys.executable, '-c', 'open(%r, "w").write("ran")' % str(launched)]
+        for argv in ([sys.executable, '-I', str(SCRIPTS / 'heavy_run.py'), 'run'] + tail,
+                     ['python3', '-I', 'scripts/heavy_run.py', 'run', '--label', 'x', '--pass-env', 'NAME'] + tail,
+                     [str(SCRIPTS / 'heavy_run.py'), 'run'] + tail,
+                     ['env', 'python3', str(self.root / 'heavy_run.py'), 'run', '--secret-option'] + tail):
+            with self.subTest(argv=argv[:3]):
+                self.output = io.StringIO()
+                self.brief['tests'] = [argv]
+                passed, _ = self.run_verify()
+                self.assertFalse(passed)
+                self.assertEqual(self.receipt()['tests'], 'failed')
+                self.assertIn('Test names heavy_run.py; list the bare command; refused', self.output.getvalue())
+                self.assertNotIn('--secret-option', self.output.getvalue())
+                self.assertFalse(launched.exists())
 
     def test_a_lock_wait_cap_prints_wait_and_records_not_run_unless_a_test_failed(self):
         stub = self.root / 'waiting_heavy_run.py'
@@ -285,6 +288,17 @@ class VerificationTest(unittest.TestCase):
         self.assertGreaterEqual(elapsed, 1.2)  # it waited for the wrapper's deadline
         self.assertLess(elapsed, 1.5 + 1 + .3 + 2)
 
+    def test_an_early_overflow_sends_no_signal_that_could_end_the_wrapper_before_its_handler(self):
+        # The wrapper has no TERM handler yet: a TERM would end it and orphan the test. The verifier sends none.
+        done = self.root / 'supervised'
+        body = ('child = subprocess.Popen(command, start_new_session=True)\nchild.wait()\n'
+                'open(%r, "w").write("ended")\nsys.exit(child.returncode)\n' % str(done))
+        test = 'import sys, time\nsys.stdout.write("a" * 70000)\nsys.stdout.flush()\ntime.sleep(.5)\n'
+        with self.fake_wrapper(body), mock.patch.object(verify, 'GRACE', .3):
+            passed, _, reason = verify.run_test([sys.executable, '-c', test], self.checkout, 5)
+        self.assertEqual((passed, reason), (False, 'limit'))
+        self.assertEqual(done.read_text(), 'ended')
+
     def test_a_wrapper_outliving_its_own_deadline_handling_is_killed_within_the_bound(self):
         body = ('signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
                 'sys.stdout.write("a" * 70000)\nsys.stdout.flush()\ntime.sleep(60)\n')
@@ -305,64 +319,6 @@ class VerificationTest(unittest.TestCase):
         self.assertEqual(reason, '0')
         self.assertIn('parent done', output)
         self.assertLess(elapsed, 2.5)
-
-    def test_only_the_trusted_wrapper_with_valid_options_is_unwrapped(self):
-        tail = ['--', sys.executable, '-c', 'pass']
-        trusted = [sys.executable, '-I', str(SCRIPTS / 'heavy_run.py'), 'run']
-        self.assertEqual(verify.unwrap(trusted + ['--label', 'ok', '--max-minutes', '2.5'] + tail, self.checkout),
-                         tail[1:])
-        lookalike = self.root / 'heavy_run.py'
-        lookalike.write_text('print("not the wrapper")\n')
-        refused = [[sys.executable, '-I', str(lookalike), 'run'] + tail,
-                   [sys.executable, 'heavy_run.py', 'run'] + tail,
-                   [str(SCRIPTS / 'heavy_run.py'), 'run'] + tail]
-        for option, value in (('--label', 'bad/label'), ('--label', 'x' * 41), ('--max-minutes', 'nan'),
-                              ('--max-minutes', '0'), ('--max-minutes', 'soon'), ('--pass-env', 'FNL_STATE_DIR'),
-                              ('--pass-env', 'lower')):
-            refused.append(trusted + [option, value] + tail)
-        for argv in refused:
-            with self.subTest(argv=argv[1:4]):
-                self.assertIsNone(verify.unwrap(argv, self.checkout))
-                self.output = io.StringIO()
-                self.brief['tests'] = [argv]
-                passed, _ = self.run_verify()
-                self.assertFalse(passed)
-                self.assertIn('Test is not a heavy_run.py launch form; refused', self.output.getvalue())
-
-    def test_another_interpreter_or_a_changed_checkout_wrapper_is_refused(self):
-        tail = ['--', sys.executable, '-c', 'pass']
-        other = self.root / 'python3'
-        other.write_text('#!/bin/sh\nexit 0\n')
-        other.chmod(0o700)
-        self.assertIsNone(verify.unwrap([str(other), '-I', str(SCRIPTS / 'heavy_run.py'), 'run'] + tail, self.checkout))
-        self.assertEqual(verify.unwrap(['python3', '-I', str(SCRIPTS / 'heavy_run.py'), 'run'] + tail, self.checkout),
-                         tail[1:])
-        copy = Path(self.checkout) / 'scripts' / 'heavy_run.py'
-        copy.parent.mkdir(exist_ok=True)
-        copy.write_bytes((SCRIPTS / 'heavy_run.py').read_bytes())
-        local = [sys.executable, '-I', 'scripts/heavy_run.py', 'run'] + tail
-        self.assertEqual(verify.unwrap(local, self.checkout), tail[1:])
-        copy.write_bytes(copy.read_bytes() + b'\n# changed\n')
-        self.assertIsNone(verify.unwrap(local, self.checkout))
-
-    def test_the_wrapper_options_of_a_brief_test_reach_the_launch(self):
-        argv = [sys.executable, '-I', str(SCRIPTS / 'heavy_run.py'), 'run', '--label', 'mine', '--max-minutes', '2.5',
-                '--pass-env', 'TARGET_URL', '--', sys.executable, '-c', 'pass']
-        command, options = verify.wrapped(argv, self.checkout)
-        self.assertEqual(command, argv[-3:])
-        with mock.patch.object(verify.subprocess, 'Popen', side_effect=OSError('stop')) as popen, \
-                self.assertRaises(OSError):
-            verify.run_test(command, self.checkout, 300, 'verify test 1', options)
-        launch = popen.call_args[0][0]
-        self.assertEqual(launch[launch.index('--label') + 1], 'mine')
-        self.assertEqual(float(launch[launch.index('--max-minutes') + 1]), 2.5)
-        self.assertEqual(launch[launch.index('--pass-env'):launch.index('--')], ['--pass-env', 'TARGET_URL'])
-        self.assertEqual(launch[launch.index('--') + 1:], command)
-        with mock.patch.object(verify.subprocess, 'Popen', side_effect=OSError('stop')) as popen, \
-                self.assertRaises(OSError):
-            verify.run_test(command, self.checkout, 60, 'verify test 1', ['--max-minutes', '30'])
-        launch = popen.call_args[0][0]
-        self.assertEqual(float(launch[launch.index('--max-minutes') + 1]), 1.0)  # never longer than the verifier's own
 
     def test_a_refused_replacement_brief_leaves_no_earlier_receipt(self):
         self.dispatch = self.start()
@@ -673,11 +629,23 @@ class VerificationTest(unittest.TestCase):
         self.assertTrue(passed, self.output.getvalue())
         path = self.home / '.finolabs/vibecode/state/verification' / (self.dispatch + '.json')
         self.assertTrue(path.exists())
-        with mock.patch.object(sys, 'argv', ['verify_claim.py', '--ledger-id', self.dispatch, '--no-such-option']), \
-                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as refused:
-            verify.main()
-        self.assertEqual(refused.exception.code, 2)
-        self.assertFalse(path.exists())
+        # A refusal of any kind, a completion's included, leaves no earlier receipt of the dispatch it names.
+        for argv in (['--ledger-id', self.dispatch, '--no-such-option'],
+                     ['--ledger-id=' + self.dispatch, '--complete-host', 'packet.json', '--no-such-option'],
+                     ['--ledger-id', self.dispatch, '--complete-host', str(self.root / 'missing.json'),
+                      '--host-answers', str(self.root / 'missing.json'), '--head', self.head]):
+            with self.subTest(argv=argv):
+                passed, _ = self.run_verify()
+                self.assertTrue(passed, self.output.getvalue())
+                self.assertTrue(path.exists())
+                with mock.patch.object(sys, 'argv', ['verify_claim.py'] + argv), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    try:
+                        code = verify.main()
+                    except SystemExit as refused:
+                        code = refused.code
+                self.assertEqual(code, 2)
+                self.assertFalse(path.exists())
 
     def test_complete_host_uses_exact_saved_run(self):
         passed, requests = self.run_verify()

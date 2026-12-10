@@ -241,10 +241,13 @@ def run(changed, base, dispatch=None):
               file=sys.stderr)
         return 3 if reason in ('invalid', 'unreadable') else 2
     mode = cl.receipt_mode(code, root=root)
+    if dispatch and not changed:
+        # A dispatch run writes only its own verification receipt and never the local merge receipt, whatever the
+        # mode, so it needs no full-run lock (inside the shared sandbox neither receipts folder is writable).
+        return run_list(root, code, checks, changed, base, dispatch, mode=False)
     if changed or not mode:
-        # No local receipt is written or removed, so nothing needs the lock (inside the shared sandbox its folder is
-        # not writable, and a dispatch run there writes only its own verification receipt).
-        return run_list(root, code, checks, changed, base, None if changed else dispatch, mode=mode)
+        # No local receipt is written or removed, so nothing needs the lock.
+        return run_list(root, code, checks, changed, base, None, mode=mode)
     # One full run per repository at a time, separate from (and never inside) the heavy-job lock: taken before the
     # old receipt is removed and the first heavy_run launch, released after the new receipt is written or declined.
     lock = full_run_lock(code)
