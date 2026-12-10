@@ -1610,16 +1610,18 @@ def main():
             print(json.dumps(result, ensure_ascii=True))
         else:
             print(result["principle"])
+            printed = 1
             for host, rows in [*result["hosts"].items(), ("setup", result["setup"])]:
                 for row in rows:
                     if host != "setup" and row["check"] in {"runtime", "compaction"}:
                         continue  # Keep the combined report within forty lines.
                     print(f'{host} / {row["check"]}: {row["status"]} - {row["reason"]}')
+                    printed += 1
             limits = limit_lines(result["limits"]) if "limits" in result else []
             for line in limits:
                 print(line)
-            extra_rows = sum(row["check"] in {"claude dispatch rules", "review level gaps"} for row in result["setup"])
-            instruction_budget = 12 - len(limits) - extra_rows
+            # The instruction block (its header plus at most `budget` lines) gets what is left of forty lines.
+            instruction_budget = max(1, min(12, 40 - printed - len(limits) - 1))
             for line in instruction_lines(result["instructions"], instruction_budget) if "instructions" in result else []:
                 print(line)
     except (OSError, UnicodeError):
