@@ -49,6 +49,7 @@ from pathlib import Path
 import re
 import select
 import selectors
+import shutil
 import signal
 import stat
 import subprocess
@@ -1033,7 +1034,7 @@ def copy_stderr(stream, tail, finished):
         return
 
 
-def write_receipt(dispatch, modules, before, status, tail, extra_env):
+def write_receipt(dispatch, modules, before, status, tail, extra_env, after=None):
     """Record one finished run; any failure writes nothing and changes nothing else.
 
     A summary that cannot be parsed (a setup error that ran no test included) is recorded as a failed run, so a later
@@ -1042,10 +1043,11 @@ def write_receipt(dispatch, modules, before, status, tail, extra_env):
         import record
         counts = test_counts(bytes(tail)) or (0, 1, 0)
         head, clean = before
-        try:
-            after = worktree_state()
-        except Exception:
-            after = (None, False)
+        if after is None:
+            try:
+                after = worktree_state()
+            except Exception:
+                after = (None, False)
         # Only the two facts reuse needs about the invocation's context, never the folder or a name or value.
         at_top = Path(record.git('.', 'rev-parse', '--show-toplevel')).resolve() == Path.cwd().resolve()
         record.append_test_run(dispatch, {
@@ -1108,6 +1110,7 @@ def supervise(child, started, limit, ceiling, poll):
 BATCH_OUTPUT_BYTES = 64 * 1024  # the most of one module's output kept in memory
 BATCH_OUTPUT_LINES = 200  # the most of one module's output printed when it did not pass
 BATCH_OUTPUT_GRACE = 30  # seconds the batch's own output may take to drain after the lock is released
+BATCH_QUEUE_BYTES = 256 * 1024  # the most failure-tail text the whole batch keeps queued behind a slow sink
 BATCH_INTERPRETERS = ('python', 'python3')
 
 
@@ -1132,6 +1135,28 @@ def batch_modules(command):
 def batch_command(module):
     """The form a batch module is classified and recorded as; it is launched with the wrapper's own interpreter."""
     return ['python3', '-m', 'unittest', module]
+
+
+def batch_launch(module):
+    """The argv a batch module is launched with; admission classifies it as well as `batch_command`."""
+    return [sys.executable, '-m', 'unittest', module]
+
+
+def same_interpreter(env):
+    """True only when bare `python3` on the child's PATH is this interpreter, outside any virtual environment, so a
+    batch receipt (recorded as `python3 -m unittest <module>`) stands for the run the brief's own launch would make."""
+    try:
+        if sys.prefix != sys.base_prefix:
+            return False
+        found = shutil.which('python3', path=env.get('PATH'))
+        if not found or not os.path.isabs(found):
+            return False
+        folder = os.path.dirname(found)
+        if any(os.path.exists(os.path.join(place, 'pyvenv.cfg')) for place in (folder, os.path.dirname(folder))):
+            return False
+        return os.path.realpath(found) == os.path.realpath(sys.executable)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
 
 
 def batch_recheck(config):
@@ -1166,14 +1191,20 @@ def batch_wait(config, wait, poll, stopped, end, out):
     deadline, next_report = began + wait, None
     if end is not None:
         deadline = min(deadline, end)
+    reason = 'no reading was taken'
     while True:
         why = stopped()
         if why:
             return why
+        if time.monotonic() >= deadline:  # never start a reading past the cap
+            return 'the wait cap ended before the next module: %s' % reason
         reason, kind = batch_recheck(config)
-        if reason is None:
-            return stopped() or None
         now = time.monotonic()
+        if reason is None:
+            # A healthy reading counts only when it came back within the cap.
+            if now > deadline:
+                return stopped() or 'the wait cap ended before the next module: the last reading ended past the cap'
+            return stopped() or None
         if now >= deadline:
             return stopped() or 'the wait cap ended before the next module: %s' % reason
         if next_report is None or now >= next_report:
@@ -1191,14 +1222,30 @@ class BatchOutput:
 
     def __init__(self):
         self.items = []
+        self.queued = 0  # bytes of failure tails waiting in `items`
+        self.dropped = 0
         self.ready = threading.Condition()
         self.closed = False
+        # Whatever was buffered before goes out now; from here on the writer writes to the descriptors directly, so a
+        # writer blocked on a full pipe holds no buffered-stream lock that interpreter shutdown would need.
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.flush()
+            except Exception:
+                pass
         self.thread = threading.Thread(target=self.drain, daemon=True)
         self.thread.start()
 
-    def put(self, text, err=False):
+    def put(self, text, err=False, diagnostic=False):
+        """Queue one line; a failure tail (`diagnostic`) is dropped and counted when the batch's queued tails would
+        pass BATCH_QUEUE_BYTES. Status lines always pass."""
         with self.ready:
-            self.items.append((err, text))
+            if diagnostic:
+                if self.queued + len(text) > BATCH_QUEUE_BYTES:
+                    self.dropped += 1
+                    return
+                self.queued += len(text)
+            self.items.append((err, text, diagnostic))
             self.ready.notify()
 
     def drain(self):
@@ -1208,19 +1255,38 @@ class BatchOutput:
                     self.ready.wait()
                 if not self.items:
                     return
-                err, text = self.items.pop(0)
+                err, text, diagnostic = self.items.pop(0)
+                if diagnostic:
+                    self.queued -= len(text)
             try:
-                stream = sys.stderr if err else sys.stdout
-                stream.write(text + '\n')
-                stream.flush()
+                emit(sys.stderr if err else sys.stdout, text + '\n')
             except Exception:
                 pass
 
     def close(self, timeout):
         with self.ready:
+            if self.dropped:
+                self.items.append((False, 'heavy_run: %d failure tails dropped: the output sink was too slow'
+                                   % self.dropped, False))
             self.closed = True
             self.ready.notify()
         self.thread.join(timeout)
+
+
+def emit(stream, text):
+    """Write `text` to the stream's descriptor when it has one (no buffered lock held while blocked), else through the
+    stream itself."""
+    try:
+        fileno = stream.fileno()
+    except Exception:
+        fileno = None
+    if fileno is None:
+        stream.write(text)
+        stream.flush()
+        return
+    data = text.encode(getattr(stream, 'encoding', None) or 'utf-8', 'replace')
+    while data:
+        data = data[os.write(fileno, data):]
 
 
 def keep_output(stream, keeps, finished):
@@ -1350,7 +1416,9 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
         return None
 
     previous = {}
-    results, stop_reason, out = [], None, None
+    results, stop_reason, out, receipts = [], None, None, []
+    # A receipt is recorded as `python3 -m unittest <module>`: only when that is this interpreter (code round 2 B3).
+    reusable = same_interpreter(run_env.environment(names=extra))
     try:
         for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             previous[number] = signal.signal(number, forward)
@@ -1367,7 +1435,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                     stop_reason = 'a pause is active'
                     break
             command = batch_command(module)
-            dispatch, before = receipt_dispatch(command), None
+            dispatch, before = receipt_dispatch(command) if reusable else None, None
             if dispatch is not None:
                 try:
                     before = worktree_state()
@@ -1379,7 +1447,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
             begin, begin_wall = time.monotonic(), time.time()
             limit = begin + each if end is None else min(begin + each, end)
             try:
-                child = subprocess.Popen([sys.executable, '-m', 'unittest', module], env=run_env.environment(names=extra),
+                child = subprocess.Popen(batch_launch(module), env=run_env.environment(names=extra),
                                          close_fds=True, pass_fds=inherited, start_new_session=True,
                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             except OSError:
@@ -1407,6 +1475,14 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                         os.ftruncate(own, 0)
                     except OSError:
                         pass
+                else:
+                    # A surviving group keeps a recoverable record; when even that cannot be written, the lock stays
+                    # held here until the group is gone, so an empty record never lets a job start beside it.
+                    try:
+                        record(own, source(args.label, command, limit - begin, child.pid, now=begin_wall))
+                    except Exception:
+                        while group_alive(child.pid):
+                            time.sleep(max(args.poll, 0.05))
                 break
             state['child'] = None
             for reader in readers:
@@ -1416,11 +1492,17 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
             code, words, failures, failed_errors, ran = module_result(status, stop_message, stop_code, errors)
             complete = len(finished) == 2 and all(finished) and not any(reader.is_alive() for reader in readers)
             if dispatch is not None and not stop_message and complete:
-                write_receipt(dispatch, [module], before, status, bytearray(errors), extra)
+                # The clean-state evidence is read at this module's boundary; the receipt is published after the lock
+                # is released, so a stalled receipt writer never holds admission (security round 2 B3).
+                try:
+                    after = worktree_state()
+                except Exception:
+                    after = (None, False)
+                receipts.append((dispatch, [module], before, status, bytearray(errors), extra, after))
             results.append((module, code, seconds, words, failures, failed_errors, ran))
             out.put('=== %s rc=%d %.1fs %s' % (module, code, seconds, words))
             if words != 'OK':
-                out.put(last_lines(bytes(display), BATCH_OUTPUT_LINES))
+                out.put(last_lines(bytes(display), BATCH_OUTPUT_LINES), diagnostic=True)
             if group_alive(child.pid):
                 stop_reason = 'a module left processes running in its group'
                 break
@@ -1441,6 +1523,8 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                 pass
         if out is not None and sys.exc_info()[0] is not None:
             out.close(0)
+    for receipt in receipts:
+        write_receipt(*receipt[:6], after=receipt[6])
     not_run = modules[len(results):]
     for module in not_run:
         out.put('=== %s NOT RUN' % module)
@@ -1493,6 +1577,8 @@ def run(args):
         return 2
     # A batch is classified and admitted as its modules would be one by one: each runs as `<prefix> <module>`.
     commands = [batch_command(module) for module in modules] if modules else [args.command]
+    # The argv the batch launches is classified too, so a host rule for this interpreter applies (security round 2 B1).
+    launches = [batch_launch(module) for module in modules] if modules else []
     entry = time.monotonic()
     if detached(args.command):
         print('heavy_run: detached launches are refused; wrap a foreground script that starts, tests and tears down', file=sys.stderr)
@@ -1502,7 +1588,7 @@ def run(args):
         record_job('denied', 'paused', 'none', 0, None, None)
         return refuse_paused()
     config = limits()
-    light = not any(heavy_command(command) for command in commands)
+    light = not any(heavy_command(command) for command in commands + launches)
     if light:
         # A light command never starts above the lower limit, even when it falls back to the exclusive lock below.
         config['load'] = min(config['light_load'], config['load'])

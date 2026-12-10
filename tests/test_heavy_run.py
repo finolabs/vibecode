@@ -1682,6 +1682,9 @@ class BatchTest(HeavyRunBase):
         'batch_malformed': ('import atexit, sys, unittest\n'
                             'atexit.register(lambda: print("Ran 1 test in 0.0s\\n\\nFAILED (failures=)"))\n'
                             'class T(unittest.TestCase):\n    def test_a(self):\n        self.fail("real")\n'),
+        'batch_loud': ('import sys, unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n'
+                       '        for n in range(3000):\n            sys.stderr.write("loud %04d %s\\n" % (n, "x" * 70))\n'
+                       '        self.fail("loud")\n'),
     }
 
     def setUp(self):
@@ -1814,7 +1817,9 @@ class BatchTest(HeavyRunBase):
         self.assertEqual(code, 0)
         self.assertEqual(len(slots), 1)
         # Classified as each module would be on its own: `<python> -m unittest <module>`.
-        self.assertEqual(seen, [['python3', '-m', 'unittest', 'batch_ok']] * 3)
+        # The argv it launches is classified too, so a host rule for this interpreter applies (security round 2 B1).
+        self.assertEqual(seen, [['python3', '-m', 'unittest', 'batch_ok']] * 3 + [
+            [sys.executable, '-m', 'unittest', 'batch_ok']] * 3)
         self.assertEqual(heavy.lock_state(), 'free')
 
     def test_refuses_a_look_alike_interpreter_and_runs_nothing(self):
@@ -1907,7 +1912,8 @@ class BatchTest(HeavyRunBase):
         tails = []
         with mock.patch.object(heavy, 'receipt_dispatch', lambda command: 'd1'), \
                 mock.patch.object(heavy, 'worktree_state', lambda: ('h', True)), \
-                mock.patch.object(heavy, 'write_receipt', lambda *a: tails.append(bytes(a[4]))):
+                mock.patch.object(heavy, 'same_interpreter', lambda env: True), \
+                mock.patch.object(heavy, 'write_receipt', lambda *a, **k: tails.append(bytes(a[4]))):
             code, out, _ = self.batch('batch_noisy', 'batch_malformed', 'batch_ok')
         self.assertEqual(code, 1)
         self.assertRegex(out, r'(?m)^=== batch_noisy rc=1 [0-9.]+s FAILED \(failures=1, errors=0\)$')
@@ -1955,6 +1961,148 @@ class BatchTest(HeavyRunBase):
             self.batch('batch_ok', 'batch_ok')
         self.assertEqual(len(children), 2)
         self.assertNotEqual(children[0], children[1])
+
+    def test_a_healthy_recheck_after_the_inter_module_wait_cap_starts_nothing(self):
+        # Code round 2 B1: the inter-module wait cap holds even when the reading that comes back healthy started at or
+        # after it, or crossed it while being taken.
+        class Out:
+            def put(self, text, err=False):
+                pass
+        for poll, answers in ((5, [('load 40.0 is above 25.0', 'load'), (None, None)]),
+                              (2, [('load 40.0 is above 25.0', 'load'), (None, None)]),
+                              (5, [(None, None)])):
+            with self.subTest(poll=poll, readings=len(answers)):
+                clock, pending = [0.0], list(answers)
+
+                def recheck(config):
+                    clock[0] += 6  # each reading takes 6 s of fake time
+                    return pending.pop(0)
+                fake = types.SimpleNamespace(monotonic=lambda: clock[0],
+                                             sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+                with mock.patch.object(heavy, 'time', fake), mock.patch.object(heavy, 'batch_recheck', recheck):
+                    why = heavy.batch_wait(dict(heavy.DEFAULTS), 5 if len(answers) == 1 else 10, poll,
+                                           lambda: None, None, Out())
+                self.assertTrue(why and why.startswith('the wait cap ended before the next module'), why)
+
+    def test_a_failed_holder_record_with_a_surviving_group_keeps_the_lock_until_the_group_ends(self):
+        # Code round 2 B2: when the holder record cannot be published and the group survives the stop, the wrapper
+        # tries the record once more and then keeps the lock until the group is gone, so no job starts beside it.
+        writes, seen = [], []
+
+        def fail(fd, data):
+            writes.append(data['child'])
+            raise OSError('record write failed')
+
+        def survive(child):
+            signal_group = heavy.signal_group
+            signal_group(child.pid, signal.SIGKILL)
+            child.wait()
+            return False
+        alive = [3]
+
+        def group_alive(group):
+            if alive[0]:
+                alive[0] -= 1
+                seen.append(heavy.lock_state())
+                return True
+            return False
+        with mock.patch.object(heavy, 'record', fail), mock.patch.object(heavy, 'stop_group', survive), \
+                mock.patch.object(heavy, 'group_alive', group_alive):
+            code, out, _ = self.batch('batch_slow', 'batch_ok')
+        self.assertEqual(code, 1)
+        self.assertEqual(len(writes), 2)
+        self.assertEqual(seen, ['held'] * 3)
+        self.assertIn('its group is still running', out)
+        self.assertEqual(heavy.lock_state(), 'free')
+
+    def receipts(self, *modules, same=None, which=None):
+        tails = []
+        patches = [mock.patch.object(heavy, 'receipt_dispatch', lambda command: 'd1'),
+                   mock.patch.object(heavy, 'worktree_state', lambda: ('h', True)),
+                   mock.patch.object(heavy, 'write_receipt', lambda *a, **k: tails.append(heavy.lock_state()))]
+        if same is not None:
+            patches.append(mock.patch.object(heavy, 'same_interpreter', lambda env: same))
+        if which is not None:
+            patches.append(mock.patch.object(heavy.shutil, 'which', lambda name, path=None: which))
+        with contextlib.ExitStack() as stack:
+            for patch in patches:
+                stack.enter_context(patch)
+            code, _, _ = self.batch(*modules)
+        return code, tails
+
+    def test_batch_receipts_need_the_brief_python3_to_be_this_interpreter(self):
+        # Code round 2 B3, security round 2 B2: a receipt is recorded as `python3 -m unittest <module>`, so it is kept
+        # only when bare `python3` on the child's PATH is this interpreter, outside any virtual environment.
+        other = Path(tempfile.mkdtemp(dir=self.home)) / 'python3'
+        other.write_text('#!/bin/sh\n')
+        other.chmod(0o700)
+        self.assertEqual(self.receipts('batch_ok', which=str(other))[1], [])
+        venv = Path(tempfile.mkdtemp(dir=self.home))
+        (venv / 'bin').mkdir()
+        (venv / 'bin' / 'python3').symlink_to(os.path.realpath(sys.executable))
+        (venv / 'pyvenv.cfg').write_text('home = /\n')
+        self.assertEqual(self.receipts('batch_ok', which=str(venv / 'bin' / 'python3'))[1], [])
+        self.assertEqual(self.receipts('batch_ok', which=None, same=False)[1], [])
+        if sys.prefix == sys.base_prefix:
+            self.assertEqual(len(self.receipts('batch_ok', which=os.path.realpath(sys.executable))[1]), 1)
+
+    def test_batch_receipts_are_published_after_the_lock_is_released(self):
+        # Security round 2 B3: a stalled receipt writer never holds the machine lock.
+        code, states = self.receipts('batch_ok', 'batch_ok', same=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(states, ['free', 'free'])
+
+    def test_a_host_rule_for_the_wrappers_own_interpreter_makes_the_batch_heavy(self):
+        # Security round 2 B1: admission classifies the argv the batch launches as well as the canonical form.
+        self.classify = lambda argv: argv[0] == sys.executable
+        slots = []
+        with mock.patch.object(heavy, 'take_slot', lambda *a: slots.append(1) or (None, None, None)), \
+                mock.patch.object(heavy, 'slots_usable', lambda count: True):
+            code, _, _ = self.batch('batch_ok')
+        self.assertEqual(code, 0)
+        self.assertEqual(slots, [])
+
+    def test_the_output_queue_is_bounded_and_reports_dropped_diagnostics(self):
+        # Code round 2 B4, security round 2 B4: queued diagnostics behind a stalled sink stay within a batch-wide
+        # budget; status lines still pass and the drop is reported.
+        release = threading.Event()
+        self.addCleanup(release.set)
+        sink = []
+
+        class Stalled(io.StringIO):
+            def write(self, text):
+                release.wait(10)
+                sink.append(text)
+                return len(text)
+        with mock.patch.object(heavy, 'BATCH_QUEUE_BYTES', 4096), contextlib.redirect_stdout(Stalled()):
+            out = heavy.BatchOutput()
+            for n in range(50):
+                out.put('=== m%d rc=1 0.1s FAILED' % n)
+                out.put('d' * 1000, diagnostic=True)
+            self.assertLessEqual(out.queued, 4096 + 50 * 64)
+            release.set()
+            out.close(5)
+        text = ''.join(sink)
+        self.assertEqual(text.count('=== m'), 50)
+        self.assertRegex(text, r'heavy_run: \d+ failure tails dropped')
+
+    def test_a_stalled_pipe_does_not_abort_the_wrapper_at_exit(self):
+        # Code round 2 B4: with stdout a real pipe nobody reads, the wrapper exits with the batch's own status.
+        pre = ('import sys, pwd, types; sys.path.insert(0, %r); '
+               'pwd.getpwuid = lambda uid: types.SimpleNamespace(pw_dir=%r); import heavy_run as h; '
+               'h.read_load = lambda: 1.0; h.read_free_gb = lambda: 8.0; h.read_pressure = lambda: "normal"; '
+               'h.read_swapout_bytes = lambda: 0; h.DEFAULTS["memory_window_seconds"] = 0.01; '
+               'h.heavy_command = lambda argv: True; h.BATCH_OUTPUT_GRACE = 0.5; '
+               % (str(SCRIPTS), str(self.home)))
+        argv = ['--poll', '0.02', 'run', '--label', 'loud', '--batch', '--', sys.executable, '-m', 'unittest'] + [
+            'batch_loud'] * 6
+        child = subprocess.Popen([sys.executable, '-c', pre + 'sys.exit(h.main(%r))' % (argv,)],
+                                 env={'PATH': os.environ['PATH']}, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL)
+        self.addCleanup(child.stdout.close)
+        self.addCleanup(self.stop, child)
+        self.assertEqual(child.wait(timeout=120), 1)
+        self.assertEqual(heavy.lock_state(), 'free')
 
 
 class GroupMemoryTest(unittest.TestCase):
