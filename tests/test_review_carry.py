@@ -555,7 +555,9 @@ class AuthorTest(Repository):
         data["comments"] = [comment(marker(kind, "APPROVE", self.reviewed) + "\nReviewer: claude model=synthetic\nreport",
                                     cid=number) for number, kind in ((1, "code"), (2, "security"))]
         records = {(1, "claude"): ("synthetic", "r1"), (2, "claude"): ("synthetic", "r1")}
-        families = dict(self.families(), reviews_at=lambda head: records if head == self.reviewed else {})
+        # One dispatch, r1, was routed for both kinds and posted both markers (docs/specs/review-scope.md I6).
+        families = dict(self.families(), reviews_at=lambda head: records if head == self.reviewed else {},
+                        kinds_of=lambda dispatch: frozenset({"code", "security"}) if dispatch == "r1" else frozenset())
         with patch.object(Path, "cwd", return_value=self.repo):
             ok, lines = mc.evaluate(data, lambda who: who in WRITERS, adopted=False, independent=True,
                                     families=families, carry=lambda: mc.carry_heads(data))
