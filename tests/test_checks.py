@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import shlex
 import shutil
 from pathlib import Path
 import subprocess
@@ -31,15 +32,16 @@ sys.exit(subprocess.call(command))
 GATES_OPEN = ('import sys\nsys.path.insert(0, %r)\nimport heavy_run as h\n'
               'h.memory_gates_available = lambda: False\nh.read_load = lambda: 1.0\nh.read_free_gb = lambda: 8.0\n'
               'sys.exit(h.main())\n')
-# A check that logs its label and whether the heavy-job lock was held for it while it ran: the exclusive lock for a
-# heavy run, or a light slot for a light one (docs/specs/heavy-jobs.md, "Light slots"), each recording that label.
+# A check that logs its label and the kind of heavy-job admission that recorded that label while it ran: `exclusive`
+# for the machine-wide lock, `light` for a light slot (docs/specs/heavy-jobs.md, "Light slots"), else `none`.
 HELD = ('import os, sys\nsys.path.insert(0, %r)\nimport heavy_run\n'
         'def ours(fd):\n    try:\n        who = heavy_run.read_record(fd)\n    finally:\n        os.close(fd)\n'
         '    return bool(who) and who["label"] == sys.argv[2]\n'
-        'held = heavy_run.lock_state() == "held" and ours(heavy_run.open_lock())\n'
-        'held = held or any(heavy_run.slot_held(i) and ours(heavy_run.open_record(heavy_run.SLOT_NAME %% i))\n'
-        '                   for i in range(1, heavy_run.SLOT_MAX + 1))\n'
-        'open(sys.argv[1], "a").write("%%s %%s\\n" %% (sys.argv[2], held))\n')
+        'kind = "none"\n'
+        'if any(heavy_run.slot_held(i) and ours(heavy_run.open_record(heavy_run.SLOT_NAME %% i))\n'
+        '       for i in range(1, heavy_run.SLOT_MAX + 1)):\n    kind = "light"\n'
+        'if heavy_run.lock_state() == "held" and ours(heavy_run.open_lock()):\n    kind = "exclusive"\n'
+        'open(sys.argv[1], "a").write("%%s %%s\\n" %% (sys.argv[2], kind))\n')
 
 MARK = """import sys
 with open(sys.argv[1], 'a') as log:
@@ -981,8 +983,10 @@ class ChecksRunTest(unittest.TestCase):
         held = Path(self.temp.name) / 'held.py'
         held.write_text(HELD % str(SCRIPTS))
         log = Path(self.temp.name) / 'launches.log'
-        self.store(*[(name, [sys.executable, '-I', str(held), str(log), 'check ' + name]) for name in ('a', 'b')],
-                   light=['a'])
+        argv = {name: [sys.executable, '-I', str(held), str(log), 'check ' + name] for name in ('a', 'b')}
+        self.store(*argv.items(), light=['a'])
+        # heavy_run.py decides the admission from the heavy patterns, so the heavy check's command is named heavy there.
+        self.host.write_text('# Host\n\n## Heavy jobs\n- Heavy command: %s\n' % shlex.join(argv['b']))
         wrapper = Path(self.temp.name) / 'gates_open_heavy_run.py'
         wrapper.write_text(GATES_OPEN % str(SCRIPTS))
         launches = lambda: log.read_text().splitlines() if log.exists() else []
@@ -992,7 +996,12 @@ class ChecksRunTest(unittest.TestCase):
         for ident in (first, second):
             code, out, err = self.run_cli(module, 'run', '--dispatch', ident)
             self.assertEqual(code, 0, out + err)
-        self.assertEqual(launches(), ['check a True', 'check b True'] * 2)  # one launch per check, lock held
+        # One launch per check, in order. The heavy check holds the exclusive lock; the light one holds a light slot, or
+        # the exclusive lock when light slots are unavailable (heavy-jobs.md, "Light slots").
+        self.assertEqual([line.rsplit(' ', 1)[0] for line in launches()], ['check a', 'check b'] * 2)
+        kinds = [line.rsplit(' ', 1)[1] for line in launches()]
+        self.assertEqual(kinds[1::2], ['exclusive', 'exclusive'])
+        self.assertTrue(set(kinds[0::2]) <= {'light', 'exclusive'}, kinds)
         done = self.accept(first, self.repo)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.commit_empty('Move after the run')
