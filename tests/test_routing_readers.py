@@ -57,9 +57,14 @@ class ResolverIsTheAuthority(unittest.TestCase):
             rp.main(["pick", "--kind", "review.code", "--shape", "fix", "--level", "3"])
 
 
+NONE = ["claude claude-sonnet-5-5 effort=medium why=default-row,level-3 self",
+        "codex gpt-6.2-sol effort=medium why=default-row,level-3",
+        "antigravity gemini-4-hydrogen-medium effort=medium why=default-row,level-3"]  # part E7: the default rows
+
+
 class SourceStates(unittest.TestCase):
-    def test_none_is_no_preference(self):
-        self.assertEqual(printed(machine() + reach()), [rp.NO_PREFERENCE])
+    def test_none_answers_from_the_default_rows(self):
+        self.assertEqual(printed(machine() + reach()), NONE)
 
     def test_legacy(self):
         text = host(["codex: levels 1-5", "claude: levels 1-5"])
@@ -68,7 +73,7 @@ class SourceStates(unittest.TestCase):
         self.assertTrue(lines[1].endswith(" self"))
 
     def test_invalid_section(self):
-        self.assertEqual(printed(host(["claude: levels 6-7"])), [rp.NO_PREFERENCE, "matrix invalid"])
+        self.assertEqual(printed(host(["claude: levels 6-7"])), [rp.LEGACY_INVALID])
 
     def test_valid_section_with_no_survivor(self):
         text = host(["claude: levels 4-5"])
@@ -171,7 +176,7 @@ class SourceStateMatrix(unittest.TestCase):
             lines = printed(self.text(name), source=found)
             with self.subTest(state=name):
                 if name == "none":
-                    self.assertEqual(lines, [rp.NO_PREFERENCE])
+                    self.assertEqual(lines, NONE)
                 elif name == "legacy":
                     self.assertEqual(lines, legacy)
                 elif name == "matrix":

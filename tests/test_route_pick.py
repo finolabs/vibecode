@@ -73,10 +73,10 @@ BASE_MERGE_MATRIX = """## Assignment matrix
 
 def picked(result):
     """The pick itself (agent, the matrix's model or default, fallback) without the printed model and effort."""
-    answer = [f"{agent} {model or 'default'}" + (" quota-fallback" if agent in result.fallbacks else "")
-              for agent, model in result.survivors] or ["no eligible runner" if result.state == "valid" else "no preference: use the strength table"]
     if result.state == "invalid":
-        answer.append("matrix invalid")
+        return ["matrix invalid; no route, run /setup delegation"]
+    answer = [f"{agent} {model or 'default'}" + (" quota-fallback" if agent in result.fallbacks else "")
+              for agent, model in result.survivors] or ["no eligible runner"]
     return (answer + [f"drop {agent}: {reason}" for agent, reason in result.drops])[:5]
 
 
@@ -264,25 +264,28 @@ class PickTest(unittest.TestCase):
         result = self.pick(work_type="video")
         self.assertEqual(self.rp.lines(result), ["no eligible runner"])
 
-    def test_missing_matrix_means_no_preference(self):
+    def test_missing_matrix_answers_from_the_default_rows(self):
+        # Part E7 state `none`: the default rows, here filtered by the machine's allowed models.
         result = self.pick(text=MACHINE)
-        self.assertEqual(result.state, "absent")
-        self.assertEqual(self.rp.lines(result), ["no preference: use the strength table"])
+        self.assertEqual(result.state, "valid")
+        self.assertEqual(self.rp.lines(result), ["no eligible runner", "drop claude: model not served",
+                                                  "drop codex: model not served", "drop antigravity: model not served"])
 
-    def test_legacy_agent_levels_without_matrix_means_no_preference(self):
+    def test_legacy_agent_levels_without_matrix_answers_from_the_default_rows(self):
         # Retired in 0.3.1: `## Agent levels` sets no levels for routing; only `matrix_setup.py migrate` reads it.
         legacy = "## Agent levels\n\n- Consent: yes (2026-10-01)\n- claudealt: levels 3-5\n- codex: levels 1-4\n"
         result = self.pick(text=MACHINE + REACH.format(agy="yes") + legacy)
-        self.assertEqual(result.state, "absent")
+        self.assertEqual(result.state, "valid")
         self.assertEqual(result.survivors, [])
-        self.assertEqual(self.rp.lines(result), ["no preference: use the strength table"])
+        self.assertEqual(self.rp.lines(result), ["no eligible runner", "drop claude: model not served",
+                                                  "drop codex: model not served", "drop antigravity: model not served"])
 
-    def test_invalid_matrix_means_no_preference(self):
+    def test_invalid_matrix_means_no_route(self):
         broken = MATRIX.replace("works on frontend, design", "works on frontend, cooking")
         result = self.pick(text=host(matrix=broken))
         self.assertEqual(result.state, "invalid")
         self.assertEqual(result.survivors, [])
-        self.assertEqual(self.rp.lines(result), ["no preference: use the strength table", "matrix invalid"])
+        self.assertEqual(self.rp.lines(result), ["matrix invalid; no route, run /setup delegation"])
         unconsented = MATRIX.replace("yes (2026-11-09)", "no").replace("- claude", "- x-claude")
         self.assertEqual(self.pick(text=host(matrix=unconsented)).state, "invalid")
 
@@ -303,7 +306,7 @@ class PickTest(unittest.TestCase):
         self.assertEqual(self.rp.rank(result, "antigravity", "m"), (0, "antigravity not listed for frontend"))
         dropped = self.pick(level=5)
         self.assertEqual(self.rp.rank(dropped, "codex", "m"), (0, "codex: level 5 outside 1-4"))
-        self.assertIsNone(self.rp.rank(self.pick(text=MACHINE), "claude", "m"))
+        self.assertEqual(self.rp.rank(self.pick(text=MACHINE), "claude", "m"), (0, "claude: model not served"))
 
     def test_runs_no_program_and_opens_no_socket(self):
         guard = mock.Mock(side_effect=AssertionError("forbidden"))
@@ -373,10 +376,11 @@ class CommandTest(unittest.TestCase):
                          "drop codex: level 5 outside 1-4\n")
         self.assertNotIn(self.dir.name, result.stdout + result.stderr)
 
-    def test_without_host_config_no_preference(self):
+    def test_without_host_config_no_eligible_runner(self):
+        # Part E7 state `none` with no present family: the default rows have no install.
         result = self.run_pick("--type", "frontend", "--level", "3")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "no preference: use the strength table\n")
+        self.assertEqual(result.stdout, "no eligible runner\n")
 
     def test_only_the_exact_coordinator_install_is_marked(self):
         (self.root / "host.md").write_text(host(PLAN))
@@ -684,7 +688,7 @@ class ModelsTest(unittest.TestCase):
 
     def test_invalid_rule_means_no_route(self):
         broken = OWNER.replace("for code-review", "for reviewing")
-        self.assertEqual(self.lines("code-review", matrix=broken), ["no preference: use the strength table", "matrix invalid"])
+        self.assertEqual(self.lines("code-review", matrix=broken), ["matrix invalid; no route, run /setup delegation"])
 
 
 PLAN = ("## Assignment matrix\n\n- Consent: yes (2026-11-30)\n- Judge: host\n"

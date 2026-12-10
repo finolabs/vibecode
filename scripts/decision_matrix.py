@@ -31,7 +31,8 @@ MATRIX_FILE = "decision-matrix.json"
 SIZE_CAP = 65536
 SCHEMA = 1
 MAX_CANDIDATES = 8  # up to 8 from `convert` (P9); `apply` writes at most 4 and enforces that itself
-NO_PREFERENCE = "no preference: use the strength table"
+NO_ELIGIBLE = "no eligible candidate"
+LEGACY_INVALID = "matrix invalid; no route, run /setup delegation"
 
 
 def load_defaults(path=None):
@@ -551,17 +552,32 @@ def pick_lines(ctx, row, level, work_type=None, retry=False, coordinator_install
     """The lines `route_pick.py pick` prints for a row in the legacy reader, with its line bound and the `self` marker
     on the exact coordinator install (by default the coordinator family's default install)."""
     kind = "base-merge" if row == "base-merge" else LEGACY_KIND[row]
+    me = coordinator_install or ctx.coordinator
+    if ctx.state == "none" and kind != "base-merge":
+        return none_pick_lines(ctx, row, level, work_type, me)
     author = next(iter(ctx.authors or {}), None) if kind == "base-merge" else None
     state, entries, drops = legacy_pick(ctx.text, kind, level, work_type, ctx.authors, ctx.lines, ctx.coordinator,
                                         retry, author=author)
-    me = coordinator_install or ctx.coordinator
     answer = [f"{e.install} {e.model} effort={e.effort} why={e.why}" + (" reason-required" if e.reason else "")
               + (" quota-fallback" if e.fell_back else "") + (" self" if e.install == me else "") for e in entries]
-    answer = answer or [NO_SURVIVORS if state == "valid" or kind == "base-merge" else NO_PREFERENCE]
     if state == "invalid":
-        answer.append("matrix invalid")
+        return [LEGACY_INVALID]
+    answer = answer or [NO_SURVIVORS]
     answer += [f"drop {install}: {reason}" for install, reason in drops]
     return answer if kind == "base-merge" else answer[:PICK_LINES]
+
+
+def none_pick_lines(ctx, row, level, work_type, me):
+    """Part E7 state `none` in `route_pick.py pick`'s shape: the default rows' first answer (`resolve`), each install
+    once, then the drops, within the line bound."""
+    if ctx.data is None:
+        ctx.data = default_data(ctx.text)
+    phases, drops = matrix_answer(ctx, row, level, work_type)
+    answer = [f"{e.install} {e.model} effort={e.effort} why={e.why}" + (" reason-required" if e.reason else "")
+              + (" quota-fallback" if e.fell_back else "") + (" self" if e.install == me else "")
+              for _, entries, _ in phases for e in entries]
+    answer = (answer or [NO_SURVIVORS]) + [f"drop {install}: {reason}" for install, reason in drops]
+    return answer[:PICK_LINES]
 
 
 def present(text):
@@ -1037,6 +1053,14 @@ class Source:
         self.state, self.data, self.raw, self.note, self.cls = state, data, raw, note, cls
         self.legacy = legacy or state in ("legacy", "legacy-newer")
         self.thin = list(thin)
+
+
+def default_data(text):
+    """Part E7 state `none`: the default rows over the present families' own programs at levels 1-5, every work type
+    allowed (no section filters by type), in the catalog's family order."""
+    families = present(text)
+    return {"schema": SCHEMA, "installs": {family: {"levels": [1, 5], "works_on": list(am.TYPES)}
+                                           for family in FAMILY_ORDER if family in families}, "pools": {}, "rows": {}}
 
 
 def source_state(text, raw, today=None, unsafe=False, refused=None):
@@ -2062,7 +2086,7 @@ def default_seats(ctx, level, others, retry=False):
             model, effort, why, reason = legacy_choice(family, None, "advisor", level, None, retry)
             if family in ctx.unreached or quota_drop(ctx.lines, family, model):
                 continue
-            if ctx.state == "matrix":
+            if ctx.state in ("matrix", "none"):
                 base = base_model(family, model)
                 if out_reason(ctx, family, base, effort) or not serves(ctx.data, family, base, effort, ctx.allowed):
                     continue
@@ -2154,25 +2178,26 @@ def resolve_lines(ctx, source, row, level, work_type=None, ui=False, retry_from=
     """The printed answer of `resolve` (part G1)."""
     if row == "judge":
         return [f"host-managed source={source.state} judge: the host's small model sets the model and effort"]
-    if source.state == "none":
-        return [f"runnable source=none origin={origin_of(row, level, ui, work_type, ctx, source, D['version'])}",
-                NO_PREFERENCE]
+    if source.state == "none" and ctx.data is None:
+        ctx.data = default_data(ctx.text)  # part E7: the default rows take the strength table's place
     if source.state in ("invalid", "unsupported") and not source.legacy:
         return [f"runnable source={source.state}", source.note]
     origin = origin_of(row, level, ui, work_type, ctx, source, D["version"])
     head = [f"runnable source={source.state} origin={origin}"]
     if source.note:
         head.append(source.note)
-    if source.state != "matrix":
+    if source.state not in ("matrix", "none"):
         entries, drops, note = legacy_entries(ctx, row, level, work_type, retry=retry_from is not None)
         for index, entry in enumerate(entries, 1):
             entry.step = entry.step or f"run.c{index}.m0.e{1 if retry_from else 0}"
         body = [format_entry(entry) for entry in entries]
         if row == "committee" and not any(e.seat == "other" for e in entries):
             body = ["committee unavailable: one family"] + body
-        # After a rejected file (part E7) an empty answer is an explicit no-route, never the strength table, which
-        # would drop the file's exclusions and gateway constraints.
-        body = body or ["no eligible candidate" if source.state in ("invalid", "unsupported") else NO_PREFERENCE]
+        # An empty answer is an explicit no-route, never the strength table, which would drop a rejected file's
+        # exclusions and gateway constraints (part E7); an unusable section is one no-route line.
+        if note == "matrix invalid" and not body:
+            return head + [LEGACY_INVALID]
+        body = body or [NO_ELIGIBLE]
         if note:
             body.append(note)
         return head + body + [f"drop {install}: {reason}" for install, reason in drops]

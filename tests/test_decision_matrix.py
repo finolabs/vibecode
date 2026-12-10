@@ -281,7 +281,8 @@ class SourceStates(unittest.TestCase):
         self.assertEqual(source.state, "none")
         lines = dm.resolve_lines(dm.Context(BARE, None, "none"), source, "implement.feature", 3)
         self.assertTrue(lines[0].startswith("runnable source=none origin=implement.feature:3:"))
-        self.assertEqual(lines[1:], [dm.NO_PREFERENCE])
+        self.assertEqual(tuples(lines), [("claude", "claude-sonnet-5-5", "medium"), ("codex", "gpt-6.2-sol", "medium"),
+                                         ("antigravity", "gemini-4-hydrogen-medium", "medium")])  # part E7: the default rows
 
     def test_legacy(self):
         source = dm.source_state(self.LEGACY, None, TODAY)
@@ -321,7 +322,7 @@ class SourceStates(unittest.TestCase):
         alone = source_of(data)
         lines = dm.resolve_lines(dm.Context(BARE, None, "invalid"), alone, "implement.feature", 3)
         self.assertEqual(lines, ["runnable source=invalid", "matrix invalid: unknown key; no route, run /setup delegation"])
-        self.assertNotIn(dm.NO_PREFERENCE, lines)
+        self.assertFalse(any("strength table" in line for line in lines))
 
     def test_unsupported_with_and_without_section(self):
         data = base()
@@ -1165,7 +1166,7 @@ class FinalTuples(unittest.TestCase):
 
 class RejectedMatrix(unittest.TestCase):
     """Part E7: after an invalid or newer file, the answer is the legacy reader's routes or an explicit no-route,
-    never `no preference: use the strength table` (review rework, security finding 4)."""
+    never the strength table (review rework, security finding 4)."""
 
     def test_unusable_section_is_no_route(self):
         broken = machine() + reach() + section(["claude: levels 6-7"])
@@ -1180,7 +1181,7 @@ class RejectedMatrix(unittest.TestCase):
         for data in (dict(base(), extra=1), dict(base(), schema=2)):
             source = dm.source_state(text, raw(data), TODAY)
             lines = dm.resolve_lines(dm.Context(text, None, source.state), source, "implement.feature", 4)
-            self.assertNotIn(dm.NO_PREFERENCE, lines)
+            self.assertFalse(any("strength table" in line for line in lines))
             self.assertIn("no eligible candidate", lines)
             self.assertIn("drop claude: level 4 outside 1-2", lines)
 
@@ -1307,6 +1308,21 @@ SEED = 20261208
 
 
 INVALID_HOSTS = (host(["claude: levels 6-7"]),)
+BASELINE_NO_PREFERENCE = "no preference: use the strength table"  # the pinned baseline's word; the resolver no longer says it
+
+
+def outcome(found, expected):
+    """The baseline answer with its outcome words mapped to the resolver's (part E7), the baseline itself unchanged:
+    an unusable section's `no preference` and `matrix invalid` lines are the one no-route line, and with no section
+    the lines are the default rows' answer (state `none`, checked by `tests/test_decision_outcome.py`), so only the
+    state, survivors and drops are compared there. Every answer with a survivor keeps exact parity (B11)."""
+    if expected["lines"][:2] == [BASELINE_NO_PREFERENCE, "matrix invalid"]:
+        return dict(expected, lines=[dm.LEGACY_INVALID])
+    if expected["state"] == "absent" and expected["lines"] == [BASELINE_NO_PREFERENCE]:
+        lines = found["lines"]
+        owned = lines and " effort=" in lines[0] or lines[:1] == [dm.NO_SURVIVORS]
+        return dict(expected, lines=lines) if owned and not any("strength table" in line for line in lines) else expected
+    return expected
 
 
 class Mismatches:
@@ -1373,7 +1389,7 @@ class LegacyParity(unittest.TestCase):
             found = resolver_pick(text, row, case["level"], case["type"], authors, quota, coordinator, case["retry"],
                                   counts)
             with self.subTest(kind=case["kind"], level=case["level"], work_type=case["type"], retry=case["retry"]):
-                self.assertEqual(found, expected)
+                self.assertEqual(found, outcome(found, expected))
         return answers
 
     def test_generated_hosts_every_kind_and_level(self):
@@ -1385,7 +1401,7 @@ class LegacyParity(unittest.TestCase):
         for (row, case), expected in zip(cases, answers):
             found = resolver_pick(texts[case["text"]], row, case["level"], case["type"], case["authors"],
                                   case["quota"], case["coordinator"], case["retry"], case["counts"])
-            if found != expected:
+            if found != outcome(found, expected):
                 mismatches.add((case["kind"], case["level"], differing(found, expected)),
                                f"host {case['text']}: {found} != {expected}")
             seen["invalid"] += expected["state"] == "invalid"
@@ -1397,7 +1413,7 @@ class LegacyParity(unittest.TestCase):
         mismatches.check(self)
         self.assertTrue(all(seen.values()), seen)  # every observable feature occurs in the generated set
         invalid = [a for (_, case), a in zip(cases, answers) if texts[case["text"]] in INVALID_HOSTS]
-        self.assertTrue(invalid and all(a["state"] == "invalid" and a["lines"][:2] == [dm.NO_PREFERENCE,
+        self.assertTrue(invalid and all(a["state"] == "invalid" and a["lines"][:2] == [BASELINE_NO_PREFERENCE,
                                                                                         "matrix invalid"]
                                         for a in invalid))
 
@@ -1413,7 +1429,7 @@ class LegacyParity(unittest.TestCase):
     def test_line_order_absent_levels_and_invalid(self):
         self.same(host(["codex: levels 2-4", "claude: levels 3-5", "antigravity: levels 1-1"]))
         answers = self.same(host(["claude: levels 6-7"]))
-        self.assertTrue(all(a["state"] == "invalid" and a["lines"][:2] == [dm.NO_PREFERENCE, "matrix invalid"]
+        self.assertTrue(all(a["state"] == "invalid" and a["lines"][:2] == [BASELINE_NO_PREFERENCE, "matrix invalid"]
                             for a in answers))
         self.same(machine() + reach())
 
@@ -1687,8 +1703,8 @@ class AdvisorParity(unittest.TestCase):
 #   class 4 (volume shapes capped at `medium`): every effort above `medium` lowered, the model's suffix with it;
 #   class 5 (`--retry` follows part D5) is checked by the Retry tests, not here; class 6 (`image`) has not activated.
 # Part E1's type fallback is today's `route.md` step 2 made a resolver rule: when no line of the type is in levels,
-# the baseline side is `pick` run again without `--type`. Outcome words map one to one: `no preference: use the
-# strength table` after a valid section with no survivor is `no eligible candidate` in state `matrix`.
+# the baseline side is `pick` run again without `--type`. Outcome words map one to one: the baseline's `no preference:
+# use the strength table` after a valid section with no survivor is `no eligible candidate` in state `matrix`.
 
 CONVERT_ROWS = ("implement.feature", "implement.fix", "implement.migrate", "implement.mechanical", "implement.design",
                 "plan", "review.code", "review.security", "review.docs", "review.ui", "advisor.goal", "mechanical")
