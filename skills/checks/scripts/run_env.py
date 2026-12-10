@@ -25,6 +25,17 @@ def worker_mode(source=None):
             and DISPATCH_ID.fullmatch(ident) is not None)
 
 
+REFUSAL = 'coordinator-only; report to the coordinator'
+WORKER_REFUSED = 125
+
+
+def refuse_in_worker_mode(source=None):
+    """Exit 125 with REFUSAL on stderr in worker mode; call only at a command-line entry (docs/specs/worker-mode.md B1)."""
+    if worker_mode(source):
+        print(REFUSAL, file=sys.stderr)
+        raise SystemExit(WORKER_REFUSED)
+
+
 def validate_name(name):
     # FNL_STATE_DIR is never forwarded: a child gets FNL_METRICS=off instead (see environment).
     if not isinstance(name, str) or not NAME.fullmatch(name) or DENIED.search(name) or name == 'FNL_STATE_DIR':

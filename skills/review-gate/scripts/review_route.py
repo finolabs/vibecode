@@ -1189,6 +1189,8 @@ def kind_list(value):
 
 
 def main(argv=None):
+    from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
+    refuse_in_worker_mode()
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--kind", type=kind_list, default="both",
                         help="every review kind the pull request needs, as a comma list (code,security,ui); both is code and "

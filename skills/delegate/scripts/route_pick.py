@@ -175,6 +175,8 @@ def build_parser():
 
 
 def main(argv=None):
+    from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
+    refuse_in_worker_mode()
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.kind == "base-merge" and not args.author:

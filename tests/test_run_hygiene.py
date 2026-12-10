@@ -217,7 +217,7 @@ class RunHygieneTest(unittest.TestCase):
     def test_new_script_copies_are_explicit_ci_groups(self):
         from tests.test_shared_copies import ci_copy_groups
         groups = ci_copy_groups()
-        for name, skills in {'run_env.py': ['delegate', 'checks', 'setup', 'update'],
+        for name, skills in {'run_env.py': ['delegate', 'checks', 'setup', 'update', 'review-gate', 'tidy'],
                              'delegate_env.py': ['delegate'], 'log_scan.py': ['delegate'],
                              'secret_patterns.py': ['delegate', 'handoff'],
                              'brief_check.py': ['handoff']}.items():

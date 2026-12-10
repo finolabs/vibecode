@@ -362,6 +362,8 @@ def stdin_is_file():
 
 
 def main():
+    from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
+    refuse_in_worker_mode()
     parser = Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--dispatch-id')
     parser.add_argument('--hard-cap-minutes')

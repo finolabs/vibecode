@@ -265,6 +265,8 @@ def parse_kinds(text):
 
 
 def main(argv=None):
+    from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
+    refuse_in_worker_mode()
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("command", choices=("state", "record", "merged", "log"))
     parser.add_argument("--repo")
