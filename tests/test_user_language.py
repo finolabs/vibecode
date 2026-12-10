@@ -14,8 +14,8 @@ RULE = (
 ADVISORY = "**Advisory (agent judgment):** " + RULE
 # These skills ask or offer choices without mentioning the native question tool.
 OTHER_ASKING_SKILLS = {
-    "advisor", "afk", "checks", "commit-messages", "delegate", "handoff",
-    "plugin-packaging", "review-gate", "tidy", "versioning",
+    "advisor", "afk", "commit-messages", "delegate", "handoff",
+    "plugin-packaging", "review-gate", "tidy", "verify", "versioning",
 }
 
 

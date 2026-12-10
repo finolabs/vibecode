@@ -15,7 +15,7 @@ from unittest import mock
 from tests.data_root_fixture import account
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / 'skills/checks/scripts'
+SCRIPTS = ROOT / 'skills/verify/scripts'
 SCRIPT = SCRIPTS / 'checks.py'
 LEDGER = ROOT / 'skills/delegate/scripts/ledger.py'
 
@@ -244,7 +244,7 @@ class ChecksRunTest(unittest.TestCase):
         code, out, err = self.run_cli(module, 'run')
         self.assertEqual(code, 3)
         self.assertIn('changed since it was approved', out + err)
-        self.assertIn('/setup checks', out + err)
+        self.assertIn('/setup verify', out + err)
         self.assertEqual(self.launched(), [])
         self.assertFalse(self.receipt().exists())
         code, out, _ = self.run_cli(module, 'show')

@@ -1,4 +1,4 @@
-# checks
+# verify
 
 Typed by the user, or loaded by the agent when the task matches.
 
@@ -6,7 +6,7 @@ Typed by the user, or loaded by the agent when the task matches.
 
 **When to use it.** Before saying work is done, fixed or passing; when you ask "is it done?" or "is it ready to merge?"; before choosing or proposing a test, an eval or a trial; when CI is red, slow or out of minutes.
 
-**Type:** Claude Code `/finolabs-vibecode:checks` or `/checks`; Codex `$checks`; Antigravity `/checks`.
+**Type:** Claude Code `/finolabs-vibecode:verify` or `/verify`; Codex `$verify`; Antigravity `/verify`.
 
 ## Tips
 
@@ -18,7 +18,7 @@ Typed by the user, or loaded by the agent when the task matches.
 - During UI iteration, serve the build and run at most one targeted check. Run a requested full suite once after you approve the look. Use one browser unless engine behavior matters, and fixtures of about 1,000 items unless you ask for more.
 - A wait that gives up is reported as "no test ran".
 - A skipped or partly green run, a missing credential, an enabled setting or a tool's DONE is not a pass.
-- Store a check list with `/setup checks`; `checks.py run [--changed]` then runs it. Checks that name test modules are saved light and run at once, outside the heavy-job lock; the rest queue for it. A list saved before light checks existed is all heavy until you save it again.
+- Store a check list with `/setup verify`; `checks.py run [--changed]` then runs it. Checks that name test modules are saved light and run at once, outside the heavy-job lock; the rest queue for it. A list saved before light checks existed is all heavy until you save it again.
 - When local receipts are enabled, each head keeps its own receipt, up to 20 per repository, and a heavy check that gives up waiting reports `no test ran:` with the gate that held its start.
 - With usage metrics on, `heavy_run.py` records one event per run: its outcome (ran, gave up, refused), the kind of the last wait (load, memory, lock), the wait and run time in seconds, and how many other heavy jobs were waiting. While it waits it keeps an empty ticket file named by its process id in `heavy-waiting`, removed when the wait ends or by `/status purge`. The opt-in heavy-job gate records each denial the same way. Nothing from the command, its label or the repository path is kept; `FNL_METRICS=off` stops all of it, also for a job launched through `checks.py` or `run_env.py`.
 - Each check is reported as PASS, FAIL, PENDING, SKIP, WAIVED or N/A; only you waive a check.

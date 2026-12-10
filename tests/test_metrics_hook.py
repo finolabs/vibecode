@@ -713,7 +713,7 @@ class HookTest(unittest.TestCase):
         self.post("Skill", {"skill": "versioning"})
         self.post("Skill", {"skill": "other-plugin:setup"})
         got = [e["name"] for e in self.events()]
-        self.assertEqual(got, ["setup", "checks", "delegate", "setup", "help", "review-gate", "handoff", "versioning"])
+        self.assertEqual(got, ["setup", "verify", "delegate", "setup", "help", "review-gate", "handoff", "versioning"])
 
     def test_a_retired_skill_name_typed_or_called_is_not_recorded(self):
         self.consent()

@@ -42,7 +42,7 @@ Defects outside both rings are follow-ups under `### Deferrable`. A diff over ab
 1. **Verify** each finding against the code before fixing it; reject false positives with evidence.
 2. Give every finding a **disposition** in the rework brief.
 3. Every fix that changes runtime behavior gets a **regression test** that fails without the fix.
-4. Verify the fix (`checks`) and recheck the interactions it touches.
+4. Verify the fix (`verify`) and recheck the interactions it touches.
 5. Send fixes back for **re-review** until no blocking finding remains.
 
 **Blocking (advisory, agent judgment).** A finding blocks only if it breaks an acceptance criterion, a constitution principle or a scoped rule (`CLAUDE.md`, `AGENTS.md` or other scoped instructions), or is a regression. Security CRITICAL, HIGH and NEEDS-VALIDATION findings always block.

@@ -13,7 +13,7 @@ One short page per skill: what it does, when to use it, the command on each host
 - [`advisor`](skills/advisor.md)
 - [`afk`](skills/afk.md)
 - [`brief-review`](skills/brief-review.md)
-- [`checks`](skills/checks.md)
+- [`verify`](skills/verify.md)
 - [`coding-router`](skills/coding-router.md)
 - [`commit-messages`](skills/commit-messages.md)
 - [`delegate`](skills/delegate.md)

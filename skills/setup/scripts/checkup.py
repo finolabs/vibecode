@@ -28,7 +28,7 @@ MAX_BYTES = 262144
 # Each maps to the name files must use.
 RENAMED = {"fnl-" + name: target for name, target in (
     ("advisor", "advisor"), ("afk", "afk"), ("ask", "help"), ("autopilot", "afk"), ("brb", "afk"),
-    ("checks", "checks"), ("coding-router", "coding-router"), ("commit-messages", "commit-messages"),
+    ("checks", "verify"), ("coding-router", "coding-router"), ("commit-messages", "commit-messages"),
     ("delegate", "delegate"), ("gtg", "pause"), ("handoff", "handoff"), ("help", "help"),
     ("open-source-review", "open-source-review"), ("pause", "pause"), ("plugin-packaging", "plugin-packaging"),
     ("restore-point", "restore-point"), ("review-gate", "review-gate"),
@@ -52,9 +52,13 @@ RENAMED.update({name: GONE for name, target in RENAMED.items() if target in ("pa
 # flag most instruction files; their fnl- forms above are mapped.
 # `ask` and `pause` count only as an explicit command: `/name`, `$name` or the plugin-qualified form, not inside a
 # path, a URL or a longer word.
-COMMANDS = {"ask": "help", "pause": GONE}
+# `checks`, renamed `verify` in 0.4.0 with no alias, is an ordinary word too: it counts as an explicit command, as
+# the skill name in backticks, or in a path `skills/checks/` (a recorded script path such as
+# `skills/checks/scripts/checks.py` breaks).
+COMMANDS = {"ask": "help", "pause": GONE, "checks": "verify"}
 COMMAND_USE = re.compile(r"(?:(?<![\w./$:-])[/$](?:finolabs-vibecode:)?|(?<![\w./$:-])finolabs-vibecode:)("
                          + "|".join(COMMANDS) + r")(?![\w-]|\.\w)")
+CHECKS_USE = re.compile(r"`(checks)`|(?<![\w.-])skills/(checks)/")
 
 
 def successor(name):
@@ -63,7 +67,8 @@ def successor(name):
 
 def renamed_in(line):
     found = [name for name in RENAMED if re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", line)]
-    return found + sorted({match.group(1) for match in COMMAND_USE.finditer(line)})
+    return found + sorted({match.group(1) for match in COMMAND_USE.finditer(line)}
+                          | {match.group(1) or match.group(2) for match in CHECKS_USE.finditer(line)})
 
 
 def open_safe(path, directory=False):
@@ -1128,7 +1133,7 @@ def legacy_evidence(status, text):
     from upgrade_state import headings, legacy
     import assignments
     found = legacy(text) if status == "ok" else []
-    fixes = ["set again per repository (/setup project, /setup checks), then delete by hand"] if found else []
+    fixes = ["set again per repository (/setup project, /setup verify), then delete by hand"] if found else []
     # Without a matrix the host config row reports Agent roles and Agent levels with their conversion instead.
     if status == "ok" and has_agent_roles(text) and assignments.parse(text).state != "absent":
         found.append("## Agent roles beside the matrix")
