@@ -332,12 +332,39 @@ class SettingsTransactions(E2aRoot):
         self.save('set', area='reviews', value={})
         self.assert_crash_boundaries('rollback', {'target': 'host'}, ['reviews.auto_merge'])
 
+    def test_apply_refuses_byte_drift_in_inputs_other_outputs_and_rollback_target(self):
+        self.save('convert')
+        self.save('set', area='reviews', value={'fix_now_cap': 8})
+        args = dict(area='reviews', value={'fix_now_cap': 9})
+        preview = self.plan('set', **args)
+        original = self.path.read_bytes()
+        self.path.write_bytes(original + b' ')
+        with self.assertRaisesRegex(ValueError, 'preview stale'):
+            self.plan('set', token=preview.token, **args)
+        self.assertEqual(self.path.read_bytes(), original + b' ')
+
+        preview = self.plan('set', **args)
+        with self.assertRaisesRegex(ValueError, 'preview stale'):
+            self.plan('set', token=preview.token, area='reviews', value={'fix_now_cap': 10})
+        self.host_path.write_bytes(self.host_path.read_bytes() + b'After the preview.\n')
+        with self.assertRaisesRegex(ValueError, 'preview stale'):
+            self.plan('set', token=preview.token, **args)
+        target = self.backups('settings.json')[-1]
+        preview = self.plan('rollback', target=target.name)
+        target.write_bytes(target.read_bytes() + b' ')
+        with self.assertRaisesRegex(ValueError, 'preview stale'):
+            self.plan('rollback', token=preview.token, approvals=preview.consent, target=target.name)
+        self.assertEqual(self.path.read_bytes(), original + b' ')
+
     def test_update_keeps_five_settings_backups_and_the_conversion_backup(self):
         self.save('convert')
         for cap in range(7):
             self.save('set', area='reviews', value={'fix_now_cap': cap})
-        self.assertEqual(len(self.backups('settings.json')), 5)
+        kept = self.backups('settings.json')
+        self.assertEqual([json.loads(path.read_bytes())['reviews']['fix_now_cap'] for path in kept], list(range(1, 6)))
         self.assertEqual(len(self.backups('host.md')), 1)
+        self.assertEqual((self.root / writer.BACKUPS).stat().st_mode & 0o777, 0o700)
+        self.assertTrue(all(path.stat().st_mode & 0o777 == 0o600 for path in kept))
 
     def test_ordinary_routing_discards_captured_out_after_real_rebind(self):
         import copy
