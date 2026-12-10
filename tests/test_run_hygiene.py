@@ -40,6 +40,10 @@ MECHANICAL = {
     ('worktree_sweep.py', 'run_gh'): ("['gh', *args]", 'env'),
     # A fixed argv in an empty repository of its own, with an environment built from PATH alone (docs/specs/review-carry.md E).
     ('review_carry.py', 'run'): ("['git', f'--git-dir={self.folder}', '-c', 'core.commitGraph=false', *argv]", 'self.env'),
+    # Lightweight CI's fixed local Git query, with PATH and HOME only (2fd4d5d2).
+    ('checks_list.py', 'git_query'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-C', str(root), *args]", 'env'),
+    # The up-to-date doctor's read-only `gh api` GET (b78dcea7).
+    ('uptodate_doctor.py', 'run_gh'): ('["gh", "api", *args]', None),
 }
 OWN_ENV = {'quota_probe.py', 'agent_processes.py'}
 
@@ -219,7 +223,9 @@ class RunHygieneTest(unittest.TestCase):
     def test_new_script_copies_are_explicit_ci_groups(self):
         from tests.test_shared_copies import ci_copy_groups
         groups = ci_copy_groups()
-        for name, skills in {'run_env.py': ['delegate', 'verify', 'setup', 'update', 'review-gate', 'tidy'],
+        # handoff, status and coding-router ship run_env.py with the settings reader since 514a307a.
+        for name, skills in {'run_env.py': ['delegate', 'verify', 'setup', 'update', 'handoff', 'review-gate', 'status',
+                                            'tidy', 'coding-router'],
                              'delegate_env.py': ['delegate'], 'log_scan.py': ['delegate'],
                              'secret_patterns.py': ['delegate', 'handoff'],
                              'brief_check.py': ['handoff']}.items():
@@ -232,7 +238,7 @@ class RunHygieneTest(unittest.TestCase):
 
     def test_touched_skill_documents_respect_setup_size_limits(self):
         # Apply the spec's limits to touched skill bodies, feature docs and new reference text.
-        for relative in ('setup/SKILL.md', 'delegate/SKILL.md', 'handoff/SKILL.md', 'tidy/SKILL.md', 'checks/SKILL.md', 'setup/references/features/delegation.md',
+        for relative in ('setup/SKILL.md', 'delegate/SKILL.md', 'handoff/SKILL.md', 'tidy/SKILL.md', 'verify/SKILL.md', 'setup/references/features/delegation.md',
                          'plugin-packaging/SKILL.md', 'plugin-packaging/references/directories.md',
                          'plugin-packaging/references/directory-anthropic.md', 'open-source-review/SKILL.md',
                          'open-source-review/references/repository-settings.md',
