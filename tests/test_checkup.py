@@ -848,7 +848,8 @@ class CheckupTest(unittest.TestCase):
         self.write(config, "## Coordinators and reach\n")
         row = self.setup_item("host config")
         self.assertEqual(row["status"], "missing")
-        self.assertEqual(row["reason"], "required headings absent: " + ", ".join(sorted(checkup.HEADINGS)))
+        # The matrix state follows the headings list (checkup reports the assignment matrix since 0.4.0).
+        self.assertTrue(row["reason"].startswith("required headings absent: " + ", ".join(sorted(checkup.HEADINGS))))
 
     def test_settings_heading_check_uses_areas_not_stale_markdown_or_override(self):
         import settings
