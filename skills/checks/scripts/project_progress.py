@@ -171,6 +171,16 @@ def set_setting(cwd, key, value, expect=None):
         return changed
     if expect is not None:
         raise ValueError('only the away object takes a preview token')
+    if key == 'decision-matrix':
+        # The repository's routing override arrives as JSON text and is approved for the validated repository
+        # identity; the resolver checks its rows against each user's own matrix (docs/specs/decision-matrix.md E2a).
+        value = store.decision_matrix_value(value) if value is not None else None
+        found, ident = store.identity(cwd)
+        if found != 'found':
+            raise ValueError('no validated repository')
+        changed = store.write_setting(ident.checkout, key, value, ident=ident)
+        store.ensure_excluded(ident.checkout)
+        return changed
     if key == 'auto-merge':
         # Bound to the validated identity and its origin's GitHub repository (docs/specs/auto-merge.md).
         if value is not None and not valid_setting(key, value):
@@ -1197,7 +1207,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('choice', choices=('on', 'off', 'label', 'settings'))
     parser.add_argument('--set', dest='label')
-    parser.add_argument('--clear', choices=('ledger', 'tasks', 'parallel', 'parallel-caps', 'autopilot', 'auto-merge'))
+    parser.add_argument('--clear', choices=('ledger', 'tasks', 'parallel', 'parallel-caps', 'autopilot', 'auto-merge',
+                                                  'decision-matrix'))
     parser.add_argument('--reset', action='store_true')
     parser.add_argument('--yes', action='store_true')
     parser.add_argument('--dry-run', action='store_true')
