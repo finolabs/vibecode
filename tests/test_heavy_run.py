@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -1675,6 +1676,13 @@ class BatchTest(HeavyRunBase):
                        '        for n in range(500):\n            print("line %d" % n)\n        self.fail("no")\n'
                        '    def test_b(self):\n        raise RuntimeError("boom")\n'),
         'batch_slow': 'import time, unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        time.sleep(30)\n',
+        # Stdout that ends with a summary-shaped block after the real one on stderr.
+        'batch_noisy': ('import atexit, sys, unittest\n'
+                        'atexit.register(lambda: print("Ran 99 tests in 0.0s\\n\\nFAILED (failures=7)"))\n'
+                        'class T(unittest.TestCase):\n    def test_a(self):\n        self.fail("real")\n'),
+        'batch_malformed': ('import atexit, sys, unittest\n'
+                            'atexit.register(lambda: print("Ran 1 test in 0.0s\\n\\nFAILED (failures=)"))\n'
+                            'class T(unittest.TestCase):\n    def test_a(self):\n        self.fail("real")\n'),
     }
 
     def setUp(self):
@@ -1811,7 +1819,134 @@ class BatchTest(HeavyRunBase):
         self.assertEqual(code, 0)
         self.assertEqual(len(slots), 1)
         # Classified as each module would be on its own: `<python> -m unittest <module>`.
-        self.assertEqual(seen, [[sys.executable, '-m', 'unittest', 'batch_ok']] * 3)
+        self.assertEqual(seen, [['python3', '-m', 'unittest', 'batch_ok']] * 3)
+        self.assertEqual(heavy.lock_state(), 'free')
+
+    def test_refuses_a_look_alike_interpreter_and_runs_nothing(self):
+        marker = Path(os.getcwd()) / 'ran'
+        fakes = Path(tempfile.mkdtemp(dir=self.home))
+        (fakes / 'sub').mkdir()
+        for path in (fakes / 'python3-tool', fakes / 'sub' / 'python'):
+            path.write_text('#!/bin/sh\ntouch %s\n' % marker)
+            path.chmod(0o700)
+            with self.subTest(path=path.name):
+                code, _, err = self.run_cli('run', '--batch', '--', str(path), '-m', 'unittest', 'batch_ok')
+                self.assertEqual(code, 2)
+                self.assertIn('--batch needs', err)
+        self.assertFalse(marker.exists())
+        code, out, _ = self.run_cli('run', '--batch', '--', 'python3', '-m', 'unittest', 'batch_ok')
+        self.assertEqual(code, 0)
+        self.assertRegex(out, r'(?m)^=== batch_ok rc=0 ')
+
+    def test_launches_the_wrappers_own_interpreter(self):
+        launched = []
+        real = subprocess.Popen
+
+        def popen(argv, **kwargs):
+            launched.append(list(argv))
+            return real(argv, **kwargs)
+        with mock.patch.object(heavy.subprocess, 'Popen', popen):
+            self.run_cli('run', '--batch', '--', 'python3', '-m', 'unittest', 'batch_ok')
+        self.assertEqual(launched, [[sys.executable, '-m', 'unittest', 'batch_ok']])
+
+    def test_a_recheck_that_recovers_after_the_batch_end_starts_nothing(self):
+        healthy_at = []
+
+        def recheck(config):
+            if not healthy_at:
+                healthy_at.append(time.monotonic() + 1.5)
+            return (None, None) if time.monotonic() >= healthy_at[0] else ('load 40.0 is above 25.0', 'load')
+        with mock.patch.object(heavy, 'batch_recheck', recheck):
+            code, out, _ = self.batch('batch_ok', 'batch_ok', options=('--max-seconds', '1', '--wait-seconds', '30'))
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r'(?m)^=== batch_ok NOT RUN$')
+        self.assertIn('stopped: the batch reached its maximum run time', out)
+        self.assertEqual(heavy.lock_state(), 'free')
+
+    def test_a_signal_during_a_successful_recheck_starts_nothing_and_restores_handlers(self):
+        before = signal.getsignal(signal.SIGTERM)
+
+        def recheck(config):
+            os.kill(os.getpid(), signal.SIGTERM)  # handled by the batch's own handler in this thread
+            return None, None
+        with mock.patch.object(heavy, 'batch_recheck', recheck):
+            code, out, _ = self.batch('batch_ok', 'batch_ok')
+        self.assertEqual(code, 128 + signal.SIGTERM)
+        self.assertRegex(out, r'(?m)^=== batch_ok NOT RUN$')
+        self.assertIn('stopped: a signal stopped the batch', out)
+        self.assertEqual(signal.getsignal(signal.SIGTERM), before)
+        self.assertEqual(heavy.lock_state(), 'free')
+
+    def test_a_holder_record_failure_after_launch_stops_and_reaps_the_group(self):
+        children = []
+
+        def fail(fd, data):
+            children.append(data['child'])
+            raise OSError('record write failed')
+        start = time.monotonic()
+        with mock.patch.object(heavy, 'record', fail):
+            code, out, _ = self.batch('batch_slow', 'batch_ok')
+        self.assertLess(time.monotonic() - start, 15)
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r'(?m)^=== batch_slow rc=1 [0-9.]+s STOPPED \(setup failed\)$')
+        self.assertRegex(out, r'(?m)^=== batch_ok NOT RUN$')
+        self.assertFalse(heavy.group_alive(children[0]))
+        self.assertEqual(heavy.lock_state(), 'free')
+
+    def test_a_reader_start_failure_after_launch_stops_and_reaps_the_group(self):
+        children = []
+        real = heavy.record
+
+        def keep(fd, data):
+            children.append(data['child'])
+            return real(fd, data)
+        with mock.patch.object(heavy, 'record', keep), \
+                mock.patch.object(heavy, 'start_readers', side_effect=RuntimeError('no thread')):
+            code, out, _ = self.batch('batch_slow')
+        self.assertEqual(code, 1)
+        self.assertIn('STOPPED (setup failed)', out)
+        self.assertFalse(heavy.group_alive(children[0]))
+        self.assertEqual(heavy.lock_state(), 'free')
+
+    def test_counts_and_receipts_come_from_stderr_not_noisy_stdout(self):
+        tails = []
+        with mock.patch.object(heavy, 'receipt_dispatch', lambda command: 'd1'), \
+                mock.patch.object(heavy, 'worktree_state', lambda: ('h', True)), \
+                mock.patch.object(heavy, 'write_receipt', lambda *a: tails.append(bytes(a[4]))):
+            code, out, _ = self.batch('batch_noisy', 'batch_malformed', 'batch_ok')
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r'(?m)^=== batch_noisy rc=1 [0-9.]+s FAILED \(failures=1, errors=0\)$')
+        self.assertRegex(out, r'(?m)^=== batch_malformed rc=1 [0-9.]+s FAILED \(failures=1, errors=0\)$')
+        self.assertRegex(out, r'(?m)^=== batch_ok rc=0 ')
+        self.assertRegex(out, r'(?m)^=== batch: 3 modules, 1 OK, 2 FAILED, 0 TIMEOUT, 0 NOT RUN; tests ran 3, ')
+        self.assertEqual(len(tails), 3)
+        self.assertTrue(all(b'Ran 99' not in tail and b'failures=)' not in tail for tail in tails))
+        self.assertIn(b'Ran 1 test', tails[0])
+
+    def test_a_malformed_summary_counts_as_unavailable(self):
+        self.assertIsNone(heavy.summary_counts(b'Ran 1 test in 0.1s\n\nFAILED (failures=)\n'))
+        self.assertIsNone(heavy.summary_counts(b'no summary'))
+        self.assertEqual(heavy.summary_counts(b'Ran 3 tests in 0.1s\n\nFAILED (failures=1, errors=1)\n'), (3, 1, 1))
+
+    def test_a_stalled_output_sink_does_not_hold_the_lock_or_block_cancellation(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        class Stalled(io.StringIO):
+            def write(self, text):
+                release.wait(10)
+                return super().write(text)
+
+        def recheck(config):
+            os.kill(os.getpid(), signal.SIGTERM)
+            return None, None
+        start = time.monotonic()
+        with mock.patch.object(heavy, 'BATCH_OUTPUT_GRACE', 0.2), mock.patch.object(heavy, 'batch_recheck', recheck), \
+                contextlib.redirect_stdout(Stalled()), contextlib.redirect_stderr(io.StringIO()):
+            code = heavy.main(['--poll', '0.02', 'run', '--label', 'batch', '--batch', '--', sys.executable, '-m',
+                               'unittest', 'batch_fail', 'batch_ok'])
+        self.assertLess(time.monotonic() - start, 8)
+        self.assertEqual(code, 128 + signal.SIGTERM)
         self.assertEqual(heavy.lock_state(), 'free')
 
     def test_the_holder_record_names_each_module_child(self):
