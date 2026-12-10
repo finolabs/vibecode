@@ -329,6 +329,10 @@ class CheckupTest(unittest.TestCase):
             "Fix-now cap": {"value": 5, "source": "built-in default"},
             "Parallel limit": {"value": 3, "source": "built-in default"},
             "Load guard": {"value": "off", "source": "built-in default"},
+            "Light slots": {"value": 3, "source": "built-in default"},
+            "Light load": {"value": 15, "source": "built-in default"},
+            "Review test modules": {"value": 4, "source": "built-in default"},
+            "PR size limit": {"value": 1500, "source": "built-in default"},
         })
         self.write(self.home / ".finolabs/vibecode/host.md",
                    "## Heavy jobs\n- Load limit: 12\n- Memory minimum GB: 6.5\n- Wait cap minutes: 21\n"
@@ -349,6 +353,10 @@ class CheckupTest(unittest.TestCase):
             "Fix-now cap": {"value": 4, "source": "host config line 10"},
             "Parallel limit": {"value": 6, "source": "project settings (.finolabs/vibecode/settings.json)"},
             "Load guard": {"value": "on", "source": "host config line 6"},
+            "Light slots": {"value": 3, "source": "built-in default"},
+            "Light load": {"value": 15, "source": "built-in default"},
+            "Review test modules": {"value": 4, "source": "built-in default"},
+            "PR size limit": {"value": 1500, "source": "built-in default"},
         })
         text = self.run_check()
         self.assertIn("\nlimits: ", text)

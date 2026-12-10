@@ -830,8 +830,8 @@
         {
           "id": "0.4.0/settings-file",
           "kind": "setup",
-          "text": "Update all hosts before /setup moves host.md settings to the data folder's settings.json with a backup. Older versions then disable opt-ins and enable project progress. Use /setup for later edits.",
-          "setup": "/setup doctor",
+          "text": "Update all hosts, then let /setup convert move every machine setting from host.md to the data folder's settings.json, with a preview, your yes and a backup; host.md keeps prose only. It checks the result and names the fix for any section it cannot move, and /setup rollback undoes it. Older versions then disable opt-ins and enable project progress. Use /setup for later edits.",
+          "setup": "/setup convert",
           "check": ["skills/setup/scripts/upgrade_state.py", "settings-file"]
         },
         {

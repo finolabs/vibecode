@@ -517,6 +517,8 @@ def rollback_answers(document):
         "delegate_environment": {family: settings.delegate_environment(family, snap) for family in settings.FAMILIES},
         "review_posting": settings.review_posting(snap),
         "reviews": {"rework_limit": settings.rework_limit(snap), "fix_now_cap": settings.fix_now_cap(snap),
+                    "review_test_modules": settings.review_test_modules(snap),
+                    "pr_size_limit": settings.pr_size_limit(snap),
                     "auto_merge": settings.auto_merge(snap), "same_family_security_fallback": settings.security_fallback(snap)},
         "quota_probe": {"inventory": settings.quota_probe(snap, inventory=True), "executable": settings.quota_probe(snap),
                         "weekly_floors": settings.weekly_floors(snap, environment=False)},
