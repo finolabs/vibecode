@@ -56,6 +56,8 @@ Ledger data showed most delegated acceptances using `--accept-unverified`, becau
 
 ## Light checks (2026-11-19)
 
+**Superseded in part (0.4.0, F2 of [release-0.4.0.md](release-0.4.0.md)):** a light check no longer runs outside the lock. `checks.py run` launches every check, light ones included, through `heavy_run.py`, so a held lock makes a light check wait and report the holder. The `"heavy": false` mark, its digest and `show`'s `(light)` stay. The run, output and coverage text below records the 0.3.3 design.
+
 Why: on 2026-11-19, three `checks.py run --changed` runs in one repository each waited more than 40 minutes for the machine-wide heavy-job lock behind another repository's local CI run and a delegated Codex run, then gave up with exit 75 ("memory pressure is warning") without running a test. Every stored check went through `heavy_run.py`, although most were unit-test modules of a few seconds. The owner's machine rule puts only real heavy jobs behind the lock: containers or testcontainers, a real database, browser automation, whole-package integration or contract suites, and large builds. `heavy-jobs.md` already defines light targeted tests as skipping the lock and the load gate while still waiting when memory pressure is critical.
 
 - **The mark.** A check is light only when the approved file says `"heavy": false` for it. The bytes are digest-bound like the rest of the file, so a mark added by hand, committed or supplied by a branch reads as `changed since it was approved` and nothing runs. No key means heavy, so a list saved before this change keeps its bytes, its approval and its behavior.

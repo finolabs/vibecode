@@ -688,6 +688,17 @@ class LedgerTest(unittest.TestCase):
                 self.assertIn("--level", result.stderr)
         self.assertFalse(self.path.exists())
 
+    def test_every_kind_requires_a_level_with_a_usable_matrix(self):
+        self.write_matrix_host()
+        base = START[:-2]
+        for kind in ("implement", "review", "advise", "committee"):
+            argv = [kind if arg == "implement" else arg for arg in base]
+            with self.subTest(kind=kind):
+                result = self.run_ledger(*argv, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("--level", result.stderr)
+                self.assertFalse(self.path.exists())
+
     def test_user_choice_cannot_override_a_routed_model(self):
         self.write_matrix_host()
         result = self.run_ledger(*START, "--level", "1", "--agent", "claude",
@@ -1786,11 +1797,11 @@ class LedgerReviewFixesTest(unittest.TestCase):
         self.assertIn("closed late as cancelled, left out of the rates and medians: 2", text)
 
     # 4. Field validation.
-    def test_rework_rounds_above_two_need_a_reason(self):
+    def test_rework_rounds_above_the_limit_need_a_reason(self):
         ident = self.run_ledger(*START).stdout.strip()
         refused = self.run_ledger("finish", ident, "--outcome", "rejected", "--rework-rounds", "6", check=False)
         self.assertEqual(refused.returncode, 1)
-        self.assertIn("--rework-rounds above 2 needs a --reason", refused.stderr)
+        self.assertIn("--rework-rounds above 4 needs a --reason", refused.stderr)
         negative = self.run_ledger("finish", ident, "--outcome", "rejected", "--rework-rounds", "-1", check=False)
         self.assertEqual(negative.returncode, 1)
         self.assertEqual(len(self.records()), 1)
@@ -1799,11 +1810,11 @@ class LedgerReviewFixesTest(unittest.TestCase):
 
     def test_rework_limit_comes_from_the_recorded_setting(self):
         host = self.path.parent / "host.md"
-        for text, limit in (("## Reviews\n\n- Rework limit: 3\n", 3), ("## Reviews\n- Rework limit: 4\n", 4),
-                            ("## Reviews\n- Rework limit: 5\n", 2), ("## Reviews\n- Rework limit: 1\n", 2),
-                            ("## Reviews\n- Rework limit: 3\n- Rework limit: 4\n", 2),
-                            ("## Other\n- Rework limit: 4\n", 2), ("## Reviews\n```\n- Rework limit: 4\n```\n", 2),
-                            ("## Reviews\n- Rework limit: three\n", 2), ("", 2)):
+        for text, limit in (("## Reviews\n\n- Rework limit: 3\n", 3), ("## Reviews\n- Rework limit: 2\n", 2),
+                            ("## Reviews\n- Rework limit: 5\n", 4), ("## Reviews\n- Rework limit: 1\n", 4),
+                            ("## Reviews\n- Rework limit: 3\n- Rework limit: 2\n", 4),
+                            ("## Other\n- Rework limit: 2\n", 4), ("## Reviews\n```\n- Rework limit: 2\n```\n", 4),
+                            ("## Reviews\n- Rework limit: three\n", 4), ("", 4)):
             with self.subTest(text=text):
                 host.write_text(text)
                 ident = self.run_ledger(*START).stdout.strip()

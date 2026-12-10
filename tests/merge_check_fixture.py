@@ -33,6 +33,23 @@ def comment(body, who="owner", at="2026-11-02T01:00:00Z", edited=False, cid=None
             "url": f"https://github.com/acme/demo/pull/7#issuecomment-{cid}"}
 
 
+def ruling(cid, k=1, verdict="fixed", severity="High", disposition="blocking", evidence="checked at the head"):
+    """One line under `### Earlier findings` (review_pr grammar, docs/specs/review-rounds.md 5.3)."""
+    return f"- {cid}#B{k}: {verdict}; {severity}; {disposition}; {evidence}"
+
+
+def report(kind, verdict, head=HEAD, blockers=1, rulings=(), reviewer="codex"):
+    """A well-formed review report: a REWORK with its count line and ids B1..Bn, an APPROVE with neither."""
+    lines = [marker(kind, verdict, head), f"Reviewer: {reviewer} model=synthetic"]
+    if verdict == "REWORK":
+        lines.append(f"<!-- fnl-review-blocking {blockers} -->")
+    if rulings:
+        lines += ["", "### Earlier findings", *rulings]
+    if verdict == "REWORK":
+        lines += ["", "### Blocking findings", *(f"- B{k}: finding {k}" for k in range(1, blockers + 1))]
+    return "\n".join(lines + ["", "### Deferrable", "- nothing"])
+
+
 def review(state, who="owner", oid=HEAD, at="2026-11-02T02:00:00Z"):
     return {"author": {"login": who}, "state": state, "commit": {"oid": oid}, "submittedAt": at}
 

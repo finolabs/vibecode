@@ -89,6 +89,12 @@ class AutoMergeFlagTest(unittest.TestCase):
         self.assertNotIn("AUTO-MERGE", out)
         effective.assert_not_called()
 
+    def test_the_chat_notice_repeats_every_stop_due_line(self):
+        procedure = (Path(__file__).resolve().parents[1] / "skills/review-gate/references/merge-check.md").read_text()
+        step = next(line for line in procedure.splitlines() if line.startswith("3. Run ") and "auto_merge.py record" in line)
+        self.assertIn("prints the one line to post in chat. Post it as one line that also repeats the text of every "
+                      "`stop due` line the check printed, one per stopped kind.", step)
+
     def test_skipped_or_neutral_checks_alone_never_auto_merge(self):
         for checks in ([{"name": "validate", "conclusion": "SKIPPED"}],
                        [{"name": "validate", "conclusion": "SKIPPED"}, {"name": "lint", "conclusion": "NEUTRAL"}]):
