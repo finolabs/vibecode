@@ -57,7 +57,7 @@ def diagnostic(error):
     message = str(error)
     if message in ("data root changed", "data root moved; run again"):
         return str(SettingsWriteError("moved"))
-    if message in ("preview stale", "already converted", "no rollback target", "host too large", "unsafe host file",
+    if message in ("preview stale", "afk digest changed", "already converted", "no rollback target", "host too large", "unsafe host file",
                    "invalid data root", "quota cache refused", "data root inside a repository",
                    "not converted: data root inside a repository", "rollback refused: ambiguous marker",
                    "rollback refused: effective settings changed", "not converted; offer conversion or preview the legacy change"):
@@ -228,8 +228,9 @@ def host_restore(current, backup, day):
     # Keep the marker as a section boundary while validating stale sections. Removing it first
     # could make the next paragraph look like part of a machine section.
     settings.build_conversion(marker_pattern.sub("## Restored\n", text).encode(), day)
-    target, _ = settings.build_conversion(backup, day)
     old = backup.decode()
+    # A backup taken just before a previous host rollback can contain the marker too.
+    target, _ = settings.build_conversion(marker_pattern.sub("## Restored\n", old).encode(), day)
     parts = []
     for start, body, end, _, area in settings._conversion_spans(old, {}):
         section = old[start:end]
@@ -360,6 +361,14 @@ def prepare(folder, root, operation, *, area=None, value=None, target=None, day=
             # An absent host disables progress; a readable host with no progress section enables it.
             after["project_progress"]["enabled"] = False
             new_file = encode(after)
+        if snap.has_section("afk") or "afk" in after:
+            # Compare the lease digest input and notices without reading a live lease.
+            try:
+                same_lease = settings.afk(snap) == settings.afk(stored(after))
+            except ValueError:
+                same_lease = False
+            if not same_lease:
+                raise ValueError("afk digest changed")
         before = after  # Conversion preserves each canonical consent.
     elif not snap.converted:
         if operation == "rollback":

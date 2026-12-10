@@ -53,6 +53,22 @@ class SettingsTransactions(E2aRoot):
         self.assertEqual(self.host_path.read_bytes(), raw)
         self.assertEqual(list(self.root.iterdir()), [self.host_path])
 
+    def test_conversion_refuses_changed_afk_lease_inputs_and_notices_before_backup(self):
+        initial = (REPO / 'tests/fixtures/settings/conversion/afk_retired.md').read_bytes()
+        self.host_path.write_bytes(initial)
+        convert = writer.settings.build_conversion
+        for key, value in [('lease_hours', 12), ('notices', [])]:
+            def drift(raw, day):
+                intended, host = convert(raw, day)
+                data = json.loads(intended)
+                data['afk'][key] = value
+                return writer.encode(data), host
+            with self.subTest(key=key), mock.patch.object(writer.settings, 'build_conversion', side_effect=drift):
+                with self.assertRaisesRegex(ValueError, '^afk digest changed$'):
+                    self.plan('convert')
+            self.assertEqual(self.host_path.read_bytes(), initial)
+            self.assertEqual(list(self.root.iterdir()), [self.host_path])
+
     def test_convert_preserves_canonical_mode_under_external_and_runtime_overrides(self):
         import mode
         import session_start
@@ -313,6 +329,18 @@ class SettingsTransactions(E2aRoot):
         self.save('rollback', target=target.name, approvals=preview.consent)
         self.assertTrue(writer.settings.auto_merge())
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+    def test_explicit_host_backup_from_an_earlier_rollback_restores_its_sections(self):
+        self.save('convert')
+        self.host_path.write_bytes(self.host_path.read_bytes() + b'## Reviews\n- Fix-now cap: 7\n')
+        self.save('rollback', target='host')
+        earlier = self.backups('host.md')[-1]
+        self.assertIn(writer.settings.MARKER_HEADING, earlier.read_text())
+        self.save('convert')
+        self.save('rollback', target=earlier.name)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(writer.settings.fix_now_cap(), 7)
+        self.assertFalse(writer.settings.auto_merge())
 
     def test_host_rollback_refuses_prose_in_a_stale_section(self):
         self.save('convert')
