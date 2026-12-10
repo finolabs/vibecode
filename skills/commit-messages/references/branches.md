@@ -1,6 +1,6 @@
 # Branches
 
-The branch flow that `SKILL.md` "Branches" summarizes. Read it before creating, naming, syncing or merging a branch, resolving conflicts, cleaning up after a merge, or backporting a fix.
+The branch flow that `SKILL.md` "Branches" summarizes.
 
 Trunk-based: the default branch stays releasable, and every change reaches it through a short-lived branch and a pull request. A branching scheme the repository already documents wins over this default.
 
