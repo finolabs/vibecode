@@ -36,6 +36,10 @@ MERGE_VIA = ("auto", "owner")
 HEAVY_OUTCOMES = ("ran", "gave-up-memory", "gave-up-timeout", "denied")
 HEAVY_RESULTS = ("ok", "failed", "stopped", "start-failed", "detached", "paused", "unsafe-lock", "gate", "none")
 HEAVY_WAITS = ("none", "lock", "load", "memory", "orphan", "cap")
+RECEIPT_PROOFS = ("head", "merge-tree", "none")
+BUDGET_STATES = ("checked", "stale", "refused", "passed")
+SLOT_WAIT_CAUSES = ("none", "family-cap", "global-cap", "load", "priority", "unknown")
+MAX_REVIEW_ATTEMPTS = 99
 # Events that scripts write through record_command, never the metrics hook: no session, one fixed session id.
 COMMAND_EVENTS = ("merge_gate", "merge", "heavy_job")
 COMMAND_SID = "cli"
@@ -152,16 +156,25 @@ SCHEMA = {
     "agent": {"name": _agent},
     "first_edit": {},
     "commit": {},
-    "review": {"kind": lambda v: v in KINDS, "verdict": lambda v: v in VERDICTS, "pr": _pr},
+    "review": {"kind": lambda v: v in KINDS, "verdict": lambda v: v in VERDICTS, "pr": _pr,
+               "slot_wait_s": lambda v: _count(v, 86400), "slot_wait_cause": lambda v: v in SLOT_WAIT_CAUSES,
+               "review_attempt": lambda v: _count(v, MAX_REVIEW_ATTEMPTS) and v > 0,
+               "review_tokens": lambda v: _count(v, 100_000_000)},
     "merge_gate": {"pr": _pr, "passed": _bool,
                    "reasons": lambda v: _ordered_subset(v, BLOCK_REASONS, 9),
                    "kinds": lambda v: _ordered_subset(v, MERGE_KINDS, 4),
-                   "mode": lambda v: v in GATE_MODES, "rounds": lambda v: _count(v, 20)},
-    "merge": {"pr": _pr, "via": lambda v: v in MERGE_VIA},
+                   "mode": lambda v: v in GATE_MODES, "rounds": lambda v: _count(v, 20),
+                   "splits": lambda v: isinstance(v, dict) and 0 < len(v) <= len(MERGE_KINDS)
+                   and all(kind in MERGE_KINDS and _count(count, 20) for kind, count in v.items()),
+                   "receipt_proof": lambda v: v in RECEIPT_PROOFS,
+                   "budget_state": lambda v: v in BUDGET_STATES, "budget_s": lambda v: _count(v, 86400),
+                   "strict_base": lambda v: v in ("strict", "disabled"), "behind": _bool},
+    "merge": {"pr": _pr, "via": lambda v: v in MERGE_VIA,
+              "review_attempts": lambda v: _count(v, MAX_REVIEW_ATTEMPTS) and v > 0},
     "heavy_job": {"outcome": lambda v: v in HEAVY_OUTCOMES, "result": lambda v: v in HEAVY_RESULTS,
                   "last_wait": lambda v: v in HEAVY_WAITS, "wait_s": lambda v: _count(v, 86400),
                   "run_s": lambda v: v is None or _count(v, 86400),
-                  "queue": lambda v: v is None or _count(v, 99)},
+                  "queue": lambda v: v is None or _count(v, 99), "pr": _pr},
     "task": {"id": lambda v: isinstance(v, str) and TASK_ID.fullmatch(v) is not None},
     "router": {"depth": lambda v: v in DEPTHS, "trigger": lambda v: v in TRIGGERS},
     "judge": {"site": lambda v: v in JUDGE_SITES, "grader": lambda v: v in JUDGE_GRADERS,
@@ -170,6 +183,33 @@ SCHEMA = {
               "by": lambda v: v in FAMILIES, "authority": lambda v: v in RELAY_AUTHORITIES},
     "kept": {"tasks": _tasks, "reason": lambda v: v in KEPT_REASONS, "route_by": lambda v: v in ROUTE_BY},
 }
+
+# Part F extends existing lines, not their producers. Missing fields mean unknown, not zero.
+OPTIONAL_FIELDS = {
+    "review": {"slot_wait_s", "slot_wait_cause", "review_attempt", "review_tokens"},
+    "merge_gate": {"splits", "receipt_proof", "budget_state", "budget_s", "strict_base", "behind"},
+    "merge": {"review_attempts"},
+    "heavy_job": {"pr"},
+}
+
+
+def event_schema(event, fields, stored=False):
+    schema = SCHEMA.get(event)
+    if schema is None:
+        return None
+    optional = OPTIONAL_FIELDS.get(event, set())
+    if stored and event == "merge_gate":
+        optional = optional | {"rounds"}  # pre-rounds lines still read
+    return {key: check for key, check in schema.items() if key not in optional or key in fields}
+
+
+def valid_throughput_pairs(event, fields):
+    if event == "review":
+        return (("slot_wait_s" in fields) == ("slot_wait_cause" in fields)
+                and ("review_tokens" not in fields or "review_attempt" in fields))
+    if event == "merge_gate":
+        return ("budget_state" in fields) == ("budget_s" in fields)
+    return True
 
 
 def valid_judge_pairs(fields):
@@ -216,7 +256,7 @@ def valid_command_binding(event, sid, repo, fields):
     if event != "heavy_job":
         return True
     if fields["result"] == "gate":
-        return repo == NEUTRAL_REPO and fields["queue"] is None
+        return repo == NEUTRAL_REPO and fields["queue"] is None and "pr" not in fields
     return repo != NEUTRAL_REPO
 
 
@@ -351,7 +391,7 @@ def repo_code(cwd):
 
 def build_event(event, sid, repo, fields):
     """A checked event dict. Raises ValueError for an unknown event, field or value."""
-    schema = SCHEMA.get(event)
+    schema = event_schema(event, fields)
     if schema is None:
         raise ValueError("unknown event")
     if set(fields) != set(schema):
@@ -381,6 +421,8 @@ def build_event(event, sid, repo, fields):
         raise ValueError("invalid merge gate field pair")
     if event == "heavy_job" and not valid_heavy_pairs(fields):
         raise ValueError("invalid heavy job field pair")
+    if not valid_throughput_pairs(event, fields):
+        raise ValueError("invalid throughput field pair")
     if not valid_command_binding(event, sid, repo, fields):
         raise ValueError("invalid command event session id or repository code")
     return {"ts": now().isoformat(timespec="milliseconds"), "sid": sid, "repo": repo, "event": event, **fields}
@@ -388,9 +430,7 @@ def build_event(event, sid, repo, fields):
 
 def valid_event(item):
     """True for a stored line with the allowed fields and values, including older merge gates without rounds."""
-    schema = SCHEMA.get(item.get("event")) if isinstance(item, dict) else None
-    if schema is not None and item["event"] == "merge_gate" and "rounds" not in item:
-        schema = {key: check for key, check in schema.items() if key != "rounds"}
+    schema = event_schema(item.get("event"), item, stored=True) if isinstance(item, dict) else None
     if schema is None or set(item) != {"ts", "sid", "repo", "event", *schema}:
         return False
     if not (isinstance(item["ts"], str) and TS.match(item["ts"]) and valid_id(item["sid"])
@@ -405,6 +445,7 @@ def valid_event(item):
             and (item["event"] != "relay" or valid_relay_pairs(item))
             and (item["event"] != "merge_gate" or valid_gate_pairs(item))
             and (item["event"] != "heavy_job" or valid_heavy_pairs(item))
+            and valid_throughput_pairs(item["event"], item)
             and valid_command_binding(item["event"], item["sid"], item["repo"], item))
 
 

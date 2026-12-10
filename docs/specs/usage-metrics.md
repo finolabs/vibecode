@@ -89,6 +89,19 @@ Rules the writer enforces, so a hook bug cannot widen what is stored:
 
 `rounds` counts distinct heads with an unedited `verdict=REWORK` marker from an author with write access. The writer caps it at 20. Older `merge_gate` events without the field still read successfully. An `UNKNOWN` event can have zero when its count is unavailable and is excluded from the dashboard's rounds figures.
 
+### Optional throughput fields
+
+[Throughput part F](review-merge-throughput.md#f-measure-the-bottlenecks-without-a-new-collector) reuses the existing events, command binding and consent checks. `fnl_metrics.py` enforces the closed fields below. They are optional on both new and stored lines. Part F does not enable any producer for these fields. Before a producer starts writing a field, `setup metrics` previews the change and asks for a separate yes if the existing consent does not cover it.
+
+| Existing event | Optional fields and limits |
+| --- | --- |
+| `review` | `slot_wait_s` (0–86,400 seconds ready to admission, excluding execution) and `slot_wait_cause` (`none`, `family-cap`, `global-cap`, `load`, `priority`, `unknown`), present together. `review_attempt` (1–99, a PR-local ordinal across review and rework) and `review_tokens` (integer 0–100,000,000), only from attributable measured usage. Tokens require an ordinal. No estimates, quotas or raw usage records. |
+| `merge_gate` | `splits` (one to four keys from `code`, `security`, `docs`, `ui`, each an absolute count 0–20 of distinct first-round linked dispositions; not an increment). `receipt_proof` (`head`, `merge-tree`, `none`), paired `budget_state` (`checked`, `stale`, `refused`, `passed`) and `budget_s` (0–86,400 seconds), `strict_base` (`strict`, `disabled`), `behind` (boolean). Missing proof or policy evidence is not the explicit value `none` or `disabled`. |
+| `merge` | `review_attempts` (1–99), only when the full review/rework attempt count is established, including attempts that did not post a review. No inference from rounds or comment counts. |
+| `heavy_job` | `pr` only when the job has a verified PR in that repository. A neutral gate denial cannot carry a PR. Old unlinked waits still appear in the separate heavy-job pane. |
+
+The dashboard reads requested level, selected level and the nearest-level flag from existing review-ledger pick metadata only where a retained review session links that dispatch to a single PR. It does not append a routing event or change the ledger's retention or purge policy. Post-merge budget failures have no current observation source here. No policy changes, CI polling, paths, links, finding text or new collector are part of this contract.
+
 ## Hooks
 
 Plugin-level, not inside a skill: they only exist when the whole plugin is installed, and the dashboard says so when it finds no events.
