@@ -92,9 +92,9 @@ A single bounded behavior fix at MIN depth with the `none` adapter, clear accept
 | `commit-messages/SKILL.md` | 1,173.25 | 1,290.575 | Conditional, when committing |
 | `commit-messages/references/branches.md` | 1,354 | 1,489.4 | Conditional, for branch operations |
 | `review-gate/SKILL.md` | 2,274.75 | 2,502.225 | Conditional at the review step |
-| `review-gate/references/routing-and-posting.md` | 4,091.25 | 4,500.375 | Conditional with review routing |
+| `review-gate/references/routing-and-posting.md` | 4,835.25 | 5,318.775 | Conditional with review routing |
 | `review-gate/references/reviewers.md` | 2,643.75 | 2,908.125 | Conditional with review routing |
-| `review-gate/references/convergence.md` | 598.25 | 658.075 | Conditional before reviewing or briefing |
+| `review-gate/references/convergence.md` | 942.5 | 1,036.75 | Conditional before reviewing or briefing |
 | `security-review-gate/SKILL.md` | 1,428.5 | 1,571.35 | Conditional on a sensitive boundary, outside this MIN fixture |
 | `ui-review-gate/SKILL.md` | 2,709 | 2,979.9 | Conditional on user-facing UI, outside this fixture |
 
@@ -123,13 +123,13 @@ One Codex headless code-review leg for an existing pull request. The coordinator
 | `tidy/SKILL.md` | 1,561.5 | — | Title and dispatch naming procedure |
 | `tidy/references/titles.md` | 1,493.5 | — | Run name |
 | `review-gate/SKILL.md` | 2,274.75 | — | Review gate |
-| `review-gate/references/routing-and-posting.md` | 4,091.25 | — | Route, packet and posting |
+| `review-gate/references/routing-and-posting.md` | 4,835.25 | — | Route, packet and posting |
 | `review-gate/references/reviewers.md` | 2,643.75 | — | Reviewer selection and scope |
-| `review-gate/references/convergence.md` | 598.25 | — | Before writing the review brief |
+| `review-gate/references/convergence.md` | 942.5 | — | Before writing the review brief |
 | `review-gate/references/relay-and-posting-setup.md` | 1,222.25 | — | Posting path, even when no relay is needed |
 | `review-gate/references/rework.md` | 258.75 | — | Existing pull request round-cap rules |
 | `checks/SKILL.md` | 1,355.75 | — | Before accepting delegated work. The posted review needs no separate check receipt. |
-| **Scenario total** | **39,084.5** | **42,992.95** |  |
+| **Scenario total** | **40,172.75** | **44,190.025** |  |
 | `delegate/references/agents/claude-code.md` | 1,242.5 | 1,366.75 | Conditional, replaces the Codex family file |
 | `delegate/references/agents/antigravity.md` | 3,330.25 | 3,663.275 | Conditional, replaces the Codex family file |
 | `delegate/references/agents/zcode.md` | 1,082.75 | 1,191.025 | Conditional if an approved route selects this family instead |
@@ -140,7 +140,7 @@ One Codex headless code-review leg for an existing pull request. The coordinator
 | `delegate/references/handover-after-an-interrupted-run.md` | 64.5 | 70.95 | Conditional for interruption |
 | `delegate/references/route-judgment.md` | 555.75 | 611.325 | Conditional for unresolved route judgment |
 | `delegate/references/coordinator-sessions.md` | 1,372 | 1,509.2 | Conditional for a spec run with one app session per task |
-| `review-gate/references/merge-check.md` | 3,930.25 | 4,323.275 | Conditional for merge checking, batching, review carry or relay authority checks |
+| `review-gate/references/merge-check.md` | 4,498 | 4,947.8 | Conditional for merge checking, batching, review carry or relay authority checks |
 | `checks/references/proportion.md` | 708 | 778.8 | Conditional if selecting tests |
 | `checks/references/accepting.md` | 1,043.25 | 1,147.575 | Conditional for a verification receipt instead of posted-review acceptance |
 | `checks/references/judgments.md` | 840.5 | 924.55 | Conditional for semantic verification |
@@ -175,9 +175,9 @@ Full-file sizes from the shipped instruction surfaces (`skills/*/SKILL.md`, file
 | `skills/help/references/map.md` | 12,745.5 |
 | `skills/update/references/upgrades.json` | 10,101.5 |
 | `skills/setup/references/check.md` | 6,640.5 |
+| `skills/review-gate/references/routing-and-posting.md` | 4,835.25 |
 | `skills/delegate/references/models.md` | 4,691.5 |
-| `skills/review-gate/references/routing-and-posting.md` | 4,091.25 |
-| `skills/review-gate/references/merge-check.md` | 3,930.25 |
+| `skills/review-gate/references/merge-check.md` | 4,498 |
 | `skills/delegate/references/host-template.md` | 3,798.25 |
 | `skills/delegate/references/ledger.md` | 3,682 |
 | `skills/delegate/references/route.md` | 3,673.25 |
@@ -185,7 +185,7 @@ Full-file sizes from the shipped instruction surfaces (`skills/*/SKILL.md`, file
 
 ## Targets
 
-Each ceiling is this baseline plus 10% headroom (owner decision 08/12/2026). Raising a ceiling is a visible number change in the pull request that needs it. The baseline of `delegate/references/heavy-jobs.md` was re-measured after pull request 494 grew the file (09/12/2026), from 142.75 to 349.5, and its ceiling is now 384.45. `review-gate/references/convergence.md` (pull request 504) and `ui-review-gate/SKILL.md` (pull request 506) were re-measured on 09/12/2026, from 493.5 to 598.25 and from 2,408.5 to 2,709, and their ceilings are now 658.075 and 2,979.9; the delegated code review scenario total moves from 38,979.75 to 39,084.5 and its ceiling to 42,992.95.
+Each ceiling is this baseline plus 10% headroom (owner decision 08/12/2026). Raising a ceiling is a visible number change in the pull request that needs it. The baseline of `delegate/references/heavy-jobs.md` was re-measured after pull request 494 grew the file (09/12/2026), from 142.75 to 349.5, and its ceiling is now 384.45. `review-gate/references/convergence.md` (pull request 504) and `ui-review-gate/SKILL.md` (pull request 506) were re-measured on 09/12/2026, from 493.5 to 598.25 and from 2,408.5 to 2,709, and their ceilings are now 658.075 and 2,979.9; the delegated code review scenario total moves from 38,979.75 to 39,084.5 and its ceiling to 42,992.95. The review rounds first slice (`docs/specs/review-rounds.md`) re-measured `review-gate/references/convergence.md`, `routing-and-posting.md` and `merge-check.md` on 09/12/2026, from 598.25 to 942.5, from 4,091.25 to 4,835.25 and from 3,930.25 to 4,498, and their ceilings are now 1,036.75, 5,318.775 and 4,947.8; the delegated code review scenario total moves from 39,084.5 to 40,172.75 and its ceiling to 44,190.025.
 
 ## CI follow-up
 
