@@ -122,6 +122,9 @@ def main():
         reader = commands.add_parser("read")
         reader.add_argument("--session", required=True)
         args = parser.parse_args()
+        if args.action == "write":
+            from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
+            refuse_in_worker_mode()
         if args.action == "read":
             try:
                 # No buffered stdout: a closed pipe must not fail again at shutdown.

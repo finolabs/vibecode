@@ -1375,6 +1375,9 @@ def main():
     read.add_argument("--family", choices=tuple(SOURCES), required=True)
     read.add_argument("--max-age-minutes", type=int, default=15)
     args = parser.parse_args()
+    if args.action == "read":
+        from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
+        refuse_in_worker_mode()
     try:
         lines = status_lines() if args.action == "status" else read_family(args.family, args.max_age_minutes)
         print("\n".join(lines))

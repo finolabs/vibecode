@@ -18,7 +18,7 @@ Enforcers: `review_route.py` chooses families; `post_review.py` bounds posting; 
 
 ## Instruments
 
-Route before starting a reviewer. Use `review_route.py` with the arguments in [routing-and-posting.md](references/routing-and-posting.md). Call the selected family directly (advisory, agent judgment). Engines, companions, delegated runs and missing engines are covered in [reviewers.md](references/reviewers.md).
+Route before starting a reviewer. Use `review_route.py` with the arguments in [routing-and-posting.md](references/routing-and-posting.md). Call the selected family directly (advisory, agent judgment). In a delegated run, do not run this skill; the coordinator does, except that a review run posts with `post_review.py` (enforcer: `review_route.py`, `merge_check.py` and `auto_merge.py` refuse in worker mode). Engines, companions, delegated runs and missing engines are covered in [reviewers.md](references/reviewers.md).
 
 ## Who reviews
 

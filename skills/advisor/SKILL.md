@@ -7,6 +7,8 @@ argument-hint: "<question>"
 
 # Advisor
 
+In a delegated run, do not run this skill; the coordinator does (enforcer: `delegate`'s `route_pick.py` and `ledger.py start` refuse in worker mode).
+
 For a committee of two contrasting families, load [references/committee.md](references/committee.md) and follow that procedure instead. Load it only for a committee: stuck or looping work, or a very hard planning or design problem. The procedure below is for one second opinion.
 
 For a choice among given options while an away lease is live (`afk` "Decide"), load [references/choose.md](references/choose.md) and follow that choose mode instead: it returns exactly one option with its reason, or `none`, and there the advisor decides, not you.

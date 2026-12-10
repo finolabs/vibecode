@@ -10,6 +10,7 @@ Typed by the user, or loaded by the agent when the task matches.
 
 ## Tips
 
+- In a delegated run, `tidy` is the coordinator's: `context_snapshot.py probe`, `quota_probe.py read` and `handover_state.py write` refuse there with `coordinator-only; report to the coordinator`.
 - Titles read `<emoji> <project> <scope>: <activity>`, for example `🐛 billing-api: fix webhook retries`. The agent names the session in its first turn whatever the task (a title the app made from the first prompt does not count), at a phase change, after a compaction, and when a spec, story or large pull request it ran is done, so a long coordinator session shows its current work. A session the agent starts for other work gets the same format.
 - To rename a session yourself: in the Claude Code desktop app use the app's title control (or ask the agent, which uses its session-title tool); in the Claude Code CLI type `/rename <title>`; in Codex type `/rename`; Antigravity has no session titles.
 - When the agent asks you to compact (also when the compaction reminder fires), it first saves a handover and gives the command ready to copy, naming that handover so the session reads it back after the compaction: `/compact <focus>` on Claude Code, a bare `/compact` on Codex, `/new` or `/fork` with the handover on Antigravity. `handover_state.py write --focus` prints that command, so the agent copies it instead of composing it, with the exact read command for the handover at the end.

@@ -259,6 +259,45 @@ class SessionStartTest(SyntheticStateTest):
                 self.assertNotIn(b"Session id", out)
                 self.assertEqual(out, self.baseline("on"))
 
+    WORKER_ID = "d20261209-101500-a1b2"
+
+    def test_worker_mode_prints_only_the_worker_line(self):
+        self.assertEqual(hook.WORKER_LINE, (
+            "Delegated run: follow the brief; skip coding-router; do not run merge_check.py or gh pr; the coordinator "
+            "owns gates and reviews. In a delegated run, run every command in the foreground. Never start a background "
+            "command or end your turn while one runs. Commit before you report.\n"))
+        # docs/specs/worker-mode.md A2: one fixed line on every source, never the id, session id or handover.
+        session = "00000000-0000-4000-8000-0000000000a1"
+        with mock.patch.dict(os.environ, {"FNL_DISPATCH_ID": self.WORKER_ID, "FNL_RUN_ROLE": "worker"}):
+            for source in ("startup", "resume", "clear", "compact"):
+                with self.subTest(source=source):
+                    out, reader = self.run_hook(json.dumps({"source": source, "session_id": session}).encode())
+                    self.assertEqual(out, hook.WORKER_LINE.encode())
+                    self.assertNotIn(self.WORKER_ID.encode(), out)
+                    self.assertNotIn(session.encode(), out)
+                    reader.assert_not_called()
+
+    def test_an_invalid_or_partial_worker_signal_keeps_the_output(self):
+        raw = json.dumps({"source": "startup", "session_id": "00000000-0000-4000-8000-0000000000a1"}).encode()
+        expected, _ = self.run_hook(raw)
+        for names in ({"FNL_DISPATCH_ID": self.WORKER_ID}, {"FNL_RUN_ROLE": "worker"},
+                      {"FNL_DISPATCH_ID": "d2026-not-an-id", "FNL_RUN_ROLE": "worker"},
+                      {"FNL_DISPATCH_ID": self.WORKER_ID, "FNL_RUN_ROLE": "Worker"}):
+            with self.subTest(names=sorted(names)), mock.patch.dict(os.environ, names):
+                out, _ = self.run_hook(raw)
+                self.assertEqual(out, expected)
+                self.assertNotIn(b"Delegated run:", out)
+
+    def test_worker_mode_in_the_isolated_launch_form(self):
+        # The Claude Code and Codex hooks run the script as `python3 -I <path>`; a synthetic environment only.
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as home:
+            env = {"PATH": os.defpath, "HOME": home, "FNL_DISPATCH_ID": self.WORKER_ID, "FNL_RUN_ROLE": "worker"}
+            done = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/session_start.py")], env=env, cwd=home,
+                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, hook.WORKER_LINE.encode(), b""))
+
     def test_claude_launch_migration_preserves_event_groups_and_delivery(self):
         config = json.loads((ROOT / ".claude-plugin/hooks.json").read_bytes())
         found = {}

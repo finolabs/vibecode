@@ -224,6 +224,46 @@ class EndedLineTest(unittest.TestCase):
                         mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs):
                     self.assertEqual(delegate_env.main(), want)
 
+    def test_every_family_child_gets_the_worker_signal(self):
+        """docs/specs/worker-mode.md A1: names checked only; the id is validated, never compared or printed."""
+        import run_env
+        self.assertIn('FNL_DISPATCH_ID', run_env.BASE_NAMES)
+        self.assertIn('FNL_RUN_ROLE', run_env.BASE_NAMES)
+        for family, name, model, args in [
+            ('claude', 'claudealt', 'synthetic-model', ['-m', 'synthetic-model']),
+            ('codex', 'codex', 'synthetic-model', ['-m', 'synthetic-model']),
+            ('antigravity', 'agy', 'synthetic-model', ['--model', 'synthetic-model']),
+            ('antigravity', 'agybird.mjs', 'app', ['--via', 'desktop']),
+            ('zcode', 'zcode', 'default', []),
+        ]:
+            with self.subTest(family=family, program=name):
+                executable = self.home / name
+                executable.write_text('#!/bin/sh\nexit 0\n')
+                executable.chmod(0o700)
+                record = {'event': 'start', 'id': DISPATCH, 'agent': family, 'model': model}
+                if name == 'claudealt':
+                    record['install'] = name
+                self.ledger.write_text(json.dumps(record) + '\n')
+                source = {**self.source, 'FNL_DISPATCH_ID': DISPATCH}
+                argv = ['delegate_env.py', '--family', family, '--', str(executable), *args]
+                with mock.patch.dict(os.environ, source, clear=True), mock.patch.object(sys, 'argv', argv), \
+                        mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs), \
+                        mock.patch.object(subprocess, 'call', return_value=0) as child:
+                    self.assertEqual(delegate_env.main(), 0)
+                env = child.call_args.kwargs['env']
+                self.assertTrue({'FNL_DISPATCH_ID', 'FNL_RUN_ROLE'} <= set(env))
+                self.assertTrue(run_env.worker_mode(env))
+
+    def test_worker_mode_needs_both_a_valid_id_and_the_role(self):
+        import run_env
+        for source, want in [({'FNL_DISPATCH_ID': DISPATCH, 'FNL_RUN_ROLE': 'worker'}, True),
+                             ({'FNL_DISPATCH_ID': DISPATCH}, False),
+                             ({'FNL_RUN_ROLE': 'worker'}, False),
+                             ({'FNL_DISPATCH_ID': 'd2026-bad', 'FNL_RUN_ROLE': 'worker'}, False),
+                             ({'FNL_DISPATCH_ID': DISPATCH, 'FNL_RUN_ROLE': 'coordinator'}, False)]:
+            with self.subTest(names=sorted(source)):
+                self.assertIs(run_env.worker_mode(source), want)
+
     def test_zcode_requires_its_own_open_start(self):
         command = ['delegate_env.py', '--family', 'zcode', '--', 'zcode']
         for dispatch in (None, DISPATCH):
