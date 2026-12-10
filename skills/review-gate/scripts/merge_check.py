@@ -127,6 +127,19 @@ and exits 1. It implies --independent (--fallback-family still applies), consult
 one check that concluded SUCCESS (skipped or neutral checks alone block), and treats a changed-file list it cannot
 read in full as UNKNOWN, never code + security. A blocked or unknown check keeps its own lines and exit
 code and the setting is not read. The answer is advisory: nothing here runs or blocks a merge.
+Before AUTO-MERGE OK it prints one `note` per other open pull request (at most 20 read) holding a counted approval that
+this merge would cost its carry, because both change the same code or instruction file (docs/specs/review-scope.md
+Q4); a list it cannot read prints one `note` instead. Notes never change the verdict or the exit status.
+
+Owner exceptions (docs/specs/review-scope.md part D): a marker whose second line names `exception=<comment id>`
+counts only at the head it names, only when that comment is an unedited exception marker for that kind, head and
+reviewer family written by the login the user's own host CLI reports (`gh api user`, read once, only when some
+comment is an exception marker; unreadable means none counts). It prints `ok    <kind> review: owner exception <id>
+at <head12>`, never counts as independent (with --independent its dispatch must have recorded that exception and
+its family must be none of the author families), never carries to a later head, and under --auto-merge gives
+AUTO-MERGE NO. Every deciding mode and --kinds print a `note` when the pull request changes `docs/diagrams/` and is
+not the release's diagram pull request (every changed file under `docs/diagrams/`, `assets/*.png`, `README.md` or
+`docs/specs/release-*.md`; Q5).
 """
 
 import argparse
@@ -143,8 +156,9 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from review_limits import host_text, rework_limit
 from review_pr import (CODE, PAGE, TIMEOUT, Unknown, carry_path_is_docs, check_review_pages, comment_id, comment_marker,
-                       due_stops, gh, instruction_path, kind_state, login, path_class, permission,
-                       read_pull_request, rework_rounds, run_gh, stop_line, uncounted_approvals, writer_check)
+                       counted_exceptions, due_stops, exception_field, gh, instruction_path, kind_state, login,
+                       path_class, permission, read_pull_request, rework_rounds, run_gh, stop_line,
+                       uncounted_approvals, writer_check)
 
 KIND_ORDER = ("code", "security", "docs", "ui")
 REVIEW_STATES = {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}
@@ -597,7 +611,8 @@ def independent_families(pr, kinds=("code", "security"), carry=None):
         if not authors or any(f not in review_config.FAMILIES for f in (*authors, *posted)):
             raise ValueError("unknown family")
         return {"authors": tuple(authors), "ranks": ranks, "posted": posted, "reviews": reviews,
-                "reviews_at": lambda head: review_route.posted_reviews(head, ledger_text)}
+                "reviews_at": lambda head: review_route.posted_reviews(head, ledger_text),
+                "exception_of": lambda dispatch: review_route.dispatch_exception(dispatch, ledger_text)}
     except (ImportError, OSError, ValueError, KeyError, TypeError, IndexError, struct.error, zlib.error):
         return None
 
@@ -828,7 +843,7 @@ def carry_heads(pr):
 
 def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, families=None, local_receipt=None,
              repo=None, fallback_family=None, changed_files=None, blocked_ok=False, ui_adopted=False,
-             required=None, reasons=None, need_success=False, carry=None):
+             required=None, reasons=None, need_success=False, carry=None, owner_exceptions=None):
     """Return (ok, lines). `can_write(login)` answers write access; `lane_ok` and `ui_adopted` are read no
     more (the low-risk lane and the UI opt-in became review kinds, docs/specs/review-kinds.md).
     `required` is the floor of review kinds from `required_kinds` (code + security when None, the floor
@@ -838,7 +853,9 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     `local_receipt(head, repo)` is consulted only when the hosted checks are missing or not passing;
     `repo` is the owner/name the pull request was fetched from.
     `carry()` gives (the heads a review may name, why the walk stopped); it is asked only when the head lacks a
-    verdict the pull request needs (docs/specs/review-carry.md)."""
+    verdict the pull request needs (docs/specs/review-carry.md).
+    `owner_exceptions()` gives the counted owner exceptions, {comment id: (kind, head, family)}; by default it reads
+    them with the host CLI's login, only when a counted marker names one (docs/specs/review-scope.md D)."""
     if pr.get("state") != "OPEN":
         raise Unknown(f"pull request is {pr.get('state')}")
     head = pr.get("headRefOid")
@@ -861,7 +878,12 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
             and any((docs_verdict(found, code_serves) if kind == "docs" else found.get(kind)) is None for kind in kinds)):
         heads, stopped = carry()
         found = counted_verdicts(pr, can_write, heads)
-    carried = False
+    carried, excepted, granted_cache = False, {}, []
+
+    def granted():
+        if not granted_cache:
+            granted_cache.append((owner_exceptions or (lambda: counted_exceptions(pr["comments"])))())
+        return granted_cache[0]
     for kind in KIND_ORDER:
         if kind not in kinds:
             continue
@@ -876,6 +898,26 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
             # One pass posting both markers was the low-risk lane, folded into the docs kind (decision 6).
             ok = False
             lines.append(f"BLOCK {kind} review: took the low-risk lane, which no longer applies; post a full {kind} review")
+        elif exception_field(verdict[3]) != (None, None):
+            # An owner exception counts only at its own head, never carried (docs/specs/review-scope.md D1 rule 5).
+            exc, problem = exception_field(verdict[3])
+            found_exception = granted().get(exc) if exc is not None else None
+            reviewer = reviewer_family(verdict[3])
+            if problem:
+                ok = False
+                lines.append(f"BLOCK {kind} review: {problem}")
+            elif verdict[5]:
+                ok = False
+                lines.append(f"BLOCK {kind} review: a review under owner exception {exc} at {heads[verdict[5]][:12]} "
+                             "does not carry to this head")
+            elif (found_exception is None or found_exception[1] != head or found_exception[2] != reviewer
+                  or found_exception[0] not in ({kind, "code"} if kind == "docs" else {kind})):
+                ok = False
+                lines.append(f"BLOCK {kind} review: comment {exc} is no owner exception for this kind, head and "
+                             "reviewer by the host CLI's login")
+            else:
+                excepted[kind] = exc
+                lines.append(f"ok    {kind} review: owner exception {exc} at {head[:12]}")
         else:
             steps = verdict[5]
             carried = carried or steps > 0
@@ -924,8 +966,27 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
                 counted = (docs_verdict(found, code_serves) if kind == "docs" else found.get(kind)) or ("", "", None, "", None, 0)
                 second, cid, named = counted[3], counted[4], heads[counted[5]]
                 reviewer = reviewer_family(second)
-                _, refusal = tied(at_head(families, named, head), cid, reviewer, second) if reviewer else (None, None)
-                if any(second == fallback_line(f) or second.startswith(fallback_line(f) + " ")
+                dispatch, refusal = (tied(at_head(families, named, head), cid, reviewer, second) if reviewer
+                                     else (None, None))
+                if kind in excepted:
+                    exception_of = families.get("exception_of")
+                    if refusal:
+                        ok = False
+                        lines.append(f"BLOCK independent {kind} review: {refusal}")
+                    elif not callable(exception_of) or exception_of(dispatch) != excepted[kind]:
+                        ok = False
+                        lines.append(f"BLOCK independent {kind} review: its review dispatch recorded no owner "
+                                     f"exception {excepted[kind]}")
+                    elif reviewer in authors:
+                        ok = False
+                        lines.append(f"BLOCK independent {kind} review: owner exception {excepted[kind]} names an "
+                                     "author family")
+                    else:
+                        lines.append(f"ok    {kind} reviewer: {reviewer} under owner exception {excepted[kind]}, "
+                                     "not independent")
+                elif exception_field(second) != (None, None):
+                    continue  # an exception marker that does not count is already blocked above
+                elif any(second == fallback_line(f) or second.startswith(fallback_line(f) + " ")
                        for f in review_config.FAMILIES):
                     ok = False
                     lines.append(f"BLOCK independent {kind} review: a same-family fallback marker needs --fallback-family")
@@ -979,6 +1040,61 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
         ok = False
         lines.append(f"BLOCK merge state: {state}")
     return ok, lines
+
+
+# The release's diagram pull request (docs/specs/review-scope.md part B, Q5): every changed file is one of these.
+DIAGRAM_PR = re.compile(r"docs/diagrams/.+|assets/[^/]+\.png|README\.md|docs/specs/release-[^/]+\.md")
+MERGE_ORDER_CAP = 20  # other open pull requests the merge-order note reads (Q4)
+PR_FILES_CAP = 100  # `gh pr view --json files` lists at most this many
+
+
+def entry_names(entry):
+    names = [entry.get("filename"), entry.get("previous_filename")] if isinstance(entry, dict) else []
+    return [name for name in names if isinstance(name, str) and name]
+
+
+def diagram_note(files):
+    """One `note` line when the pull request changes `docs/diagrams/` and is not the release's diagram pull request,
+    else None. Advisory only."""
+    names = [name for entry in files for name in entry_names(entry)] if isinstance(files, list) else []
+    if any(name.startswith("docs/diagrams/") for name in names) and not all(DIAGRAM_PR.fullmatch(n) for n in names):
+        return ("note  this pull request changes docs/diagrams/; diagrams change only in the release's diagram pull "
+                "request, so record the drift in the release record (docs/specs/review-scope.md part B)")
+    return None
+
+
+def merge_order_notes(repo, number, files, can_write):
+    """`note` lines for the other open pull requests (at most MERGE_ORDER_CAP read) whose counted approval would no
+    longer carry over a base merge after this merge, because both change the same code or instruction file (review
+    carry). Never blocking; a list that cannot be read gives one note."""
+    failed = ["note  merge order: the other open pull requests could not be read; the merge-order check did not run"]
+    try:
+        listed = json.loads(gh("pr", "list", "--repo", repo, "--state", "open", "--json", "number",
+                               "--limit", str(MERGE_ORDER_CAP + 2)))
+        others = [item["number"] for item in listed if item["number"] != int(number)]
+        if any(type(other) is not int or other < 1 for other in others):
+            return failed
+        mine = {name for entry in files for name in entry_names(entry) if not carry_path_is_docs(name)}
+        notes = []
+        for other in others[:MERGE_ORDER_CAP]:
+            data = json.loads(gh("pr", "view", str(other), "--repo", repo, "--json", "headRefOid,comments,files"))
+            check_review_pages(data.get("comments"))
+            if not any(found[0] == "APPROVE" for found in verdicts(data, can_write).values()):
+                continue
+            theirs = data.get("files")
+            if not isinstance(theirs, list) or len(theirs) >= PR_FILES_CAP:
+                notes.append(f"note  merge order: #{other} holds an approval, but its changed files could not be read "
+                             "in full")
+                continue
+            shared = sorted(mine & {item.get("path") for item in theirs if isinstance(item, dict)})
+            if shared:
+                notes.append(f"note  merge order: merging this first costs #{other} its carried approval; both change "
+                             f"{shared[0]}" + (f" and {len(shared) - 1} more" if len(shared) > 1 else ""))
+        if len(others) > MERGE_ORDER_CAP:
+            notes.append(f"note  merge order: read only {MERGE_ORDER_CAP} of the other open pull requests")
+        return notes
+    except (Unknown, ValueError, KeyError, TypeError, AttributeError):
+        return failed
 
 
 COMPARE_CAP = 300  # GitHub's compare API lists at most this many files
@@ -1132,6 +1248,9 @@ def main(argv=None):
             print(f"head {pr['headRefOid']}")
             kinds, reasons = floor()
             print(kinds_line(kinds, reasons))
+            note = diagram_note(files_cache[0][0]) if files_cache else None
+            if note:
+                print(note)
             if args.kinds:
                 return 0
             docs = kinds == {"docs"}
@@ -1160,6 +1279,9 @@ def main(argv=None):
                              repo=args.repo, fallback_family=args.fallback_family, changed_files=changed_files,
                              blocked_ok=args.ci_context is not None, need_success=args.auto_merge,
                              carry=carry)
+        note = diagram_note(files_cache[0][0]) if files_cache else None
+        if note:
+            lines.append(note)
         pending = not ok and args.ci_context is not None and checks_pending(pr)
         if not ok and not pending:
             count = rework_rounds(pr["comments"], can_write)
@@ -1185,12 +1307,18 @@ def main(argv=None):
                     gate_mode, pr, can_write)
     if ok and explicit_independent and away_receipt(args.repo, args.number, pr["headRefOid"]):
         print("receipt: recorded for the away lease (afk.py allows this merge for 15 minutes)")
+    if ok and args.auto_merge and any(line.startswith("ok    ") and " review: owner exception " in line
+                                      for line in lines):
+        print("AUTO-MERGE NO: a review counts only as an owner exception; the owner merges by hand")
+        return 1
     if ok and args.auto_merge:
         value, source = auto_merge_setting(args.repo)
         print(f"auto-merge: {value} ({source})")
         if value != "on":
             print("AUTO-MERGE NO: ask the owner")
             return 1
+        for note in merge_order_notes(args.repo, args.number, changed_files(), can_write):
+            print(note)
         print("AUTO-MERGE OK: merge pinned to the head above without asking")
     return 0 if ok else 1
 

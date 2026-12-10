@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.merge_check_fixture import FAKE_GH, HEAD, OLD, Posted, comment, marker, pr
+from tests.merge_check_fixture import FAKE_GH, HEAD, OLD, Posted, comment, marker, pr, report
 
 SCRIPT = Path(__file__).resolve().parent.parent / "skills/review-gate/scripts/review_brief.py"
 spec = importlib.util.spec_from_file_location("review_brief", SCRIPT)
@@ -43,8 +43,9 @@ def approved(*kinds, family="codex", head=HEAD):
 
 
 class BriefTest(unittest.TestCase):
-    def run_brief(self, names, kinds, comments=(), fams=None, host="", carry=None, changes=10, data=None, head=HEAD):
-        data = data or pr(comments=list(comments))
+    def run_brief(self, names, kinds, comments=(), fams=None, host="", carry=None, changes=10, data=None, head=HEAD,
+                  rounds=None):
+        data = data or dict(pr(comments=list(comments)), baseRefOid=OLD)
         answers = {"pr": json.dumps(data), "api": json.dumps(compare(names, changes))}
         out = io.StringIO()
         with patch.object(mc, "gh", side_effect=lambda *args: answers[args[0]]), \
@@ -54,6 +55,7 @@ class BriefTest(unittest.TestCase):
              patch.object(mc, "independent_families", return_value=fams if fams is not None else families()), \
              patch.object(mc, "carry_heads", return_value=carry or ([HEAD], None)), \
              patch.object(rb, "host_text", return_value=host), \
+             patch.multiple(rb.review_route, **(rounds or {"local_ledger": lambda: None})), \
              contextlib.redirect_stdout(out):
             code = rb.main(["7", "--repo", "acme/demo", "--kind", kinds, "--head", head])
         return code, out.getvalue()
@@ -128,13 +130,57 @@ class BriefTest(unittest.TestCase):
         rework = [comment(marker("code", "REWORK", OLD) + "\nReviewer: codex model=synthetic\nreport")]
         _, text = self.run_brief([CODE_FILE], "code", rework)
         self.assertIn("Round: 2", text)
-        self.assertIn("Scope: whole (review rounds not available)", text)
-        self.assertIn("Earlier findings: none recorded", text)
+        self.assertIn("Scope: whole (no-ledger)", text)
+        cid = rb.review_pr.comment_id(rework[0])
+        self.assertIn(f"- code: {cid} (unresolved: no readable ids until the owner reconciles it) "
+                      f"{rework[0]['url']}", text)
         line = f"<!-- fnl-review kind=code head={HEAD} verdict=APPROVE -->"
         self.assertTrue(mc.comment_marker({"body": line, "includesCreatedEdit": False}))
         self.assertIn(f"`<!-- fnl-review kind=code head={HEAD} verdict=APPROVE|REWORK -->`", text)
         self.assertIn("`<!-- fnl-review-blocking <n> -->`", text)
         self.assertTrue(text.rstrip().endswith("## Coordinator notes\n(what the pull request changes and where to look first)"))
+
+    def test_same_head_retry_is_needed_with_its_open_ids(self):
+        rework = comment(report("code", "REWORK", blockers=2), cid=501)
+        code, text = self.run_brief([CODE_FILE], "code", [rework])
+        self.assertEqual(code, 0)
+        self.assertIn("- code: needed: latest verdict is REWORK", text)
+        self.assertIn("Round: 1", text)
+        self.assertIn(f"- code: 501#B1 {rework['url']}", text)
+        self.assertIn(f"- code: 501#B2 {rework['url']}", text)
+
+    def test_a_kind_under_the_stop_rule_is_stopped_at_its_checkpoint(self):
+        stalled = [comment(report("code", "REWORK"), cid=501, at="2026-11-02T01:00:00Z"),
+                   comment(report("code", "REWORK", rulings=["- 501#B1: not fixed; High; blocking; still there"]),
+                           cid=502, at="2026-11-02T02:00:00Z")]
+        code, text = self.run_brief([CODE_FILE], "code", stalled)
+        self.assertIn("- code: stopped: code:502", text)
+        self.assertNotIn("## Budget", text)
+        self.assertEqual(code, 0)
+
+    def later_round(self, authors, kind="security"):
+        earlier = comment(report(kind, "REWORK", head=OLD), cid=601)
+        rounds = {"local_ledger": lambda: "synthetic ledger",
+                  "posted_reviews": lambda head, ledger: {(601, "codex"): ("synthetic", "r1")},
+                  "record_d": lambda *args, **kwargs: ("c" * 40, b"diff --git a/x.py b/x.py\n+one\n"),
+                  "author_evidence": lambda *args, **kwargs: (authors, {})}
+        return self.run_brief([CODE_FILE], kind, [earlier], rounds=rounds)
+
+    def test_a_qualifying_security_round_narrows_and_keeps_needs_validation(self):
+        code, text = self.later_round(("claude",))
+        self.assertEqual(code, 0)
+        self.assertIn(f"Reviewed head: {OLD}\nShared base: {'c' * 40}", text)
+        self.assertIn("## Delta\n### security\n```diff\ndiff --git a/x.py b/x.py\n+one\n```", text)
+        self.assertIn("Round: 2", text)
+        self.assertIn("a finding blocks only when it would block in round 1 and is Critical or High", text)
+        self.assertIn("NEEDS-VALIDATION always blocks, in every round.", text)
+        self.assertNotIn("Scope: whole", text)
+
+    def test_no_eligible_baseline_when_an_author_family_reviewed_it(self):
+        code, text = self.later_round(("codex",))
+        self.assertIn("Scope: whole (no-baseline)", text)
+        self.assertNotIn("Reviewed head:", text)
+        self.assertIn("Blocking: the gate's own blocking rule, as in round 1", text)
 
     def test_head_moved_and_unreadable(self):
         code, text = self.run_brief([CODE_FILE], "code", head=OLD)

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.merge_check_fixture import HEAD, OLD, fam, mc, pr, reviewed
+from tests.merge_check_fixture import HEAD, OLD, comment, fam, marker, mc, pr, reviewed
 
 
 class AutoMergeFlagTest(unittest.TestCase):
@@ -121,6 +121,150 @@ class AutoMergeFlagTest(unittest.TestCase):
     def test_refuses_with_kinds_lane_and_ci_context(self):
         for extra in (["--kinds"], ["--lane"], ["--ci-context", "merge-check"]):
             self.assertEqual(self.main(pr(), "--auto-merge", *extra)[0], 2, extra)
+
+
+def exception_note(cid, head=HEAD, kind="code", reviewer="claude", who="owner"):
+    """An owner exception comment (docs/specs/review-scope.md D1 rule 2)."""
+    return comment(f"<!-- fnl-exception kind={kind} head={head} reviewer={reviewer} -->", who=who, cid=cid)
+
+
+def excepted(cid, kind="code", head=HEAD, reviewer="claude"):
+    """An APPROVE marker made under owner exception `cid`."""
+    return comment(marker(kind, "APPROVE", head) + f"\nReviewer: {reviewer} model=synthetic exception={cid}\nreport",
+                   cid=900 + cid)
+
+
+def exception_families(recorded=301, authors=("codex",)):
+    data = fam(*authors, posted={"claude", "antigravity"})
+    return {**data, "reviews_at": lambda head: data["reviews"], "exception_of": lambda dispatch: recorded}
+
+
+class OwnerExceptionMergeTest(unittest.TestCase):
+    """docs/specs/review-scope.md D3 for `merge_check.py`."""
+
+    main = AutoMergeFlagTest.main
+
+    def login(self, name="owner"):
+        return patch.dict(mc.counted_exceptions.__globals__, {"host_login": lambda: name})
+
+    def security(self):
+        return comment(marker("security", "APPROVE") + "\nReviewer: antigravity model=synthetic\nreport")
+
+    def test_an_exception_at_the_head_counts_only_as_an_owner_exception(self):
+        comments = [exception_note(301), excepted(301), self.security()]
+        with self.login():
+            code, out, effective = self.main(pr(comments=comments), "--independent",
+                                             families=exception_families())
+            self.assertEqual(code, 0, out)
+            self.assertIn(f"ok    code review: owner exception 301 at {HEAD[:12]}", out)
+            self.assertIn("ok    code reviewer: claude under owner exception 301, not independent", out)
+            self.assertNotIn("independent code review: different family", out)
+            code, out, effective = self.main(pr(comments=comments), "--auto-merge", families=exception_families())
+        self.assertEqual(code, 1, out)
+        self.assertIn("MERGE OK", out)
+        self.assertTrue(out.rstrip().endswith("AUTO-MERGE NO: a review counts only as an owner exception; the owner "
+                                              "merges by hand"), out)
+        effective.assert_not_called()
+
+    def test_an_exception_by_another_account_or_without_a_login_never_counts(self):
+        comments = [exception_note(301, who="org-admin"), excepted(301), self.security()]
+        for login, data in (("owner", comments), (None, [exception_note(301), *comments[1:]]),
+                            ("owner", [exception_note(301, head=OLD), *comments[1:]])):
+            with self.subTest(login=login), self.login(login):
+                code, out, _ = self.main(pr(comments=data), "--independent", families=exception_families())
+                self.assertEqual(code, 1, out)
+                self.assertIn("BLOCK code review: comment 301 is no owner exception", out)
+
+    def test_the_dispatch_must_record_the_exception_and_name_no_author_family(self):
+        comments = [exception_note(301), excepted(301), self.security()]
+        with self.login():
+            code, out, _ = self.main(pr(comments=comments), "--independent", families=exception_families(recorded=None))
+            self.assertIn("BLOCK independent code review: its review dispatch recorded no owner exception 301", out)
+            self.assertEqual(code, 1)
+            code, out, _ = self.main(pr(comments=comments), "--independent",
+                                     families=exception_families(authors=("claude",)))
+            self.assertIn("BLOCK independent code review: owner exception 301 names an author family", out)
+            self.assertEqual(code, 1)
+
+    def test_a_clean_base_merge_never_carries_an_exception_review(self):
+        # The approval under exception 301 named OLD; a base merge review carry accepts made HEAD.
+        older = [exception_note(301, head=OLD), excepted(301, head=OLD), self.security()]
+        carry = patch.object(mc, "carry_heads", return_value=([HEAD, OLD], None))
+        with self.login(), carry:
+            for comments in (older, [*older, exception_note(302)]):  # the merge alone, then a new exception alone
+                with self.subTest(count=len(comments)):
+                    code, out, _ = self.main(pr(comments=comments), "--independent", families=exception_families())
+                    self.assertEqual(code, 1, out)
+                    self.assertIn(f"BLOCK code review: a review under owner exception 301 at {OLD[:12]} does not carry "
+                                  "to this head", out)
+            fresh = [*older, exception_note(302), excepted(302)]
+            code, out, _ = self.main(pr(comments=fresh), "--auto-merge", families=exception_families(recorded=302))
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"ok    code review: owner exception 302 at {HEAD[:12]}", out)
+        self.assertIn("AUTO-MERGE NO: a review counts only as an owner exception", out)
+
+
+class MergeOrderNoteTest(unittest.TestCase):
+    """docs/specs/review-scope.md Q4: notes before AUTO-MERGE OK, never a gate."""
+
+    MINE = [{"filename": "skills/demo/scripts/tool.py", "status": "modified"},
+            {"filename": "CHANGELOG.md", "status": "modified"}]
+
+    def notes(self, others, views):
+        def fake(*args):
+            if args[:2] == ("pr", "list"):
+                return json.dumps(others)
+            if args[:2] == ("pr", "view"):
+                answer = views[int(args[2])]
+                if isinstance(answer, Exception):
+                    raise answer
+                return json.dumps(answer)
+            raise AssertionError(args)
+        with patch.object(mc, "gh", side_effect=fake):
+            return mc.merge_order_notes("acme/demo", "7", self.MINE, lambda who: who == "owner")
+
+    def other(self, *paths, approved=True, head="e" * 40):
+        verdict = "APPROVE" if approved else "REWORK"
+        body = marker("code", verdict, head) + "\nReviewer: codex model=synthetic\n" + (
+            "" if approved else "<!-- fnl-review-blocking 1 -->\n### Blocking findings\n- B1: x\n")
+        return {"headRefOid": head, "comments": [comment(body)], "files": [{"path": path} for path in paths]}
+
+    def test_an_approved_pull_request_sharing_a_code_file_gets_a_note(self):
+        notes = self.notes([{"number": 7}, {"number": 8}, {"number": 9}, {"number": 10}],
+                           {8: self.other("skills/demo/scripts/tool.py", "x.py"), 9: self.other("CHANGELOG.md"),
+                            10: self.other("skills/demo/scripts/tool.py", approved=False)})
+        self.assertEqual(notes, ["note  merge order: merging this first costs #8 its carried approval; both change "
+                                 "skills/demo/scripts/tool.py"])
+
+    def test_an_unreadable_list_prints_one_note_and_the_read_is_capped(self):
+        failed = ["note  merge order: the other open pull requests could not be read; the merge-order check did not run"]
+        self.assertEqual(self.notes({"number": 8}, {}), failed)
+        self.assertEqual(self.notes([{"number": 8}], {8: mc.Unknown("gh pr failed")}), failed)
+        many = [{"number": n} for n in range(8, 30)]
+        notes = self.notes(many, {n: self.other("docs/a.md") for n in range(8, 30)})
+        self.assertEqual(notes, ["note  merge order: read only 20 of the other open pull requests"])
+
+    def test_notes_never_change_the_verdict_or_the_exit_status(self):
+        def fake(*args):
+            if args[:2] == ("pr", "list"):
+                return json.dumps([{"number": 8}])
+            if args[:2] == ("pr", "view") and args[2] == "8":
+                return json.dumps(self.other("x.py"))
+            return json.dumps(dict(pr(), baseRefOid=OLD))
+        out = __import__("io").StringIO()
+        with patch.object(mc, "gh", side_effect=fake), \
+                patch.object(mc, "adoption_at", return_value=(False, False)), \
+                patch.object(mc, "permission", return_value=True), \
+                patch.object(mc, "auto_merge_setting", return_value=("on", "project")), \
+                patch.object(mc, "compare", return_value=([{"filename": "x.py", "status": "modified"}], OLD)), \
+                patch.object(mc, "required_kinds", return_value=({"code", "security"}, [])), \
+                patch.object(mc, "independent_families", return_value=fam("claude", posted={"codex"})), \
+                patch.object(mc, "away_receipt", return_value=False), patch("sys.stdout", out):
+            code = mc.main(["7", "--repo", "acme/demo", "--auto-merge"])
+        lines = out.getvalue().splitlines()
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertEqual(lines[-2:], ["note  merge order: merging this first costs #8 its carried approval; both change "
+                                      "x.py", "AUTO-MERGE OK: merge pinned to the head above without asking"])
 
 
 if __name__ == "__main__":

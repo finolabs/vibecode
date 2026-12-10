@@ -14,8 +14,9 @@ Exits 0 when a requested kind needs a review, 1 when every requested kind is `no
 (only the Need section is printed then), and 2 on a usage error, when the pull request cannot be read or when its
 head is not --head (`UNKNOWN <reason>`, no brief).
 
-Review rounds (docs/specs/review-rounds.md) has no code yet: `round_scope`, `stopped_checkpoint` and
-`earlier_findings` are its seams and today report a whole later round, no stop and no earlier findings.
+Review rounds (docs/specs/review-rounds.md) come from the gate's own code: a later round's scope and baseline from
+`review_route.kind_round` (the ledger tie by a family that did not write the baseline head, the same merge base and
+one isolated comparison), the stop from `review_pr.due_stops`, and the open earlier ids from `review_pr.kind_state`.
 """
 
 import argparse
@@ -27,6 +28,8 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import merge_check as mc
+import review_pr
+import review_route
 from review_limits import host_text, pr_size_limit, review_test_modules
 
 COMMITS_CAP = 250  # GitHub's compare API lists at most this many commits
@@ -44,21 +47,36 @@ SECURITY_TRIGGERS = (
 )
 
 
-# Seams for review rounds (docs/specs/review-rounds.md), wired by a later change.
-def round_scope(pr, kind, round_number):
-    """(qualifies, scope lines) for a later round: a qualifying round gives `Reviewed head:`, `Shared base:` and the
-    delta (review rounds 5.2). Without review rounds every later round is whole."""
-    return False, ["Scope: whole (review rounds not available)"]
+# Review rounds (docs/specs/review-rounds.md), read through the gate's own code.
+def round_scope(pr, can_write, kind, round_number):
+    """(qualifies, scope lines, delta bytes or None) for a later round: a qualifying round gives `Reviewed head:` and
+    `Shared base:` and the delta D (review rounds 5.2); otherwise `Scope: whole (<reason>)`."""
+    try:
+        ledger = review_route.local_ledger()
+    except (OSError, ValueError, UnicodeError):
+        ledger = None
+    view = review_route.kind_round(pr["comments"], can_write, kind, pr["headRefOid"], pr.get("baseRefOid"),
+                                   Path.cwd(), ledger)
+    if view["scope"] == "narrowed":
+        return True, [f"Reviewed head: {view['baseline']}", f"Shared base: {view['base']}"], view["diff"]
+    return False, [f"Scope: whole ({view['scope'].split(':', 1)[-1]})"], None
 
 
-def stopped_checkpoint(pr, kind):
+def stopped_checkpoint(pr, can_write, kind):
     """The checkpoint that review rounds' stop rule holds `kind` at for the current head, or None."""
-    return None
+    due = review_pr.due_stops(pr["comments"], can_write, kind, pr["headRefOid"])
+    return due[0]["checkpoint"] if due else None
 
 
-def earlier_findings(pr, kind):
-    """[(open id, comment URL)] each report of `kind` must rule on (review rounds 5.3)."""
-    return []
+def earlier_findings(pr, can_write, kind):
+    """[(open id, comment URL)] each report of `kind` must rule on (review rounds 5.3); a source whose ids cannot be
+    read is listed as unresolved until the owner reconciles it."""
+    urls = {review_pr.comment_id(comment): comment.get("url") for comment in pr["comments"]}
+    state = review_pr.kind_state(pr["comments"], can_write, kind)
+    found = [(f"{cid}#B{k}", urls.get(cid) or "no link") for cid, k in sorted(state["open"])]
+    found += [(f"{cid if cid is not None else 'unknown'} (unresolved: no readable ids until the owner reconciles it)",
+               urls.get(cid) or "no link") for cid in sorted(state["unresolved"], key=lambda c: (c is None, c or 0))]
+    return found
 
 
 def changes(repo, base, head):
@@ -153,7 +171,7 @@ def security_hits(paths):
 def brief(pr, kinds, entries, files, commits, can_write, text):
     head = pr["headRefOid"]
     out = ["", "## Scope"]
-    rounds, qualifies = {}, {}
+    rounds, qualifies, deltas = {}, {}, {}
     for kind in kinds:
         rounds[kind] = round_number(pr, can_write, kind)
         out.append(f"### {kind}")
@@ -161,7 +179,9 @@ def brief(pr, kinds, entries, files, commits, can_write, text):
         if rounds[kind] == 1:
             qualifies[kind], lines = False, ["Scope: whole (round 1)"]
         else:
-            qualifies[kind], lines = round_scope(pr, kind, rounds[kind])
+            qualifies[kind], lines, delta = round_scope(pr, can_write, kind, rounds[kind])
+            if delta is not None:
+                deltas[kind] = delta
         out += lines
     out.append("### Commits, in order")
     if commits is None:
@@ -174,6 +194,13 @@ def brief(pr, kinds, entries, files, commits, can_write, text):
     out.append(f"Size: {changed if changed is not None else 'unknown'} changed lines (PR size limit {limit})")
     if changed is not None and changed > limit:
         out.append("note: over the PR size limit; split by pillar (docs/specs/review-scope.md C1 rule 7)")
+
+    if deltas:
+        out += ["", "## Delta"]
+        for kind, delta in deltas.items():
+            text = delta.decode("utf-8", "replace")
+            fence = "`" * max(3, 1 + max((len(run) for run in re.findall(r"`+", text)), default=0))
+            out += [f"### {kind}", fence + "diff", *text.splitlines(), fence]
 
     out += ["", "## Depth"]
     for kind in kinds:
@@ -212,7 +239,7 @@ def brief(pr, kinds, entries, files, commits, can_write, text):
             out.append("- docs: the docs match the code and the other docs they describe.")
 
     out += ["", "## Earlier findings"]
-    found = [(kind, ids) for kind in kinds if (ids := earlier_findings(pr, kind))]
+    found = [(kind, ids) for kind in kinds if (ids := earlier_findings(pr, can_write, kind))]
     if not found:
         out.append("Earlier findings: none recorded")
     for kind, ids in found:
@@ -281,7 +308,7 @@ def main(argv=None):
         text = host_text()
         need, wanted = [], []
         for kind in requested:
-            stop = stopped_checkpoint(pr, kind)
+            stop = stopped_checkpoint(pr, can_write, kind)
             if kind == "docs" and "code" in kinds:
                 need.append(f"- {kind}: covered by code")
             elif kind not in kinds:

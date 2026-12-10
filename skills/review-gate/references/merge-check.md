@@ -34,6 +34,20 @@ The newest head with a marker of a kind decides that kind, so an older `APPROVE`
 
 So resolve a changelog conflict by keeping both sides' entries as they are, and put any other edit in a commit of its own. A hosted workflow carries too when it checks out the default branch with its full history and fetches the pull request's head as objects only (`git fetch origin refs/pull/<number>/head`), never checking it out; without that it asks for a new review. In a private repository that fetch needs read credentials of its own.
 
+## Owner exceptions
+
+When `review_route.py` finds no independent reviewer with quota for a kind, ask the owner to wait until the earliest quota reset you can read or to grant an exception for this pull request; nothing else, and never an edit of the host config (advisory, agent judgment; [spec](../../../docs/specs/review-scope.md) part D).
+
+- **Grant.** One unedited comment whose first line is `<!-- fnl-exception kind=<kind> head=<sha> reviewer=<family> -->`, written by the account the user's own host CLI is logged into (`gh api user`). Another account, an organization admin included, grants nothing; when that login cannot be read, no exception counts. While the same-family question (Q7) is open, an exception naming an author family is refused.
+- **Route and start.** `review_route.py --pr <n> --repo <owner/name>` routes that kind to the named family (`owner-exception-<comment id>`). Start the run with `ledger.py start --kind review --review-kind <kind> --exception <comment id> --pr <n> --repo <owner/name>`: the ledger checks the comment, the kind, the current head and the family, and records the comment id.
+- **Marker.** The review's second line is `Reviewer: <family> model=<id> exception=<comment id>`; `post_review.py` posts it only under a counted exception for that kind, head and family.
+- **Merge.** `merge_check.py` prints `ok    <kind> review: owner exception <id> at <head12>` and, with `--independent`, `ok    <kind> reviewer: <family> under owner exception <id>, not independent` when the dispatch recorded that exception. Under `--auto-merge` it ends `AUTO-MERGE NO`: the owner merges by hand. A new commit, a clean base merge included, ends the exception: the old review does not carry, a new exception does not restore it, and only a fresh review at the new head under a new exception counts.
+
+## Notes that never block
+
+- **Merge order.** Before `AUTO-MERGE OK`, one `note  merge order: ...` line names each other open pull request (at most 20 read) holding a counted approval that this merge would cost its carry, because both change the same code or instruction file. Merging the other one first keeps its approval. A list that cannot be read prints one note instead.
+- **Diagrams.** Every deciding mode and `--kinds` print a note when the pull request changes `docs/diagrams/` and is not the release's diagram pull request (whose files are all under `docs/diagrams/`, `assets/*.png`, `README.md` or `docs/specs/release-*.md`): record the drift in the release record instead.
+
 ## Batching
 
 Rule 5.

@@ -14,8 +14,9 @@ import brief_check
 
 class BriefCheckTest(unittest.TestCase):
     def brief(self):
-        body = {'Constraints': brief_check.ENV_RULE, 'Tests to run': 'Level: 1'}
-        return '\n'.join('## ' + name + '\n' + body.get(name, 'none') for name in brief_check.HEADINGS)
+        body = {'Constraints': brief_check.ENV_RULE, 'Tests to run': 'Level: 1',
+                'Budget': '- At most 4 test modules, only through heavy_run.py.'}
+        return '\n'.join('## ' + name + '\n' + body.get(name, 'none') for name in brief_check.HEADINGS) + '\n## Need\nnone'
 
     def test_missing_heading_and_rule_refuse(self):
         self.assertEqual(brief_check.lint(self.brief()), [])
@@ -106,6 +107,22 @@ class BriefCheckTest(unittest.TestCase):
         self.assertEqual(self.check_file('brief.md', no_threshold, ''), (1, ['rule_6_proportion']))
         rework = '# Rework brief\n' + self.brief() + '\n## Dispositions\n' + threshold
         self.assertEqual(self.check_file('brief.md', rework, ''), (0, []))
+
+    def test_a_review_brief_without_need_or_a_test_module_budget_warns(self):
+        # docs/specs/review-scope.md E2: warnings only, never a failure.
+        fields = '## Proportion\nnone\nRound: 1\nScope: whole (first-round)\n## Earlier findings\nnone\n'
+        review = '# Code review\n' + self.brief() + '\n' + fields
+        self.assertEqual(self.check_file('brief.md', review, ''), (0, []))
+        no_need = review.replace('\n## Need\nnone', '')
+        self.assertEqual(self.check_file('brief.md', no_need, ''), (0, ['warning']))
+        self.assertIn(('rule_9_need', 1), brief_check.lint(no_need))
+        no_count = review.replace('At most 4 test modules', 'Keep it short')
+        self.assertEqual(self.check_file('brief.md', no_count, ''), (0, ['warning']))
+        self.assertIn('rule_9_budget', [rule for rule, _ in brief_check.lint(no_count)])
+        self.assertEqual(self.check_file('brief.md', no_need.replace('At most 4 test modules', 'Short'), ''),
+                         (0, ['warning', 'warning']))
+        implement = '# Add the parser\n' + self.brief().replace('\n## Need\nnone', '')
+        self.assertEqual(self.check_file('brief.md', implement, ''), (0, []))
 
     def test_missing_round_warns_and_reads_as_round_one(self):
         start = '# Code review\n' + self.brief() + '\n## Proportion\nnone\n## Earlier findings\nnone\n'

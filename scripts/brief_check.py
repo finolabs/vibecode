@@ -18,8 +18,10 @@ FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
 REVIEW = re.compile(r'(?<![a-z0-9])review(?![a-z0-9])', re.I)
 DISPOSITION = re.compile(r'^(?:#{3,6}[ \t]+)?(?:\*\*)?(fix[ -]now|defer|reject):?(?:\*\*)?:?$', re.I)
 # Reported, never refused: a brief written before 0.4.0 has no level line (docs/specs/review-convergence.md), and one
-# from an older coordinator has no round line (docs/specs/review-rounds.md 5.4).
-WARNINGS = {'rule_7_test_level', 'rule_8_round'}
+# from an older coordinator has no round line (docs/specs/review-rounds.md 5.4); a review brief without the generated
+# brief's Need section or a test-module count in its budget warns (docs/specs/review-scope.md E2).
+WARNINGS = {'rule_7_test_level', 'rule_8_round', 'rule_9_need', 'rule_9_budget'}
+MODULE_COUNT = re.compile(r'\b[0-9]+ test modules?\b', re.I)
 LIST_ITEM = re.compile(r'^( {0,3})(?:[-+*]|[0-9]+[.)])[ \t]+\S')
 
 
@@ -104,6 +106,23 @@ def review_round_errors(lines):
     return errors
 
 
+def review_brief_warnings(lines):
+    """Rule 9 (warnings only): a review brief has a `## Need` section and a `## Budget` section naming a test-module
+    count (docs/specs/review-scope.md E2)."""
+    warnings = []
+    if '## Need' not in lines:
+        warnings.append(('rule_9_need', 1))
+    budget = []
+    if '## Budget' in lines:
+        for line in lines[lines.index('## Budget') + 1:]:
+            if re.match(r'#{1,2}[ \t]', line):
+                break
+            budget.append(line)
+    if not any(MODULE_COUNT.search(line) for line in budget):
+        warnings.append(('rule_9_budget', lines.index('## Budget') + 1 if '## Budget' in lines else 1))
+    return warnings
+
+
 def lint(text, filename=''):
     hits = sp.findings(text)
     text = text.removeprefix('\ufeff')
@@ -127,6 +146,7 @@ def lint(text, filename=''):
         errors.append(('rule_6_proportion', 1))
     if not rework and (REVIEW.search(title) or REVIEW.search(filename)):
         errors.extend(review_round_errors(lines))
+        errors.extend(review_brief_warnings(lines))
     if '## Tests to run' in lines and not test_level_ok(lines):
         errors.append(('rule_7_test_level', lines.index('## Tests to run') + 1))
     batch_line = next((i for i, line in enumerate(lines, 1) if line.rstrip() == 'Batch: mechanical'), None)

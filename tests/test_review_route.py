@@ -1836,5 +1836,160 @@ class RoutingStopTest(unittest.TestCase):
         self.assertEqual(self.run_route(comments, kinds="code")[0], 0)
 
 
+
+def exception(cid, head, kind="code", reviewer="claude", login="owner", edited=False):
+    """An owner exception comment (docs/specs/review-scope.md D1 rule 2)."""
+    return {"body": f"<!-- fnl-exception kind={kind} head={head} reviewer={reviewer} -->\nWait no longer.",
+            "includesCreatedEdit": edited, "author": {"login": login}, "createdAt": "2026-12-09T01:00:00Z",
+            "url": url(cid)}
+
+
+class OnePullRequestPerSpecTest(unittest.TestCase):
+    """docs/specs/review-scope.md C3: drafts, local integration of tasks and their author families."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.base = Path(folder.name).resolve()
+        account(self, self.base / "account")
+        self.checkout = self.base / "checkout"
+        self.checkout.mkdir()
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.name", "Synthetic Author")
+        self.git("config", "user.email", "author@example.com")
+        self.main = self.commit("Add base", None, **{"app.txt": "one\ntwo\n"})
+        self.git("checkout", "-q", "-b", "spec")  # the integration branch, seeded by the writing family
+
+    def git(self, *args):
+        env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(self.base), "LC_ALL": "C",
+               "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+        return subprocess.run(["git", *args], cwd=self.checkout, check=True, capture_output=True, text=True,
+                              env=env).stdout
+
+    TRAILERS = {"codex": "Codex <noreply@example.com>", "claude": "Claude Opus 5.5 <noreply@example.com>"}
+
+    def commit(self, message, family="codex", **files):
+        for name, text in files.items():
+            (self.checkout / name).write_text(text)
+        self.git("add", "-A")
+        trailer = f"\n\nCo-Authored-By: {self.TRAILERS[family]}" if family else ""
+        self.git("commit", "-q", "--allow-empty", "-m", message + trailer)
+        return self.git("rev-parse", "HEAD").strip()
+
+    def task(self, name, family="codex", **files):
+        """A task on its own sub-branch cut from the integration branch."""
+        self.git("checkout", "-q", "-b", name, "spec")
+        head = self.commit(f"Do {name}", family, **files)
+        self.git("checkout", "-q", "spec")
+        return head
+
+    def test_a_draft_routes_nothing_and_says_why(self):
+        dr.write_data("host.md", host().encode())
+        with mock.patch.object(route, "author_evidence", return_value=(("codex",), {})):
+            for draft, code, lines in ((True, 1, [route.DRAFT_LINE]), (False, 0, ["claude agent capability"])):
+                pr = {"comments": [], "headRefOid": HEAD, "isDraft": draft}
+                with self.subTest(draft=draft), \
+                        mock.patch.object(route.review_pr, "read_pull_request", return_value=pr) as read, \
+                        mock.patch.object(route.review_pr, "writer_check", return_value=lambda who: True), \
+                        contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(route.main(["--base", HEAD, "--kind", "code", "--pr", "7", "--repo", "owner/demo"]),
+                                     code)
+                    self.assertEqual(out.getvalue().splitlines(), lines)
+                    self.assertIn("isDraft", read.call_args.args[2])
+
+    def test_two_tasks_of_one_family_integrated_locally_have_that_family_alone(self):
+        self.task("t1", **{"one.txt": "first task\n"})
+        self.task("t2", **{"two.txt": "second task\n"})
+        self.git("merge", "-q", "--ff-only", "t1")
+        self.git("rebase", "-q", "spec", "t2")
+        self.git("checkout", "-q", "spec")
+        self.git("merge", "-q", "--ff-only", "t2")
+        head = self.git("rev-parse", "HEAD").strip()
+        self.assertEqual(route.author_families(self.checkout, bound(head, "codex"), base=self.main), ("codex",))
+
+    def test_a_task_by_a_second_family_routes_away_from_both(self):
+        self.task("t1", **{"one.txt": "first task\n"})
+        self.git("merge", "-q", "--ff-only", "t1")
+        inner = self.git("rev-parse", "HEAD").strip()
+        self.task("t2", "claude", **{"two.txt": "second task\n"})
+        self.git("merge", "-q", "--ff-only", "t2")
+        head = self.git("rev-parse", "HEAD").strip()
+        ledger = bound(inner, "codex") + "\n" + bound(head, "claude-session")
+        authors = route.author_families(self.checkout, ledger, base=self.main)
+        self.assertEqual(authors, ("claude", "codex"))
+        rows = route.route(authors, host() + matrix(code="codex", security="codex", advisor="antigravity"), [])
+        self.assertEqual([row[0] for row in rows], ["antigravity", "antigravity"])
+
+    def test_a_non_fast_forward_integration_bound_to_the_writing_family_keeps_it_alone(self):
+        self.task("t1", **{"app.txt": "one\ntwo\nfirst task\n"})
+        self.task("t2", **{"app.txt": "one\ntwo\nsecond task\n"})
+        self.git("merge", "-q", "--ff-only", "t1")
+        conflicted = subprocess.run(["git", "merge", "-q", "--no-ff", "t2"], cwd=self.checkout, capture_output=True,
+                                    env={"PATH": os.environ.get("PATH", os.defpath), "HOME": str(self.base),
+                                         "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull})
+        self.assertNotEqual(conflicted.returncode, 0)  # the conflict is resolved in the merge commit
+        (self.checkout / "app.txt").write_text("one\ntwo\nfirst task\nsecond task\n")
+        self.git("add", "app.txt")
+        self.git("commit", "-q", "--no-edit")
+        merge = self.git("rev-parse", "HEAD").strip()
+        tasks = bound(self.git("rev-parse", "t1").strip(), "codex")
+        self.assertEqual(route.author_families(self.checkout, tasks + "\n" + bound(merge, "codex"), base=self.main),
+                         ("codex",))
+        with self.assertRaisesRegex(ValueError, "ledger author"):
+            route.author_families(self.checkout, tasks, base=self.main)
+
+
+class OwnerExceptionRouteTest(unittest.TestCase):
+    """docs/specs/review-scope.md D3 for `review_route.py --pr`."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        account(self, Path(folder.name) / "account")
+        authors = mock.patch.object(route, "author_evidence", return_value=(("codex",), {"codex": (3, True)}))
+        authors.start()
+        self.addCleanup(authors.stop)
+        dr.write_data("host.md", host(("codex",)).encode())  # no other family present: only the same-family route
+
+    def run_route(self, comments, login="owner", kinds="code,security"):
+        pr = {"comments": comments, "headRefOid": HEAD, "isDraft": False}
+        with mock.patch.object(route.review_pr, "read_pull_request", return_value=pr), \
+                mock.patch.object(route.review_pr, "writer_check", return_value=lambda who: True), \
+                mock.patch.object(route.review_pr, "host_login", return_value=login) as who, \
+                contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            code = route.main(["--base", HEAD, "--kind", kinds, "--pr", "7", "--repo", "owner/demo"])
+        return code, out.getvalue().splitlines(), err.getvalue(), who.call_count
+
+    SAME = ["codex headless same-family-one-run-two-comments"] * 2
+
+    def test_no_exception_keeps_the_same_family_route_and_reads_no_login(self):
+        self.assertEqual(self.run_route([]), (0, self.SAME, "", 0))
+
+    def test_an_exception_at_the_head_routes_its_kind_to_the_named_family(self):
+        code, lines, _, reads = self.run_route([exception(301, HEAD)])
+        self.assertEqual((code, lines, reads), (0, ["claude agent owner-exception-301", "codex headless same-family"], 1))
+
+    def test_an_older_head_another_account_or_an_unreadable_login_is_ignored(self):
+        for comments, login in (([exception(301, "b" * 40)], "owner"),
+                                ([exception(301, HEAD, login="org-admin")], "owner"),
+                                ([exception(301, HEAD, edited=True)], "owner"),
+                                ([exception(301, HEAD)], None)):
+            with self.subTest(comments=comments[0]["author"], login=login):
+                self.assertEqual(self.run_route(comments, login)[:2], (0, self.SAME))
+        # On an organization-owned repository the logged-in account is accepted, whatever its role.
+        self.assertEqual(self.run_route([exception(301, HEAD, login="org-admin")], "org-admin")[1][0],
+                         "claude agent owner-exception-301")
+
+    def test_an_exception_naming_an_author_family_is_refused(self):
+        code, lines, err, _ = self.run_route([exception(301, HEAD, reviewer="codex")], kinds="code")
+        self.assertEqual((code, lines), (0, ["codex headless same-family"]))
+        self.assertIn("exception 301 refused: it names an author family (codex)", err)
+
+    def test_an_independent_reviewer_with_quota_goes_first(self):
+        dr.write_data("host.md", host().encode())
+        self.assertEqual(self.run_route([exception(301, HEAD, reviewer="antigravity")], kinds="code")[:2],
+                         (0, ["claude agent capability"]))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -222,6 +222,32 @@ class ReviewKindsTest(unittest.TestCase):
         found = mc.head_markers(pr(comments=comments), lambda who: who in WRITERS)
         self.assertEqual([len(found[k]) for k in ("code", "security", "ui", "docs")], [1, 1, 1, 1])
 
+    def test_a_diagram_change_outside_the_release_diagram_pull_request_prints_a_note(self):
+        # docs/specs/review-scope.md Q5: a note, never a gate, in --kinds and in the deciding modes.
+        note = "note  this pull request changes docs/diagrams/"
+        for names, noted in (("docs/diagrams/flow.html,skills/demo/SKILL.md", True),
+                             ("docs/diagrams/flow.html,assets/flow-dark.png,README.md,docs/specs/release-0.4.0.md", False),
+                             ("skills/demo/SKILL.md", False)):
+            with self.subTest(names=names):
+                result = run_cli(pr(), "--kinds", files=names)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(note in result.stdout, noted, result.stdout)
+                self.assertEqual(mc.diagram_note(files(*names.split(","))) is not None, noted)
+        # The same pull request with and without the note: same exit status and verdict line.
+        from unittest.mock import patch
+        from tests.test_merge_check_auto import AutoMergeFlagTest
+        changed = files("docs/diagrams/flow.html", "skills/demo/SKILL.md")
+        compare = lambda repo, base, head: (changed, OLD)  # noqa: E731
+        noted = AutoMergeFlagTest.main(self, pr(), compare=compare)
+        with patch.object(mc, "diagram_note", return_value=None):
+            plain = AutoMergeFlagTest.main(self, pr(), compare=compare)
+        self.assertIn(note, noted[1])
+        self.assertNotIn(note, plain[1])
+        self.assertEqual(noted[0], plain[0])
+        self.assertEqual(noted[1].splitlines()[-1], plain[1].splitlines()[-1])
+        renamed = [{"filename": "docs/old.md", "previous_filename": "docs/diagrams/flow.html", "status": "renamed"}]
+        self.assertIsNotNone(mc.diagram_note(renamed))
+
     def test_cli_kinds_and_the_lane_alias(self):
         result = run_cli(pr(), "--kinds", files="CHANGELOG.md,docs/a.md")
         self.assertEqual(result.returncode, 0, result.stdout)
