@@ -268,7 +268,7 @@ def migration_update(folder, root, kind, values, remove, instruction, approved):
     value = present if present is not None else writer.section_value(
         "instruction_check", INSTRUCTION_HEADING + "\n" + instruction + "\n")
     if present is None and value["enabled"] and not approved:
-        raise ValueError("Enable instruction check? Preview again with --approve-instruction-check only after yes.")
+        raise Refusal("Enable instruction check? Preview again with --approve-instruction-check only after yes.")
     final = dict(values, consent="yes", date=today()) if kind == "migrate" else values
     return writer.prepare(folder, root, "set", area="instruction_check", value=value,
                           host_edit=lambda repaired: transform(repaired, final, remove, None))
@@ -282,6 +282,7 @@ def preview(kind, values, dropped=(), notes=(), instruction=None, route=False, a
         raise ValueError('invalid data root')
     with dr.root_folder(create=True) as folder:
         fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        writer.check_root(folder, root)
         raw, mode = read_host(folder)
         if expected_host is not None and (raw or b"") != expected_host:
             raise ValueError("preview stale")
@@ -723,11 +724,17 @@ def checked(raw, text):
     return data, thin
 
 
-def lock(folder):
+def lock(folder, root):
     try:
         fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         raise Refusal('setup busy: another setup step holds the lock; try again') from None
+    if root is None:
+        raise Refusal('data root moved; run again')
+    try:
+        writer.check_root(folder, root)
+    except (OSError, ValueError):
+        raise Refusal('data root moved; run again') from None
 
 
 def publish(folder, name, raw, text=None):
@@ -878,16 +885,19 @@ def guard(source, text):
         raise Refusal('convert first: the assignment matrix is still the routing source (matrix_setup.py convert)')
 
 
-def plan_apply(folder, cells):
+def plan_apply(folder, cells, token=None):
     host_raw, text, current, source = state_of(folder)
     guard(source, text)
     data, changed = compose(cells, source, text)
+    raw = encode(data)
+    # A changed allowlist can now reject a previously valid candidate. Check the preview first.
+    if token is not None and token != token_of(raw, host_raw, text):
+        raise Refusal('preview stale: preview again')
     for row in changed:
         if row in data['rows']:
             refused, _ = product_rules(data, row, data['rows'][row])
             if refused:
                 raise Refusal(f'refused by product rule: {refused} ({row})')
-    raw = encode(data)
     data, thin = checked(raw, text)
     over = sorted({item for row in changed if row in data['rows']
                    for item in product_rules(data, row, data['rows'][row])[1]})
@@ -938,11 +948,10 @@ def preview_cells(path):
 
 
 def apply_cells(path, value):
+    root = dr.consent_root()
     with dr.root_folder() as folder:
-        lock(folder)
-        host_raw, text, current, _, _, raw, _, _, _ = plan_apply(folder, load_cells(path))
-        if value != token_of(raw, host_raw, text):
-            raise Refusal('preview stale: preview again')
+        lock(folder, root)
+        _, text, current, _, _, raw, _, _, _ = plan_apply(folder, load_cells(path), token=value)
         write_matrix(folder, raw, text, current)
     print('decision-matrix.json saved; host.md unchanged; no command was run.')
 
@@ -972,9 +981,10 @@ def plan_convert(folder):
 
 
 def convert(value=None):
+    root = dr.consent_root()
     with dr.root_folder() as folder:
         if value is not None:
-            lock(folder)
+            lock(folder, root)
         host_raw, text, current, data, raw, problems = plan_convert(folder)
         if problems:
             for problem in problems:
@@ -1042,6 +1052,7 @@ def plan_rollback(folder, target, none):
 
 
 def rollback(target=None, none=False, value=None):
+    root = dr.consent_root()
     with dr.root_folder() as folder:
         if target is None and not none:
             _, text, current, source = state_of(folder)
@@ -1056,7 +1067,7 @@ def rollback(target=None, none=False, value=None):
                 return 3
             return 0
         if value is not None:
-            lock(folder)
+            lock(folder, root)
         host_raw, text, current, raw, token = plan_rollback(folder, target, none)
         if value is None:
             if raw is not None:
