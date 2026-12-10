@@ -11,7 +11,7 @@ A delegated worker should do only its brief's task; every gate, routing step, re
 - Delegated workers do only their brief's task. All coordination belongs to the coordinator.
 - Enforce this in code wherever possible: a signal the plugin's own scripts read, quiet hooks in a worker, and refusals in coordinator-only scripts. Skill text is advisory where no script enforces it.
 - The final rerun at accept is the duplicate to remove. Testing happens once per layer (`docs/specs/release-0.4.0.md` F2): the worker's own run and its receipt are the acceptance evidence, and the coordinator does not rerun.
-- Primary and fallback (owner's coordinator, 09/12/2026): the worker runs `verify_claim.py` as its last step (A3a), and that receipt is the evidence. The `heavy_run.py` test receipt (A4) is the fallback for runs where that last step could not write.
+- Primary and fallback (owner's coordinator, 09/12/2026): the worker runs `verify_claim.py` as its last step (A3a), and that receipt is the evidence. The `heavy_run.py` test receipt (A4) is the fallback for runs where that last step could not write. With pillar F2 merged (10/12/2026) the test receipt serves inside every `verify_claim.py` run instead, the worker's last step included (A4).
 - No new denying hook.
 
 ## A1. The signal
@@ -58,13 +58,13 @@ The worker's last-step `verify_claim.py` writes the normal verification receipt 
 
 Why this path is primary: it closes the gap where the evidence already lives, with one receipt format and one gate in `ledger.py finish`, and the worker that ran the tests already holds the JSON brief, the base and its own head. Coordinators kept running `verify_claim.py` after a worker only because briefs did not ask the worker to, and assembling a valid run afterwards (a full base SHA, the JSON brief, the requests file) was fiddly.
 
-Desktop transport: worker mode does not cover it (A1), so the coordinator verifies such a run itself.
+Desktop transport: worker mode does not cover it (A1). Its own run writes the receipt as pillar F2 says, with no test-receipt reuse (A4).
 
-Shared sandbox: a wrapped worker cannot write that receipt. The policy makes the data root's `logs/`, `state/review-posting` and the heavy-job lock folder writable, not `state/verification` (`sandbox_policy.py`), and this spec does not widen it. The worker's `verify_claim.py` then exits 2 (receipt storage refused), and the coordinator runs `verify_claim.py` itself.
+Shared sandbox (merged with pillar F2, 10/12/2026): the policy lets a wrapped run write the verification receipt file of its own dispatch in `state/verification` (`docs/specs/shared-sandbox.md`), so the worker's last step writes its receipt under the sandbox too. This spec does not widen the policy further; `state/test-receipts` stays outside it (A4).
 
-## A4. Test receipts (fallback)
+## A4. Test receipts (reuse inside `verify_claim.py`)
 
-The `heavy_run.py` test receipt serves only where the worker's final `verify_claim.py` did not write a receipt: no JSON brief was given, the receipt storage refused it, or the run stopped before its last step. Then the coordinator runs `verify_claim.py`, which counts this receipt instead of a rerun when the conditions below hold. Under the shared sandbox this receipt cannot be written either, so the coordinator's run reruns the tests.
+With pillar F2 merged (10/12/2026), `verify_claim.py` launches each brief test through `heavy_run.py`, and the coordinator runs no test itself: when no verification receipt was written, the delegate reruns its own command or the coordinator sends the run back. Every `verify_claim.py` run, the worker's own last step included, reads the `heavy_run.py` test receipt before it launches a brief test and counts it instead of the launch when the conditions below hold. In the common case the worker's earlier targeted runs at its final head stand in for its last step's launches, so the tests run once. Under the shared sandbox this receipt cannot be written, so the last step launches the tests.
 
 ### What `heavy_run.py` writes
 
@@ -74,21 +74,23 @@ The receipt is `state/test-receipts/<dispatch id>.json` under the data root, in 
 
 ```json
 {"v": 1, "writer": "heavy_run", "id": "d20261209-101500-a1b2",
- "runs": [{"head": "<40 or 64 hex>", "checkout_id": "<64 hex>", "clean_before": true, "clean_after": true,
+ "runs": [{"head": "<40 or 64 hex>", "checkout_id": "<64 hex>", "at_top": true, "extra_env": false,
+           "clean_before": true, "clean_after": true,
            "modules": ["tests.test_x", "tests.test_y"], "exit": 0,
            "passed": 41, "failed": 0, "skipped": 2, "time": 1765274100}]}
 ```
 
 - `head` is the working folder's `HEAD` commit before the run. `clean_before` and `clean_after` are whether `git status --porcelain --untracked-files=all` printed nothing before and after the run; a `HEAD` that moved during the run makes `clean_after` false.
 - `checkout_id` (10/12/2026) is the identity `record.checkout_identity` gives for the working folder: the SHA-256 of its top-level path, never the path. Reuse requires it to equal the verified checkout's identity, so a run in another worktree at the same commit does not count.
+- `at_top` and `extra_env` (10/12/2026) say whether the run's working folder was the checkout's top level and whether `heavy_run.py run` passed any `--pass-env` name. Two booleans, never the folder, a name or a value. Reuse requires `at_top` true and `extra_env` false: `verify_claim.py` launches a brief test at the checkout's top level with the base environment, and a run from a nested folder or with an opt-in setting can import or behave differently under the same argv.
 - `modules` are the module names from the command, which `heavy_run.py` already matches against a plain dotted-name pattern.
-- `exit` is the command's exit code. `passed`, `failed` and `skipped` come from the unittest summary on the command's stderr: `failed` counts failures, errors and unexpected successes; `passed` is the tests run minus failed and skipped.
+- `exit` is the command's exit code. `passed`, `failed` and `skipped` come from the unittest summary on the command's stderr: `failed` counts failures, errors and unexpected successes; `passed` is the tests run minus failed and skipped. The summary must be one coherent pair (10/12/2026): the `Ran N tests` line and the status line (`OK`, `OK (...)` or `FAILED (...)`) right after the blank line unittest prints, with no other `Ran` or status line in the kept tail. No pair, more than one, or an extra status line (a cleanup printing a bare `OK` after the real summary) is ambiguous and recorded as a failed run.
 - `time` is the Unix time the run ended. `writer` is always `heavy_run`.
 - At most 32 runs are kept per dispatch, the oldest dropped first. A receipt file whose embedded dispatch id differs from the one being appended is never carried forward (10/12/2026): the append starts a fresh receipt for this dispatch.
 
 No command output, no environment value and no path is stored. The module names are the same kind of identifier `select_tests.py` prints.
 
-To read the summary, `heavy_run.py` passes the command's stderr through itself in that mode: every byte is copied to its own stderr as it arrives, and only the last 8 KiB are kept in memory to parse. A short or would-block write is retried until every byte is written or the sink is closed; a closed sink loses the copy, never the drain. The wrapper waits for the copy to finish before it writes a receipt, and writes none when the capture did not reach the end of the stream cleanly (10/12/2026).
+To read the summary, `heavy_run.py` passes the command's stderr through itself in that mode: every byte is copied to its own stderr as it arrives, and only the last 8 KiB are kept in memory to parse. A short or would-block write is retried until every byte is written or the sink is closed; a closed sink loses the copy, never the drain. The wrapper keeps its bounded lifecycle (10/12/2026): once the command's group is gone it gives the copy a grace of 10 seconds to drain. Past that (a process that left the group still holds the pipe, or a slow sink holds the copy) it closes the read end, returns the exit status it would have returned, and writes no receipt. It writes none either when the capture did not reach the end of the stream cleanly: an incomplete capture is never evidence.
 
 Negative evidence (10/12/2026): a finished run whose summary cannot be parsed, including a setup error that reports zero tests run with an error, is recorded as a failed run (`passed` 0, `failed` 1), so a later failure at the same head always hides an earlier pass. A stopped run (maximum time or memory ceiling), a `HEAD` that cannot be read or any error writes nothing. A failure to write never changes the command's exit code or output.
 
@@ -96,7 +98,7 @@ The pipe in place of an inherited stderr applies only to a plain unittest run in
 
 ### Shared sandbox
 
-Under the shared sandbox (`docs/specs/shared-sandbox.md`), a wrapped child may write only the data root's `logs/`, `state/review-posting` and the heavy-job lock folder. `state/test-receipts` is not among them, and this spec does not widen the policy: the write fails, nothing is recorded, and accept reruns the tests as today.
+Under the shared sandbox (`docs/specs/shared-sandbox.md`), a wrapped child may write the data root's `logs/`, `state/review-posting`, the heavy-job lock folder and its own dispatch's verification receipt file. `state/test-receipts` is not among them, and this spec does not widen the policy: the write fails, nothing is recorded, and the worker's last step launches the tests.
 
 ### Reuse at accept
 
@@ -106,7 +108,7 @@ Under the shared sandbox (`docs/specs/shared-sandbox.md`), a wrapped child may w
 2. The ledger holds exactly one `start` record for this dispatch and no `finish` record for it (an open start). It reads the ledger and never edits it.
 3. The checkout's `HEAD` equals the head under verification, and the checkout is clean.
 4. Every test command in the brief is exactly the form `heavy_run.py` records: `python3 -m unittest` followed only by module names (10/12/2026). Any other form reruns: `-I`, a path or versioned interpreter, another interpreter or an option is a different command whose result the receipt does not establish.
-5. For every module those commands name, the latest recorded run at that head and in this checkout (`checkout_id`) that lists it was clean before and after, exited 0, and passed in full: `failed` 0, `skipped` 0 and `passed` above 0 (10/12/2026). A skipped or partial run is not a pass.
+5. For every module those commands name, the latest recorded run at that head and in this checkout (`checkout_id`) that lists it ran at the top level with no extra environment name (`at_top`, `extra_env`; 10/12/2026), was clean before and after, exited 0, and passed in full: `failed` 0, `skipped` 0 and `passed` above 0 (10/12/2026). A skipped or partial run is not a pass.
 
 When they hold, it prints `PASS test <n>: exit=0 receipt` for each command and writes the normal verification receipt through `record.py` with `tests` `passed`, as a rerun would. Otherwise it reruns exactly as today. A model's own report of its tests never counts.
 
@@ -168,7 +170,7 @@ A hook that denies, for example, a Bash call to `gh pr` would need a new scoped 
 - `delegate_env.py`: every family path passes `FNL_DISPATCH_ID` and `FNL_RUN_ROLE` to the child (checked by variable name only); the allowlists carry `FNL_RUN_ROLE`.
 - `session_start.py`: valid, invalid and absent signals; the worker line alone; the id value never echoed.
 - `compact_nudge.py` and `update_check.py`: nothing printed in worker mode, exit 0.
-- `heavy_run.py`: the receipt's exact fields, the checkout identity included, owner-only and atomic; nothing written outside worker mode; a write failure leaves exit code and output unchanged; a setup error that runs no test is recorded as a failed run; no receipt when the capture did not finish; short, blocked and closed stderr writes.
-- `verify_claim.py`: a matching receipt accepted without a rerun; a rerun for a moved head, a dirty tree, a failed run, a missing module, another dispatch, no open start record, a receipt not written by `heavy_run.py`, a skipped, partial or later unparsed run, another checkout and a command not in the exact recorded form; a receipt of another dispatch is not carried forward.
+- `heavy_run.py`: the receipt's exact fields, the checkout identity included, owner-only and atomic; nothing written outside worker mode; a write failure leaves exit code and output unchanged; a setup error that runs no test is recorded as a failed run; no receipt when the capture did not finish or outlived its grace, with the exit code kept; short, blocked and closed stderr writes; only one coherent summary parses; `at_top` and `extra_env` recorded as flags.
+- `verify_claim.py`: a matching receipt accepted without a rerun; a rerun for a moved head, a dirty tree, a failed run, a missing module, another dispatch, no open start record, a receipt not written by `heavy_run.py`, a skipped, partial or later unparsed run, another checkout, a nested folder, extra environment names and a command not in the exact recorded form; a receipt of another dispatch is not carried forward.
 - The refusals (`tests/test_worker_refusals.py`): each refusing entry exits 125 with the message in worker mode and does not refuse with another role, on a synthetic environment of `FNL_DISPATCH_ID`, `FNL_RUN_ROLE` and an empty temporary home that is also the account database's home; `post_review.py` runs in worker mode only for an open review dispatch (not closed, duplicated, missing or unreadable).
 - `brief_check.py`: a brief without the worker rule or the foreground rule is refused; an implementation brief without a final `verify_claim.py` step is refused, and advice, review, level 0 and `None.` briefs are not; a negated or passing mention does not count, a fenced command does; the template passes.
