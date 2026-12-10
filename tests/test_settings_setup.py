@@ -196,6 +196,12 @@ class SettingsTransactions(E2aRoot):
         self.save('rollback', target='host')
         self.assertIn('## Reviews', self.host_path.read_text())
 
+    def test_rollback_can_recover_a_backup_created_before_conversion_references(self):
+        self.save('convert')
+        original = self.backups('host.md')[0].name
+        (self.root / writer.BACKUPS / 'conversion-host').unlink()
+        self.assertEqual(self.plan('rollback', target='host').target, original)
+
     def test_host_rollback_refuses_prose_in_a_stale_section(self):
         self.save('convert')
         self.host_path.write_bytes(self.host_path.read_bytes() +

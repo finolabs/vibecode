@@ -199,11 +199,18 @@ def backup_names(folder, suffix):
     return sorted(name for name in os.listdir(folder) if BACKUP.fullmatch(name) and name.endswith("-" + suffix))
 
 
-def conversion_backup_name(backups):
-    """Return the conversion backup filename without opening any backup contents."""
+def conversion_backup_name(backups, *, legacy_preview=False):
+    """Doctor only reads the reference. A requested preview may inspect pre-reference backups."""
     try:
         name = private_bytes(backups, "conversion-host").decode("ascii")
     except FileNotFoundError:
+        names = backup_names(backups, "host.md")
+        if legacy_preview:
+            for candidate in reversed(names):
+                if not settings.has_marker(private_bytes(backups, candidate).decode()):
+                    return candidate
+        elif len(names) == 1:
+            return names[0]
         return None
     if BACKUP.fullmatch(name) and name.endswith("-host.md") and name in backup_names(backups, "host.md"):
         return name
@@ -214,7 +221,7 @@ def read_backup(folder, name):
     try:
         with dr.descend(folder, BACKUPS, private=True) as backups:
             if name == "host":
-                candidate = conversion_backup_name(backups)
+                candidate = conversion_backup_name(backups, legacy_preview=True)
                 if candidate:
                     return candidate, private_bytes(backups, candidate)
             elif BACKUP.fullmatch(name or ""):
