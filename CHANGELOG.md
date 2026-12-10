@@ -108,6 +108,7 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 
 ### Fixed
 
+- The Antigravity quota reading parses the current `agy /usage` reply again: a window nobody has started, which comes full with no reset time, records no pool instead of failing the whole reading as `parse`, so a spent weekly pool is seen and routing leaves Antigravity out.
 - After conversion, `heavy_run.py` read the custom heavy-command patterns from `host.md`, where conversion had removed them, and treated those commands as light; it now reads `heavy_jobs.gate.commands` from `settings.json`, as the heavy-job gate does.
 - A Claude Code run inside the shared sandbox can renew an expired OAuth access token: the policy now allows Claude Code's token host `platform.claude.com` beside `api.anthropic.com`. Before, a run that started after the token expired stopped with HTTP 401.
 - Review routing now ignores verified base merges when determining authorship, even before the first review. The last head below those merges still needs a ledger binding, as it does for the independent merge check.

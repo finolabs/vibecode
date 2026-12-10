@@ -174,6 +174,29 @@ class ParsersTest(unittest.TestCase):
         with self.assertRaises(qp.ShapeError):
             qp.parse("agy", json.dumps(only), MEASURED)
 
+    def test_an_unstarted_full_bucket_without_reset_is_skipped(self):
+        # agy /usage (seen 11/12/2026) reports a window nobody has started as remaining 1 with no `reset_time` and
+        # no `disabled` key, beside a spent weekly pool: the spent pool still records, the unstarted one records none.
+        data = json.loads((FIXTURES / "agy-usage-weekly-spent.json").read_text())
+        groups = qp.parse("agy", json.dumps(data), MEASURED)
+        self.assertEqual([(g["name"], g["window"], g["remaining_fraction"]) for g in groups],
+                         [("gemini", "weekly", 0), ("claude-gpt", "weekly", 0.3373264968395233)])
+        self.assertEqual(groups[0]["reset_time"], "2026-11-07T13:29:10Z")
+        for fraction in (0.5, 0, "1", True, None):
+            bad = copy.deepcopy(data)
+            bad["command"]["data"]["groups"][1]["buckets"][1]["remaining_fraction"] = fraction
+            with self.subTest(fraction=fraction), self.assertRaises(qp.ShapeError):
+                qp.parse("agy", json.dumps(bad), MEASURED)
+        bad = copy.deepcopy(data)
+        del bad["command"]["data"]["groups"][1]["buckets"][1]["remaining_fraction"]
+        with self.assertRaises(qp.ShapeError):
+            qp.parse("agy", json.dumps(bad), MEASURED)
+        only = copy.deepcopy(data)
+        only["command"]["data"]["groups"] = [only["command"]["data"]["groups"][1]]
+        only["command"]["data"]["groups"][0]["buckets"] = only["command"]["data"]["groups"][0]["buckets"][1:]
+        with self.assertRaises(qp.ShapeError):
+            qp.parse("agy", json.dumps(only), MEASURED)
+
     def test_unresolvable_zone_is_unverified(self):
         bad = self.fixture("claude")
         bad["result"] = bad["result"].replace("Asia/Saigon", "Invalid/Zone")

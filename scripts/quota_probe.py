@@ -134,6 +134,12 @@ def parse_agy(data, measured=None):
                 if bucket["disabled"] is not True:
                     raise ShapeError("disabled")
                 continue
+            if "reset_time" not in bucket:
+                # A window nobody has started comes full with no reset (seen 11/12/2026, beside a spent weekly pool):
+                # skip it, record no pool. Only an exact full fraction qualifies; any other bucket needs its reset.
+                if type(bucket["remaining_fraction"]) not in (int, float) or bucket["remaining_fraction"] != 1:
+                    raise ShapeError("reset")
+                continue
             result.append(group(names.get(pool["name"], "other"), bucket["window"],
                                 bucket["remaining_fraction"], bucket["reset_time"]))
     if not result:
