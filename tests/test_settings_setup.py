@@ -374,11 +374,21 @@ class SettingsTransactions(E2aRoot):
                 marker = writer.settings.has_marker(self.host_path.read_text())
                 self.assertEqual(marker, stop == 'settings.json' or after)
                 self.assertEqual(self.path.exists(), stop == 'settings.json' and after)
-                if marker:
-                    self.save('set', area='reviews', value={'auto_merge': {'value': 'off', 'date': '2026-11-01'}})
-                    self.path.unlink()
-                    with mock.patch.object(writer.settings, '_TEST_JSON_PATH', True):
-                        self.assertFalse(writer.settings.auto_merge())
+                if not marker:
+                    # The failed conversion left the original opt-in live. Confirm a fresh conversion.
+                    self.assertTrue(writer.settings.auto_merge(today=self.day))
+                    self.save('convert')
+                elif not self.path.exists():
+                    snap = writer.settings.load(canonical_only=True)
+                    self.assertTrue(all(snap.state(area) == 'missing' for area in writer.settings.AREAS))
+                    self.assertFalse(writer.settings.auto_merge(snap, today=self.day))
+                else:
+                    # Lose just the marker before recording the revocation.
+                    self.host('User prose.\n')
+                self.save('set', area='reviews', value={'auto_merge': {'value': 'off', 'date': '2026-11-01'}})
+                self.assertTrue(writer.settings.has_marker(self.host_path.read_text()))
+                self.path.unlink()
+                self.assertFalse(writer.settings.auto_merge(today=self.day))
 
     def assert_crash_boundaries(self, operation, args, approvals=()):
         old_host = self.host_path.read_bytes()
