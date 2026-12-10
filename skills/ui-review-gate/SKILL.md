@@ -31,11 +31,12 @@ Report only, like `review-gate`: findings with severity, screenshots and an Issu
 
 ## Steps
 
-1. **Pick the modes** from the diff and name them in the report. Every UI change runs **responsive** and **accessibility**; a change with a form also runs **forms**; a new page or a change to design tokens also runs **audit**. A mode the user names runs as well. Each mode's rules are in its own file; read each mode file you run:
+1. **Pick the modes** from the diff and name them in the report. Every UI change runs **responsive** and **accessibility**; a change with a form also runs **forms**; a new page or a change to design tokens also runs **audit**; a slide, artifact or chart with a fixed canvas, or a web change whose design tokens declare a spacing base, also runs **grid**. A mode the user names runs as well. Each mode's rules are in its own file; read each mode file you run:
    - [references/audit.md](references/audit.md)
    - [references/forms.md](references/forms.md)
    - [references/responsive.md](references/responsive.md)
    - [references/accessibility.md](references/accessibility.md) (the WCAG 2.2 AA criteria list)
+   - [references/grid.md](references/grid.md) (the grid profile, the overlay, the code and pixel measurements, and how they combine; design and review with the grid on, the owner's final look with it off)
 2. **Open the images.** Follow [visual evidence](references/visual-evidence.md) for every surface. Open the actual captures at the sizes that matter before scoring or weighing linter results. Use the optional spec for constraints and moodboard for direction. Inspect the source to locate findings and verify claims. Missing or wrong images leave the visual verdict **BLOCKED**, never PASS. Report what source alone shows separately.
 3. **Write the constraint list** before any fix, from the modes, the user's words and the change's own goal (see "Constraints and evidence"), and take the "before" evidence for each constraint.
 4. **Measure** with the snippets in "Measurements", at each width the modes need, and decide the axe pass (see "axe-core"). With no browser available for the web checks, the run is **BLOCKED**, never PASS. On other surfaces, mark browser-only checks that do not apply as not applicable, with the reason. An applicable check that cannot run stays unverified.
@@ -60,7 +61,7 @@ A constraint the gate cannot prove is reported as **unverified**, never as kept.
 
 ## Measurements
 
-`scripts/` holds five read-only JavaScript snippets. Each file is one expression: pass its whole text to the host's page-evaluation tool and read the JSON it returns. They read the page only: no network call, no storage write, no navigation, no change to the DOM.
+`scripts/` holds six read-only JavaScript snippets. Each file is one expression: pass its whole text to the host's page-evaluation tool and read the JSON it returns. They read the page only: no network call, no storage write, no navigation, no change to the DOM.
 
 | Snippet | Returns |
 | --- | --- |
@@ -69,6 +70,14 @@ A constraint the gate cannot prove is reported as **unverified**, never as kept.
 | `scripts/overflow.js` | Whether the document's `scrollWidth` exceeds its `clientWidth`, and the elements that reach past the viewport |
 | `scripts/clearance.js` | Each emphasis fill (a highlight, tile, badge or emphasised row whose own background differs from what is behind it) whose facing edge is closer than 8 CSS px to a rule or divider (a visible border side, `<hr>`, a thin filled bar) or to a neighbouring fill; a gap of 0 means it touches or crosses |
 | `scripts/fields.js` | The ordered form fields with name, type, `inputmode`, `autocomplete`, label and required state |
+| `scripts/grid.js` | Painted boxes, spacing, line-heights, start-aligned text edges, icon frames and chart parts off the grid profile, each with its rule, severity and nearest grid value, plus the boxes and text edges the pixel analyser cross-checks |
+
+Two grid tools sit apart from the read-only snippets ([grid mode](references/grid.md)):
+
+| Tool | What it does |
+| --- | --- |
+| `scripts/grid-overlay.js` | Draws the grid profile over the grid root, and takes it off on the next run. The one snippet that changes the DOM, by a narrow exception: it adds and removes one element carrying `data-fnl-grid` in the review tab, and nothing else (owner decision, 09/12/2026) |
+| `scripts/grid_pixels.py` | Run with `python3 -I`, on a local PNG capture with the grid off: finds the painted edges, rules and text-block edges with the Python standard library only, measures them against the profile, and cross-checks them with the saved `grid.js` output. Reads its inputs only: no network, no write, bounded image size, JSON out |
 
 The snippets return evidence, not verdicts on their own: a background image, a gradient, a transparent layer or a transform makes a contrast or size reading uncertain, and the snippet marks it `"uncertain": true`. Check every uncertain reading by eye and say so.
 
@@ -101,7 +110,7 @@ Severity is `blocking`, `high`, `medium` or `low`. After stays empty in a report
 **Receipt.** In a pull request, the gate's comment or the pull request body carries one receipt line:
 
 ```
-ui-review-gate: modes=<list> widths=<list> browser=<kind> axe=<ran|skipped: reason> blocking=<n> high=<n> medium=<n> low=<n>
+ui-review-gate: modes=<list> widths=<list> browser=<kind> axe=<ran|skipped: reason> grid=<on|pixels-only|unverified|n/a> blocking=<n> high=<n> medium=<n> low=<n>
 ```
 
 Verify and give every finding a disposition under `review-gate` "Findings". Apply its blocking rule to the merge verdict at every severity. Put Deferrable findings under `### Deferrable` and approve when only those remain. Re-check fixes on the delta, with a regression check where behavior changes.

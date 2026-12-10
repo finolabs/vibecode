@@ -1,0 +1,98 @@
+# Grid mode
+
+Enforcer for every rule in this file: agent judgment (advisory), except where a script is named as the evidence. Grid findings never block a merge on their own.
+
+The grid is measured, not guessed: an overlay on the real rendered page, `scripts/grid.js` on the computed boxes, and `scripts/grid_pixels.py` on the real screenshot. The reviewer combines the three readings into one verdict.
+
+## When it runs
+
+- Every slide, artifact or chart with a fixed canvas.
+- A web change when the repository's design tokens declare a spacing base (8 px, or 4 px read as 4), or when the user asks for it.
+- Beside **audit** (which reads the spacing scale) and **responsive** (which runs the grid check at each width it captures).
+
+## Grid profile
+
+One profile per captured width, set with one evaluation before the snippets run:
+
+```js
+globalThis.__fnlGrid = { root: ".slide", base: 8, margin: 64, lineStep: 8, majors: Array.from({ length: 19 }, (_, i) => 64 + 64 * i) }
+```
+
+| Surface | `base` | `lineStep` | `majors` | `margin` |
+| --- | --- | --- | --- | --- |
+| Fixed canvas (a 1280 by 720 slide) | 8 | 8 | every 64 px from the margin: 64, 128, ... 1216 | 64 |
+| Web with grid tokens | the tokens' base (default 8) | 4 | `"columns"` (resolved from the root's computed `grid-template-columns`, gap, padding and `justify-content`), or the column starts as a list | the layout's margin |
+| Web without grid tokens | the tokens' base (default 8) | 4 | `null`: no major lines, no text-edge check | 0 |
+
+`root` is a selector for the slide element or the layout container. Resolve the profile again at each breakpoint, since columns change there. Without the global, both snippets use the document root, base 8, no majors, margin 0 and line step 4, and say so (`"source": "default"`); a fixed canvas measured without its profile is `unverified`.
+
+## Steps
+
+Keep every capture and output in a local folder outside the repository or in a git-ignored one; never commit or upload them.
+
+1. **Set the profile** at the width under review.
+2. **Grid on.** Run `scripts/grid-overlay.js`. It adds one element with the attribute `data-fnl-grid` over the root and reports `on: true`; `on: false` with a reason means it could not draw. Capture the viewport, labelled as grid-on. A product's own overlay (a `g8` class) is reported and not used.
+3. **Measure the code.** Run `scripts/grid.js` and save its JSON to a file.
+4. **Grid off.** Run `scripts/grid-overlay.js` again (`removed: true`). Capture the viewport at the same scroll position: this is the grid-off capture the analyser reads and the delivery capture the verdict reads.
+5. **Measure the pixels.** Run `python3 -I scripts/grid_pixels.py --png <grid-off capture> --grid <grid.js output>`. For a native export with no HTML render (a slide deck exported to PNG), run it with `--profile <file>` instead: the profile above plus `canvasWidth` (and `origin`, `scale` when the canvas is not the whole image).
+6. **Clearance.** Run `scripts/clearance.js` (also part of responsive mode).
+7. **Combine** as "One verdict" says, then check the lessons below by eye on the grid-on capture.
+
+## What is measured
+
+| Rule | Evidence | Reports |
+| --- | --- | --- |
+| `grid-box` | `grid.js` | A painted box (own background, border or shadow), or the container of exempt text, whose left, top, width or height is off the base |
+| `grid-spacing` | `grid.js` | Padding, margin and gap values off the base |
+| `grid-line-height` | `grid.js` | Line-heights off the line step, grouped by value; `normal` is reported as uncertain |
+| `grid-text-edge` | `grid.js` | Start-aligned text whose first line does not start on a major (only with majors). Text centred or right-aligned by CSS, or centred by layout within 1 px, is exempt; its container is measured instead |
+| `grid-icon` | `grid.js` | Icon frames of 48 px or less off the base or off whole pixels; the glyph inside is free |
+| `grid-chart` | `grid.js` | Chart frames, panels, text and tick positions on the base (ticks also against the majors); data marks are not measured |
+| `pixel-edge` | `grid_pixels.py` | A painted box, fill, rule or divider edge in the screenshot off the base. Edges inside the text areas `grid.js` reports are glyphs and are dropped; an edge with a varying side (an image, letter bottoms) is `uncertain` |
+| `pixel-text-edge` | `grid_pixels.py` | A text block (two or more lines starting at one column, with nothing painted to their left across the line) off the nearest major, or off the base without majors; up to 2 px right of it is a glyph's side bearing, not a finding |
+| Clearance | `clearance.js` | An emphasis fill closer than 8 px to a rule, divider or neighbouring fill |
+
+The analyser also cross-checks each pixel edge with the `grid.js` edges: `agree`, `disagree` (code and pixels give different grid results), `pixels-only` (painted, but no code edge explains it) and a `code-only` count (a painted box the capture does not show).
+
+## One verdict from code, pixels and the reviewer
+
+Each grid finding names its evidence: `code+pixels`, `code`, `pixels` or `eye`.
+
+- Report a finding both scripts agree on as found.
+- Open every `disagree` and `pixels-only` item zoomed on the grid-on capture, decide which reading the render supports and say why. The pixels are what the user sees: for a transformed, scaled or sub-pixel element they win.
+- A `code` finding the pixels cannot see (single-line text, an edge softer than the threshold) or a `pixels` finding the code does not explain is checked by eye before it is reported, or reported as unverified.
+- An `uncertain` reading (`line-height: normal`, a chart part, a text edge no code confirms, a `space-*` column distribution) is confirmed by eye.
+
+## Severity and disposition
+
+- Off-grid positions, sizes, gaps, line-heights and text edges: `medium`. Within 0.5 px (code) or 1 px (pixels): `subpixel`, `low`.
+- Clearance: `medium` for a gap above 0. A gap of 0 is an overlap and keeps `high`, as responsive mode gives it.
+- Nothing else in grid mode is `blocking`. Grid findings go under `### Deferrable`, so they never make the verdict `REWORK` on their own. A defect a grid capture happens to show that blocks on its own terms (clipped text, overlap, broken layout) keeps its own disposition.
+
+## Lessons a grid shows
+
+| # | Rule |
+| --- | --- |
+| 1 | Where the profile has majors, start-aligned text starts on a major; a filled or bordered box hangs its padding outside the text, so the text edge, not the box edge, aligns (`grid.js` and the analyser measure the text edge; the padding is judged by eye). |
+| 4 | When a footer or source line runs across a full-height panel, move the footer beside the panel, on the same grid; never cut the panel short. |
+| 7 | On a fixed canvas, the main content block does not start within one major row (64 px) below the head, and the free space above and below it is roughly even. |
+| 8 | A title in a column beside the content aligns its top with the top of the first content box. |
+| 9 | In bentos and lanes: 16 px between boxes, 32 px padding (24 px in small tiles), at least 8 px between two text lines in one tile; the text sits on a major. |
+| 10 | Data marks follow the data; choose the axis scale so ticks land on the base or a major (for example, 100 units = 192 px). |
+
+Airy web defaults (owner guidance, design judgment): body 14/24, 16/28, 18/32; headings 30/36, 48/56; 64 to 96 px between sections.
+
+## Grid pass and receipt
+
+The receipt line gains `grid=<value>`:
+
+- `on`: the overlay, `grid.js` and the analyser all ran on the resolved profile.
+- `pixels-only`: a native export or a non-HTML artifact, read by the analyser alone.
+- `unverified`, with the reason and which readings ran: a grid check applies but one of them could not run.
+- `n/a`, with the reason: no capture exists, or the surface has no fixed canvas and no declared grid.
+
+None of these blocks. Grid mode waives no other check: a web run with no browser is still **BLOCKED** for the other web checks (`SKILL.md` step 4).
+
+## The grid on, then off
+
+Design and review with the grid on; the owner's final look is with it off. Grid findings come from the grid-on capture and the two outputs; the verdict and the anti-slop read come from the grid-off captures. During design, show the owner one component at a time with the grid on; the finished set goes once with the grid off. Never ship a deliverable with the overlay on.

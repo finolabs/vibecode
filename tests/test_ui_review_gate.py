@@ -3,12 +3,16 @@
 The snippets run in node against the fake DOM of tests/ui_snippet_runner.js: no browser is launched, and the
 fixture's boxes come from its style attributes, so real layout and the CSS cascade are not exercised here.
 """
+import importlib.util
 import json
 import re
 import shutil
+import struct
 import subprocess
+import sys
 import tempfile
 import unittest
+import zlib
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -172,8 +176,216 @@ class ClearanceSnippet(unittest.TestCase):
         self.assertNotIn("row-inset", ids)
 
 
+# The grid page: a 1280 by 720 slide, drawn at half size at (100, 50) of a 1440 px viewport. Positions below are
+# root pixels; the fake DOM gets their rendered viewport boxes.
+OX, OY, HALF = 100, 50, 0.5
+SLIDE_PROFILE = {"root": "#slide", "base": 8, "margin": 64, "lineStep": 8, "majors": [64 * i for i in range(1, 20)]}
+
+
+def at(x, y, w, h):
+    return f"left: {OX + x * HALF}px; top: {OY + y * HALF}px; width: {w * HALF}px; height: {h * HALF}px"
+
+
+def line(x, y, w, h):
+    return f"{OX + x * HALF},{OY + y * HALF},{w * HALF},{h * HALF}"
+
+
+def node(tag, style="", *children, text=None, **attrs):
+    kids = list(children) + ([{"text": text}] if text else [])
+    return {"tag": tag, "attrs": {**{k.replace("_", "-"): v for k, v in attrs.items()}, "style": style}, "children": kids}
+
+
+def page(*children, html_class=None, root_style=None, root_id="slide"):
+    root = node("div", root_style or f"left: {OX}px; top: {OY}px; width: 640px; height: 360px; transform: scale(0.5)",
+                *children, id=root_id)
+    html = node("html", "", node("body", "", root))
+    if html_class:
+        html["attrs"]["class"] = html_class
+    return html
+
+
+FILL = "; background-color: rgb(30, 90, 200)"
+SLIDE = page(
+    node("div", at(64, 64, 128, 64) + FILL, id="box-on"),
+    node("div", at(70, 64, 128, 60) + FILL, id="box-off"),
+    node("div", at(64.4, 160, 128, 64) + FILL, id="box-sub"),
+    node("div", at(64, 256, 128, 64) + "; padding: 12px; margin: 16px; gap: 8px", id="spaced"),
+    node("p", at(256, 64, 256, 40) + "; line-height: 20px", text="Twenty", id="lh-20", data_lines=line(256, 64, 100, 20)),
+    node("p", at(256, 128, 256, 48) + "; line-height: 24px", text="On major", id="lh-24", data_lines=line(256, 128, 100, 24)),
+    node("p", at(384, 256, 256, 48) + "; line-height: 24px", text="Off major", id="text-off",
+         data_lines=line(392, 256, 100, 24)),
+    node("div", at(512, 64, 256, 64) + "; text-align: center; line-height: 24px", text="Centred", id="c-on",
+         data_lines=line(600, 84, 80, 24)),
+    node("div", at(516, 160, 256, 64) + "; text-align: center; line-height: 24px", text="Centred", id="c-off",
+         data_lines=line(604, 180, 80, 24)),
+    node("div", at(778, 64, 128, 48), node("span", at(810, 76, 64, 24) + "; line-height: 24px", text="Go", id="lc-off-text"),
+         id="lc-off"),
+    node("div", at(776, 160, 128, 48), node("span", at(808, 172, 64, 24) + "; line-height: 24px", text="Go", id="lc-on-text"),
+         id="lc-on"),
+    node("p", at(896, 64, 256, 48) + "; text-align: right; line-height: 24px", text="Right", id="right",
+         data_lines=line(1000, 64, 152, 24)),
+    node("span", at(64, 384, 24, 24), node("svg", at(64, 384, 24, 24)), id="icon-on"),
+    node("svg", at(66, 424, 20, 20), id="icon-off"),
+    node("svg", at(640, 320, 512, 256),
+         node("rect", at(648, 328, 496, 240), **{"class": "panel"}),
+         node("text", at(650, 336, 40, 16), text="Label", id="label"),
+         node("line", at(700, 560, 1, 8), id="tick", **{"class": "tick"}),
+         node("circle", at(703, 400, 8, 8), id="dot", **{"class": "data"}), id="chart"),
+    node("div", at(70, 70, 20, 20) + "; display: none" + FILL, id="hidden"),
+)
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class GridSnippets(unittest.TestCase):
+    """grid.js and grid-overlay.js on fake pages: the grid profile, the off-grid checks and the overlay toggle."""
+
+    def run_on(self, snippet, tree, profile=None, viewport=1440, runs=1):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree_path, profile_path = Path(tmp) / "tree.json", Path(tmp) / "profile.json"
+            tree_path.write_text(json.dumps(tree), encoding="utf-8")
+            if profile is not None:
+                profile_path.write_text(json.dumps(profile), encoding="utf-8")
+            done = subprocess.run([NODE, str(RUNNER), str(SCRIPTS / snippet), str(tree_path), str(viewport),
+                                   str(profile_path) if profile is not None else "-", str(runs)],
+                                  capture_output=True, text=True, timeout=30, env={})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def by_id(self, out):
+        found = {}
+        for r in out["results"]:
+            if "element" in r:
+                found.setdefault(r["element"]["id"], []).append(r)
+        return found
+
+    def test_slide_reports_off_grid_boxes_spacing_text_icons_and_charts(self):
+        out = self.run_on("grid.js", SLIDE, SLIDE_PROFILE)
+        self.assertTrue(out["ok"])
+        self.assertEqual((out["root"]["left"], out["root"]["scale"]), (100, 0.5))
+        found = self.by_id(out)
+        rules = {k: [(r["rule"], r["severity"]) for r in v] for k, v in found.items()}
+        self.assertEqual(rules, {
+            "box-off": [("grid-box", "medium")], "box-sub": [("grid-box", "low")],
+            "spaced": [("grid-spacing", "medium")], "text-off": [("grid-text-edge", "medium")],
+            "c-off": [("grid-box", "medium")], "lc-off": [("grid-box", "medium")],
+            "icon-off": [("grid-icon", "medium")], "label": [("grid-chart", "medium")],
+            "tick": [("grid-chart", "medium")]})
+        self.assertEqual(set(found["box-off"][0]["off"]), {"left", "height"})
+        self.assertEqual((found["box-off"][0]["off"]["left"]["nearest"], found["box-off"][0]["off"]["height"]["nearest"]),
+                         (72, 64))
+        self.assertTrue(found["box-sub"][0]["off"]["left"]["subpixel"])
+        self.assertEqual(set(found["spaced"][0]["off"]), {"paddingTop", "paddingRight", "paddingBottom", "paddingLeft"})
+        edge = found["text-off"][0]["off"]["textLeft"]
+        self.assertEqual((edge["at"], edge["nearest"], edge["off"]), (392, 384, 8))
+        self.assertIn("css-aligned", found["c-off"][0]["why"])
+        self.assertIn("layout-centred", found["lc-off"][0]["why"])
+        self.assertEqual(found["tick"][0]["major"], {"nearest": 704, "off": 4})
+        heights = [r for r in out["results"] if r["rule"] == "grid-line-height"]
+        self.assertEqual([(r["value"], r["nearest"], r["count"]) for r in heights], [("20px", 24, 1)])
+
+    def test_slide_returns_the_painted_boxes_and_text_edges_for_the_pixel_cross_check(self):
+        out = self.run_on("grid.js", SLIDE, SLIDE_PROFILE)
+        boxes = {b["id"]: b for b in out["edges"]["boxes"]}
+        self.assertEqual(set(boxes), {"box-on", "box-off", "box-sub"})
+        self.assertEqual((boxes["box-on"]["left"], boxes["box-on"]["right"], boxes["box-on"]["bottom"]), (64, 192, 128))
+        self.assertEqual({t["id"]: t["left"] for t in out["edges"]["text"]}, {"lh-20": 256, "lh-24": 256, "text-off": 392})
+        ink = {(a["left"], a["top"]) for a in out["edges"]["ink"]}
+        self.assertTrue({(256, 64), (600, 84), (810, 76)} <= ink, "every text area, exempt text included, masks glyph edges")
+        self.assertEqual((out["profile"]["source"], len(out["profile"]["majors"])), ("global", 19))
+
+    def test_web_on_a_4_px_base_without_majors_skips_text_edges_and_keeps_the_line_step(self):
+        web = page(node("p", at(130, 0, 300, 56) + "; line-height: 28px", text="Body", id="body-28",
+                        data_lines=line(130, 0, 300, 28)),
+                   node("p", at(128, 64, 300, 40) + "; line-height: 20px", text="Small", id="small-20"),
+                   node("p", at(128, 128, 300, 44) + "; line-height: 22px", text="Odd", id="odd-22"),
+                   node("svg", at(640, 320, 512, 256), node("line", at(700, 560, 1, 8), **{"class": "tick"}), id="chart"))
+        out = self.run_on("grid.js", web, {"root": "#slide", "base": 4, "majors": None, "lineStep": 4})
+        self.assertIsNone(out["profile"]["majors"])
+        self.assertEqual([r["rule"] for r in out["results"]], ["grid-line-height"])
+        self.assertEqual(out["results"][0]["value"], "22px")
+        overlay = self.run_on("grid-overlay.js", web, {"root": "#slide", "base": 4, "majors": None})
+        self.assertEqual((overlay["on"], overlay["majors"], overlay["base"]), (True, 0, 4))
+
+    def test_line_step_follows_the_profile_not_the_spacing_base(self):
+        web = page(node("p", at(0, 0, 300, 40) + "; line-height: 20px", text="Web", id="web-20"))
+        self.assertEqual(self.run_on("grid.js", web, {"root": "#slide", "base": 8, "lineStep": 4})["results"], [])
+        fixed = self.run_on("grid.js", web, {"root": "#slide", "base": 8, "lineStep": 8})
+        self.assertEqual([r["value"] for r in fixed["results"]], ["20px"])
+
+    def test_declared_grid_columns_resolve_to_column_starts_at_each_width(self):
+        style = "left: 0px; top: 0px; width: {w}px; height: 400px; display: grid; padding-left: 16px; " \
+                "padding-right: 16px; grid-template-columns: {cols}; column-gap: {gap}px"
+        wide = page(root_style=style.format(w=752, cols="160px 160px 160px 160px", gap=16), root_id="layout")
+        narrow = page(root_style=style.format(w=384, cols="168px 168px", gap=16), root_id="layout")
+        profile = {"root": "#layout", "base": 8, "majors": "columns"}
+        self.assertEqual(self.run_on("grid.js", wide, profile)["profile"]["majors"], [16, 192, 368, 544])
+        self.assertEqual(self.run_on("grid.js", narrow, profile)["profile"]["majors"], [16, 200])
+        centred = page(root_style=style.format(w=800, cols="160px 160px 160px 160px", gap=16)
+                       + "; justify-content: center", root_id="layout")
+        self.assertEqual(self.run_on("grid.js", centred, profile)["profile"]["majors"], [56, 232, 408, 584])
+
+    def test_without_a_profile_the_defaults_apply_and_no_major_is_assumed(self):
+        out = self.run_on("grid.js", SLIDE)
+        self.assertEqual((out["profile"]["source"], out["profile"]["base"], out["profile"]["majors"]), ("default", 8, None))
+        self.assertFalse([r for r in out["results"] if r["rule"] == "grid-text-edge"])
+
+    def test_a_missing_root_is_reported_not_guessed(self):
+        out = self.run_on("grid.js", SLIDE, {**SLIDE_PROFILE, "root": "#nowhere"})
+        self.assertEqual((out["ok"], out["reason"]), (False, "no element matches the grid root"))
+        overlay = self.run_on("grid-overlay.js", SLIDE, {**SLIDE_PROFILE, "root": "#nowhere"})
+        self.assertEqual((overlay["on"], overlay["reason"]), (False, "no element matches the grid root"))
+
+    def test_overlay_adds_one_marked_element_and_the_second_run_removes_it(self):
+        out = self.run_on("grid-overlay.js", SLIDE, SLIDE_PROFILE, runs=2)
+        first, second = out["runs"]
+        self.assertEqual((first["on"], first["majors"], first["scale"], first["productOverlay"]), (True, 19, 0.5, None))
+        self.assertEqual((second["on"], second["removed"]), (False, True))
+        drawn = out["dom"][0]
+        added = [c for c in drawn["children"] if c["tag"] == "div"]
+        self.assertEqual(len(added), 1)
+        self.assertEqual(added[0]["attrs"]["data-fnl-grid"], "on")
+        self.assertIn("pointer-events:none", added[0]["attrs"]["style"])
+        self.assertIn("left:100px;top:50px;width:640px;height:360px", added[0]["attrs"]["style"])
+        self.assertEqual({**drawn, "children": [c for c in drawn["children"] if c is not added[0]]}, SLIDE)
+        self.assertEqual(out["dom"][1], SLIDE, "the second run leaves the page as it was")
+
+    def test_a_product_overlay_is_reported_and_not_used(self):
+        out = self.run_on("grid-overlay.js", page(html_class="g8"), SLIDE_PROFILE, runs=1)
+        self.assertTrue(out["on"])
+        self.assertIn("not used", out["productOverlay"])
+
+    def test_grid_ignores_its_own_overlay(self):
+        out = self.run_on("grid-overlay.js", SLIDE, SLIDE_PROFILE, runs=1)
+        self.assertTrue(out["on"])
+        # The overlay sits outside the root; measuring the whole document with it drawn changes nothing either.
+        with_overlay = page(*SLIDE["children"][0]["children"][0]["children"])
+        with_overlay["children"].append(node("div", "left: 100px; top: 50px; width: 640px; height: 360px; "
+                                             "background-color: rgb(255, 0, 0)", data_fnl_grid="on"))
+        plain = self.run_on("grid.js", SLIDE)
+        drawn = self.run_on("grid.js", with_overlay)
+        self.assertEqual(plain["results"], drawn["results"])
+
+
+class GridOverlayRules(unittest.TestCase):
+    """The overlay is the one snippet that changes the DOM, and only through its own marked element (Q3)."""
+
+    def test_overlay_changes_only_its_own_element(self):
+        code = re.sub(r"/\*.*?\*/", "", (SCRIPTS / "grid-overlay.js").read_text(encoding="utf-8"), flags=re.S).strip()
+        self.assertTrue(code.startswith("(() => {") and code.endswith("})()"), "one expression")
+        forbidden = re.compile(r"\bfetch\b|XMLHttpRequest|WebSocket|sendBeacon|EventSource|\bimport\s*\(|localStorage|"
+                               r"sessionStorage|indexedDB|document\.cookie|\blocation\b|\bhistory\b|window\.open|"
+                               r"\.submit\(|\.click\(|\.focus\(|removeAttribute|insertBefore|innerHTML|outerHTML|"
+                               r"\.value\b|\.style\.|classList")
+        self.assertIsNone(forbidden.search(code), forbidden.search(code))
+        self.assertEqual(re.findall(r"\.appendChild\((\w+)\)", code), ["el"])
+        self.assertEqual(re.findall(r"(\w+)\.remove\(\)", code), ["old"])
+        self.assertEqual(set(re.findall(r"el\.setAttribute\(([^,]+),", code)), {"MARK", '"aria-hidden"', '"style"'})
+        self.assertEqual(len(re.findall(r"\.setAttribute\(", code)), 3)
+        self.assertIn('const MARK = "data-fnl-grid"', code)
+
+
 class SnippetRules(unittest.TestCase):
-    SNIPPETS = ("contrast.js", "targets.js", "overflow.js", "fields.js", "clearance.js")
+    SNIPPETS = ("contrast.js", "targets.js", "overflow.js", "fields.js", "clearance.js", "grid.js")
     # Page reads only: nothing that reaches the network, writes storage, navigates, changes the DOM or reads a value.
     FORBIDDEN = re.compile(r"\bfetch\b|XMLHttpRequest|WebSocket|sendBeacon|EventSource|\bimport\s*\(|localStorage|"
                            r"sessionStorage|indexedDB|document\.cookie|\blocation\b|\bhistory\b|window\.open|"
@@ -209,6 +421,256 @@ class SnippetRules(unittest.TestCase):
                         if not link.startswith("http"):
                             self.assertTrue((path.parent / link).is_file(), link)
 
+
+def _load_pixels():
+    spec = importlib.util.spec_from_file_location("grid_pixels", SCRIPTS / "grid_pixels.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def encode_png(width, height, pixel, colour=2, row_filter=0, interlace=0, depth=8, extra=b""):
+    """A PNG built here from pixel(x, y) -> (r, g, b, a), with one row filter for every row."""
+    palette = []
+    rows = []
+    for y in range(height):
+        line = bytearray()
+        for x in range(width):
+            r, g, b, a = pixel(x, y)
+            if colour == 0:
+                line += bytes([r])
+            elif colour == 2:
+                line += bytes([r, g, b])
+            elif colour == 3:
+                if (r, g, b, a) not in palette:
+                    palette.append((r, g, b, a))
+                line += bytes([palette.index((r, g, b, a))])
+            elif colour == 4:
+                line += bytes([r, a])
+            else:
+                line += bytes([r, g, b, a])
+        rows.append(line)
+    bpp = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[colour]
+    raw, prev = bytearray(), bytearray(len(rows[0]))
+    for line in rows:
+        out = bytearray()
+        for i, v in enumerate(line):
+            a = line[i - bpp] if i >= bpp else 0
+            b = prev[i]
+            c = prev[i - bpp] if i >= bpp else 0
+            if row_filter == 0:
+                out.append(v)
+            elif row_filter == 1:
+                out.append((v - a) & 255)
+            elif row_filter == 2:
+                out.append((v - b) & 255)
+            elif row_filter == 3:
+                out.append((v - ((a + b) >> 1)) & 255)
+            else:
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                out.append((v - (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255)
+        raw += bytes([row_filter]) + out
+        prev = line
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+
+    data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, depth, colour, 0, 0, interlace))
+    if colour == 3:
+        data += chunk(b"PLTE", b"".join(bytes(p[:3]) for p in palette)) + chunk(b"tRNS", bytes(p[3] for p in palette))
+    return data + chunk(b"IDAT", zlib.compress(bytes(raw) + extra)) + chunk(b"IEND", b"")
+
+
+WHITE = (255, 255, 255, 255)
+
+
+def canvas(x, y):
+    """A 320 by 320 root-pixel page: an on-grid box, an off-grid box, a 1 px rule and two text blocks."""
+    if 64 <= x < 192 and 40 <= y < 120:
+        return (30, 90, 200, 255)
+    if 101 <= x < 157 and 160 <= y < 220:
+        return (200, 60, 60, 255)
+    if y == 300:
+        return (0, 0, 0, 255)
+    for left, top in ((130, 236), (200, 236)):
+        for i in range(4):
+            ty = top + i * 14
+            if ty <= y < ty + 8 and left <= x < left + 40 - i * 5 and int(x) % 5 != 4:
+                return (20, 20, 20, 255)
+    return WHITE
+
+
+class GridPixels(unittest.TestCase):
+    """grid_pixels.py on PNGs generated here: decoding, bounds, the edges it finds and the cross-check with grid.js."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.gp = _load_pixels()
+        cls.tmp = tempfile.TemporaryDirectory()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def write(self, name, data):
+        path = Path(self.tmp.name) / name
+        path.write_bytes(data if isinstance(data, bytes) else json.dumps(data).encode())
+        return str(path)
+
+    def page_png(self, dpr=1, pixel=canvas):
+        size = int(320 * dpr)
+        return encode_png(size, size, lambda x, y: pixel(x / dpr, y / dpr), row_filter=4)
+
+    def run_cli(self, *args):
+        done = subprocess.run([sys.executable, "-I", str(SCRIPTS / "grid_pixels.py"), *args], capture_output=True,
+                              text=True, timeout=120, env={})
+        return done.returncode, json.loads(done.stdout)
+
+    def test_every_colour_type_and_row_filter_decodes_to_the_same_pixels(self):
+        def pixel(x, y):
+            return (x * 40 % 256, y * 60 % 256, (x + y) * 25 % 256, 255)
+
+        def grey(x, y):
+            return ((x * 40 + y) % 256,) * 3 + (255,)
+
+        expected = self.gp.decode_png(encode_png(6, 5, pixel))[2]
+        for colour in (2, 6, 3):
+            for row_filter in range(5):
+                with self.subTest(colour=colour, row_filter=row_filter):
+                    self.assertEqual(self.gp.decode_png(encode_png(6, 5, pixel, colour, row_filter))[2], expected)
+        expected_grey = self.gp.decode_png(encode_png(6, 5, grey))[2]
+        for colour in (0, 4):
+            with self.subTest(colour=colour):
+                self.assertEqual(self.gp.decode_png(encode_png(6, 5, grey, colour, 4))[2], expected_grey)
+
+    def test_alpha_is_composed_on_white(self):
+        rows = self.gp.decode_png(encode_png(2, 1, lambda x, y: (0, 0, 0, 0 if x else 255), colour=6))[2]
+        self.assertEqual((rows[0][0][0], rows[0][0][1]), (0, 255))
+
+    def test_unsupported_or_unsafe_input_is_refused_with_a_reason(self):
+        good = encode_png(4, 4, lambda x, y: WHITE)
+        cases = {
+            "not a PNG": b"GIF89a" + good[6:],
+            "bad CRC": good[:30] + bytes([good[30] ^ 1]) + good[31:],
+            "bit depth 16": encode_png(4, 4, lambda x, y: WHITE, depth=16),
+            "interlaced": encode_png(4, 4, lambda x, y: WHITE, interlace=1),
+            "does not match the header": encode_png(4, 4, lambda x, y: WHITE, extra=b"\0" * 4096),
+        }
+        for reason, data in cases.items():
+            with self.subTest(reason=reason), self.assertRaises(self.gp.Refused) as caught:
+                self.gp.decode_png(data)
+            self.assertIn(reason.split()[-1], str(caught.exception))
+        huge = good[:16] + struct.pack(">II", 20000, 20000) + good[24:29]
+        huge = huge[:12] + huge[12:29] + struct.pack(">I", zlib.crc32(huge[12:29]) & 0xFFFFFFFF) + good[33:]
+        with self.assertRaises(self.gp.Refused) as caught:
+            self.gp.decode_png(huge)
+        self.assertIn("size limit", str(caught.exception))
+        with self.assertRaises(self.gp.Refused):
+            self.gp.read_bounded(self.write("big.png", good), 10)
+        with self.assertRaises(self.gp.Refused):
+            self.gp.read_bounded(self.tmp.name, 10)
+
+    def check_page(self, out):
+        self.assertTrue(out["ok"], out)
+        found = {(f["axis"], f["kind"], f["at"]): (f["nearest"], f["severity"]) for f in out["findings"]}
+        self.assertEqual(found, {
+            ("x", "edge", 101): (104, "medium"), ("x", "edge", 157): (160, "medium"),
+            ("y", "edge", 220): (224, "medium"), ("y", "line", 300): (304, "medium"),
+            ("x", "text", 200): (192, "medium")})
+        self.assertEqual(out["counts"]["text"], 2, "the block at 130 sits within a glyph's bearing of the major at 128")
+
+    def test_profile_mode_finds_off_grid_edges_rules_and_text_blocks(self):
+        profile = self.write("profile.json", {"base": 8, "majors": [64 * i for i in range(6)], "canvasWidth": 320})
+        code, out = self.run_cli("--png", self.write("page.png", self.page_png()), "--profile", profile)
+        self.assertEqual(code, 0)
+        self.check_page(out)
+        self.assertFalse(out["crossCheck"]["ran"])
+
+    def test_a_2x_capture_gives_the_same_root_positions(self):
+        profile = self.write("profile2.json", {"base": 8, "majors": [64 * i for i in range(6)], "canvasWidth": 320})
+        code, out = self.run_cli("--png", self.write("page2.png", self.page_png(2)), "--profile", profile)
+        self.assertEqual((code, out["image"]["dpr"]), (0, 2))
+        self.check_page(out)
+
+    def grid_output(self, boxes, text=(), width=320, ink=()):
+        return {"snippet": "grid", "ok": True, "devicePixelRatio": 1, "viewport": {"width": width, "height": 320},
+                "profile": {"base": 8, "lineStep": 8, "margin": 0, "majors": [64 * i for i in range(6)]},
+                "root": {"left": 0, "top": 0, "width": 320, "height": 320, "scale": 1},
+                "edges": {"boxes": list(boxes), "text": list(text), "ink": list(ink)}}
+
+    def test_cross_check_reports_agreement_disagreement_and_one_sided_edges(self):
+        def pixel(x, y):
+            if 64 <= x < 192 and 40 <= y < 120:
+                return (30, 90, 200, 255)
+            if 104 <= x < 160 and 160 <= y < 216:
+                return (200, 60, 60, 255)
+            if 240 <= x < 280 and 240 <= y < 280:
+                return (20, 160, 60, 255)
+            return WHITE
+        grid = self.grid_output([
+            {"id": "blue", "left": 64, "top": 40, "right": 192, "bottom": 120},
+            {"id": "red", "left": 102.5, "top": 160, "right": 158.5, "bottom": 216},
+            {"id": "ghost", "left": 16, "top": 256, "right": 48, "bottom": 288}])
+        code, out = self.run_cli("--png", self.write("cross.png", encode_png(320, 320, pixel)),
+                                 "--grid", self.write("grid.json", grid))
+        self.assertEqual(code, 0, out)
+        items = {(i["axis"], i["at"]): (i["status"], (i.get("element") or {}).get("id")) for i in out["crossCheck"]["items"]}
+        self.assertEqual(items[("x", 104)], ("disagree", "red"), "code says 102.5, the pixels show 104, on the grid")
+        self.assertEqual(items[("x", 240)], ("pixels-only", None))
+        self.assertGreaterEqual(out["crossCheck"]["agree"], 4)
+        self.assertEqual(out["crossCheck"]["codeOnly"], 4, "the ghost box paints nothing the capture shows")
+        self.assertTrue(all(i["element"]["id"] == "ghost" for i in out["crossCheck"]["codeOnlySample"]))
+
+    def test_glyph_edges_inside_text_areas_and_raised_letters_are_not_read_as_edges(self):
+        def pixel(x, y):
+            if 64 <= x < 68 and 40 <= y < 100:
+                return (10, 10, 10, 255)
+            for top in (140, 162):
+                if top <= y < top + 4 and x in (171, 190, 209):
+                    return (10, 10, 10, 255)
+                if top + 4 <= y < top + 12 and 160 <= x < 230 and int(x) % 6 != 5:
+                    return (10, 10, 10, 255)
+            return WHITE
+        grid = self.grid_output([], [], ink=[{"left": 64, "top": 40, "right": 120, "bottom": 100}])
+        code, out = self.run_cli("--png", self.write("glyphs.png", encode_png(320, 320, pixel)),
+                                 "--grid", self.write("glyphs.json", grid))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["counts"]["maskedAsText"], 2, "a tall stem inside a text area is a glyph, not a box edge")
+        texts = {f["at"] for f in out["findings"] + out["crossCheck"]["items"] if f["kind"] == "text"}
+        self.assertEqual((texts, out["counts"]["text"]), ({160}, 1),
+                         "two lines start at 160; the raised strokes above them are not line starts")
+
+    def test_a_border_is_graded_at_the_edge_the_code_names(self):
+        def pixel(x, y):
+            if 40 <= x < 162 and 40 <= y < 120:
+                return (200, 210, 230, 255) if x in (40, 161) or y in (40, 119) else (240, 244, 250, 255)
+            return WHITE
+        grid = self.grid_output([{"id": "card", "left": 40, "top": 40, "right": 162, "bottom": 120}])
+        code, out = self.run_cli("--png", self.write("border.png", encode_png(320, 320, pixel)),
+                                 "--grid", self.write("border.json", grid))
+        self.assertEqual(code, 0, out)
+        right = [f for f in out["findings"] if f["axis"] == "x"]
+        self.assertEqual([(f["kind"], f["at"], f["nearest"], f["code"]) for f in right], [("line", 162, 160, "agree")])
+        self.assertEqual((out["crossCheck"]["disagree"], out["crossCheck"]["codeOnly"]), (0, 0))
+
+    def test_a_capture_that_does_not_match_the_measured_viewport_is_refused(self):
+        grid = self.write("grid-wide.json", self.grid_output([], width=1440))
+        code, out = self.run_cli("--png", self.write("narrow.png", self.page_png()), "--grid", grid)
+        self.assertEqual((code, out["ok"]), (2, False))
+        self.assertIn("capture the same viewport", out["reason"])
+
+    def test_a_saved_grid_js_string_is_read_as_its_json(self):
+        grid = self.write("grid-string.json", json.dumps(self.grid_output([])))
+        code, out = self.run_cli("--png", self.write("plain.png", self.page_png()), "--grid", grid)
+        self.assertEqual(code, 0, out)
+
+    def test_analyser_reads_only_and_uses_the_standard_library(self):
+        text = (SCRIPTS / "grid_pixels.py").read_text(encoding="utf-8")
+        imports = set(re.findall(r"(?m)^(?:import|from) (\w+)", text))
+        self.assertEqual(imports, {"argparse", "json", "math", "os", "stat", "struct", "sys", "zlib"})
+        self.assertNotRegex(text, r"\bopen\(|subprocess|socket|urllib|http|os\.write|os\.remove|os\.unlink|O_WRONLY|O_RDWR|"
+                                  r"O_CREAT|write_bytes|write_text")
+        self.assertIn("os.O_RDONLY", text)
 
 if __name__ == "__main__":
     unittest.main()
