@@ -56,7 +56,7 @@ ENDED = {"id", "ts", "exit"}
 # It is no dispatch: load() skips it, and review_route.author_families reads it.
 BIND = {"ts", "head", "agent"}
 # The routing kinds `--pick-kind` names (route_pick.py `--kind`), and the defaults per ledger kind.
-PICK_KINDS = ["implement", "code-review", "security-review", "docs-review", "ui-review", "advisor", "navigator", "plan",
+PICK_KINDS = ["implement", "code-review", "security-review", "docs-review", "ui-review", "advisor", "plan",
               "mechanical", "base-merge", "advisor.choose"]
 PICK_DEFAULT = {"implement": "implement", "advise": "advisor", "committee": "advisor", "review": "code-review"}
 FAMILIES = ["claude", "codex", "antigravity", "zcode"]
@@ -75,7 +75,7 @@ EFFORT_RANK = {"low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": 5}
 # docs/specs/decision-matrix.md part E1: the implementation shapes, and the row key each other pick kind maps to.
 SHAPES = ("mechanical", "feature", "fix", "migrate", "design")
 PICK_ROWS = {"code-review": "review.code", "security-review": "review.security", "docs-review": "review.docs",
-             "ui-review": "review.ui", "advisor": "advisor", "navigator": "advisor.goal", "plan": "plan",
+             "ui-review": "review.ui", "advisor": "advisor", "plan": "plan",
              "mechanical": "mechanical", "advisor.choose": "advisor.choose"}
 # A resolver step id as `resolve` prints it (`step=<phase>.c<i>.m<j>.e<k>`, part D5), and the committee seats.
 STEP = re.compile(r"(?:plan|run|check)\.c[0-9]{1,3}\.m[0-9]{1,3}\.e[0-9]{1,3}")
@@ -664,6 +664,27 @@ def cmd_finish(args):
     spawn_cleanup(args.checkout)
 
 
+def verified_head(dispatch, checkout, start, head=None):
+    """The head a matching verification receipt proves, else ValueError (review-merge-throughput part C3).
+
+    Seam with release-0.4.0 Pillar F2: the receipt is the one the delegate's single run writes through `record.py`
+    (`checks.py run --dispatch` over the approved list, or `verify_claim.py` over the brief's tests), read with
+    `record.read_verification`. Only evidence for this dispatch, this clean checkout and its current committed head,
+    with passing tests and mechanical checks, counts; missing, stale, mismatched, dirty or failing evidence refuses."""
+    from record import checkout_identity, current_head, git, read_verification
+    receipt = read_verification(dispatch)
+    identity = checkout_identity(checkout)
+    # The tracked tree must still be what passed: an edit after the run changes nothing in HEAD.
+    if git(checkout, "status", "--porcelain", "--untracked-files=no"):
+        raise ValueError("checkout changed since the receipt")
+    if (start.get("checkout_id") != identity or receipt["checkout_id"] != identity
+            or receipt["head"] != current_head(checkout)
+            or (head is not None and receipt["head"] != head)
+            or receipt["mechanical"] != "passed" or receipt["tests"] != "passed"):
+        raise ValueError("verification mismatch")
+    return receipt["head"]
+
+
 def finish_locked(args, status, thread=None):
     starts, finishes = load()
     if args.id not in starts:
@@ -707,18 +728,8 @@ def finish_locked(args, status, thread=None):
                       file=sys.stderr)
         else:
             try:
-                from record import checkout_identity, current_head, git, read_verification
-                receipt = read_verification(args.id)
-                identity = checkout_identity(args.checkout)
-                # The tracked tree must still be what passed: an edit after the run changes nothing in HEAD.
-                if git(args.checkout, "status", "--porcelain", "--untracked-files=no"):
-                    raise ValueError("checkout changed since the receipt")
-                if (starts[args.id].get("checkout_id") != identity or receipt["checkout_id"] != identity
-                        or receipt["head"] != current_head(args.checkout)
-                        or (args.head is not None and receipt["head"] != args.head)
-                        or receipt["mechanical"] != "passed" or receipt["tests"] != "passed"):
-                    raise ValueError("verification mismatch")
-                extra = {"verified_head": receipt["head"], "accept_unverified": False}
+                extra = {"verified_head": verified_head(args.id, args.checkout, starts[args.id], args.head),
+                         "accept_unverified": False}
             except (ImportError, OSError, ValueError, TypeError, subprocess.SubprocessError):
                 sys.exit("ledger: acceptance refused: current checkout head needs a passing verify receipt; "
                          "or use --accept-unverified --reason")

@@ -19,7 +19,7 @@ PREFIX = b'# Host\r\n\r\n## Other\r\nkeep \xc3\xa9  \r\n'
 TODAY = '2026-11-09'
 LINES = ('--line', 'claude: levels 1-5; works on frontend, design; model claude-opus-5-5',
          '--line', 'codex: levels 1-4; works on image-generation; roles security-review',
-         '--line', 'antigravity: levels 1-3; roles code-review, navigator')
+         '--line', 'antigravity: levels 1-3; roles code-review, advisor')
 LEGACY = (b'## Agent roles\r\n\r\n- code review: antigravity\r\n- security review: codex\r\n- navigator: claude\r\n- judge: jev\r\n\r\n'
           b'## Agent levels\r\n\r\n- Consent: yes (2026-10-01)\r\n- claudealt: levels 3-5\r\n- codex: levels 1-4\r\n')
 
@@ -215,7 +215,7 @@ class MatrixSetupTest(unittest.TestCase):
             '| --- | --- | --- | --- | --- |',
             '| claude | 1-5 | frontend, design | claude-opus-5-5 | none |',
             '| codex | 1-4 | image-generation |  | security-review |',
-            '| antigravity | 1-3 |  |  | code-review, navigator |',
+            '| antigravity | 1-3 |  |  | code-review, advisor |',
             'Judge: jev',
             'Review posting: not recorded',
             'Unverified: claude model claude-opus-5-5 is not among the allowed models on this machine'])
@@ -257,7 +257,7 @@ class MatrixSetupTest(unittest.TestCase):
                  'gemini-4-argon-high then gemini-3.8-flash-high for security-review | gemini-4-hydrogen-high for design, '
                  'video, three-d, image-generation, levels 4-5 | gemini-4-argon-high for implement, levels 4-5 | '
                  'gemini-3.8-flash-high for code-review | gemini-3.8-flash-high for levels 3-4; roles security-review, '
-                 'navigator')
+                 'advisor')
         codex = 'codex: levels 1-5; models gpt-a then gpt-b for code-review; roles code-review'
         code, out, err = self.cli('validate', '--judge', 'host', '--consent', 'yes', '--line', owner, '--line', codex)
         self.assertEqual((code, err), (0, ''))
@@ -297,6 +297,16 @@ class MatrixSetupTest(unittest.TestCase):
         self.host.unlink()
         self.assertEqual(self.cli('show')[:2], (0, out))
 
+    def test_show_reads_a_retired_navigator_role_as_advisor_once(self):
+        # Retired in 0.4.0: the line still names navigator, the matrix stays valid and the role reads as advisor.
+        self.host.write_bytes(PREFIX + b'## Assignment matrix\n- Consent: yes (2026-11-09)\n- Judge: host\n'
+                              b'- codex: levels 1-5; roles code-review, navigator\n')
+        code, out, _ = self.cli('show')
+        self.assertEqual(code, 0)
+        self.assertIn('| codex | 1-5 |  |  | code-review, advisor |', out)
+        self.assertEqual(out.count('Retired: navigator role, read as advisor'), 1)
+        self.assertNotIn('code-review, navigator', out)
+
     def test_show_invalid_lists_each_reason_and_no_table(self):
         self.host.write_bytes(PREFIX + b'## Assignment matrix\n- Consent: no\n- Judge: host\n- gemini: levels 1-2\n'
                               b'- claude: levels 1-2; roles navigator\n- codex: levels 1-2; roles navigator\n')
@@ -324,7 +334,8 @@ class MatrixSetupTest(unittest.TestCase):
         self.assertIn('- Judge: jev', out)
         self.assertIn('- claudealt: levels 3-5', out)
         self.assertIn('- codex: levels 1-4; roles security-review', out)
-        self.assertIn('- claude: levels 1-5; roles navigator', out)
+        # The retired navigator role migrates to advisor (0.4.0).
+        self.assertIn('- claude: levels 1-5; roles advisor', out)
         self.assertIn('- antigravity: levels 1-5; roles code-review', out)
         self.assertIn('claude: no levels recorded; levels 1-5 shown', out)
         self.assertIn('new yes is needed', out)
@@ -565,7 +576,7 @@ class MatrixSetupTest(unittest.TestCase):
         self.assertEqual(result['inventory'], 'current')
         self.assertNotIn('advice', result)
         self.assertEqual(result['coordinator'], 'codex')
-        self.assertEqual(result['roles'], ['code-review', 'security-review', 'navigator', 'advisor', 'ui-review',
+        self.assertEqual(result['roles'], ['code-review', 'security-review', 'advisor', 'ui-review',
                                             'docs-review', 'plan'])
         self.assertEqual(result['helpers'], [
             {'name': 'claude', 'family': 'claude', 'present': True, 'coordinator': False},
@@ -642,7 +653,7 @@ class MatrixSetupTest(unittest.TestCase):
         result = self.recommend()
         self.assertTrue(result['recommend'])
         self.assertEqual(result['judge'], 'host')
-        reviews = 'code-review, security-review, navigator, advisor, ui-review, docs-review'
+        reviews = 'code-review, security-review, advisor, ui-review, docs-review'
         self.assertEqual(result['lines'], ['claude: levels 1-5; roles plan', f'codex: levels 1-5; roles {reviews}',
                                            'antigravity: levels 1-5'])
         self.assertFalse(any(line.startswith(('claudealt', 'zcode')) for line in result['lines']))
@@ -722,7 +733,7 @@ class MatrixSetupTest(unittest.TestCase):
     def test_matrix_reference_asks_native_multiple_choice_first(self):
         text = (ROOT / 'skills/setup/references/matrix.md').read_text()
         for words in ('matrix_setup.py choices', '"Which AI helpers should vibecode use?"', '`multiSelect: true`',
-                      'At most 4 options per question', 'Other', 'code-review, security-review, navigator, advisor', '"None"',
+                      'At most 4 options per question', 'Other', 'code-review, security-review, advisor', '"None"',
                       '(Recommended)', 'gets no matrix line', 'levels 1-5', 'request_user_input', 'ask_question',
                       'numbered choices', 'when no helper is chosen, skip the role questions', '2 to 4 options',
                       'up to two other chosen helpers', 'only through "Other"', 'does not name a chosen helper counts as "None"',

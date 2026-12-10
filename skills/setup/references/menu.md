@@ -16,13 +16,13 @@ Choices: "Yes, draft instructions" / "No, leave instructions unchanged".
 | Feature | Scope | Holds |
 | --- | --- | --- |
 | `delegation` | user | helper settings, Antigravity test grants |
-| `roles` | user | reviewers, navigator, posting |
+| `roles` | user | reviewers, advisor, posting |
 | `quota` | user | AI usage checks |
 | `afk` | user | away-session permissions and limits |
 | `metrics` | user | private counts, progress, running programs |
 | `compaction` | user | conversation limits (Claude Code: all repositories or one) |
 | `companions` | user | optional helpers; prints commands only |
 | `project` | project | task counts, display name |
-| `checks` | project | the repository's check list; runs nothing |
+| `verify` | project | the repository's check list; runs nothing |
 
 Install nothing (advisory, agent judgment).

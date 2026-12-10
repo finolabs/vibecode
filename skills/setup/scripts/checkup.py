@@ -28,7 +28,7 @@ MAX_BYTES = 262144
 # Each maps to the name files must use.
 RENAMED = {"fnl-" + name: target for name, target in (
     ("advisor", "advisor"), ("afk", "afk"), ("ask", "help"), ("autopilot", "afk"), ("brb", "afk"),
-    ("checks", "checks"), ("coding-router", "coding-router"), ("commit-messages", "commit-messages"),
+    ("checks", "verify"), ("coding-router", "coding-router"), ("commit-messages", "commit-messages"),
     ("delegate", "delegate"), ("gtg", "pause"), ("handoff", "handoff"), ("help", "help"),
     ("open-source-review", "open-source-review"), ("pause", "pause"), ("plugin-packaging", "plugin-packaging"),
     ("restore-point", "restore-point"), ("review-gate", "review-gate"),
@@ -38,7 +38,9 @@ RENAMED = {"fnl-" + name: target for name, target in (
 # so it and its fnl- name no longer load at all.
 RENAMED.update({"autopilot": "afk"})
 # The agents lost the prefix in 0.3.2; a brief or instruction file naming an old one points at nothing.
-RENAMED.update({"fnl-" + name: name for name in ("reviewer", "security-reviewer", "navigator")})
+RENAMED.update({"fnl-" + name: name for name in ("reviewer", "security-reviewer")})
+# The navigator agent and role were retired in 0.4.0; the course check is the advisor's goal mode (`/advisor goal`).
+RENAMED.update({name: "advisor" for name in ("navigator", "fnl-navigator")})
 # The aliases removed in 0.4.0: the plain `ask` stays out (see below); brb and session-hygiene name their skill.
 RENAMED.update({"brb": "afk", "session-hygiene": "tidy"})
 # Skills removed in 0.4.0 with no successor: a file naming one, or its fnl- name, points at nothing. The plain
@@ -50,9 +52,14 @@ RENAMED.update({name: GONE for name, target in RENAMED.items() if target in ("pa
 # flag most instruction files; their fnl- forms above are mapped.
 # `ask` and `pause` count only as an explicit command: `/name`, `$name` or the plugin-qualified form, not inside a
 # path, a URL or a longer word.
-COMMANDS = {"ask": "help", "pause": GONE}
+# `checks`, renamed `verify` in 0.4.0 with no alias, is an ordinary word too: it counts as an explicit command, as
+# the skill name in backticks, or in a path `skills/checks/` (a recorded script path such as
+# `skills/checks/scripts/checks.py` breaks).
+# The setup step `/setup checks` became `/setup verify` with the skill.
+COMMANDS = {"ask": "help", "pause": GONE, "checks": "verify", "setup checks": "/setup verify"}
 COMMAND_USE = re.compile(r"(?:(?<![\w./$:-])[/$](?:finolabs-vibecode:)?|(?<![\w./$:-])finolabs-vibecode:)("
                          + "|".join(COMMANDS) + r")(?![\w-]|\.\w)")
+CHECKS_USE = re.compile(r"`(checks)`|(?<![\w.-])skills/(checks)/")
 
 
 def successor(name):
@@ -61,7 +68,8 @@ def successor(name):
 
 def renamed_in(line):
     found = [name for name in RENAMED if re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", line)]
-    return found + sorted({match.group(1) for match in COMMAND_USE.finditer(line)})
+    return found + sorted({match.group(1) for match in COMMAND_USE.finditer(line)}
+                          | {match.group(1) or match.group(2) for match in CHECKS_USE.finditer(line)})
 
 
 def open_safe(path, directory=False):
@@ -371,8 +379,10 @@ def assignments_evidence(status, matrix, text):
     roles = [role for role in ROLES if role in matrix.roles]
     # Jev was retired (owner decision, 26/11/2026): `judge.py` reads `Judge: jev` as host, and so does this row.
     judge = "host (jev retired)" if matrix.judge == "jev" else matrix.judge
+    # The navigator role was retired in 0.4.0: a line naming it is read as advisor, and this row says so once.
+    retired = "; navigator retired, read as advisor" if matrix.retired else ""
     return "ok", (f"matrix valid; {len(matrix.agents)} agents; judge {judge}; roles assigned: "
-                  + (", ".join(roles) or "none"))
+                  + (", ".join(roles) or "none") + retired)
 
 
 def json_matrix_in_force(text):
@@ -1197,7 +1207,7 @@ def legacy_evidence(status, text):
     from upgrade_state import headings, legacy
     import assignments
     found = legacy(text) if status == "ok" else []
-    fixes = ["set again per repository (/setup project, /setup checks), then delete by hand"] if found else []
+    fixes = ["set again per repository (/setup project, /setup verify), then delete by hand"] if found else []
     # Without a matrix the host config row reports Agent roles and Agent levels with their conversion instead.
     if status == "ok" and has_agent_roles(text) and assignments.parse(text).state != "absent":
         found.append("## Agent roles beside the matrix")

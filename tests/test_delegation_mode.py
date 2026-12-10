@@ -33,7 +33,7 @@ class DelegationModeTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, "")
         if script == HOOK:
-            self.assertIn("Roles: code review unassigned; security review unassigned; navigator unassigned; "
+            self.assertIn("Roles: code review unassigned; security review unassigned; "
                           "judge host; posting claude unverified, codex unverified, antigravity unverified, zcode unverified\n",
                           result.stdout)
         return result.stdout
@@ -233,7 +233,7 @@ class DelegationModeTest(unittest.TestCase):
         copy.write_bytes(HOOK.read_bytes())
         output = self.run_script(copy)
         self.assertIn("coding-router", output)
-        self.assertIn("Roles: code review unknown; security review unknown; navigator unknown; judge unknown; "
+        self.assertIn("Roles: code review unknown; security review unknown; judge unknown; "
                       "posting claude unknown, codex unknown, antigravity unknown, zcode unknown\n", output)
 
 

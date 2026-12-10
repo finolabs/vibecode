@@ -3,13 +3,14 @@
 Read the shared rules in [map.md](map.md#rules). Give the tips that fit the user's question, not the whole list.
 
 - **Open a new session after installing or updating.** Plugins load when a session starts.
+- **Ask whether the work is still on track.** `/advisor goal` checks the work against its confirmed goal and criteria; when work grows past what the goal needs, the agent asks it the proportion question and you choose `continue`, `narrow` or `stop`.
 - **Check before you change.** `/setup doctor` changes no setting and shows what is set up and what happens automatically on this host.
 - **See how reviews and heavy jobs are going.** Opt in with `/setup metrics`, then open the plugin's `status` for merge outcomes, dispatch effort, quota spent and heavy-job waits.
 - **Type the full name when a host command shares it.** On Claude Code, `/finolabs-vibecode:help` and `/finolabs-vibecode:status` reach this plugin; on Codex type `$` instead of `/`.
 - **Keep the main checkout on the default branch.** Every branch gets its own worktree; after a merge, `worktree_sweep.py list` shows which ones can go (`commit-messages`), and `delegate` removes its finished runs' worktrees on its own once merged.
 - **Shape before you build.** Say "let's brainstorm" or "let's discuss" and `shape` interviews you; nothing is acted on until you confirm.
-- **Ask for proof, not a summary.** "Did the tests pass?" makes the agent run `checks` and report what ran, what skipped and what was filtered out.
-- **Ask for the test level.** When an agent proposes many tests, paid evals or a trial by you, ask "what level is this, and what does it answer that we do not know yet?" `checks` makes it take the lowest level that fits.
+- **Ask for proof, not a summary.** "Did the tests pass?" makes the agent run `verify` and report what ran, what skipped and what was filtered out.
+- **Ask for the test level.** When an agent proposes many tests, paid evals or a trial by you, ask "what level is this, and what does it answer that we do not know yet?" `verify` makes it take the lowest level that fits.
 - **Ask for a UI review with evidence.** "Review the slides" or "Check this dashboard for AI slop" runs `ui-review-gate` on images of the real output and its source. Supply a spec or moodboard if available. For web pages, the gate still reports measured contrast, target sizes and overflow at four widths, plus a keyboard pass.
 - **Give every helper the same limits.** On macOS, `/setup delegation` can turn on the shared sandbox: delegated runs write only where the preview shows, and connect only to the hosts it lists and to services on your own machine. They can commit and use `gh` by themselves, and push when you answer yes to that question. Install `srt` yourself first, with the command setup prints.
 - **Let Claude Code stop unqueued heavy jobs.** `/setup delegation` can turn on the heavy-job gate: a command like `docker compose up` must then run through `heavy_run.py`, one heavy job at a time on the machine.

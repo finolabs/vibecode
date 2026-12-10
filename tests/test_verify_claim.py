@@ -159,7 +159,7 @@ class VerificationTest(unittest.TestCase):
     # The delegate's one run is the acceptance evidence (docs/specs/release-0.4.0.md, F2)
 
     def test_each_copy_launches_its_tests_through_the_sibling_heavy_run(self):
-        for script in (SCRIPTS / 'verify_claim.py', ROOT / 'skills/checks/scripts/verify_claim.py'):
+        for script in (SCRIPTS / 'verify_claim.py', ROOT / 'skills/verify/scripts/verify_claim.py'):
             with self.subTest(script=script):
                 fresh_spec = importlib.util.spec_from_file_location('fresh_verify', script)
                 fresh = importlib.util.module_from_spec(fresh_spec)
@@ -444,7 +444,7 @@ class VerificationTest(unittest.TestCase):
         self.assertEqual([c['answer'] for c in receipt['criteria']], ['insufficient'] * 3)
         brief = self.root / 'brief.json'
         brief.write_text(json.dumps(self.brief))
-        for script in (SCRIPTS / 'verify_claim.py', ROOT / 'skills/checks/scripts/verify_claim.py'):
+        for script in (SCRIPTS / 'verify_claim.py', ROOT / 'skills/verify/scripts/verify_claim.py'):
             with self.subTest(script=script):
                 done = self.cli(script, '--brief', str(brief), '--base', self.base, '--head', self.head,
                                 '--ledger-id', self.dispatch, '--checkout', str(self.checkout), '--judge', 'host')
@@ -683,7 +683,7 @@ class VerificationTest(unittest.TestCase):
         brief = self.root / 'brief.json'
         brief.write_text(json.dumps(self.brief))
         requests = self.root / 'requests.json'
-        done = self.cli(ROOT / 'skills/checks/scripts/verify_claim.py',
+        done = self.cli(ROOT / 'skills/verify/scripts/verify_claim.py',
                         '--brief', str(brief), '--base', self.base, '--head', self.head,
                         '--ledger-id', self.dispatch, '--checkout', str(self.checkout),
                         '--judge', 'host', '--requests-out', str(requests))
@@ -700,8 +700,8 @@ class VerificationTest(unittest.TestCase):
                     capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.receipt()['criteria'][0]['answer'], 'yes')
-        for name, skills in [('judge.py', ['delegate', 'checks', 'tidy']),
-                             ('verify_claim.py', ['checks'])]:
+        for name, skills in [('judge.py', ['delegate', 'verify', 'tidy']),
+                             ('verify_claim.py', ['verify'])]:
             for skill in skills:
                 self.assertEqual((ROOT / 'skills' / skill / 'scripts' / name).read_bytes(),
                                  (SCRIPTS / name).read_bytes())
@@ -709,7 +709,7 @@ class VerificationTest(unittest.TestCase):
     def test_record_cli_and_copies(self):
         metadata = self.root / 'criteria.json'
         metadata.write_text('[]')
-        for path in [SCRIPTS / 'record.py', ROOT / 'skills/checks/scripts/record.py',
+        for path in [SCRIPTS / 'record.py', ROOT / 'skills/verify/scripts/record.py',
                      ROOT / 'skills/delegate/scripts/record.py', ROOT / 'skills/coding-router/scripts/record.py',
                      ROOT / 'skills/review-gate/scripts/record.py']:
             self.assertEqual(path.read_bytes(), (SCRIPTS / 'record.py').read_bytes())

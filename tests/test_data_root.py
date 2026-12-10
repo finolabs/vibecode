@@ -390,8 +390,9 @@ COPIES = ["scripts/data_root.py",
           "skills/setup/scripts/data_root.py",
           "skills/status/scripts/data_root.py",
           "skills/tidy/scripts/data_root.py",
-          "skills/checks/scripts/data_root.py",
-          "skills/update/scripts/data_root.py"]
+          "skills/verify/scripts/data_root.py",
+          "skills/update/scripts/data_root.py",
+          "skills/advisor/scripts/data_root.py"]
 
 
 class DataRootCopiesTest(unittest.TestCase):

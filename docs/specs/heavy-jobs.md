@@ -23,14 +23,14 @@ Two gaps caused it:
   command. **Owner decision, 2026-12-08:** manual test runs use the wrapper, which holds the machine-wide lock
   and admits load at or below the one-minute limit. A running review or delegated run does not by itself block
   admission. Since F2 of 0.4.0 (`release-0.4.0.md`), every local test goes through the wrapper: a stored light
-  check in `skills/checks/scripts/checks.py` and each brief test `verify_claim.py` runs wait for the lock like any
+  check in `skills/verify/scripts/checks.py` and each brief test `verify_claim.py` runs wait for the lock like any
   other job. The delegate's single run and its matching receipt are the acceptance evidence; the coordinator does not
   rerun the delegate's tests, and a spec's integrated check runs once after its last pull request. The lock covers
   local runs only; the hosted CI command is unchanged.
 - **Light slots (owner, 2026-12-09, replacing the 2026-12-08 rule that every manual test run serialises on the
   machine-wide lock):** tests still run only through the wrapper, at most two modules per command; only the
   serialisation of light runs changes. A command is heavy when the part B patterns mark it heavy (the gate's own
-  matcher in `heavy_gate_hook.py`, copied unchanged into the `delegate` and `checks` script folders; with no host config or no `Heavy command:`
+  matcher in `heavy_gate_hook.py`, copied unchanged into the `delegate` and `verify` script folders; with no host config or no `Heavy command:`
   line it uses the built-in list, and a `Heavy command:` line that is empty or that `shlex` cannot split makes every
   command heavy, so an unreadable user list fails closed); every other command is light. Heavy runs keep the exclusive lock and every gate.
   Up to `Light slots` light runs (default 3, accepted 1 to 6) share the machine; each starts only at a one-minute load
