@@ -890,7 +890,7 @@
         {
           "id": "0.4.0/deferred-tests",
           "kind": "setup",
-          "text": "Tests are now deferred to a unit's ready point and a release branch's full suite by default. To keep per-task tests or use hosted CI in a repository, run /setup release there.",
+          "text": "Deferred testing will run tests at a unit's ready point and a release branch's full suite. To keep per-task tests or use hosted CI in a repository, record it with /setup release.",
           "setup": "/setup release"
         }
       ]
