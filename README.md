@@ -32,7 +32,7 @@ Depth routing, cross-agent delegation and review gates for Claude Code, Codex an
 - **The right depth for every task.** A typo fix stays quick; a risky change gets a plan, a failing test first and a security review. (`coding-router`)
 - **The right agent for each job.** Tasks go to Claude Code, Codex or Antigravity by the assignment matrix you set and the quota each has left. (`delegate`)
 - **No agent approves its own work.** A reviewer in a fresh context, from another model family whenever one is available (a same-family fallback is disclosed; a higher model may review a lower model of its own family, when you give it the review role or ask for it), posts the reviews the change's files need, pinned to the exact commit (code and security for code and instruction files, one docs review for a docs-only change, a UI review beside them for UI files), and `merge_check.py` blocks the merge until each approves that commit (a later merge of the base branch that changes nothing of the pull request keeps its reviews). (`review-gate`, `security-review-gate`, `ui-review-gate`)
-- **Proof, not "done".** Tests run once per layer and a receipt is written before work counts as finished: a delegated worker verifies its own final head, and the coordinator reruns only what no receipt covers. (`checks`)
+- **Proof, not "done".** Tests run once per layer and a passing receipt for the head is required before work counts as finished: a delegated worker's own test run writes it, and the coordinator reads it instead of rerunning the tests. (`checks`)
 
 Built with itself: from 2 to 13 November 2026, 263 pull requests merged in this repository, 255 of them with a posted code and security review, and 104 were sent back for rework at least once before they merged.
 
@@ -44,7 +44,7 @@ Subagents, Claude Code agent teams, Antigravity `/swarm`, `/loop`, `/goal` and s
 | --- | --- | --- |
 | What it is | Helpers inside one host: split one task among agents, or keep an agent taking turns. | A practice around each task: routing, delegation, proof, review and merge gates, on Claude Code, Codex and Antigravity. |
 | Who picks the agent | The host or your prompt, among that vendor's models. | Your assignment matrix and each family's remaining quota, across vendors (`delegate`). |
-| What proof is required | Whatever the prompt asks for. | Targeted tests run once, by the worker or the coordinator, with a receipt bound to the checkout's head (`checks`). |
+| What proof is required | Whatever the prompt asks for. | Targeted tests run once, by the delegate, with a passing receipt bound to the checkout's head (`checks`). |
 | Who reviews | Whatever the prompt sets up, within one vendor (`/swarm` includes a verifier). | A fresh-context reviewer from another model family when one is available, posting the reviews the changed files need, pinned to the commit. |
 | What may merge | Nothing merge-specific: permissions, hooks and sandboxes bound what an agent may run. | Only what every required review approved at that commit, after `merge_check.py` passes and you say merge, or without asking when you turned auto-merge on. |
 | What survives the session | Little: results return to the caller; an agent team's config ends with the session (its task list stays on disk), and a Claude Code subagent's optional `memory` persists. | A dispatch ledger, verification receipts, review markers on the pull request and a local dashboard. |
@@ -52,7 +52,7 @@ Subagents, Claude Code agent teams, Antigravity `/swarm`, `/loop`, `/goal` and s
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/host-vs-vibecode-dark.png">
-    <img src="assets/host-vs-vibecode-light.png" alt="Two bands. Around the task, finolabs-vibecode takes your request, coding-router routes it by depth and gates, and delegate picks the agent across vendors and sends a brief. Inside the task, the host agent splits the work among subagents, an agent team or /swarm, while /loop, /goal and scheduled runs keep an agent taking turns within the host's permissions. The diff comes back to checks, which take the worker's own verification receipt or rerun the tests, and write a receipt; a review gate of another model family posts the reviews the changed files need; the merge requires merge_check.py and your go unless auto-merge is on." width="920">
+    <img src="assets/host-vs-vibecode-light.png" alt="Two bands. Around the task, finolabs-vibecode takes your request, coding-router routes it by depth and gates, and delegate picks the agent across vendors and sends a brief. Inside the task, the host agent splits the work among subagents, an agent team or /swarm, while /loop, /goal and scheduled runs keep an agent taking turns within the host's permissions. The diff comes back to checks, which require the worker's passing verification receipt for the head and run verify_claim.py only when there is none; a review gate of another model family posts the reviews the changed files need; the merge requires merge_check.py and your go unless auto-merge is on." width="920">
   </picture>
 </p>
 
@@ -84,12 +84,12 @@ agy plugin install https://github.com/finolabs/vibecode/tree/v0.3.7
 
 ## How a change flows
 
-One request, from your words to a merged pull request: the router picks depth and gates, `delegate` hands the work to an agent, `checks` verifies the tests (the worker's own receipt, or a rerun), reviewers of another model family post their verdicts, and the merge waits for your go and `merge_check.py`, or, with auto-merge on (`/setup auto-merge`), for `merge_check.py` alone.
+One request, from your words to a merged pull request: the router picks depth and gates, `delegate` hands the work to an agent, `checks` requires the worker's passing receipt for the head, reviewers of another model family post their verdicts, and the merge waits for your go and `merge_check.py`, or, with auto-merge on (`/setup auto-merge`), for `merge_check.py` alone.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/request-to-merge-dark.png">
-    <img src="assets/request-to-merge-light.png" alt="Swimlane of one coding request: you describe it; when the idea is unclear, shape interviews you first; the coding router names the session and picks depth and gates; delegate picks an agent from the assignment matrix and records the dispatch; another agent builds it in one worktree per branch while the main checkout stays on the default branch; checks take the worker's own verification receipt or rerun the tests, and write a receipt; reviewers of another model family post markers for the reviews the changed files need; the merge requires merge_check.py and your go unless auto-merge is on; the agent removes the worktree and branch it created, leaves delegated runs' merged worktrees to a background cleanup, and lists the rest; the release waits for you." width="920">
+    <img src="assets/request-to-merge-light.png" alt="Swimlane of one coding request: you describe it; when the idea is unclear, shape interviews you first; the coding router names the session and picks depth and gates; delegate picks an agent from the assignment matrix and records the dispatch; another agent builds it in one worktree per branch while the main checkout stays on the default branch; checks require the worker's passing verification receipt for the head and run verify_claim.py only when there is none; reviewers of another model family post markers for the reviews the changed files need; the merge requires merge_check.py and your go unless auto-merge is on; the agent removes the worktree and branch it created, leaves delegated runs' merged worktrees to a background cleanup, and lists the rest; the release waits for you." width="920">
   </picture>
 </p>
 
@@ -638,7 +638,7 @@ Two sequence diagrams follow the agents step by step. [One delegated task, dispa
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/delegation-sequence-dark.png">
-    <img src="assets/delegation-sequence-light.png" alt="Sequence diagram of one delegated task: the coordinator grades and routes, records the dispatch and its run label in the ledger, starts the implementer in the background in its own worktree while the main checkout stays on the default branch, verifies and, by default, accepts against a receipt, opens the pull request, routes the reviewers the changed files need (for this code change, a code and a security reviewer), of another family when one is available, who post markers, and merges only when merge_check passes at the reviewed head, on the owner's go or under auto-merge." width="900">
+    <img src="assets/delegation-sequence-light.png" alt="Sequence diagram of one delegated task: the coordinator grades and routes, records the dispatch and its run label in the ledger, starts the implementer in the background in its own worktree while the main checkout stays on the default branch, accepts on the worker's passing receipt for the head (running verify_claim.py only when there is none), opens the pull request, routes the reviewers the changed files need (for this code change, a code and a security reviewer), of another family when one is available, who post markers, and merges only when merge_check passes at the reviewed head, on the owner's go or under auto-merge." width="900">
   </picture>
 </p>
 
