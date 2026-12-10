@@ -32,6 +32,10 @@ Open the rendered images first. Say what the audience needs to read or do and wh
 | Artifacts | Check that headings, reading order and page breaks serve the actual document or output. Flag generic modules and recurring ornament that make information harder to find. |
 | Charts and dashboards | Check the marks against the data and the scales against the claim. Bars need a zero baseline. Label units and disclose zoomed or truncated scales where appropriate. Flag misleading comparisons, missing context that changes the reading, and fabricated data as Floor when confirmed. Treat gauges, heavy grids, 3D effects or crowded series as Reflex when they obscure what matters. |
 
+**Rounded data fills (charts on slides and boards; agent judgment, advisory; owner lesson, 10/12/2026).** Square-cornered data fills read harsh. Bands and boxes take a small radius (6 px in the approved fix). A value bar is fully rounded, with a radius of half its height. Legend swatches match the rounding of the fills they stand for. Flag a data fill with zero radius.
+
+**Marks inside a band (agent judgment, advisory; owner lesson, 10/12/2026).** A mark inside a filled band keeps at least 8 px from the band's edge. Flag a mark that hugs the edge of its container. `clearance.js` does not measure this case: it skips a fill nested inside another fill, and it reads CSS backgrounds only, not SVG `fill`. Check it on a 2 to 4x zoomed capture.
+
 **KPI strip repeats (dashboards and slides; agent judgment, advisory; owner lesson, 10/12/2026).** When a KPI strip must not repeat a number that the body shows, decide a repeat by metric identity: the same label or meaning. Equal values and shared data ids do not decide it. Two different metrics that both read 95% are not a repeat, and both stay. When the same metric appears in the strip and again in a body column, the body copy drops its figure and keeps its metric sentence. Its empty figure slot keeps the row's alignment on the grid.
 
 ## Report
