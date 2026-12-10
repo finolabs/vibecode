@@ -1,6 +1,6 @@
 ---
 name: advisor
-description: Get one second opinion, convene two contrasting model families for root-cause analysis and a plan, or check whether work is on course for its goal (`/advisor goal`). Use when the user asks for an advisor, a second opinion or what another model thinks, before a risky design or fix, when stuck, looping on failed fixes, or facing a hard planning or design problem, and when the user asks whether the work is still on track for its goal or criteria, a user story closes, a release is cut, or work grows larger than its goal needs.
+description: Get a second opinion, convene two contrasting model families for root cause and a plan, or check work against its goal (`/advisor goal`). Use when the user wants an advisor or another model's view, before a risky change, when stuck or looping, on a hard plan, or to ask whether work is still on track for its goal.
 user-invocable: true
 argument-hint: "<question>"
 ---
