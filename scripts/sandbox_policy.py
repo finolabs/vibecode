@@ -35,6 +35,8 @@ CAUSES = ('another checkout', 'another install', 'unknown install', 'srt changed
           'unsupported', 'unsupported platform, data root or HOME', 'refused settings', 'not executable')
 FIX = {'another checkout': 'start the run from inside the checkout it works on'}
 REPORT = 'do not turn the sandbox off: report this line to the user, who can run /setup doctor'
+# The heavy-job lock files `heavy_run.py` opens in the plugin's fixed folder: each one writable, never the folder.
+LOCK_FILES = ('heavy.lock', 'heavy-intent.lock', *(f'light-{index}.lock' for index in range(1, 7)))
 # Linux joins when a recorded run proves the policy there: `srt` expands a `**` deny once, at launch, so a project
 # settings folder created later in a nested folder would stay writable.
 PLATFORMS = ('darwin',)
@@ -496,13 +498,23 @@ def every_writable(settings, home, root):
 def policy(family, config, settings, home, root, found, temporary):
     """The `srt` settings for one run: paths and host names only."""
     worktree, git, common = found
-    write = [worktree, common, root / 'logs', root / 'state/review-posting', dr.default_root() / 'heavy.lock',
+    locks = [dr.default_root() / name for name in LOCK_FILES]
+    write = [worktree, common, root / 'logs', root / 'state/review-posting', *locks,
              temporary, *host_folders(family, config, home), *map(Path, settings['writable'])]
     for path in write:
         # A writable folder replaced by a link in an earlier run would move the write access somewhere else.
         if os.path.realpath(literal(path)) != str(path):
             raise ValueError('refused writable path')
-    own = {root / 'logs', root / 'state/review-posting', dr.default_root() / 'heavy.lock'}
+    for path in locks:
+        # A lock file hard-linked to another name would grant write access to that other file, and the runtime turns
+        # each path into a subtree grant, so a folder at a lock name would make everything below it writable.
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
+            raise ValueError('refused writable path')
+    own = {root / 'logs', root / 'state/review-posting', *locks}
     for path in write:
         # The default folder holds the pointer to a moved data root, so it is protected beside the root in use.
         if inside(home, path) or path not in own and any(inside(folder, path) or inside(path, folder)

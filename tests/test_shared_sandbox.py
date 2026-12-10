@@ -287,8 +287,14 @@ class SharedSandboxTest(SandboxFixture):
                          ([], False, True))
         common, codex = self.main / '.git', self.home / '.codex'
         temporary, = [path for path in files['allowWrite'] if Path(path).parent == self.base and Path(path).name.startswith('fnl-run-')]
+        locks = [self.root / name for name in ('heavy.lock', 'heavy-intent.lock', 'light-1.lock', 'light-2.lock',
+                                               'light-3.lock', 'light-4.lock', 'light-5.lock', 'light-6.lock')]
+        # Each lock file is writable on its own; the fixed folder that holds them never is.
+        self.assertEqual([path for path in files['allowWrite'] if Path(path).parent == self.root
+                          and Path(path).name.endswith('.lock')], list(map(str, locks)))
+        self.assertNotIn(str(self.root), files['allowWrite'])
         self.assertEqual(set(files['allowWrite']) - {temporary}, set(map(str, (
-            self.worktree, common, self.root / 'logs', self.root / 'state/review-posting', self.root / 'heavy.lock',
+            self.worktree, common, self.root / 'logs', self.root / 'state/review-posting', *locks,
             codex / 'sessions', codex / 'archived_sessions', codex / 'thread-writer-locks', codex / 'log', codex / 'cache',
             codex / 'installation_id', extra))))
         own = common / 'worktrees/task'
@@ -845,6 +851,31 @@ class SharedSandboxTest(SandboxFixture):
         self.config()
         (self.home / '.codex/sessions').symlink_to(self.home / '.ssh')
         self.assert_refused()
+
+    def test_a_lock_file_with_a_second_name_is_refused(self):
+        # Security B3: a lock file hard-linked to another name would make that other file writable.
+        self.config()
+        lock, other = self.root / 'light-3.lock', self.base / 'not-writable'
+        other.write_text('')
+        os.link(other, lock)
+        found = sp.checkout([])
+        with self.assertRaisesRegex(ValueError, 'refused writable path'):
+            sp.policy('codex', self.home / '.codex', sp.configuration(), self.home, self.root, found, self.base / 'temporary')
+        self.assert_refused()
+        lock.unlink()  # a missing or single-name lock file is fine
+        sp.policy('codex', self.home / '.codex', sp.configuration(), self.home, self.root, found, self.base / 'temporary')
+
+    def test_a_folder_at_a_lock_name_is_refused(self):
+        # Security B4: the runtime grants a subtree for each path, so a folder there would make its children writable.
+        self.config()
+        lock = self.root / 'heavy-intent.lock'
+        lock.mkdir()
+        found = sp.checkout([])
+        with self.assertRaisesRegex(ValueError, 'refused writable path'):
+            sp.policy('codex', self.home / '.codex', sp.configuration(), self.home, self.root, found, self.base / 'temporary')
+        self.assert_refused()
+        lock.rmdir()
+        sp.policy('codex', self.home / '.codex', sp.configuration(), self.home, self.root, found, self.base / 'temporary')
 
     def test_a_checkout_that_names_another_repositorys_git_folder_is_refused(self):
         self.config()
