@@ -345,7 +345,7 @@ class EntryAndVocabularyTests(unittest.TestCase):
         hint = meta["argument-hint"].strip('"')[1:-1]
         words = [part.strip() for part in hint.split("|")]
         self.assertEqual(words, ["afk", "auto-merge", "companions", "compaction", "delegation", "metrics",
-                                 "project", "quota", "roles", "verify", "instructions", "doctor", "scan", "mode [args]"])
+                                 "project", "quota", "roles", "verify", "instructions", "convert", "doctor", "scan", "mode [args]"])
         self.assertEqual(sorted(words[:10]), sorted(path.stem for path in FEATURES))
         self.assertNotIn("add", hint.split())
         self.assertNotRegex(meta["description"], r"\badd\b|\bcheck\b")
