@@ -175,6 +175,27 @@ class SettingsTransactions(E2aRoot):
                          b'# Personal instructions\nKeep this.\n\n## Reviews\n- Auto-merge: on (2026-11-01)\n'
                          b'## More instructions\r\nKeep these bytes.\r\n')
 
+    def test_default_host_target_survives_interrupted_rollback_after_marker_loss(self):
+        self.save('convert')
+        target = self.backups('host.md')[0].name
+        self.host('Current prose only.\n')
+        preview = self.plan('rollback', target='host')
+        write = writer.dr.atomic_write
+
+        def stop_at_host(folder, name, raw):
+            if name == 'host.md':
+                raise RuntimeError('stop before host rename')
+            write(folder, name, raw)
+
+        with mock.patch.object(writer.dr, 'atomic_write', side_effect=stop_at_host), self.assertRaises(RuntimeError):
+            self.plan('rollback', token=preview.token, target='host')
+        self.assertEqual(len(self.backups('host.md')), 2)
+        retry = self.plan('rollback', target='host')
+        self.assertEqual(retry.token, preview.token)
+        self.assertEqual(retry.target, target)
+        self.save('rollback', target='host')
+        self.assertIn('## Reviews', self.host_path.read_text())
+
     def test_host_rollback_refuses_prose_in_a_stale_section(self):
         self.save('convert')
         self.host_path.write_bytes(self.host_path.read_bytes() +

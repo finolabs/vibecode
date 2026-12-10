@@ -199,15 +199,24 @@ def backup_names(folder, suffix):
     return sorted(name for name in os.listdir(folder) if BACKUP.fullmatch(name) and name.endswith("-" + suffix))
 
 
+def conversion_backup_name(backups):
+    """Return the conversion backup filename without opening any backup contents."""
+    try:
+        name = private_bytes(backups, "conversion-host").decode("ascii")
+    except FileNotFoundError:
+        return None
+    if BACKUP.fullmatch(name) and name.endswith("-host.md") and name in backup_names(backups, "host.md"):
+        return name
+    return None
+
+
 def read_backup(folder, name):
     try:
         with dr.descend(folder, BACKUPS, private=True) as backups:
             if name == "host":
-                # A post-conversion host backup may itself contain the marker.
-                for candidate in reversed(backup_names(backups, "host.md")):
-                    raw = private_bytes(backups, candidate)
-                    if not settings.has_marker(raw.decode()):
-                        return candidate, raw
+                candidate = conversion_backup_name(backups)
+                if candidate:
+                    return candidate, private_bytes(backups, candidate)
             elif BACKUP.fullmatch(name or ""):
                 return name, private_bytes(backups, name)
     except FileNotFoundError:
@@ -215,10 +224,13 @@ def read_backup(folder, name):
     raise ValueError("no rollback target")
 
 
-def backup(folder, name, raw):
-    if raw is None:
+def backup(folder, name, raw, *, conversion=False):
+    if raw is None and not conversion:
         return
     with dr.descend(folder, BACKUPS, create=True, private=True) as backups:
+        if raw is None:
+            dr.atomic_write(backups, "conversion-host", b"none")
+            return
         stamp = now()
         existing = set(os.listdir(backups))
         while True:
@@ -227,6 +239,8 @@ def backup(folder, name, raw):
                 break
             stamp += datetime.timedelta(microseconds=1)
         dr.atomic_write(backups, filename, raw)
+        if conversion:
+            dr.atomic_write(backups, "conversion-host", filename.encode("ascii"))
         for old in backup_names(backups, name)[:-5]:
             os.unlink(old, dir_fd=backups)
         os.fsync(backups)
@@ -331,7 +345,7 @@ def invalidate(folder, before, after):
 
 def publish(folder, plan):
     if plan.operation == "convert" or plan.file is None:
-        backup(folder, "host.md", plan.old_host)
+        backup(folder, "host.md", plan.old_host, conversion=plan.operation == "convert")
     backup(folder, "settings.json", plan.old_file)
     if plan.host != plan.old_host:
         dr.atomic_write(folder, "host.md", plan.host)
@@ -353,7 +367,7 @@ def authorize(plan, token, approvals):
     if token != plan.token:
         raise ValueError("preview stale")
     if set(plan.consent) - set(approvals):
-        raise ValueError("separate consent required: " + ", ".join(plan.consent))
+        raise ValueError("separate consent required; run the preview")
 
 
 def transact(operation, *, token=None, approvals=(), root=None, **kwargs):
