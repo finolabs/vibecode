@@ -362,7 +362,7 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(route.blocked_families([low], now, both), set())
         self.assertEqual(route.blocked_families([low, stale], now, both), set())
 
-    def test_a_level_with_no_eligible_codex_install_blocks_codex(self):
+    def test_band_gap_borrows_codex_without_changing_quota_evidence(self):
         now = qp.now()
         healthy = (f"Quota codex/default: measured {qp.stamp(now)}; codex weekly: 80% remaining, "
                    f"resets {qp.stamp(now + timedelta(days=1))}")
@@ -370,8 +370,25 @@ class RouteTest(unittest.TestCase):
                          "- claude: levels 1-5\n- codex: levels 1-2; roles code-review\n")
         self.assertNotIn("codex", route.review_blocked(text, [healthy], "code-review", level=2, current=now))
         self.assertIn("codex", route.review_blocked(text, [healthy], "code-review", level=4, current=now))
-        # The family selection and the follow-up picker agree: no Codex row survives at level 4 either.
-        self.assertEqual(route.route("claude", text, [healthy], kinds=("code",), level=4)[0][0] != "codex", True)
+        row, = route.route("claude", text, [healthy], kinds=("code",), level=4)
+        self.assertEqual(row[:3], ("codex", "headless", "independence-level-band"))
+        self.assertIn("selected-level=2", row)
+
+    def test_missing_quota_for_an_unreachable_alternative_is_no_same_family_evidence(self):
+        from tests.decision_matrix_fixture import host as machine_host, reading
+        text = machine_host(["claude: levels 1-5; roles code-review", "codexalt: levels 3-4"], blocked=("codex",))
+        with self.assertRaises(route.NoFallbackFamily):
+            route.route("claude", text, [], kinds=("code",), level=2)
+        depleted = [reading("codex", "alt", five=0)]
+        row, = route.route("claude", text, depleted, kinds=("code",), level=2)
+        self.assertEqual(row, ("claude", "agent", "same-family"))
+
+    def test_a_requested_docs_or_ui_review_borrows_the_effective_code_row(self):
+        from tests.decision_matrix_fixture import host as machine_host
+        text = machine_host(["claude: levels 1-5; roles code-review, docs-review, ui-review", "codexalt: levels 3-3"])
+        for kind in ("docs", "ui"):
+            pick, = route.resolve_reviews("claude", text, [], kinds=(kind,), level=2)
+            self.assertEqual((pick.kind, pick.effective, pick.run.agent, pick.selected), (kind, "code", "codexalt", 3))
 
     def test_codex_review_availability_follows_its_matrix_installs(self):
         now = qp.now()

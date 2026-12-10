@@ -509,7 +509,7 @@ def legacy_author_drop(run_family, model, kind, authors):
 
 
 def legacy_pick(text, kind, level, work_type=None, authors=None, lines=(), dispatcher=None, retry=False,
-                reach=True, author=None, configured=None):
+                reach=True, author=None, configured=None, independent=False):
     """`route_pick.pick`, unchanged apart from taking several author families, each with its own author model:
     (state, entries, drops). Reviews spend a weekly reserve only when no ordinary install of that family is left, and
     only the first eligible install of each family survives (owner decision, 08/12/2026)."""
@@ -523,6 +523,7 @@ def legacy_pick(text, kind, level, work_type=None, authors=None, lines=(), dispa
                        author=author)
     if review:
         runs.sort(key=lambda run: run.state == "reserve")
+    allowed = host_allowed(text) if independent else None
     for run in runs:
         reserve = review and run.state == "reserve"
         if reserve:
@@ -530,6 +531,11 @@ def legacy_pick(text, kind, level, work_type=None, authors=None, lines=(), dispa
         if kind != "base-merge" and run.drop is None and (
                 reserve and run.family in (authors or {}) or legacy_author_drop(run.family, run.model, kind, authors)):
             run.drop = "author family"
+        if independent and run.drop is None:
+            if model_family(run.family, run.model) in set(authors) | {"unknown"}:
+                run.drop = "no independent model family"
+            elif not serves(None, run.agent, base_model(run.family, run.model), run.effort, allowed):
+                run.drop = "model not served"
         if run.drop is None and run.family in families:
             run.drop = "earlier eligible install of the same family"
         if run.drop is not None:
@@ -2308,6 +2314,166 @@ def configured_entries(ctx, source, row, level, work_type=None, ui=False):
 def all_levels(row):
     axis = ROWS[row]
     return [1] if axis is None else list(range(axis[0], axis[1] + 1))
+
+
+def model_state(lines, family, model=None, current=None, labels=None, configured=None):
+    """`quota_probe.quota_state` for one family's run of `model`: the one quota decision (routing-resolver.md)."""
+    return quota_probe.quota_state(lines, family, pool=quota_pool(family, model), labels=labels,
+                                   configured=configured, current=current)
+
+
+def review_candidates(text, source, kind, level=None):
+    """A confirmed matrix's configured candidates of `review.<kind>` (`code`, `security`, ...) at `level`, or at every
+    level without one (`decision_matrix.py configured`): the entries, each with its install, model, effort, `quota`,
+    `family` and `pin` (part E8)."""
+    ctx = Context(text, source.data, source.state)
+    found = []
+    for at in [level] if level else all_levels(f"review.{kind}"):
+        found += configured_entries(ctx, source, f"review.{kind}", at)[0]
+    return found
+
+
+def role_family(text, source, kind, level=None):
+    """The family holding a review kind's role: in a confirmed matrix the install family of the row's first candidate
+    at `level` (a review role holder reviews at every level, decision B14), else the legacy role holder's family."""
+    if source.state != "matrix":
+        return config.read_roles(text, source).get(kind + " review")
+    found = review_candidates(text, source, kind, level or 1)
+    return found[0].quota if found else None
+
+
+def review_states(text, lines, kind, level=None, current=None, configured=None, source=None):
+    """{family: state} for one review kind (`code-review`, `security-review`, ...): routing and the merge check's
+    fallback evidence both read this (routing-resolver.md decisions 5 and 6).
+
+    In a confirmed matrix a family reviews only through its candidates in the resolver's review row at `level` (every
+    level without one): it is the best state of those installs and models, and out without one. In the legacy reader,
+    Antigravity is judged on the model its review would print for that kind at `level` (its line's rule, else `then`,
+    else the matrix cell); every other case is the whole-family reading."""
+    configured = configured or {}
+    source = source or source_state(text, None)
+    if source.state == "matrix":
+        found = {}
+        for entry in review_candidates(text, source, ROLE_ROWS[kind].split(".", 1)[1], level):
+            found.setdefault(entry.quota, []).append(
+                model_state(lines, entry.quota, entry.model, current, labels=install_labels(entry.install),
+                            configured=configured.get(entry.quota)))
+        return {family: min(found[family], key=quota_probe.STATES.index) if family in found else "out"
+                for family in config.FAMILIES}
+    lined = legacy_review_installs(text, kind, level)
+    states = {}
+    for family in config.FAMILIES:
+        if family in lined:
+            # With a matrix in force a family reviews only through its own matrix lines the resolver lists for the
+            # level: none fits, it is out; else it is the best state of those installs (an unassigned default install
+            # never makes the family available). Codex-installs review round 3.
+            found = [model_state(lines, family, model, current, configured=configured.get(family)) if model is not None
+                     or family == "antigravity" else
+                     model_state(lines, family, None, current, labels=install_labels(install),
+                                 configured=configured.get(family)) for install, model in lined[family]]
+            states[family] = min(found, key=quota_probe.STATES.index) if found else "out"
+        else:
+            states[family] = model_state(lines, family, None, current, configured=configured.get(family))
+    return states
+
+
+def effective_kind(text, lines, kind, authors, level=None, current=None, configured=None, source=None):
+    """The kind whose route a review of `kind` takes (routing-resolver.md decision 6): a ui or docs review goes to its
+    role's owner when that family is present, none of `authors` and neither out nor reserve for that kind, else it is
+    routed as a code review. Routing and the merge check's fallback evidence both read this."""
+    if kind not in ("ui", "docs"):
+        return kind
+    source = source or source_state(text, None)
+    owner = role_family(text, source, kind, level)
+    if owner is None or owner in authors or owner not in config.review_families(text, source):
+        return "code"
+    if review_states(text, lines, kind + "-review", level, current, configured, source).get(owner) in ("out", "reserve"):
+        return "code"
+    return kind
+
+
+class ReviewCell:
+    """A runnable independent review of the effective row at one approved level."""
+
+    def __init__(self, row, requested, selected, entry, reason, drops):
+        self.row, self.requested, self.selected = row, requested, selected
+        self.entry, self.reason, self.drops = entry, reason, drops
+
+    @property
+    def borrowed(self):
+        return self.selected != self.requested
+
+
+def independent_review(ctx, source, row, level, *, configured=None, retry=False):
+    """Resolve the actual row first, then each distance in turn. Never search defaults without an approved source."""
+    authors = set(ctx.authors or ())
+    if not row.startswith("review.") or row not in ROWS or not authors or authors - set(config.FAMILIES):
+        raise ValueError("invalid review query")
+    if source.state not in ("matrix", "legacy", "legacy-newer"):
+        return None
+    kind = LEGACY_KIND[row]
+    legacy = am.parse(ctx.text) if source.legacy else None
+    if legacy and (not config.usable(legacy) or kind not in legacy.roles):
+        return None
+    present_families = config.present_families(ctx.text)
+    posting = config.read_posting(ctx.text)
+    for distance in range(max(level - 1, 5 - level) + 1):
+        choices = []
+        for at in all_levels(row):
+            if abs(at - level) != distance:
+                continue
+            if source.legacy:
+                _, entries, drops = legacy_pick(ctx.text, kind, at, authors=ctx.authors, lines=ctx.lines,
+                                            dispatcher=ctx.coordinator, retry=retry, configured=configured,
+                                            independent=bool(distance))
+                holder = family_of(legacy.roles[kind])
+            else:
+                if retry:
+                    return None  # A confirmed matrix retry requires its step cursor.
+                phases, drops = matrix_answer(ctx, row, at)
+                entries = phases[0][1]
+                listed, _ = configured_entries(ctx, source, row, at)
+                holder = listed[0].quota if listed else None
+            for entry in entries:
+                if entry.quota not in present_families or entry.quota in authors:
+                    continue
+                # The legacy in-level review has always used the install family. A borrowed cell, like a
+                # confirmed matrix cell, needs a known independent model family as well.
+                if (distance or not source.legacy) and entry.family in authors | {"unknown"}:
+                    continue
+                state = quota_of(ctx.lines, entry.install, entry.model, (configured or {}).get(entry.quota))
+                if state == "out":
+                    continue
+                reserve = state == "reserve"
+                reason = "weekly-reserve" if reserve else "assigned" if entry.quota == holder else "capability"
+                order = (reserve, at, entry.quota != holder)
+                if not distance:
+                    order += (posting.get(entry.quota) != "yes", config.FAMILIES.index(entry.quota))
+                choices.append((order, ReviewCell(row, level, at, entry, reason, drops)))
+        if choices:
+            return min(choices, key=lambda choice: choice[0])[1]  # stable within role and matrix order
+    return None
+
+
+def review_alternatives_out(ctx, source, row, families, configured=None):
+    """Positive cached depletion for each alternative family. An empty row or a reach drop is no quota reading."""
+    if not families:
+        return True
+    models = {family: set() for family in families}
+    for at in all_levels(row):
+        if source.state == "matrix":
+            entries, _ = configured_entries(ctx, source, row, at)
+            for entry in entries:
+                if entry.quota in models:
+                    models[entry.quota].add((entry.install, entry.model))
+        else:
+            for install, line in am.parse(ctx.text).agents.items():
+                family = family_of(install)
+                if family in models and line["levels"][0] <= at <= line["levels"][1]:
+                    models[family].update((install, run.model) for run in
+                                          legacy_options(install, line, LEGACY_KIND[row], at))
+    return all(entries and all(quota_of(ctx.lines, install, model, (configured or {}).get(family)) == "out"
+                               for install, model in entries) for family, entries in models.items())
 
 
 def configured_models(ctx, source):

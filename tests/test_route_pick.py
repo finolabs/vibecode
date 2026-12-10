@@ -701,6 +701,89 @@ PLAN = ("## Assignment matrix\n\n- Consent: yes (2026-11-30)\n- Judge: host\n"
         "- codex: levels 1-5; roles code-review\n\n")
 
 
+class IndependentReviewLevelTest(unittest.TestCase):
+    def query(self, lines, quota=(), level=2, author="claude", **options):
+        from tests.decision_matrix_fixture import host, rp
+        text = host(lines)
+        return rp.pick(text, None, level, author=author, quota_lines=quota, kind="review.code", **options)
+
+    def test_both_routers_name_the_same_borrowed_cell(self):
+        from tests.decision_matrix_fixture import host, rp, rr
+        lines = ["claude: levels 1-5; roles code-review", "codexalt: levels 3-5"]
+        result = self.query(lines)
+        self.assertEqual(result.survivors, [("codexalt", None)])
+        line = rp.lines(result)[0]
+        self.assertTrue(line.startswith("codexalt gpt-6.2-sol effort=medium "))
+        for word in ("requested-level=2", "selected-level=3", "route=independence-level-band"):
+            self.assertIn(word, line.split())
+        row, = rr.route("claude", host(lines), [], kinds=("code",), level=2)
+        self.assertEqual(row, ("codex", "headless", "independence-level-band", "codexalt", "gpt-6.2-sol",
+                               "effort=medium", "requested-level=2", "selected-level=3", "pick-kind=code-review"))
+
+    def test_in_level_reserve_wins_before_search(self):
+        from tests.decision_matrix_fixture import reading
+        lines = ["claude: levels 1-5; roles code-review", "codexalt: levels 2-2", "antigravity: levels 3-5"]
+        for quota in ([], [reading("codex", "alt", week=12, floor=20)]):
+            with self.subTest(quota=bool(quota)):
+                picked = self.query(lines, quota).assignment
+                self.assertEqual((picked.run.agent, picked.selected, picked.borrowed), ("codexalt", 2, False))
+
+    def test_distance_then_reserve_then_lower_level(self):
+        from tests.decision_matrix_fixture import reading
+        lines = ["claude: levels 1-5; roles code-review", "codexalt: levels 1-1", "antigravity: levels 3-3"]
+        reserve = reading("codex", "alt", week=12, floor=20)
+        agy_reserve = reading("antigravity", "default", week=12, floor=20, pool="gemini")
+        for high, quota, expected in ((3, [reserve], "antigravity"), (3, [], "codexalt"),
+                                      (3, [reserve, agy_reserve], "codexalt"), (4, [reserve], "codexalt")):
+            with self.subTest(high=high, readings=len(quota)):
+                picked = self.query([*lines[:2], f"antigravity: levels {high}-{high}"], quota)
+                self.assertEqual(picked.assignment.run.agent, expected)
+
+    def test_role_then_matrix_order_and_first_eligible_install(self):
+        from tests.decision_matrix_fixture import reading
+        lines = ["claude: levels 1-5", "antigravity: levels 3-3", "codexalt: levels 3-3",
+                 "codexbeta: levels 3-3; roles code-review"]
+        # An unpinned holder prefers its family, whose first eligible install is still codexalt.
+        self.assertEqual(self.query(lines).assignment.run.agent, "codexalt")
+        depleted = [reading("codex", "alt", five=0)]
+        self.assertEqual(self.query(lines, depleted).assignment.run.agent, "codexbeta")
+        lines[0] += "; roles code-review"
+        lines[-1] = "codexbeta: levels 3-3"
+        self.assertEqual(self.query(lines).assignment.run.agent, "antigravity")
+        self.assertEqual(self.query([lines[0], lines[2], lines[1], lines[3]]).assignment.run.agent, "codexalt")
+
+    def test_alternative_rechecks_reach_model_and_authors(self):
+        from tests.decision_matrix_fixture import ALLOWED, host, rp
+        lines = ["claude: levels 1-5; roles code-review", "codexalt: levels 3-3", "antigravity: levels 4-4"]
+        for text, authors in ((host(lines, blocked=("codex",)), ["claude"]),
+                              (host(lines, allowed={**ALLOWED, "Codex": "gpt-6.2-astra"}), ["claude"]),
+                              (host(lines), ["claude", "codex"])):
+            result = rp.pick(text, None, 2, author=authors, kind="code-review")
+            self.assertEqual((result.assignment.run.agent, result.assignment.selected), ("antigravity", 4))
+
+    def test_search_requires_known_authors_and_an_approved_matrix(self):
+        from tests.decision_matrix_fixture import dm, host, machine, rp
+        lines = ["claude: levels 1-5; roles code-review", "codexalt: levels 3-3"]
+        with self.assertRaisesRegex(ValueError, "unverified author"):
+            self.query(lines, author=["claude", "unknown"])
+        for source in (dm.source_state(machine(), b"{"), dm.source_state(host(lines), b"{")):
+            result = rp.pick(host(lines), None, 2, source=source, author="claude", kind="code-review")
+            self.assertIsNone(result.assignment)
+            self.assertNotIn("codexalt", dict(result.survivors))
+        self.assertIsNone(rp.pick(machine(), None, 2, author="claude", kind="code-review").assignment)
+        self.assertIsNone(self.query(lines, author=None).assignment)
+
+    def test_non_review_picks_stay_at_the_requested_level(self):
+        from tests.decision_matrix_fixture import host, rp
+        text = host(["claude: levels 1-5", "codexalt: levels 3-5; roles code-review, advisor, plan"])
+        for kind in ("implement", "advisor", "plan"):
+            with self.subTest(kind=kind):
+                result = rp.pick(text, None, 2, author="claude", kind=kind)
+                self.assertIsNone(result.assignment)
+                self.assertNotIn("codexalt", dict(result.survivors))
+                self.assertIn(("codexalt", "level 2 outside 3-5"), result.drops)
+
+
 class PlanKindTest(unittest.TestCase):
     """docs/specs/plan-kind.md: `--kind plan` puts the `plan` role holder first; the rest keep line order."""
 

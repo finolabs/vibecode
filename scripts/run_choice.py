@@ -14,7 +14,6 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import decision_matrix as dm
-import quota_probe
 
 # The owner's model and effort matrix (owner decision, 01/12/2026), read from the resolver's defaults file: kind ->
 # family -> the (model, effort) of each level 1-5. A view for the readers that still import it, not a second table.
@@ -40,12 +39,7 @@ choice = dm.legacy_choice
 line_of = dm.line_of
 
 
-def model_state(lines, family, model=None, current=None, labels=None, configured=None):
-    """`quota_probe.quota_state` for one family's run of `model`: the one quota decision (routing-resolver.md)."""
-    return quota_probe.quota_state(lines, family, pool=quota_pool(family, model), labels=labels,
-                                   configured=configured, current=current)
-
-
+model_state = dm.model_state
 Run = dm.Run
 
 
@@ -69,3 +63,11 @@ def runs(text, lines, kind, level, work_type=None, dispatcher=None, retry=False,
     """`decision_matrix.legacy_runs`: assignment lines in matrix order, the runnable plan holder or pinned review holder
     first, an out holder handing off to its first eligible twin; no spread (owner decision, 08/12/2026)."""
     return _pooled(dm.legacy_runs(text, lines, kind, level, work_type, dispatcher, retry, configured, author=author))
+
+
+def independent_review(text, source, lines, kind, level, authors, dispatcher=None, configured=None,
+                       open_runs=dict, retry=False):
+    """One level-bound review query for both routers, with all authors excluded."""
+    ctx = dm.Context(text, source.data, source.state, dispatcher, lines, open_runs,
+                     authors=dict.fromkeys(authors))
+    return dm.independent_review(ctx, source, "review." + kind, level, configured=configured, retry=retry)

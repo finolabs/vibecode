@@ -76,6 +76,7 @@ class Pick:
         self.survivors = []
         self.fallbacks = set()  # survivors whose model is a rule's `then`, chosen because the first was out of quota
         self.drops = []
+        self.assignment = None
         self.retry = False
         self.emitted = {}  # agent -> (model, effort, why, reason required), the line each survivor prints
         self.rows = []  # a confirmed matrix's printed lines in order: (agent, model, effort, why, reason, fallback)
@@ -118,7 +119,7 @@ def matrix_pick(source, text, work_type, level, authors, quota_lines, dispatcher
 
 
 def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, kind="implement", retry=False,
-         author_model=None, configured=None, shape=None, ui=False, source=None, open_runs=dict):
+         author_model=None, configured=None, shape=None, ui=False, source=None, open_runs=dict, resolve_review=True):
     """The resolver's answer in today's `Pick` shape, in every source state of part E7. `source` is the resolver's
     source (`decision_matrix.load_source`); without it the host text alone decides (no file is read). A confirmed
     matrix answers through `resolve`; a rejected file without a usable legacy section is an explicit no-route; else
@@ -131,6 +132,27 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
     # one `author_model` ranks each of them, as before.
     authors = {family: author_model for family in ([author] if isinstance(author, str) else author or ())}
     source = source or dm.source_state(text, None)
+    if authors and kind.endswith("-review") and not set(authors) <= set(config.FAMILIES):
+        raise ValueError("unverified author")
+    if (resolve_review and authors and kind.endswith("-review") and work_type is None
+            and source.state in ("matrix", "legacy", "legacy-newer") and not (retry and source.state == "matrix")
+            and (source.state == "matrix" or config.usable(am.parse(text)))):
+        import review_route
+        ranks = dm.author_ranks(authors)
+        try:
+            assignment, = review_route.resolve_reviews(
+                authors, text, quota_lines, kinds=(kind.removesuffix("-review"),), level=level, ranks=ranks,
+                dispatcher=dispatcher, source=source, configured=configured, open_runs=open_runs, retry=retry)
+        except review_route.UnassignedReview:
+            pass  # Keep the ordinary install listing; an unassigned role authorizes no borrowed cell.
+        except review_route.NoFallbackFamily:
+            result = Pick("valid", work_type, level, kind)
+            result.coordinator = dispatcher or coordinator(text)
+            return result
+        else:
+            if assignment.cell or assignment.reason == "assigned-higher-model":
+                return review_result(assignment, text, dispatcher, source, author, author_model, quota_lines,
+                                     configured, open_runs, retry)
     if source.state == "none" and kind != "base-merge":
         source = dm.Source("none", dm.default_data(text))  # part E7: the default rows
     if source.state in ("matrix", "none") and kind != "base-merge":
@@ -156,6 +178,37 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
     return result
 
 
+def review_result(assignment, text, dispatcher, source, authors, author_model, quota_lines, configured,
+                  open_runs, retry):
+    """Expose the selected review tuple directly, without choosing another install or model."""
+    kind = assignment.effective + "-review"
+    if assignment.borrowed:
+        result = Pick("valid", None, assignment.level, kind)
+        result.drops = assignment.cell.drops
+    else:
+        # In-level alternatives keep their existing pick ranks after the assigned reviewer.
+        result = pick(text, None, assignment.level, author=authors, author_model=author_model, quota_lines=quota_lines,
+                      dispatcher=dispatcher, kind=kind, retry=retry, configured=configured, source=source,
+                      open_runs=open_runs, resolve_review=False)
+    result.assignment = assignment
+    result.coordinator = dispatcher or coordinator(text)
+    result.note = source.note
+    run = assignment.run
+    entry = assignment.cell.entry if assignment.cell else None
+    why = entry.why if entry else assignment.reason
+    emitted = (run.model, run.effort, why, dm.reason_required(run.model, run.effort))
+    result.emitted[run.agent] = emitted
+    result.survivors = [(run.agent, entry.listed if entry else run.listed)] + [
+        pair for pair in result.survivors if pair[0] != run.agent]
+    if result.rows:
+        result.rows = [(run.agent, *emitted, bool(entry and entry.fell_back))] + [
+            row for row in result.rows if row[:2] != (run.agent, run.model)]
+    result.drops = [(install, reason) for install, reason in result.drops if install != run.agent]
+    if entry and entry.fell_back:
+        result.fallbacks.add(run.agent)
+    return result
+
+
 def lines(result, coordinator_install=None):
     if result.state == "noroute":
         return [result.note]
@@ -164,8 +217,14 @@ def lines(result, coordinator_install=None):
         agent, listed, result.kind, result.level, result.work_type, result.retry)), agent in result.fallbacks)
         for agent, listed in result.survivors]
     for agent, model, effort, why, reason, fell_back in rows:
+        selection = ""
+        assignment = result.assignment
+        if assignment and (agent, model) == (assignment.run.agent, assignment.run.model):
+            selection = (f" requested-level={result.level} selected-level={assignment.selected}"
+                         f" route={assignment.reason} pick-kind={result.kind}")
         answer.append(f"{agent} {model} effort={effort} why={why}" + (" reason-required" if reason else "")
                       + (" quota-fallback" if fell_back else "")
+                      + selection
                       + (" self" if agent == coordinator_install else ""))
     if result.state == "invalid":
         return [LEGACY_INVALID] + ([result.note] if result.note else [])
@@ -199,11 +258,11 @@ def quota_lines():
 
 
 def answer(work_type, level, author=None, dispatcher=None, kind="implement", retry=False, author_model=None,
-           shape=None, ui=False):
+           shape=None, ui=False, resolve_review=True):
     text = host_text()
     return pick(text, work_type, level, author=author, quota_lines=quota_lines(), dispatcher=dispatcher,
                 kind=kind, retry=retry, author_model=author_model, shape=shape, ui=ui, source=dm.load_source(text),
-                open_runs=dm.ledger_counts)
+                open_runs=dm.ledger_counts, resolve_review=resolve_review)
 
 
 def build_parser():
@@ -219,7 +278,7 @@ def build_parser():
                                                       "today's visual rule, selected by --type)")
     p.add_argument("--type", choices=am.TYPES, help="the work type; default: every agent line is a candidate")
     p.add_argument("--level", required=True, type=int, choices=range(1, 6))
-    p.add_argument("--author", choices=config.FAMILIES)
+    p.add_argument("--author", action="append", choices=config.FAMILIES, help="repeat for each author family")
     p.add_argument("--author-model", help="the highest model of that family that wrote the change, by full id; a higher "
                                           "one of the same family then stays in a review's list")
     p.add_argument("--coordinator", choices=config.FAMILIES, help="the agent dispatching; default: the one recorded on this machine")
@@ -235,6 +294,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.kind == "base-merge" and not args.author:
         parser.error("base-merge requires --author")
+    if args.author and len(args.author) == 1:
+        args.author = args.author[0]
     if args.shape and args.kind not in ("implement", f"implement.{args.shape}"):
         parser.error("--shape applies to implement only")
     try:
