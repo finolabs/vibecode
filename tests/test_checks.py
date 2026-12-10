@@ -710,19 +710,44 @@ class ChecksRunTest(unittest.TestCase):
         folder.chmod(0o500)
         self.addCleanup(folder.chmod, 0o700)
 
+    def sandboxed(self, *folders, granted):
+        """Inside the shared sandbox these private folders stay 0700 but take no new entry, no removal and no rename;
+        only `granted`, a file already there, may be written. Patched in process: no real sandbox is needed."""
+        real_open, real_unlink = os.open, os.unlink
+        stats = [folder.stat() for folder in folders]
+
+        def denied(dir_fd):
+            return dir_fd is not None and any(os.path.samestat(os.fstat(dir_fd), item) for item in stats)
+
+        def sandbox_open(path, flags, mode=0o777, *, dir_fd=None):
+            if denied(dir_fd) and path != granted and flags & (os.O_CREAT | os.O_WRONLY | os.O_RDWR):
+                raise PermissionError(1, 'Operation not permitted', path)
+            return real_open(path, flags, mode, dir_fd=dir_fd)
+
+        def sandbox_unlink(path, *, dir_fd=None):
+            if denied(dir_fd):
+                raise PermissionError(1, 'Operation not permitted', path)
+            return real_unlink(path, dir_fd=dir_fd)
+
+        stack = contextlib.ExitStack()
+        stack.enter_context(mock.patch('os.open', sandbox_open))
+        stack.enter_context(mock.patch('os.unlink', sandbox_unlink))
+        stack.enter_context(mock.patch('os.replace', side_effect=PermissionError(1, 'Operation not permitted')))
+        return stack
+
     def test_a_sandboxed_dispatch_run_with_the_mode_off_reaches_its_checks_and_writes_its_own_receipt(self):
         # Inside the shared sandbox only the dispatch's own receipt file is writable: neither the local receipts
         # folder (the full-run lock) nor the verification folder, where the wrapper made that file before launch.
         self.store(('a', self.mark('a')), ('b', self.mark('b')))
         ident = self.dispatch(self.repo)
-        self.read_only(self.lock_path().parent)
+        self.lock_path().parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         own = self.verification(ident)
         own.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         fd = os.open(own, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         os.write(fd, b'{"stale": true}')
         os.close(fd)
-        self.read_only(own.parent)
-        code, out, err = self.run_cli(self.module(), 'run', '--dispatch', ident)
+        with self.sandboxed(self.lock_path().parent, own.parent, granted=own.name):
+            code, out, err = self.run_cli(self.module(), 'run', '--dispatch', ident)
         self.assertEqual(code, 0, err)
         self.assertEqual(self.marked(), ['a', 'b'])
         self.assertIn('verification receipt written for ' + ident, out)
@@ -733,7 +758,8 @@ class ChecksRunTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         # A failed run there empties the receipt in place, which reads as none.
         self.store(('a', self.mark('a', 1)))
-        code, out, _ = self.run_cli(self.module(), 'run', '--dispatch', ident)
+        with self.sandboxed(self.lock_path().parent, own.parent, granted=own.name):
+            code, out, _ = self.run_cli(self.module(), 'run', '--dispatch', ident)
         self.assertEqual(code, 1)
         self.assertEqual(own.read_bytes(), b'')
         self.assertIn('no verification receipt: a check failed', out)
@@ -748,7 +774,7 @@ class ChecksRunTest(unittest.TestCase):
         self.assertEqual(self.marked(), [])
         self.lock_path().parent.chmod(0o700)
         import fcntl
-        with open(self.lock_path(), 'a') as held:
+        with os.fdopen(os.open(self.lock_path(), os.O_RDWR | os.O_CREAT, 0o600), "a") as held:
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.assertEqual(self.run_cli(self.module(), 'run', '--dispatch', ident)[:3:2], (2, self.BUSY))
         self.assertEqual(self.marked(), [])

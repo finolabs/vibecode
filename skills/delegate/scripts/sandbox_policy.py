@@ -531,6 +531,10 @@ def policy(family, config, settings, home, root, found, temporary, dispatch=None
         deny.append(worktree / '.git')
     deny += [worktree / prefix / name for name in PROJECT_DENIED for prefix in ('', '**')]
     deny += [config / name for name in WRITE_DENIED[family]]
+    if receipt:
+        # `srt` grants a path as a subtree; with nothing allowed below the pinned file the run can rewrite it but not
+        # remove it or put a folder there (checked on srt 0.0.83: `<file>/**` would deny the file itself).
+        deny.append(receipt / '*')
     agy = family == 'antigravity'
     if family in KEPT_FILE:
         kept_file = literal(config / KEPT_FILE[family])

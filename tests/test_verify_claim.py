@@ -599,9 +599,10 @@ class VerificationTest(unittest.TestCase):
         self.assertTrue(passed, self.output.getvalue())
         stored = self.home / '.finolabs/vibecode/state/verification'
         path = stored / (self.dispatch + '.json')
-        stored.chmod(0o500)  # the shared sandbox leaves the folder read-only: the receipt cannot be unlinked
-        self.addCleanup(stored.chmod, 0o700)
-        verify.retire(self.dispatch)
+        # The shared sandbox keeps the folder 0700 but denies removing entries: the receipt cannot be unlinked.
+        unlink_denied = mock.patch('os.unlink', side_effect=PermissionError(1, 'Operation not permitted'))
+        with unlink_denied:
+            verify.retire(self.dispatch)
         self.assertEqual(path.read_bytes(), b'')
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         with self.assertRaises(FileNotFoundError):
@@ -611,13 +612,11 @@ class VerificationTest(unittest.TestCase):
         self.assertIn('acceptance refused: current checkout head needs a passing verify receipt', done.stderr)
         self.assertNotIn('Traceback', done.stderr)
         # The same checks as the in-place writer: a link at the name is refused and its target left alone.
-        stored.chmod(0o700)
         target = self.root / 'elsewhere'
         target.write_text('kept')
         path.unlink()
         path.symlink_to(target)
-        stored.chmod(0o500)
-        with self.assertRaises(OSError):
+        with unlink_denied, self.assertRaises(OSError):
             verify.retire(self.dispatch)
         self.assertEqual(target.read_text(), 'kept')
 

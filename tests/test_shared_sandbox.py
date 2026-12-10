@@ -316,6 +316,8 @@ class SharedSandboxTest(SandboxFixture):
         folder = self.root / 'state/verification'
         receipts = [path for path in self.policy()['filesystem']['allowWrite'] if folder == Path(path) or folder in Path(path).parents]
         self.assertEqual(receipts, [str(folder / (DISPATCH + '.json'))])
+        # Nothing below the granted name: the run can rewrite the file but not remove it or make a folder there.
+        self.assertIn(str(folder / (DISPATCH + '.json') / '*'), self.policy()['filesystem']['denyWrite'])
         # The wrapper makes the private folder before launch; the file is the run's to create.
         self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
         self.assertEqual(list(folder.iterdir()), [])
