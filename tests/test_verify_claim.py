@@ -109,6 +109,7 @@ class VerificationTest(unittest.TestCase):
         dispatch = dispatch or self.dispatch
         for run in runs:
             record.append_test_run(dispatch, {'head': self.head, 'checkout_id': record.checkout_identity(self.checkout),
+                                              'at_top': True, 'extra_env': False,
                                               'clean_before': True, 'clean_after': True,
                                               'modules': ['tests.test_a'], 'exit': 0, 'passed': 3, 'failed': 0,
                                               'skipped': 0, 'time': 1765274100, **run})
@@ -172,6 +173,9 @@ class VerificationTest(unittest.TestCase):
             ('no test ran', lambda: self.heavy_receipt({'passed': 0})),
             ('later unparsed run', lambda: self.heavy_receipt({}, {'exit': 1, 'passed': 0, 'failed': 1})),
             ('other checkout', lambda: self.heavy_receipt({'checkout_id': 'f' * 64})),
+            # Review round 2 of pull request 535: only an invocation at the top level with the base environment.
+            ('nested folder', lambda: self.heavy_receipt({'at_top': False})),
+            ('extra environment', lambda: self.heavy_receipt({'extra_env': True})),
             ('isolated command', lambda: (self.heavy_receipt({}), self.brief.update(
                 tests=[['python3', '-I', '-m', 'unittest', 'tests.test_a']]))),
             ('other interpreter', lambda: (self.heavy_receipt({}), self.brief.update(

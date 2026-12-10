@@ -586,18 +586,18 @@ class HeavyRunTest(unittest.TestCase):
         head = subprocess.run([*git, 'rev-parse', 'HEAD'], env=env, check=True, capture_output=True, text=True).stdout.strip()
         return repo, head
 
-    def run_worker(self, repo, signal_names=True, *command, patch=''):
+    def run_worker(self, repo, signal_names=True, *command, patch='', options=(), cwd=None):
         """The wrapper as its own process, in a synthetic environment, with its output captured."""
         pre = ('import sys, pwd, types; sys.path.insert(0, %r); '
                'pwd.getpwuid = lambda uid: types.SimpleNamespace(pw_dir=%r); import heavy_run as h; '
                'h.read_load = lambda: 1.0; h.read_free_gb = lambda: 8.0; h.read_pressure = lambda: "normal"; '
                'h.read_swapout_bytes = lambda: 0; h.DEFAULTS["memory_window_seconds"] = 0.01; '
                % (str(SCRIPTS), str(self.home))) + patch
-        argv = ['--poll', '0.02', 'run', '--', *(command or ('python3', '-m', 'unittest', 'tests.test_x'))]
+        argv = ['--poll', '0.02', 'run', *options, '--', *(command or ('python3', '-m', 'unittest', 'tests.test_x'))]
         env = {'PATH': os.environ['PATH']}
         if signal_names:
             env.update(FNL_DISPATCH_ID=self.WORKER, FNL_RUN_ROLE='worker')
-        return subprocess.run([sys.executable, '-c', pre + 'sys.exit(h.main(%r))' % (argv,)], cwd=repo, env=env,
+        return subprocess.run([sys.executable, '-c', pre + 'sys.exit(h.main(%r))' % (argv,)], cwd=cwd or repo, env=env,
                               stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
 
     def receipt(self):
@@ -615,11 +615,12 @@ class HeavyRunTest(unittest.TestCase):
         self.assertEqual(set(data), {'v', 'writer', 'id', 'runs'})
         self.assertEqual((data['writer'], data['id'], len(data['runs'])), ('heavy_run', self.WORKER, 1))
         run = data['runs'][0]
-        self.assertEqual(set(run), {'head', 'checkout_id', 'clean_before', 'clean_after', 'modules', 'exit', 'passed',
-                                    'failed', 'skipped', 'time'})
+        self.assertEqual(set(run), {'head', 'checkout_id', 'at_top', 'extra_env', 'clean_before', 'clean_after', 'modules',
+                                    'exit', 'passed', 'failed', 'skipped', 'time'})
         identity = __import__('hashlib').sha256(os.fsencode(repo.resolve())).hexdigest()
         self.assertEqual({k: v for k, v in run.items() if k != 'time'},
-                         {'head': head, 'checkout_id': identity, 'clean_before': True, 'clean_after': True,
+                         {'head': head, 'checkout_id': identity, 'at_top': True, 'extra_env': False,
+                          'clean_before': True, 'clean_after': True,
                           'modules': ['tests.test_x'], 'exit': 0, 'passed': 1, 'failed': 0, 'skipped': 1})
         self.assertNotIn(str(repo), self.receipt().read_text())
 
@@ -645,6 +646,24 @@ class HeavyRunTest(unittest.TestCase):
         self.assertIn(b'Ran 0 tests', done.stderr)
         run = json.loads(self.receipt().read_text())['runs'][-1]
         self.assertEqual((run['exit'], run['passed'], run['failed'], run['skipped']), (1, 0, 1, 0))
+
+    def test_a_run_records_whether_it_ran_at_the_top_level_and_with_extra_environment(self):
+        # Review round 2 of pull request 535: two booleans only, never the folder or a name.
+        repo, _ = self.worker_repo()
+        self.run_worker(repo, options=('--pass-env', 'FNL_SYNTHETIC_SETTING'))
+        self.run_worker(repo, cwd=repo / 'tests')
+        runs = json.loads(self.receipt().read_text())['runs']
+        self.assertEqual([(r['at_top'], r['extra_env']) for r in runs], [(True, True), (False, False)])
+        self.assertNotIn('FNL_SYNTHETIC_SETTING', self.receipt().read_text())
+
+    def test_a_copy_that_outlives_its_grace_writes_no_receipt_and_keeps_the_exit_code(self):
+        repo, _ = self.worker_repo()
+        started = time.monotonic()
+        done = self.run_worker(repo, patch='h.COPY_GRACE = 0.1; h.copy_stderr = lambda stream, tail, finished: '
+                                           '(__import__("time").sleep(30), finished.append(True)); ')
+        self.assertEqual(done.returncode, 0)
+        self.assertLess(time.monotonic() - started, 25)
+        self.assertFalse(self.receipt().exists())
 
     def test_no_receipt_when_the_capture_did_not_finish(self):
         repo, _ = self.worker_repo()
@@ -699,7 +718,13 @@ class HeavyRunTest(unittest.TestCase):
                            (b'Ran 1 test in 0.1s\n\nOK (failures=1)\n', None),
                            (b'Ran 1 test in 0.1s\n\nFAILED (failures=2)\n', None),
                            (b'Ran 1 test in 0.1s\n\nFAILED (other=1)\n', None),
-                           (b'OK\n', None), (b'', None)]:
+                           (b'OK\n', None), (b'', None),
+                           # Review round 2 of pull request 535: one coherent pair, nothing else.
+                           (b'Ran 3 tests in 0.1s\n\nOK (skipped=3)\nOK\n', None),
+                           (b'OK\nRan 3 tests in 0.1s\n\nOK\n', None),
+                           (b'Ran 1 test in 0.1s\n\nOK\nRan 1 test in 0.1s\n\nOK\n', None),
+                           (b'Ran 2 tests in 0.1s\nOK\n', None),
+                           (b'Ran 2 tests in 0.1s\r\n\r\nOK (skipped=1)\r\n', (1, 0, 1))]:
             with self.subTest(tail=tail):
                 self.assertEqual(heavy.test_counts(tail), want)
 

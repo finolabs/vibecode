@@ -6,8 +6,8 @@ Brief: {"scope": ["relative/file"], "tests": [["executable", "arg"]],
 For document comparisons replace question with documents: two objects containing
 path and question; compare their independently judged answers in code.
 A heavy_run.py test receipt of the dispatch stands in for the rerun only when every brief test is exactly
-`python3 -m unittest <module>...` and its latest run passed in full at the same clean head and checkout
-(docs/specs/worker-mode.md); otherwise the tests run as listed.
+`python3 -m unittest <module>...` and its latest run passed in full at the same clean head and checkout, at its top
+level with no extra environment name (docs/specs/worker-mode.md); otherwise the tests run as listed.
 """
 import argparse
 import fnmatch
@@ -202,8 +202,9 @@ def open_start(dispatch):
 def receipt_covers(tests, dispatch, head, checkout):
     """True only when heavy_run.py's test receipt covers every brief test at this clean head (worker-mode.md A4).
 
-    Per module, the latest recorded run at this head and in this checkout that lists it must be clean before and after,
-    exit 0, and have passed tests with none failed or skipped. Any doubt, missing piece or error is False, and the
+    Per module, the latest recorded run at this head and in this checkout that lists it must have run at the checkout's
+    top level with no extra environment name, be clean before and after, exit 0, and have passed tests with none
+    failed or skipped. Any doubt, missing piece or error is False, and the
     tests rerun as before."""
     try:
         wanted = [brief_modules(argv) for argv in tests]
@@ -216,7 +217,8 @@ def receipt_covers(tests, dispatch, head, checkout):
         identity = record.checkout_identity(checkout)
         latest = {module: run for run in receipt["runs"] if run["head"] == head and run["checkout_id"] == identity
                   for module in run["modules"]}
-        return all(module in latest and latest[module]["clean_before"] and latest[module]["clean_after"]
+        return all(module in latest and latest[module]["at_top"] and not latest[module]["extra_env"]
+                   and latest[module]["clean_before"] and latest[module]["clean_after"]
                    and latest[module]["exit"] == 0 and latest[module]["failed"] == 0
                    and latest[module]["skipped"] == 0 and latest[module]["passed"] > 0
                    for modules in wanted for module in modules)

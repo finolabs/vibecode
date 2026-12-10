@@ -167,8 +167,8 @@ def read_verification(dispatch):
 
 # Test receipts `heavy_run.py` writes for a worker's plain unittest runs (docs/specs/worker-mode.md A4).
 TEST_RECEIPTS = "state/test-receipts"
-TEST_RUN_KEYS = {"head", "checkout_id", "clean_before", "clean_after", "modules", "exit", "passed", "failed", "skipped",
-                 "time"}
+TEST_RUN_KEYS = {"head", "checkout_id", "at_top", "extra_env", "clean_before", "clean_after", "modules", "exit", "passed",
+                 "failed", "skipped", "time"}
 TEST_RUNS = 32
 TEST_MODULE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", re.ASCII)
 
@@ -178,8 +178,8 @@ def bounded_count(value, high=10 ** 7):
 
 
 def validate_test_receipt(rec):
-    """Metadata only: the dispatch, then per run the head, checkout identity, clean state, modules, exit code, counts
-    and time."""
+    """Metadata only: the dispatch, then per run the head, checkout identity, whether it ran at the checkout's top level
+    and with extra environment names, clean state, modules, exit code, counts and time."""
     if (not isinstance(rec, dict) or set(rec) != {"v", "writer", "id", "runs"} or rec["v"] != 1
             or rec["writer"] != "heavy_run" or not isinstance(rec["id"], str) or dispatch_id(rec["id"]) != rec["id"]
             or not isinstance(rec["runs"], list) or not 1 <= len(rec["runs"]) <= TEST_RUNS):
@@ -188,6 +188,7 @@ def validate_test_receipt(rec):
         if (not isinstance(run, dict) or set(run) != TEST_RUN_KEYS
                 or not isinstance(run["head"], str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", run["head"])
                 or not isinstance(run["checkout_id"], str) or not re.fullmatch(r"[0-9a-f]{64}", run["checkout_id"])
+                or type(run["at_top"]) is not bool or type(run["extra_env"]) is not bool
                 or type(run["clean_before"]) is not bool or type(run["clean_after"]) is not bool
                 or not isinstance(run["modules"], list) or not 1 <= len(run["modules"]) <= 50
                 or not all(isinstance(m, str) and len(m) <= 200 and TEST_MODULE.fullmatch(m) for m in run["modules"])

@@ -20,7 +20,8 @@ descriptor and however old the record is. A recycled process group id can keep a
 outside the lock's process group and is not tracked. The only gap is the instant between starting the command
 and writing that record. Nothing here prints or stores the environment or the command, except that in worker mode a
 plain targeted unittest also adds one run to the dispatch's test receipt (`record.append_test_run`): the head, the
-checkout identity digest, the clean state before and after, the module names, the exit code and counts, and the time (docs/specs/worker-mode.md).
+checkout identity digest, whether it ran at the checkout's top level and with extra environment names, the
+clean state before and after, the module names, the exit code and counts, and the time (docs/specs/worker-mode.md).
 """
 import argparse
 try:
@@ -794,6 +795,10 @@ def plain_unit_test(argv):
 TAIL_BYTES = 8192
 SUMMARY_RAN = re.compile(rb'^Ran ([0-9]{1,7}) tests? in ', re.M)
 SUMMARY_END = re.compile(rb'^(OK|FAILED)(?: \(([a-z =0-9,]{1,200})\))?[ \t]*\r?$', re.M)
+# unittest's summary: the `Ran` line, the blank line it prints, then the status line.
+SUMMARY = re.compile(rb'^Ran ([0-9]{1,7}) tests? in [^\r\n]*\r?\n\r?\n(OK|FAILED)(?: \(([a-z =0-9,]{1,200})\))?[ \t]*\r?$',
+                     re.M)
+COPY_GRACE = 10  # seconds the stderr copy may take to drain after the command's group is gone
 
 
 def receipt_dispatch(command):
@@ -811,11 +816,14 @@ def worktree_state():
 
 
 def test_counts(tail):
-    """(passed, failed, skipped) from the last unittest summary in `tail`, else None."""
-    ran, end = SUMMARY_RAN.findall(tail), SUMMARY_END.findall(tail)
-    if not ran or not end:
+    """(passed, failed, skipped) from the one coherent unittest summary in `tail`, else None.
+
+    The `Ran` line and the status line right after its blank line must form the only pair, with no other `Ran` or
+    status line in the tail; anything else is ambiguous (docs/specs/worker-mode.md A4)."""
+    pairs = SUMMARY.findall(tail)
+    if len(pairs) != 1 or len(SUMMARY_RAN.findall(tail)) != 1 or len(SUMMARY_END.findall(tail)) != 1:
         return None
-    total, (word, detail) = int(ran[-1]), end[-1]
+    total, word, detail = int(pairs[0][0]), pairs[0][1], pairs[0][2]
     fields = {}
     for part in detail.decode('ascii').split(', ') if detail else ():
         key, _, value = part.partition('=')
@@ -861,7 +869,7 @@ def copy_stderr(stream, tail, finished):
         return
 
 
-def write_receipt(dispatch, modules, before, status, tail):
+def write_receipt(dispatch, modules, before, status, tail, extra_env):
     """Record one finished run; any failure writes nothing and changes nothing else.
 
     A summary that cannot be parsed (a setup error that ran no test included) is recorded as a failed run, so a later
@@ -874,8 +882,11 @@ def write_receipt(dispatch, modules, before, status, tail):
             after = worktree_state()
         except Exception:
             after = (None, False)
+        # Only the two facts reuse needs about the invocation's context, never the folder or a name or value.
+        at_top = Path(record.git('.', 'rev-parse', '--show-toplevel')).resolve() == Path.cwd().resolve()
         record.append_test_run(dispatch, {
-            'head': head, 'checkout_id': record.checkout_identity('.'), 'clean_before': clean, 'clean_after': after == (head, True),
+            'head': head, 'checkout_id': record.checkout_identity('.'), 'at_top': at_top, 'extra_env': bool(extra_env),
+            'clean_before': clean, 'clean_after': after == (head, True),
             'modules': list(modules),
             'exit': status, 'passed': counts[0], 'failed': counts[1], 'skipped': counts[2], 'time': int(time.time())})
         return True
@@ -1044,17 +1055,18 @@ def run(args):
     finally:
         os.close(fd)
         if copier is not None:
-            # The group is gone and the lock released; wait until every byte is copied, as a shell pipe would. Only a
-            # process that left the group can still hold the pipe open and delay this.
-            copier.join()
+            # The group is gone and the lock released. The copy gets a bounded grace to drain; a process that left the
+            # group can hold the pipe open, and a slow sink can hold the copy, so past the grace the read end is closed,
+            # the exit status stays as it is and no receipt is written (the capture did not finish).
+            copier.join(COPY_GRACE)
             child.stderr.close()
     ran = time.monotonic() - started
     if stop_message:
         print(stop_message, file=sys.stderr)
         record_job('ran', 'stopped', last_wait, waited, ran, queue)
         return stop_code
-    if finished:  # only a capture that reached its end cleanly is evidence
-        write_receipt(dispatch, args.command[3:], before, status, tail)
+    if finished and not copier.is_alive():  # only a capture that reached its end cleanly is evidence
+        write_receipt(dispatch, args.command[3:], before, status, tail, extra)
     record_job('ran', 'ok' if status == 0 else 'failed', last_wait, waited, ran, queue)
     return status if status >= 0 else 128 - status
 
