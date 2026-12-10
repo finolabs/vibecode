@@ -780,7 +780,8 @@ class CheckupTest(unittest.TestCase):
         config.write_text("\n".join("## " + h for h in sorted(checkup.HEADINGS)))
         self.assertEqual(self.setup_item("host config")["status"], "ok")
         template = (ROOT / "skills/delegate/references/host-template.md").read_text()
-        self.assertEqual(checkup.HEADINGS, set(re.findall(r"^## (.+)$", template, re.M)) - {"Effort preference", "Delegation mode", "Routing", "Agents on this machine", "Quota probe", "Heavy jobs", "ZCode", "Machine rules", "Reviews"})
+        moved = {"Coordinators and reach", "Instruction check", "Review posting", "Delegate environment"}
+        self.assertEqual(checkup.HEADINGS - moved, set(re.findall(r"^## (.+)$", template, re.M)) - {"Effort preference", "ZCode", "Machine rules"})
         self.assertNotIn("ZCode", checkup.HEADINGS)  # host configs written before ZCode stay complete
         self.assertNotIn("Limits", checkup.HEADINGS)  # retired in 0.2.5: a host config without it is complete
         config.write_text("\n".join("## " + h for h in sorted(checkup.HEADINGS)) + "\n## Machine rules\n")
@@ -888,23 +889,18 @@ class CheckupTest(unittest.TestCase):
                       reason)
         self.assertNotIn("roles unset", reason)
 
-    def test_template_structure_and_instruction_consent(self):
+    def test_template_keeps_prose_sections_and_points_to_the_settings_file(self):
         template = (ROOT / "skills/delegate/references/host-template.md").read_text()
         headings = re.findall(r"^## (.+)$", template, re.M)
-        expected = ['Delegation mode', 'Routing', 'Agents on this machine', 'Delegate environment',
-                    'Review posting', 'Reviews', 'Quota probe', 'Machine rules', 'Heavy jobs',
-                    'Effort preference', 'Briefs folder', 'Coordinators and reach', 'Instruction check',
-                    'Dispatch marker', 'Claude Code', 'Codex', 'Antigravity', 'ZCode']
+        expected = ['Machine rules', 'Effort preference', 'Briefs folder', 'Dispatch marker',
+                    'Claude Code', 'Codex', 'Antigravity', 'ZCode']
         self.assertEqual(headings, expected)
         self.assertTrue(all('`' not in heading and len(heading) <= 60 for heading in headings))
-        config = template.replace('Instruction check: <on | off>', 'Instruction check: on')
-        self.assertTrue(checkup.instruction_consent(config))
-        route = template.split('## Instruction check\n', 1)[1].split('\n## ', 1)[0]
-        self.assertIn('only in canonical `## Assignment matrix`', route)
-        self.assertIn('This section replaces `## Route judgment` (0.3.2), which nothing reads', route)
-        self.assertFalse(checkup.instruction_consent(config.replace('## Instruction check\n', '## Route judgment\n')))
-        environment = template.split('## Delegate environment\n', 1)[1].split('\n## ', 1)[0]
-        self.assertIn('The `Delegate environment` section accepts only', environment)
+        self.assertIn('`settings.json` beside this file', template)
+        self.assertIn('A new install starts with this prose and no machine sections', template)
+        self.assertIn('keeps those sections in its own `host.md`', template)
+        self.assertNotIn('## Assignment matrix', template)
+        self.assertFalse(checkup.instruction_consent(template))
 
     def test_effective_settings_and_enforcement_limits(self):
         self.env.update(FNL_DELEGATION_MODE="auto", FNL_ROUTING="off")
