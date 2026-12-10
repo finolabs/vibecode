@@ -293,7 +293,7 @@ Its diff is the whole release, far past `PR size limit`, and reviewing it whole 
 
 ### I6. What the owner approves
 
-1. Turning the layer on for a repository (I7).
+1. Turning the layer on for a repository, through `/setup release` (I7).
 2. Each release branch and the units it carries, recorded in the release record before the first unit PR.
 3. Starting the test phase while a unit PR is still open.
 4. The disposition of each pre-existing failure.
@@ -302,9 +302,9 @@ Its diff is the whole release, far past `PR size limit`, and reviewing it whole 
 ### I7. Switch and surfaces
 
 - **Setting**: one key in the repository's approved project settings file, `.finolabs/vibecode/settings.json` (the file auto-merge's project scope uses, `docs/specs/auto-merge.md:32`): `"release_layer": "on"` or `"off"`; absent means off. Every script that reads it (`merge_check.py`, `ledger.py`, `proof_nudge.py`) reads it through `settings.py`, never `host.md` (owner rule, 10/12/2026: every script-read setting lives in settings.json). An unreadable or unapproved file reads as off, so a failure lands on part C as written.
-- **`setup`**: one question in `/setup reviews`, with a preview of the I3 deltas and of what stays (I3 "Unchanged everywhere", I5). The `setup` check (`skills/setup/references/check.md`) reports the value and any open release branch.
-- **`help`**: a page for the release layer, a line in `map.md`, and pointers from the `verify`, `review-gate`, `delegate` and `versioning` skill pages.
-- **`update`**: an `upgrades.json` note for the release that ships it: "may act: turn on the release layer with `/setup reviews`".
+- **`setup`**: a new project-scope feature, `/setup release`, in `skills/setup/references/features/release.md`, with one row in `skills/setup/references/menu.md`: `release` | project | release branch and test phase. Run from inside the repository, it asks one neutral on/off question under [interview.md](../../skills/setup/references/interview.md) (neutral Yes and No, none preselected or recommended; a default or timeout never counts as the yes), after a preview of the I3 deltas and of what stays (I3 "Unchanged everywhere", I5). Yes writes `"release_layer": "on"` and No writes `"off"` to the project settings file through `project_progress.py settings --set release_layer=on|off`, the writer auto-merge's project scope uses. The default stays off. The `setup` check (`skills/setup/references/check.md`) reports the value and any open release branch.
+- **`help`**: a page for the release layer that names `/setup release`, a line in `map.md` under the setup features, and pointers from the `verify`, `review-gate`, `delegate` and `versioning` skill pages.
+- **`update`**: an `upgrades.json` note for the release that ships it: "may act: turn on the release layer with `/setup release`".
 - **Rule text**: one paragraph after "One pull request per spec" in [CLAUDE.md](../../CLAUDE.md) "Reviews" and one clause in "Checks before committing", approved before the code's pull request leaves draft (C1 rule 8). Draft:
 
 > Release integration branch (owner decision, 10/12/2026; design in `docs/specs/review-scope.md` part I): when the repository's approved project settings record `"release_layer": "on"`, a release that carries two or more units collects them on one release branch `dev/vX.Y.Z` cut from `main`. Each unit follows "One pull request per spec" with the release branch as its base, except that its tasks and stories run no tests: the tests they write run once in the release's test phase, and `merge_check.py` reports a unit pull request's hosted checks as deferred and requires no local or merge-tree receipt for it. Review kinds, independence, rounds and exceptions are unchanged. The release pull request into `main` passes every gate in full, after a full suite green at its head and every deferred dispatch closed (enforcer: `merge_check.py`, `ledger.py`; the test phase is agent judgment, advisory).
