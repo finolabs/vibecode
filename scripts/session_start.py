@@ -297,7 +297,7 @@ def main():
         sys.dont_write_bytecode = True
         sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
         from mode import effective
-        routing = effective()["routing"]
+        routing = effective(keys=("routing",))["routing"]
     except Exception:
         pass  # an unavailable reader must keep the default reminder
     try:

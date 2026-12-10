@@ -165,6 +165,14 @@ class SnapshotConsentTest(unittest.TestCase):
         self.assertEqual(self.host.read_text().count('## Agent snapshot'), 1)
         self.assertIn('- Snapshot: off', self.host.read_text())
 
+    def test_snapshot_opt_in_from_settings(self):
+        from tests.settings_e2a_fixture import stored_settings
+        self.host.write_text("## Agent snapshot\n- Snapshot: off\n")
+        with stored_settings(self.root, agent_snapshot={"enabled": True}):
+            self.assertTrue(ap.enabled())
+            with mock.patch.dict(os.environ, {"FNL_AGENT_SNAPSHOT": "off"}):
+                self.assertFalse(ap.enabled())
+
     def test_unsafe_ambiguous_redirected_or_unresolved_consent_is_off(self):
         for body in ('```md\n## Agent snapshot\n- Snapshot: on\n```\n',
                      '## Agent snapshot\n- Snapshot: on\n## Agent snapshot\n- Snapshot: on\n',

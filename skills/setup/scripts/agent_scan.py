@@ -240,7 +240,7 @@ def main():
         if source == "invalid":
             raise ValueError("invalid data root")
         path = root / "host.md"
-        snap = settings.load(read_override=False)
+        snap = settings.load(canonical_only=True)
         if snap.source is None and snap.error is not None and not isinstance(snap.error, FileNotFoundError):
             raise snap.error
         text = snap.host()

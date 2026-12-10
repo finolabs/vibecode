@@ -27,7 +27,7 @@ def _snapshot(text):
     # Existing routing callers pass the host text they already read. Keep that
     # explicit input authoritative until those callers move to a snapshot.
     if text is None:
-        return settings.load(read_override=False)
+        return settings.load(canonical_only=True)
     snap = settings.Snapshot()
     snap.text = text
     return snap

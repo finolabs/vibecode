@@ -525,12 +525,13 @@ def check(raw, info=None, today=None):
 class Snapshot:
     """host.md text (or the read error), whether the install counts as converted, the settings data and states."""
 
-    def __init__(self):
-        self.text = None          # canonical host.md text, or None
+    def __init__(self, text=None):
+        self.text = text          # canonical host.md text, or None
         self.error = None         # the exception reading it raised, or None
         self.consent = False      # dr.consent_root() resolved
         self.override_text = ""   # ORCHESTRATION_HOST_CONFIG text (mode.py rules), "" when unset or unreadable
         self.override_separate = False
+        self.override_set = False
         self.converted = False    # computed by part 4.3; ignored in legacy-only mode
         self.coinciding = False   # E6: data root and repository project settings coincide
         self.source = None        # None (legacy), "settings", "missing", "invalid", "unsupported"
@@ -552,18 +553,15 @@ class Snapshot:
         return self.text or ""
 
 
-def _override_text():
-    """mode.py `host_text` at the baseline: a bounded regular Markdown file, no symlink in any component."""
-    explicit = os.environ.get("ORCHESTRATION_HOST_CONFIG")
-    if not explicit:
-        return "", False
-    path = Path(os.path.abspath(os.path.expanduser(explicit)))
-    separate = path != dr.data_root()[0] / "host.md"
-    if path.suffix.lower() != ".md" or any(
+def _mode_path_allowed(path):
+    return path.suffix.lower() == ".md" and not any(
         p.lower().startswith((".env", "credentials", "secrets")) or
         p.lower() in {".aws", ".ssh", ".gnupg"} for p in path.parts
-    ):
-        return "", separate
+    )
+
+
+def _mode_text(path):
+    """The bounded, no-follow Markdown view used by the non-consent legacy mode reader."""
     fd = os.open(path.anchor, os.O_RDONLY | os.O_DIRECTORY)
     try:
         for index, part in enumerate(path.parts[1:]):
@@ -575,9 +573,9 @@ def _override_text():
             fd = child
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_BYTES:
-            return "", separate
+            return ""
         data = os.read(fd, MAX_BYTES + 1)
-        return (data.decode("utf-8") if len(data) <= MAX_BYTES else ""), separate
+        return data.decode("utf-8") if len(data) <= MAX_BYTES else ""
     finally:
         os.close(fd)
 
@@ -600,7 +598,7 @@ def has_marker(text):
     return any(line == MARKER_HEADING for line in (text or "").splitlines())
 
 
-def load(today=None, *, read_override=True):
+def load(today=None, *, canonical_only=False):
     snap = Snapshot()
     try:
         snap.consent = dr.consent_root() is not None
@@ -610,11 +608,8 @@ def load(today=None, *, read_override=True):
         snap.text = dr.read_data("host.md", MAX_BYTES).decode("utf-8")
     except (OSError, ValueError, UnicodeError) as error:
         snap.error = error
-    if read_override:
-        try:
-            snap.override_text, snap.override_separate = _override_text()
-        except (OSError, UnicodeError, ValueError):
-            snap.override_text = ""
+    if canonical_only and LEGACY_ONLY and not _TEST_JSON_PATH:
+        return snap
     try:
         root = dr.data_root()[0]
         snap.coinciding = coinciding(root)
@@ -628,6 +623,22 @@ def load(today=None, *, read_override=True):
         snap.converted = present or has_marker(snap.text)
     except (OSError, ValueError):
         snap.converted = True  # any doubt counts as converted (part 4.3)
+    legacy = (LEGACY_ONLY and not _TEST_JSON_PATH) or not snap.converted
+    if not canonical_only:
+        # Only the non-consent mode view accepts the legacy Markdown override. Reuse the
+        # canonical bytes when possible, but preserve mode.py's less strict legacy file view.
+        try:
+            explicit = os.environ.get("ORCHESTRATION_HOST_CONFIG")
+            if explicit or legacy:
+                canonical = dr.data_root()[0] / "host.md"
+                path = Path(os.path.abspath(os.path.expanduser(explicit))) if explicit else canonical
+                snap.override_set = True
+                snap.override_separate = path != canonical
+                if (snap.override_separate or legacy) and _mode_path_allowed(path):
+                    snap.override_text = (snap.host() if path == canonical and snap.error is None
+                                          else _mode_text(path))
+        except (OSError, ValueError):
+            pass
     if LEGACY_ONLY and not _TEST_JSON_PATH:
         return snap  # legacy-only mode: the marker is computed and ignored, the file never opened
     if not snap.converted:
@@ -1422,7 +1433,7 @@ def _legacy_quota_section(text):
 # every opt-in and consent key is off and limits and modes take their defaults (part 5).
 
 def _snap(snap):
-    return snap if snap is not None else load()
+    return snap if snap is not None else load(canonical_only=True)
 
 
 def delegation_canonical(snap=None):
@@ -1446,14 +1457,16 @@ def delegation_canonical(snap=None):
 def delegation(snap=None, details=False, keys=None, gate_opt_in=False, environment=True):
     """mode.py `effective`: the effective values (with the separate-file override for the mode and the
     environment), from one snapshot, so the auto gate decides opt-in and mode together."""
-    snap = _snap(snap)
+    keys = tuple(DELEGATION_DEFAULTS if keys is None else keys)
+    if snap is None:
+        snap = load(canonical_only=gate_opt_in or "delegation_mode" not in keys)
     current, area = _area(snap, "delegation")
     canonical = snap.host() if snap.consent else ""
     if current == "settings" or current in ("missing", "invalid", "unsupported"):
         stored = delegation_canonical(snap)
     else:
         stored = None
-    values = {key: DELEGATION_DEFAULTS[key] for key in (DELEGATION_DEFAULTS if keys is None else keys)}
+    values = {key: DELEGATION_DEFAULTS[key] for key in keys}
     sources, overridden = {}, {}
     for key in values:
         heading, variable, allowed = DELEGATION_SETTINGS[key]
@@ -1461,7 +1474,7 @@ def delegation(snap=None, details=False, keys=None, gate_opt_in=False, environme
             file_raw = stored[key] if current == "settings" and key_in_area(area, key) else ""
         else:
             selected = canonical if (gate_opt_in or key in {"auto_gate", "routing"}) else \
-                (snap.override_text if os.environ.get("ORCHESTRATION_HOST_CONFIG") else snap.host())
+                (snap.override_text if snap.override_set else snap.host())
             file_raw = _delegation_raw(selected, heading)
         override = environment and variable in os.environ
         env_value = os.environ.get(variable, "")
@@ -1667,6 +1680,18 @@ def project_progress(snap=None):
         return _legacy_progress(snap.host())
     except ValueError:
         return None
+
+
+def project_progress_ambiguous(snap=None, *, legacy_text=None):
+    """Doctor's legacy section-boundary warning, independent of the runtime off switch."""
+    snap = _snap(snap)
+    if snap.source is not None:
+        return False
+    try:
+        _legacy_progress_section(snap.host() if legacy_text is None else legacy_text)
+    except ValueError:
+        return True
+    return False
 
 
 def compaction_stop(snap=None):

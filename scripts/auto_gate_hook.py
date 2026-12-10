@@ -187,10 +187,11 @@ def main():
 
         sys.dont_write_bytecode = True
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        from mode import effective
+        import settings
         from auto_gate import enabled, repository_key, claim_denial
 
-        if not enabled(effective):
+        snapshot = settings.load(canonical_only=True)
+        if not enabled(lambda **options: settings.delegation(snapshot, **options)):
             return 0
         key = repository_key(cwd)
         if key and claim_denial(key):

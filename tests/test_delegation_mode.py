@@ -47,6 +47,17 @@ class DelegationModeTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 
+    def test_effective_reads_values_from_settings(self):
+        from tests.settings_e2a_fixture import stored_settings
+        spec = importlib.util.spec_from_file_location("mode_settings_test", READER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.config.write_text("## Delegation mode\nmanual\n## Routing\non\n## Auto gate\noff\n")
+        with mock.patch.dict(os.environ, self.env, clear=True), stored_settings(
+                self.config.parent, delegation={"mode": "auto", "routing": "off", "auto_gate": "on"}):
+            self.assertEqual(module.effective(), {"delegation_mode": "auto", "routing": "off", "auto_gate": "on"})
+            self.assertEqual(module.effective(details=True)["routing"]["value"], "off")
+
     def test_show_sources_and_env_override(self):
         self.assertIn("source: default", self.mode_action("show"))
         self.config.write_text("## Delegation mode\nmanual\n## Routing\noff\n")
