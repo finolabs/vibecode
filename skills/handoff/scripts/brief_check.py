@@ -83,10 +83,33 @@ def tests_section(lines):
     return section
 
 
-def final_verify_ok(lines):
-    """The worker's last step runs verify_claim.py (docs/specs/worker-mode.md A3); level 0 needs none."""
-    section = tests_section(lines)
-    return any(line.strip() == 'Level: 0' for line in section) or any('verify_claim.py' in line for line in section)
+# The final step (docs/specs/worker-mode.md A3): a clause that runs verify_claim.py, with no negation before the mention.
+RUN_WORD = re.compile(r'\b(?:run|runs|python3?(?:\.[0-9]+)?)\b', re.I)
+NEGATION = re.compile(r"\b(?:not|never|no|don't|without|skip|instead)\b", re.I)
+CLAUSE = re.compile(r'[.;:,!?](?:\s|$)')
+
+
+def runs_verify(line, fenced):
+    """A line that runs verify_claim.py: a command in a fenced block, or a clause outside one that says to run it."""
+    text = line.replace('`', '')
+    at = text.find('verify_claim.py')
+    if at < 0:
+        return False
+    if fenced:
+        return not text.lstrip().startswith('#')
+    clause = CLAUSE.split(text[:at])[-1]
+    return RUN_WORD.search(clause) is not None and NEGATION.search(clause) is None
+
+
+def final_verify_ok(lines, raw):
+    """The worker's last step runs verify_claim.py (docs/specs/worker-mode.md A3); level 0 and a section that starts
+    with `None.` need none. `lines` are the visible lines, `raw` the same lines with fenced blocks kept."""
+    start = lines.index('## Tests to run') + 1
+    end = start + len(tests_section(lines))
+    first = next((line.strip() for line in raw[start:end] if line.strip()), '')
+    if first.startswith('None.') or any(line.strip() == 'Level: 0' for line in lines[start:end]):
+        return True
+    return any(runs_verify(raw[i], lines[i] != raw[i]) for i in range(start, end))
 
 
 def review_round_errors(lines):
@@ -137,7 +160,7 @@ def lint(text, filename=''):
     at = next((i for i, line in enumerate(lines, 1) if line == '## Constraints'), 1)
     errors.extend((rule, at) for rule, text in (('rule_1_worker', WORKER_RULE), ('rule_1_foreground', FOREGROUND_RULE))
                   if text not in flat)
-    lines = list(visible_lines(lines))
+    raw, lines = lines, list(visible_lines(lines))
     title = next((line for line in lines if HEADING.match(line)), '')
     rework = 'rework' in title.lower() or 'rework' in filename.lower()
     if rework:
@@ -154,7 +177,7 @@ def lint(text, filename=''):
     if '## Tests to run' in lines and not test_level_ok(lines):
         errors.append(('rule_7_test_level', lines.index('## Tests to run') + 1))
     advice_or_review = not rework and any(p.search(t) for p in (REVIEW, ADVICE) for t in (title, filename))
-    if '## Tests to run' in lines and not advice_or_review and not final_verify_ok(lines):
+    if '## Tests to run' in lines and not advice_or_review and not final_verify_ok(lines, raw):
         errors.append(('rule_8_final_verify', lines.index('## Tests to run') + 1))
     batch_line = next((i for i, line in enumerate(lines, 1) if line.rstrip() == 'Batch: mechanical'), None)
     if batch_line is not None:

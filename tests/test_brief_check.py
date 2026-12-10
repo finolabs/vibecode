@@ -209,6 +209,23 @@ class BriefCheckTest(unittest.TestCase):
         rework = brief_check.lint('# Rework round 1\n' + missing, 'brief.md')
         self.assertIn('rule_8_final_verify', [rule for rule, _ in rework])
 
+    def test_only_an_instruction_to_run_verify_claim_counts_as_the_final_step(self):
+        # Review round 1 of pull request 535: a negated or passing mention does not count, a fenced command does, and a
+        # section that starts with `None.` needs no final step.
+        missing = self.brief().replace(VERIFY_LINE, '')
+        for line, counts in (
+                ('Do not run `verify_claim.py`; the coordinator runs it.', False),
+                ('Never run verify_claim.py here.', False),
+                ('See verify_claim.py for details.', False),
+                ('```sh\npython3 -I checks/scripts/verify_claim.py --brief b.json\n```', True),
+                ('```sh\n# verify_claim.py comes later\n```', False),
+                ('Finally, run `verify_claim.py` once.', True)):
+            with self.subTest(line=line):
+                rules = [r for r, _ in brief_check.lint(missing.replace('Level: 1\n', 'Level: 1\n' + line + '\n'))]
+                self.assertEqual('rule_8_final_verify' in rules, not counts)
+        none = missing.replace('Level: 1\n', 'None. Do not run any test or verify_claim.py.\nLevel: 1\n')
+        self.assertNotIn('rule_8_final_verify', [r for r, _ in brief_check.lint(none)])
+
     def test_additional_secret_words_are_refused_without_echoing_values(self):
         for word in ('PASSWD', 'PASSPHRASE', 'SESSIONID', 'COOKIES'):
             text = self.brief() + '\n' + 'SERVICE_' + word + '=' + 'fixture' * 4
