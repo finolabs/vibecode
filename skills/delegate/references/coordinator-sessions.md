@@ -37,11 +37,11 @@ The app starts sessions only on a turn the user's own message began, never on on
 ## Briefs and acceptance
 
 - Each brief is self-contained: task IDs, the checkout, the files, what done looks like, test-first where `tasks.md` says so, the constraints from `AGENTS.md`, a time budget, and what to report (`handoff` has the template).
-- The coordinator verifies before marking `[X]`: it reads the diff and the test output itself (`checks`).
+- The coordinator verifies before marking `[X]`: it reads the diff and the test output itself (`verify`).
 
 ## Story gate
 
-Inside the unit's draft pull request, each user story passes only its own `checks` and fresh targeted tests before the next story starts; no review is requested or awaited per story, posted or internal (owner decision, 09/12/2026; advisory, agent judgment). Mark the pull request ready only when every task of the unit has landed on the integration branch (advisory, agent judgment); the reviews `review-gate` "Pull requests" requires run then, once, never on a draft (enforcer: `review_route.py` routes no review for a draft pull request). Fixes are new commits on the same branch. Reviews run in their own runs; `review-gate` covers dispositions, regression tests and re-review.
+Inside the unit's draft pull request, each user story passes only its own `verify` and fresh targeted tests before the next story starts; no review is requested or awaited per story, posted or internal (owner decision, 09/12/2026; advisory, agent judgment). Mark the pull request ready only when every task of the unit has landed on the integration branch (advisory, agent judgment); the reviews `review-gate` "Pull requests" requires run then, once, never on a draft (enforcer: `review_route.py` routes no review for a draft pull request). Fixes are new commits on the same branch. Reviews run in their own runs; `review-gate` covers dispositions, regression tests and re-review.
 
 ## Titles and archiving
 

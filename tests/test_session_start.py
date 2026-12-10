@@ -19,9 +19,9 @@ hook = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hook)
 
 # Reader failures and absent assignments have different fixed-word fallbacks.
-ROLES_UNKNOWN = ("Roles: code review unknown; security review unknown; navigator unknown; judge unknown; "
+ROLES_UNKNOWN = ("Roles: code review unknown; security review unknown; judge unknown; "
                  "posting claude unknown, codex unknown, antigravity unknown, zcode unknown\n")
-ROLES_DEFAULT = ("Roles: code review unassigned; security review unassigned; navigator unassigned; judge host; "
+ROLES_DEFAULT = ("Roles: code review unassigned; security review unassigned; judge host; "
                  "posting claude unverified, codex unverified, antigravity unverified, zcode unverified\n")
 SLOTS_DEFAULT = "Parallel slots: 3 free of 3 (claude 0 open, codex 0 open, antigravity 0 open, zcode 0 open; default)\n"
 STATE_BASELINE = ("\nPlugin state (local files; fixed words and counts only)\n"
@@ -378,7 +378,8 @@ class StateBlockTest(SyntheticStateTest):
                    "## Assignment matrix\n- Consent: yes (2026-11-09)\n- Judge: host\n"
                    "- codex: levels 1-5; roles code-review, security-review, navigator\n")
         self.assertFalse((self.root / "state" / "consent.json").exists())
-        self.assertIn("Roles: code review codex; security review codex; navigator codex; judge host; "
+        # The retired navigator role reads as advisor (0.4.0) and is named once on the line.
+        self.assertIn("Roles: code review codex; security review codex; judge host; navigator retired, read as advisor; "
                       "posting codex unverified\n", self.state())
 
     def test_invalid_root_grants_no_roles_from_an_existing_config(self):
@@ -391,7 +392,7 @@ class StateBlockTest(SyntheticStateTest):
     def test_invalid_role_values_are_unassigned_not_reader_failures(self):
         prefix = "## Agents on this machine\n| Codex | yes | x | x | x |\n## Agent roles\n"
         for value in ("other", "codex extra", "CODEX", "[codex]", HOSTILE):
-            for key in ("code review", "security review", "navigator", "judge"):
+            for key in ("code review", "security review", "judge"):
                 with self.subTest(key=key, value=value[:30]):
                     self.write("host.md", prefix + f"- {key}: {value}\n")
                     self.assertIn(ROLES_DEFAULT.replace(
@@ -419,8 +420,8 @@ class StateBlockTest(SyntheticStateTest):
                    "- codex: levels 1-5; roles code-review\n- claude: levels 1-5; roles security-review, navigator\n"
                    "## Review posting\n- codex: yes (checked 2026-01-01)\n"
                    "- claude: no (checked 2026-01-01)\n")
-        self.assertIn("Roles: code review codex; security review claude; navigator claude; judge host (jev retired); "
-                      "posting claude no, codex yes\n", self.state())
+        self.assertIn("Roles: code review codex; security review claude; judge host (jev retired); "
+                      "navigator retired, read as advisor; posting claude no, codex yes\n", self.state())
         original = (self.root / "host.md").read_bytes()
         self.state()
         self.assertEqual((self.root / "host.md").read_bytes(), original)
@@ -431,9 +432,9 @@ class StateBlockTest(SyntheticStateTest):
         self.write("host.md", base)
         self.assertNotIn("ui review", self.state())
         self.write("host.md", base + "- claude: levels 1-5; roles ui-review\n")
-        self.assertIn("navigator unassigned; judge host; ui review claude; posting", self.state())
+        self.assertIn("security review unassigned; judge host; ui review claude; posting", self.state())
         self.write("host.md", base + "- claude: levels 1-5; roles docs-review\n")
-        self.assertIn("navigator unassigned; judge host; docs review claude; posting", self.state())
+        self.assertIn("security review unassigned; judge host; docs review claude; posting", self.state())
 
     def test_assignment_matrix_states(self):
         legacy = ("## Agents on this machine\n| Claude Code | yes | x | x | x |\n| Codex | yes | x | x | x |\n"
@@ -444,7 +445,7 @@ class StateBlockTest(SyntheticStateTest):
         # Valid: the matrix alone decides, a role it leaves out stays unassigned, and the fixed line follows the roles.
         self.write("host.md", legacy + matrix)
         state = self.state()
-        self.assertIn("Roles: code review unassigned; security review codex; navigator claude; judge host; "
+        self.assertIn("Roles: code review unassigned; security review codex; judge host; navigator retired, read as advisor; "
                       "posting claude unverified, codex unverified\n" + line, state)
         self.assertLessEqual(len(line), 80)
         # Absent: the retired legacy section sets no role, the judge is host, and no assignments line prints.

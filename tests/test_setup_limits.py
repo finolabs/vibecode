@@ -69,7 +69,7 @@ EXTRA_APPROVALS = [
     ("Save the shown command to display and record conversation-space usage?", REFS / "context-reading.md"),
     ("Let <agent family> receive any named runtime settings when it starts?", REFS / "features" / "delegation.md"),
     ("Let <agent family> receive the value of <VARIABLE_NAME> when it starts?", REFS / "features" / "delegation.md"),
-    ("Save this list of checks for this repository?", REFS / "features" / "checks.md"),
+    ("Save this list of checks for this repository?", REFS / "features" / "verify.md"),
     ("Turn on the heavy-job gate, which stops a heavy command in Claude Code unless it runs through heavy_run.py?",
      REFS / "heavy-gate.md"),
 ]
@@ -77,7 +77,7 @@ PREREQUISITES = {
     "delegation": "the agent scan", "quota": "the agent scan", "roles": "the agent scan",
     "metrics": "the plugin's hooks installed", "project": "metrics consent",
     "afk": "nothing", "compaction": "nothing for the native threshold", "companions": "nothing",
-    "checks": "a git repository", "auto-merge": "nothing",
+    "verify": "a git repository", "auto-merge": "nothing",
 }
 
 
@@ -344,8 +344,8 @@ class EntryAndVocabularyTests(unittest.TestCase):
             self.assertIn(group, description)
         hint = meta["argument-hint"].strip('"')[1:-1]
         words = [part.strip() for part in hint.split("|")]
-        self.assertEqual(words, ["afk", "auto-merge", "checks", "companions", "compaction", "delegation", "metrics",
-                                 "project", "quota", "roles", "instructions", "doctor", "scan", "mode [args]"])
+        self.assertEqual(words, ["afk", "auto-merge", "companions", "compaction", "delegation", "metrics",
+                                 "project", "quota", "roles", "verify", "instructions", "doctor", "scan", "mode [args]"])
         self.assertEqual(sorted(words[:10]), sorted(path.stem for path in FEATURES))
         self.assertNotIn("add", hint.split())
         self.assertNotRegex(meta["description"], r"\badd\b|\bcheck\b")

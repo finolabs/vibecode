@@ -76,7 +76,7 @@ class SetupFeaturesTest(unittest.TestCase):
     def test_companions_decline_is_distinct_and_closed(self):
         self.assertEqual(set(sf.FEATURES),
                          {"delegation", "roles", "quota", "afk", "metrics", "compaction", "companions", "project",
-                          "checks", "auto-merge"})
+                          "verify", "auto-merge"})
         self.assertEqual(self.run_cli("decline", "companions", "--yes")[0], 0)
         self.assertEqual(self.run_cli("show")[1].strip(), "declined: companions")
         self.assertEqual(self.host.read_text(), "## Setup features\n\n- companions: declined\n\n")
@@ -90,6 +90,17 @@ class SetupFeaturesTest(unittest.TestCase):
                 self.assertEqual(self.run_cli("decline", name, "--yes")[0], 2)
                 self.assertIsNone(sf.parse("## Setup features\n- " + name + ": declined\n"))
         self.assertFalse(self.host.exists())
+
+    def test_legacy_checks_is_read_as_verify_and_rewritten_canonically(self):
+        # `checks` was renamed `verify` in 0.4.0: a stored line reads as verify; the CLI takes only the new name.
+        self.host.parent.mkdir(parents=True)
+        self.host.write_text("## Setup features\n- checks: declined\n\n")
+        self.assertEqual(sf.declined(), ["verify"])
+        self.assertEqual(self.run_cli("decline", "quota", "--yes")[0], 0)
+        saved = self.host.read_text()
+        self.assertIn("- verify: declined", saved)
+        self.assertNotIn("checks", saved)
+        self.assertEqual(self.run_cli("decline", "checks", "--yes")[0], 2)
 
     def test_legacy_review_tools_is_read_as_companions_and_rewritten_canonically(self):
         self.host.parent.mkdir(parents=True)

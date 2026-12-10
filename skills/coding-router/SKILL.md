@@ -51,7 +51,7 @@ Done when the depth and its reason are in the receipt, the command above has run
 These hold on every path:
 - A spec or plan asks the user the decisions the user can settle and records the answers as settled decisions with the date; only what the user cannot settle yet stays open, as [references/decisions.md](references/decisions.md) says. Enforcer: agent judgment, advisory.
 - A behavior change starts from a genuine red: a test or reproducer that fails for the reason the change addresses. The change is the smallest that turns it green (see "Proportion").
-- Invoke `checks` before you report work as done, fixed or passing, and before you accept a delegated run: run per criterion; it needs its receipt (enforcer: `ledger.py finish`). Advisory.
+- Invoke `verify` before you report work as done, fixed or passing, and before you accept a delegated run: run per criterion; it needs its receipt (enforcer: `ledger.py finish`). Advisory.
 - Every pull request needs a posted review of each kind its content needs before merge (`review-gate` "Pull requests" rule 7: code and security for code, docs alone for docs-only, UI beside them); `security-review-gate` runs in full when its triggers hit.
 - A change that touches user-facing UI (components, pages, templates, styles, design tokens, interface copy, app screens, slides, artifacts or data visualizations) also runs `ui-review-gate` beside the other reviews it needs, never instead of them. The UI reviewer opens images of the result and checks the source. `merge_check.py` requires it for UI files; other UI is agent judgment (`add=ui`).
 - Delegation follows the `delegate` skill. Apply its "Keep or hand off" before the first write: to two or more independent tasks with clear acceptance tests, even if you will do them all yourself, and in a coordinator-opened session to every task, even one alone or sent by message. Within one task, budget root and children before spawning: MIN has no implementation children (handing a whole task to another agent is a delegation, not a child); otherwise at most two lightweight children, one nesting level and one heavy job at a time, unless a stricter cap applies.
@@ -63,7 +63,17 @@ These hold on every path:
 
 Build what the acceptance criteria require at the stage the product is at now. Every changed hunk traces to an acceptance criterion; a hunk that does not is removed or justified. Set this limit in the brief and the plan, where it costs nothing, rather than after the work is written.
 - **Over-engineering** looks like: an abstraction with one use, options or flags nobody asked for, defensive checks for cases that cannot happen, a compatibility shim with no consumer, an extra layer, retries or fallbacks before a real failure, comments or documents longer than the code, and scale or performance work (optimizing, hardening, load tests) beyond the stage the product has reached. Three similar lines beat a premature abstraction.
-- Follow [references/proportion.md](references/proportion.md) for spikes, view mapping, effects and test scope, and run `checks` at checkpoints.
+- Follow [references/proportion.md](references/proportion.md) for spikes, view mapping, effects and test scope, and run `verify` at checkpoints.
+- What a coordinator does without asking, proposes and then waits on, hands off, or does not do: the coordinator action matrix in [references/coordinator-actions.md](references/coordinator-actions.md). It works inside the routing and authority rules and never replaces them (advisory, agent judgment).
+
+## Over signals
+
+Stop adding work on any of these signals (advisory, agent judgment):
+- **Thinking**: repeated planning, exploring or questions that produce no new evidence or decision; a plan that adds steps no criterion or required proof needs.
+- **Engineering**: hunks, hardening or docs that trace to no criterion; a review round spent fixing `### Deferrable` findings no one authorized; a follow-up proposed for a risk that was there before the change or is only theoretical; a task session that starts another session the router did not direct. A large diff is not a signal by itself.
+- **Testing**: redundant proof: tests above the level `verify` chose, a second test of the same boundary, or a rerun with no new question. Several cases that prove different boundaries, and the final scoped run, are not signals.
+
+Then run `/advisor goal` with the proportion question: given the goal, its acceptance criteria, the diff summary (`git diff --stat` against the base and the core files) and the plan or open follow-ups, is the next step needed for a criterion? It routes as any advisor run (another family, read-only, level 2 unless the work is higher) and costs one short run. The answer is `continue` (the work traces to a criterion), `narrow` (named hunks, tests or follow-ups to drop or defer) or `stop` (the goal is met; record what waits for a real failure). The user chooses, or afk "Decide" under a lease; never widen the work on the advisor's word alone. `review_route.py` prints one advisory line naming this check when a review stop or the round cap holds routing (enforcer for that line: the script; the check itself stays agent judgment). When a user story closes or before a release is cut, run `/advisor goal` against the story's or release's criteria too.
 
 ## Checkpoint: stop repeated local fixes
 

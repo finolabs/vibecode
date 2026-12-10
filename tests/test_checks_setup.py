@@ -786,7 +786,7 @@ class ProjectFileTest(unittest.TestCase):
                 self.assertIsNone(reader.receipt_status(code_, 'a' * 40, root=self.repo))
                 code, out, _ = self.cli('show', '--root', str(self.repo))
                 self.assertIn(CHANGED, out)
-                self.assertIn('/setup checks', out)
+                self.assertIn('/setup verify', out)
 
     def test_receipt_mode_lives_in_the_file(self):
         self.save('test=["make","test"]')
@@ -917,7 +917,7 @@ class HookTest(unittest.TestCase):
         self.git('-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.com', 'commit', '-qm', 'Start')
         self.hooks = Path(self.git('rev-parse', '--absolute-git-dir')).resolve() / 'hooks'
         self.hooks.mkdir(exist_ok=True)
-        self.script = base / 'plugin/skills/checks/scripts/checks.py'
+        self.script = base / 'plugin/skills/verify/scripts/checks.py'
         self.script.parent.mkdir(parents=True)
         self.script.write_text('# synthetic\n')
 
