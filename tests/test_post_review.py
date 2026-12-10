@@ -59,6 +59,15 @@ elif args[:2] == ["pr", "comment"]:
     if (root / "move-head").exists():
         (root / "head").write_text("f" * 40)
     print("https://github.com/sample-owner/sample-repository/pull/31#issuecomment-1")
+elif args[0] == "api" and len(args) == 4 and args[2:] == ["--jq", ".permission"]:
+    parts = args[1].split("/")
+    assert parts[:4] == ["repos", "sample-owner", "sample-repository", "collaborators"] and parts[5:] == ["permission"]
+    writers = (root / "writers").read_text().split() if (root / "writers").exists() else []
+    admins = (root / "admins").read_text().split() if (root / "admins").exists() else []
+    if parts[4] not in writers + admins:
+        print("gh: Not Found (HTTP 404)", file=sys.stderr)
+        sys.exit(1)
+    print("admin" if parts[4] in admins else "write")
 else:
     raise AssertionError("forbidden gh argv")
 ''')
@@ -371,6 +380,79 @@ else:
         (self.base / "move-head").touch()
         self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (1, "cannot-post: other\n"))
         self.assertEqual(sum(c[:2] == ["pr", "comment"] for c in self.calls()), 1)
+
+    def earlier(self, body, who="sample-writer", cid=900):
+        """Seed one earlier pull request comment, as `gh pr view` returns it."""
+        path = self.base / "comments.json"
+        comments = json.loads(path.read_text()) if path.exists() else []
+        comments.append(dict(body=body, author=dict(login=who), includesCreatedEdit=False,
+                             createdAt=f"2026-12-01T01:{len(comments):02d}:00Z",
+                             url=f"https://github.com/sample-owner/sample-repository/pull/31#issuecomment-{cid}"))
+        path.write_text(json.dumps(comments))
+        (self.base / "writers").write_text("sample-writer")
+
+    def refused(self, body):
+        self.body.write_text(body)
+        code, output, error = self.main(["31", "--body-file", str(self.body)])
+        self.assertEqual((code, output), (2, ""))
+        self.assertTrue(error.startswith("refused: "), error)
+        self.assertFalse(any(c[:2] == ["pr", "comment"] for c in self.calls()))
+        return error
+
+    def test_report_structure_is_refused_before_gh(self):
+        rework = MARKER.replace("APPROVE", "REWORK") + "\nReviewer: codex\n"
+        for body in (rework + "### Blocking findings\n- B1: zq-finding\n",
+                     rework + "<!-- fnl-review-blocking 2 -->\n### Blocking findings\n- B1: zq-finding\n",
+                     rework + "<!-- fnl-review-blocking 2 -->\n### Blocking findings\n- B1: zq-finding\n- B1: y\n",
+                     BODY + "<!-- fnl-review-blocking 1 -->\n",
+                     BODY + "### Blocking findings\n- B1: zq-finding\n"):
+            with self.subTest(body=body):
+                self.assertNotIn("zq-finding", self.refused(body))
+        self.assertEqual(self.calls(), [])
+        self.body.write_text(rework + "<!-- fnl-review-blocking 2 -->\n### Blocking findings\n- B1: zq-finding\n- B2: y\n")
+        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
+
+    def test_rulings_must_be_exactly_the_open_ids(self):
+        old = "f" * 40
+        self.earlier(f"<!-- fnl-review kind=code head={old} verdict=REWORK -->\nReviewer: codex\n"
+                     "<!-- fnl-review-blocking 2 -->\n### Blocking findings\n- B1: a\n- B2: b\n")
+        self.earlier(f"<!-- fnl-review kind=code head={old} verdict=REWORK -->\nReviewer: codex\n"
+                     "<!-- fnl-review-blocking 1 -->\n### Blocking findings\n- B1: a\n", who="stranger", cid=901)
+
+        def body(*ids, verdict="fixed"):
+            return BODY + "### Earlier findings\n" + "".join(f"- {i}: {verdict}; High; blocking; seen\n" for i in ids)
+        for wrong in (body("900#B1"), body("900#B1", "900#B1", "900#B2"), body("900#B1", "900#B2", "900#B3"),
+                      body("900#B1", "901#B1"), body("900#B1", "900#B2", "901#B1"), BODY,
+                      body("900#B1", "900#B2").replace("blocking; seen", "later; seen"),
+                      body("900#B1", "900#B2", verdict="does not hold")):
+            with self.subTest(body=wrong):
+                self.refused(wrong)
+        self.body.write_text(body("900#B1", "900#B2"))
+        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
+        self.assertTrue(all(c[0] != "api" or c[1].endswith(("/sample-writer/permission", "/stranger/permission"))
+                            for c in self.calls()))
+
+    def test_an_unreconciled_legacy_report_refuses_every_report(self):
+        self.earlier(f"<!-- fnl-review kind=code head={HEAD} verdict=REWORK -->\nold free-form report\n")
+        self.assertIn("reconcile", self.refused(BODY))
+        ruled = BODY + "### Earlier findings\n- 900#B1: does not hold; Low; deferrable; same head\n"
+        # Security review B2 of PR 530: a writer's enumeration is not the owner's; only the admin role reconciles.
+        self.earlier("<!-- fnl-review-reconcile source=900 blocking=1 -->\n- B1: the old finding\n", cid=902)
+        self.assertIn("reconcile", self.refused(ruled))
+        (self.base / "admins").write_text("sample-admin")
+        self.earlier("<!-- fnl-review-reconcile source=900 blocking=1 -->\n- B1: the old finding\n",
+                     who="sample-admin", cid=903)
+        self.body.write_text(ruled)
+        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
+
+    def test_an_approve_that_leaves_an_earlier_finding_blocking_is_refused(self):
+        # Security review B1 of PR 530.
+        self.earlier(f"<!-- fnl-review kind=code head={HEAD} verdict=REWORK -->\nReviewer: codex\n"
+                     "<!-- fnl-review-blocking 1 -->\n### Blocking findings\n- B1: a finding\n")
+        for verdict in ("not fixed", "partly fixed"):
+            with self.subTest(verdict=verdict):
+                error = self.refused(BODY + f"### Earlier findings\n- 900#B1: {verdict}; High; blocking; seen\n")
+                self.assertIn("leaves an earlier finding", error)
 
     def test_same_login_relay_and_missing_edit_evidence_do_not_verify(self):
         for body, edited in ((MARKER + "\nRelayed by coordinator; reviewer: codex; approval: record\n", False), (BODY, None)):
