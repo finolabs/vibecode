@@ -10,7 +10,8 @@ Typed by the user only.
 
 ## Tips
 
-- Usage events and the four dashboard panes for model x effort, quota per dispatch, merge outcomes and heavy jobs require consent in `/setup metrics`. `FNL_METRICS=off` turns them off; `FNL_STATE_DIR` suppresses new command events. Dispatch effort and available quota readings are local ledger fields.
+- Usage events and the dashboard panes for model x effort, quota per dispatch, merge outcomes, throughput and heavy jobs require consent in `/setup metrics`. `FNL_METRICS=off` turns them off; `FNL_STATE_DIR` suppresses new command events. Dispatch effort and available quota readings are local ledger fields.
+- Overview compares first recorded review-to-merge with latest approval-to-merge. Its throughput pane compares measured waits and rounds for matched cohorts in two calendar windows. Missing measurements read unknown. Review/rework tokens, where complete, exclude other development spend and are separate from estimated loading cost and quota.
 - Leave the page open: while its tab is visible it reloads its data every 5 seconds.
 - Run it inside a repository to add that repository to the page by name.
 - `purge` asks before deleting usage events and heavy-job tickets, and reports any unfinished cleanup. Stopping the recording is a separate question.

@@ -128,6 +128,22 @@ class MergeCheckTest(unittest.TestCase):
     def test_a_branch_behind_its_base_blocks(self):
         self.assertBlocked(pr(merge_state="BEHIND"), "merge state: BEHIND")
 
+    def test_behind_explains_and_points_to_the_doctor_without_claiming_strictness(self):
+        ok, lines = run(pr(merge_state="BEHIND"))
+        self.assertFalse(ok, lines)
+        notes = [line for line in lines if line.startswith("note  BEHIND")]
+        self.assertEqual(len(notes), 1, lines)
+        self.assertIn("uptodate_doctor.py", notes[0])
+        self.assertIn("does not prove a strict", notes[0])
+        self.assertEqual(mc.gate_reasons(lines), ["merge-state"])
+        self.assertFalse(any(line.startswith("note  BEHIND") for line in run(pr(merge_state="DIRTY"))[1]))
+
+    def test_behind_observation_uses_only_the_supplied_merge_state(self):
+        with patch.object(mc, "gh", side_effect=AssertionError("unexpected network call")):
+            for state, expected in (("BEHIND", True), ("CLEAN", False), ("UNKNOWN", None), (None, None)):
+                self.assertIs(mc.behind_observation(pr(merge_state=state)), expected)
+            self.assertFalse(run(pr(merge_state="BEHIND"))[0])
+
     def test_a_closed_pull_request_is_unknown(self):
         data = pr()
         data["state"] = "MERGED"

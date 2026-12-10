@@ -19,6 +19,8 @@ Four panes answer how the practice spends effort, quota and review time. Each ke
 
 All four blocks are built only with metrics consent and `FNL_METRICS` not `off`, checked at every rebuild before any of them is built. Without it each is null with the consent reason, whatever events or ledger lines are retained, and a refresh started after `consent --revoke` returned holds none of them; a refresh already past that check may still publish them once. Merges count once per repository code and pull request (the earliest retained `merge` event), so a retried record counts nowhere; they are counted within retention. When a table's block dropped rows (more than 80 scorecard or 40 quota rows), its caption says how many; the ledger's `summary --scorecard` or `--quota` lists them all.
 
+- **Review and merge throughput** (Overview, after the merge and quota band): same-repository, review-kind and requested-level cohorts in equal earlier and later windows. Each side shows merged PRs, measured coverage and p50/p90 for waits and rounds. The merge gate also shows first recorded review-to-merge beside latest approval-to-merge. Throughput uses retained events and existing routing pick metadata. Its signal details mark missing evidence unknown. Only complete attributable review/rework usage can yield tokens per merged PR, not all development spend. The separate load-cost figure is an estimate. No causal conclusion follows from the two windows (advisory interpretation).
+
 The delegation table reports each group's run count and first-pass acceptance. Groups with fewer than five runs are too small to judge; for five or more, first-pass acceptance below 60% warrants attention.
 
 ## Project pane

@@ -31,7 +31,7 @@ Use every heading that applies and write "none" where one is empty. Use `## Disp
 - [ ] [Checkable criterion]
 
 ## Dispositions
-[Rework only. Give each finding one disposition. List Fix now (at most the Fix-now cap, default five), Defer (name the task or follow-up), and Reject (give a reason).]
+[Rework only. Give each finding one disposition. List Fix now (at most the Fix-now cap, default five), Defer (name the task or follow-up), and Reject (give a reason). A `cross-cutting` finding's disposition links its local work item (`review-gate` "Findings").]
 
 ## Tests to run
 Level: 1

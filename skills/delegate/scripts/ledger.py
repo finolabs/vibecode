@@ -237,7 +237,7 @@ def row_key(pick_kind, ledger_kind, shape):
     return PICK_ROWS.get(pick_kind)
 
 
-def resolver_fields(args, pick_kind, runner, text, source, repo=None):
+def resolver_fields(args, pick_kind, runner, text, source, repo=None, selected=None):
     """(fields, stored model) from the resolver (docs/specs/decision-matrix.md part G2): the row key, the shape, the
     rank of (install, model, effort) in the row's configured list (`decision_matrix.py rank`), the quota family and
     the family of the requested model (part E8); a gateway install's id is stored as its opaque key (part E9). The
@@ -261,7 +261,8 @@ def resolver_fields(args, pick_kind, runner, text, source, repo=None):
         ctx = dm.Context(text, source.data, source.state, args.coordinator)
         if repo is not None and source.state == "matrix":
             ctx.override, _ = dm.read_override(repo, source.data, text)
-        position, _ = dm.rank_of(ctx, source, row, args.level, runner, model, args.effort or "")
+        # A review borrowed from the nearest approved level ranks at the level it selected.
+        position, _ = dm.rank_of(ctx, source, row, selected or args.level, runner, model, args.effort or "")
         fields.update(row=row, row_rank=position)
     return fields, opaque_model(runner, model) if gateway else model
 
@@ -281,6 +282,7 @@ def repository_name(value):
 def review_pick(args, family, runner, text, source, repo=None):
     """Resolve the requested review first, then rank the install for its effective kind, every step on the one
     resolver source the standalone router reads (`text`, `source`)."""
+    from functools import cache
     import decision_matrix as dm
     import review_route
     import route_pick
@@ -291,36 +293,54 @@ def review_pick(args, family, runner, text, source, repo=None):
     # --author-model ranks the author family whose model id it is; another author family's rank stays unknown.
     ranks = {author: (rank, True) for author in authors
              if (rank := review_route.model_rank(author, args.author_model))}
-    # The router's one answer for this dispatcher: the family and the kind whose route it took (code review B1 of
-    # PR 529); nothing below derives them again, and the pick below resolves that kind for the same dispatcher.
-    answer = {}
-    excluded = [author for author in authors if author != family]
-    if len(authors) == 1:
-        excluded = excluded[0] if excluded else None
+    open_runs = cache(dm.ledger_counts)  # One pool-load snapshot for the route and the pick.
     if args.exception is not None:
         # An owner exception replaces the route for its kind, head and family only (docs/specs/review-scope.md D1).
         exception_check(args, family, requested)
+        excluded = [author for author in authors if author != family]
+        if len(authors) == 1:
+            excluded = excluded[0] if excluded else None
         return route_pick.pick(text, None, args.level, author=excluded, quota_lines=lines, dispatcher=args.coordinator,
                                kind=requested + "-review", retry=args.retry, author_model=args.author_model,
-                               configured=configured, source=source, open_runs=dm.ledger_counts, repo=repo)
-    rows = review_route.route(authors, text, lines, kinds=kinds, level=args.level, ranks=ranks,
-                              dispatcher=args.coordinator, configured=configured, source=source,
-                              open_runs=dm.ledger_counts, answer=answer)
-    row = rows[-1]
-    if requested == "both" and not all(r[2].endswith("-one-run-two-comments") for r in rows):
+                               configured=configured, source=source, open_runs=open_runs, repo=repo), None
+    if source.state == "matrix" and args.retry:
+        sys.exit("ledger: refused: " + route_pick.RETRY_FROM)
+    # The router's one answer for this dispatcher: the family, the kind whose route it took and the level it selected
+    # (code review B1 of PR 529; review-merge-throughput.md B); nothing below derives them again, and the pick below
+    # resolves that kind at that level for the same dispatcher.
+    answer = {}
+    rows = review_route.resolve_reviews(authors, text, lines, kinds=kinds, level=args.level, ranks=ranks,
+                                        dispatcher=args.coordinator, configured=configured, source=source,
+                                        open_runs=open_runs, answer=answer, retry=args.retry)
+    assignment = rows[-1]
+    if requested == "both" and not all(row.combined for row in rows):
         sys.exit("ledger: refused: code and security need separate review dispatches")
-    if row[0] != family:
-        sys.exit(f"ledger: refused: review_route.py assigned this review to {row[0]}")
-    if len(row) > 3 and (runner, args.model) != row[3:5]:
-        sys.exit("ledger: refused: install or model differs from the assigned higher-model review")
+    if assignment.family != family:
+        sys.exit(f"ledger: refused: review_route.py assigned this review to {assignment.family}")
     kind = answer["effective"][kinds[-1]] + "-review"
     if args.pick_kind and args.pick_kind != kind:
         sys.exit(f"ledger: refused: the routed pick kind is {kind}")
-    # The review router alone can authorize an author's own family.
-    return route_pick.pick(text, None, args.level, author=excluded, quota_lines=lines, dispatcher=args.coordinator,
-                           kind=kind, retry=args.retry, author_model=args.author_model, configured=configured,
-                           source=source, open_runs=dm.ledger_counts, repo=repo, retry_from=args.retry_from)
-
+    if (args.selected_level or args.level) != assignment.selected:
+        sys.exit("ledger: refused: use the current --selected-level from review_route.py")
+    if assignment.run:
+        if (runner, args.model) != (assignment.run.agent, assignment.run.model):
+            which = "higher-model " if assignment.reason == "assigned-higher-model" else ""
+            sys.exit(f"ledger: refused: install or model differs from the assigned {which}review")
+        if args.effort is not None and args.effort != assignment.run.effort:
+            sys.exit(f"ledger: refused: effort not listed for {runner}")
+        args.effort = assignment.run.effort
+    # Only the review router can authorize an author's own family. An independent cell keeps every author excluded;
+    # the resolver has already checked the exact selected entry.
+    excluded = list(authors) if assignment.cell else [author for author in authors if author != family]
+    if len(authors) == 1:
+        excluded = excluded[0] if excluded else None
+    result = route_pick.pick(text, None, assignment.selected, author=excluded, quota_lines=lines,
+                             dispatcher=args.coordinator, kind=kind, retry=args.retry, author_model=args.author_model,
+                             configured=configured, source=source, open_runs=open_runs, repo=repo,
+                             retry_from=args.retry_from, independent=assignment.borrowed)
+    if assignment.cell:
+        result = route_pick.review_result(assignment, result)
+    return result, assignment
 
 def answer_entry(args, result, runner):
     """(the entry of the resolver's one answer this start dispatches, None) or (None, refusal), in a confirmed matrix
@@ -388,6 +408,8 @@ def pick_fields(args):
             sys.exit("ledger: refused: --work-type does not apply to reviews")
         if not args.review_kind:
             sys.exit("ledger: refused: a review requires --review-kind (code, security, docs, ui or both)")
+    elif args.selected_level is not None:
+        sys.exit("ledger: refused: --selected-level requires --kind review")
     elif args.review_kind:
         sys.exit("ledger: refused: --review-kind requires --kind review")
     family = "claude" if args.agent in ("claude-session", "subagent") else args.agent
@@ -402,7 +424,7 @@ def pick_fields(args):
     routed = "committee" if args.kind == "committee" and kind == "advisor" else kind
     if args.seat is not None and routed != "committee":
         sys.exit("ledger: refused: --seat applies to committee starts only")
-    first = None
+    first = selected = None
     try:
         import decision_matrix as dm
         import route_pick
@@ -411,8 +433,14 @@ def pick_fields(args):
         source = dm.load_source(text)
         repo = route_pick.repository(args.checkout)
         if args.kind == "review":
-            result = review_pick(args, family, runner, text, source, repo)
+            result, assignment = review_pick(args, family, runner, text, source, repo)
             query.update(kind=result.kind, review_kind=args.review_kind)
+            if assignment is not None:
+                selected = assignment.selected
+                query.update(requested_level=args.level, selected_level=selected, nearest_level=assignment.borrowed,
+                             route_reason=assignment.reason)
+                if assignment.run:
+                    query["selected_effort"] = assignment.run.effort
         else:
             authors = author if len(args.author) == 1 else args.author or None
             lines, configured = route_pick.routing_evidence(text)
@@ -447,7 +475,7 @@ def pick_fields(args):
         sys.exit(f"ledger: refused: install belongs to a different agent family; route: {first}")
     fields["pick_query"] = query
     try:
-        found, stored = resolver_fields(args, query["kind"], runner, text, source, repo)
+        found, stored = resolver_fields(args, query["kind"], runner, text, source, repo, selected=selected)
     except Exception:
         sys.exit(f"ledger: refused: decision matrix query failed; route: {first}")
     fields.update(found)
@@ -2389,6 +2417,8 @@ def build_parser():
     s.add_argument("--install", type=install_name, help="install compared with the matrix in place of --agent")
     s.add_argument("--work-type", choices=WORK_TYPES)
     s.add_argument("--level", required=True, type=int, choices=range(1, 6), help="numeric level of the grade, 1 to 5")
+    s.add_argument("--selected-level", type=int, choices=range(1, 6),
+                   help="check the review router's selected level against the current assignment")
     s.add_argument("--pick-kind", choices=PICK_KINDS,
                    help="the route_pick.py --kind this dispatch was routed with; default implement for --kind implement, "
                         "advisor for advise and committee, code-review for review")

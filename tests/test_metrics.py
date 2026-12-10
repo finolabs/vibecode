@@ -295,6 +295,29 @@ class MetricsTest(unittest.TestCase):
             self.assert_event_validation("merge", dict(pr=31, via=via), via != "foreign")
         self.assert_event_validation("merge", dict(pr=True, via="auto"), False)
 
+    def test_throughput_observations_are_optional_bounded_and_paired(self):
+        gate = self.COMMAND_CASES[0][1]
+        good = dict(splits={"code": 0, "security": 2}, receipt_proof="head", budget_state="stale", budget_s=0,
+                    strict_base="disabled", behind=False)
+        self.assert_event_validation("merge_gate", {**gate, **good}, True)
+        for changes in (dict(splits={"code": 21}), dict(splits={"other": 1}), dict(splits={}), dict(receipt_proof="unknown"),
+                        dict(budget_state="error"), dict(budget_s=True), dict(strict_base="partial"), dict(behind=0),
+                        dict(finding="unlisted")):
+            self.assert_event_validation("merge_gate", {**gate, **good, **changes}, False)
+        for field in ("budget_state", "budget_s"):
+            self.assert_event_validation("merge_gate", {**gate, **{k: v for k, v in good.items() if k != field}}, False)
+        self.assert_event_validation("heavy_job", dict(self.COMMAND_CASES[2][1], pr=31), True)
+        self.assert_event_validation("heavy_job", dict(self.GATE, pr=31), False)
+        self.assert_event_validation("merge", dict(self.COMMAND_CASES[1][1], review_attempts=0), False)
+        review = dict(kind="code", verdict="REWORK", pr=31, slot_wait_s=0, slot_wait_cause="none",
+                      review_attempt=1, review_tokens=0)
+        self.assertTrue(m.valid_event(m.build_event("review", SID, "12345678", review)))
+        for changes in (dict(slot_wait_cause="other"), dict(slot_wait_s=-1), dict(review_tokens=True),
+                        dict(review_tokens=100_000_001), dict(review_attempt=0)):
+            self.assert_both_paths_refuse("review", SID, "12345678", {**review, **changes})
+        for field in ("slot_wait_s", "slot_wait_cause", "review_attempt"):
+            self.assert_both_paths_refuse("review", SID, "12345678", {k: v for k, v in review.items() if k != field})
+
     def test_heavy_job_checks_outcome_result_and_wait_pairs(self):
         cases = (
             ("ran", ("ok", "failed", "stopped", "start-failed"), "memory", 1, 0),
@@ -487,6 +510,19 @@ class MetricsTest(unittest.TestCase):
         self.gate()
         self.assertFalse(path.exists())
         self.assertFalse(override.exists())
+
+    def test_throughput_observations_write_nothing_without_consent_or_when_off(self):
+        gate = dict(self.COMMAND_CASES[0][1], receipt_proof="none", budget_state="checked", budget_s=2)
+        review = dict(kind="code", verdict="REWORK", pr=31, slot_wait_s=12, slot_wait_cause="family-cap")
+        # Use only the fixture account and a synthetic environment.
+        with mock.patch.object(os, "environ", {}):
+            self.assertFalse(m.record_command("merge_gate", self.repo, **gate))
+            self.assertFalse(m.record("review", SID, self.repo, **review))
+            m.write_consent(90)
+            with mock.patch.dict(os.environ, {"FNL_METRICS": "off"}):
+                self.assertFalse(m.record_command("merge_gate", self.repo, **gate))
+                self.assertFalse(m.record("review", SID, self.repo, **review))
+        self.assertEqual(list(self.dir.glob("events-*.jsonl")), [])
 
     def test_command_writes_off_is_the_one_rule(self):
         for env, off in (({}, False), ({"FNL_METRICS": "on"}, False), ({"FNL_METRICS": ""}, False),

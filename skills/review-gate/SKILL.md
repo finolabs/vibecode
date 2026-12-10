@@ -50,7 +50,7 @@ Defects outside both rings are follow-ups under `### Deferrable`. A diff over ab
 5. Send fixes back for **re-review** until no blocking finding remains.
 
 **Blocking (advisory, agent judgment).** A finding blocks only if it breaks an acceptance criterion, a constitution principle or a scoped rule (`CLAUDE.md`, `AGENTS.md` or other scoped instructions), or is a regression. Security CRITICAL, HIGH and NEEDS-VALIDATION findings always block.
-Before reviewing or writing a review or rework brief, read [convergence.md](references/convergence.md) for Deferrable findings, the later-round threshold, dispositions and rework limits.
+Before reviewing or writing a review or rework brief, read [convergence.md](references/convergence.md) for Deferrable findings, the later-round threshold, dispositions and rework limits. For a finding labelled `cross-cutting`, read "Cross-cutting findings" in [rework.md](references/rework.md) (advisory, agent judgment).
 
 ## Pull requests
 

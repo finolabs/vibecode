@@ -364,7 +364,7 @@ Off until you say yes in `/setup metrics`, where you also pick how long events a
 | Antigravity | the same as Codex; its hook is not part of the plugin, and setup adds it to your own `~/.gemini/config/hooks.json` only after a clear yes (`refresh.py antigravity-hook`, with a backup; `--remove` takes it out) |
 | Every host | merge-check outcomes, merges and heavy jobs, written by `merge_check.py`, `auto_merge.py` and `heavy_run.py` themselves, not by a hook; they stay out of the session counts |
 
-Hook and command events are best effort. Dispatch effort and available quota snapshots are local ledger fields. The four new dashboard panes require metrics consent, checked on each rebuild. Stop recording with `FNL_METRICS=off` or ask `status` to withdraw consent; it asks you first, then runs `refresh.py consent --revoke --yes`; delete what was recorded with `status purge`.
+Hook and command events are best effort. Dispatch effort and available quota snapshots are local ledger fields. The dashboard's effort, quota, merge, throughput and heavy-job views require metrics consent, checked on each rebuild. Throughput shows first recorded review-to-merge beside approval-to-merge and compares measured waits and rounds across matched PR cohorts. Incomplete review/rework usage stays unknown and loading-cost estimates stay separate. Stop recording with `FNL_METRICS=off` or ask `status` to withdraw consent; it asks you first, then runs `refresh.py consent --revoke --yes`; delete what was recorded with `status purge`.
 
 ## Update check
 

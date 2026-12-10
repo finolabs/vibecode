@@ -1689,6 +1689,84 @@ class DashboardMetricsTest(unittest.TestCase):
         self.assertEqual(self.m.merge_gate_metrics(events, s)["rounds"], dict(n=3, p50=2, p90=7))
         self.assertEqual(self.m.merge_gate_metrics([legacy], s)["rounds"], dict(n=0, p50=None, p90=None))
 
+    def test_first_recorded_review_and_latest_approval_have_different_waits(self):
+        s = self.start
+        events = [self.review(s, 31, "REWORK"), self.review(s, 31, "APPROVE", minute=15),
+                  self.review(s, 31, "APPROVE", minute=25, repo=Y), self.merge(s, 31, "auto")]
+        block = self.m.merge_gate_metrics(events, s)
+        self.assertEqual(block["first_review_to_merge"], dict(n=1, p50_min=30, p90_min=30))
+        self.assertEqual(block["approve_to_merge"], dict(n=1, p50_min=15, p90_min=15))
+
+    def test_throughput_counts_merges_and_split_dispositions_once(self):
+        s = self.start
+        gate = dict(self.gate(s, 31, True, minute=5), splits={"code": 2, "security": 0}, rounds=3,
+                    receipt_proof="merge-tree", budget_state="passed", budget_s=4, strict_base="strict", behind=False)
+        events = [gate, gate, dict(gate, ts=self.ts(s, minute=8)), self.merge(s, 31, "owner"),
+                  self.merge(s, 31, "auto", minute=40), self.merge(s, 31, "auto", repo=Y),
+                  dict(self.job(s, "ran", "ok", wait=12, run=3, last="load"), pr=31),
+                  self.job(s, "ran", "ok", wait=100, run=3, last="load")]
+        block = self.m.throughput_metrics(events, {}, s, self.today)
+        self.assertEqual(block["n"], 2)
+        split = block["splits"]["code"]
+        self.assertEqual((split["counts"]["n"], split["counts"]["p50"], split["rounds"]["p90"]), (1, 2, 3))
+        self.assertEqual(block["splits"]["security"]["counts"], dict(n=1, p50=0, p90=0))
+        obs = block["observations"]
+        self.assertEqual(obs["heavy_wait"], dict(n=1, p50=12, p90=12))
+        self.assertEqual(obs["heavy_outcome"], {"ran": 1})
+        self.assertEqual(obs["receipt_proof"], {"merge-tree": 1})
+        self.assertEqual(obs["budget_state"], {"passed": 1})
+        self.assertEqual(obs["budget_time"]["p90"], 4)
+        self.assertEqual(obs["strict_base"], {"strict": 1})
+        self.assertEqual(obs["behind"], {"not behind": 1})
+
+    def test_mixed_hosts_leave_partial_or_unattributed_review_rework_tokens_unknown(self):
+        s = self.start
+        events = []
+        for pr in (1, 2, 3, 4):
+            events.append(dict(self.merge(s, pr, "owner"), review_attempts=2))
+            for attempt, host in enumerate(("claude", "codex"), 1):
+                sid = f"{pr}-{host}"
+                events.append(dict(ts=self.ts(s, hour=11), repo=X, event="session_start", sid=sid,
+                                   host=host, source="startup", dispatch=None))
+                row = dict(self.review(s, pr, "REWORK" if attempt == 1 else "APPROVE", minute=attempt),
+                           sid=sid, review_attempt=attempt, review_tokens=100 * attempt)
+                if pr == 2 and attempt == 2:
+                    row.pop("review_tokens")
+                if pr == 3 and attempt == 2:
+                    row.pop("review_attempt")
+                    row.pop("review_tokens")
+                if pr == 4 and attempt == 2:
+                    events.append(dict(row, review_tokens=300))  # contradictory reports of the same attempt
+                events.extend((row, row))
+        block = self.m.throughput_metrics(events, {}, s, self.today)
+        self.assertEqual(block["tokens"], dict(n=1, p50=300, p90=300))
+        self.assertEqual(block["n"], 4)
+
+    def test_matched_cohorts_show_lower_slot_waits_without_claiming_token_savings(self):
+        s = self.start
+        starts, events = {}, []
+        for day, pr, repo, wait, pick in ((s, 1, X, 60, True), (s, 2, X, 90, False),
+                                          (self.today, 3, X, 10, True), (self.today, 4, Y, 8, True)):
+            sid = f"s{pr}"
+            dispatch = f"d{pr}"
+            starts[dispatch] = dict(kind="review", pick_query=dict(level=2, **(
+                dict(requested_level=2, selected_level=3, nearest_level=True) if pick else {})))
+            events.extend([dict(ts=self.ts(day, hour=11), sid=sid, repo=repo, event="session_start", dispatch=dispatch),
+                           dict(self.review(day, pr, "REWORK", repo=repo), sid=sid,
+                                slot_wait_s=wait, slot_wait_cause="family-cap"),
+                           dict(self.gate(day, pr, True, repo=repo, minute=10), rounds=1),
+                           self.merge(day, pr, "auto", repo=repo)])
+        block = self.m.throughput_metrics(events, starts, s, self.today)
+        [row] = block["cohorts"]
+        self.assertEqual((row["repo"], row["kinds"], row["level"]), (X, ["code", "security"], 2))
+        self.assertEqual((row["before"]["n"], row["after"]["n"], block["unmatched"]), (2, 1, 1))
+        self.assertEqual(row["before"]["slot_wait"], dict(n=2, p50=60, p90=90))
+        self.assertEqual(row["after"]["slot_wait"], dict(n=1, p50=10, p90=10))
+        self.assertEqual(row["after"]["rounds"], dict(n=1, p50=1, p90=1))
+        self.assertEqual(row["before"]["tokens"], dict(n=0, p50=None, p90=None))
+        self.assertEqual(row["after"]["tokens"], dict(n=0, p50=None, p90=None))
+        self.assertEqual(block["route"], {"linked": 4, "pairs": [{"requested": 2, "selected": 3, "nearest": True, "n": 3}]})
+
     def test_heavy_jobs_fourteen_days_oldest_first(self):
         t = self.today
         events = [
@@ -1767,7 +1845,7 @@ class DashboardMetricsTest(unittest.TestCase):
 
     def test_null_blocks_name_their_reason_and_an_older_ledger_yields_null(self):
         data = self.build([])
-        for key in ("scorecard", "quota_spend", "merge_gate", "heavy_jobs"):
+        for key in ("scorecard", "quota_spend", "merge_gate", "heavy_jobs", "throughput"):
             self.assertIsNone(data[key])
             self.assertEqual(data["missing"][key], self.m.NO_CONSENT)
         self.consent()
@@ -1779,6 +1857,17 @@ class DashboardMetricsTest(unittest.TestCase):
             data = self.build(self.session_events())
         self.assertEqual(data["missing"]["scorecard"], "the delegate skill is not installed")
         self.assertEqual(data["missing"]["merge_gate"], "no merge check recorded yet")
+
+    def test_throughput_is_not_built_when_metrics_are_off_even_with_retained_events(self):
+        self.consent()
+        events = [self.merge(self.today, 31, "owner")]
+        self.assertEqual(self.build(events)["throughput"]["n"], 1)
+        env = {"FNL_METRICS": "off", "FNL_STATE_DIR": str(self.dir), "ORCHESTRATION_LEDGER": str(self.ledger)}
+        with mock.patch.object(os, "environ", env), mock.patch.object(self.m, "throughput_metrics") as builder:
+            block = self.build(events)
+        builder.assert_not_called()
+        self.assertIsNone(block["throughput"])
+        self.assertEqual(block["missing"]["throughput"], self.m.METRICS_OFF)
 
     def wired_ledger(self, scorecard_rows, quota_rows):
         """The checkout's ledger with the P1 readers stubbed in, removed again when the test ends."""

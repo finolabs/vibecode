@@ -716,6 +716,114 @@ class LedgerTest(unittest.TestCase):
         self.assertIn("no eligible", result.stderr)
         self.assertFalse(self.path.exists())
 
+    def borrowed_review_matrix(self, selected=3, security_effort="high"):
+        from tests.decision_matrix_fixture import machine
+        (self.path.parent / "host.md").write_text(machine(present=("claude", "codex")))
+        author = [{"install": "claude", "model": "claude-sonnet-5-5", "effort": "low"}]
+        def row(effort):
+            return {f"1-{selected - 1}": author, str(selected): [
+                {"install": "codexalt", "model": "gpt-6.2-sol", "effort": effort}],
+                ("5" if selected == 4 else "4-5"): author}
+        data = {"schema": 1, "consent": "2026-12-07", "installs": {
+            "claude": {"levels": [1, 5]}, "codexalt": {"levels": [selected, selected]}},
+            "rows": {"review.code": row("high"), "review.security": row(security_effort)}}
+        path = self.path.parent / "decision-matrix.json"
+        path.write_text(json.dumps(data))
+        path.chmod(0o600)
+        return [*START, "--kind", "review", "--review-kind", "code", "--pick-kind", "code-review",
+                "--author", "claude", "--selected-level", "3", "--install", "codexalt",
+                "--model", "gpt-6.2-sol", "--effort", "high"]
+
+    def test_borrowed_start_records_exact_confirmed_cell_and_original_level(self):
+        args = self.borrowed_review_matrix()
+        self.run_ledger(*args, "--review-kind", "docs")
+        record, = self.records()
+        self.assertEqual((record["grade"], record["level"], record["install"], record["model"], record["effort"]),
+                         ("medium", 2, "codexalt", "gpt-6.2-sol", "high"))
+        self.assertEqual((record["row"], record["row_rank"], record["pick_rank"], record["pick_result"]),
+                         ("review.code", 1, 1, ["codexalt"]))
+        query = record["pick_query"]
+        self.assertEqual((query["review_kind"], query["kind"], query["author"]), ("docs", "code-review", "claude"))
+        self.assertEqual((query["requested_level"], query["selected_level"], query["nearest_level"],
+                          query["route_reason"]), (2, 3, True, "independence-level-band"))
+
+    def test_borrowed_pick_ranks_the_selected_row_from_one_snapshot(self):
+        argv = self.borrowed_review_matrix()
+        path = self.path.parent / "decision-matrix.json"
+        data = json.loads(path.read_text())
+        row = data["rows"]["review.code"]
+        row["3"] = [*row["1-2"], *row["3"]]  # The first configured tuple is the author's.
+        path.write_text(json.dumps(data))
+        spec = importlib.util.spec_from_file_location("borrowed_ledger", LEDGER)
+        ledger = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ledger)
+        import decision_matrix as dm
+        args = ledger.build_parser().parse_args([*argv, "--checkout", str(self.home)])
+        with mock.patch.object(os, "environ", self.env), \
+                mock.patch.object(dm, "load_source", wraps=dm.load_source) as snapshot, \
+                mock.patch.object(dm, "rank_of", wraps=dm.rank_of) as rank:
+            fields, _ = ledger.pick_fields(args)
+        snapshot.assert_called_once()
+        rank.assert_called_once()
+        self.assertEqual(rank.call_args.args[2:], ("review.code", 3, "codexalt", "gpt-6.2-sol", "high"))
+        self.assertEqual((fields["level"], fields["row_rank"], fields["pick_rank"]), (2, 2, 1))
+
+    def test_borrowed_start_refuses_a_missing_picker_survivor_before_append(self):
+        argv = self.borrowed_review_matrix()
+        spec = importlib.util.spec_from_file_location("refused_ledger", LEDGER)
+        ledger = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ledger)
+        import route_pick
+        args = ledger.build_parser().parse_args([*argv, "--checkout", str(self.home)])
+        empty = route_pick.Pick("valid", None, 3, "code-review")
+        with mock.patch.object(os, "environ", self.env), \
+                mock.patch.object(route_pick, "pick", return_value=empty) as pick, self.assertRaises(SystemExit):
+            args.func(args)
+        self.assertEqual(pick.call_args.args[2], 3)
+        self.assertFalse(self.path.exists())
+
+    def test_wrapper_launches_the_cell_recorded_by_start(self):
+        args = self.borrowed_review_matrix()
+        import delegate_env
+        import log_scan
+        ident = self.run_ledger(*args).stdout.strip()
+        command = ["codexalt", "exec", "-m", "gpt-6.2-sol", "-c", "model_reasoning_effort=high"]
+        argv = ["delegate_env.py", "--family", "codex", "--", *command]
+        logs = self.home / ".finolabs/logs"
+        with mock.patch.object(os, "environ", {**self.env, "FNL_DISPATCH_ID": ident}), \
+                mock.patch.object(sys, "argv", argv), mock.patch.object(log_scan, "run_log_folder", return_value=logs), \
+                mock.patch.object(subprocess, "call", return_value=0) as child:
+            self.assertEqual(delegate_env.main(), 0)
+            self.assertEqual(child.call_args.args[0], command)
+        start, ended = self.records()
+        self.assertEqual((ended["event"], ended["id"], ended["exit"]), ("ended", start["id"], 0))
+
+    def test_forged_or_changed_review_selection_refuses_before_append(self):
+        args = self.borrowed_review_matrix()
+        for flags in (("--agent", "claude"), ("--install", "codex"), ("--model", "gpt-6.2-astra"),
+                      ("--effort", "medium"), ("--selected-level", "1"), ("--pick-kind", "docs-review"),
+                      ("--author", "unknown")):
+            with self.subTest(flags=flags):
+                self.assertNotEqual(self.run_ledger(*args, *flags, check=False).returncode, 0)
+                self.assertFalse(self.path.exists())
+        self.borrowed_review_matrix(selected=4)  # The same tuple is now available only at a different level.
+        self.assertNotEqual(self.run_ledger(*args, check=False).returncode, 0)
+        self.assertFalse(self.path.exists())
+        (self.path.parent / "decision-matrix.json").write_text("{")
+        self.assertNotEqual(self.run_ledger(*args, check=False).returncode, 0)
+        self.assertFalse(self.path.exists())
+
+    def test_borrowed_combined_review_requires_compatible_cells(self):
+        args = [*self.borrowed_review_matrix(), "--review-kind", "both", "--pick-kind", "security-review"]
+        self.borrowed_review_matrix(security_effort="medium")
+        refused = self.run_ledger(*args, check=False)
+        self.assertIn("need separate review dispatches", refused.stderr)
+        self.assertFalse(self.path.exists())
+        self.borrowed_review_matrix()
+        self.run_ledger(*args)
+        query = self.records()[0]["pick_query"]
+        self.assertEqual((query["review_kind"], query["kind"], query["selected_level"]), ("both", "security-review", 3))
+
     def test_review_without_an_explicit_pick_kind_still_routes(self):
         self.write_matrix_host()
         argv = ["review" if arg == "implement" else arg for arg in START]
@@ -1015,7 +1123,9 @@ else:
         # coordinator's own `route_pick.py pick` without the option does (code review of PR 418).
         self.assertEqual(rec["coordinator"], "claude")
         self.assertEqual(rec["pick_query"], {"kind": "code-review", "review_kind": "code", "work_type": None, "level": 3, "author": "claude",
-                                             "coordinator": None, "retry": False})
+                                             "coordinator": None, "retry": False, "requested_level": 3,
+                                             "selected_level": 3, "nearest_level": False, "route_reason": "assigned",
+                                             "selected_effort": "medium"})
         self.assertNotIn("claude", rec["pick_result"])
         self.assertIn("codex", rec["pick_result"])
         self.run_ledger(*argv, "--pick-kind", "code-review", "--author", "claude", "--author-model", "claude-haiku-5-5")
