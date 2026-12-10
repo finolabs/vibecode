@@ -62,6 +62,20 @@ class MergeCheckTest(unittest.TestCase):
         self.assertBlocked(pr(comments=[comment(marker("code", "APPROVE")), legacy, reconcile, approve]),
                            "security review: latest verdict is REWORK")  # a writer check with no owner role
 
+    def test_an_approve_before_the_reconciliation_does_not_count(self):
+        # Code and security review B1 of PR 530 round 2: the enumeration counts only for reports after it.
+        def can_write(who):
+            return who in WRITERS
+        can_write.owner = lambda who: who == "owner"
+        legacy = comment(marker("security", "REWORK"), at="2026-11-02T01:00:00Z", cid=101)
+        approve = comment(report("security", "APPROVE", rulings=[ruling(101)]), at="2026-11-02T02:00:00Z")
+        reconcile = comment("<!-- fnl-review-reconcile source=101 blocking=1 -->\n- B1: the finding",
+                            at="2026-11-02T03:00:00Z")
+        ok, lines = mc.evaluate(pr(comments=[comment(marker("code", "APPROVE")), legacy, approve, reconcile]),
+                                can_write, adopted=False)
+        self.assertFalse(ok, lines)
+        self.assertTrue(any("security review: latest verdict is REWORK" in line for line in lines), lines)
+
     def test_an_edited_verdict_does_not_count(self):
         data = pr(comments=[comment(marker("code", "APPROVE"), edited=True), comment(marker("security", "APPROVE"))])
         self.assertBlocked(data, "code review: no counted verdict")

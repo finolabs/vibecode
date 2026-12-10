@@ -203,13 +203,13 @@ def comment_marker(comment):
 COUNT_LINE = re.compile(r"<!-- fnl-review-blocking ([1-9][0-9]?) -->")
 COUNT_ANY = re.compile(r"<!--\s*fnl-review-blocking\b")
 BLOCKER_ITEM = re.compile(r"- B([1-9][0-9]?): \S.*")
-LIST_ITEM = re.compile(r"(?:[-*+]|[0-9]+[.)])(?: |$)")
+LIST_ITEM = re.compile(r"([-*+]|[0-9]+[.)])( *)$|([-*+]|[0-9]+[.)])( +)")
 UNRESOLVED = ("not fixed", "partly fixed")
 RULING = re.compile(r"- ([1-9][0-9]{0,19})#B([1-9][0-9]?): (fixed|not fixed|partly fixed|does not hold); "
                     r"(Critical|High|Medium|Low); (blocking|deferrable); (\S.*)")
 RECONCILE = re.compile(r"<!-- fnl-review-reconcile source=([1-9][0-9]{0,19}) blocking=([1-9][0-9]?) -->")
 RECONCILE_ITEM = re.compile(r"- B([1-9][0-9]?): \S.*")
-HEADING = re.compile(r"#{1,3} ")
+HEADING = re.compile(r" {0,3}(#{1,3})(?: |$)")
 # A marker comment's own number, from the comment URL GitHub returns; it ties the marker to its dispatch.
 COMMENT_URL = re.compile(r"https://github\.com/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/pull/[1-9][0-9]{0,9}"
                          r"#issuecomment-([1-9][0-9]{0,19})")
@@ -225,15 +225,36 @@ def body_lines(body):
     return [line.rstrip("\r") for line in (body or "").split("\n")]
 
 
+def list_item(line):
+    """(indent, content column) of a Markdown list item line, tabs expanded to 4-column stops; None for any other line."""
+    text = line.expandtabs(4)
+    rest = text.lstrip(" ")
+    match = LIST_ITEM.match(rest)
+    if not match:
+        return None
+    indent = len(text) - len(rest)
+    mark, spaces = (match[1], match[2]) if match[1] else (match[3], match[4])
+    return indent, indent + len(mark) + (len(spaces) if 1 <= len(spaces) <= 4 else 1)
+
+
 def section(body, title):
-    """The top-level list items (`LIST_ITEM` at the start of a line) under every heading `title`, up to the next
-    heading of level 1-3."""
-    items, inside = [], False
+    """The top-level list items under every heading `title` (up to 3 leading spaces), up to the next heading of level
+    1-3, each as written: any item indented less than 4 columns and less than the open top-level item's content, so
+    leading spaces or a tab cannot hide a visible entry while nested explanation stays out (security review B3 of
+    PR 530)."""
+    items, inside, column, blank = [], False, None, False
     for line in body_lines(body):
         if HEADING.match(line):
-            inside = line.rstrip() == title
-        elif inside and LIST_ITEM.match(line):
-            items.append(line.rstrip())
+            inside, column = line.strip() == title, None
+        elif inside:
+            item = list_item(line)
+            indent = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip(" "))
+            if item and item[0] <= 3 and (column is None or item[0] < column):
+                items.append(line.rstrip())
+                column = item[1]
+            elif not item and line.strip() and blank and column is not None and indent < column:
+                column = None
+            blank = not line.strip()
     return items
 
 
@@ -299,6 +320,8 @@ def rulings_problem(body, head, state, verdict="REWORK"):
         return "the rulings under `### Earlier findings` are not exactly the open earlier ids"
     if any(ruling == "does not hold" and state["open"][key] != head for key, (ruling, _, _) in found.items()):
         return "`does not hold` is allowed only on a same-head retry"
+    if understated(verdict, body, found):
+        return "a REWORK numbers fewer blockers than the earlier findings it leaves blocking"
     if verdict == "APPROVE" and still_blocking(found):
         return "an APPROVE leaves an earlier finding `not fixed` or `partly fixed` and blocking"
     return None
@@ -310,11 +333,21 @@ def still_blocking(found):
             if ruling in UNRESOLVED and disposition == "blocking"}
 
 
+def understated(verdict, body, found=None):
+    """Whether a well-formed REWORK numbers fewer blockers than the earlier findings it rules still blocking, which
+    4.3 counts among its `B1..Bn` (security review B2 of PR 530)."""
+    count = blocking_count(verdict, body) if verdict == "REWORK" else None
+    found = rulings(body) if found is None else found
+    return count is not None and found is not None and len(still_blocking(found)) > count
+
+
 def reconciliations(comments, can_write):
-    """{source comment id: [B numbers] or None (ambiguous or malformed)} from the owner's unedited reconcile comments;
-    a writer without the owner's role reconciles nothing (`owner_check`)."""
-    found, is_owner = {}, owner_check(can_write)
-    for comment in comments:
+    """{source comment id: ([B numbers] or None (ambiguous or malformed), position)} from the owner's unedited
+    reconcile comments, `position` being the first one's (creation time, comment index) as `reports` orders comments;
+    a writer without the owner's role reconciles nothing (`owner_check`). Two enumerations that assign any id a
+    different finding are ambiguous (security review B4 of PR 530)."""
+    found, assigned, is_owner = {}, {}, owner_check(can_write)
+    for index, comment in enumerate(comments):
         lines = body_lines(comment.get("body"))
         match = RECONCILE.fullmatch(lines[0])
         if not match or comment.get("includesCreatedEdit") is not False or not is_owner(login(comment)):
@@ -323,9 +356,14 @@ def reconciliations(comments, can_write):
         items = [line.rstrip() for line in lines[1:] if line.startswith("- ")]
         numbers = [int(m[1]) for item in items if (m := RECONCILE_ITEM.fullmatch(item))]
         ids = numbers if len(numbers) == len(items) and sorted(numbers) == list(range(1, count + 1)) else None
-        if source in found and found[source] != ids:
-            ids = None
-        found[source] = ids
+        assignment = sorted(items) if ids is not None else None
+        position = (comment.get("createdAt") or "", index)
+        if source in found:
+            if assigned[source] != assignment:
+                ids = None
+            position = min(position, found[source][1])
+        found[source] = (ids, position)
+        assigned[source] = assignment if ids is not None else ()
     return found
 
 
@@ -344,14 +382,27 @@ def reports(comments, can_write, kind):
     return sorted(found, key=lambda report: (report["created"], report["index"]))
 
 
+def apply_reconciliations(state, reconciled, before=None):
+    """Open the ids of each unresolved source whose unambiguous enumeration was posted before `before` (a report's
+    (creation time, comment index); None: any), so an enumeration counts only for reports after it (code and security
+    review B1 of PR 530: it names what must be ruled on, never a ruling an earlier report made)."""
+    for cid, head in list(state["unresolved"].items()):
+        ids, position = reconciled.get(cid, (None, None))
+        if ids is not None and (before is None or position < before):
+            del state["unresolved"][cid]
+            state["open"].update({(cid, k): head for k in ids})
+
+
 def kind_history(comments, can_write, kind, reconciled=None):
     """Walk one marker kind's counted reports in creation order (`reports`). Each report gets `counted` (an APPROVE only when its
     structure is valid and its rulings retire exactly the open ids) and `ids` it opened; returns (reports, final
-    state). State: {"open": {(cid, k): source head}, "unresolved": {cid: source head}}."""
+    state). State: {"open": {(cid, k): source head}, "unresolved": {cid: source head}}. An owner's enumeration takes
+    effect at its own place in that order (`apply_reconciliations`)."""
     reconciled = reconciliations(comments, can_write) if reconciled is None else reconciled
     state = {"open": {}, "unresolved": {}}
     found = reports(comments, can_write, kind)
     for report in found:
+        apply_reconciliations(state, reconciled, (report["created"], report["index"]))
         matched = rulings_problem(report["body"], report["head"], state, report["verdict"]) is None
         if report["verdict"] == "APPROVE":
             matched = matched and report["count"] == 0
@@ -361,15 +412,14 @@ def kind_history(comments, can_write, kind, reconciled=None):
             state = {"open": {key: head for key, head in state["open"].items() if key in kept}, "unresolved": {}}
         if report["verdict"] != "REWORK":
             continue
-        cid, numbers = report["cid"], None
+        cid = report["cid"]
         if report["count"] is not None and cid is not None:
-            numbers = range(1, report["count"] + 1)
-        elif cid is not None and reconciled.get(cid) is not None:
-            numbers = reconciled[cid]
-        if numbers is None:
-            state["unresolved"][cid] = report["head"]
+            state["open"].update({(cid, k): report["head"] for k in range(1, report["count"] + 1)})
         else:
-            state["open"].update({(cid, k): report["head"] for k in numbers})
+            state["unresolved"][cid] = report["head"]
+        if understated("REWORK", report["body"]):
+            report["count"] = None  # its B1..Bn stay open, but the stop rule sees an unknown count
+    apply_reconciliations(state, reconciled)
     return found, state
 
 

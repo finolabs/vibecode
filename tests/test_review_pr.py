@@ -343,5 +343,65 @@ class StopTest(unittest.TestCase):
         self.assertEqual(rp.review_rounds(h.comments, can_write, "code"), [HEAD, OLD])
 
 
+class RoundTwoTest(unittest.TestCase):
+    """Round-2 blockers of PR 530: code 7574116769#B1, security 7574119815#B1..B4."""
+
+    def test_an_enumeration_counts_only_for_reports_after_it(self):
+        # Code and security review B1: an APPROVE posted before the owner's enumeration stays uncounted, and a later
+        # report must rule on the enumerated ids.
+        h = History()
+        legacy = h.add(marker("code", "REWORK", OLD) + "\nReviewer: codex\nold report")
+        h.add(report("code", "APPROVE", rulings=[ruling(legacy, 1)]))
+        h.add(f"<!-- fnl-review-reconcile source={legacy} blocking=1 -->\n- B1: one")
+        self.assertEqual(rp.uncounted_approvals(h.comments, can_write), {1})
+        self.assertEqual(list(rp.kind_state(h.comments, can_write, "code")["open"]), [(legacy, 1)])
+        h.add(report("code", "APPROVE", rulings=[ruling(legacy, 1)]))
+        self.assertEqual(rp.uncounted_approvals(h.comments, can_write), {1})
+        self.assertEqual(rp.kind_state(h.comments, can_write, "code")["open"], {})
+
+    def test_a_rework_counts_its_still_blocking_earlier_findings(self):
+        # Security review B2: 4.3 puts every still-blocking earlier finding among the numbered blockers.
+        h = History()
+        first = h.add(report("code", "REWORK", OLD, blockers=2))
+        both = [ruling(first, 1, "not fixed"), ruling(first, 2, "partly fixed")]
+        self.assertIn("fewer blockers", rp.report_problem(report("code", "REWORK", blockers=1, rulings=both),
+                                                          h.comments, can_write))
+        self.assertIsNone(rp.report_problem(report("code", "REWORK", blockers=2, rulings=both), h.comments, can_write))
+        h.add(report("code", "REWORK", blockers=1, rulings=both))
+        self.assertEqual([a["count"] for a in rp.attempts(h.comments, can_write, "code")], [2, None])
+        self.assertEqual(len(rp.kind_state(h.comments, can_write, "code")["open"]), 3)
+
+    def test_indented_or_tabbed_blocking_entries_are_not_hidden(self):
+        # Security review B3: a top-level entry with up to 3 leading spaces or a tab after its marker is a visible
+        # blocking entry, so it must be a valid numbered finding; nested detail stays out.
+        rework = report("code", "REWORK", blockers=1)
+        for extra in (" - B2: indented", "-\tB2: tabbed", " * note", " 1. numbered", "   - B2: indented"):
+            with self.subTest(extra=extra):
+                approve = report("code", "APPROVE") + "\n### Blocking findings\n" + extra
+                self.assertIsNone(rp.blocking_count("APPROVE", approve))
+                if extra.startswith("   "):
+                    continue  # after `- B1: ...` an entry at the item's content column is nested (CommonMark)
+                body = rework.replace("- B1: finding 1", "- B1: finding 1\n\n" + extra)
+                self.assertIsNone(rp.blocking_count("REWORK", body))
+        self.assertIsNone(rp.blocking_count("APPROVE", report("code", "APPROVE") + "\n  ### Blocking findings\n- B1: x"))
+        nested = rework.replace("- B1: finding 1", "- B1: finding 1\n  - detail\n\n  more detail\n\t- tabbed detail")
+        self.assertEqual(rp.blocking_count("REWORK", nested), 1)
+
+    def test_different_assignments_of_the_same_ids_are_ambiguous(self):
+        # Security review B4: the same ids with different findings are no agreement.
+        h = History()
+        legacy = h.add(marker("code", "REWORK", OLD) + "\nReviewer: codex\nold report")
+        h.add(f"<!-- fnl-review-reconcile source={legacy} blocking=1 -->\n- B1: one finding")
+        h.add(f"<!-- fnl-review-reconcile source={legacy} blocking=1 -->\n- B1: another finding")
+        self.assertIn("reconcile", rp.report_problem(report("code", "APPROVE", rulings=[ruling(legacy, 1)]),
+                                                     h.comments, can_write))
+        h = History()
+        legacy = h.add(marker("code", "REWORK", OLD) + "\nReviewer: codex\nold report")
+        h.add(f"<!-- fnl-review-reconcile source={legacy} blocking=1 -->\n- B1: one finding")
+        h.add(f"<!-- fnl-review-reconcile source={legacy} blocking=1 -->\n- B1: one finding")
+        self.assertIsNone(rp.report_problem(report("code", "APPROVE", rulings=[ruling(legacy, 1)]),
+                                            h.comments, can_write))
+
+
 if __name__ == "__main__":
     unittest.main()
