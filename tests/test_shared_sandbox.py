@@ -123,6 +123,7 @@ class SandboxFixture(unittest.TestCase):
         error = io.StringIO()
         # Exercise sandbox policy in isolation, including deliberately unsupported command shapes.
         with mock.patch.object(delegate_env, 'validate_dispatch', wraps=delegate_env.validate_dispatch if routed else None), \
+                mock.patch.object(delegate_env, 'start_event_drain'), \
                 mock.patch.dict(os.environ, self.source, clear=True), mock.patch.object(sys, 'argv', argv), \
                 mock.patch.object(log_scan, 'run_log_folder', return_value=self.base / 'run-logs'), \
                 contextlib.redirect_stderr(error):
