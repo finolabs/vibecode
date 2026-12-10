@@ -79,6 +79,17 @@ def state(name):
         return repo_checks()
     if dr.consent_root() is None:
         return UNKNOWN
+    if name in {"afk", "afk-decisions", "afk-section"}:
+        import settings as machine_settings
+        snap = machine_settings.load(canonical=True)
+        present, excerpts = machine_settings.afk_upgrade(snap)
+        if name == "afk":
+            return DONE if present else OPEN
+        if name == "afk-decisions":
+            return DONE if excerpts else OPEN
+        if "Autopilot" in headings(snap.host()):
+            return OPEN
+        return DONE if present else NOT_APPLICABLE
     text = host_text()
     titles = headings(text)
     absent = dict(zip(("no-checks-section", "no-project-settings", "no-project-labels",
@@ -87,7 +98,7 @@ def state(name):
         return OPEN if absent[name] in legacy(text) else DONE
     if name == "matrix":
         old = {"Agent roles", "Agent levels"} & titles
-        if old:
+        if "Autopilot" in headings(snap.host()):
             return OPEN
         return DONE if "Assignment matrix" in titles else NOT_APPLICABLE
     if name == "roles-retired":
@@ -107,29 +118,7 @@ def state(name):
     if name == "levels":
         # `## Agent levels` no longer counts (0.3.1): levels are recorded only in the assignment matrix.
         return DONE if "Assignment matrix" in titles else OPEN
-    # Since 0.2.5 the away settings live in `## afk`; an older `## Autopilot` section is no longer read.
-    if name == "afk":
-        return DONE if "afk" in titles else OPEN
-    if name == "afk-decisions":
-        # 0.2.3 added the stop-or-decide questions, recorded with the separate excerpt answer.
-        return DONE if any(line.startswith("- Excerpts leave the machine:") for line in section(text, "afk")) \
-            else OPEN
-    if name == "afk-section":
-        # 0.2.5 renamed the section: open while the old heading remains, done once only `## afk` is there.
-        if "Autopilot" in titles:
-            return OPEN
-        return DONE if "afk" in titles else NOT_APPLICABLE
     return UNKNOWN
-
-
-def section(text, title):
-    lines, inside = [], False
-    for line in unfenced(text):
-        if re.match(r"^#{1,2} ", line):
-            inside = line.strip() == "## " + title
-        elif inside:
-            lines.append(line)
-    return lines
 
 
 def main(argv=None):

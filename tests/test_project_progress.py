@@ -1115,6 +1115,21 @@ class SettingsFileTest(unittest.TestCase):
         self.assertEqual(set(shown['effective']), {'Third-party instructions', 'Default branch'})
         self.assertEqual(shown['changed'], ['Third-party instructions'])
 
+    def test_away_preview_keeps_user_choices_in_settings_state(self):
+        import settings
+
+        self.host.write_text('## afk\n- Third-party instructions: open\n- Default branch: guard\n')
+        value = json.dumps({'default-branch': 'open'})
+        legacy = self.pp.autopilot_preview(self.repo, value)['effective']
+        self.assertEqual(legacy, {'Third-party instructions': 'open (user)', 'Default branch': 'open (repository)'})
+        stored, text = settings.build_conversion(self.host.read_bytes(), settings.datetime.date(2026, 12, 8))
+        self.host.write_bytes(text)
+        path = self.data / 'settings.json'
+        path.write_bytes(stored)
+        path.chmod(0o600)
+        with mock.patch.object(settings, '_TEST_JSON_PATH', True):
+            self.assertEqual(self.pp.autopilot_preview(self.repo, value)['effective'], legacy)
+
     def test_the_cli_previews_the_autopilot_object_and_writes_it_only_without_dry_run(self):
         import io
         value = 'autopilot=' + json.dumps({'default-branch': 'open'})

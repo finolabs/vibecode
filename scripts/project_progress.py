@@ -101,24 +101,9 @@ AWAY_DEFAULTS = {'Third-party instructions': 'guard', 'Default branch': 'guard'}
 
 
 def user_away():
-    """The user-scope values of the away keys in host.md `## afk`, for the setup preview only.
-
-    A missing section, an unreadable host file or an unknown value reads as not set; `afk.py` stays the reader
-    that enforces them.
-    """
-    try:
-        text = dr.read_data('host.md', 262144).decode('utf-8')
-        start, body, end = host_section(text, 'afk')
-    except (OSError, ValueError, UnicodeError):
-        return {}
-    if start == body == end:
-        return {}
-    found = dict(AWAY_DEFAULTS)
-    for line in text[body:end].splitlines():
-        match = re.fullmatch(r'- ([A-Za-z -]+): (.+)', line)
-        if match and match[1] in AWAY_USER:
-            found[match[1]] = match[2] if match[2] in AWAY_USER[match[1]] else 'not set'
-    return found
+    """The user-scope away choices for the setup preview, never for lease enforcement."""
+    import settings as machine_settings
+    return machine_settings.afk_preview(machine_settings.load(canonical=True))
 
 
 def autopilot_preview(cwd, value):
