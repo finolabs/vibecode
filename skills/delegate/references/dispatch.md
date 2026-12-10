@@ -13,8 +13,13 @@ When a model's quota runs out, move to the next route the rules give: another mo
 Read [parallel-dispatch.md](parallel-dispatch.md) for family pools, shared quota and advisory total/per-family slots before assigning runs (advisory, agent judgment). Several independent runs may use the same family.
 
 - Size each run small: one task or a tight pair, budget up to 90 minutes. A long run holding many tasks is slower, bloats the agent's context and loses more when it breaks.
-- Give each parallel run its own git worktree on its own branch, cut from the integration branch tip. One writer per worktree.
-- Merge back one branch at a time into the integration branch, rerunning the targeted tests after each merge. Resolve conflicts yourself or brief a fix run. Naming, syncing, conflicts and cleanup of these branches follow `commit-messages` "Branches".
+- **Sub-branches.** Each parallel task runs in its own worktree on a sub-branch cut from the tip of its unit's integration branch (`commit-messages` "Branches"), because two agents cannot share one working tree; its brief names the sub-branch and the integration branch (`handoff`). One writer per worktree.
+- **Local integration.** When a task passes its own tests and `verify`, merge its sub-branch into the integration branch locally, one at a time, rerunning the targeted tests after each merge. No pull request and no review per task; the ledger still binds each task's commits to the family that wrote them (`ledger.py finish --head`).
+- **One writing family per branch.** Route every task of one integration branch to one model family, so another family can review the pull request independently; a branch two families wrote needs a third family or a higher model to review it (`review-gate` "Who reviews"). Choosing the family is advisory (agent judgment); `review_route.py` and `merge_check.py` compute the author families from the ledger's bindings and refuse an unbound head.
+- **Who integrates and binds.** The draft seed and every local integration merge, conflict resolutions included, are made by the writing family: by the coordinator when it is of that family, else by a run of that family. Bind each integration head to that family with `ledger.py bind-head --agent <agent> --model <full model id>`, so a merge commit never adds another author family.
+- **Few base merges.** The writing family merges the base into the integration branch once, right before the pull request is marked ready, and again only when a merge conflict or a failing check needs it (the base-merge route in `route.md`). A base merge that the review carry walk accepts counts toward no author family and needs no binding; any other, such as one resolving a conflict outside `CHANGELOG.md`, is made and bound like an integration merge.
+
+These five are advisory (agent judgment) except where a script is named. Naming, syncing and cleanup of these branches follow `commit-messages` "Branches".
 
 ## Heavy-job lock
 
