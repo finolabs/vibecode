@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Record a shadow verdict for one ended dispatch. Never act on it."""
+from contextlib import contextmanager
 import fcntl
 import json
 import os
@@ -15,6 +16,7 @@ import ledger
 import log_scan
 
 NAME = 'event-drain.jsonl'
+LOCK = 'event-drain.lock'
 MAX_ROWS = 2000
 
 
@@ -49,18 +51,61 @@ def evidence(root, ident):
     return kind, code, head
 
 
-def log_status(ident):
-    root = log_scan.run_log_folder()
-    named_log = re.compile(re.escape(ident) + r'-.+\.(?:json|log)')
+@contextmanager
+def open_folder(root):
+    """A run-log folder opened without creating any part of its path; missing raises FileNotFoundError."""
+    root = Path(root)
+    if not root.is_absolute() or '..' in root.parts:
+        raise ValueError('refused')
+    fd = os.open(root.anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        os.lstat(root)  # Do not create a missing run-log folder.
-        with log_scan.folder_descriptor(root) as folder:
-            names = [name for name in os.listdir(folder) if named_log.fullmatch(name)]
-        if len(names) == 1:
-            return log_scan.scan(root / names[0], root)['status']
+        for part in root.parts[1:]:
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        info = os.fstat(fd)
+        if info.st_uid != os.getuid() or not stat.S_ISDIR(info.st_mode) or stat.S_IMODE(info.st_mode) & 0o077:
+            raise ValueError('refused')
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def find_log(ident):
+    """(folder, name) of the run's one log across the supported folders and names; None when absent or ambiguous."""
+    named_log = re.compile(re.escape(ident) + r'(?:-.+\.(?:json|log)|\.log)')
+    found = []
+    for root in log_scan.run_log_folders():
+        try:
+            with open_folder(root) as folder:
+                found += [(root, name) for name in os.listdir(folder) if named_log.fullmatch(name)]
+        except FileNotFoundError:
+            continue
+    return found[0] if len(found) == 1 else None
+
+
+def scan_log(root, name):
+    """The scanner's status for one log, reopening nothing that could create a folder; a vanished log is unscanned."""
+    try:
+        with open_folder(root) as folder:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+            try:
+                info = log_scan.check_file(fd)
+                result = log_scan.scan_descriptor(fd)
+                log_scan.same_file(folder, name, info)
+            finally:
+                os.close(fd)
+        return result['status']
     except (OSError, ValueError):
-        pass
-    return 'not_scanned'
+        return 'not_scanned'
+
+
+def log_status(ident):
+    try:
+        found = find_log(ident)
+    except (OSError, ValueError):
+        return 'not_scanned'
+    return scan_log(*found) if found else 'not_scanned'
 
 
 def verdict(ident, kind, code):
@@ -77,20 +122,33 @@ def verdict(ident, kind, code):
 
 def append_shadow(root, row):
     with dr.descend(root, 'state', create=True, private=True) as folder:
-        # Lock the stable directory, not the file that atomic_write replaces.
-        fcntl.flock(folder, fcntl.LOCK_EX)
+        # Serialize drain writers only, on a lock file of their own: never the shared `state` folder, and never the
+        # shadow file that atomic_write replaces.
+        lock = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=folder)
         try:
-            info = os.stat(NAME, dir_fd=folder, follow_symlinks=False)
+            info = os.fstat(lock)
             if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
                     or info.st_uid != os.getuid() or info.st_nlink != 1):
-                raise ValueError('unsafe shadow file')
-            lines = dr.read_file(folder, NAME, 512 * 1024).splitlines()
-        except FileNotFoundError:
-            lines = []
-        if any(json.loads(line)['id'] == row['id'] for line in lines):
-            return
-        lines.append(json.dumps(row, separators=(',', ':')).encode('utf-8'))
-        dr.atomic_write(folder, NAME, b'\n'.join(lines[-MAX_ROWS:]) + b'\n')
+                raise ValueError('unsafe lock file')
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            write_shadow(folder, row)
+        finally:
+            os.close(lock)
+
+
+def write_shadow(folder, row):
+    try:
+        info = os.stat(NAME, dir_fd=folder, follow_symlinks=False)
+        if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
+                or info.st_uid != os.getuid() or info.st_nlink != 1):
+            raise ValueError('unsafe shadow file')
+        lines = dr.read_file(folder, NAME, 512 * 1024).splitlines()
+    except FileNotFoundError:
+        lines = []
+    if any(json.loads(line)['id'] == row['id'] for line in lines):
+        return
+    lines.append(json.dumps(row, separators=(',', ':')).encode('utf-8'))
+    dr.atomic_write(folder, NAME, b'\n'.join(lines[-MAX_ROWS:]) + b'\n')
 
 
 def drain(ident):

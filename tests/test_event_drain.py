@@ -1,4 +1,5 @@
 """Shadow verdicts from a synthetic ledger and the real local log scanner."""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -34,8 +35,10 @@ class EventDrainTest(unittest.TestCase):
         self.shadow = root / 'state' / event_drain.NAME
         logs = base / '.finolabs/logs'
         logs.mkdir(parents=True, mode=0o700)
+        # A linked worktree's own folder, then the main checkout's (`log_scan.run_log_folders`).
+        self.main_logs = base / 'main/.finolabs/logs'
         self.log = logs / (DISPATCH + '-synthetic.json')
-        folder_patch = mock.patch.object(event_drain.log_scan, 'run_log_folder', return_value=logs)
+        folder_patch = mock.patch.object(event_drain.log_scan, 'run_log_folders', return_value=[logs, self.main_logs])
         folder_patch.start()
         self.addCleanup(folder_patch.stop)
         self.start = dict(event='start', id=DISPATCH, ts=TS, project='sample', task='synthetic task',
@@ -138,4 +141,70 @@ class EventDrainTest(unittest.TestCase):
         self.shadow.symlink_to(self.ledger)
         event_drain.drain(DISPATCH)
         self.assertTrue(self.shadow.is_symlink())
+        self.assertEqual(self.ledger.read_bytes(), before)
+
+    def test_finds_the_log_in_the_main_checkout_and_under_a_bare_name(self):
+        self.main_logs.mkdir(parents=True, mode=0o700)
+        review = dict(self.start, kind='review')
+        for log in (self.main_logs / (DISPATCH + '-synthetic.log'), self.log.with_name(DISPATCH + '.log'),
+                    self.main_logs / (DISPATCH + '.log')):
+            with self.subTest(log=log.relative_to(log.parents[2]).as_posix()):
+                self.shadow.unlink(missing_ok=True)
+                self.write_ledger(review, self.ended)
+                log.write_text('synthetic review output\n', encoding='utf-8')
+                event_drain.drain(DISPATCH)
+                log.unlink()
+                row, = self.rows()
+                self.assertEqual((row['verdict'], row['reason']), ('route', 'review-done'))
+
+    def test_ambiguous_logs_are_missing_evidence(self):
+        self.main_logs.mkdir(parents=True, mode=0o700)
+        self.write_ledger(self.start, self.ended)
+        for pair in ((self.log, self.main_logs / self.log.name),
+                     (self.log, self.log.with_name(DISPATCH + '.log'))):
+            with self.subTest(names=[p.name for p in pair]):
+                self.shadow.unlink(missing_ok=True)
+                for log in pair:
+                    log.write_text('synthetic runner output\n', encoding='utf-8')
+                with mock.patch.object(event_drain.log_scan, 'scan_descriptor') as scan:
+                    event_drain.drain(DISPATCH)
+                scan.assert_not_called()
+                for log in pair:
+                    log.unlink()
+                row, = self.rows()
+                self.assertEqual((row['verdict'], row['reason']), ('escalate', 'missing-evidence'))
+
+    def test_never_creates_a_missing_or_vanished_log_folder(self):
+        self.write_ledger(self.start, self.ended)
+        self.log.parent.rmdir()
+        event_drain.drain(DISPATCH)
+        self.assertFalse(self.log.parent.exists())
+        self.assertFalse(self.main_logs.parent.exists())
+        row, = self.rows()
+        self.assertEqual((row['verdict'], row['reason']), ('escalate', 'missing-evidence'))
+        # A folder removed between the listing and the scan stays removed and reads as unscanned.
+        self.assertEqual(event_drain.scan_log(self.log.parent, self.log.name), 'not_scanned')
+        self.assertFalse(self.log.parent.exists())
+
+    def test_locks_only_its_own_lock_file_not_the_state_folder(self):
+        self.write_ledger(self.start, self.ended)
+        self.log.write_text('synthetic runner output\n', encoding='utf-8')
+        self.shadow.parent.mkdir(mode=0o700)
+        state = os.open(self.shadow.parent, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, state)
+        fcntl.flock(state, fcntl.LOCK_EX)  # Another state writer holds the folder; the drain must not wait on it.
+        event_drain.drain(DISPATCH)
+        row, = self.rows()
+        self.assertEqual(row['id'], DISPATCH)
+        lock = self.shadow.with_name(event_drain.LOCK)
+        self.assertEqual(stat.S_IMODE(lock.stat().st_mode), 0o600)
+        self.assertEqual(lock.read_bytes(), b'')
+
+    def test_refuses_a_lock_symlink_without_touching_its_target(self):
+        self.write_ledger(self.start, self.ended)
+        before = self.ledger.read_bytes()
+        self.shadow.parent.mkdir(mode=0o700)
+        self.shadow.with_name(event_drain.LOCK).symlink_to(self.ledger)
+        event_drain.drain(DISPATCH)
+        self.assertFalse(self.shadow.exists())
         self.assertEqual(self.ledger.read_bytes(), before)

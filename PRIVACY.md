@@ -197,7 +197,7 @@ Off unless you turn it on in `setup delegation`, which records `- Shared sandbox
 
 ## Event drain
 
-In 0.4.0, after a delegated child gets an `ended` ledger line, the wrapper starts a local shadow drain without waiting for it. It keeps at most 2,000 rows in `<data root>/state/event-drain.jsonl` (mode `0600`, oldest dropped). Each row contains only the time, dispatch id, ledger-bound head or `unknown`, verdict and a fixed reason. The drain uses only the local ledger and the log scanner's status. It stores no command, output or other content, sends nothing, writes no ledger outcome and takes no action on the verdict. This is local operational state, separate from consent-gated usage metrics. Delete the file to remove the retained rows.
+In 0.4.0, after a delegated child gets an `ended` ledger line, the wrapper starts a local shadow drain without waiting for it. It keeps at most 2,000 rows in `<data root>/state/event-drain.jsonl` (mode `0600`, oldest dropped). Each row contains only the time, dispatch id, ledger-bound head or `unknown`, verdict and a fixed reason. An empty `event-drain.lock` beside it serializes drains. The drain uses only the local ledger and the log scanner's status. It stores no command, output or other content, sends nothing, writes no ledger outcome and takes no action on the verdict. This is local operational state, separate from consent-gated usage metrics. Delete the file to remove the retained rows.
 
 ## Open-run reminder
 
