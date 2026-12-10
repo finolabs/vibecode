@@ -600,7 +600,7 @@ def has_marker(text):
     return any(line == MARKER_HEADING for line in (text or "").splitlines())
 
 
-def load(today=None, *, canonical=False):
+def load(today=None, *, canonical=False, read_override=True):
     """Read a snapshot. Area-only readers skip the delegation override and legacy conversion discovery."""
     snap = Snapshot()
     try:
@@ -612,10 +612,11 @@ def load(today=None, *, canonical=False):
     except (OSError, ValueError, UnicodeError) as error:
         snap.error = error
     if not canonical:
-        try:
-            snap.override_text, snap.override_separate = _override_text()
-        except (OSError, UnicodeError, ValueError):
-            snap.override_text = ""
+        if read_override:
+            try:
+                snap.override_text, snap.override_separate = _override_text()
+            except (OSError, UnicodeError, ValueError):
+                snap.override_text = ""
     elif LEGACY_ONLY and not _TEST_JSON_PATH:
         return snap
     try:
@@ -813,6 +814,42 @@ def _legacy_read_posting(text, today):
 
 
 AGENT_NAMES = {"Claude Code": "claude", "Codex": "codex", "Antigravity": "antigravity", "ZCode": "zcode"}
+
+
+def section_ranges(text, heading):
+    fence = None
+    headings = []
+    offset = 0
+    for line in text.split("\n"):
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line.rstrip("\r\n"))
+        if marker:
+            run, tail = marker.groups()
+            if fence is None:
+                fence = run
+            elif run[0] == fence[0] and len(run) >= len(fence) and not tail.strip():
+                fence = None
+        elif fence is None and re.match(r"^#{1,2} ", line):
+            headings.append((offset, line.rstrip("\r\n")))
+        offset += len(line) + 1
+    return [(start, headings[i + 1][0] if i + 1 < len(headings) else len(text))
+            for i, (start, line) in enumerate(headings) if line.rstrip() == "## " + heading]
+
+
+def agent_scan_section(text):
+    matches = section_ranges(text, "Agents on this machine")
+    if len(matches) > 1:
+        raise ValueError("duplicate inventory")
+    return text[slice(*matches[0])] if matches else ""
+
+
+def agent_scan_rows(section):
+    """The scan's legacy row view: retain the last five-cell row for each known family."""
+    rows = {}
+    for line in section.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) == 5 and cells[0] in AGENT_NAMES:
+            rows[AGENT_NAMES[cells[0]]] = dict(zip(("present", "version", "allowed_models", "checked"), cells[1:]))
+    return rows
 
 
 def _legacy_machine_families(text):
@@ -1513,10 +1550,16 @@ def review_posting(snap=None, today=None):
     return _legacy_read_posting(snap.host(), today)
 
 
-def agents(snap=None):
-    """review_config.py `machine_families`: (families recorded, families present)."""
+def agents(snap=None, *, inventory=False):
+    """Machine families by default, or the previous row cells used by the agent scan."""
     snap = _snap(snap)
     current, area = _area(snap, "agents")
+    if inventory:
+        if current == "settings":
+            return {family: dict(row) for family, row in area.get("inventory", {}).items()}
+        if current in ("legacy", "none"):
+            return agent_scan_rows(agent_scan_section(snap.host()))
+        return {}
     if current == "settings":
         rows = area.get("inventory", {})
         return set(rows), {family for family, row in rows.items() if row.get("present") == "yes"}
@@ -1683,11 +1726,24 @@ def instruction_check(snap=None):
     return _legacy_instruction_check(snap.host())
 
 
+def doctor_headings(text, snap):
+    """Keep the legacy heading grammar (including the display override); use area presence after conversion."""
+    moved = {"Coordinators and reach": "reach", "Instruction check": "instruction_check",
+             "Review posting": "review_posting", "Delegate environment": "delegate_environment"}
+    headings = set(re.findall(r"^## (.+?)\s*$", text if snap.source is None else snap.host(), re.M))
+    if snap.source is not None:
+        headings.difference_update(moved)
+        headings.update(heading for heading, area in moved.items() if snap.state(area) == "settings")
+    return headings
+
+
 def provenance(area, key, snap=None):
     """Doctor's `effective_limits` companion: `host config line N`, `built-in default` or `machine settings`."""
     snap = _snap(snap)
     current = snap.state(area)
     if current == "settings":
+        if area == "heavy_jobs" and key == "Load guard" and os.environ.get("FNL_LOAD_GUARD", "").lower() == "off":
+            return "built-in default"
         stored = snap.data[area]
         path = {"Rework limit": ("rework_limit",), "Fix-now cap": ("fix_now_cap",),
                 "Load guard": ("load_guard", "enabled")}.get(key, ("limits", key))

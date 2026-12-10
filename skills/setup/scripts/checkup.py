@@ -1031,33 +1031,26 @@ def load_wrappers(root):
     return warnings
 
 
-def effective_limits(root):
+def effective_limits(root, snap=None):
     import parallel_slots as slots
-    from host_limits import heavy_limits
-    from load_guard_config import reading as load_guard_reading
-    from review_limits import review_settings
+    import settings
 
-    try:
-        text = dr.read_data("host.md").decode("utf-8")
-    except (OSError, ValueError):
-        text = ""
-    heavy, heavy_lines = heavy_limits(text)
-    reviews, review_lines = review_settings(text)
-    guard, guard_line = load_guard_reading(text)
-    guard_values = {"Load guard": "off" if guard is None else "on"}
-    guard_lines = {} if guard_line is None else {"Load guard": guard_line}
+    if snap is None:
+        snap = settings.load(read_override=False)
+    heavy, _ = settings.heavy_limits(snap)
+    reviews, _ = settings.review_settings(snap)
+    guard, _ = settings.load_guard_reading(snap)
     values = {}
-    for label, key, readings, lines in (
-            ("Load limit", "load", heavy, heavy_lines),
-            ("Memory minimum GB", "memory_gb", heavy, heavy_lines),
-            ("Unit test memory minimum GB", "unit_test_memory_gb", heavy, heavy_lines),
-            ("Unit test memory ceiling GB", "unit_test_ceiling_gb", heavy, heavy_lines),
-            ("Wait cap minutes", "wait_minutes", heavy, heavy_lines),
-            ("Rework limit", "Rework limit", reviews, review_lines),
-            ("Fix-now cap", "Fix-now cap", reviews, review_lines),
-            ("Load guard", "Load guard", guard_values, guard_lines)):
-        source = f"host config line {lines[key]}" if key in lines else "built-in default"
-        values[label] = {"value": readings[key], "source": source}
+    for label, key, area, readings in (
+            ("Load limit", "load", "heavy_jobs", heavy),
+            ("Memory minimum GB", "memory_gb", "heavy_jobs", heavy),
+            ("Unit test memory minimum GB", "unit_test_memory_gb", "heavy_jobs", heavy),
+            ("Unit test memory ceiling GB", "unit_test_ceiling_gb", "heavy_jobs", heavy),
+            ("Wait cap minutes", "wait_minutes", "heavy_jobs", heavy),
+            ("Rework limit", "Rework limit", "reviews", reviews),
+            ("Fix-now cap", "Fix-now cap", "reviews", reviews),
+            ("Load guard", "Load guard", "heavy_jobs", {"Load guard": "off" if guard is None else "on"})):
+        values[label] = {"value": readings[key], "source": settings.provenance(area, key, snap)}
     try:
         parallel = slots.config(root)
         project_file = Path(*slots.store.PROJECT_FOLDERS, slots.store.SETTINGS_FILE).as_posix()
@@ -1360,6 +1353,23 @@ def dispatch_rule_evidence(claude_home, sandbox):
     return [item('claude dispatch rules', 'warn' if stale else 'ok', reason)]
 
 
+def heading_check(status, text, snap):
+    import settings
+
+    if snap.source is not None:
+        status = ("ok" if snap.error is None else
+                  "missing" if isinstance(snap.error, FileNotFoundError) else "unverified")
+    present = settings.doctor_headings(text, snap)
+    missing = sorted(HEADINGS - present)
+    # Posting has its own setup step, so only the delegation template's sections show it ran.
+    never = not (HEADINGS - {"Review posting"}) & present
+    return item("host config", status if status != "ok" else ("missing" if missing and not never else "ok"),
+                ("delegation not set up; /setup delegation sets it up" if never else
+                 "required headings present; values not validated" if not missing else
+                 "required headings absent: " + ", ".join(missing)) if status == "ok" else
+                "host config absent or unreadable")
+
+
 def collect(payload=False):
     # A local copy keeps this skill usable when installed alone, including under -I.
     sys.dont_write_bytecode = True
@@ -1416,15 +1426,9 @@ def collect(payload=False):
         }[host]
         hosts[host].append(item("mode enforcement", "unverified", enforcement + "; auto is never 100%"))
     status, text = config_status, config_text
-    present = set(re.findall(r"^## (.+?)\s*$", text, re.M))
-    missing = sorted(HEADINGS - present)
-    # Posting has its own setup step, so only the delegation template's sections show it ran.
-    never = not (HEADINGS - {"Review posting"}) & present
-    host_config = item("host config", status if status != "ok" else ("missing" if missing and not never else "ok"),
-                       ("delegation not set up; /setup delegation sets it up" if never else
-                        "required headings present; values not validated" if not missing else
-                        "required headings absent: " + ", ".join(missing)) if status == "ok" else
-                       "host config absent or unreadable")
+    import settings as machine_settings
+    snap = machine_settings.load(read_override=False)
+    host_config = heading_check(status, text, snap)
     # Folded into this row so the report stays within forty lines.
     found = assignments_evidence(*canonical_matrix())
     if found:
@@ -1459,7 +1463,7 @@ def collect(payload=False):
     load_guard = "on" if load_guard_configuration() is not None else "off"
     sandbox, sandbox_rows = sandbox_evidence()
     return {"principle": PRINCIPLE, "hosts": hosts, "instructions": instruction_block,
-            "limits": effective_limits(root), "setup": [
+            "limits": effective_limits(root, snap), "setup": [
             item("data root", data_source, str(data_path)), host_config, inventory, quota,
             *legacy_evidence(config_status, config_text),
             *sandbox_rows, *compaction_evidence(claude_home, root),
