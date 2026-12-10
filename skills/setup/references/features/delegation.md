@@ -13,7 +13,7 @@ Yes: Fill the shown local host.md from the delegate template; the saved helper l
 No: Leave the file unchanged; ask later.
 Undo: Restore the previous sections or edit them through setup.
 Choices: "Yes, save the helper settings" / "No, leave the file unchanged".
-Create the remaining config from `delegate`'s `references/host-template.md`, preserving the scan section byte for byte, and fill: how this computer invokes the present agents, which agents may coordinate and which delegates each can reach, the heavy-job limits (load, free memory, wait cap and maximum run time), and the durable folder for briefs and logs. Leave unknown commands as questions in the file rather than guesses.
+After conversion keep invocation instructions and the briefs folder in prose. Save reach with `settings_setup.py set reach`; preserve the scanned inventory. On a legacy install create the remaining config from `delegate`'s `references/host-template.md`, preserving the scan section byte for byte, and fill: how this computer invokes the present agents, which agents may coordinate and which delegates each can reach, the heavy-job limits (load, free memory, wait cap and maximum run time), and the durable folder for briefs and logs. Leave unknown commands as questions in the file rather than guesses.
 
 Offer [load guard](../load-guard.md), then [shared sandbox](../sandbox.md). On Claude Code, [heavy-job gate](../heavy-gate.md).
 Ask as free text, inside the repository being set up: "How many agent runs may work at the same time in this repository?"
@@ -27,7 +27,7 @@ Asking and honoring caps are advisory (agent judgment); `parallel_slots.py` enfo
 When more than one agent coordinates, recommend a host config and ledger path every coordinator's sandbox can read and write.
 
 For each present agent family, ask: "Let <agent family> receive any named runtime settings when it starts?"
-Yes: Ask for setting names only, then save confirmed names in Delegate environment in local host.md; sensitive names need separate approval. Later command-line helpers receive those values and may use their provider; saving names sends nothing.
+Yes: Ask for setting names only, then save confirmed names in this machine's delegate environment; sensitive names need separate approval. Later command-line helpers receive those values and may use their provider; saving names sends nothing.
 No: Keep the default none for this setup; an existing section stays unchanged unless separately approved. Ask later.
 Undo: Remove approved names or set that family to none in the section.
 Choices: "Yes, choose setting names" / "No, pass no new settings".
@@ -41,12 +41,12 @@ For each name containing KEY, TOKEN, SECRET, PASSWORD, CREDENTIAL, SESSIONID or 
 PASS, PASSWD, PASSPHRASE, AUTH, COOKIE, COOKIES, SESSION or PRIVATE as a complete
 underscore-delimited part, ask separately:
 "Let <agent family> receive the value of <VARIABLE_NAME> when it starts?"
-Yes: Save only this name and its approval in Delegate environment in local host.md. Later command-line helpers receive its value, which may authorize provider access; the plugin never copies or stores that value.
+Yes: Save only this name and its approval in this machine's delegate environment. Later command-line helpers receive its value, which may authorize provider access; the plugin never copies or stores that value.
 No: Approve no new name and pass nothing for this request; ask later.
 Undo: Remove this name’s approval from that section before the next handoff.
 Choices: "Yes, pass this named setting" / "No, do not pass it".
 Offer neutral Yes and No with none preselected; only an explicit Yes
-records that name's `; approved: yes`. No, skip or timeout passes nothing. Store names only in canonical
+records that name's `; approved: yes`. No, skip or timeout passes nothing. After conversion use `settings_setup.py set delegate_environment` and its approvals, preserving other names and families as [core.md](../core.md) describes. On a legacy install store names only in canonical
 `## Delegate environment`: `- <family>: none` or one `- <family>: <NAME>` per line; sensitive names require
 the approval suffix. Never copy a value. `delegate_env.py` strictly checks this section at dispatch.
 Explain and report: protection is environment-only; HOME stays and credential files under it, the plugin data

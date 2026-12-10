@@ -15,13 +15,13 @@ A matrix's existing `Judge:` line stays valid and both values (`jev`, `host`) me
 The optional `typesafe-ai` skill is a companion for the user's own projects and is no part of this path. Deterministic rules and explicit choices precede a bounded judge question. Receipts hold the answer and an identifier, never the criterion text.
 
 Ask a separate question: "Let your AI provider review your saved instructions during setup checks?"
-Yes: Save Instruction check: on and its date under `## Instruction check` in local host.md. Send selected lines from files telling AI how to behave, excluding secret/path matches, to the small host model under that provider’s retention.
+Yes: Save the instruction-check opt-in and today's date. Send selected lines from files telling AI how to behave, excluding secret/path matches, to the small host model under that provider’s retention.
 No: Record off; the agent assesses those items itself. Ask later.
 Undo: Set Instruction check to off through setup.
 Choices: "Yes, allow instruction-line checks" / "No, keep those checks off".
 
 Say it sees the text of your private instruction files, apart from lines that look like secrets or machine paths, which are dropped; instruction checking uses the small host model, under the host provider's retention; judge grading is optional and the agent grades those items itself without it.
-A yes does not follow from any other answer. Record `- Instruction check: on (<DD/MM/YYYY>)` under `## Instruction check`; no records `off`. An old `## Route judgment` is not read; `matrix_setup.py migrate` moves it (matrix.md).
+A yes does not follow from any other answer. After conversion use `settings_setup.py set instruction_check` with `enabled` and today's ISO date, following [core.md](../core.md). On a legacy install record `- Instruction check: on (<DD/MM/YYYY>)` under `## Instruction check`; no records `off`. An old `## Route judgment` is not read; `matrix_setup.py migrate` moves it (matrix.md).
 
 ## Roles
 
@@ -39,7 +39,7 @@ Then show one matrix line per helper with its roles, preview, ask and apply as [
 ## Review posting
 
 Explain pull requests as proposals to add code changes. Per family, one at a time, show the exact setup step before any write and ask: "Set up this AI helper to post its own review comments on this repository’s pull requests?"
-Yes: Apply the exact shown permission or approved credential injection, and record unverified in local host.md. A posting check sends the review to GitHub; permission alone proves no successful post.
+Yes: Apply the exact shown permission or approved credential injection, and record the posting state as unverified. A posting check sends the review to GitHub; permission alone proves no successful post.
 No: Leave posting setup unchanged; ask later.
 Undo: Revoke the injected permission or remembered rule and update the posting record.
 Choices: "Yes, set up review posting" / "No, leave posting unchanged".
@@ -51,6 +51,6 @@ A review run posts its own comment when it can; otherwise it returns the comment
   - Run `agy_rules_setup.py preview --rule <name> ...` with the items the user said yes to and show its output (only those rules and a count of the others). Ask "Save these Antigravity allow-rules?"; on a yes run `apply --digest <digest> --yes`, which keeps a backup and refuses a changed file or a preview older than an hour. Record the posting state as `unverified` like every family.
   - Reviews never run on the `agybird` desktop transport (owner decision 09/12/2026); the coordinator relays only when posting fails.
 
-Record `- <family>: unverified` in `## Review posting`; `yes` is written only after the coordinator sees that family's own marker on a pull request from the expected identity, and enabling a setting does not count. Before `yes`, no family's posting is promised.
+After conversion use `settings_setup.py set review_posting`, updating the family's state and checked date and retaining other families. On a legacy install record `- <family>: unverified` in `## Review posting`; `yes` is written only after the coordinator sees that family's own marker on a pull request from the expected identity, and enabling a setting does not count. Before `yes`, no family's posting is promised.
 
 Then ask [the security fallback](../security-fallback.md).
