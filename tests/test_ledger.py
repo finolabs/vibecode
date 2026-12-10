@@ -744,7 +744,7 @@ class LedgerTest(unittest.TestCase):
         command = ["codexalt", "exec", "-m", "gpt-6.2-sol", "-c", "model_reasoning_effort=high"]
         argv = ["delegate_env.py", "--family", "codex", "--", *command]
         logs = self.home / ".finolabs/logs"
-        with mock.patch.dict(os.environ, {**self.env, "FNL_DISPATCH_ID": ident}, clear=True), \
+        with mock.patch.object(os, "environ", {**self.env, "FNL_DISPATCH_ID": ident}), \
                 mock.patch.object(sys, "argv", argv), mock.patch.object(log_scan, "run_log_folder", return_value=logs), \
                 mock.patch.object(subprocess, "call", return_value=0) as child:
             self.assertEqual(delegate_env.main(), 0)

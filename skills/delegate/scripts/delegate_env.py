@@ -288,6 +288,8 @@ def launch_install(family, program, folder):
 
 def review_effort(family, command, model, effort):
     """Can this headless command run the effort recorded for the selected review cell?"""
+    if '--' in command:
+        command = command[:command.index('--')]
     if family == 'claude':
         return effort in ('low', 'medium', 'high', 'xhigh', 'max') and sandbox_policy.values(
             command, '--effort') == [effort]

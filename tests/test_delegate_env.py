@@ -239,6 +239,7 @@ class EndedLineTest(unittest.TestCase):
         self.starts['codex'].update(kind='review', effort='high', pick_query={
             'requested_level': 2, 'selected_level': 3, 'nearest_level': True, 'selected_effort': 'high'})
         for suffix, accepted in (((), False), (('-c', 'model_reasoning_effort=medium'), False),
+                                 (('--', '-cmodel_reasoning_effort=high'), False),
                                  (('--config=model_reasoning_effort=high', '-cmodel_reasoning_effort=low'), False),
                                  (('-c', 'model_reasoning_effort=high'), True)):
             with self.subTest(suffix=suffix), mock.patch.object(subprocess, 'call', return_value=0) as child:
