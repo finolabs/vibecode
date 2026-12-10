@@ -458,10 +458,13 @@ def held_exclusively(fd):
 
 
 def slot_held(index):
-    """True while a light run holds slot `index`; False when free or its location is refused."""
+    """True while a light run holds slot `index`; False when free, missing or its location is refused. The probe opens
+    the slot read-only, as exclusive admission does, so a sandbox that allows only the main lock still sees it."""
     try:
-        fd = open_lock(SLOT_NAME % index)
+        fd = open_record(SLOT_NAME % index)
     except Refused:
+        return False
+    if fd is None:
         return False
     try:
         try:
@@ -475,10 +478,12 @@ def slot_held(index):
 
 
 def slot_orphaned(index):
-    """True when free slot `index` records a live process group whose wrapper stopped."""
+    """True when free slot `index` records a live process group whose wrapper stopped. Read-only, like `slot_held`."""
     try:
-        fd = open_lock(SLOT_NAME % index)
+        fd = open_record(SLOT_NAME % index)
     except Refused:
+        return False
+    if fd is None:
         return False
     try:
         return previous_group_running(fd, strict=True)
@@ -957,7 +962,8 @@ def run(args):
     if light:
         # A light command never starts above the lower limit, even when it falls back to the exclusive lock below.
         config['load'] = min(config['light_load'], config['load'])
-    unit_test = plain_unit_test(args.command)
+    # A command the heavy list names keeps the heavy memory tier even when its argv is a plain unit test run.
+    unit_test = light and plain_unit_test(args.command)
     if unit_test:
         config['memory_gb'] = config['unit_test_memory_gb']
     wait = args.wait_seconds if args.wait_seconds is not None else config['wait_minutes'] * 60

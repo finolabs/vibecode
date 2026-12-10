@@ -277,6 +277,16 @@ class HeavyRunTest(HeavyRunBase):
                 self.assertEqual(code, 75)
                 self.assertIn('memory pressure is unreadable', err)
 
+    def test_a_unit_test_command_the_heavy_list_names_keeps_the_heavy_memory_tier(self):
+        config = self.root / 'host.md'
+        config.write_text('## Heavy jobs\n- Heavy command: python3 -m unittest tests.heavy_module\n')
+        config.chmod(0o600)
+        self.pressure = None
+        self.free = 1.0
+        code, _, err = self.run_cli('run', '--wait-seconds', '0.06', '--', 'python3', '-m', 'unittest', 'tests.heavy_module')
+        self.assertEqual(code, 75)
+        self.assertIn('memory minimum 4.0 GB', err)
+
     def test_memory_pressure_warning_only_blocks_below_the_memory_minimum(self):
         for level, free, status, reason in (
                 ('warning', 3.9, 75, 'memory pressure is warning'),
@@ -1099,10 +1109,14 @@ class LightSlotTest(HeavyRunBase):
         config.write_text('## Heavy jobs\n- Light slots: 2\n- Light load: 5.5\n')
         config.chmod(0o600)
         self.assertEqual((heavy.limits()['light_slots'], heavy.limits()['light_load']), (2, 5.5))
-        for slots, load in (('7', '0'), ('2.5', '-1'), ('0', 'many'), ('x', '0.0001')):
+        for slots, load in (('7', '0'), ('2.5', '-1'), ('0', 'many'), ('x', '0.000')):
             with self.subTest(slots=slots, load=load):
                 config.write_text('## Heavy jobs\n- Light slots: %s\n- Light load: %s\n' % (slots, load))
                 self.assertEqual((heavy.limits()['light_slots'], heavy.limits()['light_load']), (3, 15.0))
+        for load, kept in (('0.0001', 0.0001), ('1000000', 1000000.0)):
+            with self.subTest(load=load):
+                config.write_text('## Heavy jobs\n- Light load: %s\n' % load)
+                self.assertEqual(heavy.limits()['light_load'], kept)
         config.write_text('## Heavy jobs\n- Light slots: 1\n- Light load: 5\n')
         import fcntl
         self.take('light-1.lock', fcntl.LOCK_EX)
