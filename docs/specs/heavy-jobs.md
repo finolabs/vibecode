@@ -104,10 +104,17 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   for every shared holder. A light run takes the intent file exclusively without blocking and holds it across its
   whole admission (a shared `flock` on the main lock, then an exclusive one on one of `Light slots` slot files, all
   non-blocking), then releases it: no light run is admitted while any heavy run waits, and a heavy run that arrives
-  during a light admission registers right after it. The child inherits no lock, slot or intent descriptor (it starts with `close_fds` and none
-  passed), so the command cannot change exclusion or a holder record; only the wrapper holds the kernel locks, until
-  the command and its process group have ended. A killed wrapper's kernel locks end with it, and protection then rests
-  on the holder record, written right after the command starts: a light run whose slot records a live process group
+  during a light admission registers right after it. Each lock and slot file is opened twice (owner decision,
+  2026-12-10): a writable descriptor that writes the holder record and never takes a lock, and a separate read-only
+  open file description (`O_RDONLY | O_NOFOLLOW`, the same safety checks, the same file) on which the wrapper takes
+  every admitting `flock` (the main lock shared for light, exclusive for heavy; the slot exclusive). The child starts
+  with `close_fds` and only those read-only descriptors passed (`pass_fds`), so it shares the open file description
+  that already holds the lock: there is no hand-over and no instant between the launch and the holder record in which
+  the lock is free. The child never gets a writable lock or slot descriptor and never the intent descriptor. The
+  wrapper keeps the lock until the command and its process group have ended; a killed wrapper leaves the lock held
+  for as long as the command, or any process that kept the inherited descriptor, runs. Protection then also rests
+  on the holder record, written right after the command starts, which covers group members that closed the inherited
+  descriptor: a light run whose slot records a live process group
   of a stopped wrapper takes another slot; a light run waits while the main lock records such a heavy group; and a
   heavy run waits while the main lock or any slot file records one; a slot file that exists but cannot be opened
   read-only or read safely counts as such a record (fail closed), and a missing one is free. `status` counts a slot
@@ -118,12 +125,17 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   refused (a link, a foreign owner), a light run waits for the main lock alone, one at a time as before light slots,
   still at or below the lower of `Light load` and `Load limit`.
   The shared sandbox allows every lock file (owner, 2026-12-10), so a wrapped run is not such a case.
+- Threat model (owner decision, 2026-12-10): the lock prevents accidental overlap between cooperating jobs on this
+  machine. It does not stop tampering by code that runs as the same user: such code can reopen the lock files by name
+  and rewrite or empty a holder record, and `flock` is advisory, so the command can also release the lock it
+  inherited. Keeping lock descriptors from the child is therefore not a protection, and the shared sandbox keeps its
+  scope of the eight named lock files.
 - Detached work: `run` refuses a command that asks for detached work: `-d` or `--detach` as an option of `up` or `run`
   in any Compose spelling (`docker compose`, `docker-compose`) or of `docker run` and `docker container run`; exit 64
   with a fixed message that tells the caller to wrap a foreground script that starts, tests and tears down.
 - Signals: SIGINT and SIGTERM sent to the wrapper reach the child and the lock is kept until the child has exited;
-  a wrapper killed outright with a child alive releases its kernel lock, and its holder record keeps every later start
-  waiting while that child's process group is alive.
+  a wrapper killed outright with a child alive leaves the kernel lock held by the child's inherited read-only
+  descriptor, and its holder record keeps every later start waiting while that child's process group is alive.
 - Exit codes: 64 detached work refused, 75 wait cap, 77 pause, 78 unsafe lock location, 124 maximum run time, 125
   unit test memory ceiling, 2 bad usage; otherwise the command's own status. Exit 75 means the wait cap ended and no
   command ran; exit 77 means a pause refused the start; a command that itself exits 75 or 77 is reported as 1. In that
@@ -212,7 +224,10 @@ A `PreToolUse` hook with a `Bash|Monitor` matcher (it makes no decision for `Mon
 3. Two processes racing for a free lock: exactly one starts its command.
 4. A signal sent to the wrapper reaches the child; the lock stays until the child exits. A wrapper killed while a child
    or grandchild runs leaves a holder record, and the next `run` can start only after they end, with no manual cleanup.
-   Neither a heavy nor a light child holds a descriptor of the lock, slot or intent files.
+   A wrapper killed between the launch and the holder record leaves the lock (a light run's slot too) held by the
+   command's group, so the next heavy and light starts wait until it ends. A child holds only the read-only
+   descriptors of the main lock and, for a light run, its slot, never a writable lock or slot descriptor or the intent
+   descriptor.
 5. Relocating the data root while a job holds the lock does not admit a second job.
 6. `status` prints held or free, load and free memory, and a label or age only when tied to the current holder;
    otherwise "held, owner unknown". It prints nothing from the environment or the command.

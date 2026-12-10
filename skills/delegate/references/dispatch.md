@@ -35,7 +35,7 @@ holds it. On other platforms the pressure and swap-out gates are off. Once admit
 `Unit test memory ceiling GB` (default 2 GiB, stop with exit 125). The admission wait lasts up to the cap (default 40
 minutes), then exits 75 with `no test ran:`, the gate that held the start and the holder when known. Exit 75 means the wait cap ended and no command ran; exit 77 means a pause refused the start; a command that itself exits 75 or 77 is reported as 1. `python3 -I <this skill folder>/scripts/heavy_run.py status`
 shows whether the lock is held and by whom, or "owner unknown", the light slots in use and whether a heavy job is waiting. The lock is released when the command and anything it
-left running have ended; nothing needs removing by hand, and a killed wrapper does not leave a lock to repair. The command inherits no lock or slot descriptor; after a killed wrapper, its holder record keeps later starts waiting while the command's process group lives. Detached
+left running have ended; nothing needs removing by hand, and a killed wrapper does not leave a lock to repair. The command inherits only read-only lock descriptors; after a killed wrapper, they and its holder record keep later starts waiting while the command's process group lives. Detached
 Docker launches (the short and long detach flags) are refused; wrap a foreground script that starts, tests and tears down.
 The wrapper also refuses recognizable artificial load with exit 2. The limits
 come from `## Heavy jobs` in the host config (`Load limit`, `Memory minimum GB`, `Unit test memory minimum GB`, `Unit test memory ceiling GB`, `Memory window seconds`, `Swap-out limit

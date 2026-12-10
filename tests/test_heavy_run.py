@@ -61,15 +61,16 @@ class HeavyRunBase(unittest.TestCase):
     def lock_path(self):
         return self.root / 'heavy.lock'
 
-    def spawn(self, *cli, wait_held=True, cwd=None, extra_env=None, light=False):
-        """A real second process running the wrapper, as another repository's agent would."""
+    def spawn(self, *cli, wait_held=True, cwd=None, extra_env=None, light=False, setup=''):
+        """A real second process running the wrapper, as another repository's agent would; `setup` is extra code
+        run before it."""
         pre = ('import sys, pwd, types; sys.path.insert(0, %r); '
                'pwd.getpwuid = lambda uid: types.SimpleNamespace(pw_dir=%r); import heavy_run as h; '
                'h.read_load = lambda: 1.0; h.read_free_gb = lambda: 8.0; h.read_pressure = lambda: "normal"; '
                'h.read_swapout_bytes = lambda: 0; h.DEFAULTS["memory_window_seconds"] = 0.01; '
                'h.heavy_command = lambda argv: %r; '
                % (str(SCRIPTS), str(self.home), not light))
-        code = pre + 'sys.exit(h.main(%r))' % (['--poll', '0.02', *cli],)
+        code = pre + setup + 'sys.exit(h.main(%r))' % (['--poll', '0.02', *cli],)
         child = subprocess.Popen([sys.executable, '-c', code], cwd=cwd, env={'PATH': os.environ['PATH'], **(extra_env or {})})
         self.addCleanup(self.stop, child)
         for _ in range(150 if wait_held else 0):
@@ -88,10 +89,36 @@ class HeavyRunBase(unittest.TestCase):
             child.kill()
         child.wait()
 
+    def killed_at_launch(self, light=False):
+        """A wrapper SIGKILLed right after the launch, before it writes the holder record; the command's group id."""
+        ready = self.root / 'ready'
+        command = 'import os, time; open(%r, "w").write(str(os.getpid())); time.sleep(30)' % str(ready)
+        wrapper = self.spawn('run', '--', sys.executable, '-c', command, wait_held=False, light=light,
+                             setup='import os, signal; h.record = lambda fd, data: os.kill(os.getpid(), signal.SIGKILL); ')
+        self.assertEqual(wrapper.wait(timeout=10), -signal.SIGKILL)
+        for _ in range(500):
+            if ready.exists() and ready.read_text():
+                break
+            time.sleep(0.02)
+        group = int(ready.read_text())
+        self.addCleanup(self.end_group, group)
+        return group
+
+    def end_group(self, group):
+        try:
+            os.killpg(group, signal.SIGKILL)
+        except ProcessLookupError:
+            return
+        for _ in range(250):
+            if not heavy.group_alive(group):
+                return
+            time.sleep(0.02)
+
     def lock_descriptors_seen_by_child(self):
-        """Run a child that lists its open descriptors referring to the lock, intent or slot files."""
+        """Run a child that lists its open descriptors referring to the lock, intent or slot files, each with its
+        access mode ('r' read-only, 'w' writable)."""
         report = self.root / 'report.json'
-        probe = ('import json, os, sys\n'
+        probe = ('import fcntl, json, os, sys\n'
                  'root = sys.argv[1]\n'
                  'files = {}\n'
                  'for name in os.listdir(root):\n'
@@ -105,7 +132,8 @@ class HeavyRunBase(unittest.TestCase):
                  '    except OSError:\n'
                  '        continue\n'
                  '    if (info.st_dev, info.st_ino) in files:\n'
-                 '        seen.append(files[(info.st_dev, info.st_ino)])\n'
+                 '        mode = fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE\n'
+                 '        seen.append([files[(info.st_dev, info.st_ino)], "r" if mode == os.O_RDONLY else "w"])\n'
                  'json.dump({"seen": seen, "files": sorted(files.values())}, open(sys.argv[2], "w"))\n')
         code, _, err = self.run_cli('run', '--', sys.executable, '-c', probe, str(self.root), str(report))
         self.assertEqual(code, 0, err)
@@ -117,11 +145,12 @@ class HeavyRunTest(HeavyRunBase):
         self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'raise SystemExit(7)')[0], 7)
         self.assertEqual(heavy.lock_state(), 'free')
 
-    def test_a_heavy_child_inherits_no_lock_or_intent_descriptor(self):
+    def test_a_heavy_child_inherits_only_the_read_only_lock_descriptor(self):
+        # Code B2: the command holds the kernel lock through one read-only descriptor; no writable or intent one.
         result = self.lock_descriptors_seen_by_child()
         self.assertIn('heavy.lock', result['files'])
         self.assertIn('heavy-intent.lock', result['files'])
-        self.assertEqual(result['seen'], [])
+        self.assertEqual(result['seen'], [['heavy.lock', 'r']])
 
     def test_a_command_exiting_a_reserved_code_is_reported_as_1(self):
         for status in (75, 77):
@@ -296,6 +325,26 @@ class HeavyRunTest(HeavyRunBase):
         self.assertEqual(heavy.lock_state(), 'held')
         self.assertEqual(holder.wait(timeout=5), 5)
         self.assertEqual(heavy.lock_state(), 'free')
+
+    def test_a_wrapper_killed_before_its_record_leaves_the_command_holding_the_lock(self):
+        # Code B2: from the launch on, the command's group holds the kernel lock, so the record is no longer the only
+        # protection; the next heavy start and the next light start both wait until that group ends.
+        group = self.killed_at_launch()
+        self.assertEqual(heavy.lock_state(), 'held')
+        self.assertEqual(self.lock_path().read_bytes(), b'')  # the wrapper died before it wrote the record
+        marker = self.root / 'second'
+        for classify in (True, False):
+            with self.subTest(heavy=classify):
+                self.classify = lambda argv, value=classify: value
+                code, _, err = self.run_cli('run', '--wait-seconds', '0.2', '--', sys.executable, '-c',
+                                            'open(%r, "w").close()' % str(marker))
+                self.assertEqual(code, 75)
+                self.assertIn('another heavy job holds the lock', err)
+        self.assertFalse(marker.exists())
+        self.end_group(group)
+        for classify in (True, False):
+            self.classify = lambda argv, value=classify: value
+            self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'pass')[0], 0)
 
     def test_killed_wrapper_with_a_default_popen_grandchild_still_blocks_a_second_job(self):
         launcher = 'import subprocess, sys; subprocess.Popen([sys.executable, "-c", "import time; time.sleep(1.5)"])'
@@ -708,11 +757,13 @@ class LightSlotTest(HeavyRunBase):
     def light(self, wait='0.1'):
         return self.run_cli('run', '--wait-seconds', wait, '--', sys.executable, '-c', 'pass')
 
-    def test_a_light_child_inherits_no_lock_slot_or_intent_descriptor(self):
+    def test_a_light_child_inherits_only_read_only_lock_and_slot_descriptors(self):
+        # Code B2: no writable descriptor of a lock or slot file and no intent descriptor reach the command.
         result = self.lock_descriptors_seen_by_child()
         self.assertIn('heavy.lock', result['files'])
         self.assertIn('light-1.lock', result['files'])
-        self.assertEqual(result['seen'], [])
+        self.assertIn('heavy-intent.lock', result['files'])
+        self.assertEqual(sorted(result['seen']), [['heavy.lock', 'r'], ['light-1.lock', 'r']])
 
     def test_light_runs_share_slots_up_to_the_limit_and_the_next_waits(self):
         import fcntl
@@ -808,9 +859,14 @@ class LightSlotTest(HeavyRunBase):
         self.assertEqual(waiter.wait(timeout=20), 0)
         self.assertEqual(heavy.intent_state(), 'free')
 
-    def test_light_run_records_itself_in_its_slot_and_its_child_gets_no_lock_descriptor(self):
+    def test_light_run_records_itself_in_its_slot_and_its_child_gets_only_read_only_lock_descriptors(self):
+        import fcntl
         seen = {}
         child = mock.Mock(pid=4242)
+
+        def launch(*_args, **kwargs):
+            seen['modes'] = [fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE for fd in kwargs['pass_fds']]
+            return child
 
         def poll():
             seen['lock'] = self.lock_path().read_bytes()
@@ -818,10 +874,10 @@ class LightSlotTest(HeavyRunBase):
             return 0
 
         child.poll.side_effect = poll
-        with mock.patch.object(heavy.subprocess, 'Popen', return_value=child) as start, \
+        with mock.patch.object(heavy.subprocess, 'Popen', side_effect=launch) as start, \
                 mock.patch.object(heavy, 'group_alive', return_value=False), mock.patch.object(heavy.signal, 'signal'):
             self.assertEqual(self.run_cli('run', '--label', 'lighty', '--', 'python3', '-m', 'unittest', 'tests.x')[0], 0)
-        self.assertNotIn('pass_fds', start.call_args.kwargs)
+        self.assertEqual(seen['modes'], [os.O_RDONLY, os.O_RDONLY])
         self.assertIs(start.call_args.kwargs['close_fds'], True)
         self.assertEqual(seen['lock'], b'')
         self.assertEqual(json.loads(seen['slot'])['label'], 'lighty')
@@ -966,6 +1022,59 @@ class LightSlotTest(HeavyRunBase):
         self.assertTrue(err.startswith('no test ran: load 12.0 is above 10.0'), err)
         self.load = 10.0
         self.assertEqual(self.light()[0], 0)
+
+    def test_a_light_wrapper_killed_before_its_record_leaves_the_command_holding_its_slot(self):
+        # Code B2 for a light run: the command's group holds the main lock shared and its slot.
+        config = self.root / 'host.md'
+        config.write_text('## Heavy jobs\n- Light slots: 1\n')
+        config.chmod(0o600)
+        group = self.killed_at_launch(light=True)
+        self.assertTrue(heavy.slot_held(1))
+        self.assertEqual((self.root / 'light-1.lock').read_bytes(), b'')
+        code, _, err = self.light()
+        self.assertEqual(code, 75)
+        self.assertTrue(err.startswith('no test ran: all 1 light slots are in use'), err)
+        self.classify = lambda argv: True
+        code, _, err = self.light()
+        self.assertEqual(code, 75)
+        self.assertTrue(err.startswith('no test ran: light runs still hold their slots'), err)
+        self.end_group(group)
+        self.assertEqual(self.light()[0], 0)
+        self.classify = lambda argv: False
+        self.assertEqual(self.light()[0], 0)
+
+    def test_mixed_case_discovery_is_heavy_in_the_real_classifier(self):
+        # Code B4 = security B2: unittest accepts `discover` in any letter case, so the wrapper admits it as heavy.
+        import fcntl
+        with mock.patch.object(heavy, 'heavy_command', HEAVY_COMMAND):
+            argvs = (['python3', '-m', 'unittest', 'DiScOvEr'], ['/usr/bin/python', '-m', 'unittest', 'Discover', '-s', 'tests'],
+                     ['python3', '-m', 'unittest', '-v', 'DISCOVER'])
+            for argv in argvs:
+                self.assertTrue(heavy.heavy_command(argv), argv)
+            config = self.root / 'host.md'
+            config.write_text('## Heavy jobs\n- Heavy command: make e2e\n')
+            config.chmod(0o600)
+            for argv in argvs:
+                self.assertTrue(heavy.heavy_command(argv), argv)  # user patterns do not make discovery light
+            self.assertFalse(heavy.heavy_command(['python3', '-m', 'unittest', 'tests.discovery']))
+            self.take('heavy.lock', fcntl.LOCK_SH)
+            with mock.patch.object(heavy.subprocess, 'Popen', side_effect=OSError) as launch:
+                code, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', 'python3', '-m', 'unittest', 'DiScOvEr')
+        self.assertEqual(launch.call_count, 0)
+        self.assertEqual(code, 75)
+        self.assertTrue(err.startswith('no test ran: light runs still hold their slots'), err)
+
+    def test_classification_reads_the_host_config_once(self):
+        # Code B5: the pattern check and the match use one snapshot, so a list replaced in between cannot turn a
+        # custom-heavy command light.
+        valid = b'## Heavy jobs\n- Heavy command: make e2e\n'
+        malformed = b'## Heavy jobs\n- Heavy command: "unclosed\n'
+        for reads, argv in (((valid, malformed), ['make', 'e2e']),
+                            ((malformed, valid), ['python3', '-m', 'unittest', 'tests.a'])):
+            with self.subTest(argv=argv), mock.patch.object(heavy, 'heavy_command', HEAVY_COMMAND), \
+                    mock.patch.object(heavy.data_root, 'read_data', side_effect=list(reads)) as read:
+                self.assertTrue(heavy.heavy_command(argv))
+                self.assertEqual(read.call_count, 1)
 
     def test_classification_uses_the_gate_patterns_else_the_built_in_list(self):
         with mock.patch.object(heavy, 'heavy_command', HEAVY_COMMAND):

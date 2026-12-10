@@ -17,12 +17,16 @@ exit 77 means a pause refused the start; a command that itself exits 75 or 77 is
 
 The lock is a kernel advisory lock on one regular file in the plugin's fixed anchor folder, so it does not move
 when the data root is relocated. The wrapper holds it until the command's process group is empty or the maximum
-run time ends. The command inherits no lock, slot or intent descriptor. If the wrapper is killed, its kernel locks
-end with it, and the protection rests on the holder record: the lock file (a light run's slot file) records the
-command's process group, and a later start still waits for as long as that group is alive, however old the record is. A recycled process group id can keep a start waiting until the wait cap
-(exit 75); the message says why and `status` shows it. A worker that starts its own session or process group is
-outside the lock's process group and is not tracked. The only gap is the instant between starting the command
-and writing that record. Nothing here prints or stores the environment or the command.
+run time ends. The kernel locks are taken on read-only descriptors that the command inherits (the main lock and a
+light run's slot, never the intent lock or a writable descriptor), so a killed wrapper leaves them held for as long as
+the command or a process that kept them runs. The wrapper keeps the only writable descriptor and writes the holder
+record through it: the lock file (a light run's slot file) records the command's process group, and a later start
+still waits for as long as that group is alive, however old the record is, which covers members that closed the
+inherited descriptors. A recycled process group id can keep a start waiting until the wait cap
+(exit 75); the message says why and `status` shows it. A worker that starts its own session or process group and
+closes the inherited descriptors is not tracked. The lock keeps cooperating jobs apart; it does not stop code running
+as the same user from reopening the lock files or releasing an advisory lock. Nothing here prints or stores the
+environment or the command.
 """
 import argparse
 try:
@@ -384,6 +388,19 @@ def open_lock(name=LOCK_NAME):
     return fd
 
 
+def open_twin(fd, name):
+    """A second, read-only open file description of the lock file `fd` has open, with the same safety checks. It is
+    the one that takes the kernel lock, so the command can inherit the lock without a writable descriptor."""
+    twin = open_record(name)
+    if twin is None:
+        raise Refused('lock location refused')
+    info, mine = os.fstat(twin), os.fstat(fd)
+    if (info.st_dev, info.st_ino) != (mine.st_dev, mine.st_ino):
+        os.close(twin)
+        raise Refused('lock location refused')
+    return twin
+
+
 def lock_identity():
     fd = open_lock()
     try:
@@ -463,15 +480,11 @@ def slot_orphaned(index):
         os.close(fd)
 
 
-def heavy_patterns_unreadable():
-    """True when `## Heavy jobs` in the canonical host config has a `Heavy command:` line that `shlex` cannot split or
-    that is empty. A missing or unreadable host config, or a section with no such line, is False (built-in list)."""
+def heavy_patterns(text):
+    """The `Heavy command:` patterns under `## Heavy jobs` in `text` (an empty list: the built-in list); None when a
+    line is empty or `shlex` cannot split it."""
     import shlex
-    try:
-        text = data_root.read_data('host.md').decode('utf-8')
-    except (OSError, ValueError, UnicodeError):
-        return False
-    in_section = False
+    patterns, in_section = [], False
     for line in text.splitlines():
         if line.startswith('## '):
             in_section = line.strip() == '## Heavy jobs'
@@ -480,23 +493,33 @@ def heavy_patterns_unreadable():
         entry = entry[2:] if entry.startswith('- ') else entry
         if in_section and entry.startswith('Heavy command:'):
             try:
-                if not shlex.split(entry[len('Heavy command:'):]):
-                    return True
+                words = shlex.split(entry[len('Heavy command:'):])
             except ValueError:
-                return True
-    return False
+                return None
+            if not words:
+                return None
+            patterns.append(words)
+    return patterns
+
+
+def unittest_discovery(argv):
+    """`python -m unittest` or `python3 -m unittest` with a `discover` argument in any letter case (spec part B)."""
+    return (len(argv) > 3 and argv[0].rsplit('/', 1)[-1] in ('python', 'python3') and argv[1:3] == ['-m', 'unittest']
+            and any(word.lower() == 'discover' for word in argv[3:]))
 
 
 def heavy_command(argv):
     """True when the heavy-job gate's matcher marks the command heavy: the host config's `Heavy command:` patterns,
-    else the built-in list. An unreadable or unparsable user pattern list makes every command heavy (fail closed)."""
+    else the built-in list; unittest discovery in any letter case is always heavy. The host config is read once, and
+    an unreadable or unparsable user pattern list makes every command heavy (fail closed)."""
     import heavy_gate_hook as gate
-    if heavy_patterns_unreadable():
-        return True
     try:
-        _on, patterns = gate.gate_on()
-    except Exception:
-        patterns = []
+        text = data_root.read_data('host.md').decode('utf-8')
+    except (OSError, ValueError, UnicodeError):
+        text = ''
+    patterns = heavy_patterns(text)
+    if patterns is None or unittest_discovery(argv):
+        return True
     return gate.heavy(argv, patterns)
 
 
@@ -925,7 +948,12 @@ def run(args):
     max_seconds = args.max_seconds if args.max_seconds is not None else (
         args.max_minutes if args.max_minutes is not None else config['max_minutes']) * 60
     try:
-        fd = open_lock()
+        fd = open_lock()  # the only writable descriptor: it writes the holder record and never takes the lock
+        try:
+            lock = open_twin(fd, LOCK_NAME)  # read-only: it takes the lock and the command inherits it
+        except Refused:
+            os.close(fd)
+            raise
     except Refused as error:
         print('heavy_run: %s' % error, file=sys.stderr)
         record_job('denied', 'unsafe-lock', 'none', 0, None, None)
@@ -947,9 +975,9 @@ def run(args):
                 announce_waiting(intent)
             reason, wait_kind = resource_wait_kind(config, watch)
             if reason is None:
-                reason, wait_kind, slot = take_slot(fd, intent, config['light_slots']) if light else take_lock(fd)
+                reason, wait_kind, slot = take_slot(lock, intent, config['light_slots']) if light else take_lock(lock)
                 if reason is None and time.monotonic() > deadline:
-                    release(fd, slot)
+                    release(lock, slot)
                     slot = None
                     reason, wait_kind = 'the wait cap ended before the start', 'cap'
                 elif reason is None:
@@ -965,6 +993,7 @@ def run(args):
                 tail = ' (holder: %s, repo %s, %d s running)' % (who['label'], who.get('repo_name') or who.get('repo') or 'unknown',
                                                                max(0, int(time.time()) - who['started'])) if who else ''
                 print('no test ran: %s%s' % (reason, tail), file=sys.stderr)
+                os.close(lock)
                 os.close(fd)
                 record_job('gave-up-memory' if last_wait == 'memory' else 'gave-up-timeout', 'none', last_wait,
                            time.monotonic() - entry, None, queue)
@@ -973,7 +1002,8 @@ def run(args):
         # window between this check and the start below (docs/specs/pause.md, "Ordering"): a command that has started is
         # never touched.
         if pause_active():
-            release(fd, slot)
+            release(lock, slot)
+            os.close(lock)
             os.close(fd)
             record_job('denied', 'paused', last_wait, time.monotonic() - entry, None, queue)
             return refuse_paused()
@@ -985,16 +1015,19 @@ def run(args):
     started, started_wall = time.monotonic(), time.time()
     waited = started - entry
     try:
-        # The command inherits no lock, slot or intent descriptor, so it cannot touch exclusion or the holder record.
+        # The command inherits only the read-only descriptions that hold the kernel locks (the main lock and a light
+        # run's slot), so a killed wrapper leaves them held by the command's group; never a writable or intent one.
+        inherited = (lock,) if slot is None else (lock, slot[1])
         child = subprocess.Popen(args.command, env=run_env.environment(names=extra), close_fds=True,
-                                 start_new_session=True)
+                                 pass_fds=inherited, start_new_session=True)
     except OSError:
-        release(fd, slot)
+        release(lock, slot)
+        os.close(lock)
         os.close(fd)
         print('heavy_run: could not start the command', file=sys.stderr)
         record_job('ran', 'start-failed', last_wait, waited, 0, queue)
         return 127
-    own = fd if slot is None else slot  # a light run records itself in its slot file, never in the lock file
+    own = fd if slot is None else slot[0]  # a light run records itself in its slot file, never in the lock file
     record(own, source(args.label, args.command, max_seconds, child.pid, now=started_wall))
 
     def forward(number, _frame):
@@ -1049,7 +1082,9 @@ def run(args):
                 pass
     finally:
         if slot is not None:
-            os.close(slot)
+            os.close(slot[0])
+            os.close(slot[1])
+        os.close(lock)
         os.close(fd)
     ran = time.monotonic() - started
     if stop_message:
@@ -1137,10 +1172,11 @@ def announce_waiting(intent):
         pass
 
 
-def release(fd, slot):
-    fcntl.flock(fd, fcntl.LOCK_UN)
+def release(lock, slot):
+    fcntl.flock(lock, fcntl.LOCK_UN)
     if slot is not None:
-        os.close(slot)
+        os.close(slot[0])
+        os.close(slot[1])
 
 
 def take_lock(fd):
@@ -1162,7 +1198,8 @@ def take_lock(fd):
 
 
 def take_slot(fd, intent, count):
-    """(None, None, slot fd) with the lock shared and one light slot held, else (reason, wait kind, None).
+    """(None, None, slot) with the lock shared and one light slot held, else (reason, wait kind, None); the slot is
+    (writable descriptor, read-only descriptor that holds the slot's kernel lock).
 
     The intent lock is held exclusively across the whole admission, so no heavy waiter can register unseen in between."""
     try:
@@ -1189,15 +1226,22 @@ def admit_light(fd, count):
         except Refused:
             continue
         try:
-            fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held = open_twin(slot, SLOT_NAME % index)
+        except Refused:
+            os.close(slot)
+            continue
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            os.close(held)
             os.close(slot)
             continue
         if previous_group_running(slot):
+            os.close(held)
             os.close(slot)
             continue
         os.ftruncate(slot, 0)
-        return None, None, slot
+        return None, None, (slot, held)
     fcntl.flock(fd, fcntl.LOCK_UN)
     return 'all %d light slots are in use' % count, 'lock', None
 
