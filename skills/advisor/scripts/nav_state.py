@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collect current navigator anchors and metadata; screen payloads and verify reports."""
+"""Collect current goal anchors and metadata for `/advisor goal`; screen payloads and verify reports."""
 import argparse
 from collections import Counter
 from datetime import date
@@ -402,7 +402,7 @@ def main(argv=None):
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except (ValueError, OSError, TypeError) as error:
-        print('Navigator state refused: ' + sanitize_text(str(error), 120), file=sys.stderr)
+        print('Goal state refused: ' + sanitize_text(str(error), 120), file=sys.stderr)
         return 2
 
 

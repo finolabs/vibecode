@@ -15,7 +15,7 @@ import assignments as am
 from review_limits import host_text
 
 FAMILIES = ("claude", "codex", "antigravity", "zcode")
-ROLES = ("code review", "security review", "navigator", "judge")
+ROLES = ("code review", "security review", "judge")
 AGENTS = {"Claude Code": "claude", "Codex": "codex", "Antigravity": "antigravity", "ZCode": "zcode"}
 
 

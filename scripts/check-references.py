@@ -38,7 +38,8 @@ RETIRED = {"fnl-" + old: new for old, new in (
 # Historical specs and released entries retain these names; current callers use the replacements.
 RETIRED_AGENTS = {"fnl-" + old: new for old, new in (
     ("verifier", "verification"), ("steward", "tidy"),
-    # Renamed without the prefix in 0.3.2 (owner decision, 16/11/2026).
+    # Renamed without the prefix in 0.3.2 (owner decision, 16/11/2026). The third agent of that rename was retired in
+    # 0.4.0 (folded into `/advisor goal`); its pair stays only so the released 0.3.2 changelog entry still reads.
     ("reviewer", "reviewer"), ("security-reviewer", "security-reviewer"), ("navigator", "navigator"))}
 # Setup commands were folded into one skill in 0.2.0. Keep the original
 # decisions in these specs; current surfaces must use the replacement commands.

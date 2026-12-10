@@ -31,7 +31,8 @@ ROUTE_HEADING = '## Route judgment'
 INSTRUCTION_HEADING = '## Instruction check'
 INSTRUCTION_LINE = re.compile(r'- Instruction check: (on|off)(?:[ .].*)?')
 INSTRUCTION_DATE = re.compile(r'\b(\d{2}/\d{2}/\d{4}|\d{4}-\d{2}-\d{2})\b')
-LEGACY_ROLE = {'code review': 'code-review', 'security review': 'security-review', 'navigator': 'navigator'}
+# The navigator role was retired in 0.4.0: a legacy line naming it migrates to advisor.
+LEGACY_ROLE = {'code review': 'code-review', 'security review': 'security-review', 'navigator': 'advisor'}
 ROLE_LINE = re.compile(r'- (code review|security review|navigator): (.*)')
 JUDGE_LINE = re.compile(r'- judge: (.*)')
 PLAN_KEYS = {'kind', 'values', 'dropped', 'root', 'created', 'sha256', 'mode', 'backup', 'instruction', 'route'}
@@ -416,6 +417,9 @@ def show():
     print('\n'.join(table(matrix) + rules(matrix)))
     print(f'Judge: {matrix.judge}')
     print(f'Review posting: {posting_summary(text)}')
+    if matrix.retired:
+        # Reported once per reading (0.4.0); applying the matrix again writes `advisor` in its place.
+        print('Retired: navigator role, read as advisor')
     allowed = allowed_models(text)
     for name, entry in matrix.agents.items():
         models = [entry['model']] if entry['model'] else []
@@ -535,7 +539,7 @@ def choices():
     return result
 
 
-REVIEW_ROLES = ('code-review', 'security-review', 'navigator', 'advisor', 'ui-review', 'docs-review')
+REVIEW_ROLES = ('code-review', 'security-review', 'advisor', 'ui-review', 'docs-review')
 
 
 def parse_works(entries, helpers):

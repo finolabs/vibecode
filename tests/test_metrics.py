@@ -184,9 +184,14 @@ class MetricsTest(unittest.TestCase):
     def test_an_agent_is_recorded_under_its_current_name(self):
         # The agents lost the fnl- prefix in 0.3.2; an older name maps, any other name is refused.
         self.consent()
-        for name in ("fnl-security-reviewer", "security-reviewer", "navigator"):
+        for name in ("fnl-security-reviewer", "security-reviewer"):
             self.assertTrue(m.record("agent", SID, self.repo, name=name))
-        self.assertEqual([e["name"] for e in self.events()], ["security-reviewer", "security-reviewer", "navigator"])
+        self.assertEqual([e["name"] for e in self.events()], ["security-reviewer", "security-reviewer"])
+        # The navigator agent was retired in 0.4.0: a new line refuses it, and a line stored before still reads.
+        for name in ("navigator", "fnl-navigator"):
+            self.assertFalse(m.record("agent", SID, self.repo, name=name))
+        self.assertNotIn("navigator", m.AGENTS)
+        self.assertTrue(m.SCHEMA["agent"]["name"]("navigator"))
         for name in ("Explore", "fnl-x", "fnl-fnl-reviewer", "Reviewer"):
             with self.subTest(name=name):
                 self.assertFalse(m.record("agent", SID, self.repo, name=name))

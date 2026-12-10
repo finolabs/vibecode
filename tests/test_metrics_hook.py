@@ -83,8 +83,8 @@ class HookTest(unittest.TestCase):
         for other in ("other-plugin:reviewer", "other-plugin:fnl-reviewer", "reviewer", "navigator"):
             self.post("Agent", {"subagent_type": other})
         got = [(e["event"], e["name"]) for e in self.events()]
-        self.assertEqual(got, [("skill", "coding-router"), ("agent", "reviewer"), ("agent", "security-reviewer"),
-                               ("agent", "navigator")])
+        # The navigator agent was retired in 0.4.0, so its older name records nothing.
+        self.assertEqual(got, [("skill", "coding-router"), ("agent", "reviewer"), ("agent", "security-reviewer")])
 
     def test_only_the_first_edit_of_a_session_is_recorded(self):
         self.consent()

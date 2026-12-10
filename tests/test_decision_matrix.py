@@ -21,7 +21,7 @@ TODAY = date(2026, 12, 8)
 BARE = machine() + reach()  # a host config with no `## Assignment matrix`
 EXAMPLE = ROOT / "tests/fixtures/decision-matrix-example.json"
 KIND_ROW = {"implement": "implement.feature", "code-review": "review.code", "security-review": "review.security",
-            "docs-review": "review.docs", "ui-review": "review.ui", "plan": "plan", "navigator": "advisor.goal",
+            "docs-review": "review.docs", "ui-review": "review.ui", "plan": "plan", "advisor": "advisor.goal",
             "mechanical": "mechanical"}
 
 

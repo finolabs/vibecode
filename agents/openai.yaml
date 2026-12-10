@@ -1,7 +1,7 @@
 interface:
   display_name: "Finolabs Vibecode"
-  short_description: "Skills and 3 agents: routing, reviews and verification"
+  short_description: "Skills and 2 agents: routing, reviews and verification"
   icon_small: "./assets/icon.svg"
   icon_large: "./assets/icon.svg"
   brand_color: "#9750C4"
-  default_prompt: "Explain the skills and reviewer, security-reviewer, navigator; use setup for Quick or Advanced, a feature by name, instructions, doctor, scan and mode."
+  default_prompt: "Explain the skills and reviewer, security-reviewer; use setup for Quick or Advanced, a feature by name, instructions, doctor, scan and mode."
