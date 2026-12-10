@@ -289,7 +289,7 @@ A reviewer family reads the diff once and may post each kind it is routed for (c
 
 Code changes, landing later: `review_route.py` emits one dispatch per family with the list of kinds; `post_review.py` posts several markers from one report, one comment each; `ledger.py finish --review-url` accepts one URL per kind for one dispatch; `merge_check.py` counts each marker as today.
 
-Rule text replacing the sentence in [CLAUDE.md](../../CLAUDE.md) "Reviews", review kinds paragraph (owner decision, 10/12/2026; to be applied by the coordinator or the owner, since an instruction file is outside this spec's pull request):
+Rule text replacing the sentence in [CLAUDE.md](../../CLAUDE.md) "Reviews", review kinds paragraph (owner decision, 10/12/2026; applied in this pull request):
 
 > One review pass may post several kinds (owner decision, 10/12/2026, replacing the rule that one review pass no longer posts both markers): a reviewer family reads the diff once and posts each kind it was routed for as its own marker and comment, each recorded by its dispatch; each marker counts only for its kind (enforcer: `post_review.py`, `merge_check.py`).
 
