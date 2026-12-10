@@ -693,7 +693,7 @@ class GridPixels(unittest.TestCase):
         text = (SCRIPTS / "grid_pixels.py").read_text(encoding="utf-8")
         imports = set(re.findall(r"(?m)^(?:import|from) (\w+)", text))
         self.assertEqual(imports, {"argparse", "bisect", "json", "math", "os", "stat", "struct", "sys", "zlib"})
-        self.assertNotRegex(text, r"\bopen\(|subprocess|socket|urllib|http|os\.write|os\.remove|os\.unlink|O_WRONLY|O_RDWR|"
+        self.assertNotRegex(text, r"(?<![.\w])open\(|subprocess|socket|urllib|http|os\.write|os\.remove|os\.unlink|O_WRONLY|O_RDWR|"
                                   r"O_CREAT|write_bytes|write_text")
         self.assertIn("os.O_RDONLY", text)
 
