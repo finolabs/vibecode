@@ -31,7 +31,7 @@ Work through each part and keep the evidence (the section, the FR or SC id, the 
 
 ## 3. Second opinion
 
-When the brief uses AI, handles personal customer data, moves money or takes payments, or your estimate is L or larger, run `advisor` without asking first (owner decision 28/11/2026): running this skill on such a brief counts as the user's request for one second opinion. Give the advisor the whole idea folder, or the brief and the files beside it, plus your draft assessment, and ask it to challenge the gaps, the risks and the estimate. Say in the review that an advisor ran, which family, and where it disagreed. Without a trigger, do not run one; the user can still ask. Requires `advisor` and `delegate`; when either is missing, say the second opinion was skipped and why.
+When the brief uses AI, handles personal customer data, moves money or takes payments, or your estimate is L or larger, run `advisor` without asking first (owner decision 28/11/2026): running this skill on such a brief counts as the user's request for one second opinion. Give the advisor the whole idea folder, or the brief and the files beside it, plus your draft assessment, and ask it to challenge the gaps, the risks and the estimate. Say in the review that an advisor ran, which family, and where it disagreed. Without a trigger, run one only when the user asks. Requires `advisor` and `delegate`; when either is missing, say the second opinion was skipped and why.
 
 ## 4. Write the review
 
@@ -48,4 +48,4 @@ Offer the two paths and start neither:
 
 ## Language
 
-**Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged. The saved review follows the brief's language.
+**Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged.
