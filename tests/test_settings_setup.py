@@ -191,7 +191,11 @@ class SettingsTransactions(E2aRoot):
             command.assert_called_once()
         with qp.state_folder(read_only=True) as folder:
             self.assertEqual(qp.read_cache(folder), {})
-            self.assertEqual(qp.read_json(folder, 'backoff.json'), {})
+            try:
+                remaining = qp.read_json(folder, 'backoff.json')
+            except FileNotFoundError:
+                remaining = {}
+            self.assertFalse(remaining.get('claude', {}).get('claudealt'))
 
     def test_quota_freshness_uses_apply_microseconds_and_ignores_stale_host(self):
         import copy

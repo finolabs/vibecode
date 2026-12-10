@@ -127,6 +127,7 @@ class SettingsStatesE2a(E2aRoot):
                     self.host(host)
                 self.assert_states(settings.load(), "settings", ON_VIEWS)
 
+    @mock.patch.object(settings, "LEGACY_ONLY", True)
     def test_e2a_legacy_only_getters_never_open_the_data_root_file(self):
         self.host(E2A_MARKER + LEGACY_ON)
         self.install(document(**E2A_OFF))
@@ -374,6 +375,7 @@ class E2bStates(unittest.TestCase):
                     self.assertNotIn("fixture-decoy", "\n".join(settings.show(snap)))
                     self.assert_off(strict_refuses=True)
 
+    @mock.patch.object(settings, "LEGACY_ONLY", True)
     def test_e2b_wrappers_do_not_open_settings_in_legacy_only_mode(self):
         self.host.write_text(MARKER + HOST_ON)
         self.write({**HEADER, **OFF})
@@ -563,6 +565,7 @@ class E2c1States(unittest.TestCase):
                 self.write_raw(raw, mode)
                 self.assert_readings("invalid", word=word)
 
+    @mock.patch.object(settings, "LEGACY_ONLY", True)
     def test_legacy_only_does_not_open_settings_and_keeps_legacy_views(self):
         self.host.write_text(MARKER + "\n" + REVIEWS + "\n" + AGENTS)
         self.write({"schema": 1, "converted": DATE, "reviews": {"auto_merge": {"value": "off", "date": DATE}},

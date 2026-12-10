@@ -29,6 +29,7 @@ root = home / ".finolabs/vibecode"
 root_info = root.stat()
 import settings
 
+settings.LEGACY_ONLY = case == "legacy"
 settings._TEST_JSON_PATH = case != "legacy"
 original_open = os.open
 
@@ -228,6 +229,7 @@ sys.path.insert(0, str(Path(repo) / 'scripts'))
 from tests.data_root_fixture import account
 account(unittest.TestCase(), home)
 import settings
+settings.LEGACY_ONLY = case == "legacy"
 settings._TEST_JSON_PATH = case != 'legacy'
 root = Path(home) / '.finolabs/vibecode'
 mark = root / 'state/afk-stop' / MARK

@@ -205,7 +205,7 @@ class LegacyOnly(TemporaryRoot):
                 opened.append(name)
             return real_open(name, *args, **kwargs)
 
-        with mock.patch.object(os, "open", watch), \
+        with mock.patch.object(settings, "LEGACY_ONLY", True), mock.patch.object(os, "open", watch), \
                 mock.patch.object(data_root, "read_settings_file", side_effect=AssertionError("opened")):
             snap = settings.load()
             today = datetime.date.today()

@@ -1,9 +1,7 @@
 """One reader of machine settings: the canonical host config today, the data root's settings.json once converted.
 
-Design: docs/specs/settings-file.md. This module runs in legacy-only mode (part 5): `load()` never opens the
-data root's settings.json, computes the conversion marker but ignores it, and every area is `legacy` or `none`.
-Pull request 4 of that spec turns the JSON read path on. Pure apart from bounded reads: no write, no process,
-no network. Diagnostics carry area, state and class words only, never a value, path or label.
+Design: docs/specs/settings-file.md. The presence of the machine file or its marker selects the JSON path.
+Unconverted installations keep the legacy reader. Reads are bounded and diagnostics use only area, state and class.
 """
 import datetime
 import hashlib
@@ -21,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data_root as dr
 import run_env
 
-LEGACY_ONLY = True
+LEGACY_ONLY = False
 SCHEMA = 1
 MAX_BYTES = 262144
 MARKER_HEADING = "## Machine settings"

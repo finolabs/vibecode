@@ -174,7 +174,7 @@ class Conversion(legacy.TemporaryRoot):
         return path
 
     def reader_answers(self, *, converted=False):
-        with mock.patch.object(settings, "_TEST_JSON_PATH", converted):
+        with mock.patch.object(settings, "LEGACY_ONLY", not converted):
             views = legacy.LegacyParity.views(self, TODAY)
         return {name: legacy.outcome(new if converted else old) for name, old, new in views}
 
