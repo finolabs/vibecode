@@ -264,14 +264,18 @@ def migration_update(folder, root, kind, values, remove, instruction, approved):
     _, _, snap = writer.source(folder)
     if not snap.converted:
         return None
+    if snap.source in ("invalid", "unsupported"):
+        state = snap.source + (": " + snap.word if snap.word else "")
+        raise Refusal("settings " + state + "; run /setup doctor")
     present = (snap.data or {}).get("instruction_check")
     value = present if present is not None else writer.section_value(
         "instruction_check", INSTRUCTION_HEADING + "\n" + instruction + "\n")
-    if present is None and value["enabled"] and not approved:
-        raise Refusal("Enable instruction check? Preview again with --approve-instruction-check only after yes.")
     final = dict(values, consent="yes", date=today()) if kind == "migrate" else values
-    return writer.prepare(folder, root, "set", area="instruction_check", value=value,
-                          host_edit=lambda repaired: transform(repaired, final, remove, None))
+    update = writer.prepare(folder, root, "set", area="instruction_check", value=value,
+                            host_edit=lambda repaired: transform(repaired, final, remove, None))
+    if "instruction_check.enabled" in update.consent and not approved:
+        raise Refusal("Enable instruction check? Preview again with --approve-instruction-check only after yes.")
+    return update
 
 
 def preview(kind, values, dropped=(), notes=(), instruction=None, route=False, approve_instruction=False, expected_host=None):

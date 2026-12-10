@@ -870,6 +870,23 @@ class MachineSettingsDiscovery(matrix_fixtures.Base):
         self.assertTrue(self.writer.settings.instruction_check())
         self.assertNotIn('## Route judgment', self.host.read_text())
 
+    def test_migration_refuses_invalid_settings_before_asking_for_consent(self):
+        self.set_host(matrix_fixtures.BARE + '## Route judgment\n- Instruction check: on\n')
+        path = self.convert_settings_fixture()
+        host = self.host.read_bytes()
+        document = json.loads(path.read_bytes())
+        for change, refusal in (({'schema': 2}, 'unsupported'), ({'extra': True}, 'invalid: unknown-key')):
+            with self.subTest(refusal=refusal):
+                raw = json.dumps({**document, **change}).encode()
+                path.write_bytes(raw)
+                for flags in ((), ('--approve-instruction-check',)):
+                    code, out, err = self.cli('migrate', *flags)
+                    self.assertEqual(code, 3)
+                    self.assertIn('settings ' + refusal, err)
+                    self.assertNotIn('Enable instruction check?', err)
+                    self.assertNotIn('Digest:', out)
+                self.assertEqual((self.host.read_bytes(), path.read_bytes()), (host, raw))
+
     def test_both_conversion_orders_keep_discovery_answers(self):
         from tests.decision_matrix_fixture import host
         source = host(['claude: levels 1-5', 'codex: levels 1-5'], blocked=('codex',))
