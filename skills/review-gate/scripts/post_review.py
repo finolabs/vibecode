@@ -484,12 +484,48 @@ def second_line(section):
     return (section.split("\n") + ["", ""])[1]
 
 
-def find_posted(comments, section):
-    """(True, comment id or None) when an unedited comment holds exactly `section`, else (False, None)."""
+def find_posted(comments, section, login, cid=None):
+    """(True, comment id) when an unedited comment by the posting `login`, with a comment id (`cid` when given), holds
+    exactly `section`; else (False, None). A comment by another account never stands in for a post (code review B2 and
+    security review B1 of PR 552)."""
     for comment in comments:
-        if isinstance(comment, dict) and comment.get("body") == section and comment.get("includesCreatedEdit") is False:
-            return True, review_pr.comment_id(comment)
+        found = review_pr.comment_id(comment) if isinstance(comment, dict) else None
+        author = comment.get("author") if isinstance(comment, dict) else None
+        if (found is not None and (cid is None or found == cid) and isinstance(author, dict)
+                and author.get("login") == login and comment.get("body") == section
+                and comment.get("includesCreatedEdit") is False):
+            return True, found
     return False, None
+
+
+def posting_login(executable):
+    """The login the host CLI posts as; without it no post's provenance can be established, so nothing is posted."""
+    try:
+        answer = gh_call(executable, ["api", "user", "--jq", ".login"]).strip()
+    except CannotPost:
+        raise CannotPost("no-auth") from None
+    if not LOGIN.fullmatch(answer):
+        raise CannotPost("no-auth")
+    return answer
+
+
+def written_id(output):
+    """The comment id in the URL `gh pr comment` prints, or None."""
+    lines = output.strip().split("\n") if isinstance(output, str) else []
+    match = review_pr.COMMENT_URL.fullmatch(lines[-1].strip()) if lines else None
+    return int(match[1]) if match else None
+
+
+def hold(path):
+    """An exclusive lock on the draft, so two runs of one report never post it at once; refused when held."""
+    import fcntl
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        raise Refused("another run is posting this report") from None
+    return fd
 
 
 def post(pr, path, checkout, relay=None, dispatch=None):
@@ -516,15 +552,28 @@ def post(pr, path, checkout, relay=None, dispatch=None):
         problem = review_pr.structure_problem(marker[3], section)
         if problem:
             raise Refused(problem)
+    lock = hold(path)
+    try:
+        return post_locked(pr, path, repo, sections, several, relayed)
+    finally:
+        os.close(lock)
+
+
+def post_locked(pr, path, repo, sections, several, relayed):
+    body = "".join(sections)
     executable = trusted_gh()
     current = view(executable, pr, repo)
     head = current["headRefOid"]
     if MARKER.fullmatch(marker_line(body))[2] != head:
         raise ValueError("reviewed head changed")
+    login = posting_login(executable)
+
+    def kinds(items):
+        return [MARKER.fullmatch(marker_line(section))[1] for section in items]
     done, pending = [], []
     for section in sections:
-        found, cid = find_posted(current["comments"], section)
-        (done.append((MARKER.fullmatch(marker_line(section))[1], cid)) if found else pending.append(section))
+        found, cid = find_posted(current["comments"], section, login)
+        (done.append((kinds([section])[0], cid)) if found else pending.append(section))
     if len(current["comments"]) + len(pending) > review_pr.PAGE:
         raise Refused(f"{review_pr.PAGE} or more comments; an earlier report may be cut off")
     can_write = writer_check(executable, repo)
@@ -536,9 +585,7 @@ def post(pr, path, checkout, relay=None, dispatch=None):
         check_exception(executable, section, comments)
     for section in pending:  # every comment is checked before the first write
         validate(section, current["comments"])
-
-    def kinds(items):
-        return [MARKER.fullmatch(marker_line(section))[1] for section in items]
+    sent = 0
 
     def stop(error, index, unverified=None):
         if not several:
@@ -547,6 +594,11 @@ def post(pr, path, checkout, relay=None, dispatch=None):
     for index, section in enumerate(pending):
         kind = kinds([section])[0]
         if index:
+            # Reconcile with the latest read first: a section another attempt already posted is not sent again.
+            found, cid = find_posted(current["comments"], section, login)
+            if found:
+                done.append((kind, cid))
+                continue
             # Revalidate against the refreshed head and round history the last read returned.
             try:
                 validate(section, current["comments"])
@@ -555,15 +607,17 @@ def post(pr, path, checkout, relay=None, dispatch=None):
         # Supply the already verified bytes on stdin, so gh never reopens a swapped
         # body pathname. Beyond the round structure checked above, the body is opaque.
         try:
-            gh_call(executable, ["pr", "comment", str(pr), "--repo", repo, "--body-file", "-"], section)
+            written = written_id(gh_call(executable, ["pr", "comment", str(pr), "--repo", repo, "--body-file", "-"],
+                                         section))
             failed = None
         except CannotPost as error:
-            failed = error  # the write may have landed: reconcile with one read before reporting
+            written, failed = None, error  # the write may have landed: reconcile with one read before reporting
+        sent += 1
         try:
             after = view(executable, pr, repo)
         except CannotPost as error:
             stop(failed or error, index, kind)  # unverified; a rerun finds it if it landed
-        found, cid = find_posted(after["comments"], section)
+        found, cid = find_posted(after["comments"], section, login, written)
         if failed is not None and not found:
             stop(failed, index)
         if after["headRefOid"] != head or not found:
@@ -577,7 +631,7 @@ def post(pr, path, checkout, relay=None, dispatch=None):
         with dr.descend(parent, relative.parts[0], private=True) as folder:
             os.unlink("body.md", dir_fd=folder)
         os.rmdir(relative.parts[0], dir_fd=parent)
-    if relayed and pending:
+    if relayed and sent:
         try:
             return record.write_relay(relative.parts[0][len("post-"):], **relayed)
         except Exception as error:

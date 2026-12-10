@@ -54,11 +54,13 @@ if args[:2] == ["pr", "view"]:
     print(json.dumps(dict(headRefOid=head, comments=comments)))
 elif args[:2] == ["pr", "comment"]:
     assert args[-2:] == ["--body-file", "-"]
-    comments.append(dict(body=sys.stdin.read(), author=dict(login="sample-reviewer"), includesCreatedEdit=False))
+    who = (root / "login").read_text() if (root / "login").exists() else "sample-reviewer"
+    link = f"https://github.com/sample-owner/sample-repository/pull/31#issuecomment-{1000 + len(comments)}"
+    comments.append(dict(body=sys.stdin.read(), author=dict(login=who), includesCreatedEdit=False, url=link))
     comments_path.write_text(json.dumps(comments))
     if (root / "move-head").exists():
         (root / "head").write_text("f" * 40)
-    print("https://github.com/sample-owner/sample-repository/pull/31#issuecomment-1")
+    print(link)
 elif args[0] == "api" and len(args) == 4 and args[2:] == ["--jq", ".permission"]:
     parts = args[1].split("/")
     assert parts[:4] == ["repos", "sample-owner", "sample-repository", "collaborators"] and parts[5:] == ["permission"]
@@ -78,6 +80,7 @@ else:
 ''')
         self.fake.chmod(0o700)
         (self.base / "head").write_text(HEAD)
+        (self.base / "login").write_text("sample-reviewer")  # the host CLI's posting login
         patch = mock.patch.dict(os.environ, {"PATH": str(self.bin), "FAKE_GH_STATE": str(self.base),
                                            "GH_REPO": "malicious.example/other/repo", "GH_HOST": "malicious.example",
                                            "GH_TOKEN": "synthetic-gh-token", "GITHUB_TOKEN": "synthetic-github-token"})
@@ -130,6 +133,7 @@ else:
         post.post(31, self.body, self.checkout)
         self.assertEqual(self.calls(), [
             ["pr", "view", "31", "--repo", "github.com/sample-owner/sample-repository", "--json", "headRefOid,comments"],
+            ["api", "user", "--jq", ".login"],  # the posting login, the provenance of each verified comment
             ["pr", "comment", "31", "--repo", "github.com/sample-owner/sample-repository", "--body-file", "-"],
             ["pr", "view", "31", "--repo", "github.com/sample-owner/sample-repository", "--json", "headRefOid,comments"]])
         comments = json.loads((self.base / "comments.json").read_text())
@@ -434,7 +438,8 @@ else:
                 self.refused(wrong)
         self.body.write_text(body("900#B1", "900#B2"))
         self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
-        self.assertTrue(all(c[0] != "api" or c[1].endswith(("/sample-writer/permission", "/stranger/permission"))
+        self.assertTrue(all(c[0] != "api" or c[1] == "user"
+                            or c[1].endswith(("/sample-writer/permission", "/stranger/permission"))
                             for c in self.calls()))
 
     def test_an_unreconciled_legacy_report_refuses_every_report(self):
@@ -511,7 +516,8 @@ else:
         # Each comment keeps its own text with one trailing newline; the last keeps the report's end byte for byte.
         self.assertEqual(comments[0]["body"], MARKER + "\nReviewer: codex\nNo findings.\n")
         self.assertTrue(comments[2]["body"].endswith("No findings.\n\n\n"))
-        self.assertEqual([call[:2] for call in self.calls()], [["pr", "view"]] + [["pr", "comment"], ["pr", "view"]] * 3)
+        self.assertEqual([call[:2] for call in self.calls()],
+                         [["pr", "view"], ["api", "user"]] + [["pr", "comment"], ["pr", "view"]] * 3)
         self.assertFalse(self.body.parent.exists())
 
     def test_a_single_kind_report_posts_byte_for_byte(self):
@@ -563,8 +569,9 @@ else:
             return run()
         with self.flaky(fail):
             code, output, _ = self.main(["31", "--body-file", str(self.body)])
-        self.assertEqual((code, output), (1, "posted code; not posted security; rerun the same command: comments "
-                                             "already posted are skipped\ncannot-post: no-network\n"))
+        self.assertEqual((code, output), (1, "posted code (comment 1000); not posted security; rerun the same "
+                                             "command: comments already posted are skipped\n"
+                                             "cannot-post: no-network\n"))
         self.assertTrue(self.body.exists())
         self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
         self.assertEqual(self.posted_kinds(), ["kind=code", "kind=security"])
@@ -592,8 +599,9 @@ else:
             return answer
         with self.flaky(fail):
             code, output, _ = self.main(["31", "--body-file", str(self.body)])
-        self.assertEqual((code, output), (1, "posted code; security sent but not verified; rerun the same command: "
-                                             "comments already posted are skipped\ncannot-post: no-network\n"))
+        self.assertEqual((code, output), (1, "posted code (comment 1000); security sent but not verified; rerun "
+                                             "the same command: comments already posted are skipped\n"
+                                             "cannot-post: no-network\n"))
         before = len(self.calls())
         self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
         self.assertNotIn(["pr", "comment"], [call[:2] for call in self.calls()[before:]])
@@ -613,11 +621,54 @@ else:
         with self.flaky(fail):
             code, output, error = self.main(["31", "--body-file", str(self.body)])
         self.assertEqual(code, 2)
-        self.assertEqual(output, "posted code; not posted security; rerun the same command: comments already "
-                                 "posted are skipped\n")
+        self.assertEqual(output, "posted code (comment 1000); not posted security; rerun the same command: "
+                                 "comments already posted are skipped\n")
         self.assertIn("refused", error)
         self.assertEqual(self.posted_kinds(), ["kind=code", "kind=security"])  # the second is the earlier REWORK
         self.assertEqual(len([c for c in self.calls() if c[:2] == ["pr", "comment"]]), 1)
+
+    def test_a_later_section_another_attempt_posted_meanwhile_is_not_sent_again(self):
+        # Code review B2 / security review B2 of PR 552 round 2: each section is reconciled with the latest read.
+        self.body.write_text(self.several("code", "security"))
+        security = post.split_report(self.body.read_text())[1]
+
+        def fail(args, calls, run):
+            answer = run()
+            if args[:2] == ["pr", "comment"] and calls.count(["pr", "comment"]) == 1:
+                path = self.base / "comments.json"
+                comments = json.loads(path.read_text())
+                comments.append(dict(body=security, author=dict(login="sample-reviewer"), includesCreatedEdit=False,
+                                     url="https://github.com/sample-owner/sample-repository/pull/31#issuecomment-77"))
+                path.write_text(json.dumps(comments))
+            return answer
+        with self.flaky(fail):
+            self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
+        self.assertEqual(len([c for c in self.calls() if c[:2] == ["pr", "comment"]]), 1)
+
+    def test_a_matching_body_from_another_account_never_stands_in_for_a_post(self):
+        # Security review B1 of PR 552: provenance is the posting login and a comment id.
+        self.earlier(BODY, who="sample-writer", cid=901)
+        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
+        self.assertEqual(len([c for c in self.calls() if c[:2] == ["pr", "comment"]]), 1)
+        # Without the host CLI's login nothing is posted and the draft stays.
+        (self.base / "login").unlink()
+        self.body = post.create_run_folder()
+        self.body.write_text(BODY)
+        before = len([c for c in self.calls() if c[:2] == ["pr", "comment"]])
+        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (1, "cannot-post: no-auth\n"))
+        self.assertEqual(len([c for c in self.calls() if c[:2] == ["pr", "comment"]]), before)
+        self.assertTrue(self.body.exists())
+
+    def test_a_second_run_of_the_same_draft_is_refused_while_one_holds_it(self):
+        import fcntl
+        fd = os.open(self.body, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            with self.assertRaises(post.Refused):
+                post.post(31, self.body, self.checkout)
+        finally:
+            os.close(fd)
+        self.assertEqual(self.calls(), [])
 
     def test_an_owner_exception_never_rides_in_a_batch(self):
         # Code review B3 of PR 552: refused before any gh call, with or without a dispatch id.
