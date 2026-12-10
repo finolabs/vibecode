@@ -13,6 +13,12 @@ none; its second line must say it was relayed. No repository argument, browser,
 editing or generic gh command is allowed.
 The repository comes only from the checkout's origin remote.
 
+One report may carry several kinds (docs/specs/review-scope.md I6): every line that is exactly a review marker starts
+the next comment, so a report of code, security and docs reviews posts as one comment per kind, each with its own
+marker, all at one head; ui posts alone, and so does a relay. Every comment is checked before the first is posted.
+In worker mode, and with --dispatch ID, each marker's kind must be one the review dispatch was routed for (its
+`ledger.py start --review-kind`); without a dispatch id that check is left to merge_check.py.
+
 Beyond the first line, only the review-round structure is read (docs/specs/review-rounds.md 4.3, 5.3, grammar in
 review_pr.py): a REWORK's count line and blocker ids, an APPROVE's lack of both, and the rulings under
 `### Earlier findings`, which must be exactly the open earlier ids of the kind on this pull request (read from its
@@ -380,6 +386,40 @@ def writer_check(executable, repo):
     return can_write
 
 
+def split_report(body):
+    """The report's comments, in order: each starts at a line that is exactly a review marker; text between two of them
+    belongs to the earlier one, without its trailing newlines but one. One section keeps the body byte for byte. Raises
+    ValueError when the kinds repeat, the heads differ, or ui shares the report with another kind."""
+    lines, starts, offset = body.split("\n"), [], 0
+    for line in lines:
+        if MARKER.fullmatch(line):
+            starts.append(offset)
+        offset += len(line) + 1
+    if not starts or starts[0] != 0:
+        raise ValueError("invalid marker")
+    if len(starts) == 1:
+        return [body]
+    sections = [body[start:end].rstrip("\n") + "\n" for start, end in zip(starts, starts[1:])] + [body[starts[-1]:]]
+    markers = [MARKER.fullmatch(marker_line(section)) for section in sections]
+    kinds = [marker[1] for marker in markers]
+    if len(set(kinds)) != len(kinds) or "ui" in kinds or len({marker[2] for marker in markers}) != 1:
+        raise ValueError("one report posts distinct code, security and docs reviews of one head")
+    return sections
+
+
+def dispatch_routed(dispatch):
+    """The kinds a review dispatch was routed for (`review_pr.routed_kinds` of its one start record), read only."""
+    found = []
+    for line in dr.read_data("ledger.jsonl", 16 * 1024 * 1024).decode("utf-8").split("\n"):
+        if line.strip():
+            rec = json.loads(line)
+            if isinstance(rec, dict) and rec.get("id") == dispatch and rec.get("event") == "start":
+                found.append(rec)
+    if len(found) != 1 or found[0].get("kind") != "review":
+        raise ValueError("no review dispatch")
+    return review_pr.routed_kinds(found[0])
+
+
 def check_relay(body, relay):
     """The relay receipt's fields, refused when they or the record do not fit this body's review kind; None when not relayed."""
     if relay is None:
@@ -420,32 +460,57 @@ def check_exception(executable, body, comments):
         raise Refused(f"exception {cid} is no owner exception for this kind, head and reviewer by the host CLI's login")
 
 
-def post(pr, path, checkout, relay=None):
+class PartlyPosted(CannotPost):
+    """A later comment of a several-kind report could not be posted after the earlier ones were observed."""
+
+    def __init__(self, reason, posted):
+        super().__init__(reason)
+        self.posted = posted
+
+
+def post(pr, path, checkout, relay=None, dispatch=None):
     repo = checkout_remote(checkout)
     body = read_body(path)
-    marker = marker_line(body)
+    sections = split_report(body)
+    if relay is not None and len(sections) > 1:
+        raise ValueError("a relay posts one kind")
     relayed = check_relay(body, relay)
-    problem = review_pr.structure_problem(MARKER.fullmatch(marker)[3], body)
-    if problem:
-        raise Refused(problem)
+    routed = dispatch_routed(dispatch) if dispatch is not None else None
+    for section in sections:
+        marker = MARKER.fullmatch(marker_line(section))
+        if dispatch is not None and not review_pr.routed_for(routed, marker[1]):
+            raise Refused(f"the review dispatch was not routed for {marker[1]}")
+        problem = review_pr.structure_problem(marker[3], section)
+        if problem:
+            raise Refused(problem)
     executable = trusted_gh()
     before = view(executable, pr, repo)
-    if MARKER.fullmatch(marker)[2] != before["headRefOid"]:
+    if MARKER.fullmatch(marker_line(body))[2] != before["headRefOid"]:
         raise ValueError("reviewed head changed")
-    if len(before["comments"]) >= review_pr.PAGE:
+    if len(before["comments"]) + len(sections) > review_pr.PAGE:
         raise Refused(f"{review_pr.PAGE} or more comments; an earlier report may be cut off")
-    problem = review_pr.report_problem(body, before["comments"], writer_check(executable, repo))
-    if problem:
-        raise Refused(problem)
-    check_exception(executable, body, before["comments"])
-    # Supply the already verified bytes on stdin, so gh never reopens a swapped
-    # body pathname. Beyond the round structure checked above, the body is opaque.
-    gh_call(executable, ["pr", "comment", str(pr), "--repo", repo, "--body-file", "-"], body)
-    after = view(executable, pr, repo)
-    if after["headRefOid"] != before["headRefOid"]:
-        raise CannotPost("other")
-    if not any(isinstance(c, dict) and c.get("body") == body for c in after["comments"]):
-        raise CannotPost("other")
+    can_write = writer_check(executable, repo)
+    for section in sections:
+        problem = review_pr.report_problem(section, before["comments"], can_write)
+        if problem:
+            raise Refused(problem)
+        check_exception(executable, section, before["comments"])
+    posted = []
+    for section in sections:
+        # Supply the already verified bytes on stdin, so gh never reopens a swapped
+        # body pathname. Beyond the round structure checked above, the body is opaque.
+        try:
+            gh_call(executable, ["pr", "comment", str(pr), "--repo", repo, "--body-file", "-"], section)
+            after = view(executable, pr, repo)
+            if after["headRefOid"] != before["headRefOid"]:
+                raise CannotPost("other")
+            if not any(isinstance(c, dict) and c.get("body") == section for c in after["comments"]):
+                raise CannotPost("other")
+        except CannotPost as error:
+            if posted:
+                raise PartlyPosted(error.reason, posted) from None
+            raise
+        posted.append(MARKER.fullmatch(marker_line(section))[1])
     # Delete only this validated run's draft, after observing the exact post.
     root = dr.consent_root()
     relative = Path(os.path.abspath(path)).relative_to(root / ROOT)
@@ -484,7 +549,9 @@ def review_dispatch(dispatch):
 
 def main(argv=None):
     import run_env  # docs/specs/worker-mode.md B1: in worker mode only a review dispatch posts
+    dispatch = None
     if run_env.worker_mode():
+        dispatch = os.environ.get("FNL_DISPATCH_ID")
         try:
             allowed = review_dispatch(os.environ["FNL_DISPATCH_ID"])
         except Exception:
@@ -499,7 +566,12 @@ def main(argv=None):
     parser.add_argument("--relay-reviewer")
     parser.add_argument("--relayed-by")
     parser.add_argument("--relay-authority")
+    parser.add_argument("--dispatch", metavar="ID", help="the review dispatch whose routed kinds each marker must match")
     args = parser.parse_args(argv)
+    if args.dispatch is not None:
+        if not run_env.DISPATCH_ID.fullmatch(args.dispatch) or dispatch not in (None, args.dispatch):
+            parser.error("--dispatch needs this run's dispatch id")
+        dispatch = args.dispatch
     relay = (args.relay_reviewer, args.relayed_by, args.relay_authority)
     if any(value is not None for value in relay) and (not all(relay) or args.body_file is None):
         parser.error("a relay needs --body-file and all three relay options")
@@ -509,16 +581,18 @@ def main(argv=None):
         if args.body_stdin or args.body_brief is not None:
             body = (body_from_data(sys.stdin.buffer.read(CAP + 1)) if args.body_stdin
                     else body_from_brief(Path.cwd(), args.body_brief))
-            receipt = post(args.pr, body, Path.cwd())
+            receipt = post(args.pr, body, Path.cwd(), dispatch=dispatch)
             print("posted" + ("; relay receipt recorded" if receipt else ""))
         elif args.body_file is None:
             checkout_remote(Path.cwd())
             print(create_run_folder())
         else:
-            receipt = post(args.pr, args.body_file, Path.cwd(), relay if all(relay) else None)
+            receipt = post(args.pr, args.body_file, Path.cwd(), relay if all(relay) else None, dispatch=dispatch)
             print("posted" + ("; relay receipt recorded" if receipt else ""))
         return 0
     except CannotPost as error:
+        if isinstance(error, PartlyPosted):
+            print("posted " + ",".join(error.posted) + " only; the rest was not posted")
         print("cannot-post: " + error.reason)
         return 1
     except Refused as error:

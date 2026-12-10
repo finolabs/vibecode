@@ -497,6 +497,107 @@ else:
         comment = dict(body=BODY, author=dict(login="sample-reviewer"), includesCreatedEdit=True)
         self.assertFalse(post.posting_verified([comment], "sample-reviewer", MARKER))
 
+    # One pass, several kinds (docs/specs/review-scope.md I6).
+    def several(self, *kinds, head=HEAD, between="No findings.\n"):
+        return "".join(MARKER.replace("kind=code", "kind=" + kind).replace(HEAD, head) + "\n" + between
+                       for kind in kinds)
+
+    def test_one_report_posts_one_comment_per_kind_each_with_its_marker(self):
+        self.body.write_text(self.several("code", "security", "docs", between="Reviewer: codex\nNo findings.\n\n\n"))
+        post.post(31, self.body, self.checkout)
+        comments = json.loads((self.base / "comments.json").read_text())
+        self.assertEqual([c["body"].split("\n", 1)[0] for c in comments],
+                         [MARKER.replace("kind=code", "kind=" + kind) for kind in ("code", "security", "docs")])
+        # Each comment keeps its own text with one trailing newline; the last keeps the report's end byte for byte.
+        self.assertEqual(comments[0]["body"], MARKER + "\nReviewer: codex\nNo findings.\n")
+        self.assertTrue(comments[2]["body"].endswith("No findings.\n\n\n"))
+        self.assertEqual([call[:2] for call in self.calls()], [["pr", "view"]] + [["pr", "comment"], ["pr", "view"]] * 3)
+        self.assertFalse(self.body.parent.exists())
+
+    def test_a_single_kind_report_posts_byte_for_byte(self):
+        self.assertEqual(post.split_report(BODY + "\n\n"), [BODY + "\n\n"])
+
+    def test_a_several_kind_report_is_refused_before_gh_when_malformed(self):
+        for body in (self.several("code", "code"), self.several("code", "ui"),
+                     self.several("code") + self.several("security", head="f" * 40)):
+            with self.subTest(body=body):
+                self.body.write_text(body)
+                with self.assertRaises(ValueError):
+                    post.post(31, self.body, self.checkout)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_several_kind_relay_is_refused(self):
+        self.body.write_text(self.several("code", "security", between="Relayed by claude\nNo findings.\n"))
+        options = ["--relay-reviewer", "codex", "--relayed-by", "claude", "--relay-authority", "standing-code"]
+        self.assertEqual(self.main(["31", "--body-file", str(self.body), *options])[0], 2)
+        self.assertEqual(self.calls(), [])
+
+    def test_every_section_is_checked_before_the_first_post(self):
+        rework = MARKER.replace("kind=code", "kind=security").replace("APPROVE", "REWORK") + "\nNo count line.\n"
+        self.body.write_text(self.several("code") + rework)
+        code, _, error = self.main(["31", "--body-file", str(self.body)])
+        self.assertEqual(code, 2)
+        self.assertIn("refused", error)
+        self.assertFalse((self.base / "comments.json").exists())
+
+    def test_a_failed_later_comment_reports_what_was_posted(self):
+        self.body.write_text(self.several("code", "security"))
+        calls = []
+        real = post.gh_call
+
+        def flaky(executable, args, body=None, not_found=None):
+            calls.append(args[:2])
+            if args[:2] == ["pr", "comment"] and calls.count(["pr", "comment"]) == 2:
+                raise post.CannotPost("no-network")
+            return real(executable, args, body, not_found)
+        with mock.patch.object(post, "gh_call", side_effect=flaky):
+            code, output, _ = self.main(["31", "--body-file", str(self.body)])
+        self.assertEqual((code, output), (1, "posted code only; the rest was not posted\ncannot-post: no-network\n"))
+        self.assertTrue(self.body.exists())  # the draft stays; nothing is retried
+
+    def ledger(self, start):
+        dr.write_data("ledger.jsonl", (json.dumps({"event": "start", "id": "d20261211-010203-abcd", "kind": "review",
+                                                   **start}) + "\n").encode())
+
+    def test_a_marker_posts_only_for_a_kind_its_dispatch_was_routed_for(self):
+        self.body.write_text(self.several("code", "security"))
+        for start, refused in (({"review_kinds": ["code"]}, True),
+                               ({"pick_query": {"review_kind": "code"}}, True),
+                               ({"review_kinds": ["code", "security"]}, False),
+                               ({"pick_query": {"review_kind": "both"}}, False),
+                               ({}, False)):  # a dispatch from before routed kinds were recorded
+            with self.subTest(start=start):
+                self.ledger(start)
+                (self.base / "comments.json").unlink(missing_ok=True)
+                body = post.create_run_folder()
+                body.write_text(self.several("code", "security"))
+                if refused:
+                    with self.assertRaises(post.Refused):
+                        post.post(31, body, self.checkout, dispatch="d20261211-010203-abcd")
+                    self.assertFalse((self.base / "comments.json").exists())
+                else:
+                    post.post(31, body, self.checkout, dispatch="d20261211-010203-abcd")
+        # A docs marker also posts from a dispatch routed for code, which serves the docs kind.
+        self.ledger({"review_kinds": ["code"]})
+        body = post.create_run_folder()
+        body.write_text(self.several("docs"))
+        post.post(31, body, self.checkout, dispatch="d20261211-010203-abcd")
+        # An unknown dispatch, or one that is not a review, is refused input.
+        for dispatch in ("d20261211-010203-ffff",):
+            with self.assertRaises(ValueError):
+                post.post(31, self.body, self.checkout, dispatch=dispatch)
+
+    def test_the_dispatch_option_names_a_well_formed_id(self):
+        with mock.patch.dict(os.environ, {"FNL_RUN_ROLE": ""}):
+            for value in ("x", "d2026-01-01"):
+                with self.subTest(value=value):
+                    self.assertEqual(self.main(["31", "--body-file", str(self.body), "--dispatch", value])[0], 2)
+            self.ledger({"review_kinds": ["security"]})
+            code, _, error = self.main(["31", "--body-file", str(self.body), "--dispatch", "d20261211-010203-abcd"])
+        self.assertEqual(code, 2)
+        self.assertIn("not routed for code", error)
+        self.assertEqual(self.calls(), [])
+
     def test_successful_post_removes_private_draft(self):
         post.post(31, self.body, self.checkout)
         self.assertFalse(self.body.parent.exists())
