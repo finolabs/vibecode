@@ -42,6 +42,8 @@ def main(argv=None):
             area = words.pop()
             try:
                 value = json.loads(args.value, object_pairs_hook=settings._no_repeat, parse_constant=settings._constant)
+            except settings.Refused:
+                raise
             except (ValueError, RecursionError):
                 raise ValueError("settings invalid: json") from None
         else:
@@ -54,6 +56,12 @@ def main(argv=None):
         else:
             print("Settings saved.")
         return 0
+    except settings.Unsupported:
+        print("settings written by a newer version; run /setup doctor", file=sys.stderr)
+        return 1
+    except settings.Refused as error:
+        print("settings invalid: " + error.word, file=sys.stderr)
+        return 1
     except (ValueError, OSError) as error:
         print(str(error) if isinstance(error, ValueError) and not isinstance(error, UnicodeError)
               else "settings file refused: file", file=sys.stderr)

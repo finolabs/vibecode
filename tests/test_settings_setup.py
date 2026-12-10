@@ -1,5 +1,7 @@
 """Machine settings transactions. All paths and backups belong to a temporary account."""
+import contextlib
 import datetime
+import io
 import json
 import os
 from pathlib import Path
@@ -92,6 +94,36 @@ class SettingsTransactions(E2aRoot):
         with self.assertRaisesRegex(ValueError, 'separate consent required'):
             self.plan('set', token=plan.token, **args)
         self.assertEqual(self.path.read_bytes(), before)
+
+    def test_manual_set_preview_limits_values_and_preserves_refusal_classes(self):
+        import settings_setup
+
+        self.save('convert')
+        args = ['set', 'instruction_check', '--value']
+        private = {'claude': [{'name': 'EXAMPLE_OPTION', 'approved': False}]}
+        self.save('set', area='delegate_environment', value=private,
+                  approvals=['delegate_environment.claude.EXAMPLE_OPTION'])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(settings_setup.main(args + ['{"enabled":false}']), 0)
+        self.assertIn('Proposed instruction_check:', out.getvalue())
+        self.assertNotIn('EXAMPLE_OPTION', out.getvalue())
+        for raw, word in [('{"enabled":true,"enabled":false}', 'repeat'), ('{"enabled":1}', 'type'),
+                          ('{"synthetic-rejected-key":true}', 'unknown-key')]:
+            error = io.StringIO()
+            with self.subTest(word=word), contextlib.redirect_stderr(error):
+                self.assertEqual(settings_setup.main(args + [raw]), 1)
+                self.assertEqual(error.getvalue(), 'settings invalid: ' + word + '\n')
+
+    def test_legacy_codex_home_permission_needs_its_own_confirmation(self):
+        self.save('convert')
+        args = dict(area='delegate_environment', value={'codex_home_row': True})
+        preview = self.plan('set', **args)
+        self.assertEqual(preview.consent, ['delegate_environment.codex_home_row'])
+        with self.assertRaisesRegex(ValueError, 'separate consent required'):
+            self.plan('set', token=preview.token, **args)
+        self.assertNotIn('delegate_environment', json.loads(self.path.read_bytes()))
+        self.save('set', approvals=preview.consent, **args)
 
     def test_host_rollback_preserves_marker_position_and_current_prose_bytes(self):
         self.save('convert')

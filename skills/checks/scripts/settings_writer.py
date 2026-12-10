@@ -126,6 +126,8 @@ def opt_ins(data):
     for family, entries in data.get("delegate_environment", {}).items():
         if family in settings.FAMILIES:
             found.update("delegate_environment." + family + "." + entry["name"] for entry in entries)
+    if data.get("delegate_environment", {}).get("codex_home_row"):
+        found.add("delegate_environment.codex_home_row")
     if data.get("afk", {}).get("excerpts_leave_the_machine") == "yes":
         found.add("afk.excerpts_leave_the_machine")
     return found
@@ -245,6 +247,7 @@ class Plan:
     new_bindings: dict
     token: str
     target: str
+    area: str
 
 
 def prepare(folder, root, operation, *, area=None, value=None, target=None, day=None, edit=None, host_edit=None):
@@ -302,7 +305,7 @@ def prepare(folder, root, operation, *, area=None, value=None, target=None, day=
     token = digest(encode([str(root), operation, area, target, consent, digest(host), digest(raw),
                            digest(new_host), digest(new_file)]))
     return Plan(operation, host, raw, new_host, new_file, before, after, consent, refresh,
-                bindings(snap), bindings(effective), token, target)
+                bindings(snap), bindings(effective), token, target, area)
 
 
 def invalidate(folder, before, after):
@@ -385,7 +388,11 @@ def display(plan, approvals):
     shown = copy.deepcopy(plan.after)
     if plan.refresh and "quota_probe" in shown and plan.file is not None:
         shown["quota_probe"]["changed"] = "set at apply"
-    print("Proposed settings:", encode(shown).decode(), sep="\n")
+    if plan.operation == "set" and plan.old_file is not None:
+        print("Current " + plan.area + ":", encode(plan.before.get(plan.area)).decode(), sep="\n")
+        print("Proposed " + plan.area + ":", encode(shown[plan.area]).decode(), sep="\n")
+    else:
+        print("Proposed settings:", encode(shown).decode(), sep="\n")
     missing = set(plan.consent) - set(approvals)
     if missing:
         for key in sorted(missing):
