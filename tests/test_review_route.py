@@ -1980,10 +1980,12 @@ class OwnerExceptionRouteTest(unittest.TestCase):
         self.assertEqual(self.run_route([exception(301, HEAD, login="org-admin")], "org-admin")[1][0],
                          "claude agent owner-exception-301")
 
-    def test_an_exception_naming_an_author_family_is_refused(self):
+    def test_an_exception_may_name_an_author_family(self):
+        # Q7, owner decision 10/12/2026: the owner may let the author's own family review under an exception.
         code, lines, err, _ = self.run_route([exception(301, HEAD, reviewer="codex")], kinds="code")
-        self.assertEqual((code, lines), (0, ["codex headless same-family"]))
-        self.assertIn("exception 301 refused: it names an author family (codex)", err)
+        self.assertEqual(code, 0)
+        self.assertTrue(lines[0].startswith("codex ") and lines[0].endswith("owner-exception-301"), lines)
+        self.assertNotIn("refused", err)
 
     def test_an_independent_reviewer_with_quota_goes_first(self):
         dr.write_data("host.md", host().encode())

@@ -1,6 +1,6 @@
 # Review scope: one pull request per spec, diagrams per release, owner exceptions, and a generated review brief
 
-Status: in progress for 0.4.0; the spec and its code land in one pull request (part C0). Owner decision 09/12/2026 settles part B; owner decisions 09/12/2026 also settle parts C and D; owner decisions 09/12/2026 settle Q3 to Q6 in section G as recommended; Q7 waits for the owner. The `CLAUDE.md` text of section F was approved on 09/12/2026 by a Codex advisor under the owner's delegation, with the changes recorded in `CLAUDE.md`, which governs where the two differ.
+Status: in progress for 0.4.0; the spec and its code land in one pull request (part C0). Owner decision 09/12/2026 settles part B; owner decisions 09/12/2026 also settle parts C and D; owner decisions 09/12/2026 settle Q3 to Q6 in section G as recommended; owner decision 10/12/2026 settles Q7 as recommended: an exception may name the author's own family. The `CLAUDE.md` text of section F was approved on 09/12/2026 by a Codex advisor under the owner's delegation, with the changes recorded in `CLAUDE.md`, which governs where the two differ.
 
 ## A. Why
 
@@ -112,7 +112,7 @@ On 09/12/2026 two coordinators hit this. One edited `host.md` for two UI reviews
 - **Clean base merge after an exception.** A base merge that review carry would accept follows an exception-backed approval: `merge_check.py` does not count the old approval at the new head, neither after the merge alone nor after a new exception alone; only a fresh review at the new head under the new exception counts, and it prints `AUTO-MERGE NO`.
 - **Exception at an older head, or by another account.** Ignored; an exception by an admin who is not the logged-in account is ignored, also on an organization-owned repository, where the logged-in account is accepted.
 - **Login unreadable.** The host CLI reports no login: every exception is ignored.
-- **Author family while Q7 is open.** An exception naming an author family is refused by the route and the ledger.
+- **Author family (Q7, owner decision 10/12/2026).** An exception may name an author family; its review counts only as an owner exception at its head, never as independent, with `AUTO-MERGE NO`.
 
 ## E. A generated review brief
 
@@ -196,7 +196,7 @@ In "Reviews", after "Independence":
 | Q4 | Should `merge_check.py --auto-merge` warn when merging this pull request would cost another approved open pull request its carry (merge order)? | Settled 09/12/2026: yes, a `note` line that never blocks. | No check; merge order stays agent judgment. |
 | Q5 | Should `merge_check.py` print a `note` line, never blocking, when a pull request other than the release's diagram pull request changes `docs/diagrams/`? | Settled 09/12/2026: yes, a `note` line that never blocks. | No; agent judgment only. |
 | Q6 | What size cap splits a pull request (C1.7)? | Settled 09/12/2026: 1,500 changed lines, split by pillar. | No cap; agent judgment. |
-| Q7 | Should an exception also allow the author's own family when every other family is out of quota? | Yes, with the same marker and no auto-merge: it is the same choice the owner makes today by editing `host.md`, made visible on the pull request. | Only another family. |
+| Q7 | Should an exception also allow the author's own family when every other family is out of quota? | Settled yes (owner decision, 10/12/2026), as recommended: with the same marker and no auto-merge: it is the same choice the owner makes today by editing `host.md`, made visible on the pull request. | Only another family. |
 
 ## H. Out of scope
 

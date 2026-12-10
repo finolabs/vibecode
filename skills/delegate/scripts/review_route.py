@@ -6,7 +6,7 @@ review that stays with a higher model of the author's family. Exit 0 means route
 pull request, a review stop, the round cap or security-trigger same-family), 2 is unavailable or invalid input. With
 --pr, a draft routes nothing (`draft: ...`), and a counted owner exception at the head (docs/specs/review-scope.md D)
 takes its kind to the family it names where no independent reviewer with quota exists (reason
-`owner-exception-<comment id>`); one naming an author family is refused. With --pr, a due stop at the current head (`stop: ...`) or the round cap (`round cap: ...`) routes
+`owner-exception-<comment id>`), an author family included (Q7, owner decision 10/12/2026). With --pr, a due stop at the current head (`stop: ...`) or the round cap (`round cap: ...`) routes
 nothing until an --owner-scope continuation names its checkpoint; --rounds only reads (docs/specs/review-rounds.md). Quota uses quota_probe's status implementation only, in process.
 The coordinator starts any due quota reading before invoking this script.
 
@@ -797,7 +797,7 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
     family's authors (`ranks` from `author_evidence`; docs/specs/higher-model-reviews.md part F): its row also names the
     install, the model and the effort. A family held back only by its weekly floor (`reserve`) reviews before the
     authors' own family. Each family's install is the one `route_pick.py` would list first (`run_choice.runs`), so two reviews are one run only when the picker sends both there.
-    `exceptions` ({kind: (family, comment id)}, counted owner exceptions at the head naming no author family) takes a
+    `exceptions` ({kind: (family, comment id)}, counted owner exceptions at the head, an author family included) takes a
     kind to its named family only where no independent reviewer with quota exists (docs/specs/review-scope.md D1)."""
     authors = {author} if isinstance(author, str) else set(author)
     if not authors or authors - set(ORDER):
@@ -1282,10 +1282,6 @@ def main(argv=None):
             print("--base needs a full commit SHA or a full ref name", file=sys.stderr)
             return 2
         authors, ranks = author_evidence(Path.cwd(), base=args.base)
-        for kind, (family, cid) in sorted(exceptions.items()):
-            if family in authors:  # while Q7 is open no exception may name an author family
-                print(f"exception {cid} refused: it names an author family ({family})", file=sys.stderr)
-                del exceptions[kind]
         rows = route(authors, text, quota_probe.status_lines(), lane=args.lane, kinds=args.kind, level=args.level,
                      configured=quota_probe.configured_labels(), ranks=ranks, dispatcher=args.coordinator,
                      exceptions=exceptions)

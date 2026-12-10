@@ -775,7 +775,7 @@ else:
         self.exception_gh([note(301, reviewer="antigravity")])
         result = self.run_ledger(*[a if a != "claude" else "antigravity" for a in argv[:-2]], "--model", "default",
                                  *exception, check=False)
-        self.assertIn("names an author family (antigravity)", result.stderr)
+        self.assertNotIn("names an author family", result.stderr)  # Q7, owner decision 10/12/2026
         self.exception_gh([note(301)])
         self.run_ledger(*argv, *exception)
         record = self.records()[-1]

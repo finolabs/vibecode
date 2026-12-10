@@ -254,8 +254,8 @@ def review_pick(args, family, runner):
 
 def exception_check(args, family, requested):
     """Refuse unless comment `args.exception` is a counted owner exception on the pull request (written by the login the
-    user's own host CLI reports) for this review kind, the pull request's current head and this family, naming no
-    author family while Q7 is open (docs/specs/review-scope.md D1 rules 2 and 3)."""
+    user's own host CLI reports) for this review kind, the pull request's current head and this family,
+    an author family included (Q7, owner decision 10/12/2026; docs/specs/review-scope.md D1 rules 2 and 3)."""
     import review_pr
     try:
         pr = review_pr.read_pull_request(str(args.pr), args.repo, "comments,headRefOid", review_pr.gh)
@@ -269,8 +269,6 @@ def exception_check(args, family, requested):
     kind, at, named = granted
     if kind != requested or at != head or named != family:
         sys.exit(f"ledger: refused: exception {args.exception} names kind {kind}, head {at[:12]} and family {named}")
-    if named in args.author:
-        sys.exit(f"ledger: refused: exception {args.exception} names an author family ({named})")
 
 
 def pick_fields(args):
