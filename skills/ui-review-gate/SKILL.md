@@ -37,11 +37,13 @@ Report only, like `review-gate`: findings with severity, screenshots and an Issu
    - [references/responsive.md](references/responsive.md)
    - [references/accessibility.md](references/accessibility.md) (the WCAG 2.2 AA criteria list)
    - [references/grid.md](references/grid.md) (the grid profile, the overlay, the code and pixel measurements, and how they combine; design and review with the grid on, the owner's final look with it off)
-2. **Open the images.** Follow [visual evidence](references/visual-evidence.md) for every surface. Open the actual captures at the sizes that matter before scoring or weighing linter results. Use the optional spec for constraints and moodboard for direction. Inspect the source to locate findings and verify claims. Missing or wrong images leave the visual verdict **BLOCKED**, never PASS. Report what source alone shows separately. Then apply the [anti-slop criteria](references/anti-slop.md) to every surface before reporting; these visual rules are advisory (agent judgment).
+2. **Open the images.** Follow [visual evidence](references/visual-evidence.md) for every surface. Open the actual captures at the sizes that matter before scoring or weighing linter results. Use the optional spec for constraints and moodboard for direction. Inspect the source to locate findings and verify claims. Missing or wrong images leave the visual verdict **BLOCKED**, never PASS. Report what source alone shows separately.
 3. **Write the constraint list** before any fix, from the modes, the user's words and the change's own goal (see "Constraints and evidence"), and take the "before" evidence for each constraint.
 4. **Measure** with the snippets in "Measurements", at each width the modes need, and decide the axe pass (see "axe-core"). With no browser available for the web checks, the run is **BLOCKED**, never PASS. On other surfaces, mark browser-only checks that do not apply as not applicable, with the reason. An applicable check that cannot run stays unverified.
 5. **Check by hand** what the snippets cannot: one keyboard pass (Tab through the touched UI), focus visibility, and every criterion the mode files mark as manual. Mark interaction checks not applicable only where the delivered surface has no such interaction.
 6. **Report** as "Report" says. In a fix run, fix, then take the "after" evidence and prove each constraint.
+
+For every surface, apply [anti-slop criteria](references/anti-slop.md) after opening the images and before reporting. These visual rules are advisory (agent judgment).
 
 Done when every run mode's every rule has a result (pass, finding, unverified or not applicable with the reason), every constraint has a proof or is marked unverified, the visual verdict is recorded, and the receipt is written.
 
