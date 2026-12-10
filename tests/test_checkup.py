@@ -357,6 +357,24 @@ class CheckupTest(unittest.TestCase):
             rendered = format(value, "g") if isinstance(value, (int, float)) else value
             self.assertIn(f"{name}={rendered} ({reading['source']})", text)
 
+    def test_settings_limits_report_machine_provenance_and_defaults(self):
+        import settings
+
+        data_root = self.home / ".finolabs/vibecode"
+        self.write(data_root / "host.md", "## Reviews\n- Rework limit: 4\n- Fix-now cap: 7\n"
+                   "## Heavy jobs\n- Load limit: 12\n")
+        path = self.write(data_root / "settings.json", json.dumps({
+            "schema": 1, "converted": "2026-12-01", "reviews": {"rework_limit": 3},
+            "heavy_jobs": {"limits": {"load": 18}, "load_guard": {"enabled": True}},
+        }))
+        path.chmod(0o600)
+        with mock.patch.object(settings, "_TEST_JSON_PATH", True), mock.patch.dict(os.environ, self.env, clear=True):
+            values = checkup.effective_limits(self.repo)["values"]
+        self.assertEqual(values["Rework limit"], {"value": 3, "source": "machine settings"})
+        self.assertEqual(values["Fix-now cap"], {"value": 5, "source": "built-in default"})
+        self.assertEqual(values["Load limit"], {"value": 18, "source": "machine settings"})
+        self.assertEqual(values["Load guard"], {"value": "on", "source": "machine settings"})
+
     def test_duplicate_heavy_sections_keep_last_valid_floor_and_disable_load_guard(self):
         self.write(self.home / ".finolabs/vibecode/host.md",
                    "## Heavy jobs\n- Load guard: on\n- Unit test memory minimum GB: 1\n"
@@ -773,6 +791,28 @@ class CheckupTest(unittest.TestCase):
                 row = self.setup_item("host config")
                 self.assertEqual(row["status"], "missing")
                 self.assertEqual(row["reason"], "required headings absent: " + heading)
+
+    def test_settings_heading_check_uses_areas_not_stale_markdown_or_override(self):
+        import settings
+
+        root = self.home / ".finolabs/vibecode"
+        prose = ("## Briefs folder\n## Dispatch marker\n## Claude Code\n## Codex\n## Antigravity\n")
+        stale = prose + "## Review posting\n"
+        self.write(root / "host.md", stale)
+        document = {"schema": 1, "converted": "2026-12-01", "reach": {}, "instruction_check": {},
+                    "delegate_environment": {}}
+        path = root / "settings.json"
+        with mock.patch.object(settings, "_TEST_JSON_PATH", True):
+            for present in (False, True):
+                if present:
+                    document["review_posting"] = {}
+                    self.write(root / "host.md", prose)
+                self.write(path, json.dumps(document)).chmod(0o600)
+                snap = settings.load(canonical_only=True)
+                row = checkup.heading_check("ok", "## Unrelated override\n", snap)
+                self.assertEqual(row["status"], "ok" if present else "missing")
+                if not present:
+                    self.assertEqual(row["reason"], "required headings absent: Review posting")
 
     def test_assignment_matrix_states_and_fixed_reasons(self):
         config = self.home / ".finolabs/vibecode/host.md"

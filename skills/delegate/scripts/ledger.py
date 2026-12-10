@@ -429,7 +429,7 @@ def rework_limit():
     """Effective Rework limit under Reviews in the canonical host config."""
     try:
         import review_limits
-        return review_limits.rework_limit(review_limits.host_text())
+        return review_limits.rework_limit()
     except Exception:
         return 2
 

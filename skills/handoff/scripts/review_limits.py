@@ -1,15 +1,11 @@
-"""The one reader of `Rework limit` and `Fix-now cap` under `## Reviews` in the canonical host config."""
-import re
+"""Compatibility views for `Rework limit` and `Fix-now cap`."""
 import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data_root as dr
-
-# Name: (default, minimum, maximum or None).
-SETTINGS = {"Rework limit": (4, 2, 4), "Fix-now cap": (5, 0, None)}
-
+import settings
 
 def routing_host_text():
     """A missing canonical host file means no matrix. Read errors must stop routing."""
@@ -27,49 +23,24 @@ def host_text():
         return ""
 
 
-def review_settings(text):
-    """Effective values and line numbers: one valid line per setting under one `## Reviews` heading, outside fences."""
-    values = {name: default for name, (default, _, _) in SETTINGS.items()}
-    lines, sections, active, fence = {}, [], None, None
-    for number, line in enumerate(text.splitlines(), 1):
-        mark = re.match(r"^\s*(`{3,}|~{3,})", line)
-        if mark:
-            if fence is None:
-                fence = mark[1]
-            elif mark[1][0] == fence[0] and len(mark[1]) >= len(fence) and line.strip() == mark[1]:
-                fence = None
-            continue
-        if fence is not None:
-            continue
-        if re.match(r"^#{1,2} ", line):
-            active = [] if line.strip() == "## Reviews" else None
-            if active is not None:
-                sections.append(active)
-        elif active is not None:
-            active.append((number, line))
-    if len(sections) != 1:
-        return values, lines
-    for name, (_, minimum, maximum) in SETTINGS.items():
-        key = f"- {name}:"
-        entries = [(number, line) for number, line in sections[0] if line.startswith(key)]
-        if len(entries) != 1:
-            continue
-        number, line = entries[0]
-        match = re.fullmatch(re.escape(key) + r" ([0-9]+)\s*", line)
-        if not match:
-            continue
-        try:
-            limit = int(match[1])
-        except ValueError:  # more digits than int() converts
-            continue
-        if limit >= minimum and (maximum is None or limit <= maximum):
-            values[name], lines[name] = limit, number
-    return values, lines
+def _snapshot(text):
+    # Existing routing callers pass the host text they already read. Keep that
+    # explicit input authoritative until those callers move to a snapshot.
+    if text is None:
+        return settings.load(canonical_only=True)
+    snap = settings.Snapshot()
+    snap.text = text
+    return snap
 
 
-def rework_limit(text):
-    return review_settings(text)[0]["Rework limit"]
+def review_settings(text=None):
+    """Effective values and their legacy line numbers, if any."""
+    return settings.review_settings(_snapshot(text))
 
 
-def fix_now_cap(text):
-    return review_settings(text)[0]["Fix-now cap"]
+def rework_limit(text=None):
+    return settings.rework_limit(_snapshot(text))
+
+
+def fix_now_cap(text=None):
+    return settings.fix_now_cap(_snapshot(text))
