@@ -581,6 +581,18 @@ class CheckupTest(unittest.TestCase):
                    "state/checks-receipts.\nInvoke `verify`; run /setup verify.\n")
         self.assertFalse([r for r in self.data()["setup"] if r["check"] == "old skill names"])
 
+    def test_the_old_setup_checks_step_points_to_setup_verify_in_both_views(self):
+        self.write(self.repo / "AGENTS.md", "Run /setup checks.\nThen $finolabs-vibecode:setup checks.\n")
+        row = self.setup_item("old skill names")
+        self.assertEqual(row["status"], "missing")
+        self.assertIn("setup checks -> /setup verify", row["reason"])
+        rows = [r for r in self.instruction_rows("I14") if r["pattern"] == "old-skill-name"]
+        self.assertEqual(sorted(r["line"] for r in rows), [1, 2])
+        self.assertEqual({r["reason"] for r in rows}, {"setup checks: use /setup verify"})
+        # The new step and the setup command alone are not old names.
+        self.write(self.repo / "AGENTS.md", "Run /setup verify, or /setup.\n")
+        self.assertFalse([r for r in self.data()["setup"] if r["check"] == "old skill names"])
+
     def test_an_explicit_retired_ask_or_pause_command_is_listed_in_both_views(self):
         self.write(self.repo / "AGENTS.md", "Run /pause before a restart.\nUse $ask for plugin help.\n"
                    "Type /finolabs-vibecode:pause. Then $finolabs-vibecode:ask.\n")

@@ -55,7 +55,8 @@ RENAMED.update({name: GONE for name, target in RENAMED.items() if target in ("pa
 # `checks`, renamed `verify` in 0.4.0 with no alias, is an ordinary word too: it counts as an explicit command, as
 # the skill name in backticks, or in a path `skills/checks/` (a recorded script path such as
 # `skills/checks/scripts/checks.py` breaks).
-COMMANDS = {"ask": "help", "pause": GONE, "checks": "verify"}
+# The setup step `/setup checks` became `/setup verify` with the skill.
+COMMANDS = {"ask": "help", "pause": GONE, "checks": "verify", "setup checks": "/setup verify"}
 COMMAND_USE = re.compile(r"(?:(?<![\w./$:-])[/$](?:finolabs-vibecode:)?|(?<![\w./$:-])finolabs-vibecode:)("
                          + "|".join(COMMANDS) + r")(?![\w-]|\.\w)")
 CHECKS_USE = re.compile(r"`(checks)`|(?<![\w.-])skills/(checks)/")
