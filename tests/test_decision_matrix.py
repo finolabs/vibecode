@@ -1154,10 +1154,17 @@ class QuotaSnapshot(unittest.TestCase):
             {"name": "weekly", "window": "weekly", "remaining_fraction": 0.15, "reset_time": later}]}}}
         settings = dm.config.settings
         # Routing passes the snapshot it resolved with (`RoutingText`); `routing_evidence` reloads the machine snapshot
-        # to bind the reading, so the fixture stands in for that load too. The floor view itself (valid only for an
-        # install in the executable view) is the settings reader's, tested with it (settings-file.md); here it must be
-        # asked for its canonical view and its floor must reach the status line.
-        snap = settings.snapshot_for(BARE + "## Quota probe\n\n- Weekly floor: codex/default=20\n")
+        # to bind the reading, so the fixture stands in for that load too. The floor counts only for an install in the
+        # executable view (settings-file.md), so the snapshot records one synthetic Codex install with a matching
+        # resolved digest, and the real floor reader must be asked for its canonical view and carry the recorded floor
+        # to the status line.
+        program = "/opt/synthetic/codexalt"
+        snap = settings.snapshot_for(
+            BARE + "## Quota probe\n\n- Quota probe: on\n- Date: 2026-12-01\n- Agents: codex\n"
+            f"- Executable codex: {program}\n- Resolved codex: {program}\n"
+            f"- Resolved digest codex: {hashlib.sha256(program.encode()).hexdigest()}\n"
+            "- Weekly floor: codex/default=20\n")
+        self.assertEqual(q.weekly_floors(snap, environment=False), {"codex/default": 20})
         text = settings.RoutingText(snap)
 
         @contextlib.contextmanager
@@ -1175,7 +1182,7 @@ class QuotaSnapshot(unittest.TestCase):
             return call
 
         with mock.patch.object(q, "config", refuse), \
-                mock.patch.object(q, "weekly_floors", canonical_only(lambda *_, **__: {"codex/default": 20})), \
+                mock.patch.object(q, "weekly_floors", canonical_only(q.weekly_floors)), \
                 mock.patch.object(q, "status_lines", canonical_only(q.status_lines)), \
                 mock.patch.object(q, "state_folder", folder), \
                 mock.patch.object(q, "read_cache", return_value=cache), \
