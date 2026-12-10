@@ -232,6 +232,17 @@ class NavStateTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIsNone(pattern.search((ROOT / name).read_text()))
 
+    def test_advisor_scripts_import_alone_in_an_isolated_interpreter(self):
+        # The advisor folder installs on its own, so its helpers import only files shipped beside them.
+        alone = self.base / 'advisor-alone'
+        shutil.copytree(ROOT / 'skills/advisor/scripts', alone)
+        code = 'import sys; sys.path.insert(0, sys.argv[1]); import nav_state, judge, data_root, assignments'
+        result = subprocess.run([sys.executable, '-I', '-c', code, str(alone)], cwd=self.base,
+                                env={'HOME': str(self.home), 'PATH': '/usr/bin:/bin'},
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, '')
+
     def test_unicode_controls_and_variation_selectors_are_removed_and_refused(self):
         # Include all C categories, both variation-selector ranges and line separators.
         hidden = ('\x00', '\x85', '\u00ad', '\u061c', '\ud800', '\ue000', '\u0378',
