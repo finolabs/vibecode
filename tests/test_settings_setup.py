@@ -93,6 +93,16 @@ class SettingsTransactions(E2aRoot):
             self.plan('set', token=plan.token, **args)
         self.assertEqual(self.path.read_bytes(), before)
 
+    def test_host_rollback_preserves_marker_position_and_current_prose_bytes(self):
+        self.save('convert')
+        initial = self.host_path.read_bytes()
+        self.host_path.write_bytes(initial + b'## More instructions\r\nKeep these bytes.\r\n'
+                                   b'## Reviews\r\n- Fix-now cap: 3\r\n')
+        self.save('rollback', target='host')
+        self.assertEqual(self.host_path.read_bytes(),
+                         b'# Personal instructions\nKeep this.\n\n## Reviews\n- Auto-merge: on (2026-11-01)\n'
+                         b'## More instructions\r\nKeep these bytes.\r\n')
+
     def test_host_rollback_refuses_prose_in_a_stale_section(self):
         self.save('convert')
         self.host_path.write_bytes(self.host_path.read_bytes() +

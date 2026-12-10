@@ -148,11 +148,14 @@ def host_restore(current, backup, day):
     # Strip only the generated marker lines. Extra prose under its heading stays live.
     text = (current or b"").decode()
     pattern = re.escape(settings.MARKER_LINE).replace(re.escape("{date}"), r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
-    text = re.sub(r"(?m)^## Machine settings\r?\n(?:\r?\n)?(?:" + pattern + r"\r?(?:\n|$))?", "", text)
-    if settings.has_marker(text):
+    marker_pattern = re.compile(r"(?m)^## Machine settings(?:\r?\n|$)(?:\r?\n)?(?:"
+                                + pattern + r"\r?(?:\n|$))?")
+    marks = list(marker_pattern.finditer(text))
+    if len(marks) > 1:
         raise ValueError("rollback refused: ambiguous marker")
-    # The converter is also the loss-of-prose and boundary check for stale sections.
-    _, prose = settings.build_conversion(text.encode(), day)
+    # Keep the marker as a section boundary while validating stale sections. Removing it first
+    # could make the next paragraph look like part of a machine section.
+    settings.build_conversion(marker_pattern.sub("## Restored settings location\n", text).encode(), day)
     target, _ = settings.build_conversion(backup, day)
     old = backup.decode()
     parts = []
@@ -166,7 +169,24 @@ def host_restore(current, backup, day):
     replacement = "".join(parts)
     if replacement and not replacement.endswith(("\n", "\r")):
         replacement += nl
-    result = prose.replace(marker(day, nl).encode(), replacement.encode(), 1)
+    edits = []
+    for start, body, end, _, area in settings._conversion_spans(text, {}):
+        kept = ""
+        if area == "project_progress":
+            kept = "".join(line for line in text[body:end].splitlines(keepends=True)
+                           if settings._RETIRED_PROGRESS.fullmatch(line.rstrip("\r\n")))
+        edits.append((start, end, kept))
+    if marks:
+        edits.append((marks[0].start(), marks[0].end(), replacement))
+    elif edits:
+        start, end, kept = edits[0]
+        edits[0] = (start, end, kept + replacement)
+    elif replacement:
+        sep = "" if not text or text.endswith(nl * 2) else nl if text.endswith(nl) else nl * 2
+        edits.append((len(text), len(text), sep + replacement))
+    for start, end, content in sorted(edits, reverse=True):
+        text = text[:start] + content + text[end:]
+    result = text.encode()
     effective, _ = settings.build_conversion(result, day)
     if json.loads(effective) != json.loads(target):
         raise ValueError("rollback refused: effective settings changed")
