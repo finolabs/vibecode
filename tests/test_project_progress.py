@@ -154,6 +154,67 @@ class ProgressTest(unittest.TestCase):
             self.assertEqual(self.pp.main(['settings', '--clear', 'auto-merge']), 0)
         self.assertNotIn('auto-merge', self.stored())
 
+    def show_release(self):
+        import io
+        with mock.patch('os.getcwd', return_value=str(self.repo)), \
+                mock.patch('sys.stdout', new_callable=io.StringIO) as out:
+            self.assertEqual(self.pp.main(['settings', '--show', 'release']), 0)
+        return out.getvalue()
+
+    def test_release_keys_are_on_or_off_and_need_no_metrics_consent(self):
+        # docs/specs/review-scope.md I8: two project keys, written after a yes, with no metrics consent.
+        for key in ('deferred-tests', 'hosted-ci'):
+            for value in ('on', 'off'):
+                self.assertTrue(self.pp.valid_setting(key, value))
+            for value in ('', 'yes', 'On', 'true', ' on', None, 1):
+                self.assertFalse(self.pp.valid_setting(key, value))
+                if isinstance(value, str):
+                    with self.assertRaises(ValueError):
+                        self.pp.set_setting(self.repo, key, value)
+        self.assertFalse(self.settings_file().exists())
+        self.assertFalse((self.data / 'state/consent.json').exists())
+        self.assertTrue(self.pp.set_setting(self.repo, 'deferred-tests', 'off'))
+        self.assertTrue(self.pp.set_setting(self.repo, 'hosted-ci', 'on'))
+        self.assertEqual(self.stored(), {'version': 1, 'deferred-tests': 'off', 'hosted-ci': 'on'})
+        self.assertEqual(stat.S_IMODE(self.settings_file().stat().st_mode), 0o600)
+        import io
+        with mock.patch('os.getcwd', return_value=str(self.repo)), mock.patch('sys.stdout', new_callable=io.StringIO):
+            self.assertEqual(self.pp.main(['settings', '--clear', 'hosted-ci']), 0)
+            self.assertEqual(self.pp.main(['settings', '--set', 'deferred-tests=on']), 0)
+        self.assertEqual(self.stored(), {'version': 1, 'deferred-tests': 'on'})
+
+    def test_release_keys_effective_values_and_sources(self):
+        # No file and no approval: the defaults, deferred tests on and hosted CI off.
+        self.assertEqual(self.show_release(), 'deferred-tests: on (default)\nhosted-ci: off (default)\n')
+        # An approved file without the keys keeps the defaults; a set key reports the repository.
+        self.assertTrue(self.pp.set_setting(self.repo, 'parallel', '2'))
+        self.assertEqual(self.show_release(), 'deferred-tests: on (default)\nhosted-ci: off (default)\n')
+        self.assertTrue(self.pp.set_setting(self.repo, 'hosted-ci', 'on'))
+        self.assertEqual(self.show_release(), 'deferred-tests: on (default)\nhosted-ci: on (repository)\n')
+        self.assertTrue(self.pp.set_setting(self.repo, 'deferred-tests', 'off'))
+        self.assertEqual(self.pp.store.release_settings(self.repo),
+                         {'deferred-tests': ('off', 'repository'), 'hosted-ci': ('on', 'repository')})
+        # A hand edit breaks the approval: both read off, so a failure lands on per-task tests.
+        raw = self.settings_file().read_bytes().replace(b'"off"', b'"on"')
+        self.settings_file().write_bytes(raw)
+        self.assertEqual(self.show_release(), 'deferred-tests: off (unreadable)\nhosted-ci: off (unreadable)\n')
+        # A file nobody approved here (no approval record) is never read.
+        (self.data / 'state/settings-approved' / (self.pp.repository_code(self.repo) + '.json')).unlink()
+        self.assertEqual(self.show_release(), 'deferred-tests: off (unapproved)\nhosted-ci: off (unapproved)\n')
+        self.assertEqual(self.pp.store.release_settings(None),
+                         {'deferred-tests': ('off', 'unreadable'), 'hosted-ci': ('off', 'unreadable')})
+
+    def test_show_release_takes_no_other_option(self):
+        import io
+        for extra in (['--yes'], ['--dry-run'], ['--set', 'hosted-ci=on'], ['--clear', 'hosted-ci'],
+                      ['--expect', '0' * 64]):
+            with self.subTest(extra=extra), mock.patch('os.getcwd', return_value=str(self.repo)), \
+                    mock.patch('sys.stdout', new_callable=io.StringIO) as out, \
+                    mock.patch('sys.stderr', new_callable=io.StringIO):
+                self.assertEqual(self.pp.main(['settings', '--show', 'release', *extra]), 1)
+                self.assertEqual(out.getvalue(), '')
+        self.assertFalse(self.settings_file().exists())
+
     def test_parallel_settings_need_no_metrics_consent_but_ledger_and_tasks_do(self):
         self.assertTrue(self.pp.set_setting(self.repo, 'parallel', '4'))
         self.assertEqual(self.stored()['parallel'], '4')
