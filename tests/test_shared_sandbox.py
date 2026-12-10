@@ -289,7 +289,7 @@ class SharedSandboxTest(SandboxFixture):
         temporary, = [path for path in files['allowWrite'] if Path(path).parent == self.base and Path(path).name.startswith('fnl-run-')]
         self.assertEqual(set(files['allowWrite']) - {temporary}, set(map(str, (
             self.worktree, common, self.root / 'logs', self.root / 'state/review-posting', self.root / 'heavy.lock',
-            codex / 'sessions', codex / 'archived_sessions', codex / 'thread-writer-locks', codex / 'log', codex / 'cache',
+            self.root / 'state/verification' / (DISPATCH + '.json'), codex / 'sessions', codex / 'archived_sessions', codex / 'thread-writer-locks', codex / 'log', codex / 'cache',
             codex / 'installation_id', extra))))
         own = common / 'worktrees/task'
         for path in (common / 'hooks', common / 'config', common / 'config.worktree', common / 'modules',
@@ -306,6 +306,41 @@ class SharedSandboxTest(SandboxFixture):
         self.assertIn(str(hidden), files['denyRead'])
         self.assertNotIn(str(codex), files['denyRead'])
         self.assertEqual(files['allowRead'], [])
+
+    def test_only_the_runs_own_receipt_file_is_writable_and_never_its_folder(self):
+        self.config()
+        folder = self.root / 'state/verification'
+        receipts = [path for path in self.policy()['filesystem']['allowWrite'] if folder == Path(path) or folder in Path(path).parents]
+        self.assertEqual(receipts, [str(folder / (DISPATCH + '.json'))])
+        # The wrapper makes the private folder before launch; the file is the run's to create.
+        self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
+        self.assertEqual(list(folder.iterdir()), [])
+        # A repository file that names another dispatch changes nothing: the id is the one the wrapper validated.
+        (self.worktree / 'dispatch.txt').write_text('d20261203-101500-ffff\n')
+        receipts = [path for path in self.policy()['filesystem']['allowWrite'] if folder == Path(path) or folder in Path(path).parents]
+        self.assertEqual(receipts, [str(folder / (DISPATCH + '.json'))])
+
+    def test_no_dispatch_id_means_no_receipt_path_and_a_malformed_one_is_refused(self):
+        self.config()
+        settings, found = sp.configuration(), sp.checkout([])
+        temporary = self.base / 'fnl-run-0123456789abcdef'
+        temporary.mkdir(mode=0o700)
+        args = ('codex', self.home / '.codex', settings, self.home, self.root, found, temporary)
+        body = sp.policy(*args)
+        self.assertFalse([path for path in body['filesystem']['allowWrite'] if 'verification' in path])
+        for bad in ('../host', DISPATCH + '/../x', 'D20261203-101500-abcd', DISPATCH + '.json', ''):
+            with self.subTest(bad):
+                with self.assertRaises(ValueError):
+                    sp.policy(*args, dispatch=bad)
+        self.assertIn(str(self.root / 'state/verification' / (DISPATCH + '.json')),
+                      sp.policy(*args, dispatch=DISPATCH)['filesystem']['allowWrite'])
+
+    def test_a_receipt_replaced_by_a_link_is_refused(self):
+        self.config()
+        folder = self.root / 'state/verification'
+        folder.mkdir(parents=True, mode=0o700)
+        (folder / (DISPATCH + '.json')).symlink_to(self.root / 'host.md')
+        self.assert_refused()
 
     def test_the_main_checkout_keeps_its_hooks_and_config_denied(self):
         self.config()

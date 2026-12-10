@@ -39,6 +39,8 @@ REPORT = 'do not turn the sandbox off: report this line to the user, who can run
 # settings folder created later in a nested folder would stay writable.
 PLATFORMS = ('darwin',)
 STATE = 'state/sandbox'
+RECEIPTS = 'state/verification'  # a run may write its own dispatch's receipt here, that one file only
+DISPATCH_ID = re.compile(r'd[0-9]{8}-[0-9]{6}-[0-9a-f]{4}')  # the ids `ledger.py start` writes
 POLICY = re.compile(r'policy-[0-9a-f]{16}\.json')
 PROBE_SECONDS = 30
 SETTINGS_LIMIT = 262144
@@ -493,16 +495,28 @@ def every_writable(settings, home, root):
                            for path in host_folders(family, config, home))]
 
 
-def policy(family, config, settings, home, root, found, temporary):
+def receipt_file(root, dispatch):
+    """The run's own verification receipt, a file and never its folder, or None with no dispatch id. The id is the one
+    the wrapper validated; nothing from the repository names it."""
+    if dispatch is None:
+        return None
+    if not isinstance(dispatch, str) or not DISPATCH_ID.fullmatch(dispatch):
+        raise ValueError('refused dispatch id')
+    return root / RECEIPTS / (dispatch + '.json')
+
+
+def policy(family, config, settings, home, root, found, temporary, dispatch=None):
     """The `srt` settings for one run: paths and host names only."""
     worktree, git, common = found
+    receipt = receipt_file(root, dispatch)
     write = [worktree, common, root / 'logs', root / 'state/review-posting', dr.default_root() / 'heavy.lock',
+             *([receipt] if receipt else []),
              temporary, *host_folders(family, config, home), *map(Path, settings['writable'])]
     for path in write:
         # A writable folder replaced by a link in an earlier run would move the write access somewhere else.
         if os.path.realpath(literal(path)) != str(path):
             raise ValueError('refused writable path')
-    own = {root / 'logs', root / 'state/review-posting', dr.default_root() / 'heavy.lock'}
+    own = {root / 'logs', root / 'state/review-posting', dr.default_root() / 'heavy.lock', receipt}
     for path in write:
         # The default folder holds the pointer to a moved data root, so it is protected beside the root in use.
         if inside(home, path) or path not in own and any(inside(folder, path) or inside(path, folder)
@@ -859,15 +873,15 @@ class Run:
             raise ValueError('unsupported platform, data root or HOME')
         found = checkout(argv)
         config = config_folder(family, argv, env, home)
-        for folder, private in (('logs', False), ('state/review-posting', True)):
+        for folder, private in (('logs', False), ('state/review-posting', True), (RECEIPTS, True)):
             with dr.data_folder(folder, create=True, private=private):
-                pass
+                pass  # made outside the sandbox: inside it the run may write only its own receipt file
         temporary = Path(os.path.realpath(env.get('TMPDIR') or '/tmp')) / ('fnl-run-' + secrets.token_hex(8))
         os.mkdir(temporary, 0o700)
         self.temporary = temporary
         if family in KEPT_FILE:  # first: the policy refuses a link there, which a killed run may have left
             self.kept = KeptFile(config / KEPT_FILE[family])
-        self.policy = body = policy(family, config, settings, home, root, found, temporary)
+        self.policy = body = policy(family, config, settings, home, root, found, temporary, env.get('FNL_DISPATCH_ID'))
         check_srt(settings['srt'], [*body['filesystem']['allowWrite'], *every_writable(settings, home, root)],
                   env.get('PATH', ''))
         name = 'policy-' + secrets.token_hex(8) + '.json'

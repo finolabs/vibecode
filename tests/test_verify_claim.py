@@ -502,6 +502,54 @@ class VerificationTest(unittest.TestCase):
         with self.assertRaises(OSError):
             self.run_verify()
 
+    def test_a_sandboxed_run_writes_only_its_own_receipt_without_folder_write(self):
+        record = verify.record
+        self.dispatch, other = self.start(), self.start()
+        stored = self.home / '.finolabs/vibecode/state/verification'
+        stored.mkdir(parents=True)
+        stored.chmod(0o700)  # made by the wrapper before launch
+        granted, real_open = self.dispatch + '.json', os.open
+
+        def sandboxed(path, flags, mode=0o777, *, dir_fd=None):
+            # The shared sandbox grants this one file: creating any other name in the folder is denied.
+            if (flags & os.O_CREAT and dir_fd is not None and os.path.samestat(os.fstat(dir_fd), stored.stat())
+                    and path != granted):
+                raise PermissionError(1, 'Operation not permitted', path)
+            return real_open(path, flags, mode, dir_fd=dir_fd)
+
+        def write(ident, tests='passed'):
+            with mock.patch('os.open', sandboxed), mock.patch('os.replace', side_effect=PermissionError(1, 'denied')):
+                return record.write_verification(ident, self.head, tests, 'passed', [], self.checkout)
+
+        write(self.dispatch, 'failed')
+        write(self.dispatch)  # a later run truncates its own receipt
+        path = stored / granted
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.receipt()['tests'], 'passed')
+        self.assertEqual(sorted(item.name for item in stored.iterdir()), [granted])
+        done = self.accept(self.dispatch)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        with self.assertRaises(PermissionError):
+            write(other)
+        self.assertFalse((stored / (other + '.json')).exists())
+        # A link or any other non-regular file at the granted name is refused and left as it was.
+        target = self.root / 'elsewhere'
+        target.write_text('kept')
+        path.unlink()
+        path.symlink_to(target)
+        with self.assertRaises(OSError):
+            write(self.dispatch)
+        self.assertEqual(target.read_text(), 'kept')
+        path.unlink()
+        os.mkfifo(path, 0o600)
+        with self.assertRaises((OSError, ValueError)):
+            write(self.dispatch)
+        path.unlink()
+        path.write_text('{}')
+        path.chmod(0o644)
+        with self.assertRaises(ValueError):
+            write(self.dispatch)  # not owner-only
+
     def test_complete_host_uses_exact_saved_run(self):
         passed, requests = self.run_verify()
         packet = requests['C1']

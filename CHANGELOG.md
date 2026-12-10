@@ -8,6 +8,7 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 
 ### Security
 
+- The shared sandbox now lets a delegated run write the verification receipt of its own dispatch, that one file in `state/verification` and never the folder, so a sandboxed delegate's own test run yields the receipt `ledger.py finish` needs. The wrapper makes the private folder before launch, and `record.py` writes the file in place (no link followed, owner-only, one link) when it cannot rename into the folder.
 - Claude Code hooks now use direct spawn and fixed interpreter paths. A project shell prefix cannot intercept their stdin. Hook failures return to normal permission checks, and the heavy-job gate ignores Monitor commands. Reapply the heavy-job gate through setup to replace an older installed shell group.
 
 ### Removed
