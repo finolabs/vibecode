@@ -1452,8 +1452,12 @@ def propose(path):
 def discover():
     """Installs from host.md with their allowed models, gateway ids, quota state and the current source state."""
     with dr.root_folder() as folder:
+        fcntl.flock(folder, fcntl.LOCK_SH | fcntl.LOCK_NB)
         _, text, _, source = state_of(folder)
-    snap = settings.snapshot_for(text)
+        snap = settings.snapshot_for(text)
+        quota = dm.quota_probe.status_lines(snap=snap, environment=False)
+        if quota == ["Quota: unverified (no reading)."]:
+            quota = []
     picked = choices(snap)
     allowed = dm.host_allowed(text)
     filed = (source.data or {}).get('installs', {}) if source.state == 'matrix' else {}
@@ -1465,7 +1469,7 @@ def discover():
             entry['gateway'] = filed[helper['name']]['gateway']
         installs.append(entry)
     result = {'inventory': picked['inventory'], 'coordinator': picked['coordinator'], 'source': source.state,
-               'installs': installs, 'quota': dm.quota_lines(text),
+               'installs': installs, 'quota': quota,
               'reach': {family: sorted(settings.reach(snap, family)[1]) for family in settings.FAMILIES},
               'quota_installs': {agent: sorted(entry['configs']) for agent, entry in
                                settings.quota_probe(snap, inventory=True).items()}}

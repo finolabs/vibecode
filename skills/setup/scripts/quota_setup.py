@@ -198,6 +198,12 @@ def codex_homes(homes, default):
     return result
 
 
+def settings_value(plan):
+    raw = render(plan, confirmed=True).encode()
+    data, _ = qp.machine_settings.build_conversion(raw, qp.now().date())
+    return json.loads(data)["quota_probe"]
+
+
 def preview(agents, configs=None, off=False, floors=None, homes=None):
     root = dr.consent_root()
     if root is None:
@@ -230,7 +236,12 @@ def preview(agents, configs=None, off=False, floors=None, homes=None):
             "agents": {a: resolve_executable(a) for a in agents} if not off else {}, "configs": folders,
             "homes": codex, "floors": {} if off else dict(floors or {})}
     validate_plan(plan)
-    replace_section(text, render(plan))
+    if qp.machine_settings.load(canonical_only=True).source is not None:
+        import settings_setup
+        update = settings_setup.transact("set", area="quota_probe", value=settings_value(plan))
+        plan["settings_token"] = update.token
+    else:
+        replace_section(text, render(plan))
     value = digest(plan)
     with qp.state_folder(create=True) as folder:
         qp.write_json(folder, "preview.json", {"plan": plan, "digest": value})
@@ -238,7 +249,7 @@ def preview(agents, configs=None, off=False, floors=None, homes=None):
 
 
 def validate_plan(plan):
-    if not isinstance(plan, dict) or set(plan) != {"choice", "date", "created", "root", "host_digest", "agents", "configs", "homes", "floors"}:
+    if not isinstance(plan, dict) or set(plan) - {"settings_token"} != {"choice", "date", "created", "root", "host_digest", "agents", "configs", "homes", "floors"}:
         raise ValueError("plan")
     if plan["choice"] not in {"on", "off"} or plan["root"] != str(dr.consent_root()):
         raise ValueError("choice or root changed")
@@ -310,22 +321,32 @@ def apply(plan, supplied_digest, yes=False):
             raise ValueError("digest mismatch; preview again")
         plan = saved["plan"]
         validate_plan(plan)
-        with dr.root_folder(create=True) as folder:
-            fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            try:
-                text = dr.read_file(folder, "host.md", 262144).decode()
-            except FileNotFoundError:
-                text = ""
-            if hashlib.sha256(text.encode()).hexdigest() != plan["host_digest"]:
-                raise ValueError("host changed; preview again")
-            result = replace_section(text, render(plan, confirmed=True)).encode()
-            if len(result) > 262144:
-                raise ValueError("host too large")
-            # Drop the readings of removed or rebound labels before the new section is visible, under the state lock
-            # that every cache writer takes: a reader sees the old section, or the new one with no stale reading. A
-            # failed invalidation raises here and leaves the host config unchanged.
-            invalidate(state, qp.section(text), plan)
-            dr.atomic_write(folder, "host.md", result)
+        import settings_setup
+        with settings_setup.locked_root(Path(plan["root"])) as folder:
+            if "settings_token" in plan:
+                update = settings_setup.prepare(folder, Path(plan["root"]), "set", area="quota_probe",
+                                                value=settings_value(plan))
+                settings_setup.authorize(update, plan["settings_token"], ["quota_probe.enabled"])
+                if update.old_bindings != update.new_bindings:
+                    settings_setup.invalidate(state, update.old_bindings, update.new_bindings)
+                settings_setup.publish(folder, update)
+            else:
+                if qp.machine_settings.load(canonical_only=True).source is not None:
+                    raise ValueError("preview stale")
+                try:
+                    text = dr.read_file(folder, "host.md", 262144).decode()
+                except FileNotFoundError:
+                    text = ""
+                if hashlib.sha256(text.encode()).hexdigest() != plan["host_digest"]:
+                    raise ValueError("host changed; preview again")
+                result = replace_section(text, render(plan, confirmed=True)).encode()
+                if len(result) > 262144:
+                    raise ValueError("host too large")
+                # Drop the readings of removed or rebound labels before the new section is visible, under the state lock
+                # that every cache writer takes: a reader sees the old section, or the new one with no stale reading. A
+                # failed invalidation raises here and leaves the host config unchanged.
+                invalidate(state, qp.section(text), plan)
+                dr.atomic_write(folder, "host.md", result)
         os.unlink("preview.json", dir_fd=state)
 
 

@@ -135,3 +135,87 @@ class SettingsTransactions(E2aRoot):
             self.save('set', area='reviews', value={'fix_now_cap': cap})
         self.assertEqual(len(self.backups('settings.json')), 5)
         self.assertEqual(len(self.backups('host.md')), 1)
+
+    def test_ordinary_routing_discards_captured_out_after_real_rebind(self):
+        import copy
+        import quota_probe as qp
+        import decision_matrix as dm
+        from tests.test_settings_states import QUOTA
+
+        self.save('convert')
+        value = copy.deepcopy(QUOTA)
+        self.save('set', area='quota_probe', value=value, approvals=['quota_probe.enabled'])
+        moment = qp.now()
+        entry = {'measured': qp.stamp(moment), 'source': 'claude-usage',
+                 'groups': [qp.group('week-all', 'weekly', .01, qp.stamp(moment + qp.timedelta(days=1)))]}
+        with qp.state_folder(create=True, writer=True) as folder:
+            qp.write_json(folder, 'quota.json', {'claude': {'claudealt': entry}})
+            qp.write_json(folder, 'backoff.json', {'claude': {'claudealt': {
+                'error': '', 'retry_after': qp.stamp(moment + qp.timedelta(minutes=30))}}})
+        rebound = copy.deepcopy(value)
+        rebound['claude_configs'][0]['folder'] = '/opt/synthetic/new'
+        read_cache = qp.read_cache
+
+        def after_capture(*args, **kwargs):
+            captured = read_cache(*args, **kwargs)
+            self.save('set', area='quota_probe', value=rebound)
+            return captured
+
+        with mock.patch.object(writer.settings, '_TEST_JSON_PATH', True):
+            self.assertEqual(qp.quota_state(dm.quota_lines(dm.host_text()), 'claude'), 'out')
+            with mock.patch.object(qp, 'read_cache', side_effect=after_capture):
+                self.assertEqual(qp.quota_state(dm.quota_lines(dm.host_text()), 'claude'), 'unknown')
+        with qp.state_folder(read_only=True) as folder:
+            for name in ('backoff.json', 'quota.json'):
+                self.assertEqual(qp.read_json(folder, name), {})
+
+    def test_inflight_result_cannot_publish_for_rebound_install(self):
+        import copy
+        import quota_probe as qp
+        from tests.test_settings_states import QUOTA
+
+        self.save('convert')
+        value = copy.deepcopy(QUOTA)
+        self.save('set', area='quota_probe', value=value, approvals=['quota_probe.enabled'])
+        value['claude_configs'][0]['folder'] = '/opt/synthetic/new'
+
+        def rebind(*args):
+            self.save('set', area='quota_probe', value=value)
+            return b''
+
+        with mock.patch.object(writer.settings, '_TEST_JSON_PATH', True), \
+                mock.patch.object(qp, 'program_change', return_value=None), \
+                mock.patch.object(qp, 'command', side_effect=rebind) as command, \
+                mock.patch.object(qp, 'parse', return_value=[]):
+            self.assertIn(': off;', qp.read_family('claude')[0])
+            command.assert_called_once()
+        with qp.state_folder(read_only=True) as folder:
+            self.assertEqual(qp.read_cache(folder), {})
+            self.assertEqual(qp.read_json(folder, 'backoff.json'), {})
+
+    def test_quota_freshness_uses_apply_microseconds_and_ignores_stale_host(self):
+        import copy
+        import quota_probe as qp
+        from tests.test_settings_states import QUOTA
+
+        self.save('convert')
+        value = copy.deepcopy(QUOTA)
+        preview = self.plan('set', area='quota_probe', value=value)
+        applied = qp.timestamp('2026-12-01T00:10:00.800000Z')
+        current = applied + qp.timedelta(seconds=1)
+        with mock.patch.object(writer, 'now', return_value=applied):
+            self.plan('set', token=preview.token, approvals=['quota_probe.enabled'], area='quota_probe', value=value)
+        self.host_path.write_bytes(self.host_path.read_bytes() + b'\n## Quota probe\n- Quota probe: off\n')
+        self.save('set', area='reviews', value={'rework_limit': 3})
+        for micros, expected in ((300000, False), (800000, False), (800001, True)):
+            entry = {'measured': qp.stamp(applied.replace(microsecond=micros)), 'source': 'claude-usage',
+                     'groups': [qp.group('week-all', 'weekly', .01, qp.stamp(current + qp.timedelta(days=1)))]}
+            with qp.state_folder(create=True, writer=True) as folder:
+                qp.write_json(folder, 'quota.json', {'claude': {'claudealt': entry}})
+                qp.write_json(folder, 'backoff.json', {'claude': {'claudealt': {
+                    'error': '', 'retry_after': qp.stamp(current + qp.timedelta(minutes=15))}}})
+            with mock.patch.object(writer.settings, '_TEST_JSON_PATH', True), \
+                    mock.patch.object(qp, 'program_change', return_value=None):
+                evidence = qp.live_evidence(current)
+                self.assertEqual(evidence['config_changed'], applied)
+                self.assertEqual(qp.live_out(evidence, 'claude'), expected)

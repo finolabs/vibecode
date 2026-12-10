@@ -2757,41 +2757,10 @@ def snapshot_floors(text):
 
 
 def quota_lines(text=""):
-    """The status lines of the cached quota state, built here from the cache, the rate-limit markers and the recorded
-    floors, in the probe's own status line format, so routing reads no process environment, directly or through
-    the probe's switch. Any unreadable state reads as no reading."""
-    q = quota_probe
-    try:
-        with q.state_folder(read_only=True) as folder:
-            cache = q.read_cache(folder)
-            limits = q.limit_markers(folder)
-            unlimited = q.no_limits(folder)
-            try:
-                backoffs = q.read_json(folder, "backoff.json") if limits else {}
-            except FileNotFoundError:
-                backoffs = {}
-            except (OSError, ValueError, OverflowError):
-                backoffs = {}
-        lines = [f"Quota claude/{label}: no plan limits (no reading)" for label in sorted(unlimited)]
-        for agent, marked in limits.items():
-            end = q.limited_until(agent, marked, cache, q.now(), backoffs)
-            if end:
-                lines.append(f"Quota {agent}: rate-limit marker {marked}; out of quota until {q.stamp(end)} (advisory)")
-        floors = snapshot_floors(text)
-        for agent, labels in cache.items():
-            for label, entry in labels.items():
-                current = q.now()
-                pools = "; ".join(f"{g['name']} {g['window']}: " +
-                                  (f"reset passed at {g['reset_time']}" if q.timestamp(g['reset_time']) <= current else
-                                   f"{q.percent_text(g['remaining_fraction'])} remaining, resets {g['reset_time']}")
-                                  for g in entry["groups"])
-                floor = floors.get(f"{agent}/{label}")
-                lines.append(f"Quota {agent}/{label}: measured {entry['measured']}; {pools}" +
-                             (f"; weekly floor {floor}%" if floor else "") +
-                             (" (unverified: reset passed or future measurement)" if not q.fresh(entry, current) else ""))
-        return lines
-    except (OSError, ValueError, TypeError, KeyError, OverflowError):
-        return []
+    """Read cached evidence for a stable binding, using the canonical weekly floors."""
+    snap = config.settings.snapshot_for(text) if isinstance(text, config.settings.RoutingText) else None
+    lines, _ = quota_probe.routing_evidence(environment=False, snap=snap)
+    return [] if lines == ["Quota: unverified (no reading)."] else lines
 
 
 def load_source(text, today=None):
