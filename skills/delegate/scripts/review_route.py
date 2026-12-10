@@ -3,8 +3,9 @@
 
 Output is exactly '<family> <form> <reason>' per requested kind, followed by '<install> <model> effort=<effort>' for a
 review that stays with a higher model of the author's family. Exit 0 means
-routed, 1 needs a user decision (round cap or security-trigger same-family), 2 is unavailable
-or invalid input. Quota uses quota_probe's status implementation only, in process.
+routed, 1 needs a user decision (a review stop, the round cap or security-trigger same-family), 2 is unavailable
+or invalid input. With --pr, a due stop at the current head (`stop: ...`) or the round cap (`round cap: ...`) routes
+nothing until an --owner-scope continuation names its checkpoint; --rounds only reads (docs/specs/review-rounds.md). Quota uses quota_probe's status implementation only, in process.
 The coordinator starts any due quota reading before invoking this script.
 
 build_packet builds an in-memory reviewer packet from local git objects plus
@@ -18,9 +19,11 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import sys
 import zlib
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 sys.dont_write_bytecode = True
@@ -33,6 +36,7 @@ from review_limits import rework_limit, routing_host_text
 import run_choice
 from run_choice import below_floor, install_labels, model_state, quota_pool  # noqa: F401
 import review_pr
+import review_carry
 import git_metadata as metadata
 
 # ZCode reviews headless in `plan` mode (owner decision, 17/11/2026); Antigravity through the agybird desktop
@@ -932,6 +936,250 @@ def build_packet(checkout, base, head, criteria, decisions, known_consumers):
             "acceptance_criteria": criteria, "decisions": decisions}
 
 
+# Review rounds (docs/specs/review-rounds.md 3.2, 5.2, 6): the baseline, record D and the routing stop.
+# A marker's reviewing family and model are read as `merge_check.py` reads them (`reviewer_family`, `marker_model`).
+RECORDED_REVIEWER = re.compile(r"Reviewer: (claude|codex|antigravity|zcode)(?=$|[ ;,(])")
+MARKER_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}")
+MODEL_FIELD = re.compile(r"(?<![A-Za-z0-9_.:-])model=([^\s;,()]*)")
+CHECKPOINT = re.compile(r"(code|security|docs|ui):[1-9][0-9]{0,19}")
+# Settings that would let a fetch rewrite the clone's packs or reach an unexpected transport.
+FETCH = ("-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "fetch.writeCommitGraph=false",
+         "-c", "protocol.allow=never", "-c", "protocol.file.allow=always", "-c", "protocol.https.allow=always",
+         "-c", "protocol.ssh.allow=always", "-c", "protocol.git.allow=always")
+
+
+class Whole(Exception):
+    """The round is reviewed whole at round 1's threshold; the text is the fixed reason."""
+
+
+def marker_second(report):
+    return (review_pr.body_lines(report["body"]) + ["", ""])[1]
+
+
+def marker_family(second):
+    """The family a marker's second line names as its reviewer, or None (`merge_check.reviewer_family`)."""
+    if not isinstance(second, str) or not second.isascii():
+        return None
+    match = RECORDED_REVIEWER.match(second)
+    return match[1] if match else None
+
+
+def marker_tied(reviews, cid, family, second):
+    """Whether the marker's comment was recorded by an accepted, posted review dispatch of `family` at its head whose
+    model, when both name one, is the marker's (`merge_check.tied` without the two-model rule)."""
+    record = reviews.get((cid, family)) if cid is not None else None
+    if record is None:
+        return False
+    fields = MODEL_FIELD.findall(second)
+    if len(fields) > 1 or (fields and not MARKER_MODEL.fullmatch(fields[0])):
+        return False
+    named = fields[0].casefold() if fields else None
+    recorded = record[0].casefold() if isinstance(record[0], str) and record[0] else None
+    return not (named and recorded and named != recorded)
+
+
+def local_ledger():
+    """The local ledger's text, None when there is none; a ledger that does not parse raises."""
+    try:
+        text = dr.read_data("ledger.jsonl", MAX_OBJECT).decode()
+    except FileNotFoundError:
+        return None
+    ledger_records(text)
+    return text
+
+
+def has_commit(git, oid):
+    return git.run("rev-parse", "--verify", "--quiet", "--end-of-options", oid + "^{commit}", codes=(0, 1))[0] == 0
+
+
+def fetch_once(git, common, oid):
+    """Fetch one commit by SHA from the checkout's `origin` URL, read from its config file alone and passed explicitly,
+    into the clone's own object store; a failure leaves the object missing."""
+    try:
+        code, out = git.run("config", "--file", str(common / "config"), "--get", "remote.origin.url", codes=(0, 1))
+        url = out.decode("utf-8").strip()
+        if code or not url or url.startswith("-") or any(ord(c) < 32 for c in url):
+            return
+        saved, git.env = git.env, {**git.env, "GIT_OBJECT_DIRECTORY": str(common / "objects")}
+        try:
+            git.run(*FETCH, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
+                    url, oid)
+        finally:
+            git.env = saved
+    except (review_carry.Unreadable, UnicodeError):
+        return
+
+
+@contextmanager
+def private_folder():
+    """An empty, owner-only folder under the data root's `tmp`, removed afterwards (as `quota_probe` makes one)."""
+    name = "rounds-" + os.urandom(16).hex()
+    with dr.data_folder("tmp", create=True, private=True) as parent:
+        os.mkdir(name, 0o700, dir_fd=parent)
+        try:
+            yield dr.consent_root() / "tmp" / name
+        finally:
+            shutil.rmtree(name, dir_fd=parent)
+
+
+def record_d(checkout, h0, h1, tip, fetch=True):
+    """(shared base B, `git diff --find-renames --function-context H0 H1` bytes) from review carry's isolated Git
+    (docs/specs/review-rounds.md 5.2); raises Whole with `missing-object`, `base-moved` or `error`."""
+    try:
+        if not all(isinstance(oid, str) and OID.fullmatch(oid) for oid in (h0, h1, tip)):
+            raise Whole("error")
+        _, common = git_dirs(checkout)
+        common = Path(common)
+        with private_folder() as folder:
+            git = review_carry.Objects(Path(folder).resolve(), common / "objects")
+            if fetch and not has_commit(git, h0):
+                fetch_once(git, common, h0)
+            if not all(has_commit(git, oid) for oid in (h0, h1, tip)):
+                raise Whole("missing-object")
+            bases = [git.run("merge-base", "--all", head, tip, codes=(0, 1))[1].decode("ascii").split()
+                     for head in (h0, h1)]
+            if len(bases[0]) != 1 or bases[0] != bases[1] or not OID.fullmatch(bases[0][0]):
+                raise Whole("base-moved")
+            diff = git.run("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames",
+                           "--function-context", h0, h1)[1]
+            return bases[0][0], diff
+    except Whole:
+        raise
+    except Exception:  # noqa: BLE001 - any failure of a step means a whole review
+        raise Whole("error") from None
+
+
+def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True):
+    """One kind's round view: {next, latest, count, baseline, base, scope, diff, open, unresolved}. `ledger` is the
+    local ledger's text or None. A head already reviewed keeps its round, ordered by its first attempt, and only a
+    round before it can be the baseline. The baseline is that earlier head's final counted marker as the merge check
+    selects it (`review_pr.final_report`), never an older one; it qualifies only through today's ledger tie by a
+    family that did not write that head."""
+    history = review_pr.attempts(comments, can_write, kind)
+    rounds = review_pr.review_rounds(comments, can_write, kind)
+    earlier = rounds[:rounds.index(h1)] if h1 in rounds else rounds
+    state = review_pr.kind_state(comments, can_write, kind)
+    view = {"next": len(earlier) + 1, "latest": history[-1]["head"] if history else None,
+            "count": history[-1]["count"] if history else None, "known": bool(history), "baseline": None,
+            "base": None, "diff": None, "open": sorted(state["open"]),
+            "unresolved": sorted(state["unresolved"], key=lambda cid: (cid is None, cid or 0))}
+    try:
+        if not earlier:
+            raise Whole("first-round")
+        if ledger is None:
+            raise Whole("no-ledger")
+        h0 = earlier[-1]
+        marker = review_pr.final_report(history, h0)
+        second = marker_second(marker)
+        family = marker_family(second)
+        try:
+            reviews = posted_reviews(h0, ledger)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            view["unreadable"] = True
+            raise Whole("no-ledger") from None
+        if family is None or not marker_tied(reviews, marker["cid"], family, second):
+            raise Whole("no-baseline")
+        base, diff = record_d(checkout, h0, h1, tip, fetch)
+        try:
+            authors = author_evidence(checkout, ledger, base=base, head=h0)[0]
+        except (OSError, ValueError, KeyError, IndexError, TypeError, struct.error, zlib.error):
+            raise Whole("no-baseline") from None
+        if family in authors:
+            raise Whole("no-baseline")
+        view.update(baseline=h0, base=base, diff=diff, scope="narrowed")
+    except Whole as whole:
+        view["scope"] = f"whole:{whole}"
+    return view
+
+
+def round_lines(kind, view, urls):
+    count = "none" if not view["known"] else "unknown" if view["count"] is None else str(view["count"])
+    lines = [f"round {kind}: next={view['next']} latest={(view['latest'] or 'none')[:12]} count={count} "
+             f"baseline={view['baseline'] or 'none'} base={view['base'] or 'none'} scope={view['scope']}"]
+    lines += [f"open {kind}: {cid}#B{k} {urls.get(cid, 'none')}" for cid, k in view["open"]]
+    lines += [f"unresolved {kind}: {cid if cid is not None else 'unknown'} {urls.get(cid, 'none')}"
+              for cid in view["unresolved"]]
+    return lines
+
+
+def latest_rework(comments, can_write):
+    """`<marker kind>:<comment id>` of the latest counted REWORK across kinds, by creation time then comment order."""
+    found = [(report["created"], report["index"], kind, report["cid"]) for kind in KINDS
+             for report in review_pr.kind_history(comments, can_write, kind)[0] if report["verdict"] == "REWORK"]
+    if not found:
+        return None
+    _, _, kind, cid = max(found)
+    return f"{kind}:{cid}" if cid is not None else None
+
+
+def checkpoint_arg(value):
+    if not CHECKPOINT.fullmatch(value):
+        raise argparse.ArgumentTypeError("<kind>:<comment id>")
+    return value
+
+
+def pull_request(args, fields):
+    pr = review_pr.read_pull_request(args.pr, args.repo, fields, review_pr.gh)
+    comments = pr.get("comments")
+    review_pr.check_review_pages(comments)
+    for field in fields.split(",")[1:]:
+        if not isinstance(pr.get(field), str) or not OID.fullmatch(pr[field]):
+            raise review_pr.Unknown("the pull request's head or base is unknown")
+    return pr, comments
+
+
+def show_rounds(args, kinds):
+    """`--rounds`: read-only, routes nothing; 0 when everything could be read, else 2."""
+    try:
+        pr, comments = pull_request(args, "comments,headRefOid,baseRefOid")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, review_pr.Unknown):
+        print("cannot read the pull request's review rounds", file=sys.stderr)
+        return 2
+    can_write, complete = review_pr.writer_check(args.repo), True
+    try:
+        ledger = local_ledger()
+    except (OSError, ValueError, UnicodeError):
+        ledger, complete = None, False
+    urls = {review_pr.comment_id(comment): comment.get("url") for comment in comments}
+    urls.pop(None, None)
+    views = {}
+    try:
+        for kind in kinds:
+            views[kind] = kind_round(comments, can_write, kind, pr["headRefOid"], pr["baseRefOid"], Path.cwd(), ledger)
+            complete = complete and views[kind]["scope"] != "whole:error" and not views[kind].get("unreadable")
+            print("\n".join(round_lines(kind, views[kind], urls)))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, review_pr.Unknown):
+        print("cannot read the pull request's review rounds", file=sys.stderr)
+        return 2
+    if args.diff:
+        for kind, view in views.items():
+            if view["scope"] == "narrowed":
+                print(f"delta {kind}: {view['baseline']}..{pr['headRefOid']}")
+                sys.stdout.write(view["diff"].decode("utf-8", "replace"))
+    return 0 if complete else 2
+
+
+def held_lines(args, kinds, text):
+    """(held, lifted): the routing stops (6.1, 6.2) and the round cap (6.3) that no `--checkpoint` of this continuation
+    names, and the kinds a named checkpoint actually lifted a current stop of (every kind when it lifted the cap)."""
+    pr, comments = pull_request(args, "comments,headRefOid")
+    can_write, named, held, lifted = review_pr.writer_check(args.repo), set(args.checkpoint), [], set()
+    for kind in kinds:
+        for stop in review_pr.due_stops(comments, can_write, kind, pr["headRefOid"]):
+            if stop["checkpoint"] not in named:
+                held.append("stop:" + review_pr.stop_line(kind, stop)[len("stop due:"):])
+            else:
+                lifted.add(kind)
+    count, limit = review_pr.rework_rounds(comments, can_write), rework_limit(text)
+    if count >= limit:
+        latest = latest_rework(comments, can_write)
+        if latest is None or latest not in named:
+            held.append(f"round cap: {count}/{limit} checkpoint={latest or 'unknown'}")
+        else:
+            lifted.update(kinds)
+    return held, lifted
+
+
 def kind_list(value):
     """`--kind`: one kind, `both` (code and security) or a comma list of distinct kinds, in the order rows are printed."""
     names = ["code", "security"] if value == "both" else value.split(",")
@@ -953,27 +1201,38 @@ def main(argv=None):
                              "review stays with a higher model of the author's family")
     parser.add_argument("--coordinator", choices=config.FAMILIES,
                         help="the agent dispatching, as in route_pick.py; default: the one recorded on this machine")
-    parser.add_argument("--pr", help="pull request number for the rework round cap")
+    parser.add_argument("--pr", help="pull request number for the review stops and the rework round cap")
     parser.add_argument("--repo", help="owner/name of the repository for --pr")
-    parser.add_argument("--owner-scope", choices=("delta", "bar"), help="owner's decision to continue at the round cap")
+    parser.add_argument("--owner-scope", choices=("delta", "bar"),
+                        help="owner's decision to continue past the stops and the round cap its --checkpoint values name")
+    parser.add_argument("--checkpoint", action="append", default=[], type=checkpoint_arg,
+                        help="<kind>:<comment id> of a stop or of the round cap this --owner-scope continuation covers; "
+                             "repeatable")
+    parser.add_argument("--rounds", action="store_true",
+                        help="with --pr: print each kind's round, baseline, scope and open earlier findings; routes nothing")
+    parser.add_argument("--diff", action="store_true", help="with --rounds: print the delta of each narrowed kind")
     args = parser.parse_args(argv)
     if args.lane and args.security_trigger:
         return 2
     if args.pr is not None:
         if not re.fullmatch(r"[1-9][0-9]*", args.pr) or not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repo or ""):
             return 2
-    elif args.repo is not None or args.owner_scope is not None:
+    elif args.repo is not None or args.owner_scope is not None or args.rounds:
         return 2
+    if (args.checkpoint and args.owner_scope is None) or (args.diff and not args.rounds):
+        return 2
+    if args.rounds and (args.owner_scope is not None or args.checkpoint):
+        return 2
+    kinds = ("docs",) if args.lane else args.kind
+    if args.rounds:
+        return show_rounds(args, kinds)
     try:
         text = routing_host_text()
+        lifted = set()
         if args.pr is not None:
-            pr = review_pr.read_pull_request(args.pr, args.repo, "comments", review_pr.gh)
-            comments = pr.get("comments")
-            review_pr.check_review_pages(comments)
-            count = review_pr.rework_rounds(comments, review_pr.writer_check(args.repo))
-            limit = rework_limit(text)
-            if count >= limit and args.owner_scope is None:
-                print(f"round cap: {count}/{limit}")
+            held, lifted = held_lines(args, kinds, text)
+            if held:
+                print("\n".join(held))
                 return 1
         if args.base is None or not (OID.fullmatch(args.base) or re.fullmatch(r"refs/[A-Za-z0-9_/.-]+", args.base)):
             print("--base needs a full commit SHA or a full ref name", file=sys.stderr)
@@ -981,8 +1240,9 @@ def main(argv=None):
         authors, ranks = author_evidence(Path.cwd(), base=args.base)
         rows = route(authors, text, quota_probe.status_lines(), lane=args.lane, kinds=args.kind, level=args.level,
                      configured=quota_probe.configured_labels(), ranks=ranks, dispatcher=args.coordinator)
-        scope = f"-scope={args.owner_scope}" if args.owner_scope else ""
-        for row in rows:
+        # The continuation's scope applies only where a named checkpoint lifted a current stop or the cap (6.2).
+        for kind, row in zip(kinds, rows):
+            scope = f"-scope={args.owner_scope}" if args.owner_scope and kind in lifted else ""
             print(" ".join((*row[:2], row[2] + scope, *row[3:])))
         return 1 if args.security_trigger and any("same-family" in row[2] for row in rows) else 0
     except NoFallbackFamily as error:

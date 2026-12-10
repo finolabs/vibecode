@@ -10,7 +10,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.merge_check_fixture import (
-    BASE, HEAD, OLD, SCRIPT, WRITERS, comment, kinds_of, marker, mc, no_read, pr, review, reviewed, run, run_cli)
+    BASE, HEAD, OLD, SCRIPT, WRITERS, comment, kinds_of, marker, mc, no_read, pr, report, review, reviewed, ruling, run,
+    run_cli)
 
 
 class MergeCheckTest(unittest.TestCase):
@@ -34,9 +35,46 @@ class MergeCheckTest(unittest.TestCase):
 
     def test_a_newer_approve_replaces_a_rework(self):
         data = pr(comments=[comment(marker("code", "APPROVE")),
-                            comment(marker("security", "REWORK"), at="2026-11-02T01:00:00Z"),
-                            comment(marker("security", "APPROVE"), at="2026-11-02T04:00:00Z")])
+                            comment(report("security", "REWORK"), at="2026-11-02T01:00:00Z", cid=101),
+                            comment(report("security", "APPROVE", rulings=[ruling(101)]), at="2026-11-02T04:00:00Z")])
         self.assertTrue(run(data)[0])
+
+    def test_an_approve_after_a_legacy_rework_needs_a_reconciliation(self):
+        legacy = comment(marker("security", "REWORK"), at="2026-11-02T01:00:00Z", cid=101)
+        approve = comment(report("security", "APPROVE", rulings=[ruling(101)]), at="2026-11-02T04:00:00Z")
+        data = pr(comments=[comment(marker("code", "APPROVE")), legacy, approve])
+        self.assertBlocked(data, "security review: latest verdict is REWORK")
+
+        def can_write(who):
+            return who in WRITERS
+        can_write.owner = lambda who: who == "owner"  # the admin role
+        # Security review B2 of PR 530: only the owner's enumeration of at least one blocker reconciles.
+        for who, body, passed in (
+                ("owner", "<!-- fnl-review-reconcile source=101 blocking=1 -->\n- B1: the finding", True),
+                ("bot-reviewer", "<!-- fnl-review-reconcile source=101 blocking=1 -->\n- B1: the finding", False),
+                ("owner", "<!-- fnl-review-reconcile source=101 blocking=0 -->\nnone", False)):
+            with self.subTest(who=who, body=body[-12:]):
+                reconcile = comment(body, who=who, at="2026-11-02T02:00:00Z")
+                ok, lines = mc.evaluate(pr(comments=[comment(marker("code", "APPROVE")), legacy, reconcile, approve]),
+                                        can_write, adopted=False)
+                self.assertEqual(ok, passed, lines)
+        reconcile = comment("<!-- fnl-review-reconcile source=101 blocking=1 -->\n- B1: x", at="2026-11-02T02:00:00Z")
+        self.assertBlocked(pr(comments=[comment(marker("code", "APPROVE")), legacy, reconcile, approve]),
+                           "security review: latest verdict is REWORK")  # a writer check with no owner role
+
+    def test_an_approve_before_the_reconciliation_does_not_count(self):
+        # Code and security review B1 of PR 530 round 2: the enumeration counts only for reports after it.
+        def can_write(who):
+            return who in WRITERS
+        can_write.owner = lambda who: who == "owner"
+        legacy = comment(marker("security", "REWORK"), at="2026-11-02T01:00:00Z", cid=101)
+        approve = comment(report("security", "APPROVE", rulings=[ruling(101)]), at="2026-11-02T02:00:00Z")
+        reconcile = comment("<!-- fnl-review-reconcile source=101 blocking=1 -->\n- B1: the finding",
+                            at="2026-11-02T03:00:00Z")
+        ok, lines = mc.evaluate(pr(comments=[comment(marker("code", "APPROVE")), legacy, approve, reconcile]),
+                                can_write, adopted=False)
+        self.assertFalse(ok, lines)
+        self.assertTrue(any("security review: latest verdict is REWORK" in line for line in lines), lines)
 
     def test_an_edited_verdict_does_not_count(self):
         data = pr(comments=[comment(marker("code", "APPROVE"), edited=True), comment(marker("security", "APPROVE"))])
@@ -269,13 +307,17 @@ class MergeCheckTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         account(self, Path(folder.name) / "account")
-        first = comment(marker("code", "REWORK", OLD))
+        import data_root as dr
+        dr.write_data("host.md", b"## Reviews\n- Rework limit: 2\n")
+        first = comment(report("code", "REWORK", OLD), cid=101)
         second = comment(marker("docs", "REWORK", "c" * 40))
         ineligible = comment(marker("code", "REWORK", "e" * 40), who="visitor")
+        approved = [comment(report("code", "APPROVE", rulings=[ruling(101)]), at="2026-11-02T03:00:00Z"),
+                    comment(marker("security", "APPROVE"))]
         for comments, code, checkpoint in (
             ([first, ineligible], 1, False),
             ([first, second], 1, True),
-            ([first, second, *reviewed("codex")], 0, False),
+            ([first, second, *approved], 0, False),
         ):
             data = dict(pr(comments=comments), baseRefOid=BASE)
             out = io.StringIO()
@@ -338,6 +380,150 @@ class MergeCheckTest(unittest.TestCase):
         result = subprocess.run([sys.executable, "-I", str(SCRIPT), "main", "--repo", "acme/demo"],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 2)
+
+
+class ReviewRoundsTest(unittest.TestCase):
+    """docs/specs/review-rounds.md 5.3 and 6.2: the reader counts an APPROVE only when it rules exactly the open ids,
+    and prints `stop due` in every deciding mode without changing the answer."""
+
+    def setUp(self):
+        from tests.data_root_fixture import account
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        account(self, Path(folder.name) / "account")
+
+    def comments(self, approval_rulings, kind="code"):
+        first = comment(report(kind, "REWORK", OLD, blockers=2), at="2026-11-02T01:00:00Z", cid=101)
+        approve = comment(report(kind, "APPROVE", rulings=approval_rulings), at="2026-11-02T02:00:00Z", cid=102)
+        other = "security" if kind == "code" else "code"
+        return [first, approve, comment(report(other, "APPROVE"), cid=103)]
+
+    def test_an_approve_counts_only_with_the_exact_open_ids(self):
+        self.assertTrue(run(pr(comments=self.comments([ruling(101, 1), ruling(101, 2)])))[0])
+        for rulings in ([ruling(101, 1)], [ruling(101, 1), ruling(101, 3)], [ruling(101, 1), ruling(101, 1)],
+                        [ruling(101, 1), ruling(101, 2, disposition="soon")], [],
+                        [ruling(101, 1), ruling(101, 2, "does not hold")],
+                        # Security review B1 of PR 530: an approval may not leave an earlier finding blocking.
+                        [ruling(101, 1), ruling(101, 2, "not fixed")], [ruling(101, 1), ruling(101, 2, "partly fixed")]):
+            with self.subTest(rulings=rulings):
+                ok, lines = run(pr(comments=self.comments(rulings)))
+                self.assertFalse(ok, lines)
+                self.assertIn("BLOCK code review: no counted verdict for this head", lines)
+        # At one head the skipped approval leaves the earlier REWORK to decide.
+        same = [comment(report("code", "REWORK"), at="2026-11-02T01:00:00Z", cid=101),
+                comment(report("code", "APPROVE", rulings=[ruling(105)]), at="2026-11-02T02:00:00Z", cid=102),
+                comment(report("security", "APPROVE"), cid=103)]
+        self.assertIn("BLOCK code review: latest verdict is REWORK (2026-11-02T01:00:00Z)", run(pr(comments=same))[1])
+
+    def test_an_omitted_source_report_keeps_the_approval_from_counting(self):
+        comments = self.comments([ruling(104, 1)])
+        comments.insert(1, comment(report("code", "REWORK", "c" * 40), at="2026-11-02T01:30:00Z", cid=104))
+        self.assertFalse(run(pr(comments=comments))[0])
+        comments[2] = comment(report("code", "APPROVE", rulings=[ruling(101, 1), ruling(101, 2), ruling(104, 1)]),
+                              at="2026-11-02T02:00:00Z", cid=102)
+        self.assertTrue(run(pr(comments=comments))[0])
+
+    def test_a_carried_approval_needs_the_exact_open_ids_too(self):
+        first = comment(report("code", "REWORK", "c" * 40), at="2026-11-02T01:00:00Z", cid=101)
+        for rulings, passed in (([ruling(101)], True), ([], False)):
+            with self.subTest(rulings=rulings):
+                carried = [first, comment(report("code", "APPROVE", OLD, rulings=rulings), cid=102),
+                           comment(report("security", "APPROVE", OLD), cid=103)]
+                ok, lines = mc.evaluate(pr(comments=carried), lambda who: who in WRITERS, adopted=False,
+                                        carry=lambda: ([HEAD, OLD], None))
+                self.assertEqual(ok, passed, lines)
+
+    def test_open_docs_ids_need_a_docs_marker(self):
+        docs = comment(report("docs", "REWORK", OLD), at="2026-11-02T01:00:00Z", cid=101)
+        code = comment(report("code", "APPROVE"), at="2026-11-02T03:00:00Z", cid=102)
+        check = lambda comments: mc.evaluate(pr(comments=comments), lambda who: who in WRITERS, adopted=False,
+                                             required={"docs"})
+        ok, lines = check([docs, code])
+        self.assertFalse(ok, lines)
+        self.assertIn("BLOCK docs review: no counted verdict for this head", lines)
+        self.assertTrue(check([docs, code, comment(report("docs", "APPROVE", rulings=[ruling(101)]), cid=103)])[0])
+        self.assertTrue(check([code])[0])  # no open docs ids: the code review still covers docs
+
+    def stalled(self, head=HEAD):
+        """Two code REWORK attempts at the head with the same count, then an approval that rules the open id."""
+        return [comment(report("code", "REWORK", head), at="2026-11-02T01:00:00Z", cid=101),
+                comment(report("code", "REWORK", head, rulings=[ruling(101)]), at="2026-11-02T01:10:00Z", cid=102),
+                comment(report("code", "APPROVE", head, rulings=[ruling(102)]), at="2026-11-02T01:20:00Z", cid=103),
+                comment(report("security", "APPROVE", head), cid=104)]
+
+    def main(self, data, *extra, receipt=False):
+        data = dict(data, baseRefOid=OLD)
+        out = io.StringIO()
+        with patch.object(mc, "gh", return_value=json.dumps(data)), \
+                patch.object(mc, "adoption_at", return_value=(False, False)), \
+                patch.object(mc, "permission", side_effect=lambda repo, who: who in WRITERS), \
+                patch.object(mc, "local_receipt", lambda head, repo: None), \
+                patch.object(mc, "auto_merge_setting", return_value=("on", "project")), \
+                patch.object(mc, "compare", return_value=([{"filename": "x.py", "status": "modified"}], OLD)), \
+                patch.object(mc, "required_kinds", return_value=({"code", "security"}, [])), \
+                patch.object(mc, "independent_families", return_value=__import__(
+                    "tests.merge_check_fixture", fromlist=["fam"]).fam("claude", posted={"codex"})), \
+                patch.object(mc, "away_receipt", return_value=receipt), \
+                patch.object(mc, "record_gate"), patch("sys.stdout", out):
+            code = mc.main(["7", "--repo", "acme/demo", *extra])
+        return code, out.getvalue().splitlines()
+
+    STOP = "stop due: code attempt 1 1 blocking, attempt 2 1 blocking checkpoint=code:102"
+
+    def test_stop_due_prints_in_every_deciding_mode_without_changing_the_answer(self):
+        for extra, receipt, code, last in (
+                ([], False, 0, "MERGE OK: merge pinned to the head above"),
+                (["--ci-context", "merge-check"], False, 0, "MERGE OK: merge pinned to the head above"),
+                (["--independent"], False, 0, "MERGE OK: merge pinned to the head above"),
+                (["--independent"], True, 0, "receipt: recorded for the away lease (afk.py allows this merge for 15 minutes)"),
+                (["--auto-merge"], False, 0, "AUTO-MERGE OK: merge pinned to the head above without asking")):
+            with self.subTest(extra=extra, receipt=receipt):
+                found, lines = self.main(pr(comments=self.stalled()), *extra, receipt=receipt)
+                self.assertEqual((found, lines[-1]), (code, last), lines)
+                self.assertEqual(lines.count(self.STOP), 1, lines)
+                self.assertFalse(any(line.startswith("checkpoint due") for line in lines), lines)
+
+    def test_stop_due_prints_when_blocked_or_pending_and_a_new_head_clears_it(self):
+        blocked = self.stalled()[:2] + [comment(report("security", "APPROVE"), cid=104)]
+        code, lines = self.main(pr(comments=blocked))
+        self.assertEqual((code, lines[-1]), (1, "MERGE BLOCKED"))
+        self.assertIn(self.STOP, lines)
+        pending = pr(comments=self.stalled(), checks=[{"name": "validate", "status": "IN_PROGRESS"}])
+        code, lines = self.main(pending, "--ci-context", "merge-check")
+        self.assertEqual(code, 3, lines)
+        self.assertIn(self.STOP, lines)
+        code, lines = self.main(pr(comments=self.stalled(OLD)))
+        self.assertEqual(code, 1, lines)
+        self.assertFalse(any(line.startswith("stop due") for line in lines), lines)
+
+    def test_stop_due_prints_for_a_reviewed_kind_outside_the_floor(self):
+        # Code review B5 of PR 530: the floor is code and security, yet a stalled ui review at the head still shows.
+        comments = self.stalled() + [
+            comment(report("ui", "REWORK"), at="2026-11-02T02:00:00Z", cid=201),
+            comment(report("ui", "REWORK", rulings=[ruling(201)]), at="2026-11-02T02:10:00Z", cid=202)]
+        for extra in ([], ["--auto-merge"]):
+            with self.subTest(extra=extra):
+                code, lines = self.main(pr(comments=comments), *extra)
+                self.assertEqual(code, 0, lines)
+                self.assertEqual([line for line in lines if line.startswith("stop due")], [
+                    self.STOP, "stop due: ui attempt 1 1 blocking, attempt 2 1 blocking checkpoint=ui:202"])
+
+    def test_stop_due_beside_checkpoint_due_and_first_per_kind(self):
+        comments = [comment(report("code", "REWORK", OLD), at="2026-11-02T01:00:00Z", cid=101),
+                    comment(report("code", "REWORK", "c" * 40, rulings=[ruling(101)]), at="2026-11-02T01:10:00Z", cid=102),
+                    comment(report("code", "REWORK", HEAD, rulings=[ruling(102)]), at="2026-11-02T01:20:00Z", cid=103),
+                    comment(report("code", "REWORK", HEAD, rulings=[ruling(103)]), at="2026-11-02T01:30:00Z", cid=104),
+                    comment(report("security", "REWORK", HEAD), at="2026-11-02T01:40:00Z", cid=105),
+                    comment(report("security", "REWORK", HEAD, rulings=[ruling(105)]), at="2026-11-02T01:50:00Z", cid=106)]
+        import data_root as dr
+        dr.write_data("host.md", b"## Reviews\n- Rework limit: 3\n")
+        code, lines = self.main(pr(comments=comments))
+        self.assertEqual(code, 1, lines)
+        self.assertEqual([line for line in lines if line.startswith(("stop due", "checkpoint due"))], [
+            "stop due: code attempt 2 1 blocking, attempt 3 1 blocking checkpoint=code:103",
+            "stop due: security attempt 1 1 blocking, attempt 2 1 blocking checkpoint=security:106",
+            "checkpoint due: 3/3"])
+        self.assertEqual(mc.gate_reasons(lines), ["rework-verdict"])
 
 
 if __name__ == "__main__":
