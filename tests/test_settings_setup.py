@@ -1,0 +1,137 @@
+"""Machine settings transactions. All paths and backups belong to a temporary account."""
+import datetime
+import json
+import os
+from pathlib import Path
+import sys
+from unittest import mock
+
+from tests.settings_e2a_fixture import E2aRoot, REPO
+
+sys.path.insert(0, str(REPO / 'skills/setup/scripts'))
+import settings_setup as writer
+
+
+class SettingsTransactions(E2aRoot):
+    def setUp(self):
+        super().setUp()
+        self.day = datetime.date(2026, 11, 30)
+        self.host('# Personal instructions\nKeep this.\n\n## Reviews\n- Auto-merge: on (2026-11-01)\n')
+
+    def plan(self, op, **kwargs):
+        return writer.transact(op, day=self.day, **kwargs)
+
+    def save(self, op, approvals=(), **kwargs):
+        plan = self.plan(op, **kwargs)
+        return self.plan(op, token=plan.token, approvals=approvals, **kwargs)
+
+    def backups(self, suffix):
+        return sorted((self.root / writer.BACKUPS).glob('*-' + suffix))
+
+    def test_convert_refuses_prose_without_creating_a_backup(self):
+        raw = (REPO / 'tests/fixtures/settings/conversion/heavy_prose.md').read_bytes()
+        self.host_path.write_bytes(raw)
+        with self.assertRaisesRegex(ValueError, 'not converted: heavy_jobs ambiguous'):
+            self.plan('convert')
+        self.assertEqual(self.host_path.read_bytes(), raw)
+        self.assertEqual(list(self.root.iterdir()), [self.host_path])
+
+    def test_convert_preserves_canonical_mode_under_external_and_runtime_overrides(self):
+        import mode
+        import session_start
+        from auto_gate import enabled
+        from unittest import mock
+
+        self.host('## Delegation mode\nmanual\n## Auto gate\non\n')
+        external = self.home / 'external.md'
+        external.write_text('## Delegation mode\nauto\n')
+        with mock.patch.dict(os.environ, {'ORCHESTRATION_HOST_CONFIG': str(external), 'FNL_DELEGATION_MODE': 'auto'}):
+            self.save('convert')
+        with mock.patch.object(writer.settings, '_TEST_JSON_PATH', True):
+            self.assertEqual(mode.effective()['delegation_mode'], 'manual')
+            snap = writer.settings.load(canonical_only=True)
+            self.assertFalse(enabled(lambda **options: writer.settings.delegation(snap, **options)))
+            self.assertEqual(session_start.delegation_word(), 'manual')
+
+    def test_conversion_update_and_rollback_bind_both_files_and_repair_marker(self):
+        start = self.host_path.read_bytes()
+        preview = self.plan('convert')
+        self.host_path.write_bytes(start + b'\n')
+        with self.assertRaisesRegex(ValueError, 'preview stale'):
+            self.plan('convert', token=preview.token)
+        self.save('convert')
+        original = self.path.read_bytes()
+        self.host('Current prose.\n')
+        change = dict(area='reviews', value={'auto_merge': {'value': 'off', 'date': '2026-11-01'}})
+        self.save('set', **change)
+        self.assertIn(writer.settings.MARKER_HEADING, self.host_path.read_text())
+        backup = self.backups('settings.json')[-1]
+        self.assertEqual(backup.read_bytes(), original)
+        target = dict(target=backup.name)
+        plan = self.plan('rollback', **target)
+        self.assertEqual(plan.consent, ['reviews.auto_merge'])
+        with self.assertRaisesRegex(ValueError, 'separate consent required'):
+            self.plan('rollback', token=plan.token, **target)
+        self.assertEqual(json.loads(self.path.read_bytes())['reviews']['auto_merge']['value'], 'off')
+        self.save('rollback', approvals=plan.consent, **target)
+        self.assertEqual(json.loads(self.path.read_bytes())['reviews']['auto_merge']['value'], 'on')
+        self.save('set', **change)
+        self.save('rollback', approvals=['reviews.auto_merge'], target='host')
+        self.assertEqual(self.host_path.read_text().count('## Reviews'), 1)
+        self.assertTrue(self.host_path.read_text().startswith('Current prose.'))
+        self.assertFalse(self.path.exists())
+        for path in self.backups('settings.json') + self.backups('host.md'):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_generic_yes_cannot_enable_revoked_instruction_check(self):
+        self.save('convert')
+        args = dict(area='instruction_check', value={'enabled': True})
+        before = self.path.read_bytes()
+        plan = self.plan('set', **args)
+        self.assertEqual(plan.consent, ['instruction_check.enabled'])
+        with self.assertRaisesRegex(ValueError, 'separate consent required'):
+            self.plan('set', token=plan.token, **args)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_host_rollback_refuses_prose_in_a_stale_section(self):
+        self.save('convert')
+        self.host_path.write_bytes(self.host_path.read_bytes() +
+                                   b'## Heavy jobs\n- Load limit: 20\nWait for the inventory report.\n')
+        before = self.host_path.read_bytes(), self.path.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'not converted: heavy_jobs ambiguous'):
+            self.plan('rollback', target='host')
+        self.assertEqual((self.host_path.read_bytes(), self.path.read_bytes()), before)
+
+    def test_crash_before_and_after_each_conversion_rename(self):
+        initial = self.host_path.read_bytes()
+        original_write = writer.dr.atomic_write
+        for stop in ('host.md', 'settings.json'):
+            for after in (False, True):
+                self.host_path.write_bytes(initial)
+                self.path.unlink(missing_ok=True)
+                preview = self.plan('convert')
+
+                def crash(folder, name, raw):
+                    if name == stop and not after:
+                        raise RuntimeError('power loss')
+                    original_write(folder, name, raw)
+                    if name == stop and after:
+                        raise RuntimeError('power loss')
+
+                with mock.patch.object(writer.dr, 'atomic_write', side_effect=crash), self.assertRaises(RuntimeError):
+                    self.plan('convert', token=preview.token)
+                marker = writer.settings.has_marker(self.host_path.read_text())
+                self.assertEqual(marker, stop == 'settings.json' or after)
+                self.assertEqual(self.path.exists(), stop == 'settings.json' and after)
+                if marker:
+                    self.save('set', area='reviews', value={'auto_merge': {'value': 'off', 'date': '2026-11-01'}})
+                    self.path.unlink()
+                    with mock.patch.object(writer.settings, '_TEST_JSON_PATH', True):
+                        self.assertFalse(writer.settings.auto_merge())
+
+    def test_update_keeps_five_settings_backups_and_the_conversion_backup(self):
+        self.save('convert')
+        for cap in range(7):
+            self.save('set', area='reviews', value={'fix_now_cap': cap})
+        self.assertEqual(len(self.backups('settings.json')), 5)
+        self.assertEqual(len(self.backups('host.md')), 1)
