@@ -34,13 +34,19 @@ DENIED = ['docker compose up', 'docker run --rm image', 'docker build .', 'docke
           'go test -run Integration ./integration/...', 'python3 -m unittest', 'python -m unittest discover -s tests',
           'python3 -m unittest tests.a tests.b tests.c', 'cd app && docker compose up', 'FOO=1 docker compose up',
           'echo start; docker compose up', 'docker compose up 2>&1 | tee log',
-          WRAPPED + ' && docker compose down']
+          WRAPPED + ' && docker compose down',
+          # Three modules unwrapped stay heavy; the batch option elsewhere does not count as the wrapper.
+          'python3 -m unittest tests.test_a tests.test_b tests.test_c',
+          'python3 /abs/heavy_run.py status --batch && python3 -m unittest tests.test_a tests.test_b tests.test_c']
 ALLOWED = [WRAPPED,
            'python3 -I /abs/scripts/run_env.py -- ' + WRAPPED,
            'FNL_DISPATCH_ID=d1 python3 -I /abs/scripts/run_env.py -- FNL_DISPATCH_ID=d1 ' + WRAPPED,
            '/abs/skills/delegate/scripts/heavy_run.py run -- docker compose up',
            './heavy_run.py run --label t --pass-env NAME --max-minutes 30 -- docker compose up',
            'cd app && python3 -I ../heavy_run.py run -- docker build .',
+           # The batch form is an option of `run`, so the launch form is unchanged.
+           'python3 -I /abs/heavy_run.py run --label t --batch --max-minutes-each 5 -- '
+           'python3 -m unittest tests.test_a tests.test_b tests.test_c',
            'ls -la', 'docker ps', 'go test ./...', 'python3 -m unittest tests.test_a tests.test_b',
            'npx eslint .', 'git commit -m "docker compose up"', 'echo docker compose up',
            # Not classified with certainty: allowed.

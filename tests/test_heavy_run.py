@@ -1665,6 +1665,163 @@ class TimerTest(HeavyRunBase):
         self.assertLess(self.now, 40.0)
 
 
+class BatchTest(HeavyRunBase):
+    """`run --batch`: one admission and one lock, each module its own child; synthetic modules and fake readings."""
+
+    MODULES = {
+        'batch_ok': 'import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        pass\n',
+        'batch_fail': ('import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n'
+                       '        for n in range(500):\n            print("line %d" % n)\n        self.fail("no")\n'
+                       '    def test_b(self):\n        raise RuntimeError("boom")\n'),
+        'batch_slow': 'import time, unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        time.sleep(30)\n',
+    }
+
+    def setUp(self):
+        super().setUp()
+        folder = Path(tempfile.mkdtemp(dir=self.home))
+        for name, text in self.MODULES.items():
+            (folder / (name + '.py')).write_text(text)
+        here = os.getcwd()
+        os.chdir(folder)
+        self.addCleanup(os.chdir, here)
+
+    def batch(self, *modules, options=()):
+        return self.run_cli('run', '--label', 'batch', '--batch', *options, '--',
+                            sys.executable, '-m', 'unittest', *modules)
+
+    def test_runs_each_module_under_one_admission(self):
+        watches = []
+        real = heavy.MemoryWatch
+
+        def watch(**kwargs):
+            watches.append(kwargs)
+            return real(**kwargs)
+        with mock.patch.object(heavy, 'MemoryWatch', watch):
+            code, out, _ = self.batch('batch_ok', 'batch_fail', 'batch_ok')
+        self.assertEqual(code, 1)
+        self.assertEqual(len(watches), 1)
+        lines = [line for line in out.splitlines() if line.startswith('=== ')]
+        self.assertRegex(lines[0], r'^=== batch_ok rc=0 [0-9.]+s OK$')
+        self.assertRegex(lines[1], r'^=== batch_fail rc=1 [0-9.]+s FAILED \(failures=1, errors=1\)$')
+        self.assertRegex(lines[2], r'^=== batch_ok rc=0 [0-9.]+s OK$')
+        self.assertRegex(lines[3], r'^=== batch: 3 modules, 2 OK, 1 FAILED, 0 TIMEOUT, 0 NOT RUN; tests ran 4, '
+                                   r'failures 1, errors 1; [0-9.]+s$')
+        self.assertEqual(heavy.lock_state(), 'free')
+
+    def test_prints_output_only_for_a_module_that_did_not_pass_and_bounds_it(self):
+        _, out, _ = self.batch('batch_ok', 'batch_fail')
+        body = out.split('=== batch_fail ')[1].split('=== batch:')[0]
+        self.assertEqual(out.split('=== batch_fail ')[0].count('\n'), 1)  # nothing after the passing module's line
+        self.assertLessEqual(len(body.rstrip('\n').split('\n')), heavy.BATCH_OUTPUT_LINES + 1)
+        self.assertIn('FAILED (failures=1, errors=1)', body)
+        self.assertNotIn('line 0\n', body)
+
+    def test_a_module_past_its_own_cap_is_stopped_and_the_next_runs(self):
+        start = time.monotonic()
+        code, out, _ = self.batch('batch_slow', 'batch_ok', options=('--max-seconds-each', '0.5'))
+        self.assertLess(time.monotonic() - start, 25)
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r'(?m)^=== batch_slow rc=124 [0-9.]+s TIMEOUT$')
+        self.assertRegex(out, r'(?m)^=== batch_ok rc=0 [0-9.]+s OK$')
+        self.assertRegex(out, r'(?m)^=== batch: 2 modules, 1 OK, 0 FAILED, 1 TIMEOUT, 0 NOT RUN')
+
+    def test_all_passing_exits_zero(self):
+        code, out, _ = self.batch('batch_ok', 'batch_ok')
+        self.assertEqual(code, 0)
+        self.assertEqual(len([line for line in out.splitlines() if line.startswith('===')]), 3)
+
+    def test_a_failed_recheck_waits_with_the_lock_held_then_continues(self):
+        answers = [('load 40.0 is above 25.0', 'load'), ('load 40.0 is above 25.0', 'load'), (None, None)]
+        held = []
+
+        def recheck(config):
+            held.append(heavy.lock_state())
+            return answers.pop(0) if answers else (None, None)
+        with mock.patch.object(heavy, 'batch_recheck', recheck):
+            code, out, err = self.batch('batch_ok', 'batch_ok')
+        self.assertEqual(code, 0)
+        self.assertEqual(set(held), {'held'})
+        self.assertGreaterEqual(len(held), 3)
+        self.assertIn('batch waiting on load', err)
+
+    def test_the_wait_cap_between_modules_ends_the_batch_and_frees_the_lock(self):
+        with mock.patch.object(heavy, 'batch_recheck', lambda config: ('memory pressure is critical', 'memory')):
+            code, out, _ = self.batch('batch_ok', 'batch_ok', 'batch_ok', options=('--wait-seconds', '0.2'))
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r'(?m)^=== batch_ok NOT RUN$')
+        self.assertRegex(out, r'(?m)^=== batch: 3 modules, 1 OK, 0 FAILED, 0 TIMEOUT, 2 NOT RUN; .*; stopped: the wait '
+                              r'cap ended before the next module: memory pressure is critical$')
+        self.assertEqual(heavy.lock_state(), 'free')
+
+    def test_recheck_reads_load_and_pressure_only(self):
+        config = dict(heavy.DEFAULTS, load=10, memory_gb=4)
+        self.assertEqual(heavy.batch_recheck(config), (None, None))
+        self.load = 11
+        self.assertEqual(heavy.batch_recheck(config)[1], 'load')
+        self.load, self.pressure = 1, 'critical'
+        self.assertEqual(heavy.batch_recheck(config)[1], 'memory')
+        self.pressure, self.free = 'warning', 8
+        self.assertEqual(heavy.batch_recheck(config), (None, None))
+        self.free = 2
+        self.assertEqual(heavy.batch_recheck(config)[1], 'memory')
+        self.pressure = None
+        self.assertEqual(heavy.batch_recheck(config), ('memory pressure is unreadable', 'memory'))
+        with mock.patch.object(heavy, 'read_swapout_bytes', side_effect=AssertionError('no swap-out window')):
+            self.pressure = 'normal'
+            heavy.batch_recheck(config)
+
+    def test_a_pause_between_modules_stops_the_batch(self):
+        calls = []
+        with mock.patch.object(heavy, 'pause_active', lambda: calls.append(1) or len(calls) > 2):
+            code, out, _ = self.batch('batch_ok', 'batch_ok')
+        self.assertEqual(code, 1)
+        self.assertIn('stopped: a pause is active', out)
+
+    def test_refuses_a_command_that_is_not_a_module_list(self):
+        for command in (['sleep', '1'], [sys.executable, '-m', 'unittest'],
+                        [sys.executable, '-m', 'unittest', 'discover'], [sys.executable, '-m', 'unittest', '-v', 'a'],
+                        [sys.executable, '-m', 'pytest', 'a']):
+            with self.subTest(command=command):
+                code, out, err = self.run_cli('run', '--batch', '--', *command)
+                self.assertEqual(code, 2)
+                self.assertIn('--batch needs', err)
+                self.assertEqual(out, '')
+
+    def test_per_module_options_need_batch(self):
+        code, _, err = self.run_cli('run', '--max-minutes-each', '5', '--', 'true')
+        self.assertEqual(code, 2)
+        self.assertIn('--max-minutes-each needs --batch', err)
+
+    def test_light_modules_take_one_light_slot_for_the_whole_batch(self):
+        seen = []
+        self.classify = lambda argv: seen.append(list(argv)) or False
+        slots = []
+        real = heavy.take_slot
+
+        def take(*args):
+            slots.append(1)
+            return real(*args)
+        with mock.patch.object(heavy, 'take_slot', take), mock.patch.object(heavy, 'slots_usable', lambda count: True):
+            code, out, _ = self.batch('batch_ok', 'batch_ok', 'batch_ok')
+        self.assertEqual(code, 0)
+        self.assertEqual(len(slots), 1)
+        # Classified as each module would be on its own: `<python> -m unittest <module>`.
+        self.assertEqual(seen, [[sys.executable, '-m', 'unittest', 'batch_ok']] * 3)
+        self.assertEqual(heavy.lock_state(), 'free')
+
+    def test_the_holder_record_names_each_module_child(self):
+        children = []
+        real = heavy.record
+
+        def keep(fd, data):
+            children.append(data['child'])
+            return real(fd, data)
+        with mock.patch.object(heavy, 'record', keep):
+            self.batch('batch_ok', 'batch_ok')
+        self.assertEqual(len(children), 2)
+        self.assertNotEqual(children[0], children[1])
+
+
 class GroupMemoryTest(unittest.TestCase):
     def test_linux_sums_only_members_and_rejects_incomplete_snapshots(self):
         for snapshot, result in (
