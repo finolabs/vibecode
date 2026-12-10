@@ -11,7 +11,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import stat
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -817,19 +816,23 @@ def purge_canonical():
 TEST_RUN_FOLDERS = ("test-batches", "test-baselines")
 
 
-def _count_entries(folder):
-    """Files and links under an opened folder, descending no-follow."""
+def _remove_entries(folder):
+    """Remove everything under an opened folder, descending no-follow (a link is removed, never followed); returns
+    the files and links removed."""
     count = 0
     with os.scandir(folder) as entries:
-        for entry in entries:
-            if entry.is_dir(follow_symlinks=False):
-                child = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
-                try:
-                    count += _count_entries(child)
-                finally:
-                    os.close(child)
-            else:
-                count += 1
+        names = [(entry.name, entry.is_dir(follow_symlinks=False)) for entry in entries]
+    for name, is_dir in names:
+        if is_dir:
+            child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+            try:
+                count += _remove_entries(child)
+            finally:
+                os.close(child)
+            os.rmdir(name, dir_fd=folder)
+        else:
+            os.unlink(name, dir_fd=folder)
+            count += 1
     return count
 
 
@@ -847,16 +850,17 @@ def purge_test_runs():
                 if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
                     complete = False
                     continue
+                counter = [0]
                 try:
                     folder = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=state)
                     try:
-                        count = _count_entries(folder)
+                        counter[0] = _remove_entries(folder)
                     finally:
                         os.close(folder)
-                    shutil.rmtree(name, dir_fd=state)
-                    removed += count
+                    os.rmdir(name, dir_fd=state)
                 except OSError:
                     complete = False
+                removed += counter[0]
     except FileNotFoundError:
         return removed, complete
     except (OSError, ValueError):

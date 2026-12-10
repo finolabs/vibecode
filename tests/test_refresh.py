@@ -1272,6 +1272,7 @@ class RefreshTest(unittest.TestCase):
     STATE_LINE = "purge: events in the state folder not fully purged; run purge again"
     TICKET_LINE = "purge: ticket folder not fully purged; run purge again"
     CANONICAL_LINE = "purge: events in the default state folder not fully purged; run purge again"
+    TEST_RUNS_LINE = "purge: kept test batches not fully purged; run purge again"
 
     def tickets(self, *names, mode=0o700):
         folder = self.home / ".finolabs/vibecode/heavy-waiting"
@@ -1352,7 +1353,8 @@ class RefreshTest(unittest.TestCase):
         self.dir.chmod(0o777)
         self.addCleanup(self.dir.chmod, 0o700)
         result = self.refresh("purge", "--yes")
-        self.assertEqual(result.stdout.splitlines()[1:], [self.CANONICAL_LINE])
+        # Kept test batches live in that same folder, so they are reported too.
+        self.assertEqual(result.stdout.splitlines()[1:], [self.TEST_RUNS_LINE, self.CANONICAL_LINE])
         self.assertTrue((self.dir / "events-2026-11.jsonl").exists())
         self.assertEqual(sorted(p.name for p in override.iterdir()), ["markers"])
 
