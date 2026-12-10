@@ -38,6 +38,21 @@ class SettingsTransactions(E2aRoot):
         self.assertEqual(self.host_path.read_bytes(), raw)
         self.assertEqual(list(self.root.iterdir()), [self.host_path])
 
+    def test_missing_host_conversion_keeps_progress_off(self):
+        self.host_path.unlink()
+        self.assertIsNone(writer.settings.project_progress())
+        self.save('convert')
+        self.assertFalse(json.loads(self.path.read_bytes())['project_progress']['enabled'])
+        self.assertIsNone(writer.settings.project_progress())
+
+    def test_over_cap_conversion_refuses_with_area_and_preserves_raw_host(self):
+        raw = b'## Reviews\n' + b'x' * writer.settings.MAX_BYTES
+        self.host_path.write_bytes(raw)
+        with self.assertRaisesRegex(ValueError, '^not converted: reviews size$'):
+            self.plan('convert')
+        self.assertEqual(self.host_path.read_bytes(), raw)
+        self.assertEqual(list(self.root.iterdir()), [self.host_path])
+
     def test_convert_preserves_canonical_mode_under_external_and_runtime_overrides(self):
         import mode
         import session_start

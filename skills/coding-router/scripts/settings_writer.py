@@ -56,16 +56,27 @@ def private_bytes(folder, name):
     return raw
 
 
-def source(folder):
+def source(folder, *, conversion_day=None):
     try:
-        host = dr.read_file(folder, "host.md", settings.MAX_BYTES)
+        host, info = dr.read_file_stat(folder, "host.md", settings.MAX_BYTES)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+            raise ValueError("unsafe host file")
+        if len(host) > settings.MAX_BYTES or info.st_size > settings.MAX_BYTES:
+            if conversion_day is not None and len(host) > settings.MAX_BYTES:
+                settings.build_conversion(host, conversion_day)  # emits the per-area size refusal
+            raise ValueError("host too large")
     except FileNotFoundError:
         host = None
     try:
         raw = private_bytes(folder, "settings.json")
     except FileNotFoundError:
         raw = None
-    snap = settings.Snapshot((host or b"").decode("utf-8"))
+    try:
+        snap = settings.Snapshot((host or b"").decode("utf-8"))
+    except UnicodeError:
+        if conversion_day is not None:
+            raise ValueError("not converted: project_progress rejected") from None
+        raise ValueError("unsafe host file") from None
     snap.consent = True
     snap.converted = raw is not None or settings.has_marker(snap.text)
     if raw is not None:
@@ -150,14 +161,14 @@ def host_restore(current, backup, day):
     # Strip only the generated marker lines. Extra prose under its heading stays live.
     text = (current or b"").decode()
     pattern = re.escape(settings.MARKER_LINE).replace(re.escape("{date}"), r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
-    marker_pattern = re.compile(r"(?m)^## Machine settings(?:\r?\n|$)(?:\r?\n)?(?:"
+    marker_pattern = re.compile(r"(?m)^## Machine settings(?:\r?\n|$)(?:(?:\r?\n)?"
                                 + pattern + r"\r?(?:\n|$))?")
     marks = list(marker_pattern.finditer(text))
     if len(marks) > 1:
         raise ValueError("rollback refused: ambiguous marker")
     # Keep the marker as a section boundary while validating stale sections. Removing it first
     # could make the next paragraph look like part of a machine section.
-    settings.build_conversion(marker_pattern.sub("## Restored settings location\n", text).encode(), day)
+    settings.build_conversion(marker_pattern.sub("## Restored\n", text).encode(), day)
     target, _ = settings.build_conversion(backup, day)
     old = backup.decode()
     parts = []
@@ -276,7 +287,7 @@ def prepare(folder, root, operation, *, area=None, value=None, target=None, day=
     day = day or datetime.date.today()
     if settings.coinciding(root):
         raise ValueError("not converted: data root inside a repository")
-    host, raw, snap = source(folder)
+    host, raw, snap = source(folder, conversion_day=day if operation == "convert" else None)
     before = snap.data or {}
     if operation != "rollback" and snap.source in ("invalid", "unsupported"):
         raise ValueError("settings " + snap.source + (": " + snap.word if snap.word else "") + "; run /setup doctor")
@@ -286,6 +297,10 @@ def prepare(folder, root, operation, *, area=None, value=None, target=None, day=
             raise ValueError("already converted")
         new_file, new_host = settings.build_conversion(host or b"", day)
         after = settings.check(new_file, today=day)
+        if host is None:
+            # An absent host disables progress; a readable host with no progress section enables it.
+            after["project_progress"]["enabled"] = False
+            new_file = encode(after)
         before = after  # Conversion preserves each canonical consent.
     elif not snap.converted:
         raise ValueError("not converted; offer conversion or preview the legacy change")
