@@ -51,6 +51,18 @@ Relayed by the coordinating session from the owner's chat, 10/12/2026. The owner
 How this spec carries it: Proposal part 5 adds a local screenshot analyser, `scripts/grid_pixels.py`, that ships in the skill and uses the Python standard library only; part 6 sets how the three readings combine into one verdict; part 3 gains the pixel evidence, the `pixels-only` grid pass and the clearance rule. No dependency was needed: a PNG decoder over `zlib` and projection profiles over the decoded rows find the painted edges (see "Open questions", Q9).
 
 
+## Owner direction (10/12/2026): framework grids and a vision reviewer
+
+Two further directions, relayed by the coordinating session from the owner's chat on 10/12/2026:
+
+| Direction | Source |
+| --- | --- |
+| An 8 px grid comes with related placement and design standards, so research a few well-known CSS frameworks' grid and layout systems and package the best of them into `ui-review-gate`. | Owner, 10/12/2026 |
+| Keep the standard-library screenshot analyser, and also hand the visual judgment to another model family with a strong vision model; do not rely on the analyser alone. | Owner, 10/12/2026 |
+
+How this spec carries it: "Framework research" below records what each framework's primary documentation says, with the date it was read. Proposal part 7 turns that into a framework profile that `grid_profile.py` detects from the repository. Part 8 adds a grid review packet per width for a vision model, routed through the `ui-review` role, and reconciles its answer with the measurements.
+
+
 ## Research: what the published systems say
 
 Read 09/12/2026 through plain HTTP and the shared headless browser.
@@ -78,6 +90,30 @@ Read 09/12/2026 through plain HTTP and the shared headless browser.
 2. **Icons and borders.** Icons follow Material and spec.fm: the icon's frame is on the grid (16, 24, 32 px) and sits on whole pixels; the glyph inside the frame (live area, 2 px stroke, optical corrections) is free. Borders: a border inside a `border-box` frame does not move the grid; a border that changes a box's outer size (`content-box`, outlines, strokes drawn outside a shape) is measured on the outer size. A border width itself (1, 2 px) is never reported.
 3. **Tolerance for centred text in a grid box.** Material allows type off the grid when it is centred within a component. Proposal, one rule: the text-edge check applies only to start-aligned text. Text is exempt from it when its computed `text-align` is `center`, `right` or `end` (aligned by CSS), or when its first line box is centred in its parent within 1 px on both sides (centred by layout, such as flex or grid centring). Exempt text is never reported itself; its parent is measured by the box checks instead, as an exception to their "own background, border or shadow" condition: the parent is measured even when it has none of these. So centred text in an on-grid parent gives no finding, and centred text in an off-grid parent gives one finding, on the parent. The pilot reached the same place: its remaining off-grid items were only centred text in grid boxes, baseline units, a right-aligned page number and a stroke inset.
 4. **Slide columns and margins versus web.** The web systems scale: Material uses 12 columns with 200dp margins at 1240 to 1439dp, and Carbon 16 columns of 64 px with 16 px margins at 1056 px. A slide is a fixed 1280 by 720 canvas, not a viewport, so it takes the fixed grid: 64 px margins, 18 major columns of 64 px across the 1152 px content width, 8 px fine lines, no gutter (Carbon's gutterless grid, with padding hung outside the text). Text left edges fall on 128, 384, 640, 896 and the other multiples of 64. 720 is not a multiple of 64 (11.25), so the vertical rhythm is checked on 8 only; majors apply to the horizontal axis. For responsive web, the major columns are the product's own layout grid where its tokens declare one, resolved to actual column start positions at each captured width; otherwise there are no majors: the gate draws and measures only the fine grid on the declared base and skips the major-column check (Q2, Q4).
+
+### Framework research (read 10/12/2026)
+
+Primary documentation, read over plain HTTP on 10/12/2026. A value enters the gate only when the gate can measure it with the overlay, `grid.js` or the analyser.
+
+| Framework | Columns and gutters | Breakpoints (min width) | Container | Spacing scale | Source |
+| --- | --- | --- | --- | --- | --- |
+| Tailwind CSS 4.3 | No column grid. | sm 640, md 768, lg 1024, xl 1280, 2xl 1536 px (`--breakpoint-*`). | `.container` is `width: 100%` with the max width of the active breakpoint; it neither centres nor pads. | `--spacing: 0.25rem` (4 px); spacing utilities are multiples of it. | [Theme variables][tw-theme], [Responsive design][tw-responsive], [Max width][tw-maxw] |
+| Bootstrap 5.3 | 12 columns (`$grid-columns`), gutter 1.5rem (`$grid-gutter-width`, 24 px). | xs 0, sm 576, md 768, lg 992, xl 1200, xxl 1400 px (`$grid-breakpoints`). | Centred; max widths sm 540, md 720, lg 960, xl 1140, xxl 1320 px (`$container-max-widths`). | `$spacer` 1rem; `$spacers` 0.25, 0.5, 1, 1.5 and 3 times it (4, 8, 16, 24, 48 px). | [Grid][bs-grid], [Breakpoints][bs-bp], [Containers][bs-cont], [Gutters][bs-gut], [Spacing][bs-space] |
+| IBM Carbon 2x grid | 4, 8, 16, 16, 16 columns; margins 0, 16, 16, 16, 24 px; 16 px padding; 32 px gutter. | 320, 672, 1056, 1312, 1584 px. | Max 1584 px. | 2, 4, 8, 12, 16, 24, 32, 40, 48, 64, 80, 96, 160 px. | [2x Grid][carbon-2x], [Spacing][carbon-spacing] |
+| Atlassian | No column grid. | None stated on the spacing page. | None. | 8 px base; tokens 0, 2, 4, 6, 8, 12, 16, 20, 24, 32, 40, 48, 64, 80 px. | [Spacing][atl-spacing] |
+| Android window size classes (Material 3) | Not stated. | Width: compact under 600, medium 600 to 839, expanded 840 to 1199, large 1200 to 1599, extra-large from 1600 dp. | Not stated. | Not stated. | [Window size classes][android-wsc] |
+
+Two pages could not be read. Material 3's own layout pages either returned 404 or rendered no text without a browser. Apple's Human Interface Guidelines Layout and Accessibility pages also rendered only their titles. So no margin, pane or touch value is taken from them. Touch targets are already measured by `targets.js` against WCAG 2.5.8 (24 by 24 CSS px, `low` up to 43 px).
+
+What the gate takes from the research:
+
+| Rule | Checked by |
+| --- | --- |
+| The base is the framework's spacing step: 4 for Tailwind and Bootstrap, 8 for Carbon and Atlassian (Q4: the base comes from the tokens). | `grid_profile.py` sets `base`; `grid.js` measures. |
+| A spacing value that is off the base but on the framework's scale (Carbon's 2, 4, 12; Atlassian's 2, 4, 6, 12, 20) is `low` and marked `onScale`; off both is `medium`. | `grid.js` |
+| Majors are the framework's column starts at the captured width: Bootstrap's 12 columns inside the centred container, with half a gutter of padding (Bootstrap's Sass default `$container-padding-x`, which the fetched pages do not state); Carbon's 4, 8 or 16 columns inside the margins, with 16 px padding. Tailwind and Atlassian have no columns, so Q2 applies: the product's own grid tokens, else no majors. | `grid_profile.py` computes them; `grid.js`, the overlay and the analyser use them. |
+| A `.container` wider than the framework's container at that breakpoint is `medium`, and so is a container that is not centred, except on Tailwind, whose container does not centre. | `grid.js` (`grid-container`) |
+| Line-heights stay on the 4 px web step (Q1). No framework above changes it. | `grid.js` |
 
 ## Proposal
 
@@ -183,6 +219,38 @@ Each grid finding in the report names its evidence: `code+pixels` (both agree it
 
 The reviewer decides; the scripts measure. Enforcer: agent judgment, advisory. The receipt's `grid=` field records which readings ran.
 
+### 7. Framework profile: `scripts/grid_profile.py`
+
+The reviewer no longer writes the web profile by hand when the repository uses a known framework. `python3 -I scripts/grid_profile.py --repo <checkout> --width <viewport>` finds the framework and prints the profile for that width, ready to assign to `globalThis.__fnlGrid`.
+
+- **Detection.** A dependency in `package.json` (`tailwindcss`, `bootstrap`, `@carbon/*`, `@atlaskit/tokens`); a `tailwind.config.*` file; a stylesheet with `@import "tailwindcss"`; or a Sass file that imports Bootstrap. Overrides are read from Tailwind v4 `@theme` blocks (`--breakpoint-*`, `--spacing`) and from Bootstrap's Sass variables (`$grid-columns`, `$grid-gutter-width`, `$grid-breakpoints`, `$container-max-widths`). A Tailwind v3 JavaScript config that overrides screens, spacing or container is reported as `uncertain`, and the defaults are used.
+- **Choice.** When more than one framework is found, the script prints none and asks for `--framework`. When none is found, the profile is set by hand as before (Q2, Q4).
+- **Output.** The framework and the file that showed it, the overrides, and for `--width`: `root` (`html`), `base`, `lineStep`, `majors` in page pixels, `margin`, `scale`, `frameworkBase`, `container`, `breakpoint`, `columns` and `gutter`.
+- **Bounds.** Read-only and standard library only, with no network. The walk stays inside the checkout and follows no symbolic link. It skips dependency and build folders (`node_modules`, `.git`, `dist`, `build` and the like), goes at most 6 folders deep, reads at most 400 files of at most 512 KiB each, and never writes.
+
+### 8. A vision model judges the packet: `scripts/grid_packet.py`
+
+The analyser stays, and the visual judgment also goes to a model with strong vision from another family.
+
+- **Packet.** `grid_packet.py build` writes one packet per width into a new or empty folder (file mode 0600). The packet holds:
+  - both captures (overlay on and off), by path and SHA-256, which must be the same size;
+  - the measured findings from `grid.js` and the analyser, numbered `M1` and up, with their rectangles in root pixels;
+  - the measured on-grid boxes;
+  - the profile and the detected framework;
+  - the conversion from image pixels to root pixels;
+  - a fixed brief and the answer format.
+
+  The brief asks the model to judge alignment, rhythm, spacing and balance against the grid. It must give each finding a region in image pixels of the plain capture. It must say when a region holds an image or illustration, or when the alignment is optical.
+- **Routing.** The coordinator hands the packet to the `ui-review` role (`route_pick.py --kind ui-review`, or `review_route.py` for a pull request's UI review). `route_pick.py` has no way to state vision strength, so the reference names the vision-strong models: Codex Terra (UI, vision, computer use) and Antigravity Carbon (ahead on vision-grounded and UI work), per `delegate`'s model notes. When every other family is out of quota, the coordinator's own host model judges the packet, and the report says the opinion is same-family. Enforcer: agent judgment, advisory.
+- **Reconciliation.** `grid_packet.py reconcile` merges the model's answer with the measurements. The measurements are the evidence:
+  - A vision finding that names a measured finding, or overlaps one within 8 root px for the alignment, spacing and rhythm kinds, is `agree`. Its evidence is `code+vision`, `pixels+vision` or both, at the measured severity.
+  - A vision finding that says `disagree` about a measured finding is `disagree`. So is an alignment, spacing or rhythm claim over a box the code measured as on the grid. A `disagree` is reported as uncertain, never dropped.
+  - A region or kind the measurements cannot see (an image, an illustration, optical alignment, balance) is `vision-only`, with evidence `vision`.
+  - A measured finding the model did not mention stays, as `measured-only`.
+  - Severities are capped at `medium` (Q5).
+  - With `--author-family`, a same-family opinion is marked.
+- **Bounds.** Standard library only, no network and no model call. The script reads JSON files of at most 4 MiB and PNG files of at most 32 MiB. It writes only the packet. The model call itself is a normal delegated run under `delegate`.
+
 ## Review lessons (owner, 09/12/2026)
 
 Each lesson becomes an advisory rule in `ui-review-gate` (Q8), with the file it lands in and its enforcer, as the root [CLAUDE.md](../../CLAUDE.md) "Conventions" requires.
@@ -206,6 +274,7 @@ Six more lessons from the same pilot's review (09/12/2026), relayed as lessons r
 | 10 | Data marks may sit off the grid; the scale should not. | Data marks follow the data. Choose the axis scale and the labels so that ticks land on the base unit or a major (for example, 100 units = 192 px). | `grid.md` | Agent judgment, advisory; `grid.js` measures tick positions |
 | 11 | Every fill uses the cluster's colour family. | Lesson 2 extends to hatch swatches, progress fills and band ramps: they use the colour family of the surface or cluster they sit in; a second hue (a mint fill on a teal surface, a slate fill in a teal cluster) is a finding. | `anti-slop.md` | Agent judgment, advisory |
 | 12 | Drop slivers too narrow to read. | A segment too narrow to read (a one-unit hollow segment about 4 px wide renders as two blurred lines at zoom) is dropped or merged, and its value given in a label; check at 2 to 4x zoom (lesson 3). | `anti-slop.md` | Agent judgment, advisory |
+| 13 | A KPI strip repeat is the same metric, not the same number (owner, 10/12/2026, from a template review). | A KPI strip repeat is decided by metric identity: the same label or meaning, not an equal value or a shared data id. Two metrics that both read 95% both stay. The same metric in the strip and in a body column: the body drops its figure and keeps its sentence, and the empty figure slot keeps the row's alignment. | `anti-slop.md` | Agent judgment, advisory |
 
 ## Plan
 
@@ -235,6 +304,8 @@ One pull request into the 0.4.0 integration branch carries this spec's update an
    - The same page with the overlay's root made to miss: `on: false` with the reason, while `grid.js` and the analyser ran. Grid pass `unverified`.
 
    The first live pass showed three misreadings the fake fixtures had not: ascenders aligned across lines read as text starts, a run of letter bottoms read as an edge, and a fill edge 3 px from a rule merged into it. The line-band test, the text-area mask from `grid.js` and the 1.5 px line reach fix them, each with a test.
+
+7. The framework profile and the vision packet (parts 7 and 8, owner directions of 10/12/2026): `scripts/grid_profile.py`, `scripts/grid_packet.py`, the `grid.js` scale and container checks, and the grid mode steps. Tests use generated repositories (Bootstrap, Bootstrap Sass overrides, Tailwind v4 `@theme`, a Tailwind JavaScript config, Carbon, two frameworks, none, dependency folders and symbolic links not read), a fake page for the scale and container checks, and a packet built from generated PNGs. The packet cases are `agree`, `disagree` (named and over an on-grid box), `vision-only`, `measured-only`, a same-family mark and malformed answers. No test calls a model.
 
 Review kinds for that pull request: code and security, from its changed files (`scripts/`, instruction Markdown and test fixtures classify as code before UI files), plus ui. Its router marker carries `add=ui` unless the changed-file floor `merge_check.py --kinds` prints already includes ui.
 
@@ -272,3 +343,11 @@ Q1 to Q8 are settled (see "Settled decisions"); the rows stay here for the recor
 [tw-theme]: https://tailwindcss.com/docs/theme
 [tw-font]: https://tailwindcss.com/docs/font-size
 [figma-grid]: https://help.figma.com/hc/en-us/articles/360040450513-Create-layout-grids-with-grid-styles
+[tw-responsive]: https://tailwindcss.com/docs/responsive-design
+[tw-maxw]: https://tailwindcss.com/docs/max-width
+[bs-grid]: https://getbootstrap.com/docs/5.3/layout/grid/
+[bs-bp]: https://getbootstrap.com/docs/5.3/layout/breakpoints/
+[bs-cont]: https://getbootstrap.com/docs/5.3/layout/containers/
+[bs-gut]: https://getbootstrap.com/docs/5.3/layout/gutters/
+[bs-space]: https://getbootstrap.com/docs/5.3/utilities/spacing/
+[android-wsc]: https://developer.android.com/develop/ui/compose/layouts/adaptive/use-window-size-classes

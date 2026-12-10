@@ -5,6 +5,7 @@ fixture's boxes come from its style attributes, so real layout and the CSS casca
 """
 import importlib.util
 import json
+import os
 import re
 import shutil
 import struct
@@ -365,6 +366,26 @@ class GridSnippets(unittest.TestCase):
         drawn = self.run_on("grid.js", with_overlay)
         self.assertEqual(plain["results"], drawn["results"])
 
+    def test_a_framework_profile_softens_spacing_on_its_scale_and_checks_its_container(self):
+        web = node("html", "", node("body", "",
+            node("div", "left: 0px; top: 0px; width: 400px; height: 40px; padding: 12px", id="on-scale"),
+            node("div", "left: 0px; top: 80px; width: 400px; height: 40px; padding: 10px", id="off-scale"),
+            node("div", "left: 70px; top: 160px; width: 1140px; height: 40px", id="fits", **{"class": "container"}),
+            node("div", "left: 0px; top: 240px; width: 1200px; height: 40px", id="wide", **{"class": "container"})))
+        profile = {"base": 8, "frameworkBase": 4, "scale": [4, 8, 16, 24, 48], "container": 1140,
+                   "framework": "bootstrap"}
+        found = self.by_id(self.run_on("grid.js", web, profile, viewport=1280))
+        self.assertEqual([(r["rule"], r["severity"]) for r in found["on-scale"]], [("grid-spacing", "low")])
+        self.assertTrue(found["on-scale"][0]["off"]["paddingTop"]["onScale"])
+        self.assertEqual([(r["rule"], r["severity"]) for r in found["off-scale"]], [("grid-spacing", "medium")])
+        self.assertNotIn("fits", found)
+        wide = found["wide"][0]
+        self.assertEqual((wide["rule"], wide["width"], wide["expected"], wide["centred"]), ("grid-container", 1200, 1140, False))
+        plain = self.by_id(self.run_on("grid.js", web, {"base": 8}, viewport=1280))
+        self.assertEqual(plain["on-scale"][0]["severity"], "medium", "without a framework profile 12 px is off the 8 px step")
+        self.assertNotIn("wide", plain)
+
+
 
 class GridOverlayRules(unittest.TestCase):
     """The overlay is the one snippet that changes the DOM, and only through its own marked element (Q3)."""
@@ -425,7 +446,11 @@ class SnippetRules(unittest.TestCase):
 def _load_pixels():
     spec = importlib.util.spec_from_file_location("grid_pixels", SCRIPTS / "grid_pixels.py")
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    saved, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
     return module
 
 
@@ -490,7 +515,7 @@ def canvas(x, y):
         return (30, 90, 200, 255)
     if 101 <= x < 157 and 160 <= y < 220:
         return (200, 60, 60, 255)
-    if y == 300:
+    if 300 <= y < 301:
         return (0, 0, 0, 255)
     for left, top in ((130, 236), (200, 236)):
         for i in range(4):
@@ -667,10 +692,210 @@ class GridPixels(unittest.TestCase):
     def test_analyser_reads_only_and_uses_the_standard_library(self):
         text = (SCRIPTS / "grid_pixels.py").read_text(encoding="utf-8")
         imports = set(re.findall(r"(?m)^(?:import|from) (\w+)", text))
-        self.assertEqual(imports, {"argparse", "json", "math", "os", "stat", "struct", "sys", "zlib"})
+        self.assertEqual(imports, {"argparse", "bisect", "json", "math", "os", "stat", "struct", "sys", "zlib"})
         self.assertNotRegex(text, r"\bopen\(|subprocess|socket|urllib|http|os\.write|os\.remove|os\.unlink|O_WRONLY|O_RDWR|"
                                   r"O_CREAT|write_bytes|write_text")
         self.assertIn("os.O_RDONLY", text)
+
+class GridProfile(unittest.TestCase):
+    """grid_profile.py on small generated repositories: what it detects, what it reads and the profile per width."""
+
+    def repo(self, files):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for name, text in files.items():
+            path = Path(tmp.name) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        return tmp.name
+
+    def run_cli(self, *args):
+        done = subprocess.run([sys.executable, "-I", "-B", str(SCRIPTS / "grid_profile.py"), *args],
+                              capture_output=True, text=True, timeout=60, env={})
+        return done.returncode, json.loads(done.stdout)
+
+    def test_bootstrap_gives_twelve_columns_inside_the_centred_container(self):
+        repo = self.repo({"package.json": json.dumps({"dependencies": {"bootstrap": "5.3.9"}})})
+        code, out = self.run_cli("--repo", repo, "--width", "1280")
+        self.assertEqual((code, out["framework"], out["source"]), (0, "bootstrap", "package.json"))
+        prof = out["profile"]
+        self.assertEqual((prof["breakpoint"], prof["columns"], prof["container"], prof["gutter"]), ("xl", 12, 1140, 24))
+        self.assertEqual(prof["majors"][:2], [82.0, 177.0])
+        self.assertEqual((prof["root"], prof["base"], prof["frameworkBase"], prof["scale"]), ("html", 4, 4, [4, 8, 16, 24, 48]))
+        _, small = self.run_cli("--repo", repo, "--width", "400")
+        self.assertEqual((small["profile"]["breakpoint"], small["profile"]["container"], small["profile"]["majors"][0]),
+                         ("xs", 400, 12.0))
+
+    def test_bootstrap_sass_overrides_are_read(self):
+        repo = self.repo({"src/main.scss": "$grid-columns: 16;\n$grid-gutter-width: 2rem;\n"
+                                           "$grid-breakpoints: (xs: 0, md: 700px, xl: 1100px);\n"
+                                           "$container-max-widths: (md: 680px, xl: 1080px);\n"
+                                           '@import "bootstrap/scss/bootstrap";\n'})
+        _, out = self.run_cli("--repo", repo, "--width", "1280")
+        prof = out["profile"]
+        self.assertEqual((prof["columns"], prof["gutter"], prof["breakpoint"], prof["container"]), (16, 32, "xl", 1080))
+        self.assertEqual(prof["majors"][0], 116.0)
+
+    def test_tailwind_v4_theme_is_read_and_has_no_column_majors(self):
+        repo = self.repo({"app/app.css": '@import "tailwindcss";\n@theme { --breakpoint-3xl: 120rem; --spacing: 0.25rem; }\n'})
+        _, out = self.run_cli("--repo", repo, "--width", "1920")
+        self.assertEqual((out["framework"], out["overrides"]), ("tailwind", {"base": 4, "breakpoints": {"3xl": 1920}}))
+        self.assertEqual((out["profile"]["breakpoint"], out["profile"]["container"], out["profile"]["majors"]),
+                         ("3xl", 1920, None))
+        self.assertTrue(any("no column grid" in u for u in out["uncertain"]))
+
+    def test_tailwind_config_in_javascript_is_found_and_its_overrides_marked_uncertain(self):
+        repo = self.repo({"tailwind.config.js": "module.exports = { theme: { screens: { tablet: '700px' } } }"})
+        _, out = self.run_cli("--repo", repo)
+        self.assertEqual(out["framework"], "tailwind")
+        self.assertTrue(any("JavaScript" in u for u in out["uncertain"]))
+
+    def test_carbon_gives_the_2x_grid(self):
+        repo = self.repo({"package.json": json.dumps({"devDependencies": {"@carbon/react": "1"}})})
+        _, out = self.run_cli("--repo", repo, "--width", "1280")
+        prof = out["profile"]
+        self.assertEqual((prof["breakpoint"], prof["columns"], prof["majors"][:2]), ("lg", 16, [32.0, 110.0]))
+        _, wide = self.run_cli("--repo", repo, "--width", "1800")
+        self.assertEqual((wide["profile"]["breakpoint"], wide["profile"]["container"], wide["profile"]["majors"][0]),
+                         ("max", 1584, 148.0))
+
+    def test_two_frameworks_need_a_choice_and_none_found_gives_no_profile(self):
+        both = self.repo({"package.json": json.dumps({"dependencies": {"bootstrap": "5", "tailwindcss": "4"}})})
+        _, out = self.run_cli("--repo", both, "--width", "1280")
+        self.assertEqual((out["framework"], set(out["found"])), (None, {"bootstrap", "tailwind"}))
+        self.assertNotIn("profile", out)
+        _, forced = self.run_cli("--repo", both, "--width", "1280", "--framework", "bootstrap")
+        self.assertEqual(forced["profile"]["columns"], 12)
+        _, empty = self.run_cli("--repo", self.repo({"README.md": "plain"}), "--width", "1280")
+        self.assertEqual((empty["framework"], empty["found"]), (None, {}))
+
+    def test_dependency_folders_and_symbolic_links_are_not_read(self):
+        outside = self.repo({"package.json": json.dumps({"dependencies": {"bootstrap": "5"}})})
+        repo = self.repo({"node_modules/x/package.json": json.dumps({"dependencies": {"bootstrap": "5"}})})
+        os.symlink(outside, Path(repo) / "linked")
+        os.symlink(Path(outside) / "package.json", Path(repo) / "package.json")
+        _, out = self.run_cli("--repo", repo)
+        self.assertEqual(out["found"], {})
+
+    def test_bad_arguments_are_refused(self):
+        code, out = self.run_cli("--repo", "/nonexistent-folder-for-grid-test", "--width", "1280")
+        self.assertEqual((code, out["ok"]), (2, False))
+        code, out = self.run_cli("--repo", self.repo({}), "--width", "50")
+        self.assertEqual((code, out["ok"]), (2, False))
+
+    def test_profile_script_reads_only_and_uses_the_standard_library(self):
+        source = (SCRIPTS / "grid_profile.py").read_text(encoding="utf-8")
+        imports = set(re.findall(r"^import (\w+)", source, re.M)) | set(re.findall(r"^from (\w+)", source, re.M))
+        self.assertEqual(imports, {"argparse", "json", "os", "re", "stat", "sys"})
+        self.assertNotIn("O_WRONLY", source)
+        self.assertNotIn("open(", source.replace("os.open(", ""))
+
+
+class GridPacket(unittest.TestCase):
+    """grid_packet.py: the packet a vision model judges, and the reconciliation of its answer with the measurements."""
+
+    GRID = {"snippet": "grid", "ok": True, "profile": {"base": 8, "majors": [64, 128]},
+            "root": {"left": 0, "top": 0, "width": 320, "height": 320, "scale": 1}, "devicePixelRatio": 2,
+            "results": [{"rule": "grid-box", "severity": "medium", "element": {"tag": "div", "id": "off", "class": None}}],
+            "edges": {"boxes": [{"tag": "div", "id": "off", "class": None, "left": 101, "top": 160, "width": 56, "height": 60},
+                                {"tag": "div", "id": "on", "class": None, "left": 64, "top": 40, "width": 128, "height": 80}],
+                      "text": [], "ink": []}}
+    PIXELS = {"ok": True, "findings": [{"rule": "pixel-edge", "severity": "medium", "axis": "y", "kind": "line",
+                                         "at": 300, "span": [0, 320], "code": "pixels-only"}],
+              "crossCheck": {"ran": True}}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        png = encode_png(4, 4, lambda x, y: (255, 255, 255, 255))
+        for name, data in (("on.png", png), ("off.png", png), ("grid.json", json.dumps(self.GRID)),
+                           ("pixels.json", json.dumps(self.PIXELS)), ("small.png", encode_png(2, 2, lambda x, y: WHITE))):
+            (self.dir / name).write_bytes(data if isinstance(data, bytes) else data.encode())
+
+    def run_cli(self, *args):
+        done = subprocess.run([sys.executable, "-I", "-B", str(SCRIPTS / "grid_packet.py"), *args],
+                              capture_output=True, text=True, timeout=60, env={})
+        return done.returncode, json.loads(done.stdout)
+
+    def build(self, out="packet"):
+        d = self.dir
+        return self.run_cli("build", "--width", "320", "--overlay", str(d / "on.png"), "--plain", str(d / "off.png"),
+                            "--grid", str(d / "grid.json"), "--pixels", str(d / "pixels.json"), "--out", str(d / out))
+
+    def reconcile(self, findings, family="codex", width=320, extra=()):
+        answer = {"reviewer": {"family": family, "model": "synthetic-vision-1"}, "width": width, "findings": findings}
+        (self.dir / "vision.json").write_text(json.dumps(answer), encoding="utf-8")
+        return self.run_cli("reconcile", "--packet", str(self.dir / "packet" / "packet-320.json"),
+                            "--vision", str(self.dir / "vision.json"), *extra)
+
+    def test_build_writes_one_packet_with_images_measurements_and_the_brief(self):
+        code, out = self.build()
+        self.assertEqual((code, out["measured"]), (0, 2))
+        packet = json.loads(Path(out["packet"]).read_text(encoding="utf-8"))
+        self.assertEqual(packet["packet"], "fnl-grid-review")
+        self.assertEqual(len(packet["images"]["overlay"]["sha256"]), 64)
+        self.assertEqual([(m["id"], m["source"], m["rect"]) for m in packet["measured"]],
+                         [("M1", "code", [101, 160, 56, 60]), ("M2", "pixels", [0, 300, 320, 0])])
+        self.assertEqual(packet["convert"]["dpr"], 2)
+        self.assertIn("optical", packet["brief"])
+        self.assertEqual(oct(os.stat(out["packet"]).st_mode & 0o777), "0o600")
+
+    def test_build_refuses_a_used_folder_and_captures_of_different_sizes(self):
+        self.build()
+        code, out = self.build()
+        self.assertEqual((code, out["ok"]), (2, False))
+        d = self.dir
+        code, out = self.run_cli("build", "--width", "320", "--overlay", str(d / "on.png"), "--plain", str(d / "small.png"),
+                                 "--grid", str(d / "grid.json"), "--out", str(d / "other"))
+        self.assertEqual(code, 2)
+        self.assertIn("differ in size", out["reason"])
+        code, out = self.run_cli("build", "--width", "320", "--overlay", str(d / "grid.json"), "--plain", str(d / "off.png"),
+                                 "--grid", str(d / "grid.json"), "--out", str(d / "third"))
+        self.assertIn("not a PNG", out["reason"])
+
+    def test_reconcile_counts_agreement_keeps_disagreement_uncertain_and_vision_only_regions(self):
+        self.build()
+        code, out = self.reconcile([
+            # image px at dpr 2: the off-grid box at root (101, 160)
+            {"id": "V1", "kind": "alignment", "severity": "medium", "region": [200, 318, 116, 124], "claim": "Box sits off the column."},
+            {"id": "V2", "kind": "alignment", "severity": "high", "region": [128, 80, 256, 160], "claim": "Card looks shifted."},
+            {"id": "V3", "kind": "image", "severity": "medium", "region": [400, 400, 100, 100], "claim": "Photo crop is off the grid."},
+            {"id": "V4", "kind": "spacing", "severity": "low", "region": [0, 590, 40, 20], "claim": "Rule is late.",
+             "about": "M2", "verdict": "disagree"}])
+        self.assertEqual(code, 0)
+        by_vision = {f.get("vision"): f for f in out["findings"]}
+        self.assertEqual((by_vision["V1"]["status"], by_vision["V1"]["measured"], by_vision["V1"]["evidence"]),
+                         ("agree", ["M1"], "code+vision"))
+        self.assertEqual((by_vision["V2"]["status"], by_vision["V2"]["severity"], by_vision["V2"]["uncertain"]),
+                         ("disagree", "medium", True))
+        self.assertEqual((by_vision["V3"]["status"], by_vision["V3"]["evidence"]), ("vision-only", "vision"))
+        self.assertEqual((by_vision["V4"]["status"], by_vision["V4"]["measured"]), ("disagree", ["M2"]))
+        self.assertEqual(out["counts"], {"agree": 1, "disagree": 2, "visionOnly": 1, "measuredOnly": 0})
+        self.assertFalse(out["sameFamily"])
+
+    def test_measurements_the_model_did_not_mention_stay_and_a_same_family_opinion_is_marked(self):
+        self.build()
+        _, out = self.reconcile([], family="claude", extra=("--author-family", "claude"))
+        self.assertEqual(out["counts"]["measuredOnly"], 2)
+        self.assertEqual({f["evidence"] for f in out["findings"]}, {"code", "pixels"})
+        self.assertTrue(out["sameFamily"])
+
+    def test_reconcile_refuses_a_malformed_answer(self):
+        self.build()
+        for findings, width in (([{"kind": "vibes", "severity": "low", "region": [0, 0, 1, 1], "claim": "x"}], 320),
+                                ([{"kind": "alignment", "severity": "low", "region": [0, 0], "claim": "x"}], 320),
+                                ([{"kind": "alignment", "severity": "low", "region": [0, 0, 1, 1], "claim": " "}], 320),
+                                ([], 1440)):
+            with self.subTest(findings=findings, width=width):
+                code, out = self.reconcile(findings, width=width)
+                self.assertEqual((code, out["ok"]), (2, False))
+
+    def test_packet_script_uses_the_standard_library_and_calls_no_model(self):
+        source = (SCRIPTS / "grid_packet.py").read_text(encoding="utf-8")
+        imports = set(re.findall(r"^import (\w+)", source, re.M)) | set(re.findall(r"^from (\w+)", source, re.M))
+        self.assertEqual(imports, {"argparse", "hashlib", "json", "os", "stat", "sys"})
+
 
 if __name__ == "__main__":
     unittest.main()

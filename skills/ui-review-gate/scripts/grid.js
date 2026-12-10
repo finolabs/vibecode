@@ -14,7 +14,10 @@
   const pos = (v, d) => (typeof v === "number" && isFinite(v) && v > 0 ? v : d);
   const profile = { root: given && typeof g.root === "string" ? g.root : null, base: pos(given && g.base, 8),
     margin: given && typeof g.margin === "number" && isFinite(g.margin) && g.margin >= 0 ? g.margin : 0,
-    lineStep: pos(given && g.lineStep, 4), source: given ? "global" : "default" };
+    lineStep: pos(given && g.lineStep, 4), source: given ? "global" : "default",
+    framework: given && typeof g.framework === "string" ? g.framework.slice(0, 20) : null,
+    frameworkBase: pos(given && g.frameworkBase, null), container: pos(given && g.container, null),
+    scale: given && Array.isArray(g.scale) ? g.scale.filter((n) => typeof n === "number" && n > 0).slice(0, 40) : [] };
   const r2 = (v) => Math.round(v * 100) / 100;
   let root = null;
   try { root = profile.root ? document.querySelector(profile.root) : document.documentElement; } catch (e) { root = null; }
@@ -48,7 +51,9 @@
     const n = Math.round(v / step) * step, off = Math.abs(v - n);
     return off <= 0.01 ? null : { at: r2(v), nearest: r2(n), off: r2(off), subpixel: off <= 0.5 };
   };
-  const sev = (offs) => (Object.values(offs).some((o) => !o.subpixel) ? "medium" : "low");
+  const sev = (offs) => (Object.values(offs).some((o) => !o.subpixel && !o.onScale) ? "medium" : "low");
+  const onScale = (v) => profile.scale.some((n) => Math.abs(n - v) <= 0.01)
+    || (!!profile.frameworkBase && Math.abs(v / profile.frameworkBase - Math.round(v / profile.frameworkBase)) * profile.frameworkBase <= 0.01);
   const alpha = (c) => { const m = /rgba?\(([^)]+)\)/.exec(c || ""); if (!m) return 0;
     const p = m[1].split(/[ ,/]+/).filter(Boolean); return p.length > 3 ? parseFloat(p[3]) : 1; };
   const visible = (s, r) => s.display !== "none" && s.visibility !== "hidden" && parseFloat(s.opacity) > 0
@@ -118,6 +123,7 @@
       const vals = {};
       for (const k of SPACING) { const v = String(s[k] || ""); if (/^-?[\d.]+px$/.test(v) && parseFloat(v) !== 0) vals[k] = Math.abs(parseFloat(v)); }
       const offs = offsOf(vals, profile.base);
+      for (const k of Object.keys(offs)) if (onScale(vals[k])) offs[k].onScale = true;
       if (Object.keys(offs).length) add({ rule: "grid-spacing", severity: sev(offs), element: describe(el), off: offs });
     }
     if (painted(s)) {
@@ -171,6 +177,17 @@
       add({ rule: "grid-line-height", severity: d.subpixel ? "low" : "medium", value, nearest: d.nearest, count: h.count, elements: h.elements }); }
   }
   const de = document.documentElement;
+  if (profile.container) {
+    for (const el of Array.from(document.querySelectorAll(".container")).slice(0, 20)) {
+      if (el.closest && el.closest("[data-fnl-grid]")) continue;
+      const r = el.getBoundingClientRect(), w = r.width / scale;
+      if (!(r.width > 0)) continue;
+      const left = r.left - rr.left, right = rr.right - r.right, centred = Math.abs(left - right) <= scale;
+      if (w > profile.container + 0.5 || (profile.framework !== "tailwind" && !centred))
+        add({ rule: "grid-container", severity: "medium", element: describe(el), width: r2(w), expected: profile.container,
+          centred, note: "the framework's container at this breakpoint" });
+    }
+  }
   return JSON.stringify({ snippet: "grid", ok: true,
     profile: { ...profile, majors, majorsSource },
     root: { left: r2(rr.left), top: r2(rr.top), width: r2(rr.width), height: r2(rr.height), scale: Math.round(scale * 10000) / 10000 },

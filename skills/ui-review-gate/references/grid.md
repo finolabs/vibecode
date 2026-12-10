@@ -2,7 +2,7 @@
 
 Enforcer for every rule in this file: agent judgment (advisory), except where a script is named as the evidence. Grid findings never block a merge on their own.
 
-The grid is measured, not guessed: an overlay on the real rendered page, `scripts/grid.js` on the computed boxes, and `scripts/grid_pixels.py` on the real screenshot. The reviewer combines the three readings into one verdict.
+The grid is measured, not guessed: an overlay on the real rendered page, `scripts/grid.js` on the computed boxes, and `scripts/grid_pixels.py` on the real screenshot. A vision model from another family judges the captures with those measurements, and the reviewer combines the readings into one verdict.
 
 ## When it runs
 
@@ -23,6 +23,16 @@ globalThis.__fnlGrid = { root: ".slide", base: 8, margin: 64, lineStep: 8, major
 | Fixed canvas (a 1280 by 720 slide) | 8 | 8 | every 64 px from the margin: 64, 128, ... 1216 | 64 |
 | Web with grid tokens | the tokens' base (default 8) | 4 | `"columns"` (resolved from the root's computed `grid-template-columns`, gap, padding and `justify-content`), or the column starts as a list | the layout's margin |
 | Web without grid tokens | the tokens' base (default 8) | 4 | `null`: no major lines, no text-edge check | 0 |
+| Web on a known framework | the framework's step | 4 | the framework's column starts at that width, from `grid_profile.py` | the first column start |
+
+When the repository uses Tailwind, Bootstrap, IBM Carbon or Atlassian tokens, `python3 -I scripts/grid_profile.py --repo <checkout> --width <viewport>` prints the profile: it finds the framework (a `package.json` dependency, a Tailwind config or `@import "tailwindcss"`, a Bootstrap Sass import) and reads Tailwind `@theme` and Bootstrap Sass overrides. Assign its `profile` to `globalThis.__fnlGrid`. Use one profile per captured width. Two frameworks found: pass `--framework`. None found: set the profile by hand. What each framework contributes:
+
+| Framework | `base` | Majors | Also checked |
+| --- | --- | --- | --- |
+| Bootstrap 5.3 | 4 | 12 columns inside the centred container (540 to 1320 px by breakpoint), text half a gutter in | `.container` width and centring |
+| IBM Carbon | 8 | 4, 8 or 16 columns inside the margins, text 16 px in | Carbon's 2, 4 and 12 px steps are `low`, not `medium` |
+| Tailwind 4 | 4 | none: the product's own grid tokens, or no text-edge check | `.container` width |
+| Atlassian | 8 | none, as Tailwind | the 2, 4, 6, 12 and 20 px tokens are `low` |
 
 `root` is a selector for the slide element or the layout container. Resolve the profile again at each breakpoint, since columns change there. Without the global, both snippets use the document root, base 8, no majors, margin 0 and line step 4, and say so (`"source": "default"`); a fixed canvas measured without its profile is `unverified`.
 
@@ -36,14 +46,18 @@ Keep every capture and output in a local folder outside the repository or in a g
 4. **Grid off.** Run `scripts/grid-overlay.js` again (`removed: true`). Capture the viewport at the same scroll position: this is the grid-off capture the analyser reads and the delivery capture the verdict reads.
 5. **Measure the pixels.** Run `python3 -I scripts/grid_pixels.py --png <grid-off capture> --grid <grid.js output>`. For a native export with no HTML render (a slide deck exported to PNG), run it with `--profile <file>` instead: the profile above plus `canvasWidth` (and `origin`, `scale` when the canvas is not the whole image).
 6. **Clearance.** Run `scripts/clearance.js` (also part of responsive mode).
-7. **Combine** as "One verdict" says, then check the lessons below by eye on the grid-on capture.
+7. **Packet.** Run `python3 -I scripts/grid_packet.py build --width <w> --overlay <grid-on capture> --plain <grid-off capture> --grid <grid.js output> --pixels <analyser output> [--profile <grid_profile.py output>] --out <new folder>`. It writes `packet-<w>.json`: both captures by path and hash, the measured findings numbered `M1` and up, the conversion to root pixels, and the brief and answer format for the vision model.
+8. **Vision review.** Hand each packet, with its two captures, to the `ui-review` role (`route_pick.py --kind ui-review`; `review_route.py` for a pull request's UI review) through `delegate`. Prefer a vision-strong model: Codex Terra or Antigravity Carbon (see `delegate`'s model notes). The model answers in the packet's format. When every other family is out of quota, judge the packet with the host model and say in the report that the opinion is same-family.
+9. **Reconcile.** Run `python3 -I scripts/grid_packet.py reconcile --packet <packet> --vision <answer> --author-family <family>`.
+10. **Combine** as "One verdict" says, then check the lessons below by eye on the grid-on capture.
 
 ## What is measured
 
 | Rule | Evidence | Reports |
 | --- | --- | --- |
 | `grid-box` | `grid.js` | A painted box (own background, border or shadow), or the container of exempt text, whose left, top, width or height is off the base |
-| `grid-spacing` | `grid.js` | Padding, margin and gap values off the base |
+| `grid-spacing` | `grid.js` | Padding, margin and gap values off the base; a value on the framework's scale is `low` and marked `onScale` |
+| `grid-container` | `grid.js` | A `.container` wider than the framework's container at that breakpoint, or not centred (Bootstrap, Carbon) |
 | `grid-line-height` | `grid.js` | Line-heights off the line step, grouped by value; `normal` is reported as uncertain |
 | `grid-text-edge` | `grid.js` | Start-aligned text whose first line does not start on a major (only with majors). Text centred or right-aligned by CSS, or centred by layout within 1 px, is exempt; its container is measured instead |
 | `grid-icon` | `grid.js` | Icon frames of 48 px or less off the base or off whole pixels; the glyph inside is free |
@@ -56,7 +70,13 @@ The analyser also cross-checks each pixel edge with the `grid.js` edges: `agree`
 
 ## One verdict from code, pixels and the reviewer
 
-Each grid finding names its evidence: `code+pixels`, `code`, `pixels` or `eye`.
+Each grid finding names its evidence: `code+pixels`, `code`, `pixels`, `vision` (with `+vision` when the model agrees with a measurement) or `eye`. The measurements are the evidence; the vision model adds what they cannot see.
+
+- `reconcile` marks each vision finding:
+  - `agree` when it names or overlaps a measured finding;
+  - `disagree` when it contradicts a measurement: it says so about a finding, or it claims misalignment over a box the code measured on the grid. A `disagree` is reported as uncertain, never dropped. Open it zoomed and decide, as for the analyser's `disagree`.
+  - `vision-only` for what no measurement covers: an image, an illustration, optical alignment, balance. Report it with evidence `vision`.
+- A measured finding the model did not mention stays as measured.
 
 - Report a finding both scripts agree on as found.
 - Open every `disagree` and `pixels-only` item zoomed on the grid-on capture, decide which reading the render supports and say why. The pixels are what the user sees: for a transformed, scaled or sub-pixel element they win.

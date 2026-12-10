@@ -78,6 +78,8 @@ Two grid tools sit apart from the read-only snippets ([grid mode](references/gri
 | --- | --- |
 | `scripts/grid-overlay.js` | Draws the grid profile over the grid root, and takes it off on the next run. The one snippet that changes the DOM, by a narrow exception: it adds and removes one element carrying `data-fnl-grid` in the review tab, and nothing else (owner decision, 09/12/2026) |
 | `scripts/grid_pixels.py` | Run with `python3 -I`, on a local PNG capture with the grid off: finds the painted edges, rules and text-block edges with the Python standard library only, measures them against the profile, and cross-checks them with the saved `grid.js` output. Reads its inputs only: no network, no write, bounded image size, JSON out |
+| `scripts/grid_profile.py` | Run with `python3 -I` on the checkout: finds Tailwind, Bootstrap, IBM Carbon or Atlassian tokens and prints the grid profile for one width (base, scale, columns, container, majors). Reads only, never follows a symbolic link, skips dependency folders, bounded, no network |
+| `scripts/grid_packet.py` | Run with `python3 -I`: `build` writes one packet per width for a vision model (both captures by path and hash, the measured findings, the brief and the answer format) into a new folder; `reconcile` merges the model's answer with the measurements (`agree`, `disagree` kept as uncertain, `vision-only`, `measured-only`). Calls no model, no network |
 
 The snippets return evidence, not verdicts on their own: a background image, a gradient, a transparent layer or a transform makes a contrast or size reading uncertain, and the snippet marks it `"uncertain": true`. Check every uncertain reading by eye and say so.
 
