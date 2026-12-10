@@ -200,6 +200,12 @@ def opt_ins(data):
         found.add("delegate_environment.codex_home_row")
     if data.get("afk", {}).get("excerpts_leave_the_machine") == "yes":
         found.add("afk.excerpts_leave_the_machine")
+    for key in ("default_branch", "third_party_instructions"):
+        if data.get("afk", {}).get(key) == "open":
+            found.add("afk." + key)
+    sandbox = data.get("sandbox", {})
+    if sandbox.get("enabled") and "github.com" in sandbox.get("network", []):
+        found.add("sandbox.network.github.com")
     return found
 
 
@@ -521,7 +527,8 @@ def rollback_answers(document):
 
 def display(plan, approvals):
     for key in plan.consent:
-        print(f"{key}: off -> on" + (f" from {plan.target}" if plan.target else ""))
+        transition = "guard -> open" if key in ("afk.default_branch", "afk.third_party_instructions") else "off -> on"
+        print(f"{key}: {transition}" + (f" from {plan.target}" if plan.target else ""))
     if plan.host != plan.old_host:
         print("".join(difflib.unified_diff((plan.old_host or b"").decode().splitlines(True),
                                            (plan.host or b"").decode().splitlines(True),

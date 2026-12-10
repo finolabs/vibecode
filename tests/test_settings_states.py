@@ -680,10 +680,11 @@ class ConvertedConsentStates(E2aRoot):
     def consent_answers(self):
         snap = settings.load(canonical_only=True)
         try:
-            excerpts = settings.afk(snap)[0]["Excerpts leave the machine"] == "yes"
+            away = settings.afk(snap)[0]
         except ValueError as error:
             self.assertEqual(str(error), "afk setup is missing")
-            excerpts = False
+            away = {}
+        sandbox = settings.sandbox(snap)
         return {
             "delegation.auto_gate": settings.delegation(snap)["auto_gate"] == "on",
             "heavy_jobs.gate.enabled": settings.heavy_gate(snap)[0],
@@ -693,11 +694,14 @@ class ConvertedConsentStates(E2aRoot):
             "instruction_check.enabled": settings.instruction_check(snap),
             "compaction_stop.enabled": settings.compaction_stop(snap) is not None,
             "quota_probe.enabled": bool(settings.quota_probe(snap, inventory=True)),
-            "sandbox.enabled": settings.sandbox(snap) is not None,
+            "sandbox.enabled": sandbox is not None,
+            "sandbox.network.github.com": bool(sandbox and "github.com" in sandbox["hosts"]),
             "reviews.auto_merge": settings.auto_merge(snap),
             "reviews.same_family_security_fallback": settings.security_fallback(snap),
             "review_posting.claude": settings.review_posting(snap).get("claude") == "yes",
-            "afk.excerpts_leave_the_machine": excerpts,
+            "afk.excerpts_leave_the_machine": away.get("Excerpts leave the machine") == "yes",
+            "afk.default_branch": away.get("Default branch") == "open",
+            "afk.third_party_instructions": away.get("Third-party instructions") == "open",
             "delegate_environment.codex_home_row": settings.delegate_environment("codex", snap)[1],
             "delegate_environment.claude.EXAMPLE_OPTION": "EXAMPLE_OPTION" in settings.delegate_environment("claude", snap)[0],
             "delegate_environment.codex.EXAMPLE_API_TOKEN": "EXAMPLE_API_TOKEN" in settings.delegate_environment("codex", snap)[0],
@@ -708,6 +712,7 @@ class ConvertedConsentStates(E2aRoot):
 
         template = (REPO / "tests/fixtures/settings/legacy/template.md").read_text()
         original = template.replace("- Project progress: off", "- Project progress: on") + "\n" + HOST_ON
+        original = original.replace("- Shared sandbox: on\n", "- Shared sandbox: on\n- Network: api.github.com, github.com\n")
         self.host(original)
         preview = transact("convert")
         transact("convert", token=preview.token)

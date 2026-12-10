@@ -149,8 +149,13 @@ def apply(value, yes):
             raw, mode = read_host(folder)
             if cs.content_hash(raw) != plan['sha256'] or mode != plan['mode']:
                 raise ValueError('host changed; preview again')
-            update = writer.feature_apply(folder, Path(plan['root']), "afk", area_edit(plan['values']),
-                                          plan.get("settings_token"), ["afk.excerpts_leave_the_machine"])
+            values = plan['values']
+            approvals = ["afk.excerpts_leave_the_machine"] if values[CONSENT] == "yes" else []
+            for key, field in (("Default branch", "default_branch"), ("Third-party instructions", "third_party_instructions")):
+                if values[key] == "open":
+                    approvals.append("afk." + field)
+            update = writer.feature_apply(folder, Path(plan['root']), "afk", area_edit(values),
+                                          plan.get("settings_token"), approvals)
             if update:
                 writer.publish(folder, update)
             elif (result := transform(raw, plan['values'])) != raw:

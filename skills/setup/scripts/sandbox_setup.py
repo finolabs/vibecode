@@ -332,8 +332,11 @@ def apply(value, yes):
             raw, mode = common.read_target(folder, 'host.md')
             if common.content_hash(raw) != plan['sha256'] or mode != plan['mode']:
                 raise Refusal('host.md changed; preview again')
+            approvals = ["sandbox.enabled"] if plan["on"] else []
+            if plan["on"] and sp.PUSH_HOST in settings["hosts"]:
+                approvals.append("sandbox.network.github.com")
             update = writer.feature_apply(folder, root, "sandbox", area_edit(plan["section"]),
-                                          plan.get("settings_token"), ["sandbox.enabled"])
+                                          plan.get("settings_token"), approvals)
             if update:
                 writer.publish(folder, update)
             elif (result := host_change(raw, plan['section'])) != raw:
