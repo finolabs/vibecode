@@ -20,9 +20,10 @@ PLUGIN = "finolabs-vibecode"
 PRINCIPLE = "A file that says something is on is not proof that it runs."
 # Required sections; Effort preference, Delegation mode, Routing and ZCode are optional, and the `## Limits` section
 # retired in 0.2.5 (nothing reads it) is optional too, so a host config that dropped it stays complete.
-HEADINGS = {"Briefs folder", "Coordinators and reach", "Instruction check",
-            "Dispatch marker", "Claude Code", "Codex", "Antigravity",
-            "Review posting", "Delegate environment"}
+# Machine sections are not required (settings-file spec parts 5 and 8.2): absent, their areas read as defaults, so a
+# prose-only host config is complete; the machine settings row reports each area's state.
+HEADINGS = {"Briefs folder", "Dispatch marker", "Claude Code", "Codex", "Antigravity"}
+MACHINE_HEADINGS = {"Coordinators and reach", "Instruction check", "Review posting", "Delegate environment"}
 MAX_BYTES = 262144
 # Skills that lost the fnl- prefix in 0.2.5; the old names were removed in 0.3.2 and no longer load at all.
 # Each maps to the name files must use.
@@ -1420,7 +1421,7 @@ def heading_check(status, text, snap):
     present = settings.doctor_headings(text, snap)
     missing = sorted(HEADINGS - present)
     # Posting has its own setup step, so only the delegation template's sections show it ran.
-    never = not (HEADINGS - {"Review posting"}) & present
+    never = not ((HEADINGS | MACHINE_HEADINGS) - {"Review posting"}) & present
     return item("host config", status if status != "ok" else ("missing" if missing and not never else "ok"),
                 ("delegation not set up; /setup delegation sets it up" if never else
                  "required headings present; values not validated" if not missing else
