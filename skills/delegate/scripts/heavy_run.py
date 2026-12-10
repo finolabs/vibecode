@@ -19,8 +19,11 @@ exit 77 means a pause refused the start; a command that itself exits 75 or 77 is
 its modules would be one by one) and runs each module as its own child, one at a time. Before each later module a cheap
 recheck (one-minute load and pressure level, no swap-out window) waits with the lock held, up to the wait cap. Each
 module has its own maximum run time; `--max-minutes` then caps the whole batch. It prints one `=== <module> rc=<n>
-<seconds>s <outcome>` line per module (the module's last 200 output lines only when it did not pass) and one
-`=== batch:` summary line, and exits 0 when every module passed, 128 + the signal after a signal, else 1.
+<seconds>s <outcome>` line per module, one `=== batch:` summary line and the failure summary of `test_summary.py`
+(never the raw output, which it keeps privately as a batch in a repository), and exits 0 when every module passed or
+failed only tests in the baseline, 128 + the signal after a signal, else 1. `--baseline <ref>` compares against the
+failing test ids of the merge base of <ref> and HEAD, cached per commit and built once in a temporary worktree under
+the data root's private state.
 
 The lock is a kernel advisory lock on one regular file in the plugin's fixed anchor folder, so it does not move
 when the data root is relocated. The wrapper holds it until the command's process group is empty or the maximum
@@ -1099,8 +1102,8 @@ def supervise(child, started, limit, ceiling, poll):
     return status, stop_message, stop_code
 
 
-BATCH_OUTPUT_BYTES = 64 * 1024  # the most of one module's output kept in memory
-BATCH_OUTPUT_LINES = 200  # the most of one module's output printed when it did not pass
+BATCH_OUTPUT_BYTES = 64 * 1024  # the most of one module's output kept in memory and in the kept batch
+RESULT_WORDS = {'OK': 'passed', 'TIMEOUT': 'timeout'}  # any other outcome: `FAILED ...` failed, `STOPPED ...` stopped
 
 
 def batch_modules(command):
@@ -1190,18 +1193,53 @@ def module_result(status, stop_message, stop_code, output):
     return code, 'FAILED (failures=%d, errors=%d)' % (failures, errors), failures, errors, ran
 
 
-def last_lines(output, count):
-    text = output.decode('utf-8', 'replace').rstrip('\n')
-    return '\n'.join(text.split('\n')[-count:])
+def result_word(words):
+    return RESULT_WORDS.get(words) or ('stopped' if words.startswith('STOPPED') else 'failed')
+
+
+def batch_root():
+    """The checkout's top level, where frames are read relative to; the working folder outside a repository."""
+    try:
+        import record
+        return record.git('.', 'rev-parse', '--show-toplevel')
+    except Exception:
+        return os.getcwd()
+
+
+def keep_batch(code, before, reports, outputs, baseline):
+    """Keep the batch's receipt and output privately (docs/specs/review-scope.md I4); its id, else None."""
+    import test_summary
+    if code is None:
+        raise ValueError('no repository')
+    batch = test_summary.new_batch_id()
+    head, clean = before if before else (None, None)
+    try:
+        after = worktree_state()
+    except Exception:
+        after = None
+    try:
+        import record
+        checkout = record.checkout_identity('.')
+    except Exception:
+        checkout = None
+    receipt = {'kind': 'test-batch', 'id': batch, 'head': head, 'checkout_id': checkout, 'clean_before': clean,
+               'clean_after': None if after is None or head is None else after == (head, True),
+               'baseline': baseline, 'time': int(time.time()), 'modules': reports}
+    test_summary.store_batch(code, batch, receipt, outputs)
+    return batch
 
 
 def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_wait, queue):
     """Run each module as its own child under the one admission and lock the caller holds; release them at the end.
 
-    Per module one `=== <module> rc=<n> <seconds>s <outcome>` line on stdout, followed by the module's last
-    BATCH_OUTPUT_LINES lines only when it did not pass, then one `=== batch:` summary line. Before every module after
-    the first, a cheap recheck of load and memory pressure waits, lock held, up to the wait cap. Exit 0 when every
-    module passed, 128 + the signal number after a forwarded signal, else 1."""
+    With `--baseline`, the modules the cached baseline of the merge base lacks run first in a detached worktree of
+    that commit under the data root's private state, which is removed once their failing test ids are cached. Per
+    module one `=== <module> rc=<n> <seconds>s <outcome>` line on stdout (`=== baseline <module> ...` for the
+    baseline's), then one `=== batch:` summary line and the failure summary of `test_summary.py`; the raw output is
+    kept privately for test_summary.py, never printed. Before every module after the first, a cheap recheck of load
+    and memory pressure waits, lock held, up to the wait cap. Exit 0 when every module passed or failed only tests in
+    the baseline, 128 + the signal number after a forwarded signal, else 1."""
+    import test_summary
     fd, lock, slot = held
     prefix = args.command[:3]
     inherited = (lock,) if slot is None else (lock, slot[1])
@@ -1214,6 +1252,11 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     started = time.monotonic()
     end = None if overall is None else started + overall
     state = {'child': None, 'signal': None}
+    commit, code = getattr(args, 'baseline_commit', None), getattr(args, 'repo_code', None)
+    known = test_summary.load_baseline(code, commit) if commit else {}
+    missing = [module for module in dict.fromkeys(modules) if commit and module not in known]
+    plan = [('baseline', module) for module in missing] + [('head', module) for module in modules]
+    root = batch_root()
 
     def forward(number, _frame):
         state['signal'] = state['signal'] or number
@@ -1222,9 +1265,21 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
 
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, forward)
-    results, stop_reason = [], None
+    results, built, stop_reason, worktree, before = [], {}, None, None, None
+    outputs, reports = {}, []
+    baseline_note = None
     try:
-        for index, module in enumerate(modules):
+        try:
+            before = worktree_state()
+        except Exception:
+            before = None
+        if missing:
+            try:
+                worktree = test_summary.add_baseline_worktree('.', code, commit)
+            except Exception:
+                baseline_note, commit, known, missing = 'unavailable: its worktree could not be made', None, {}, []
+                plan = [step for step in plan if step[0] == 'head']
+        for index, (phase, module) in enumerate(plan):
             if state['signal']:
                 stop_reason = 'a signal stopped the batch'
                 break
@@ -1240,11 +1295,19 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                 if pause_active():
                     stop_reason = 'a pause is active'
                     break
+            if phase == 'head' and worktree is not None:
+                known.update(built)
+                try:
+                    test_summary.save_baseline(code, commit, built)
+                except Exception:
+                    pass
+                test_summary.remove_baseline_worktree('.', worktree)
+                worktree = None
             command = prefix + [module]
-            dispatch, before = receipt_dispatch(command), None
+            dispatch, module_before = (receipt_dispatch(command) if phase == 'head' else None), None
             if dispatch is not None:
                 try:
-                    before = worktree_state()
+                    module_before = worktree_state()
                 except Exception:
                     dispatch = None
             begin, begin_wall = time.monotonic(), time.time()
@@ -1252,10 +1315,15 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
             try:
                 child = subprocess.Popen(command, env=run_env.environment(names=extra), close_fds=True,
                                          pass_fds=inherited, start_new_session=True,
+                                         cwd=str(worktree) if phase == 'baseline' else None,
                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             except OSError:
-                results.append((module, 127, 0.0, 'FAILED (could not start)', 0, 0, 0))
-                print('=== %s rc=127 0.0s FAILED (could not start)' % module, flush=True)
+                if phase == 'head':
+                    results.append((module, 127, 0.0, 'FAILED (could not start)', 0, 0, 0))
+                    reports.append(test_summary.receipt_module(test_summary.module_report(
+                        module, 127, 'failed', b'', root, set()), 0, 0, 0))
+                print('=== %s%s rc=127 0.0s FAILED (could not start)'
+                      % ('baseline ' if phase == 'baseline' else '', module), flush=True)
                 continue
             state['child'] = child
             kept, finished = bytearray(), []
@@ -1270,13 +1338,22 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
             child.stdout.close()
             seconds = time.monotonic() - begin
             output = bytes(kept)
-            code, words, failures, errors, ran = module_result(status, stop_message, stop_code, output)
-            if dispatch is not None and not stop_message and finished and not reader.is_alive():
-                write_receipt(dispatch, [module], before, status, bytearray(output[-TAIL_BYTES:]), extra)
-            results.append((module, code, seconds, words, failures, errors, ran))
-            print('=== %s rc=%d %.1fs %s' % (module, code, seconds, words), flush=True)
-            if words != 'OK':
-                print(last_lines(output, BATCH_OUTPUT_LINES), flush=True)
+            rc, words, failures, errors, ran = module_result(status, stop_message, stop_code, output)
+            if phase == 'baseline':
+                print('=== baseline %s rc=%d %.1fs %s' % (module, rc, seconds, words), flush=True)
+                report = test_summary.module_report(module, rc, result_word(words), output, str(worktree), set())
+                if report['complete']:
+                    built[module] = report['failed_ids']
+            else:
+                if dispatch is not None and not stop_message and finished and not reader.is_alive():
+                    write_receipt(dispatch, [module], module_before, status, bytearray(output[-TAIL_BYTES:]), extra)
+                results.append((module, rc, seconds, words, failures, errors, ran))
+                print('=== %s rc=%d %.1fs %s' % (module, rc, seconds, words), flush=True)
+                report = test_summary.module_report(module, rc, result_word(words), output, root,
+                                                    set(known.get(module, ())))
+                reports.append(report)
+                if words != 'OK':
+                    outputs[len(reports) - 1] = output
             if group_alive(child.pid):
                 stop_reason = 'a module left processes running in its group'
                 break
@@ -1285,6 +1362,13 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
             except OSError:
                 pass
     finally:
+        if worktree is not None:
+            try:
+                if built and not state['signal']:
+                    test_summary.save_baseline(code, commit, built)
+            except Exception:
+                pass
+            test_summary.remove_baseline_worktree('.', worktree)
         if slot is not None:
             os.close(slot[0])
             os.close(slot[1])
@@ -1293,6 +1377,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     not_run = modules[len(results):]
     for module in not_run:
         print('=== %s NOT RUN' % module, flush=True)
+        reports.append(test_summary.module_report(module, None, 'not-run', b'', root, set()))
     passed = sum(1 for result in results if result[3] == 'OK')
     timeouts = sum(1 for result in results if result[3] == 'TIMEOUT')
     failed = len(results) - passed - timeouts
@@ -1300,12 +1385,30 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
           % (len(modules), passed, failed, timeouts, len(not_run), sum(result[6] for result in results),
              sum(result[4] for result in results), sum(result[5] for result in results), time.monotonic() - started,
              '; stopped: %s' % stop_reason if stop_reason else ''), flush=True)
+    if commit:
+        known_count = len({test for report in reports for test in report['known_ids']})
+        print('=== baseline %s %s: %d known failure%s' % (commit[:12], 'built' if missing else 'cached', known_count,
+                                                        '' if known_count == 1 else 's'), flush=True)
+    elif baseline_note:
+        print('=== baseline %s' % baseline_note, flush=True)
+    metadata = [test_summary.receipt_module(report, *counts) for report, counts in zip(
+        reports, [(r[6], r[4], r[5]) for r in results] + [(0, 0, 0)] * len(not_run))]
+    try:
+        batch = keep_batch(code if code is not None else test_summary.checkout_code(os.getcwd()), before, metadata,
+                           outputs, commit)
+        print('=== kept as batch %s; test_summary.py %s prints this again' % (batch, batch), flush=True)
+    except Exception:
+        print('heavy_run: output not kept, so test_summary.py cannot print it again; the summary below is all there is',
+              file=sys.stderr)
+    if any(report['result'] != 'passed' for report in reports) or commit:
+        for line in test_summary.summary_lines(reports):
+            print(line, flush=True)
     clean = passed == len(modules)
     record_job('ran', 'ok' if clean else ('stopped' if stop_reason or timeouts else 'failed'), last_wait,
                started - entry, time.monotonic() - started, queue)
     if state['signal']:
         return 128 + state['signal']
-    return 0 if clean else 1
+    return 0 if test_summary.only_known(reports) else 1
 
 
 def run(args):
@@ -1338,6 +1441,20 @@ def run(args):
     elif args.max_minutes_each is not None or args.max_seconds_each is not None:
         print('heavy_run: --max-minutes-each needs --batch', file=sys.stderr)
         return 2
+    if args.baseline is not None:
+        if not args.batch:
+            print('heavy_run: --baseline needs --batch', file=sys.stderr)
+            return 2
+        import test_summary
+        args.repo_code = test_summary.checkout_code(os.getcwd())
+        try:
+            if args.repo_code is None:
+                raise ValueError('no repository')
+            args.baseline_commit = test_summary.merge_base('.', args.baseline)
+        except ValueError:
+            print('heavy_run: --baseline needs a branch or commit that shares a merge base with HEAD here',
+                  file=sys.stderr)
+            return 2
     # A batch is classified and admitted as its modules would be one by one: each runs as `<prefix> <module>`.
     commands = [args.command[:3] + [module] for module in modules] if modules else [args.command]
     entry = time.monotonic()
@@ -1834,6 +1951,8 @@ def main(argv=None):
     runner.add_argument('--max-minutes-each', type=float, default=None,
                         help='with --batch: stop one module after this long (default 90)')
     runner.add_argument('--max-seconds-each', type=float, default=None, help=argparse.SUPPRESS)
+    runner.add_argument('--baseline', default=None, metavar='REF',
+                        help='with --batch: report only failures not already failing at the merge base with REF')
     runner.add_argument('command', nargs=argparse.REMAINDER)
     sub.add_parser('status')
     args = parser.parse_args(argv)

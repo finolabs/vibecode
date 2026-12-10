@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1708,13 +1709,17 @@ class BatchTest(HeavyRunBase):
                                    r'failures 1, errors 1; [0-9.]+s$')
         self.assertEqual(heavy.lock_state(), 'free')
 
-    def test_prints_output_only_for_a_module_that_did_not_pass_and_bounds_it(self):
-        _, out, _ = self.batch('batch_ok', 'batch_fail')
-        body = out.split('=== batch_fail ')[1].split('=== batch:')[0]
+    def test_prints_the_failure_summary_never_the_raw_output(self):
+        _, out, err = self.batch('batch_ok', 'batch_fail')
         self.assertEqual(out.split('=== batch_fail ')[0].count('\n'), 1)  # nothing after the passing module's line
-        self.assertLessEqual(len(body.rstrip('\n').split('\n')), heavy.BATCH_OUTPUT_LINES + 1)
-        self.assertIn('FAILED (failures=1, errors=1)', body)
-        self.assertNotIn('line 0\n', body)
+        body = out.split('=== batch:')[1]
+        self.assertNotIn('line 1', out)
+        self.assertNotIn('Traceback', out)
+        self.assertIn('new failures: 2 in 2 clusters; baseline failures: 0', body)
+        self.assertIn('batch_fail.T.test_a AssertionError batch_fail.py:6 no', body)
+        self.assertIn('batch_fail.T.test_b RuntimeError batch_fail.py:8 boom', body)
+        self.assertIn('  rerun: batch_fail', body)
+        self.assertIn('output not kept', err)  # no repository here, so nothing to keep it under
 
     def test_a_module_past_its_own_cap_is_stopped_and_the_next_runs(self):
         start = time.monotonic()
@@ -1820,6 +1825,101 @@ class BatchTest(HeavyRunBase):
             self.batch('batch_ok', 'batch_ok')
         self.assertEqual(len(children), 2)
         self.assertNotEqual(children[0], children[1])
+
+    def test_baseline_needs_batch(self):
+        code, _, err = self.run_cli('run', '--baseline', 'main', '--', 'true')
+        self.assertEqual(code, 2)
+        self.assertIn('--baseline needs --batch', err)
+
+
+class BatchKeepTest(HeavyRunBase):
+    """A batch in a repository keeps its output privately and compares against the cached baseline (review-scope I4)."""
+
+    BASE = ('import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.fail("old 1")\n'
+            '    def test_b(self):\n        pass\n')
+    HEAD = ('import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.fail("old 2")\n'
+            '    def test_b(self):\n        print("private line")\n        raise KeyError("new")\n')
+    FIXED = ('import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.fail("old 3")\n'
+             '    def test_b(self):\n        pass\n')
+
+    def setUp(self):
+        super().setUp()
+        self.repo = Path(tempfile.mkdtemp(dir=self.home)).resolve() / 'repo'
+        self.repo.mkdir()
+        here = os.getcwd()
+        os.chdir(self.repo)
+        self.addCleanup(os.chdir, here)
+        self.git('init', '-q', '-b', 'main')
+        (self.repo / '.gitignore').write_text('__pycache__/\n')
+        self.git('add', '.gitignore')
+        self.commit(self.BASE, 'base')
+        self.git('switch', '-q', '-c', 'topic')
+
+    def git(self, *args):
+        return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *args], check=True,
+                              capture_output=True, text=True, env={'PATH': os.environ['PATH'],
+                                                                   'GIT_CONFIG_NOSYSTEM': '1',
+                                                                   'GIT_CONFIG_GLOBAL': os.devnull}).stdout.strip()
+
+    def commit(self, text, message):
+        (self.repo / 'keep_mod.py').write_text(text)
+        self.git('add', 'keep_mod.py')
+        self.git('commit', '-q', '-m', message)
+
+    def batch(self, *options):
+        return self.run_cli('run', '--label', 'keep', '--batch', *options, '--',
+                            sys.executable, '-m', 'unittest', 'keep_mod')
+
+    def kept(self):
+        return sorted((self.root / 'state' / 'test-batches').glob('*/*'))
+
+    def test_keeps_the_output_privately_and_names_the_batch(self):
+        self.commit(self.HEAD, 'head')
+        code, out, _ = self.batch()
+        self.assertEqual(code, 1)
+        self.assertNotIn('private line', out)
+        [folder] = self.kept()
+        self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
+        self.assertIn('=== kept as batch %s; test_summary.py %s prints this again' % (folder.name, folder.name), out)
+        self.assertIn('private line', (folder / '0.out').read_text())
+        receipt = json.loads((folder / 'batch.json').read_text())
+        self.assertEqual(receipt['head'], self.git('rev-parse', 'HEAD'))
+        self.assertEqual((receipt['clean_before'], receipt['clean_after'], receipt['baseline']), (True, True, None))
+        self.assertEqual(receipt['modules'][0]['failed_ids'], ['keep_mod.T.test_a', 'keep_mod.T.test_b'])
+        self.assertNotIn('private line', json.dumps(receipt))
+        self.assertNotIn('old 2', json.dumps(receipt))
+
+    def test_reports_only_failures_outside_the_baseline_and_reuses_the_cache(self):
+        base = self.git('rev-parse', 'main')
+        self.commit(self.HEAD, 'head')
+        code, out, _ = self.batch('--baseline', 'main')
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r'(?m)^=== baseline keep_mod rc=1 [0-9.]+s FAILED \(failures=1, errors=0\)$')
+        self.assertIn('=== baseline %s built: 1 known failure' % base[:12], out)
+        self.assertIn('new failures: 1 in 1 cluster; baseline failures: 1', out)
+        self.assertIn('keep_mod.T.test_b KeyError keep_mod.py:7 \'new\'', out)
+        self.assertIn('baseline: keep_mod.T.test_a', out)
+        cache = self.root / 'state' / 'test-baselines'
+        [entry] = list(cache.glob('*/*'))
+        self.assertEqual(entry.name, base + '.json')  # the worktree is gone, only the ids stay
+        self.assertEqual(json.loads(entry.read_text())['modules'], {'keep_mod': ['keep_mod.T.test_a']})
+        self.assertEqual(len(self.git('worktree', 'list').splitlines()), 1)
+        self.commit(self.FIXED, 'fixed')
+        code, out, _ = self.batch('--baseline', 'main')
+        self.assertEqual(code, 0)
+        self.assertNotIn('=== baseline keep_mod', out)
+        self.assertIn('=== baseline %s cached: 1 known failure' % base[:12], out)
+        self.assertIn('new failures: 0 in 0 clusters; baseline failures: 1', out)
+        receipt = json.loads((self.kept()[-1] / 'batch.json').read_text())
+        self.assertEqual((receipt['baseline'], receipt['modules'][0]['known_ids']), (base, ['keep_mod.T.test_a']))
+
+    def test_an_unknown_baseline_ref_is_refused_before_admission(self):
+        code, out, err = self.batch('--baseline', 'nowhere')
+        self.assertEqual(code, 2)
+        self.assertIn('--baseline', err)
+        self.assertEqual(out, '')
+        code, _, _ = self.batch('--baseline', 'main..topic')
+        self.assertEqual(code, 2)
 
 
 class GroupMemoryTest(unittest.TestCase):
