@@ -163,5 +163,16 @@ def drain(ident):
         pass  # Shadow work is best-effort and emits no diagnostics.
 
 
+def remove_own_copy():
+    """`delegate_env.py` runs this worker from a private `state/drain-<random>` copy (spec I.8); remove that copy."""
+    folder = Path(__file__).resolve().parent
+    if folder.name.startswith('drain-') and folder.parent.name == 'state':
+        import shutil
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 if __name__ == '__main__' and len(sys.argv) == 2:
-    drain(sys.argv[1])
+    try:
+        drain(sys.argv[1])
+    finally:
+        remove_own_copy()

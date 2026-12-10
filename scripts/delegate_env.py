@@ -6,7 +6,8 @@ only when it is a regular file, because the `agybird` runner reads its brief the
 
 The dispatch id (argument or inherited FNL_DISPATCH_ID) must name an unused start for the launched agent, install and applicable model.
 After the child exits, when FNL_DISPATCH_ID holds a valid dispatch id, it appends one `ended` line (id, time, exit
-code, `hard_cap` or `load_guard`) to the dispatch ledger, then starts the detached shadow drain. Failures are silent.
+code, `hard_cap` or `load_guard`) to the dispatch ledger, then starts the detached shadow drain from a private copy
+of its worker taken before the child started. Failures are silent.
 
 With the opt-in shared sandbox on (`sandbox_policy.py`), a covered child runs inside `srt` or is refused. An
 argument that turns a host's own sandbox off is refused for every run outside it.
@@ -16,6 +17,8 @@ from contextlib import ExitStack, suppress
 import os
 from pathlib import Path
 import re
+import secrets
+import shutil
 import signal
 import stat
 import subprocess
@@ -353,34 +356,56 @@ def record_ended(code, ident):
         return False
 
 
-def child_writable():
-    """What the finished child could write: the checkout it ran in and its git common folder, and with the shared
-    sandbox on, every folder a sandboxed run may write. Raises when the checkout cannot be read."""
+def stage_event_drain(sandbox=None):
+    """Before the child starts: copy the drain worker's folder (the worker, every module beside it that it may import
+    and its data file) into a new owner-only `drain-<random>` folder in the data root's private `state`, which no grant
+    of a run covers. The drain runs only from that copy, so it never executes a file the child could have written
+    (`docs/specs/advisor-goal-and-verify.md` I.8). With the shared sandbox, a copy inside any folder the run's actual
+    policy lets it write (compared by file identity) is dropped. Returns the copy's worker path, or None: no drain."""
+    staged = None
     try:
-        worktree, _, common = sandbox_policy.git_metadata.checkout_dirs(os.getcwd())
-        found = [worktree, common]
-    except sandbox_policy.git_metadata.NoCheckout:
-        found = []
-    settings = sandbox_policy.configuration()
-    if settings is not None:
-        found += sandbox_policy.every_writable(settings, dr.account_home(), dr.consent_root())
-    return [Path(os.path.realpath(path)) for path in found]
-
-
-def start_event_drain(ident):
-    with suppress(Exception):  # Shadow work must never change the wrapper result.
         script = Path(__file__).resolve().with_name('event_drain.py')
         if not script.is_file():  # The repository's scripts/ copy uses the skill's worker.
             script = script.parent.parent / 'skills/delegate/scripts/event_drain.py'
-        script = script.resolve()
-        folder = script.parent
-        # The host runs the worker and the sibling modules it imports with the wrapper's rights; when the child could
-        # have written that folder (a launch from the checkout it worked in), the best-effort drain is skipped.
-        for path in child_writable():
-            if path == folder or path in folder.parents or folder in path.parents:
-                return
+        source = script.resolve().parent
+        root = dr.consent_root()
+        if root is None:
+            return None
+        name = 'drain-' + secrets.token_hex(8)
+        with dr.data_folder('state', create=True, private=True) as state:
+            os.mkdir(name, 0o700, dir_fd=state)
+            staged = root / 'state' / name / 'event_drain.py'
+            with dr.descend(state, name, private=True) as copy:
+                for entry in os.scandir(source):
+                    if entry.is_file(follow_symlinks=False) and entry.name.endswith(('.py', '.json')):
+                        data = Path(entry.path).read_bytes()
+                        fd = os.open(entry.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600,
+                                     dir_fd=copy)
+                        with os.fdopen(fd, 'wb') as out:
+                            out.write(data)
+        if sandbox is not None and any(sandbox_policy.inside(staged.parent, folder)
+                                       for folder in sandbox.policy['filesystem']['allowWrite']):
+            raise ValueError('copy inside a writable grant')
+        return staged
+    except Exception:  # Shadow work must never change the wrapper result.
+        remove_staged_drain(staged)
+        return None
+
+
+def remove_staged_drain(staged):
+    if staged is not None:
+        shutil.rmtree(staged.parent, ignore_errors=True)
+
+
+def start_event_drain(ident, script):
+    """Start the detached drain from the private copy `stage_event_drain` made; True once it started."""
+    with suppress(Exception):  # Shadow work must never change the wrapper result.
+        if script is None:
+            return False
         subprocess.Popen([sys.executable, '-I', str(script), ident], env={}, start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    return False
 
 
 def stdin_is_file():
@@ -400,7 +425,7 @@ def main():
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     argv = args.command[1:] if args.command[:1] == ['--'] else args.command
-    sandbox, copies = None, []
+    sandbox, copies, drain = None, [], None
     launch = ExitStack()
     try:
         if not argv:
@@ -450,6 +475,8 @@ def main():
                 raise ValueError('bypass outside the shared sandbox')
         # A piped stdin that never closes makes `codex exec` wait for EOF forever; a file always ends.
         stdin = None if args.family == 'antigravity' and stdin_is_file() else subprocess.DEVNULL
+        if ident:
+            drain = stage_event_drain(sandbox)  # before the child starts, so it holds nothing the child wrote
         guard = load_guard_config.configuration()
         stopped = None
         if guard is None and cap is None:
@@ -474,7 +501,8 @@ def main():
         if sandbox is not None and code < 0:
             code = 128 - code  # a signal that ended `srt` itself reads like one that ended the agent
         if ident and record_ended(stopped or code, ident):
-            start_event_drain(ident)
+            if start_event_drain(ident, drain) is True:
+                drain = None  # the worker removes its own copy when it ends
         else:
             release.pop_all()  # keep the reservation when the ledger cannot record the exit
         if stopped:
@@ -493,6 +521,7 @@ def main():
         with suppress(OSError):  # a failed release keeps the id unavailable and preserves the child status
             launch.close()
         sandbox_policy.unpin(copies)
+        remove_staged_drain(drain)
         if sandbox is not None:
             sandbox.close()
 

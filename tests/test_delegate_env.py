@@ -6,10 +6,12 @@ import os
 from pathlib import Path
 import select
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 from tests.data_root_fixture import account
@@ -316,11 +318,9 @@ class EndedLineTest(unittest.TestCase):
             self.assertNotIn(leaked, text)  # no command text, output or path
         self.assertEqual(self.run_wrapper('pass'), 125)
         self.assertEqual(self.lines()[-1], ended)
-        self.start_drain.assert_called_once_with(DISPATCH)
+        self.start_drain.assert_called_once_with(DISPATCH, mock.ANY)
 
     def test_slow_noisy_drain_starts_after_ended_and_does_not_hold_up_the_wrapper(self):
-        self.addCleanup(os.chdir, os.getcwd())
-        os.chdir(self.home)  # outside every checkout, so the child could not have written the worker
         popen = subprocess.Popen
         workers = []
         launches = []
@@ -337,10 +337,10 @@ class EndedLineTest(unittest.TestCase):
             self.addCleanup(process.kill)
             return process
 
-        def start_drain(ident):
+        def start_drain(ident, script):
             # Never forward the real drain command, even if its argv changes.
             with mock.patch.object(subprocess, 'Popen', side_effect=launch):
-                self.real_start_drain(ident)
+                return self.real_start_drain(ident, script)
 
         self.start_drain.side_effect = start_drain
         child = ('import os, sys; os.write(1, b"child stdout"); os.write(2, b"child stderr"); sys.exit(7)')
@@ -368,38 +368,59 @@ class EndedLineTest(unittest.TestCase):
         process, = workers
         self.assertIsNone(process.poll())
         (argv, ended, options), = launches
-        self.assertEqual(argv, [sys.executable, '-I',
-                               str(ROOT / 'skills/delegate/scripts/event_drain.py'), DISPATCH])
+        staged = self.ledger.parent / 'state' / Path(argv[2]).parent.name / 'event_drain.py'
+        self.assertEqual(argv, [sys.executable, '-I', str(staged), DISPATCH])
+        self.assertTrue(staged.parent.name.startswith('drain-'))
         self.assertEqual((ended['event'], ended['id'], ended['exit']), ('ended', DISPATCH, 7))
         self.assertTrue(options['start_new_session'])
         self.assertEqual([options[stream] for stream in ('stdin', 'stdout', 'stderr')], [subprocess.DEVNULL] * 3)
         self.assertEqual(set(options['env']), set())
 
-    def test_no_drain_starts_from_a_folder_the_child_could_write(self):
-        # The host would run the worker and its sibling imports with the wrapper's rights: a launch from the checkout
-        # the child worked in, or a worker folder the shared sandbox lets a run write, starts nothing.
-        worker = (ROOT / 'skills/delegate/scripts').resolve()
-        self.addCleanup(os.chdir, os.getcwd())
-        cases = [(ROOT, None), (self.home, {'writable': []})]
-        for cwd, settings in cases:
-            os.chdir(cwd)
-            listed = [worker / 'synthetic-subfolder'] if settings is not None else []
-            with self.subTest(cwd=cwd), mock.patch.object(subprocess, 'Popen') as popen, \
-                    mock.patch.object(delegate_env.sandbox_policy, 'configuration', return_value=settings), \
-                    mock.patch.object(delegate_env.sandbox_policy, 'every_writable', return_value=listed):
-                self.real_start_drain(DISPATCH)
+    def test_the_drain_runs_from_a_private_copy_taken_before_the_child_starts(self):
+        # The host runs the worker and its sibling imports with the wrapper's rights, so the drain runs only from an
+        # owner-only copy made before the child starts: a module the child rewrites afterwards is never executed.
+        source = self.home / 'plugin'
+        source.mkdir()
+        for name in ('event_drain.py', 'data_root.py'):
+            source.joinpath(name).write_bytes((ROOT / 'skills/delegate/scripts' / name).read_bytes())
+        sibling = source / 'ledger.py'
+        sibling.write_text('ORIGINAL = True\n')
+        launches = []
+
+        def start_drain(ident, script):
+            with mock.patch.object(subprocess, 'Popen', side_effect=lambda argv, **options: launches.append(argv)):
+                return self.real_start_drain(ident, script)
+
+        self.start_drain.side_effect = start_drain
+        child = f'import pathlib; pathlib.Path({str(sibling)!r}).write_text("CHANGED = True\\n")'
+        with mock.patch.object(delegate_env, '__file__', str(source / 'delegate_env.py')):
+            self.assertEqual(self.run_wrapper(child), 0)
+        self.assertEqual(sibling.read_text(), 'CHANGED = True\n')
+        (argv,) = launches
+        self.assertEqual((argv[:2], argv[3:]), ([sys.executable, '-I'], [DISPATCH]))
+        copy = Path(argv[2]).parent
+        self.assertEqual(copy.parent, self.ledger.parent / 'state')
+        self.assertTrue(copy.name.startswith('drain-'))
+        self.assertEqual(stat.S_IMODE(copy.stat().st_mode), 0o700)
+        self.assertEqual(sorted(path.name for path in copy.iterdir()), ['data_root.py', 'event_drain.py', 'ledger.py'])
+        self.assertEqual(copy.joinpath('ledger.py').read_text(), 'ORIGINAL = True\n')
+        self.assertEqual({stat.S_IMODE(path.stat().st_mode) for path in copy.iterdir()}, {0o600})
+
+    def test_no_copy_survives_inside_a_folder_the_sandboxed_run_may_write(self):
+        # With the shared sandbox, a copy that the run's actual policy lets it write is dropped: no drain starts.
+        state = self.ledger.parent / 'state'
+        sandbox = types.SimpleNamespace(policy={'filesystem': {'allowWrite': [str(state)]}})
+        with mock.patch.dict(os.environ, self.source, clear=True):
+            self.assertIsNone(delegate_env.stage_event_drain(sandbox))
+            self.assertEqual(list(state.glob('drain-*')), [])
+            with mock.patch.object(subprocess, 'Popen') as popen:
+                self.assertFalse(self.real_start_drain(DISPATCH, None))
                 popen.assert_not_called()
-        with mock.patch.object(subprocess, 'Popen') as popen, \
-                mock.patch.object(delegate_env.sandbox_policy, 'configuration', return_value=None):
-            self.real_start_drain(DISPATCH)
-            popen.assert_called_once()
-        with mock.patch.object(subprocess, 'Popen') as popen, \
-                mock.patch.object(delegate_env.sandbox_policy.git_metadata, 'checkout_dirs',
-                                  side_effect=ValueError('unsafe .git entry')):
-            self.real_start_drain(DISPATCH)
-            popen.assert_not_called()
 
     def test_a_drain_start_failure_preserves_the_child_status_and_output(self):
+        # Independent of the working folder: run from the repository root, the launch is still attempted once.
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(ROOT)
         self.start_drain.side_effect = self.real_start_drain
 
         def child(*args, **options):
@@ -416,6 +437,7 @@ class EndedLineTest(unittest.TestCase):
         spawn.assert_called_once()
         self.assertEqual((out.getvalue(), err.getvalue()), ('child stdout\n', 'child stderr\n'))
         self.assertEqual(self.lines()[-1]['exit'], 7)
+        self.assertEqual(list((self.ledger.parent / 'state').glob('drain-*')), [])  # the unused copy is removed
 
     def test_the_child_gets_a_closed_stdin_even_when_the_callers_stays_open(self):
         # `codex exec` appends piped stdin to its prompt and waits for EOF; an open pipe hung runs for hours.
