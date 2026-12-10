@@ -11,7 +11,7 @@ import settings
 from settings_writer import diagnostic, display, encode, transact
 
 MANUAL = ("reach", "delegate_environment", "review_posting", "reviews", "instruction_check",
-          "heavy_jobs.limits", "heavy_jobs.gate.commands")
+          "heavy_jobs.limits", "heavy_jobs.gate.commands", "heavy_jobs.load_guard")
 
 
 class UsageError(ValueError):
@@ -62,6 +62,10 @@ def main(argv=None):
             elif area == "heavy_jobs.gate.commands":
                 area = "heavy_jobs"
                 edit = lambda old: {**old, "gate": {**old.get("gate", {}), "commands": value}}
+            elif area == "heavy_jobs.load_guard":
+                settings._obj(value, ("limit", "minutes"))
+                area = "heavy_jobs"
+                edit = lambda old: {**old, "load_guard": {**old.get("load_guard", {}), **value}}
         else:
             area = value = None
         if words:

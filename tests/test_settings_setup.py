@@ -249,7 +249,8 @@ class SettingsTransactions(E2aRoot):
         initial = {'limits': {'memory_gb': 6}, 'gate': {'enabled': False},
                    'load_guard': {'enabled': True, 'limit': 18}}
         self.save('set', area='heavy_jobs', value=initial, approvals=['heavy_jobs.load_guard.enabled'])
-        for field, value in [('limits', {'load': 18}), ('gate.commands', [['synthetic', 'work']])]:
+        for field, value in [('limits', {'load': 18}), ('gate.commands', [['synthetic', 'work']]),
+                             ('load_guard', {'minutes': 4})]:
             args = ['set', 'heavy_jobs.' + field, '--value', json.dumps(value)]
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
@@ -259,10 +260,11 @@ class SettingsTransactions(E2aRoot):
         actual = json.loads(self.path.read_bytes())['heavy_jobs']
         self.assertEqual(actual, {'limits': {'memory_gb': 6, 'load': 18},
                                   'gate': {'enabled': False, 'commands': [['synthetic', 'work']]},
-                                  'load_guard': initial['load_guard']})
+                                  'load_guard': {'enabled': True, 'limit': 18, 'minutes': 4}})
         before = self.path.read_bytes()
         for field, value in [('heavy_jobs', {'gate': {'enabled': True}}), ('heavy_jobs.gate.enabled', True),
-                             ('heavy_jobs.limits', {'load': 999}), ('heavy_jobs.gate.commands', [42])]:
+                             ('heavy_jobs.limits', {'load': 999}), ('heavy_jobs.gate.commands', [42]),
+                             ('heavy_jobs.load_guard', {'enabled': True}), ('heavy_jobs.load_guard', {'minutes': 0})]:
             with self.subTest(field=field), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(settings_setup.main(['set', field, '--value', json.dumps(value)]), 1)
         self.assertEqual(self.path.read_bytes(), before)
