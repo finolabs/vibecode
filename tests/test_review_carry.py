@@ -758,6 +758,14 @@ class VerdictTest(unittest.TestCase):
         self.assertTrue(ok, lines)
         self.assertEqual(self.asked, 0)
         routed["r2"] = frozenset({"docs"})
+        # A newer code REWORK whose dispatch finish is not recorded yet stays in the docs decision (code review B1 of
+        # PR 552 round 3): unresolved routing evidence never drops a blocker, it only drops an ineligible approval.
+        rework_code = self.at("code", "REWORK", self.H, cid=14)
+        for current in (records, {}):
+            with self.subTest(code_rework_tied=bool(current)):
+                ok, lines = self.evaluate([docs, rework_code], independent=True,
+                                          families={**families, "reviews": current}, required=frozenset(("docs",)))
+                self.assertFalse(ok, lines)
         # A newer REWORK still stops the carry.
         rework = self.at("docs", "REWORK", self.H, cid=13)
         self.assertFalse(self.evaluate([docs, code, rework], independent=True, families=families,

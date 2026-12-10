@@ -951,9 +951,11 @@ def behind_observation(pr):
 
 
 def code_routed(verdict, families, heads, head, fallback_family=None):
-    """Whether the counted code marker may serve the docs kind under --independent: only when a dispatch that recorded
-    it was routed for code (docs/specs/review-scope.md I6). A marker no dispatch recorded cannot count, so it never
-    hides a docs marker or a carry; an unreadable record is left to the independence check, which refuses it there."""
+    """Whether the counted code marker may serve the docs kind under --independent (docs/specs/review-scope.md I6): a
+    marker whose recording dispatch was not routed for code is known to be ineligible and never does. A marker no
+    dispatch recorded yet is unresolved: its REWORK stays in the docs decision (the newer-REWORK rule,
+    docs/specs/review-carry.md), while its APPROVE, which cannot count, never hides a docs marker or a carry. An
+    unreadable record is left to the independence check, which refuses it there."""
     kinds_of = families.get("kinds_of") if isinstance(families, dict) else None
     if not callable(kinds_of):
         return True
@@ -962,7 +964,9 @@ def code_routed(verdict, families, heads, head, fallback_family=None):
         family = fallback_family or reviewer_family(verdict[3])
         dispatch = tied(at_head(families, named, head), verdict[4] if len(verdict) > 4 else None, family,
                         verdict[3])[0] if family else None
-        return dispatch is not None and routed_for(kinds_of(dispatch), "code")
+        if dispatch is None:
+            return verdict[0] == "REWORK"
+        return routed_for(kinds_of(dispatch), "code")
     except (KeyError, TypeError, ValueError, IndexError):
         return True
 
