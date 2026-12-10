@@ -896,8 +896,11 @@
       blocked.length ? hbars(blocked, "var(--p)") : t("div", "meta", "no blocked run in this period"),
       t("div", "meta", firstLine), line, rounds]);
   }
+  /* Throughput tables go to the Overview's "show the data as tables" disclosure, like every other pane's. */
+  var throughputTables = [];
   function throughputPanel() {
     var block = D.throughput;
+    throughputTables = [];
     if (!block) return null;
     var number = function (n) { return Number(n).toLocaleString(); };
     var seconds = function (n) { return number(n) + " s"; };
@@ -922,10 +925,10 @@
     if (!block.cohorts.length) parts.push(t("p", "meta", "No matching repository, review-kind set and requested-level cohort in both windows."));
     block.cohorts.forEach(function (row) {
       var label = row.repo + " · " + row.kinds.join(" + ") + " · L" + row.level;
-      parts.push(h("details", "", [t("summary", "", label + " · " + row.before.n + " before / " + row.after.n + " after"),
-        tableOf("Measured p50 / p90", ["Measure", "Before", "After"], measures.map(function (m) {
-          return [m[0], stat(row.before[m[1]], row.before.n, m[2]), stat(row.after[m[1]], row.after.n, m[2])];
-        }))]));
+      parts.push(t("p", "meta", label + " · " + row.before.n + " before / " + row.after.n + " after"));
+      throughputTables.push(tableOf("throughput: " + label + " (p50 / p90)", ["measure", "before", "after"], measures.map(function (m) {
+        return [m[0], stat(row.before[m[1]], row.before.n, m[2]), stat(row.after[m[1]], row.after.n, m[2])];
+      })));
     });
     var exclusions = [];
     if (block.unclassified) exclusions.push(block.unclassified + " unknown kind or level");
@@ -950,7 +953,7 @@
       signals.push([kind + " linked splits (p50 / p90)", stat(split.counts, split.eligible, number)],
         [kind + " gate rounds on PRs with splits (p50 / p90)", stat(split.rounds, split.with_splits, number)]);
     });
-    parts.push(h("details", "", [t("summary", "", "Recorded signals and gaps"), tableOf("Merged PR observations", ["Signal", "Observed"], signals)]));
+    throughputTables.push(tableOf("throughput: merged PR observations", ["signal", "observed"], signals));
     return stack(parts);
   }
   function heavyJobsPanel() {
@@ -1352,6 +1355,7 @@
     }).concat([["measured", count(D.quota_spend.measured), ""]], UNMEASURED.map(function (key) {
       return ["unmeasured: " + key.replace(/_/g, " "), count((D.quota_spend.unmeasured || {})[key]), ""];
     }), [["unreadable ledger lines", count(D.quota_spend.unreadable), ""]])), count(D.quota_spend.truncated)));
+  throughputTables.forEach(function (table) { tabs.push(table); });
   if (D.delegation) delegationTables.push(tableOf("delegation", ["agent / model / grade", "runs", "first pass", "quota", "error", "median min", "rework"], D.delegation.map(function (x) { return [x.agent + " / " + x.model + " / " + x.grade, x.runs, pct(x.first_pass), x.quota, x.error, x.median_min, x.rework]; })));
   if (!D.delegation) delegationTables.push(tableOf("delegation", ["status"], [["no data: " + (missing("delegation") || "ledger is empty")]]));
   if (D.away) delegationTables.push(tableOf("away decisions per lease", ["lease start (UTC)", "decisions", "no precedent", "by rung", "advisor / model", "table top p n / min / median / max", "parked", "denied questions", "reversed / reviewed"], D.away.map(function (x) {
