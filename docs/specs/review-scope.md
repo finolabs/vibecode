@@ -233,14 +233,14 @@ Each row changes a rule only while deferred testing is on; with it off, the rule
 | C1 rule 3 | Each story passes its own `checks` and tests before the next | Each story passes its `checks` and lints; its tests run at the ready point |
 | C1 rule 5 | Base merges take `main` | Base merges take the unit's base (the release branch when one is open) |
 | C1 rule 7 | A pull request past `PR size limit` is split by pillar | One spec is one unit; a spec past the limit is split by user story. The release PR is never split; its review follows R2 |
-| Part E, brief budget | `Review test modules` (default 4) per review | 0: reviewers read tests as code and run none; the ready point has already run them |
+| Part E, brief budget | `Review test modules` (default 4) per review | 0 while deferred tests are on: reviewers read tests as code and run none, since the ready point has run them. With them off, part E's budget stands |
 | Part E, scope | The brief lists the changed paths | The brief also lists each changed file's affected consumers, built by script (I7) |
 | Worker mode A3 | An implementation brief ends with one `verify_claim.py` run (`brief_check.py` `rule_8_final_verify`) | A deferred task brief uses A3's existing exemption: `Level: 0` and a "Tests to run" section starting `None. Deferred to the ready point.`, then the test modules it writes. No `brief_check.py` change |
 | Worker mode A3a; `ledger.py:694-712`; `skills/delegate/references/accept.md:3,8` | `ledger.py finish --outcome accepted` needs a passing receipt for the head | New path `--verification deferred`: accepted with verification owed to the unit's ready point; `--accept-unverified` (`ledger.py:732-740`) stays for work with nothing to check. The ready point's green batch closes the unit's deferred dispatches |
 | [CLAUDE.md](../../CLAUDE.md) "Checks before committing" | Run the modules `select_tests.py` lists before committing | Run the lints before committing; the modules run at the ready point |
 | `skills/verify/SKILL.md:17-19` | Targeted tests at checkpoints; a full suite only when the owner asks | A checkpoint is the diff read and the lints. Turning deferred testing on is the owner's standing ask for the release point's full suite |
 | `skills/review-gate/SKILL.md:48-49` | Each runtime fix gets a regression test; verify the fix | The test is written and reviewed; it runs at the ready point and must fail at the base (I5.3) |
-| `merge_check.py:475` `checks()`, call at `:1138-1155`; `skills/review-gate/references/merge-check.md:23,35` | Every hosted check on the head must pass | The checks line accepts the ready point's batch receipt at the head (I4.4), and hosted checks only where hosted CI is on. A unit PR into a release branch is checked the same way |
+| `merge_check.py:475` `checks()`, call at `:1138-1155`; `skills/review-gate/references/merge-check.md:23,35` | Every hosted check on the head must pass | The checks line accepts the ready point's batch receipt at the head (I4.4), and hosted checks only where hosted CI is on. A unit PR into a release branch is checked the same way A present hosted check that fails still blocks whatever `hosted-ci` says; `hosted-ci` decides only whether hosted checks may stand in for the receipt |
 | `merge_check.py:864` `local_receipt()`; `:892` `merge_tree_receipt()` | Local-receipt and merge-tree gates where on | Unchanged where the repository turned them on; the batch receipt is one more local receipt they accept |
 | [CLAUDE.md](../../CLAUDE.md) "Reviews", review carry paragraph | Carry needs hosted checks passed on the final head | Carry needs the test point's receipt, or hosted checks where hosted CI is on, at the final head |
 | `scripts/proof_nudge.py:1-20`; `.claude-plugin/hooks.json:135-157` | One line at the end of a turn that committed a head with no receipt | Silent on a unit's integration or sub-branch while deferred testing is on; it reads the project settings key, recorded in `docs/specs/proof-nudge.md` |
@@ -259,7 +259,7 @@ Evidence: in 0.4.0 the per-module rerun on `dev/v0.4.0` ran 61 modules in 7,698 
 3. **Modules one at a time.** Each module runs as `python3 -m unittest <module>`, the form `run` recognizes, in its own process group, with the allowlisted environment of `run_env.py` and the per-module memory ceiling `run` applies to unit tests.
 4. **A cap per module.** Each module has its own maximum run time: `--max-minutes-each`, else `heavy_jobs.limits.max_minutes` (default 90). A module past its cap is stopped (its result `timeout`) and the batch goes on with the next.
 5. **A cheap recheck between modules.** Before each next module it reads the one-minute load average and the memory pressure once, without the admission window. Over the limits, it waits in place, holding the lock, polling at most once every 15 seconds, until they clear or the wait cap ends; at the cap it stops, marks every remaining module `not-run` and exits 75.
-6. **Output.** The test output goes to a private file under the data root's `state/test-batches/` (folder 0700, file 0600), never to the agent. On stdout it prints one line per module (`<module> passed|failed|timeout|not-run <n>/<m> <seconds>s`) and one summary line. The exit is 0 when every module passed or failed only tests in the baseline, else 1.
+6. **Output.** The test output goes to a private file under the data root's `state/test-batches/` (folder 0700, file 0600), never to the agent. A batch's output is kept for 14 days or the 20 newest batches per repository, whichever is fewer, and the plugin's `purge` removes the folder; `PRIVACY.md` lists it beside the other private state. On stdout it prints one line per module (`<module> passed|failed|timeout|not-run <n>/<m> <seconds>s`) and one summary line. The exit is 0 when every module passed or failed only tests in the baseline, else 1.
 7. **Receipts.** It writes one batch receipt (head, checkout identity, clean before and after, the module list, each module's result and counts, the baseline used, the time), metadata only, as worker mode A4 does for single runs. In worker mode it also appends each module's run to the dispatch's test receipt in A4's format, so `verify_claim.py` can reuse it.
 8. **Metrics.** One `heavy_job` event for the batch with `run_s` and `wait_s` (one admission), plus the optional fields of I9.
 
@@ -287,7 +287,7 @@ The release PR leaves draft when, at one release branch head, the release-point 
 
 A reviewer family reads the diff once and may post each kind it is routed for (code, security, docs) as a separate marker, each its own comment through `post_review.py`, each recorded by its own accepted dispatch as today. Routing still assigns each kind to a family by its role (`review_route.py`); when two kinds route to the same family, one dispatch carries both. UI stays its own pass (`ui-review-gate` needs images). The floor of kinds and every independence rule are unchanged: each marker counts for its own kind only.
 
-Code changes, landing later: `review_route.py` emits one dispatch per family with the list of kinds; `post_review.py` posts several markers from one report, one comment each; `ledger.py finish --review-url` accepts one URL per kind for one dispatch; `merge_check.py` counts each marker as today.
+Code changes, landing later: `review_route.py` emits one dispatch per family with the list of kinds; `post_review.py` posts several markers from one report, one comment each; `ledger.py finish --review-url` needs no change (it already takes up to 8 URLs for one accepted review dispatch, `ledger.py:729`); `merge_check.py` counts each marker as today.
 
 Rule text replacing the sentence in [CLAUDE.md](../../CLAUDE.md) "Reviews", review kinds paragraph (owner decision, 10/12/2026; applied in this pull request):
 
@@ -301,11 +301,11 @@ Rule text replacing the sentence in [CLAUDE.md](../../CLAUDE.md) "Reviews", revi
 
 - **Settings**: two keys in the repository's approved project settings file, `.finolabs/vibecode/settings.json` (the file auto-merge's project scope uses), written only by `project_progress.py settings --set` after a yes:
   - `"deferred-tests"`: `"on"` or `"off"`; absent means on (the default). An unreadable or unapproved file means off, so a failure lands on per-task tests.
-  - `"hosted-ci"`: `"on"` or `"off"`; absent means off.
+  - `"hosted-ci"`: `"on"` or `"off"`; absent means off, and an unreadable or unapproved file also means off.
   Scripts read them through `settings.py`, never `host.md` (owner rule, 10/12/2026: every script-read setting lives in settings.json). User scope has no key (R1).
 - **`setup`**: a project-scope feature `/setup release` (`skills/setup/references/features/release.md`; one row in `skills/setup/references/menu.md`: `release` | project | release branch and test points). It asks neutral questions under [interview.md](../../skills/setup/references/interview.md), each after a preview: keep deferred testing (default) or go back to per-task tests; and, only when the repository already has a CI workflow, use hosted CI as a test point's runner. The `setup` check (`skills/setup/references/check.md`) reports both values.
-- **`help`**: the `setup`, `verify` and `review-gate` help pages and `map.md` describe the test points and `/setup release`.
-- **`update`**: an `upgrades.json` note for 0.4.0 pointing to `/setup release`.
+- **`help`**: the `setup`, `verify` and `review-gate` help pages and `map.md` describe the test points and `/setup release`, each in the pull request that ships the behavior (I10), never before.
+- **`update`**: an `upgrades.json` note pointing to `/setup release`, in the pull request that ships it (I10).
 - **Rule text** for [CLAUDE.md](../../CLAUDE.md) "Reviews", after "One pull request per spec", and for "Checks before committing" (drafts; approved with the package, applied with the code):
 
 > Deferred tests (owner decision, 10/12/2026; design in `docs/specs/review-scope.md` part I): unless the repository's approved project settings record `"deferred-tests": "off"`, tasks and stories run no tests, only `checks`' diff read and the lints; a unit at depth DEEP or with a security trigger keeps its task tests. The coordinator runs the modules `select_tests.py` picks in one `heavy_run.py batch` before the unit's pull request is marked ready; a release that carries two or more units collects them on a release branch `dev/vX.Y.Z` that runs the full suite once in one batch before its release pull request into `main`; a hotfix or external pull request is tested by itself. A run reports only failures outside the base branch's cached baseline, and agents read the failure summary, never raw logs. The runner is local; hosted CI counts only where `/setup release` turned it on (enforcer: `merge_check.py` for the receipt at the head; the rest is agent judgment, advisory).
@@ -320,11 +320,33 @@ Settled by owner decision, 10/12/2026, as recommended:
 | --- | --- | --- |
 | R1 | Where the switch lives | The project settings file only |
 | R2 | How the release PR is reviewed | Coverage: `merge_check.py` gains a release mode for base `main` and head `dev/vX.Y.Z` that requires every non-merge commit in `main..head` to sit in the reviewed range of a merged unit PR with counted reviews of every kind its files need, and blocks on an open deferred dispatch; one docs review of the release record and changelog, plus code and security reviews of any uncovered range |
-| R3 | Which units keep task-layer tests | Depth DEEP or a `security-review-gate` trigger |
+| R3 | Which units keep task-layer tests | Depth DEEP or a `security-review-gate` trigger (advisory, agent judgment: no script checks a brief's depth against its `Level: 0`) |
 | R4 | Pre-existing failures | Recorded with the owner's disposition; one in a module the release touched blocks |
 
 Settled earlier and not reopened: hosted CI on drafts (C1 rule 1; now opt-in, I8), reviewer-fixed blockers (C1 rule 4 and "Independence"), how a brief marks deferred tests (worker mode A3's exemption).
 
-Follow-up, outside this spec: speed up the two slowest modules of the suite, `tests.test_decision_matrix` (264 seconds) and `tests.test_check_references` (178 seconds).
+Follow-up, outside this spec (see I10): speed up the two slowest modules of the suite, `tests.test_decision_matrix` (264 seconds) and `tests.test_check_references` (178 seconds).
 
 Measures for the next release, from the existing usage metrics (`skills/delegate/scripts/fnl_metrics.py:155-195`): review rounds (`merge_gate.rounds`, `merge.review_attempts`), review tokens per pull request (`review.review_tokens` by `pr`), wall time per pull request (the unit's first `task` or `router` event to its `merge`), test time and admission wait (`heavy_job.run_s`, `wait_s`) and merge blocks (`merge_gate.reasons`). Optional new fields, metadata only, through `SCHEMA`, `docs/specs/usage-metrics.md` and `PRIVACY.md`: `point` (`"ready"`, `"release"`, `"own"`) and `modules` (a count) on `heavy_job`. Baseline: the 0.3.x event files and the 0.4.0 figures above (7,698 s wall for 886 s of tests). Compare per merged unit the median wall time, review rounds, review tokens and the ratio of test time to wall time.
+
+### I10. Code pull requests and follow-ups
+
+Part I's code is larger than `PR size limit`, so it lands as units split by user story (I2, C1 rule 7), each one pull request into the release branch with its own tests run once at its ready point. Each carries the help, `check.md`, `map.md` and `upgrades.json` text for what it ships, and nothing describes a unit before it lands.
+
+| Unit | Ships | Depends on |
+| --- | --- | --- |
+| `heavy_run.py batch` (separate branch) | I3, and the heavy-job gate grammar for the `batch ... --` form (`docs/specs/heavy-jobs.md` part D and the fifth exception in [CLAUDE.md](../../CLAUDE.md); code review D4) | none |
+| S1, `/setup release` | `features/release.md`, the menu row, the `deferred-tests` and `hosted-ci` keys in `project_progress.py` (every copy), the `check.md` report, the setup help (its auto-merge line no longer says hosted checks only; code review D3), the `map.md` row and the `upgrades.json` note | none; runs beside S2 |
+| S2, one pass and several kinds | I6 in `review_route.py`, `post_review.py` and `merge_check.py`, the `merge-check.md` lane wording ("with ` lane=yes`"; code review D5) and the review-gate help line | none; runs beside S1 |
+| S3, failure summary and baseline | I4: `test_summary.py`, the cached baseline (`--baseline`), and the retention, `purge` and `PRIVACY.md` lines for `state/test-batches/` | `heavy_run.py batch` |
+| S4, the deferred checks line and the rest | I2's `merge_check.py` checks line (receipt at the head; a failing hosted check always blocks), carry, the proof nudge, the I7 Impact list in `review_brief.py`, and the verify and review-gate help | S1 (keys) and S3 (receipt) |
+
+Order: the batch branch, S1 and S2 now; S3 after the batch merges; S4 last.
+
+Follow-ups from round 1 of this spec's review, each for the unit named:
+
+- **Baseline worktree (code review D6, S3).** I4.1 builds a missing baseline in a clean worktree. S3 names where that worktree lives (under the data root's private state, never inside the repository) and removes it when the baseline is written, keeping no other file.
+- **Routed kinds (security review D3, S2).** Neither the ledger nor `merge_check.py` records which kinds a dispatch was routed for, so a dispatch routed for code could record a security marker. Independence still holds. S2 records the routed kinds per dispatch, or the rule stays advisory and says so.
+- **Hosted annotations (security review D5, S3).** S3 names the exact fixed, read-only forge call that reads failure annotations, with no log download, as the other scoped exceptions do.
+- **Masked baseline failures (security review D6, S4).** A test already red at the base masks a new break in that same test. S4 lists the baseline-masked ids on a unit pull request's checks line, not only at the release point.
+- **Suite speed-up.** `tests.test_decision_matrix` (264 seconds) and `tests.test_check_references` (178 seconds).

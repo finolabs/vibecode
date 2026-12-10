@@ -886,12 +886,6 @@
           "kind": "setup",
           "text": "With local receipts on, a green hosted check rollup no longer replaces a required local receipt: run checks.py run on the head before the merge check. The new merge-tree check (off by default) needs git 2.38 or later.",
           "setup": "/setup verify"
-        },
-        {
-          "id": "0.4.0/deferred-tests",
-          "kind": "setup",
-          "text": "Tasks now run lints only; tests run once per unit before it is marked ready and once on a release branch, through heavy_run.py batch. Run /setup release to keep per-task tests or use hosted CI.",
-          "setup": "/setup release"
         }
       ]
     }

@@ -79,7 +79,6 @@ The skill folders and their purposes match the README.
 | Save which checks a repository runs before a push (read from its CI, `package.json`, `pyproject.toml` or `Makefile`) | `/setup verify` (reads the files, runs nothing, saves after a yes) | |
 | Assign review families, the rework limit or posting setup (the judge is always the small host model) | `/setup roles` | |
 | Let a pull request that passes `merge_check.py` merge without asking you | `/setup auto-merge` (off by default; user scope or this repository, which wins) | |
-| Choose when a repository runs tests: deferred to a unit's ready point and a release branch's full suite (default), or per task; hosted CI as the runner | `/setup release` (project scope) | |
 | Set concurrent-run total and optional family caps, or the assignment matrix | `/setup delegation` | |
 | Read how much quota each agent has left before routing, or stop using one install before its week runs out | `/setup quota` (opt-in, off by default; `--weekly-floor` per install) | |
 | Turn usage metrics, project progress or the running-agent snapshot on or off | `/setup metrics` (each needs its own consent) | |
