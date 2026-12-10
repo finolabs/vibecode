@@ -464,8 +464,17 @@ def authorize(plan, token, approvals):
 
 def transact(operation, *, token=None, approvals=(), root=None, **kwargs):
     root = dr.consent_root() if root is None else root
+    def rebuild(folder):
+        try:
+            return prepare(folder, root, operation, **kwargs)
+        except ValueError as error:
+            if token is not None and str(error) in (
+                    "already converted", "no rollback target", "not converted; offer conversion or preview the legacy change"):
+                raise SettingsWriteError("stale") from None
+            raise
+
     with locked_root(root) as folder:
-        plan = prepare(folder, root, operation, **kwargs)
+        plan = rebuild(folder)
         if token is None:
             return plan
         authorize(plan, token, approvals)
@@ -475,7 +484,7 @@ def transact(operation, *, token=None, approvals=(), root=None, **kwargs):
     # Quota setup and in-flight readings acquire the quota lock first. Rebuild and authorize under both locks.
     import quota_probe
     with quota_probe.state_folder(create=True, writer=True) as state, locked_root(root) as folder:
-        plan = prepare(folder, root, operation, **kwargs)
+        plan = rebuild(folder)
         authorize(plan, token, approvals)
         invalidate(state, plan.old_bindings, plan.new_bindings)
         publish(folder, plan)

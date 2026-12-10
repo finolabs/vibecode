@@ -437,6 +437,22 @@ class SettingsTransactions(E2aRoot):
         self.save('set', area='reviews', value={})
         self.assert_crash_boundaries('rollback', {'target': 'host'}, ['reviews.auto_merge'])
 
+    def test_apply_returns_stale_when_conversion_or_rollback_changes_the_source_state(self):
+        conversion = self.plan('convert')
+        self.save('convert')
+        converted = self.host_path.read_bytes(), self.path.read_bytes()
+        with self.assertRaisesRegex(writer.SettingsWriteError, '^preview stale$'):
+            self.plan('convert', token=conversion.token)
+        self.assertEqual((self.host_path.read_bytes(), self.path.read_bytes()), converted)
+        args = dict(area='reviews', value={'fix_now_cap': 2})
+        change = self.plan('set', **args)
+        self.save('rollback', target='host')
+        restored = self.host_path.read_bytes()
+        with self.assertRaisesRegex(writer.SettingsWriteError, '^preview stale$'):
+            self.plan('set', token=change.token, **args)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.host_path.read_bytes(), restored)
+
     def test_apply_refuses_byte_drift_in_inputs_other_outputs_and_rollback_target(self):
         self.save('convert')
         self.save('set', area='reviews', value={'fix_now_cap': 8})
