@@ -39,7 +39,17 @@ EFFORT = re.compile(rf"`{_W}`|\beffort\b[=: ]*`?{_W}\b|\b{_W}`? effort\b|[/·]\s
                     rf"|\|\s*`?{_W}`?\s*(?=\|)|\bat `?{_W}\b")
 LEVEL = re.compile(r"\b[Ll]evels? [1-5](?:\s*(?:-|–|to|and)\s*[1-5])?\b|\bL[1-5]\b"
                    r"|\b(?:easy|very hard|ultra hard|hard)\b")
-LEVEL_HEADER = re.compile(r"^\|\s*(?:Level|Levels|Grade)\s*\|", re.I)
+LEVEL_HEADER = re.compile(r"^(?:Level|Levels|Grade)$", re.I)
+
+
+def cells(row):
+    """A Markdown table row's cells, without the outer pipes."""
+    return [cell.strip() for cell in row.strip().strip("|").split("|")]
+
+
+def level_column(row):
+    """The index of a header row's level column, wherever it stands, or None."""
+    return next((i for i, cell in enumerate(cells(row)) if LEVEL_HEADER.match(cell)), None)
 
 # Class 3: two or more family or install names joined by then, >, before or an arrow, an ordinal list, or
 # `capability order` followed by names.
@@ -62,24 +72,25 @@ def tracked():
 
 
 def units(lines):
-    """(line number, unit, in a level table, whole line): each table row whole, every other line split into
-    sentences; an ordinal list is read over the whole line, since its numbers end no sentence."""
-    level_table = False
+    """(line number, unit, the level column's index in a level table or None, whole line): each table row whole,
+    every other line split into sentences; an ordinal list is read over the whole line, since its numbers end no
+    sentence."""
+    level_table = None
     for number, line in enumerate(lines, 1):
         stripped = line.strip()
         if stripped.startswith("|"):
-            if LEVEL_HEADER.match(stripped):
-                level_table = True
+            if level_table is None and level_column(stripped) is not None:
+                level_table = level_column(stripped)
                 continue
             yield number, URL.sub("", stripped), level_table, True
             continue
-        level_table = False
+        level_table = None
         text = URL.sub("", line)
         parts = SENTENCE.split(text)
         for index, sentence in enumerate(parts):
-            yield number, sentence, False, False
+            yield number, sentence, None, False
         if len(parts) > 1:
-            yield number, text, False, True
+            yield number, text, None, True
 
 
 def hits_of(lines):
@@ -92,9 +103,11 @@ def hits_of(lines):
             if spans:
                 found.append((number, "model id", unit, spans))
             # In a table with a level column, the level cell itself is the key, never an effort.
-            body = unit if not level_table else "|" + unit.split("|", 2)[2] if unit.count("|") > 2 else unit
+            body = unit
+            if level_table is not None and level_table < len(cells(unit)):
+                body = "| " + " | ".join(c for i, c in enumerate(cells(unit)) if i != level_table) + " |"
             efforts = [m.span() for m in EFFORT.finditer(body)]
-            if efforts and (level_table or LEVEL.search(unit)):
+            if efforts and (level_table is not None or LEVEL.search(unit)):
                 found.append((number, "effort at level", unit, efforts))
         if whole or SENTENCE.search(unit) is None:
             orders = [m.span() for m in ORDER.finditer(unit)]
@@ -283,6 +296,13 @@ class Patterns(unittest.TestCase):
                                                                           "| 4 | high |"])})
         self.assertNotIn("effort at level", {c for _, c, _, _ in hits_of(["| Grade | Budget |", "| --- | --- |",
                                                                              "| medium | 30 minutes |"])})
+        # A level column that is not the first one still makes a level table, and its own cell is the key.
+        self.assertIn("effort at level", {c for _, c, _, _ in hits_of(["| Work | Level | Effort |",
+                                                                          "| --- | --- | --- |",
+                                                                          "| fix | 4 | high |"])})
+        self.assertNotIn("effort at level", {c for _, c, _, _ in hits_of(["| Work | Grade | Budget |",
+                                                                             "| --- | --- | --- |",
+                                                                             "| fix | medium | 30 minutes |"])})
         for line in ("Pass `medium` explicitly.", "high ambiguity at level 4", "a medium task that is hard",
                      'GRADES = ("easy", "medium", "hard")', "Level 3. Pass `medium` later."):
             self.assertNotIn("effort at level", self.classes(line), line)

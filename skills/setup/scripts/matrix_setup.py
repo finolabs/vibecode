@@ -397,6 +397,13 @@ def rules(matrix):
     return lines
 
 
+def json_source(text):
+    """The resolver's source when `decision-matrix.json` is in force (state `matrix`), else None."""
+    raw, refused = dm.read_file()
+    source = dm.source_state(text, raw, today_date(), refused=refused)
+    return source if source.state == 'matrix' else None
+
+
 def show():
     try:
         try:
@@ -406,6 +413,11 @@ def show():
     except (OSError, ValueError, UnicodeError):
         print('unreadable')
         return 3
+    source = json_source(text)
+    if source is not None:
+        # Part E7: the resolver routes from `decision-matrix.json`; the assignment matrix and its roles are not read.
+        print('\n'.join(dm.show_lines(dm.Context(text, source.data, source.state), source)))
+        return 0
     matrix = am.parse(text)
     if matrix.state == 'absent':
         print('The assignment matrix is not set: no review roles, judge host; Agent roles is no longer read, and migrate converts it.')
@@ -566,7 +578,14 @@ def recommend(table=None, works_entries=()):
         result['advice'] = picked['advice']
     ranked = sorted((mt.rank(table, f), f) for f in present if mt.rank(table, f) is not None)
     reviewers = [f for _, f in ranked if f != coordinator]
-    if picked['inventory'] != 'current':
+    try:
+        text = dr.read_data('host.md', CAP).decode('utf-8')
+    except (OSError, ValueError, UnicodeError):
+        text = ''
+    if json_source(text) is not None:
+        result['reason'] = ('decision-matrix.json is in force, so assignment matrix lines and roles would not be read; '
+                            '/setup delegation proposes its cells (matrix_setup.py propose).')
+    elif picked['inventory'] != 'current':
         result['reason'] = 'The list of AI helpers is missing, stale or unreadable; run /setup scan before a recommendation.'
     elif not table:
         result['reason'] = 'The plugin tier table is not available; ask one question per role.'
@@ -1112,7 +1131,7 @@ DRIFT_DAYS = 30
 
 
 def tuple_of(item):
-    return item.get('install'), item.get('model'), item.get('effort')
+    return item.get('install') or item.get('pool'), item.get('model'), item.get('effort')
 
 
 def name_of(item):
@@ -1160,7 +1179,7 @@ def evidence_order(row, items, order, evidence=None):
     """(candidates, evidence line per candidate) by part D2 steps 2 and 4. `order` gives each install's place in
     `installs`; a tie keeps that order (the catalog records no cost class, so cost decides nothing)."""
     evidence = EVIDENCE if evidence is None else evidence
-    place = {id(item): (order.get(item.get('install'), len(order)), n) for n, item in enumerate(items)}
+    place = {id(item): (order.get(tuple_of(item)[0], len(order)), n) for n, item in enumerate(items)}
     by_install = lambda group: sorted(group, key=lambda item: place[id(item)])  # noqa: E731
     bench = cohort_source(row, items, evidence)
     if bench is None:
@@ -1220,22 +1239,26 @@ def ledger_stats(text_today, rows=None):
     return stats
 
 
-def sample(stats, row, levels, item):
-    """[runs, first-pass, completed] of one candidate over the levels of a cell."""
+def sample(stats, row, levels, item, pools=None):
+    """[runs, first-pass, completed] of one candidate over the levels of a cell; a pool's candidate sums its
+    members, since the ledger records the install a dispatch ran on."""
     total = [0, 0, 0]
+    installs = (pools or {}).get(item['pool'], []) if item.get('pool') else [item.get('install')]
     for level in levels:
-        for n, value in enumerate(stats.get((row, level, *tuple_of(item)), (0, 0, 0))):
-            total[n] += value
+        for install in installs:
+            for n, value in enumerate(stats.get((row, level, install, item.get('model'), item.get('effort')),
+                                                (0, 0, 0))):
+                total[n] += value
     return total
 
 
-def ledger_order(row, levels, items, stats):
+def ledger_order(row, levels, items, stats, pools=None):
     """Part D2 step 3 for `implement.*` and `plan`: only when every candidate has the minimum sample (proposal P2),
     tie groups by first-pass rate with the P2 margin, the evidence order kept within each group; else None."""
     rule = EVIDENCE.get('ledger') or {}
     if not LEDGER_ROWS(row) or len(items) < 2:
         return None
-    counts = [sample(stats, row, levels, item) for item in items]
+    counts = [sample(stats, row, levels, item, pools) for item in items]
     if any(runs < rule.get('min_runs', 20) for runs, _, _ in counts):
         return None
     rates = {id(item): 100 * first / runs for item, (runs, first, _) in zip(items, counts)}
@@ -1244,8 +1267,8 @@ def ledger_order(row, levels, items, stats):
     return [item for group in groups for item in sorted(group, key=lambda item: keep[id(item)])]
 
 
-def ledger_note(row, levels, item, stats, best):
-    runs, first, completed = sample(stats, row, levels, item)
+def ledger_note(row, levels, item, stats, best, pools=None):
+    runs, first, completed = sample(stats, row, levels, item, pools)
     if not runs:
         return ''
     rule = EVIDENCE.get('ledger') or {}
@@ -1259,25 +1282,99 @@ def ledger_note(row, levels, item, stats, best):
 def method(ctx, row, level, items, stats, evidence=None):
     """(candidates, {id: evidence line}) for one cell by part D2 steps 2 to 5, before the floor fillers."""
     order = {name: n for n, name in enumerate(ctx.data.get('installs') or {})}
+    pools = ctx.data.get('pools') or {}
+    for pool, members in pools.items():
+        order[pool] = min(order.get(member, len(order)) for member in members)
     ranked, lines = evidence_order(row, items, order, evidence)
-    reordered = ledger_order(row, [level], ranked, stats)
+    reordered = ledger_order(row, [level], ranked, stats, pools)
     if reordered is not None and reordered != ranked:
         ranked = reordered
         for item in ranked:
             lines[id(item)] += '; reordered by the ledger (minimum sample met)'
-    if row.startswith('review.') and ranked and dm.family_of(ranked[0].get('install', '')) == ctx.coordinator:
-        other = next((item for item in ranked if dm.family_of(item.get('install', '')) != ctx.coordinator), None)
+    if row.startswith('review.') and ranked and family_of_item(ctx, ranked[0]) == ctx.coordinator:
+        other = next((item for item in ranked if family_of_item(ctx, item) != ctx.coordinator), None)
         if other is not None:
             ranked.remove(other)
             ranked.insert(0, other)
             lines[id(other)] += "; placed first: a family other than the coordinator's"
     rule = EVIDENCE.get('ledger') or {}
-    done = [sample(stats, row, [level], item) for item in ranked]
+    done = [sample(stats, row, [level], item, pools) for item in ranked]
     sampled = [100 * completed / runs for runs, _, completed in done if runs >= rule.get('min_runs', 20)]
     best = max(sampled) if sampled else None
     for item in ranked:
-        lines[id(item)] += ledger_note(row, [level], item, stats, best)
+        lines[id(item)] += ledger_note(row, [level], item, stats, best, pools)
     return ranked, lines
+
+
+def family_of_item(ctx, item):
+    """The family of an install or of a pool's members (one family per pool, part E2)."""
+    members = (ctx.data.get('pools') or {}).get(item.get('pool'), [None])
+    return dm.family_of(item.get('install') or members[0] or '')
+
+
+def efforts_by_preference(family, reference, cost):
+    """The family's first-pick effort words in the order the cost preference tries them (part D2 step 4: the lower
+    effort is the cheaper): `economical` lowest first, `best` highest first, `balanced` nearest the reference."""
+    words = [w for w in dm.SCALE if w in dm.FAM.get(family, {}).get('words', {}) and w not in ('xhigh', 'max')]
+    if cost == 'economical':
+        return words
+    if cost == 'best':
+        return words[::-1]
+    centre = dm.SCALE.index(reference) if reference in dm.SCALE else dm.SCALE.index('medium')
+    return sorted(words, key=lambda w: (abs(dm.SCALE.index(w) - centre), dm.SCALE.index(w)))
+
+
+def cohort(ctx, row, level, avoid, cost):
+    """Part D2 step 1: every eligible (install or pool, model, effort) of this cell, before any ranking or cap. The
+    resolver's own candidates for the cell come first, so a tie keeps them ahead of an alternative on the same
+    install; a pool stands for its members (part E2)."""
+    pools = ctx.data.get('pools') or {}
+    pooled = {member: pool for pool, members in pools.items() for member in members}
+    columns = []
+    for install in ctx.data.get('installs') or {}:
+        column = pooled.get(install, install)
+        if column not in columns:
+            columns.append(column)
+    phases = dm.configured_phases(ctx, row, level, None, False)
+    seeds = next((c for phase, c, _ in phases if phase == 'run'), phases[-1][1] if phases else [])
+    reference = {}
+    items = []
+
+    def add(column, model, effort):
+        item = {'pool': column, 'model': model, 'effort': effort} if column in pools else \
+            {'install': column, 'model': model, 'effort': effort}
+        members = pools.get(column, [column])
+        if item not in items and dm.family_of(members[0]) not in avoid and any(
+                allowed_tuple(ctx, row, level, member, model, effort) for member in members):
+            items.append(item)
+
+    for cand in seeds:
+        column = cand.pool or pooled.get(cand.install, cand.install)
+        if cand.drop or not column:
+            continue
+        reference.setdefault(column, cand.effort)
+        for effort in efforts_by_preference(dm.family_of(pools.get(column, [column])[0]), cand.effort, cost):
+            add(column, cand.model, effort)
+    for column in columns:
+        family = dm.family_of(pools.get(column, [column])[0])
+        for model in dm.FAM.get(family, {}).get('models', {}):
+            for effort in efforts_by_preference(family, reference.get(column, 'medium'), cost):
+                add(column, model, effort)
+    return items
+
+
+def capped(items, cap):
+    """Part D2 step 6: the ranked list cut to `cap`. The cut keeps one tuple per install or pool first, then one per
+    (install or pool, model), then the other efforts, so one install's variants never crowd out the others; the kept
+    tuples stay in rank order."""
+    kept = []
+    for depth in (1, 2, 3):
+        seen = {tuple_of(item)[:depth] for item in kept}
+        for item in items:
+            if len(kept) < cap and item not in kept and tuple_of(item)[:depth] not in seen:
+                kept.append(item)
+                seen.add(tuple_of(item)[:depth])
+    return [item for item in items if item in kept]
 
 
 def propose(path):
@@ -1293,33 +1390,17 @@ def propose(path):
         raise Refusal('no installs: run /setup scan first')
     ctx = dm.Context(text, data, 'matrix')
     stats = ledger_stats(today_date())
-    step = {'economical': -1, 'balanced': 0, 'best': 1}[prefs.get('cost', 'balanced')]
+    cost = prefs.get('cost', 'balanced')
     rows, evidence, thin, incomparable = {}, [], [], []
     for row in PROPOSED:
         avoid = set(next((v for g, v in prefs.get('avoid', {}).items() if GROUPS[g](row)), []))
         cells = {}
         for level in dm.all_levels(row):
-            phases = dm.configured_phases(ctx, row, level, None, False)
-            cands = next((c for phase, c, _ in phases if phase == 'run'), phases[-1][1] if phases else [])
-            items = []
-            for cand in cands:
-                if cand.drop or not cand.install or dm.family_of(cand.install) in avoid:
-                    continue
-                effort = shift(dm.family_of(cand.install), cand.effort, step)
-                if not allowed_tuple(ctx, row, level, cand.install, cand.model, effort):
-                    effort = cand.effort
-                item = {'install': cand.install, 'model': cand.model, 'effort': effort}
-                if item not in items and allowed_tuple(ctx, row, level, cand.install, cand.model, effort):
-                    items.append(item)
-            items, lines = method(ctx, row, level, items, stats)
-            lines = {tuple_of(item): lines[id(item)] for item in items}  # `fill` copies the candidates
-            items = items[:APPLY_CAP]
-            items, added = fill(ctx, row, level, items)
+            items, lines = method(ctx, row, level, cohort(ctx, row, level, avoid, cost), stats)
+            items = capped(items, APPLY_CAP)
             for item in items:
-                why = 'added to reach the candidate floor' if item in added else lines[tuple_of(item)]
-                evidence.append(f'evidence {row} {level} {name_of(item)}: {why}')
-            loose = [name_of(item) for item in items
-                     if item not in added and lines[tuple_of(item)].startswith('incomparable')]
+                evidence.append(f'evidence {row} {level} {name_of(item)}: {lines[id(item)]}')
+            loose = [name_of(item) for item in items if lines[id(item)].startswith('incomparable')]
             if loose:
                 incomparable.append(f"incomparable {row} {level}: {', '.join(loose)}")
             if len(items) < 2:
@@ -1421,7 +1502,7 @@ def drift_ledger(source, text):
             own = cell.get('run') if isinstance(cell, dict) and 'plan' in cell else cell
             if not isinstance(own, list):
                 continue
-            reordered = ledger_order(row, list(levels), own, stats)
+            reordered = ledger_order(row, list(levels), own, stats, source.data.get('pools'))
             if reordered is not None and reordered != own:
                 found.append((f'{row} {key}', ' > '.join(name_of(item) for item in reordered)))
     with dr.data_folder('state', create=True, private=True) as folder:

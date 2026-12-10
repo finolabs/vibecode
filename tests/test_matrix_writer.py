@@ -502,6 +502,61 @@ class Method(Base):
                         self.assertEqual(sum(line.startswith(prefix) for line in result['evidence']), 1, prefix)
         self.assertTrue(any('(independent-measurement, read ' in line for line in result['evidence']))
 
+    def propose_rows(self, prefs):
+        code, out, err = self.cli('propose', '--prefs', self.cells(prefs, 'prefs.json'))
+        self.assertEqual(code, 0, err)
+        return json.loads(out)
+
+    def pooled(self):
+        """A confirmed file whose two Codex installs share one pool."""
+        self.set_host(BARE)
+        pool = {'pool': 'codex-accounts', 'model': 'gpt-6.2-sol', 'effort': 'medium'}
+        fix = [C('claude', 'claude-sonnet-5-5', 'medium'), pool]
+        cells = {'installs': {'claude': {'levels': [1, 5]}, 'codex': {'levels': [1, 5]},
+                              'codexalt': {'levels': [1, 5]}},
+                 'pools': {'codex-accounts': ['codex', 'codexalt']},
+                 'rows': {'implement.fix': {'1-4': fix, '5': {'plan': True, 'run': fix}}}}
+        _, token = self.preview(cells)
+        self.assertEqual(self.cli('apply', '--cells', self.cells(cells), '--yes', token)[0], 0)
+
+    def test_a_catalog_alternative_outranks_the_defaults(self):
+        """Part D2 step 1: the cohort is every eligible tuple, ranked before the cap, never the defaults padded."""
+        self.set_host(BARE)
+        result = self.propose_rows({'cost': 'balanced'})
+        level2 = result['cells']['rows']['implement.fix']['2']
+        # The shipped evidence ranks Astra and Opus above every level-2 default model (Sonnet, Sol, Hydrogen).
+        self.assertEqual({c['model'] for c in level2[:2]}, {'gpt-6.2-astra', 'claude-opus-5-5'})
+        self.assertEqual(len({(c['install'], c['model']) for c in level2[:2]}), 2)
+
+    def test_a_pool_only_cohort_is_proposed(self):
+        self.pooled()
+        result = self.propose_rows({'cost': 'balanced', 'pool': True, 'avoid': {'implementation': ['claude']}})
+        level2 = result['cells']['rows']['implement.fix']['2']
+        self.assertTrue(level2)
+        self.assertTrue(all(c.get('pool') == 'codex-accounts' and 'install' not in c for c in level2), level2)
+        self.assertTrue(any(line.startswith('evidence implement.fix 2 codex-accounts ')
+                            for line in result['evidence']))
+
+    def test_drift_ledger_offers_a_pooled_cell(self):
+        """Ledger samples are keyed by the dispatched install; a pool's candidate sums its members."""
+        self.pooled()
+        lines, n = [], 0
+        for install, model, first, total in (('claude', 'claude-sonnet-5-5', 10, 20), ('codex', 'gpt-6.2-sol', 10, 10),
+                                             ('codexalt', 'gpt-6.2-sol', 10, 10)):
+            for i in range(total):
+                n += 1
+                lines.append({'event': 'start', 'id': f'd{n}', 'ts': '2026-12-01T10:00:00+00:00',
+                              'row': 'implement.fix', 'level': 2, 'agent': install, 'model': model,
+                              'effort': 'medium'})
+                lines.append({'event': 'finish', 'id': f'd{n}', 'ts': '2026-12-01T11:00:00+00:00',
+                              'outcome': 'accepted', 'rework_rounds': 0 if i < first else 1})
+        path = self.root / 'ledger.jsonl'
+        path.write_text(''.join(json.dumps(line) + '\n' for line in lines))
+        path.chmod(0o600)
+        self.assertIn('drift ledger implement.fix 1-4: the ledger now meets the minimum sample; recommended order '
+                      'codex-accounts gpt-6.2-sol medium > claude claude-sonnet-5-5 medium',
+                      self.cli('drift', '--ledger')[1])
+
     def test_drift_ledger_offers_a_cell_once_per_30_days(self):
         self.set_host(BARE)
         fix = [C('claude', 'claude-sonnet-5-5', 'medium'), C('codex', 'gpt-6.2-sol', 'medium')]
@@ -609,6 +664,31 @@ class DoctorAndUpgrade(Base):
         self.assertIn('this repository: project override invalid: forbidden row', row['reason'])
         self.assertEqual(grid[0], 'project override invalid: forbidden row')
         self.assertIn('| review.docs | 3 | codex gpt-6.2-sol medium > claude claude-opus-5-5 medium |', grid)
+
+    def test_an_approved_project_override_reaches_doctor_and_the_resolver(self):
+        """Decision B24 / Q1 end to end: a real approved settings file, no mock of the approval or the check."""
+        import subprocess
+        import project_store as store
+        fix = [C('claude', 'claude-opus-5-5', 'medium'), C('codex', 'gpt-6.2-sol', 'medium')]
+        cells = {'rows': {'implement.fix': {'1-4': fix, '5': {'plan': True, 'run': fix}}}}
+        self.set_host(BARE)
+        _, token = self.preview(cells)
+        self.assertEqual(self.cli('apply', '--cells', self.cells(cells), '--yes', token)[0], 0)
+        repo = Path(os.path.realpath(self.temp.name)) / 'repo'
+        repo.mkdir()
+        subprocess.run(['git', 'init', '-q', str(repo)], check=True, capture_output=True, stdin=subprocess.DEVNULL)
+        store.write_setting(repo, 'decision-matrix', {'rows': {'implement.fix': {'1-4': list(reversed(fix))}}})
+        self.assertEqual(store.settings_state(repo)[0], 'approved')
+        row = self.row(repo)
+        self.assertEqual(row['status'], 'ok')
+        self.assertIn('this repository: project override in force', row['reason'])
+        self.assertIn('| implement.fix | 2 | codex gpt-6.2-sol medium > claude claude-opus-5-5 medium |',
+                      self.checkup.decision_matrix_grid(repo))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.dm.main(['resolve', '--row', 'implement.fix', '--level', '2', '--repo', str(repo)])
+        first = [line for line in out.getvalue().splitlines() if line.startswith(('claude ', 'codex '))][0]
+        self.assertTrue(first.startswith('codex gpt-6.2-sol '), out.getvalue())
 
 
 if __name__ == '__main__':
