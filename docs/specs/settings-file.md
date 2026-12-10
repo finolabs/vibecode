@@ -315,6 +315,8 @@ These texts name "the canonical host config", a `host.md` section or a line form
 | Reviews, "Same-family security fallback" | "the canonical host config records `- Same-family security fallback: yes (YYYY-MM-DD)` under `## Reviews`"; "every install the canonical quota config records" | Name `reviews.same_family_security_fallback` and the `quota_probe` area |
 | Reviews, "Auto-merge" | "`- Auto-merge: on (YYYY-MM-DD)` under `## Reviews` of the canonical host config" | Name `reviews.auto_merge` |
 
+Owner approval: the wording was approved verbatim on 08/12/2026; pull request 3 applies it. After the security review, the two amendments (the E6 coinciding path and the descriptor check) were also approved verbatim on 08/12/2026.
+
 The data-root bullet ("The plugin's own data and config live under the data root ... which only `setup` changes") already covers the new file and does not change.
 
 ### 9.2 `PRIVACY.md` sections
