@@ -45,8 +45,8 @@ shows whether the lock is held and by whom, or "owner unknown", the light slots 
 left running have ended; nothing needs removing by hand, and a killed wrapper does not leave a lock to repair. The command inherits only read-only lock descriptors; after a killed wrapper, they and its holder record keep later starts waiting while the command's process group lives. Detached
 Docker launches (the short and long detach flags) are refused; wrap a foreground script that starts, tests and tears down.
 The wrapper also refuses recognizable artificial load with exit 2. The limits
-come from `## Heavy jobs` in the host config (`Load limit`, `Memory minimum GB`, `Unit test memory minimum GB`, `Unit test memory ceiling GB`, `Memory window seconds`, `Swap-out limit
-MB per second`, `Wait cap minutes`, `Max job minutes`). The enforcer is the script for commands run through it; using it
+come from `heavy_jobs.limits` in the machine settings, `settings.json` (`load`, `memory_gb`, `unit_test_memory_gb`, `unit_test_ceiling_gb`, `memory_window_seconds`,
+`swapout_mb_per_second`, `wait_minutes`, `max_minutes`, `light_slots`, `light_load`; on an unconverted install the same rows under `## Heavy jobs` in the host config). The enforcer is the script for commands run through it; using it
 is advisory (agent judgment). The unit-test form and its limits are in [heavy-jobs.md](heavy-jobs.md).
 
 ## Handover after an interrupted run

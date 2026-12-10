@@ -19,7 +19,6 @@ REFUSALS = [
     ("conversion", "heavy_fenced", "heavy_jobs ambiguous"),
     ("conversion", "heavy_span", "heavy_jobs ambiguous"),
     ("conversion", "heavy_prose", "heavy_jobs ambiguous"),
-    ("legacy", "heavy_unit_test_memory", "heavy_jobs ambiguous"),
     ("legacy", "nudge_bands_reversed", "compaction_stop rejected"),
     ("legacy", "nudge_bands_duplicate", "compaction_stop rejected"),
     ("conversion", "posting_views", "review_posting views"),
@@ -246,7 +245,8 @@ class Conversion(legacy.TemporaryRoot):
                     path.unlink()
         expected = {"template", "progress_on", "progress_absent_line", "prose_only", "fix_now_1001",
                     "heavy_commands_65", "afk_retired", "afk_defaults", "quota_inventory", "sandbox",
-                    "delegate_valid", "delegate_legacy_state", "nudge_bands"}
+                    "delegate_valid", "delegate_legacy_state", "nudge_bands", "heavy_unit_test_memory",
+                    "limits_low_bounds", "limits_high_bounds", "limits_outside", "limits_absent"}
         self.assertEqual(expected - converted, set())
 
     def assert_matrix_views(self, original, converted, snap):
