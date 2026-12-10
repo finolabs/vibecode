@@ -424,6 +424,19 @@ def decision_matrix_evidence(status, text, root=None):
     return item("decision matrix", status, reason + "; grid: checkup.py --grid")
 
 
+def review_gap_rows(status, text):
+    import decision_matrix as dm
+    if status != "ok":
+        return []
+    source = dm.load_source(text)
+    if source.state not in ("matrix", "legacy", "legacy-newer") or not dm.config.matrix_agents(text, source):
+        return []
+    if not dm.config.review_families(text, source):
+        return [item("review level gaps", "unverified", "no present review family")]
+    gaps = dm.review_gaps(text, source, dm.quota_lines(text), dm.quota_probe.configured_labels(), dm.ledger_counts)
+    return [item("review level gaps", "ok", "single-author preview: " + (" | ".join(gaps) or "no gaps"))]
+
+
 def repository_of(root):
     """The repository root that holds the working folder, or None outside a repository."""
     return root if os.path.lexists(root / ".git") else None
@@ -1539,6 +1552,7 @@ def collect(payload=False):
             item("data root", data_source, str(data_path)), host_config, inventory, quota,
             *legacy_evidence(config_status, config_text),
             *[row for row in [decision_matrix_evidence(matrix_status, matrix_text, repository_of(root))] if row],
+            *review_gap_rows(matrix_status, matrix_text),
             *sandbox_rows, *compaction_evidence(claude_home, root),
             *other_claude_homes(home, claude_home),
             *claude_plugin_enablement(home, claude_home),
@@ -1582,8 +1596,8 @@ def main():
             limits = limit_lines(result["limits"]) if "limits" in result else []
             for line in limits:
                 print(line)
-            dispatch_rows = sum(row["check"] == "claude dispatch rules" for row in result["setup"])
-            instruction_budget = 12 - len(limits) - dispatch_rows
+            extra_rows = sum(row["check"] in {"claude dispatch rules", "review level gaps"} for row in result["setup"])
+            instruction_budget = 12 - len(limits) - extra_rows
             for line in instruction_lines(result["instructions"], instruction_budget) if "instructions" in result else []:
                 print(line)
     except (OSError, UnicodeError):

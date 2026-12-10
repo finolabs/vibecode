@@ -810,6 +810,30 @@ class OutAtDispatch(unittest.TestCase):
 class Families(unittest.TestCase):
     """Part E8 fields on resolved candidates."""
 
+    def test_review_uses_configured_quota_labels_before_dropping_a_matrix_cell(self):
+        data = base()
+        own = [C("claude", "claude-opus-5-5", "medium")]
+        data["rows"]["review.code"] = {"1-2": own, "3": [C("antigravity", "gemini-4-neon", "medium")], "4-5": own}
+        for labels, donor in (({"default"}, None), ({"default", "alt"}, "antigravity")):
+            ctx, source = ctx_of(data, authors={"claude": None}, configured={"antigravity": labels},
+                                 lines=[reading("antigravity", "default", five=0, pool="gemini")])
+            cell = dm.independent_review(ctx, source, "review.code", 2)
+            self.assertEqual(cell.entry.install if cell else None, donor)
+
+    def test_borrowed_review_uses_only_independent_models_in_the_matrix_row(self):
+        data = base()
+        own = [C("claude", "claude-opus-5-5", "medium")]
+        data["rows"]["review.code"] = {"1-2": own, "3": [C("antigravity", "claude-opus-5-5", "medium")],
+                                      "4": [C("codexalt", "gpt-6.2-sol", "high")], "5": own}
+        for lines, expected in (([], ("codexalt", "gpt-6.2-sol", "high")), ([reading("codex", "alt", five=0)], None)):
+            with self.subTest(depleted=bool(lines)):
+                ctx, source = ctx_of(data, authors={"claude": None}, lines=lines)
+                self.assertEqual(source.state, "matrix")
+                cell = dm.independent_review(ctx, source, "review.code", 2)
+                self.assertEqual(cell.entry.tuple() if cell else None, expected)
+                if cell:
+                    self.assertEqual((cell.requested, cell.selected), (2, 4))
+
     def test_fields_and_review_independence(self):
         data = json.loads(EXAMPLE.read_text())
         lines = answer(data, "review.code", 3, authors={"claude": "claude-opus-5-5"})

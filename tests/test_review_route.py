@@ -362,7 +362,7 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(route.blocked_families([low], now, both), set())
         self.assertEqual(route.blocked_families([low, stale], now, both), set())
 
-    def test_a_level_with_no_eligible_codex_install_blocks_codex(self):
+    def test_band_gap_borrows_codex_without_changing_quota_evidence(self):
         now = qp.now()
         healthy = (f"Quota codex/default: measured {qp.stamp(now)}; codex weekly: 80% remaining, "
                    f"resets {qp.stamp(now + timedelta(days=1))}")
@@ -370,8 +370,50 @@ class RouteTest(unittest.TestCase):
                          "- claude: levels 1-5\n- codex: levels 1-2; roles code-review\n")
         self.assertNotIn("codex", route.review_blocked(text, [healthy], "code-review", level=2, current=now))
         self.assertIn("codex", route.review_blocked(text, [healthy], "code-review", level=4, current=now))
-        # The family selection and the follow-up picker agree: no Codex row survives at level 4 either.
-        self.assertEqual(route.route("claude", text, [healthy], kinds=("code",), level=4)[0][0] != "codex", True)
+        row, = route.route("claude", text, [healthy], kinds=("code",), level=4)
+        self.assertEqual(row[:3], ("codex", "headless", "independence-level-band"))
+        self.assertIn("selected-level=2", row)
+
+    def test_missing_quota_for_an_unreachable_alternative_is_no_same_family_evidence(self):
+        from tests.decision_matrix_fixture import host as machine_host, reading
+        text = machine_host(["claude: levels 1-5; roles code-review", "codexalt: levels 3-4"], blocked=("codex",))
+        with self.assertRaises(route.NoFallbackFamily):
+            route.route("claude", text, [], kinds=("code",), level=2)
+        depleted = [reading("codex", "alt", five=0)]
+        row, = route.route("claude", text, depleted, kinds=("code",), level=2)
+        self.assertEqual(row, ("claude", "agent", "same-family"))
+        absent = machine_host(["claude: levels 1-5; roles code-review", "codexalt: levels 3-4"], present=("claude",))
+        with self.assertRaises(route.NoFallbackFamily):
+            route.route("claude", absent, [], kinds=("code",), level=2)
+
+    def test_a_requested_docs_or_ui_review_borrows_the_effective_code_row(self):
+        from tests.decision_matrix_fixture import host as machine_host
+        text = machine_host(["claude: levels 1-5; roles code-review, docs-review, ui-review", "codexalt: levels 3-3"])
+        for kind in ("docs", "ui"):
+            pick, = route.resolve_reviews("claude", text, [], kinds=(kind,), level=2)
+            self.assertEqual((pick.kind, pick.effective, pick.run.agent, pick.selected), (kind, "code", "codexalt", 3))
+
+    def test_no_matrix_preserves_capability_and_same_family_routes_without_borrowing(self):
+        for present, authors, expected in ((("claude", "codex"), ["claude"], ("codex", "capability")),
+                                          (("claude",), ["claude"], ("claude", "same-family")),
+                                          (("claude", "codex", "antigravity"), ["claude", "codex"],
+                                           ("antigravity", "capability"))):
+            with self.subTest(present=present):
+                pick, = route.resolve_reviews(authors, host(present), [], kinds=("code",), level=2)
+                self.assertEqual((pick.family, pick.reason), expected)
+                self.assertEqual((pick.level, pick.selected, pick.borrowed, pick.cell), (2, 2, False, None))
+
+    def test_rejected_matrix_preserves_an_in_level_route_without_authorizing_a_fallback(self):
+        from tests.decision_matrix_fixture import host as machine_host
+        for band in ("2-2", "3-3"):
+            text = machine_host(["claude: levels 1-5; roles code-review", f"codexalt: levels {band}"])
+            source = route.dm.source_state(text, b"{")
+            if band == "2-2":
+                pick, = route.resolve_reviews("claude", text, [], kinds=("code",), level=2, source=source)
+                self.assertEqual((pick.family, pick.selected), ("codex", 2))
+            else:
+                with self.assertRaises(route.NoFallbackFamily):
+                    route.resolve_reviews("claude", text, [], kinds=("code",), level=2, source=source)
 
     def test_codex_review_availability_follows_its_matrix_installs(self):
         now = qp.now()
@@ -695,6 +737,15 @@ class HigherModelRouteTest(unittest.TestCase):
         self.assertEqual(rows("; model gemini-4-neon-high"), one)
         self.assertEqual(rows("; model gemini-4-neon"), one)  # the table gives the effort, so one pin is one run
         self.assertEqual(rows(""), one)
+
+    def test_borrowed_reviews_keep_distinct_pins_even_when_their_efforts_match(self):
+        text = host(("claude", "antigravity")) + self.matrix(
+            "claude: levels 1-5", "antigravity: levels 4-4; models gemini-4-neon-high for code-review | "
+            "gemini-4-neon-xhigh for security-review; roles code-review, security-review")
+        code, security = self.pick(text, level=3)
+        self.assertEqual(code[2], security[2])
+        self.assertEqual(code[2], "independence-level-band")
+        self.assertEqual(code[3:8], security[3:8])
 
     def test_the_router_names_the_run_the_picker_prints(self):
         """F1: whatever the pin, the family's run is the first line the picker prints for it."""

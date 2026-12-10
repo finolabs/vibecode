@@ -816,6 +816,16 @@ class CheckupTest(unittest.TestCase):
         self.assertEqual(row["status"], "missing")
         self.assertIn("assignments: matrix without consent; roles and judge unset", row["reason"])
 
+    def test_doctor_previews_the_borrowed_review_without_writing(self):
+        from tests.decision_matrix_fixture import host
+        config = self.home / ".finolabs/vibecode/host.md"
+        self.write(config, host(["claude: levels 1-5; roles code-review", "codexalt: levels 3-3"]))
+        row, = [row for row in self.data()["setup"] if row["check"] == "review level gaps"]
+        self.assertIn("author=claude code/docs/ui L2 -> L3 codexalt gpt-6.2-sol effort=medium", row["reason"])
+        self.assertNotIn("code/docs/ui L3 -> L3", row["reason"])
+        self.write(config, "## Assignment matrix\n- broken row\n")
+        self.assertNotIn("review level gaps", [row["check"] for row in self.data()["setup"]])
+
     def test_a_decision_matrix_in_force_replaces_the_legacy_roles(self):
         """Part E7: with `decision-matrix.json` in force, doctor never reports the legacy roles as effective."""
         from tests.decision_matrix_fixture import machine, reach
