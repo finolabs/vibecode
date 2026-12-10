@@ -108,7 +108,9 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   on the holder record, written right after the command starts: a light run whose slot records a live process group
   of a stopped wrapper takes another slot; a light run waits while the main lock records such a heavy group; and a
   heavy run waits while the main lock or any slot file records one. The intent lock works
-  without metrics consent; the queue tickets stay a metrics count only.
+  without metrics consent; the queue tickets stay a metrics count only. When a slot or intent file's location is
+  refused (a link, a foreign owner), a light run waits for the main lock alone, one at a time as before light slots.
+  The shared sandbox allows every lock file (owner, 2026-12-10), so a wrapped run is not such a case.
 - Detached work: `run` refuses a command that asks for detached work: `-d` or `--detach` as an option of `up` or `run`
   in any Compose spelling (`docker compose`, `docker-compose`) or of `docker run` and `docker container run`; exit 64
   with a fixed message that tells the caller to wrap a foreground script that starts, tests and tears down.

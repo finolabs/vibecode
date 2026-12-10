@@ -287,8 +287,14 @@ class SharedSandboxTest(SandboxFixture):
                          ([], False, True))
         common, codex = self.main / '.git', self.home / '.codex'
         temporary, = [path for path in files['allowWrite'] if Path(path).parent == self.base and Path(path).name.startswith('fnl-run-')]
+        locks = [self.root / name for name in ('heavy.lock', 'heavy-intent.lock', 'light-1.lock', 'light-2.lock',
+                                               'light-3.lock', 'light-4.lock', 'light-5.lock', 'light-6.lock')]
+        # Each lock file is writable on its own; the fixed folder that holds them never is.
+        self.assertEqual([path for path in files['allowWrite'] if Path(path).parent == self.root
+                          and Path(path).name.endswith('.lock')], list(map(str, locks)))
+        self.assertNotIn(str(self.root), files['allowWrite'])
         self.assertEqual(set(files['allowWrite']) - {temporary}, set(map(str, (
-            self.worktree, common, self.root / 'logs', self.root / 'state/review-posting', self.root / 'heavy.lock',
+            self.worktree, common, self.root / 'logs', self.root / 'state/review-posting', *locks,
             codex / 'sessions', codex / 'archived_sessions', codex / 'thread-writer-locks', codex / 'log', codex / 'cache',
             codex / 'installation_id', extra))))
         own = common / 'worktrees/task'
