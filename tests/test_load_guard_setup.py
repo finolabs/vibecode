@@ -37,7 +37,7 @@ class LoadGuardSetupTest(unittest.TestCase):
         self.assertEqual(self.host.read_bytes(), before)
         self.assertNotEqual(self.setup('--on').returncode, 0)
         self.assertEqual(self.host.read_bytes(), before)
-        self.assertEqual(self.setup('--on', '--yes').returncode, 0)
+        self.assertEqual(self.setup('--on', '--yes', '--token', preview.stdout.split('Token: ')[1].strip()).returncode, 0)
         enabled = before.replace(b'\r\n- Load guard minutes', b'\r\n- Load guard: on\r\n- Load guard minutes', 1)
         self.assertEqual(self.host.read_bytes(), enabled)
 
@@ -45,7 +45,7 @@ class LoadGuardSetupTest(unittest.TestCase):
         self.assertEqual(removal.returncode, 0, removal.stderr)
         self.assertIn('- - Load guard: on', removal.stdout)
         self.assertEqual(self.host.read_bytes(), enabled)
-        self.assertEqual(self.setup('--remove', '--yes').returncode, 0)
+        self.assertEqual(self.setup('--remove', '--yes', '--token', removal.stdout.split('Token: ')[1].strip()).returncode, 0)
         self.assertEqual(self.host.read_bytes(), before)
         backups = sorted(self.host.parent.glob('host.md.bak-*'))
         self.assertEqual([backup.read_bytes() for backup in backups], [before, enabled])
@@ -61,8 +61,11 @@ class LoadGuardSetupTest(unittest.TestCase):
             self.assertEqual(reading(), ((33.5, 150.0), None))
 
     def test_adds_missing_section_only_on_confirmed_enable(self):
-        self.assertEqual(self.setup('--on', '--dry-run').returncode, 0)
-        self.assertEqual(self.setup('--remove', '--yes').returncode, 0)
+        preview = self.setup('--on', '--dry-run')
+        removal = self.setup('--remove', '--dry-run')
+        self.assertEqual(preview.returncode, 0)
+        self.assertEqual(removal.returncode, 0)
+        self.assertEqual(self.setup('--remove', '--yes', '--token', removal.stdout.split('Token: ')[1].strip()).returncode, 0)
         self.assertFalse(self.host.parent.exists())
-        self.assertEqual(self.setup('--on', '--yes').returncode, 0)
+        self.assertEqual(self.setup('--on', '--yes', '--token', preview.stdout.split('Token: ')[1].strip()).returncode, 0)
         self.assertEqual(self.host.read_bytes(), b'## Heavy jobs\n\n- Load guard: on\n')
