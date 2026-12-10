@@ -609,31 +609,12 @@ def independent_families(pr, kinds=("code", "security"), carry=None):
         return None
 
 
-def dispatch_evidence(start, finish):
-    """(evidence family, evidence model or None) of one review dispatch (decision-matrix.md part E8). A finish that
-    recorded them (`ledger.py finish`, from `--actual-model`) is read as written. An older finish observed no model: its
-    evidence model is unknown, and its family is the transport's own only on a program the catalog marks single-family
-    (a non-gateway Claude or Codex program, never a host subagent), else `unknown`."""
-    import decision_matrix as dm
-    family, model = finish.get("evidence_family"), finish.get("evidence_model")
-    if family is None and model is None:
-        agent = start.get("agent")
-        install = start.get("install") or {"claude-session": "claude", "subagent": "claude"}.get(agent, agent)
-        quota = dm.family_of(install) if isinstance(install, str) else None
-        single = (start.get("gateway") is not True and agent != "subagent"
-                  and dm.FAM.get(quota, {}).get("single_family") is True)
-        family, model = (quota if single else "unknown"), "unknown"
-    if not isinstance(family, str) or not isinstance(model, str):
-        raise ValueError("corrupt ledger")
-    if family not in dm.FAM:
-        family = "unknown"
-    return family, None if model == "unknown" else model
-
-
 def evidence_reviews(reviews, records):
     """`review_route.posted_reviews`, keyed by each dispatch's evidence family and carrying its evidence model instead
-    of the requested one (part E8): a review whose evidence family is `unknown` never matches a `Reviewer: <family>`
-    marker, so it never counts as independent or as a higher model."""
+    of the requested one (part E8, `review_route.dispatch_evidence`: derived from the observed model and the start,
+    never from the stored evidence fields alone): a review whose evidence family is `unknown` never matches a
+    `Reviewer: <family>` marker, so it never counts as independent or as a higher model."""
+    import review_route
     starts = {r.get("id"): r for r in records if r.get("event") == "start"}
     finishes = {r.get("id"): r for r in records if r.get("event") == "finish"}
     keyed = {}
@@ -641,7 +622,7 @@ def evidence_reviews(reviews, records):
         start, finish = starts.get(dispatch), finishes.get(dispatch)
         if start is None or finish is None:
             raise ValueError("corrupt ledger")
-        family, model = dispatch_evidence(start, finish)
+        family, model = review_route.dispatch_evidence(start, finish)
         keyed[(comment, family)] = (model, dispatch)
     return keyed
 
@@ -659,7 +640,7 @@ def reviewer_family(second):
     return match[1] if match else None
 
 
-def out_families(evidence, text=None, kinds=("code", "security")):
+def out_families(evidence, text=None, kinds=("code", "security"), source=None):
     """Families shown out for every review kind in `kinds` at every level by live evidence (`quota_probe.live_out`
     over a `quota_probe.live_evidence` snapshot; routing-resolver.md decision 12): a live rate-limit marker, or a
     successful reading of every install the config records, taken within 15 minutes, with a pool the review would
@@ -677,7 +658,7 @@ def out_families(evidence, text=None, kinds=("code", "security")):
     # be shown out, on every pool its models spend: a depleted default never stands in for an extra install
     # (`codex<suffix>`, `claude<suffix>`) that has no live reading. A family with no potential candidate is judged as
     # a whole.
-    source = dm.load_source(text or "")
+    source = source or dm.load_source(text or "")  # the caller's snapshot, so the family set and quota agree
     if source.state in ("invalid", "unsupported") and "## Assignment matrix" not in (text or ""):
         return set()  # no route: nothing is shown out
     ctx = dm.Context(text or "", source.data, source.state)
@@ -729,12 +710,18 @@ def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("
             return False, f"{family} is not one of the pull request author's families"
         if leased:
             return open_fallback(family, verdicts_found, kinds, families)
-        # Only a family routing could pick for review counts (`review_config.review_families`, as `review_route` uses).
-        present = set(review_config.review_families(review_config.host_text()))
+        # Only a family routing could pick for review counts (`review_config.review_families`, as `review_route` uses),
+        # read from the one resolver source the quota evidence below reads too (part E7); no route grants nothing.
+        import decision_matrix as dm
+        text = review_config.host_text()
+        source = dm.load_source(text)
+        if source.state in ("invalid", "unsupported") and not source.legacy:
+            return False, "the decision matrix gives no route"
+        present = set(review_config.review_families(text, source))
         if family not in present:
             return False, f"{family} is not a present family"
         others = present - set(families["authors"])
-        out = out_families(quota_probe.live_evidence(), text=review_config.host_text(), kinds=tuple(kinds))
+        out = out_families(quota_probe.live_evidence(), text=text, kinds=tuple(kinds), source=source)
         reachable = sorted(others - out)
         if reachable:
             return False, f"no evidence that {', '.join(reachable)} is out"

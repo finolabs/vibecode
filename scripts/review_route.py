@@ -387,9 +387,71 @@ def bound_heads(records):
     return {oid: {family for family, _ in found} for oid, found in bound.items()}, doubtful
 
 
+# docs/specs/decision-matrix.md part E9: the bounded id type of every evidence surface, and a gateway id's opaque key.
+EVIDENCE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}")
+# The install a ledger agent word spends when the start names no `install`.
+AGENT_INSTALL = {"claude": "claude", "claude-session": "claude", "subagent": "claude", "codex": "codex",
+                 "antigravity": "antigravity", "zcode": "zcode"}
+
+
+def dispatch_evidence(start, finish):
+    """(evidence family, evidence model or None) of one dispatch (docs/specs/decision-matrix.md part E8), derived at
+    read time from the trusted start and the model the finish observed (`actual_model`), never from the requested
+    model and never from the stored evidence fields alone. An observed model is the evidence: its catalog family, or
+    `unknown` for a gateway, an opaque key or an id the catalog does not list. Without one the evidence model is
+    unknown, and the family is the transport's own only on a program the catalog marks single-family (a non-gateway
+    Claude or Codex program, never a host subagent), else `unknown`. A finish whose stored evidence fields disagree
+    with that derivation, or whose observed id is outside the E9 grammar, proves nothing: (`unknown`, None)."""
+    agent = start.get("agent")
+    install = start.get("install") or AGENT_INSTALL.get(agent)
+    quota = dm.family_of(install) if isinstance(install, str) else None
+    if quota not in dm.FAM:
+        return "unknown", None
+    gateway = start.get("gateway") is True
+    actual = finish.get("actual_model")
+    if actual is not None:
+        if not isinstance(actual, str) or not EVIDENCE_ID.fullmatch(actual) or (
+                gateway and not re.fullmatch(rf"gw-{re.escape(install)}-[0-9a-f]{{12}}", actual)):
+            return "unknown", None
+        family, model = dm.model_family(quota, actual, gateway), actual
+    else:
+        single = not gateway and agent != "subagent" and dm.FAM.get(quota, {}).get("single_family") is True
+        family, model = (quota if single else "unknown"), "unknown"
+    stored = (finish.get("evidence_family"), finish.get("evidence_model"))
+    if stored != (None, None) and stored != (family, model):
+        return "unknown", None
+    if family not in dm.FAM:
+        family = "unknown"
+    return family, None if model == "unknown" else model
+
+
+def binding_entries(record, start):
+    """[(family, model or None)] one valid binding counts for (part E8): its quota family and, when known and
+    different, the evidence family of its dispatch. A `bind` line's own model is the session's statement; an
+    implementation finish counts its evidence model only (`dispatch_evidence`), never the model its start requested.
+    A family whose model is not recorded, or a binding whose evidence family is `unknown`, gives None (an author model
+    not recorded)."""
+    if record.get("event") == "bind":
+        # The session's own statement (`bind-head --model`) stays its family's author model as given, so an alias or
+        # an id no ladder ranks keeps that family's evidence incomplete; a model of another family adds that family.
+        quota = ledger_family(record.get("agent"))
+        model = record.get("model") if isinstance(record.get("model"), str) and record.get("model") else None
+        family = dm.model_family(quota, model) if model else quota
+        return [(quota, model)] + ([(family, model)] if family in ORDER and family != quota else [])
+    else:
+        quota = ledger_family(start.get("agent"))
+        family, model = dispatch_evidence(start, record)
+    if family not in ORDER:
+        return [(quota, None)]
+    entries = [(quota, model if quota == family else None)]
+    if family != quota:
+        entries.append((family, model))
+    return entries
+
+
 def bindings(records):
-    """`bound_heads` with the model each binding recorded: ({head: {(family, model or None)}}, doubtful heads). A `bind`
-    line carries its own `model`; an implementation finish takes the one its dispatch started with."""
+    """`bound_heads` with the model each binding recorded: ({head: {(family, model or None)}}, doubtful heads). Each
+    valid binding counts for its quota family and its dispatch's evidence family (`binding_entries`, part E8)."""
     records = ledger_index(records)
     pairs = ledger_pairs(records)
     bound, doubtful = {}, set()
@@ -405,8 +467,7 @@ def bindings(records):
             event == "finish" and start is not None and start.get("kind") == "implement"
             and start.get("agent") == record.get("agent") and family is not None)
         if valid:
-            model = (record if event == "bind" else start).get("model")
-            bound.setdefault(oid, set()).add((family, model if isinstance(model, str) and model.strip() else None))
+            bound.setdefault(oid, set()).update(binding_entries(record, start))
         else:
             doubtful.add(oid)
     return bound, doubtful
@@ -607,7 +668,9 @@ def posted_reviews(head, ledger_text=None):
         family = ledger_family(start.get("agent")) if start else None
         if start is None or start.get("kind") != "review" or family is None:
             raise ValueError("corrupt ledger")
-        if record.get("outcome") != "accepted" or record.get("review_posted") is not True:
+        # An explicitly unverified finish (`--accept-unverified`) is accepted anyway, never review credit.
+        if (record.get("outcome") != "accepted" or record.get("review_posted") is not True
+                or record.get("accept_unverified") is True):
             continue
         comments = record.get("review_comments", [])
         # `ledger.py` writes at most eight distinct comment numbers (its `--review-url` limit).
@@ -643,7 +706,8 @@ def posted_reviewers(head, ledger_text=None):
         family = ledger_family(start.get("agent")) if start else None
         if start is None or start.get("kind") != "review" or family is None:
             raise ValueError("corrupt ledger")
-        if record.get("outcome") == "accepted" and record.get("review_posted") is True:
+        if (record.get("outcome") == "accepted" and record.get("review_posted") is True
+                and record.get("accept_unverified") is not True):
             families.add(family)
     return families
 

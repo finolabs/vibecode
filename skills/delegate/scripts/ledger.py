@@ -689,32 +689,6 @@ def range_commits(common, base, head):
     return ancestry(head) - ancestry(base)
 
 
-def binding_entries(record, start):
-    """[(family, model or None)] one valid binding counts for: its quota family and, when known and different, the
-    evidence family of its dispatch (part E8). A family whose model is not recorded, or a binding whose evidence family
-    is `unknown`, gives None (an author model not recorded). A `bind` line's own model is the session's statement."""
-    import decision_matrix as dm
-    import review_route as rr
-    if record.get("event") == "bind":
-        quota = rr.ledger_family(record.get("agent"))
-        model = record.get("model") if isinstance(record.get("model"), str) and record.get("model") else None
-        family = dm.model_family(quota, model) if model else quota
-    else:
-        quota = rr.ledger_family(start.get("agent"))
-        family = record.get("evidence_family")
-        if family is None:  # a finish written before part E8: no observed model
-            family = finish_evidence(start, None)["evidence_family"]
-        observed = record.get("evidence_model")
-        model = start.get("model") if observed in (None, "unknown") else observed
-        model = model if isinstance(model, str) and model else None
-    if family not in rr.ORDER:
-        return [(quota, None)]
-    entries = [(quota, model if quota == family else None)]
-    if family != quota:
-        entries.append((family, model))
-    return entries
-
-
 def cmd_authors(args):
     """Print the `--authors` value of a commit range from the ledger's bindings only (part G2): one
     `<family>=<model or unknown>` per author family, the highest model when every binding of that family names a
@@ -744,7 +718,7 @@ def cmd_authors(args):
             continue
         if record.get("event") not in ("bind", "finish"):
             continue
-        for family, model in binding_entries(record, start):
+        for family, model in rr.binding_entries(record, start):
             found.setdefault(family, []).append(model)
     if not found:
         sys.exit("ledger: authors refused: no binding in the range")
