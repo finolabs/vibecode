@@ -64,8 +64,8 @@ The family and model a dispatch counts for are its evidence family and model
 model unknown and family the transport's own only on a single-family program; an
 `unknown` family never counts, and a marker's model= must equal the observed model.
 One exception (docs/specs/higher-model-reviews.md): a review of any kind by a model that ranks
-above every model of its family that wrote the change (review_route.MODEL_RANKS) counts when the
-marker and its dispatch both name that full model id and each binding of that family in the range
+above every model of its family that wrote the change (the catalog ladder, decision_matrix.model_rank)
+counts when the marker and its dispatch both name that full model id and each binding of that family in the range
 names its model. Claude Fable and Mythos need no such record, unless one of them is known to have
 written part of the change.
 No family is inferred from a GitHub login (agents may share a login), a PR body, a

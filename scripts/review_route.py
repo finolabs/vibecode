@@ -724,37 +724,24 @@ def model_blocked(lines, family, model, current=None):
     return model_state(lines, family, model, current) == "out"
 
 
-# The order of one family's models, lowest first, by line and whatever the version (owner decision, 03/12/2026;
-# docs/specs/higher-model-reviews.md). A model that is not listed has no rank.
-MODEL_RANKS = {"claude": {"haiku": 1, "sonnet": 2, "opus": 3, "fable": 4, "mythos": 4},
-               "codex": {"luna": 1, "terra": 2, "sol": 3, "astra": 4},
-               "antigravity": {"hydrogen": 1, "neon": 2, "carbon": 3}}
-MODEL_ID = {"claude": re.compile(r"claude-([a-z]+)-[0-9]+(?:-[0-9]+)*"),
-            "codex": re.compile(r"gpt-[0-9]+(?:\.[0-9]+)?-([a-z]+)"),
-            "antigravity": re.compile(r"gemini-[0-9]+-([a-z]+)(?:-(?:low|medium|high|xhigh))?")}
-
-
 def model_rank(family, model):
-    """The rank of a full model id inside its family, or None."""
-    match = MODEL_ID[family].fullmatch(model) if family in MODEL_ID and isinstance(model, str) else None
-    return MODEL_RANKS[family].get(match[1]) if match else None
+    """The rank of a full model id inside its family, or None: the catalog's ladder (`decision_matrix.model_rank`;
+    owner decision, 03/12/2026, docs/specs/higher-model-reviews.md)."""
+    return dm.model_rank(family, model)
 
 
 def named_rank(family, text):
-    """The highest rank of a model line that free text names (an alias, a trailer), or 0. It can raise what is known
-    about an author and never proves a reviewer."""
-    return max((MODEL_RANKS.get(family, {}).get(word, 0) for word in re.findall(r"[a-z]+", text.lower())), default=0)
+    """The highest rank of a model line that free text names (an alias, a trailer), or 0, on the catalog's ladder. It
+    can raise what is known about an author and never proves a reviewer."""
+    ladder = dm.FAM.get(family, {}).get("ranks") or {}
+    return max((ladder.get(word, 0) for word in re.findall(r"[a-z]+", text.lower())), default=0)
 
 
 def higher_model(family, model, ranks=None):
-    """Whether a review by `model` counts although its own family wrote the change: it ranks above every model of the
-    family that `author_evidence` found, and that evidence is complete. Claude Fable and Mythos count without complete
-    evidence too, unless Fable or Mythos is known to have written part of it."""
-    rank = model_rank(family, model)
-    top, complete = (ranks or {}).get(family, (0, False))
-    if rank is None or rank <= top:
-        return False
-    return complete or (family == "claude" and rank == MODEL_RANKS["claude"]["fable"])
+    """Whether a review by `model` counts although its own family wrote the change (`decision_matrix.higher_model`):
+    it ranks above every model of the family that `author_evidence` found, and that evidence is complete. Claude Fable
+    and Mythos count without complete evidence too, unless Fable or Mythos is known to have written part of it."""
+    return dm.higher_model(family, model, ranks)
 
 
 def source_of(text, source=None):
