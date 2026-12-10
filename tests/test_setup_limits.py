@@ -201,7 +201,9 @@ class ConsentInventoryTests(unittest.TestCase):
             self.assertNotIn("autopilot_setup.py", text, path.name)
         feature = (REFS / "features" / "afk.md").read_text()
         self.assertIn("/setup afk", feature)
-        self.assertIn("Only the `## afk` section changes", feature)
+        # Since 579dd023 a converted install writes the `afk` area of machine settings; a legacy one the section only.
+        self.assertIn("the writer updates the `afk` area in machine settings", feature)
+        self.assertIn("On a legacy install only the `## afk` section changes", feature)
 
     def test_afk_settings_are_separate_and_ask_no_mode(self):
         text = (REFS / "features/afk.md").read_text().split("## Project scope")[0]
@@ -327,7 +329,7 @@ class PrerequisiteTests(unittest.TestCase):
 
     def test_declined_is_recorded_distinctly_and_add_asks_again(self):
         skill = (REFS / "menu.md").read_text()
-        for words in ("setup_features.py decline <feature> --yes", "a bare run does not offer it again",
+        for words in ("setup_features.py decline <feature> --dry-run", "`--yes --token <full token>`", "a bare run does not offer it again",
                       "that record is not a consent", "`/setup <feature>` always asks again"):
             self.assertIn(words, skill)
 
