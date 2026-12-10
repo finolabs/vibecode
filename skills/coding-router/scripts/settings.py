@@ -1628,6 +1628,18 @@ def _matrix_unfenced(body):
             yield line
 
 
+def model_cells(snap):
+    """The resolver's raw allowed-model cells. Its model grammar stays with the resolver."""
+    if snap.source is not None:
+        return {family: row.get("allowed_models", "") for family, row in agents(snap, inventory=True).items()}
+    found = {}
+    for line in _legacy_review_section(snap.host(), "Agents on this machine", 30) or []:
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) == 5 and cells[0] in AGENT_NAMES:
+            found[AGENT_NAMES[cells[0]]] = cells[3]
+    return found
+
+
 def matrix_allowed_models(snap):
     """Model patterns recorded in `## Agents on this machine`; the fourth table column, comma separated."""
     if snap.source is not None:

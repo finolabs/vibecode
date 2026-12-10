@@ -664,16 +664,13 @@ def parse_range(key, axis):
 
 def host_allowed(text):
     """{family: [patterns] or None}: the confirmed allowed models per family; None when not recorded as patterns."""
+    snap = config.settings.snapshot_for(text)
+    patterns = config.settings.model_cells(snap)
     found = {}
-    for line in config.section(text or "", "Agents on this machine", 30) or []:
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) != 5 or cells[0] not in DISPLAY:
-            continue
-        items = [item.strip() for item in cells[3].split(",")]
-        if cells[3] in ("", "unverified") or not all(ALLOWED_ITEM.fullmatch(item) for item in items):
-            found[DISPLAY[cells[0]]] = None
-        else:
-            found[DISPLAY[cells[0]]] = items
+    for family, cell in patterns.items():
+        items = [item.strip() for item in cell.split(",")]
+        found[family] = items if cell not in ("", "unverified") and all(
+            ALLOWED_ITEM.fullmatch(item) for item in items) else None
     return found
 
 
@@ -2756,20 +2753,7 @@ def host_text():
 def snapshot_floors(text):
     """The weekly floors recorded in the canonical host config's `## Quota probe`, read whatever the process
     environment says: an off switch for the probe stops readings, never the reserve a cached reading is judged by."""
-    try:
-        value = None
-        for line in quota_probe.section(text or "").splitlines():
-            if line.startswith("- Weekly floor: "):
-                value = line[len("- Weekly floor: "):]
-        if value is None:
-            return {}
-        recorded = quota_probe.canonical_config()
-        if not recorded:
-            return {}
-        return quota_probe.parse_floors(value, list(recorded), recorded.get("claude", {}).get("configs", {}),
-                                        recorded.get("codex", {}).get("configs", {}))
-    except (OSError, ValueError, KeyError, TypeError, UnicodeError):
-        return {}
+    return config.settings.weekly_floors(config.settings.snapshot_for(text), environment=False)
 
 
 def quota_lines(text=""):

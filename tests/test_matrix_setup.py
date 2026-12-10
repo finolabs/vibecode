@@ -784,3 +784,65 @@ class MatrixSetupTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+from tests import test_matrix_writer as matrix_fixtures
+
+
+class MachineSettingsDiscovery(matrix_fixtures.Base):
+    def convert_settings_fixture(self):
+        from datetime import date
+        stored, prose = self.writer.settings.build_conversion(self.host.read_bytes(), date.fromisoformat(matrix_fixtures.TODAY))
+        self.host.write_bytes(prose)
+        destination = self.root / 'settings.json'
+        destination.write_bytes(stored)
+        destination.chmod(0o600)
+        return destination
+
+    def test_both_conversion_orders_keep_discovery_answers(self):
+        from tests.decision_matrix_fixture import host
+        source = host(['claude: levels 1-5', 'codex: levels 1-5'], blocked=('codex',))
+        source += ('## Quota probe\n- Quota probe: on\n- Date: 2026-11-09\n- Agents: claude\n'
+                   '- Claude config: claudealt: /opt/synthetic/old\n')
+        results = []
+        for settings_first in (True, False):
+            self.set_host(source)
+            with mock.patch.object(self.writer.settings, '_TEST_JSON_PATH', True):
+                if settings_first:
+                    self.convert_settings_fixture()
+                code, out, err = self.cli('convert')
+                self.assertEqual(code, 0, err)
+                self.assertEqual(self.cli('convert', '--yes', self.token(out))[0], 0)
+                if not settings_first:
+                    self.convert_settings_fixture()
+                with mock.patch.object(self.writer.settings, 'load', wraps=self.writer.settings.load) as loader:
+                    code, out, err = self.cli('discover')
+                    self.assertEqual(code, 0, err)
+                    loader.assert_called_once_with(canonical_only=True)
+                results.append(json.loads(out))
+                self.matrix.unlink()
+                (self.root / 'settings.json').unlink()
+        self.assertEqual(results[0], results[1])
+        self.assertEqual(results[0]['reach']['claude'], ['codex'])
+        self.assertIn('claudealt', results[0]['quota_installs']['claude'])
+
+    def test_matrix_apply_refuses_changed_machine_answers(self):
+        self.set_host(matrix_fixtures.BARE)
+        path = self.convert_settings_fixture()
+        original = path.read_bytes()
+        with mock.patch.object(self.writer.settings, '_TEST_JSON_PATH', True):
+            for key in ('agents', 'reach', 'quota_probe'):
+                path.write_bytes(original)
+                _, token = self.preview(matrix_fixtures.DOCS)
+                data = json.loads(original)
+                if key == 'agents':
+                    data[key]['coordinator'] = 'codex'
+                elif key == 'reach':
+                    data[key]['codex']['claude'] = 'no'
+                else:
+                    data[key] = {'enabled': True, 'agents': ['agy']}
+                path.write_text(json.dumps(data))
+                code, _, err = self.cli('apply', '--cells', self.cells(matrix_fixtures.DOCS), '--yes', token)
+                self.assertEqual(code, 3, err)
+                self.assertIn('preview stale', err)
+                self.assertFalse(self.matrix.exists())
