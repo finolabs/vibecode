@@ -951,9 +951,9 @@ def behind_observation(pr):
 
 
 def code_routed(verdict, families, heads, head, fallback_family=None):
-    """Whether the counted code marker may serve the docs kind under --independent: False only when the dispatch that
-    recorded it is known and was not routed for code (docs/specs/review-scope.md I6); every other doubt is left to the
-    independence check, which refuses it there."""
+    """Whether the counted code marker may serve the docs kind under --independent: only when a dispatch that recorded
+    it was routed for code (docs/specs/review-scope.md I6). A marker no dispatch recorded cannot count, so it never
+    hides a docs marker or a carry; an unreadable record is left to the independence check, which refuses it there."""
     kinds_of = families.get("kinds_of") if isinstance(families, dict) else None
     if not callable(kinds_of):
         return True
@@ -962,7 +962,7 @@ def code_routed(verdict, families, heads, head, fallback_family=None):
         family = fallback_family or reviewer_family(verdict[3])
         dispatch = tied(at_head(families, named, head), verdict[4] if len(verdict) > 4 else None, family,
                         verdict[3])[0] if family else None
-        return dispatch is None or routed_for(kinds_of(dispatch), "code")
+        return dispatch is not None and routed_for(kinds_of(dispatch), "code")
     except (KeyError, TypeError, ValueError, IndexError):
         return True
 
@@ -999,15 +999,21 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
                             + ([f"added by the router marker: {','.join(k for k in KIND_ORDER if k in kinds - floor)}"]
                                if kinds - floor else [])))
     docs_state = kind_state(pr["comments"], can_write, "docs")
-    code_serves = not docs_state["open"] and not docs_state["unresolved"]
+    open_docs = docs_state["open"] or docs_state["unresolved"]
+
+    def serves(found, heads):
+        """Whether the code marker may decide the docs kind: never while docs ids are open, and under --independent
+        only when its dispatch was routed for code, so the choice of carry sees the same eligibility."""
+        return not open_docs and not (independent and "docs" in kinds and found.get("code")
+                                      and not code_routed(found["code"], families, heads, head, fallback_family))
     heads, stopped = [head], None
     found = counted_verdicts(pr, can_write, heads)
+    code_serves = serves(found, heads)
     if (carry is not None and fallback_family is None and can_write(login(pr))
             and any((docs_verdict(found, code_serves) if kind == "docs" else found.get(kind)) is None for kind in kinds)):
         heads, stopped = carry()
         found = counted_verdicts(pr, can_write, heads)
-    if independent and code_serves and "docs" in kinds and found.get("code"):
-        code_serves = code_routed(found["code"], families, heads, head, fallback_family)
+        code_serves = serves(found, heads)
     carried, excepted, granted_cache = False, {}, []
 
     def granted():

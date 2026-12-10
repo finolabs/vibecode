@@ -736,6 +736,33 @@ class VerdictTest(unittest.TestCase):
         self.assertFalse(self.evaluate(comments, independent=True, families={**families(self.OLD), "authors": ("codex",)})[0])
         self.assertFalse(self.evaluate(comments, independent=True, families=None)[0])  # an unbound head
 
+    def test_an_out_of_route_code_marker_at_the_head_does_not_stop_a_docs_carry(self):
+        # Code review B4 of PR 552 round 2: the carry decision applies the literal-kind check first.
+        docs, code = self.at("docs", "APPROVE", self.OLD, cid=11), self.at("code", "APPROVE", self.H, cid=12)
+        records = {(11, "codex"): ("synthetic", "r1"), (12, "codex"): ("synthetic", "r2")}
+        routed = {"r1": frozenset({"docs"}), "r2": frozenset({"docs"})}
+        families = {"authors": ("claude",), "posted": set(), "reviews": records,
+                    "reviews_at": lambda head: records, "kinds_of": lambda dispatch: routed[dispatch]}
+        # Tied at the head to a docs-only dispatch, or tied to none, the code marker leaves the docs approval to carry.
+        for current in (records, {}):
+            with self.subTest(tied=bool(current)):
+                ok, lines = self.evaluate([docs, code], independent=True, families={**families, "reviews": current},
+                                          required=frozenset(("docs",)))
+                self.assertTrue(ok, lines)
+                self.assertEqual(self.asked, 1)
+                self.assertTrue(any(line.startswith("ok    docs review") and "carried" in line for line in lines),
+                                lines)
+        # A code marker tied to a code-routed dispatch still decides docs at the head, with no carry.
+        routed["r2"] = frozenset({"code"})
+        ok, lines = self.evaluate([docs, code], independent=True, families=families, required=frozenset(("docs",)))
+        self.assertTrue(ok, lines)
+        self.assertEqual(self.asked, 0)
+        routed["r2"] = frozenset({"docs"})
+        # A newer REWORK still stops the carry.
+        rework = self.at("docs", "REWORK", self.H, cid=13)
+        self.assertFalse(self.evaluate([docs, code, rework], independent=True, families=families,
+                                       required=frozenset(("docs",)))[0])
+
 
 class WiringTest(Repository):
     def test_the_check_reads_the_clone_in_the_working_folder(self):
