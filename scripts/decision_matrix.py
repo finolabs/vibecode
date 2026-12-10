@@ -2080,13 +2080,14 @@ def selection_row(ctx, source, row, level):
     it selects exactly as `advisor` does (named install, the advisor holder, the legacy path and the coordinator-family
     filter). A confirmed matrix that states its own non-default `advisor.goal` cell at the level keeps that cell
     (`docs/specs/decision-matrix.md` B3, B10): the row's cells stand in for the advisor row's, with no holder, so the
-    named install and the coordinator-family filter still apply."""
+    named install and the coordinator-family filter still apply. A goal cell that aliases `advisor` resolves in this one
+    step to the advisor row itself, so the substitution never makes the advisor row alias itself."""
     if row != "advisor.goal":
         return ctx, row
     cell = None
     if source.state == "matrix" and level is not None:
         _, cell = row_cell(ctx.data, row, level)
-    if cell is not None and cell != {"default": True}:
+    if cell is not None and cell != {"default": True} and cell != {"as": "advisor"}:
         stated = {key: value for key, value in ctx.data["rows"][row].items() if key != "holder"}
         ctx = copy.copy(ctx)
         ctx.data = dict(ctx.data, rows=dict(ctx.data["rows"], advisor=stated))

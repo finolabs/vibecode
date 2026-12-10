@@ -1508,6 +1508,22 @@ class AdvisorParity(unittest.TestCase):
         low_advisor = resolver_advice(ADVICE_HOST, "advisor", 2, **kwargs)
         self.assertEqual(low_goal[:2], low_advisor[:2])
 
+    def test_goal_cell_aliasing_advisor_selects_as_advisor(self):
+        # A goal cell `{"as": "advisor"}` over an advisor candidate list resolves in one bounded step to the advisor
+        # row (code review B1, round 2): no recursion, and the same answer as `advisor` at that level.
+        data = self.converted(ADVICE_HOST)
+        advisor_row = dict(data["rows"]["advisor"])
+        for key in [key for key in advisor_row if key != "holder"]:
+            del advisor_row[key]
+        advisor_row["1-5"] = [C("codex", "gpt-6.2-sol", "medium"), C("antigravity", "gemini-4-neon", "medium")]
+        data["rows"]["advisor"] = advisor_row
+        data["rows"]["advisor.goal"] = {"1-5": {"as": "advisor"}}
+        kwargs = dict(data=data, today=TODAY)
+        for level in (2, 3):
+            goal = resolver_advice(ADVICE_HOST, "advisor.goal", level, **kwargs)
+            advisor = resolver_advice(ADVICE_HOST, "advisor", level, **kwargs)
+            self.assertEqual(goal[:2], advisor[:2])
+
     def test_holder_not_first_line(self):
         for row in ("advisor", "advisor.choose"):
             self.three(ADVICE_HOST, row, 3, ("codex", "gpt-6.2-sol", "medium"))
