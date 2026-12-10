@@ -631,6 +631,22 @@ class ActivationDiagnostics(E2aRoot):
         self.assertIn("settings invalid: unknown-key", item["reason"])
         self.assertNotIn("private-decoy", item["reason"])
 
+    def test_doctor_names_the_conversion_backup_after_settings_loss(self):
+        import checkup
+        from settings_writer import BACKUPS, transact
+
+        self.host("## Reviews\n- Rework limit: 2\n")
+        transact("convert", token=transact("convert").token)
+        backups = self.root / BACKUPS
+        conversion = next(backups.glob("*-host.md"))
+        later = backups / "99991231T235959999999Z-host.md"
+        later.write_text("Later prose.\n")
+        later.chmod(0o600)
+        self.path.unlink()
+        reason = checkup.settings_evidence(settings.load(canonical_only=True))["reason"]
+        self.assertIn("host backup: " + conversion.name, reason)
+        self.assertNotIn(later.name, reason)
+
     def test_metrics_purge_preserves_both_settings_backups(self):
         import fnl_metrics
         from settings_writer import BACKUPS, transact
@@ -640,7 +656,8 @@ class ActivationDiagnostics(E2aRoot):
         transact("set", token=transact("set", **args).token, **args)
         backups = self.root / BACKUPS
         kept = {p.name: p.read_bytes() for p in backups.iterdir()}
-        self.assertEqual(len(kept), 2)
+        self.assertEqual(len([name for name in kept if name.endswith(("-host.md", "-settings.json"))]), 2)
+        self.assertIn("conversion-host", kept)
         fnl_metrics.purge_store()
         fnl_metrics.purge_canonical()
         self.assertEqual(kept, {p.name: p.read_bytes() for p in backups.iterdir()})
@@ -668,6 +685,7 @@ class ConvertedConsentStates(E2aRoot):
             "reviews.same_family_security_fallback": settings.security_fallback(snap),
             "review_posting.claude": settings.review_posting(snap).get("claude") == "yes",
             "afk.excerpts_leave_the_machine": excerpts,
+            "delegate_environment.codex_home_row": settings.delegate_environment("codex", snap)[1],
             "delegate_environment.claude.EXAMPLE_OPTION": "EXAMPLE_OPTION" in settings.delegate_environment("claude", snap)[0],
             "delegate_environment.codex.EXAMPLE_API_TOKEN": "EXAMPLE_API_TOKEN" in settings.delegate_environment("codex", snap)[0],
         }
@@ -683,7 +701,7 @@ class ConvertedConsentStates(E2aRoot):
         marker = self.host_path.read_text()
         on = self.consent_answers()
         self.assertTrue(all(on.values()), on)
-        for area in {key.split(".")[0] for key in on}:
+        for area in sorted({key.split(".")[0] for key in on}):
             value = {"enabled": False} if area == "project_progress" else {}
             update = transact("set", area=area, value=value)
             transact("set", area=area, value=value, token=update.token)

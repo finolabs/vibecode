@@ -1434,14 +1434,14 @@ def settings_evidence(snap):
         lines.append("repository settings at the data root; move the data root through /setup")
     elif snap.source == "missing":
         # Only the fixed backup filename is evidence here. Doctor never loads a backup's values.
-        from settings_writer import BACKUPS, backup_names
+        from settings_writer import BACKUPS, conversion_backup_name
         try:
             with dr.data_folder(BACKUPS, private=True) as folder:
-                names = backup_names(folder, "host.md")
+                name = conversion_backup_name(folder)
         except (OSError, ValueError):
-            names = []
-        if names:
-            lines.append("host backup: " + names[-1] + "; preview rollback through /setup")
+            name = None
+        if name:
+            lines.append("host backup: " + name + "; preview rollback through /setup")
     if states & {"missing", "invalid"}:
         lines.append("recover through /setup rollback or /setup <feature>")
     elif "legacy" in states:
