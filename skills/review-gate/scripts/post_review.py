@@ -443,14 +443,17 @@ def positive_pr(value):
 
 
 def review_dispatch(dispatch):
-    """True when the dispatch's one ledger start record has kind `review` (docs/specs/worker-mode.md B1); read only."""
-    kinds = []
+    """True when the dispatch has exactly one ledger start record, of kind `review`, and no finish: an open review
+    dispatch (docs/specs/worker-mode.md B1); read only."""
+    kinds, finishes = [], 0
     for line in dr.read_data("ledger.jsonl", 16 * 1024 * 1024).decode("utf-8").split("\n"):
         if line.strip():
             rec = json.loads(line)
-            if isinstance(rec, dict) and rec.get("id") == dispatch and rec.get("event") == "start":
-                kinds.append(rec.get("kind"))
-    return kinds == ["review"]
+            if isinstance(rec, dict) and rec.get("id") == dispatch:
+                if rec.get("event") == "start":
+                    kinds.append(rec.get("kind"))
+                finishes += rec.get("event") == "finish"
+    return kinds == ["review"] and finishes == 0
 
 
 def main(argv=None):

@@ -44,10 +44,17 @@ class WorkerRefusalTests(unittest.TestCase):
         self.addCleanup(self.home.cleanup)
 
     def run_script(self, path, argv, role):
-        # A synthetic environment: the two worker-mode names and an empty temporary home, nothing inherited.
+        # A synthetic environment: the two worker-mode names and an empty temporary home, nothing inherited. The
+        # account database's home is the same temporary folder, so the data root (and any ledger read) is synthetic.
         env = {"FNL_DISPATCH_ID": DISPATCH, "FNL_RUN_ROLE": role, "HOME": self.home.name}
-        return subprocess.run([sys.executable, "-I", str(path), *argv], env=env, cwd=self.home.name,
-                              capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        launcher = ("import pwd, runpy, sys\n"
+                    "home, script = sys.argv[1:3]\n"
+                    "real = pwd.getpwuid\n"
+                    "pwd.getpwuid = lambda uid: pwd.struct_passwd((*real(uid)[:5], home, real(uid)[6]))\n"
+                    "sys.argv = [script, *sys.argv[3:]]\n"
+                    "runpy.run_path(script, run_name='__main__')\n")
+        return subprocess.run([sys.executable, "-I", "-c", launcher, self.home.name, str(path), *argv], env=env,
+                              cwd=self.home.name, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
 
     def test_worker_mode_refuses_at_entry(self):
         for name, (path, argv) in REFUSED.items():
@@ -75,15 +82,32 @@ class WorkerRefusalTests(unittest.TestCase):
 
 
 class PostReviewWorkerTests(unittest.TestCase):
-    def ledger(self, kind):
+    def ledger(self, kind, *extra):
         lines = [{"event": "start", "id": DISPATCH, "kind": kind}, {"event": "start", "id": "d20990101-000000-ffff",
-                                                                    "kind": "review"}]
+                                                                    "kind": "review"}, *extra]
         return ("\n".join(json.dumps(line) for line in lines) + "\n").encode("utf-8")
 
     def test_review_dispatch_reads_the_start_kind(self):
         for kind, expected in (("review", True), ("implement", False), ("advise", False)):
             with self.subTest(kind), mock.patch.object(post_review.dr, "read_data", return_value=self.ledger(kind)):
                 self.assertEqual(post_review.review_dispatch(DISPATCH), expected)
+
+    def test_review_dispatch_must_be_open_and_unique(self):
+        # Review round 1 of pull request 535: a closed or duplicated review start does not post.
+        for name, raw in (("closed", self.ledger("review", {"event": "finish", "id": DISPATCH})),
+                          ("duplicate", self.ledger("review", {"event": "start", "id": DISPATCH, "kind": "review"})),
+                          ("missing", self.ledger("review").replace(DISPATCH.encode(), b"d20990101-000000-eeee"))):
+            with self.subTest(name), mock.patch.object(post_review.dr, "read_data", return_value=raw):
+                self.assertFalse(post_review.review_dispatch(DISPATCH))
+        with mock.patch.object(post_review.dr, "read_data", return_value=b"{not json\n"):
+            with self.assertRaises(ValueError):
+                post_review.review_dispatch(DISPATCH)  # main() turns any error into the refusal
+        stderr = io.StringIO()
+        with mock.patch.dict(os.environ, {"FNL_DISPATCH_ID": DISPATCH, "FNL_RUN_ROLE": "worker"}), \
+                mock.patch.object(post_review.dr, "read_data", side_effect=OSError("synthetic")), \
+                contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as raised:
+            post_review.main([])
+        self.assertEqual((raised.exception.code, stderr.getvalue().strip()), (run_env.WORKER_REFUSED, MESSAGE))
 
     def test_worker_mode_posts_only_for_a_review_dispatch(self):
         worker = {"FNL_DISPATCH_ID": DISPATCH, "FNL_RUN_ROLE": "worker"}
