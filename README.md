@@ -726,4 +726,5 @@ This pack stands on other people's work. Thank you to:
 - Anthropic's [skills repository](https://github.com/anthropics/skills) and its `skill-creator`, and the [Agent Skills](https://agentskills.io) format that lets one `skills/` folder serve several hosts.
 - The packaging documentation of [Claude Code](https://code.claude.com/docs/en/plugins/manifest-reference.md), [Codex](https://developers.openai.com/codex/plugins/build) and [Antigravity](https://antigravity.google/docs/build-plugins).
 - [TypeSafe](https://docs.typesafe.ai), whose cookbooks informed the judge references.
+- [act](https://github.com/nektos/act) ([install](https://nektosact.com/installation/index.html), `brew install act`) and [Dagger](https://github.com/dagger/dagger) (`brew install dagger/tap/dagger`), optional companions for running workflow jobs or containerized pipelines locally beside `checks`' Lightweight CI; neither is installed, run or required.
 - [Semantic Versioning](https://semver.org/), [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the [Contributor Covenant](https://www.contributor-covenant.org/version/2/1/code_of_conduct/).

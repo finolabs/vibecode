@@ -171,13 +171,60 @@ class HeavyRunTest(HeavyRunBase):
         self.assertIsNone(child.poll())
         self.assertEqual(heavy.lock_state(), 'held')
 
+    def test_a_held_lock_names_its_holder_before_the_deadline_then_reports_no_test_ran(self):
+        """Throughput C2: the first queue report comes at once and names the synthetic holder, the cause, the elapsed
+        wait and the budget left; the timeout launches nothing and leaves the holder's runtime cap unchanged."""
+        child = self.spawn('run', '--label', 'synthetic-holder', '--max-seconds', '30', '--', 'sleep', '5')
+        for _ in range(250):
+            if self.lock_path().read_text():
+                break
+            time.sleep(0.02)
+        before = json.loads(self.lock_path().read_text())
+        marker = self.root / 'ran'
+        code, _, err = self.run_cli('run', '--wait-seconds', '0.3', '--', sys.executable, '-c',
+                                    'open(%r, "w").close()' % str(marker))
+        self.assertEqual(code, 75)
+        self.assertFalse(marker.exists())
+        lines = err.splitlines()
+        self.assertRegex(lines[0], r'^heavy_run: waiting on lock; holder synthetic-holder; waited \d+ s; \d+ s of the '
+                                   r'wait budget left$')
+        self.assertEqual(sum(line.startswith('heavy_run: waiting') for line in lines), 1)  # rate-limited
+        self.assertTrue(lines[-1].startswith('no test ran: '), err)
+        self.assertEqual(json.loads(self.lock_path().read_text())['deadline'], before['deadline'])
+        self.assertIsNone(child.poll())
+
+    def test_a_dispatch_holder_is_named_by_its_dispatch_id(self):
+        self.spawn('run', '--label', 'synthetic-holder', '--', 'sleep', '5', extra_env={'FNL_DISPATCH_ID': 'd-0001'})
+        for _ in range(250):
+            if self.lock_path().read_text():
+                break
+            time.sleep(0.02)
+        _, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', sys.executable, '-c', 'pass')
+        self.assertIn('holder dispatch d-0001;', err.splitlines()[0])
+
+    def test_an_unreadable_holder_is_reported_as_unknown(self):
+        import fcntl
+        held = os.open(self.lock_path(), os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, held)
+        fcntl.flock(held, fcntl.LOCK_EX)
+        self.lock_path().write_text('not a record\n')
+        _, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', sys.executable, '-c', 'pass')
+        self.assertIn('holder unknown;', err.splitlines()[0])
+
+    def test_each_wait_cause_is_named(self):
+        for attribute, value, kind in (('load', 30.0, 'load'), ('free', 0.5, 'memory')):
+            setattr(self, attribute, value)
+            _, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', sys.executable, '-c', 'pass')
+            self.assertTrue(err.startswith('heavy_run: waiting on %s; holder unknown;' % kind), err)
+            self.load, self.free = 1.0, 8.0
+
     def test_load_and_memory_gate_the_start(self):
         for attribute, value in (('load', 30.0), ('load', None), ('free', 0.5)):
             setattr(self, attribute, value)
             code, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', sys.executable, '-c', 'pass')
             self.assertEqual(code, 75, attribute)
             gate = 'load' if attribute == 'load' else 'memory minimum'
-            self.assertTrue(err.startswith(f'no test ran: {gate}'), err)
+            self.assertIn(f'no test ran: {gate}', err)
             self.load, self.free = 1.0, 8.0
         self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'pass')[0], 0)
 
@@ -298,7 +345,7 @@ class HeavyRunTest(HeavyRunBase):
                 self.pressure, self.free = level, free
                 code, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', sys.executable, '-c', 'pass')
                 self.assertEqual(code, status)
-                self.assertTrue(err.startswith('no test ran: ' + reason) if reason else err == '', err)
+                self.assertTrue(('no test ran: ' + reason) in err if reason else err == '', err)
 
     def test_an_unreadable_swap_out_count_never_passes(self):
         self.swapped = None
@@ -499,7 +546,7 @@ class HeavyRunTest(HeavyRunBase):
         self.assertEqual(code, 75)
         self.assertFalse(marker.exists())
         self.assertEqual(heavy.lock_state(), 'free')
-        self.assertTrue(err.startswith('no test ran: the wait cap'), err)
+        self.assertIn('no test ran: the wait cap', err)
 
     def test_patching_resource_wait_alone_leaves_run_unaffected(self):
         with mock.patch.object(heavy, 'resource_wait', lambda config, watch=None: 'busy'):
@@ -944,7 +991,7 @@ class LightSlotTest(HeavyRunBase):
         self.take('light-3.lock', fcntl.LOCK_EX)
         code, _, err = self.light()
         self.assertEqual(code, 75)
-        self.assertTrue(err.startswith('no test ran: all 3 light slots are in use'), err)
+        self.assertIn('no test ran: all 3 light slots are in use', err)
         self.drop(first)
         self.assertEqual(self.light()[0], 0)
 
@@ -956,7 +1003,7 @@ class LightSlotTest(HeavyRunBase):
                 setattr(self, setting, value)
                 code, _, err = self.light()
                 self.assertEqual(code, 75)
-                self.assertTrue(err.startswith('no test ran: ' + reason), err)
+                self.assertIn('no test ran: ' + reason, err)
                 self.load, self.pressure = 1.0, 'normal'
         self.load = 15.0
         self.assertEqual(self.light()[0], 0)  # equality is allowed
@@ -966,7 +1013,7 @@ class LightSlotTest(HeavyRunBase):
                 fd = self.take(name, fcntl.LOCK_EX)
                 code, _, err = self.light()
                 self.assertEqual(code, 75)
-                self.assertTrue(err.startswith('no test ran: ' + reason), err)
+                self.assertIn('no test ran: ' + reason, err)
                 self.drop(fd)
         self.assertEqual(self.light()[0], 0)
 
@@ -976,7 +1023,7 @@ class LightSlotTest(HeavyRunBase):
         shared = self.take('heavy.lock', fcntl.LOCK_SH)
         code, _, err = self.light()
         self.assertEqual(code, 75)
-        self.assertTrue(err.startswith('no test ran: light runs still hold their slots'), err)
+        self.assertIn('no test ran: light runs still hold their slots', err)
         self.drop(shared)
         worker = subprocess.Popen(['sleep', '30'], start_new_session=True)
         self.addCleanup(self.stop, worker)
@@ -987,7 +1034,7 @@ class LightSlotTest(HeavyRunBase):
         slot.chmod(0o600)
         code, _, err = self.light()
         self.assertEqual(code, 75)
-        self.assertTrue(err.startswith('no test ran: a light run started by a stopped wrapper'), err)
+        self.assertIn('no test ran: a light run started by a stopped wrapper', err)
         self.stop(worker)
         self.assertEqual(self.light()[0], 0)
 
@@ -1001,14 +1048,14 @@ class LightSlotTest(HeavyRunBase):
         self.lock_path().chmod(0o600)
         code, _, err = self.light()
         self.assertEqual(code, 75)
-        self.assertTrue(err.startswith('no test ran: a heavy job started by a stopped wrapper'), err)
+        self.assertIn('no test ran: a heavy job started by a stopped wrapper', err)
         self.lock_path().write_text('')
         for index in (1, 2, 3):
             path = self.root / ('light-%d.lock' % index)
             path.write_text(orphan)
             path.chmod(0o600)
         code, _, err = self.light()
-        self.assertTrue(err.startswith('no test ran: all 3 light slots are in use'), err)
+        self.assertIn('no test ran: all 3 light slots are in use', err)
         (self.root / 'light-3.lock').write_text('')
         self.assertEqual(self.light()[0], 0)
 
@@ -1023,7 +1070,7 @@ class LightSlotTest(HeavyRunBase):
         self.assertEqual(heavy.intent_state(), 'held')
         code, _, err = self.light()
         self.assertEqual(code, 75)
-        self.assertTrue(err.startswith('no test ran: a heavy job is waiting for the lock'), err)
+        self.assertIn('no test ran: a heavy job is waiting for the lock', err)
         self.assertIsNone(waiter.poll())
         self.drop(shared)
         self.assertEqual(waiter.wait(timeout=20), 0)
@@ -1089,7 +1136,7 @@ class LightSlotTest(HeavyRunBase):
                 self.assertIn('no test ran: a light slot record cannot be checked', err)
                 self.classify = lambda argv: True
                 code, _, err = self.light()
-                self.assertTrue(err.startswith('no test ran: a light slot record cannot be checked'), err)
+                self.assertIn('no test ran: a light slot record cannot be checked', err)
                 self.classify = lambda argv: False
                 path.unlink()
         self.refuse_creating('light-2.lock')
@@ -1114,7 +1161,7 @@ class LightSlotTest(HeavyRunBase):
         self.assertEqual(heavy.limits()['light_load'], 300.0)
         self.load = 26.0
         code, _, err = self.light()
-        self.assertTrue(err.startswith('no test ran: load 26.0 is above 25.0'), err)
+        self.assertIn('no test ran: load 26.0 is above 25.0', err)
         self.load = 25.0
         self.assertEqual(self.light()[0], 0)
 
@@ -1151,7 +1198,7 @@ class LightSlotTest(HeavyRunBase):
         heavy.announce_waiting(waiter)  # the waiter registers right after the admission ends
         self.assertTrue(registered())
         code, _, err = self.light()
-        self.assertTrue(err.startswith('no test ran: a heavy job is waiting for the lock'), err)
+        self.assertIn('no test ran: a heavy job is waiting for the lock', err)
 
     def test_with_two_heavy_waiters_light_runs_wait_until_both_are_gone(self):
         # Code B1 (b): every heavy waiter is represented, so the second still blocks after the first leaves.
@@ -1161,7 +1208,7 @@ class LightSlotTest(HeavyRunBase):
         os.close(waiters[0])  # the first starts or gives up
         code, _, err = self.light()
         self.assertEqual(code, 75)
-        self.assertTrue(err.startswith('no test ran: a heavy job is waiting for the lock'), err)
+        self.assertIn('no test ran: a heavy job is waiting for the lock', err)
         self.assertIn('heavy job waiting: yes', self.run_cli('status')[1])
         os.close(waiters[1])
         code, _, err = self.light()
@@ -1189,7 +1236,7 @@ class LightSlotTest(HeavyRunBase):
         self.assertEqual(pauses, [heavy.REGISTER_PAUSE])  # retried at once, not after a poll
         code, _, err = self.light()
         self.assertEqual(code, 75)
-        self.assertTrue(err.startswith('no test ran: a heavy job is waiting for the lock'), err)
+        self.assertIn('no test ran: a heavy job is waiting for the lock', err)
 
     def test_a_heavy_waiter_that_cannot_write_its_mark_retries_without_a_pause(self):
         # Code B1 (round 4): with no mark there is no reservation, so the waiter never leaves a gap between tries.
@@ -1279,7 +1326,7 @@ class LightSlotTest(HeavyRunBase):
         second = self.take('light-2.lock', fcntl.LOCK_EX)
         code, _, err = self.light()
         self.assertEqual(code, 75)
-        self.assertTrue(err.startswith('no test ran: all 1 light slots are in use'), err)
+        self.assertIn('no test ran: all 1 light slots are in use', err)
         self.drop(second)
         self.assertEqual(self.light()[0], 0)
 
@@ -1303,7 +1350,7 @@ class LightSlotTest(HeavyRunBase):
                 self.classify = lambda argv: False
                 if held:
                     self.assertEqual(code, 75)
-                    self.assertTrue(err.startswith('no test ran: a light run started by a stopped wrapper'), err)
+                    self.assertIn('no test ran: a light run started by a stopped wrapper', err)
                 else:
                     self.assertEqual(code, 0, err)
 
@@ -1350,7 +1397,7 @@ class LightSlotTest(HeavyRunBase):
         self.load = 12.0
         code, _, err = self.light()
         self.assertEqual(code, 75)
-        self.assertTrue(err.startswith('no test ran: load 12.0 is above 10.0'), err)
+        self.assertIn('no test ran: load 12.0 is above 10.0', err)
         self.load = 10.0
         self.assertEqual(self.light()[0], 0)
 
@@ -1364,11 +1411,11 @@ class LightSlotTest(HeavyRunBase):
         self.assertEqual((self.root / 'light-1.lock').read_bytes(), b'')
         code, _, err = self.light()
         self.assertEqual(code, 75)
-        self.assertTrue(err.startswith('no test ran: all 1 light slots are in use'), err)
+        self.assertIn('no test ran: all 1 light slots are in use', err)
         self.classify = lambda argv: True
         code, _, err = self.light()
         self.assertEqual(code, 75)
-        self.assertTrue(err.startswith('no test ran: light runs still hold their slots'), err)
+        self.assertIn('no test ran: light runs still hold their slots', err)
         self.end_group(group)
         self.assertEqual(self.light()[0], 0)
         self.classify = lambda argv: False
@@ -1393,7 +1440,7 @@ class LightSlotTest(HeavyRunBase):
                 code, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', 'python3', '-m', 'unittest', 'DiScOvEr')
         self.assertEqual(launch.call_count, 0)
         self.assertEqual(code, 75)
-        self.assertTrue(err.startswith('no test ran: light runs still hold their slots'), err)
+        self.assertIn('no test ran: light runs still hold their slots', err)
 
     def test_classification_reads_the_host_config_once(self):
         # Code B5: the pattern check and the match use one snapshot, so a list replaced in between cannot turn a
@@ -1604,7 +1651,7 @@ class TimerTest(HeavyRunBase):
     def test_the_wait_has_its_own_cap(self):
         code, _, err = self.timed('30', '600')  # load never drops
         self.assertEqual(code, 75)
-        self.assertTrue(err.startswith('no test ran: load 30.0 is above 25.0'), err)
+        self.assertIn('no test ran: load 30.0 is above 25.0', err)
         self.start.assert_not_called()
         self.assertGreaterEqual(self.now, 30.0)
         self.assertLess(self.now, 40.0)

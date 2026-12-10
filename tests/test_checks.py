@@ -863,6 +863,32 @@ class ChecksRunTest(unittest.TestCase):
         self.assertNotEqual(self.accept(second, self.repo).returncode, 0)
         self.assertEqual(self.accept(first, self.repo).returncode, 0)
 
+    def test_a_timed_out_dispatch_run_is_no_test_ran_and_acceptance_refuses(self):
+        """Throughput C3: heavy_run's wait cap (exit 75) leaves no receipt, so the ledger counts nothing."""
+        self.store(('a', self.mark('a', 75)))
+        ident = self.dispatch(self.repo)
+        code, out, _ = self.run_cli(self.module(), 'run', '--dispatch', ident)
+        self.assertEqual(code, 1)
+        self.assertFalse(self.verification(ident).exists())
+        self.assertNotEqual(self.accept(ident, self.repo).returncode, 0)
+
+    def test_acceptance_counts_the_receipt_with_no_coordinator_rerun(self):
+        self.store(('a', self.mark('a')))
+        ident = self.dispatch(self.repo)
+        self.assertEqual(self.run_cli(self.module(), 'run', '--dispatch', ident)[0], 0)
+        launched = len(self.launched())
+        done = self.accept(ident, self.repo)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual((len(self.launched()), self.marked()), (launched, ['a']))
+
+    def test_a_receipt_for_an_older_head_is_refused(self):
+        self.store(('a', self.mark('a')))
+        ident = self.dispatch(self.repo)
+        self.assertEqual(self.run_cli(self.module(), 'run', '--dispatch', ident)[0], 0)
+        self.git('-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.com',
+                 'commit', '-q', '--allow-empty', '-m', 'Later')
+        self.assertNotEqual(self.accept(ident, self.repo).returncode, 0)
+
     def test_a_tracked_edit_after_the_pass_refuses_acceptance(self):
         self.store(('a', self.mark('a')))
         ident = self.dispatch(self.repo)

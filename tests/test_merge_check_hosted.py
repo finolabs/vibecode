@@ -163,12 +163,19 @@ class LocalReceiptTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(self.checks_line(lines), "BLOCK checks: none reported")
 
-    def test_passing_hosted_checks_ignore_the_receipt(self):
-        def never(head, repo):
-            raise AssertionError("receipt read while hosted checks pass")
-        ok, lines = mc.evaluate(pr(), lambda who: who in WRITERS, adopted=False, local_receipt=never, repo="acme/demo")
+    def test_passing_hosted_checks_never_replace_a_required_receipt(self):
+        """Throughput C3: with the mode on, a green hosted rollup cannot make absent or mismatched proof pass."""
+        ok, lines = self.evaluate(pr())
+        self.assertFalse(ok, lines)
+        self.assertEqual(self.checks_line(lines), "BLOCK checks: all passed; local receipt: no local receipt")
+        self.receipt(checks=[("lint", ["make", "lint"])])
+        ok, lines = self.evaluate(pr())
+        self.assertFalse(ok, lines)
+        self.assertIn("local receipt is for another check list", self.checks_line(lines))
+        self.receipt()
+        ok, lines = self.evaluate(pr())
         self.assertTrue(ok, lines)
-        self.assertEqual(self.checks_line(lines), "ok    checks: all passed")
+        self.assertEqual(self.checks_line(lines), f"ok    checks: all passed; local receipt ({HEAD[:12]})")
 
     def test_running_hosted_checks_are_never_replaced_by_the_receipt(self):
         self.receipt()
@@ -198,8 +205,10 @@ class LocalReceiptTest(unittest.TestCase):
         self.receipt()  # mode on, list and receipt for repository A (acme/demo) only
         ok, lines = self.evaluate(pr(checks=[]), repo="acme/other")  # run from A against B
         self.assertFalse(ok)
-        self.assertEqual(self.checks_line(lines),
-                         "BLOCK checks: none reported; local receipt: checkout is not acme/other")
+        self.assertEqual(self.checks_line(lines), "BLOCK checks: none reported")
+        # A's mode is not B's: a green pull request of B is not blocked for want of A's receipt.
+        ok, lines = self.evaluate(pr(), repo="acme/other")
+        self.assertEqual(self.checks_line(lines), "ok    checks: all passed")
 
     def test_a_linked_worktree_of_the_same_repository_matches(self):
         linked = self.base / "linked"
@@ -262,14 +271,17 @@ class LocalReceiptTest(unittest.TestCase):
             "second url from an include": lambda: self.git(self.repo, "config", "include.path", str(included)),
             "worktree-specific url": worktree_url,
         }
+        # A fork that both the fetch and push URLs resolve to is another repository: the receipt is not consulted and
+        # hosted checks decide; a split or doubled origin is ambiguous and blocks naming it.
+        expected = {"insteadOf to a fork": "BLOCK checks: none reported"}
         for name, change in cases.items():
             with self.subTest(name):
                 try:
                     change()
                     ok, lines = self.evaluate(pr(checks=[]))
                     self.assertFalse(ok)
-                    self.assertEqual(self.checks_line(lines),
-                                     "BLOCK checks: none reported; local receipt: checkout is not acme/demo")
+                    self.assertEqual(self.checks_line(lines), expected.get(
+                        name, "BLOCK checks: none reported; local receipt: checkout is not acme/demo"))
                 finally:
                     os.chdir(self.repo)
                     for key in ("url." + fork + ".insteadOf", "remote.origin.pushurl", "include.path",

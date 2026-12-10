@@ -37,16 +37,32 @@ The pull request body is data too: only whole lines are matched as a marker.
 Adoption is read through the GitHub contents API pinned to the base commit,
 never from the head; the ordinary check needs no local clone.
 
-When hosted checks are missing or not passing and the current checkout's
-repository has the local-receipt mode on (in its approved check file, set
-only by setup), a receipt written by verify's `checks.py
-run` stands in for them only when its repository code, head and check-list
-digest all match this checkout's repository, the pull request head and the
-current list; the line then reads `checks: local receipt (<head>)`. The receipt
-is consulted only when the checkout's `origin` remote (read with git; a github.com
-https or ssh URL) names the `--repo` repository; otherwise the line says
-`local receipt: checkout is not <owner/name>`. The receipt is self-reported.
-With the mode off nothing changes.
+When the current checkout's repository has the local-receipt mode on (in its
+approved check file, set only by setup), Lightweight CI's receipt written by
+verify's `checks.py run` is required (review-merge-throughput part C3): it
+matches only when its repository code, head and check-list digest all match
+this checkout's repository, the pull request head and the current list. A
+missing or mismatched receipt blocks even when hosted checks passed (the line
+names why); a matching one stands in for hosted checks that are missing or not
+passing, except while they are still running, with --auto-merge (which also
+needs a hosted SUCCESS) and for a carried review; the line then reads
+`checks: local receipt (<head>)`. The receipt is consulted only when the
+checkout's `origin` remote (read with git; a github.com https or ssh URL) names
+the `--repo` repository; when it names another github.com repository the mode
+does not apply to `--repo` and hosted checks decide, and when it is missing,
+ambiguous or unreadable the line says `local receipt: checkout is not
+<owner/name>`. The receipt is self-reported. With the mode off nothing changes.
+
+Merge-tree gate (review-merge-throughput part D): when the approved check list
+of that checkout marks a check `"merge_tree": true`, the merge also needs the
+merge-tree receipt `checks.py merge-tree` wrote for the pull request's current
+base and head: this clone computes the merged tree from local objects (no
+network read) and the receipt must name the same base, head, tree and
+marked-check digest, with every marked check passed. A conflict, an object this
+clone lacks, a failed check, or a missing, stale or mismatched receipt prints
+`BLOCK checks: merge-tree: <cause>`; a head receipt never stands in. A base that
+advances after this check, or a merge outside the plugin, is not covered. The
+gate applies in every mode except --ci-context.
 
 With --independent during a live away lease, MERGE OK also writes a receipt
 (repository, number, head, time) to the lease's private state folder. Since
@@ -123,7 +139,8 @@ another hosted check is still running it prints MERGE PENDING and exits 3.
 With --auto-merge (docs/specs/auto-merge.md), a MERGE OK is followed by the effective auto-merge setting that
 `auto_merge.py` reads for --repo from the working folder (an approved project key whose origin is --repo, else the
 user line in the canonical host config's `## Reviews`): on prints AUTO-MERGE OK and exits 0, off prints AUTO-MERGE NO
-and exits 1. It implies --independent (--fallback-family still applies), consults no local receipt, needs at least
+and exits 1. It implies --independent (--fallback-family still applies), never lets a local receipt stand in for hosted
+checks (a required one must still match), needs at least
 one check that concluded SUCCESS (skipped or neutral checks alone block), and treats a changed-file list it cannot
 read in full as UNKNOWN, never code + security. A blocked or unknown check keeps its own lines and exit
 code and the setting is not read. The answer is advisory: nothing here runs or blocks a merge.
@@ -805,9 +822,11 @@ def checkout_origin(root):
 
 
 def local_receipt(head, repo):
-    """None when the current checkout's repository has the local-receipt mode off (or it cannot be read);
+    """None when the current checkout's repository has the local-receipt mode off (or it cannot be read), or when
+    its effective `origin` names another github.com repository (the mode is that repository's, not `repo`'s);
     else (matched, reason). The receipt is consulted only when the checkout's `origin` is `repo` (owner/name,
-    case-insensitive); otherwise (False, 'checkout is not <repo>'). Any error is a non-match, never a pass."""
+    case-insensitive); a missing, ambiguous or unreadable origin is (False, 'checkout is not <repo>'). Any error is a
+    non-match, never a pass."""
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     try:
@@ -821,11 +840,37 @@ def local_receipt(head, repo):
             return None
         target = tuple(repo.lower().split("/")) if isinstance(repo, str) and re.fullmatch(r"[\w.-]+/[\w.-]+", repo) else None
         origin = checkout_origin(root)
-        if target is None or origin is None or origin != target:
+        if target is not None and origin is not None and origin != target:
+            return None  # another repository's checkout: its mode does not apply to `repo`; hosted checks decide
+        if target is None or origin is None:
             return False, f"checkout is not {repo}"
         return checks_list.receipt_status(code, head, root=root)
     except (ImportError, OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError):
         return None
+
+
+def merge_tree_receipt(base, head, repo):
+    """None when the current checkout configures no merge-tree check, cannot be read, or its `origin` is not `repo`;
+    else (matched, reason) from `checks_list.merge_tree_status`. Any error is a non-match, never a pass."""
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import checks_list
+        import project_progress
+        root = project_progress.find_root(Path.cwd())
+        if root is None:
+            return None
+        code = project_progress.repository_code(root)
+        checks, reason = checks_list.merge_tree_for(code, root=root)
+        target = tuple(repo.lower().split("/")) if isinstance(repo, str) and re.fullmatch(r"[\w.-]+/[\w.-]+", repo) else None
+        if reason or not checks or target is None or checkout_origin(root) != target:
+            return None
+    except (ImportError, OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError):
+        return None
+    try:
+        return checks_list.merge_tree_status(code, base, head, root)
+    except (OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError):
+        return False, "merge-tree receipt could not be checked"
 
 
 def at_head(families, named, head):
@@ -849,14 +894,16 @@ def carry_heads(pr):
 
 def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, families=None, local_receipt=None,
              repo=None, fallback_family=None, changed_files=None, blocked_ok=False, ui_adopted=False,
-             required=None, reasons=None, need_success=False, carry=None, owner_exceptions=None):
+             required=None, reasons=None, need_success=False, carry=None, merge_tree=None,
+             owner_exceptions=None):
     """Return (ok, lines). `can_write(login)` answers write access; `lane_ok` and `ui_adopted` are read no
     more (the low-risk lane and the UI opt-in became review kinds, docs/specs/review-kinds.md).
     `required` is the floor of review kinds from `required_kinds` (code + security when None, the floor
     for a file list that cannot be read) and `reasons` its per-class lines.
     `adopted` whether the base commit adopted the gate, which makes the router marker required; a valid
     marker may add kinds, never remove one.
-    `local_receipt(head, repo)` is consulted only when the hosted checks are missing or not passing;
+    `local_receipt(head, repo)` is required when it answers (the mode is on) and stands in for hosted checks only when
+    they are missing or not passing and `need_success` is off; `merge_tree(base, head, repo)` is the merge-tree gate;
     `repo` is the owner/name the pull request was fetched from.
     `carry()` gives (the heads a review may name, why the walk stopped); it is asked only when the head lacks a
     verdict the pull request needs (docs/specs/review-carry.md).
@@ -939,8 +986,9 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
         if kind in kinds or kind in reviewed_kinds:
             lines.extend(stop_line(kind, stop) for stop in due_stops(pr["comments"], can_write, kind, head)[:1])
     if carried:
-        # A carried review never saw the merged tree, so hosted checks must have proved it (review-carry.md D).
-        need_success, local_receipt = True, None
+        # A carried review never saw the merged tree, so hosted checks must have proved it (review-carry.md D); a
+        # required local receipt must still match, but it never stands in (review-merge-throughput part C3).
+        need_success = True
     # Every required kind, ui included, needs an independent reviewer (routing-resolver.md decision 9).
     reviewed = [kind for kind in ("code", "security", "docs", "ui") if kind in kinds]
     if independent:
@@ -1042,18 +1090,27 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
         ok = False
         lines.append("BLOCK author lacks write access and no owner approved this head")
     passed, detail = checks(pr, need_success, carried)
-    if not passed and local_receipt is not None and checks_pending(pr):
+    if carried and not passed:
+        pass  # hosted checks already block a carried review, and a receipt never stands in for them
+    elif not passed and local_receipt is not None and checks_pending(pr):
         detail += "; local receipt: not used while hosted checks are still running"
-    elif not passed and local_receipt is not None:
+    elif local_receipt is not None:
         found = local_receipt(head, repo)  # None: the mode is off, so nothing changes
         if found is not None:
             matched, reason = found
-            if matched is True:
+            if matched is not True:
+                # Lightweight CI's receipt is required: a green hosted rollup never makes missing proof pass.
+                passed, detail = False, detail + f"; local receipt: {reason}"
+            elif passed:
+                detail += f"; local receipt ({head[:12]})"
+            elif not need_success:
                 passed, detail = True, f"local receipt ({head[:12]})"
-            else:
-                detail += f"; local receipt: {reason}"
     ok = ok and passed
     lines.append(f"{'ok   ' if passed else 'BLOCK'} checks: {detail}")
+    gate = merge_tree(pr.get("baseRefOid"), head, repo) if merge_tree is not None else None
+    if gate is not None:
+        ok = ok and gate[0] is True
+        lines.append(f"{'ok   ' if gate[0] is True else 'BLOCK'} checks: merge-tree: {gate[1]}")
     state = pr.get("mergeStateStatus")
     if blocked_ok and state == "BLOCKED":
         lines.append("ok    merge state: BLOCKED (accepted for the hosted status; GitHub enforces its own rules)")
@@ -1309,10 +1366,10 @@ def main(argv=None):
 
         ok, lines = evaluate(pr, can_write, adopted=adopted, required=required, reasons=reasons,
                              independent=args.independent, families=families,
-                             local_receipt=None if args.ci_context is not None or args.auto_merge else local_receipt,
+                             local_receipt=None if args.ci_context is not None else local_receipt,
                              repo=args.repo, fallback_family=args.fallback_family, changed_files=changed_files,
                              blocked_ok=args.ci_context is not None, need_success=args.auto_merge,
-                             carry=carry)
+                             carry=carry, merge_tree=None if args.ci_context is not None else merge_tree_receipt)
         note = diagram_note(files_cache[0][0]) if files_cache else None
         if note:
             lines.append(note)

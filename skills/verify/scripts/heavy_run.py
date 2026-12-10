@@ -644,6 +644,19 @@ def describe(data):
     return '\n'.join(lines)
 
 
+REPORT_SECONDS = 60
+
+
+def waiting_line(kind, waited, remaining, who=None):
+    """One queue report: the lock holder by its validated run label or dispatch id (else unknown), the elapsed wait,
+    the wait budget left and the cause (lock, load, memory, orphan or cap)."""
+    name = 'unknown'
+    if who:
+        name = 'dispatch %s' % who['dispatch'] if who.get('dispatch') else who['label']
+    return 'heavy_run: waiting on %s; holder %s; waited %d s; %d s of the wait budget left' % (
+        kind, name, max(0, int(waited)), max(0, int(remaining)))
+
+
 def record(fd, data):
     """Publish the record, writing the rest after a short write; a record left partial reads as held (fail closed)."""
     raw = (json.dumps(data, separators=(',', ':')) + '\n').encode('utf-8')
@@ -1098,6 +1111,7 @@ def run(args):
         deadline = time.monotonic() + wait
         reason = None
         last_wait = 'none'
+        next_report = None
         watch = MemoryWatch(unit_test=unit_test)
         while True:
             if not light:
@@ -1115,6 +1129,9 @@ def run(args):
                     break
             last_wait = wait_kind
             remaining = deadline - time.monotonic()
+            if next_report is None or time.monotonic() >= next_report:
+                print(waiting_line(wait_kind, time.monotonic() - entry, remaining, holder()), file=sys.stderr)
+                next_report = time.monotonic() + REPORT_SECONDS
             if remaining > 0:
                 time.sleep(min(args.poll, remaining))
             if remaining <= 0 or time.monotonic() >= deadline:
