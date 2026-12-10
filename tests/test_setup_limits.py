@@ -70,6 +70,10 @@ EXTRA_APPROVALS = [
     ("Let <agent family> receive any named runtime settings when it starts?", REFS / "features" / "delegation.md"),
     ("Let <agent family> receive the value of <VARIABLE_NAME> when it starts?", REFS / "features" / "delegation.md"),
     ("Save this list of checks for this repository?", REFS / "features" / "verify.md"),
+    ("Run each task's own tests in this repository instead of deferring them to the test points?",
+     REFS / "features" / "release.md"),
+    ("Use this repository's hosted CI as a runner at its test points?", REFS / "features" / "release.md"),
+    ("Stop using this repository's hosted CI as a runner at its test points?", REFS / "features" / "release.md"),
     ("Turn on the heavy-job gate, which stops a heavy command in Claude Code unless it runs through heavy_run.py?",
      REFS / "heavy-gate.md"),
 ]
@@ -77,7 +81,7 @@ PREREQUISITES = {
     "delegation": "the agent scan", "quota": "the agent scan", "roles": "the agent scan",
     "metrics": "the plugin's hooks installed", "project": "metrics consent",
     "afk": "nothing", "compaction": "nothing for the native threshold", "companions": "nothing",
-    "verify": "a git repository", "auto-merge": "nothing",
+    "verify": "a git repository", "auto-merge": "nothing", "release": "a git repository",
 }
 
 
@@ -92,7 +96,7 @@ class SizeLimitTests(unittest.TestCase):
         skill = (SKILL / "SKILL.md").read_text()
         self.assertLessEqual(len(skill.splitlines()), 70)
         self.assertLessEqual(len(skill.encode()), 10000)
-        self.assertEqual(len(FEATURES), 10)
+        self.assertEqual(len(FEATURES), 11)
         for path in FEATURES:
             text = path.read_text()
             self.assertLessEqual(len(text.splitlines()), 80, path.name)
@@ -345,8 +349,9 @@ class EntryAndVocabularyTests(unittest.TestCase):
         hint = meta["argument-hint"].strip('"')[1:-1]
         words = [part.strip() for part in hint.split("|")]
         self.assertEqual(words, ["afk", "auto-merge", "companions", "compaction", "delegation", "metrics",
-                                 "project", "quota", "roles", "verify", "instructions", "convert", "doctor", "scan", "mode [args]"])
-        self.assertEqual(sorted(words[:10]), sorted(path.stem for path in FEATURES))
+                                 "project", "quota", "release", "roles", "verify", "instructions", "convert", "doctor",
+                                 "scan", "mode [args]"])
+        self.assertEqual(sorted(words[:11]), sorted(path.stem for path in FEATURES))
         self.assertNotIn("add", hint.split())
         self.assertNotRegex(meta["description"], r"\badd\b|\bcheck\b")
         self.assertIn("doctor", meta["description"])
@@ -429,6 +434,23 @@ class EntryAndVocabularyTests(unittest.TestCase):
         text = (ROOT / "README.md").read_text()
         self.assertIn("Codex and Antigravity have no verified equivalent", text)
         self.assertIn("disable-model-invocation: true", text)
+
+    def test_release_keeps_verification_and_bounds_hosted_ci(self):
+        # PR 553 security round 1: B1 keeps verify's checkpoint tests until the test points ship, B2 bounds what a
+        # hosted runner may be read for, B3 always offers the opt-out while hosted CI is on.
+        text = (REFS / "features" / "release.md").read_text()
+        self.assertIn("saving a value changes no verification step", text)
+        self.assertIn("checkpoint tests that `verify` requires", text)
+        self.assertIn("never a job log", text)
+        self.assertIn("bounded failure-annotation summary", text)
+        self.assertIn("ask only the opt-out below, whether or not a workflow is still there", text)
+        stop = text.split("Stop using this repository's hosted CI", 1)[1]
+        self.assertIn("settings --clear hosted-ci", stop)
+        # PR 553 code round 2 B1: undoing the opt-out goes back through the workflow check and consent.
+        self.assertNotIn("--set hosted-ci=on", stop)
+        self.assertIn("Undo: run `/setup release` again", stop)
+        for path in (ROOT / "README.md", ROOT / "skills/help/references/skills/setup.md"):
+            self.assertIn("checkpoint tests still apply", path.read_text(), path.name)
 
     def test_check_reports_features_with_the_three_words(self):
         check = (REFS / "check.md").read_text()

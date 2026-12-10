@@ -176,9 +176,10 @@ def set_setting(cwd, key, value, expect=None):
         changed = store.write_setting(ident.checkout, key, value, ident=ident)
         store.ensure_excluded(ident.checkout)
         return changed
-    if key not in ('ledger', 'tasks', 'parallel', 'parallel-caps', 'auto-merge') or value is not None and not valid_setting(key, value):
+    if (key not in ('ledger', 'tasks', 'parallel', 'parallel-caps', 'auto-merge', *store.RELEASE_DEFAULTS)
+            or value is not None and not valid_setting(key, value)):
         raise ValueError('invalid project setting')
-    # Keep the consent schema shared with metrics, without a cross-skill import. The parallel and auto-merge
+    # Keep the consent schema shared with metrics, without a cross-skill import. The parallel, auto-merge and release
     # keys record no usage data, so they never need that consent.
     if key in ('ledger', 'tasks'):
         try:
@@ -194,6 +195,12 @@ def set_setting(cwd, key, value, expect=None):
     changed = store.write_setting(root, key, value)
     store.ensure_excluded(root)
     return changed
+
+
+def release_lines(cwd):
+    """The `settings --show release` lines: each release key's effective value and its source, nothing else."""
+    values = store.release_settings(find_root(cwd))
+    return ['%s: %s (%s)' % (key, *values[key]) for key in store.RELEASE_DEFAULTS]
 
 
 def registered_projects(folder=None):
@@ -1171,7 +1178,8 @@ def main(argv=None):
     parser.add_argument('choice', choices=('on', 'off', 'label', 'settings'))
     parser.add_argument('--set', dest='label')
     parser.add_argument('--clear', choices=('ledger', 'tasks', 'parallel', 'parallel-caps', 'autopilot', 'auto-merge',
-                                                  'decision-matrix'))
+                                                  'decision-matrix', 'deferred-tests', 'hosted-ci'))
+    parser.add_argument('--show', choices=('release',))
     parser.add_argument('--reset', action='store_true')
     parser.add_argument('--yes', action='store_true')
     parser.add_argument('--token')
@@ -1182,10 +1190,17 @@ def main(argv=None):
         if args.reset:
             # Reset has no preview: a dry run or a pre-given yes must never reach the deletion below.
             if (args.choice != 'settings' or args.label is not None or args.clear is not None
-                    or args.dry_run or args.yes or args.expect is not None):
+                    or args.show is not None or args.dry_run or args.yes or args.expect is not None):
                 raise ValueError('reset takes no other option')
             reset_settings(os.getcwd())
             print('Project settings reset.')
+            return 0
+        if args.show is not None:
+            # Read-only: the effective release keys of this repository (docs/specs/review-scope.md I8).
+            if (args.choice != 'settings' or args.label is not None or args.clear is not None
+                    or args.dry_run or args.yes or args.expect is not None):
+                raise ValueError('show takes no other option')
+            print('\n'.join(release_lines(os.getcwd())))
             return 0
         if args.choice == 'settings':
             if bool(args.label is not None) == bool(args.clear is not None):
