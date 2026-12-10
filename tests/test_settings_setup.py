@@ -262,3 +262,20 @@ class SettingsTransactions(E2aRoot):
         self.assertEqual(values['reviews']['fix_now_cap'], 1001)
         self.assertTrue(values['agent_snapshot']['enabled'])
         self.assertNotIn('## Agent snapshot', self.host_path.read_text())
+
+    def test_compound_feature_preview_preserves_sibling_keys_and_refuses_drift(self):
+        import compact_stop_setup
+        import heavy_gate_setup
+
+        self.save('convert')
+        self.save('set', area='heavy_jobs', value={'limits': {'load': 21}})
+        update = writer.feature_preview(self.root, 'heavy_jobs', heavy_gate_setup.area_edit(True))
+        self.save('set', area='reviews', value={'fix_now_cap': 6})
+        with writer.locked_root(self.root) as folder, self.assertRaisesRegex(ValueError, 'preview stale'):
+            writer.feature_apply(folder, self.root, 'heavy_jobs', heavy_gate_setup.area_edit(True),
+                                 update.token, ['heavy_jobs.gate.enabled'])
+        self.assertEqual(json.loads(self.path.read_bytes())['heavy_jobs'], {'limits': {'load': 21}})
+        self.save('set', area='compaction_stop', value={'nudge_bands': [75, 90]})
+        update = writer.feature_preview(self.root, 'compaction_stop', compact_stop_setup.area_edit(50000))
+        self.assertEqual(update.after['compaction_stop'], {'enabled': True, 'limit_bytes': 50000,
+                                                         'nudge_bands': [75, 90]})

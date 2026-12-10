@@ -22,6 +22,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compaction_bands
 import data_root as dr
+import settings_writer as writer
 from load_guard_config import LIMIT as HOST_LIMIT, heavy_jobs
 
 try:
@@ -537,10 +538,14 @@ def store_plan(host, tokens, root, targets, scope, clear_models=False, model=Non
                 raw, mode = read_target(folder, "host.md")
         except FileNotFoundError:
             raw, mode = None, 0o600
-        compaction_fields(raw, (compaction_bands.KEY,), [field])
+        update = writer.feature_preview(root, "compaction_stop", lambda area: {**area, "nudge_bands": bands})
+        if update is None:
+            compaction_fields(raw, (compaction_bands.KEY,), [field])
+        else:
+            plan["settings_token"] = update.token
         plan["bands"] = bands
         plan["host_sha256"], plan["host_mode"] = content_hash(raw), mode
-        print(f"Target: {root / 'host.md'}\nScope: both hosts, all repositories\n{field}")
+        print(f"Target: {root / ('settings.json' if update else 'host.md')}\nScope: both hosts, all repositories\n{field}")
     value = digest(plan)
     with dr.data_folder("state/compact", create=True, private=True) as state:
         # An existing unsafe preview is never silently replaced.
@@ -606,7 +611,8 @@ def apply(value, yes):
             raise Refusal("digest mismatch; preview again")
         plan = saved["plan"]
         keys = {"host", "tokens", "created", "root", "targets", "scope", "clear_models", "model"}
-        if not isinstance(plan, dict) or set(plan) not in (keys, keys | {"bands", "host_sha256", "host_mode"}):
+        if not isinstance(plan, dict) or set(plan) not in (keys, keys | {"bands", "host_sha256", "host_mode"},
+                                                         keys | {"bands", "host_sha256", "host_mode", "settings_token"}):
             raise Refusal("invalid plan")
         validate_choice(plan["host"], plan["tokens"], plan["clear_models"], plan["model"])
         scope = plan["scope"]
@@ -623,7 +629,10 @@ def apply(value, yes):
             host_raw, host_mode = read_target(host_folder, "host.md")
             if content_hash(host_raw) != plan["host_sha256"] or host_mode != plan["host_mode"]:
                 raise Refusal("host config changed; preview again")
-            host_result = compaction_fields(host_raw, (compaction_bands.KEY,), [field])
+            update = writer.feature_apply(host_folder, Path(plan["root"]), "compaction_stop",
+                                          lambda area: {**area, "nudge_bands": plan["bands"]},
+                                          plan.get("settings_token"))
+            host_result = None if update else compaction_fields(host_raw, (compaction_bands.KEY,), [field])
         targets = plan["targets"]
         if not isinstance(targets, list) or not 1 <= len(targets) <= (4 if plan["host"] == "claude" and scope == "user" else 1):
             raise Refusal("invalid targets")
@@ -680,7 +689,9 @@ def apply(value, yes):
                     os.fsync(stream.fileno())
             write_target(folder, path.name, result, mode)
             print(f"Updated: {path}")
-        if "bands" in plan and host_result != host_raw:
+        if "bands" in plan and update:
+            writer.publish(host_folder, update)
+        elif "bands" in plan and host_result != host_raw:
             write_target(host_folder, "host.md", host_result, host_mode)
             print("Updated: " + str(Path(plan["root"]) / "host.md"))
         os.unlink("preview.json", dir_fd=state)
