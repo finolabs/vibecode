@@ -96,15 +96,21 @@ def row_of(kind, shape=None):
     return dict(dm.ROLE_ROWS, mechanical="mechanical")[kind]
 
 
-def matrix_pick(source, text, work_type, level, authors, quota_lines, dispatcher, kind, retry, shape, ui, open_runs):
+def matrix_pick(source, text, work_type, level, authors, quota_lines, dispatcher, kind, retry, shape, ui, open_runs,
+                repo=None):
     """A confirmed matrix (source state `matrix`): the resolver's first answer for the row (`resolve`), every rule of
-    part D6 applied, in the `Pick` shape; a level-5 `implement.*` row lists its plan lines first."""
+    part D6 applied, in the `Pick` shape; a level-5 `implement.*` row lists its plan lines first. In state `matrix` the
+    approved project override of `repo` applies, as `decision_matrix.py resolve --repo` applies it (part E7, B24)."""
     result = Pick("valid", work_type, level, legacy_kind(kind, shape))
     result.coordinator = dispatcher or coordinator(text)
     if retry:
         result.state, result.note = "noroute", RETRY_FROM
         return result
     ctx = dm.Context(text, source.data, source.state, dispatcher, quota_lines, open_runs, authors=authors or None)
+    note = source.note
+    if repo is not None and source.state == "matrix":
+        ctx.override, found = dm.read_override(repo, source.data, text)
+        note = "; ".join(n for n in (note, found) if n) or None
     phases, drops = dm.matrix_answer(ctx, row_of(kind, shape), level, work_type, ui)
     for _, entries, _ in phases:
         for entry in entries:
@@ -113,14 +119,15 @@ def matrix_pick(source, text, work_type, level, authors, quota_lines, dispatcher
                 result.survivors.append((entry.install, None))
                 result.emitted[entry.install] = (entry.model, entry.effort, entry.why, entry.reason)
     result.drops = list(drops)
-    result.note = source.note
+    result.note = note
     return result
 
 
 def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, kind="implement", retry=False,
-         author_model=None, configured=None, shape=None, ui=False, source=None, open_runs=dict):
+         author_model=None, configured=None, shape=None, ui=False, source=None, open_runs=dict, repo=None):
     """The resolver's answer in today's `Pick` shape, in every source state of part E7. `source` is the resolver's
-    source (`decision_matrix.load_source`); without it the host text alone decides (no file is read). A confirmed
+    source (`decision_matrix.load_source`); without it the host text alone decides (no file is read). `repo` is the
+    repository the work is in, whose approved project override a confirmed matrix applies. A confirmed
     matrix answers through `resolve`; a rejected file without a usable legacy section is an explicit no-route; else
     the legacy reader (`decision_matrix.legacy_pick`), with the source's note when the file was set aside."""
     row_kind = kind
@@ -135,7 +142,7 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
         source = dm.Source("none", dm.default_data(text))  # part E7: the default rows
     if source.state in ("matrix", "none") and kind != "base-merge":
         return matrix_pick(source, text, work_type, level, authors, quota_lines, dispatcher, row_kind, retry, shape,
-                           ui, open_runs)
+                           ui, open_runs, repo)
     if source.state in ("invalid", "unsupported") and not source.legacy:
         result = Pick("noroute", work_type, level, kind)
         result.coordinator = dispatcher or coordinator(text)
@@ -198,12 +205,21 @@ def quota_lines():
     return quota_probe.status_lines()
 
 
+def repository(checkout):
+    """The root of the repository holding `checkout`, or None outside one (or when it cannot be read)."""
+    try:
+        import git_metadata
+        return str(git_metadata.checkout_dirs(checkout)[0])
+    except Exception:
+        return None
+
+
 def answer(work_type, level, author=None, dispatcher=None, kind="implement", retry=False, author_model=None,
            shape=None, ui=False):
     text = host_text()
     return pick(text, work_type, level, author=author, quota_lines=quota_lines(), dispatcher=dispatcher,
                 kind=kind, retry=retry, author_model=author_model, shape=shape, ui=ui, source=dm.load_source(text),
-                open_runs=dm.ledger_counts)
+                open_runs=dm.ledger_counts, repo=repository("."))
 
 
 def build_parser():

@@ -131,10 +131,14 @@ class Defaults(unittest.TestCase):
         for level in range(1, 6):
             self.assertEqual(dm.D["ceiling"][str(level)], "medium" if level <= 3 else "high")
 
-    def test_catalog_ladders_equal_review_route(self):
+    def test_review_route_ranks_through_the_catalog(self):
+        """Code B7: review routing keeps no ladder of its own; a catalog rank is what it reads."""
         from tests.decision_matrix_fixture import rr
-        for family, ranks in rr.MODEL_RANKS.items():
-            self.assertEqual(dm.FAM[family]["ranks"], ranks)
+        self.assertFalse(hasattr(rr, "MODEL_RANKS"))
+        with mock.patch.dict(rr.dm.FAM["codex"]["ranks"], {"sol": 9}):
+            self.assertEqual(rr.model_rank("codex", "gpt-6.2-sol"), 9)
+            self.assertEqual(rr.named_rank("codex", "Codex (sol)"), 9)
+            self.assertTrue(rr.higher_model("codex", "gpt-6.2-sol", {"codex": (4, True)}))
 
     def test_codex_effort_words_have_no_light(self):
         self.assertNotIn("light", dm.FAM["codex"]["words"])
@@ -1766,7 +1770,7 @@ def model_family_of(install, model):
 
 def higher(family, model, author_model):
     from tests.decision_matrix_fixture import rr
-    ranks = rr.MODEL_RANKS.get(family, {})
+    ranks = rr.dm.FAM.get(family, {}).get("ranks") or {}
     word = lambda m: next((w for w in ranks if m and re.search(rf"\b{w}\b", m)), None)  # noqa: E731
     mine = ranks.get(word(model))
     if mine is None:

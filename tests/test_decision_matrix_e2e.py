@@ -10,6 +10,7 @@ network, no environment read or printed.
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -72,30 +73,39 @@ class OneCellEveryConsumer(unittest.TestCase):
         path.write_bytes(data)
         path.chmod(0o600)
 
-    def quota(self):
+    def quota(self, default=0.8, alt=0.0):
         """A fresh cache: the default Codex login has quota, the extra install is out."""
         now = datetime.now(timezone.utc)
         def entry(fraction):
             return {"measured": stamp(now - timedelta(minutes=5)), "source": qp.SOURCES["codex"],
                     "groups": [{"name": "codex", "window": "5h", "remaining_fraction": fraction,
                                 "reset_time": stamp(now + timedelta(hours=2))}]}
-        self.write("state/quota/quota.json", json.dumps({"codex": {"default": entry(0.8), "alt": entry(0.0)}}).encode())
+        self.write("state/quota/quota.json",
+                   json.dumps({"codex": {"default": entry(default), "alt": entry(alt)}}).encode())
 
     def place(self, **cells):
         self.write("decision-matrix.json", json.dumps(matrix(self.text, **cells)).encode())
 
-    def script(self, *argv):
-        """A script run from a folder outside any repository, with only the synthetic home in its environment."""
-        done = subprocess.run([sys.executable, "-I", *map(str, argv)], capture_output=True, text=True,
-                              env={"HOME": str(self.home)}, cwd=self.home, timeout=60)
+    def run_script(self, *argv, cwd=None):
+        """A script run from a folder outside any repository (or `cwd`), with only the synthetic home in its
+        environment."""
+        return subprocess.run([sys.executable, "-I", *map(str, argv)], capture_output=True, text=True,
+                              env={"HOME": str(self.home)}, cwd=cwd or self.home, timeout=60)
+
+    def script(self, *argv, cwd=None):
+        done = self.run_script(*argv, cwd=cwd)
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout
 
-    def ledger_rank(self, install, model, effort):
+    def starts(self):
+        ledger = self.root / "ledger.jsonl"
+        return ledger.read_text().splitlines() if ledger.exists() else []
+
+    def ledger_rank(self, install, model, effort, checkout=None):
         """The rank `ledger.py start` records for an `implement.fix` level-4 dispatch of this tuple."""
         self.script(LEDGER, "start", "--project", "e2e", "--task", "fix", "--kind", "implement", "--grade", "hard",
                  "--level", "4", "--shape", "fix", "--agent", install, "--model", model, "--effort", effort,
-                 "--budget", "30", "--coordinator", "antigravity")
+                 "--budget", "30", "--coordinator", "antigravity", *(("--checkout", checkout) if checkout else ()))
         last = (self.root / "ledger.jsonl").read_text().splitlines()[-1]
         record = json.loads(last)
         return record["row"], record["row_rank"]
@@ -158,6 +168,82 @@ class OneCellEveryConsumer(unittest.TestCase):
         self.assertEqual(self.ledger_rank("claude", "claude-opus-5-5", "high"), ("implement.fix", 1))
         self.place(fix_4=[C("codex", "gpt-6.2-astra", "medium"), C("claude", "claude-opus-5-5", "high")])
         self.assertEqual(self.ledger_rank("claude", "claude-opus-5-5", "high"), ("implement.fix", 2))
+
+    def review_start(self, agent, model, level=3):
+        return self.run_script(LEDGER, "start", "--project", "e2e", "--task", "review", "--kind", "review",
+                               "--review-kind", "code", "--grade", "medium", "--level", str(level), "--agent", agent,
+                               "--model", model, "--effort", "medium", "--author", "claude", "--budget", "30",
+                               "--coordinator", "claude")
+
+    def test_review_start_follows_the_row_the_router_prints(self):
+        """Code B1: `ledger.py start` reads the same resolver source as `review_route.py`."""
+        done = self.review_start("antigravity", "gemini-4-carbon-medium")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(self.starts()[-1])["row"], "review.code")
+        self.place(review_3=[C("codex", "gpt-6.2-sol", "medium"), C("antigravity", "gemini-4-carbon", "medium"), EXTRA])
+        refused = self.review_start("antigravity", "gemini-4-carbon-medium")
+        self.assertIn("assigned this review to codex", refused.stderr)
+        done = self.review_start("codex", "gpt-6.2-sol")
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_a_rejected_file_without_a_section_starts_nothing(self):
+        """Code B2: part E7's no route refuses before anything is written."""
+        self.write("host.md", (machine() + reach()).encode())
+        self.write("decision-matrix.json", b'{"schema": 1, "bogus": 1}')
+        done = self.run_script(LEDGER, "start", "--project", "e2e", "--task", "fix", "--kind", "implement",
+                               "--grade", "hard", "--level", "4", "--shape", "fix", "--agent", "codex", "--model",
+                               "gpt-6.2-sol", "--budget", "30")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("ledger: refused: no route", done.stderr)
+        self.assertEqual(self.starts(), [])
+
+    def test_an_effort_other_than_the_routed_one_is_refused(self):
+        """Code B2: in a confirmed matrix the effort is part of the routed tuple."""
+        done = self.run_script(LEDGER, "start", "--project", "e2e", "--task", "fix", "--kind", "implement",
+                               "--grade", "hard", "--level", "4", "--shape", "fix", "--agent", "claude", "--model",
+                               "claude-opus-5-5", "--effort", "low", "--budget", "30", "--coordinator", "antigravity")
+        self.assertIn("effort not listed for claude", done.stderr)
+        self.assertEqual(self.starts(), [])
+
+    def test_an_approved_project_override_reaches_pick_and_start(self):
+        """Decision B24 end to end through a real approval: the picker and the recorded rank read the override."""
+        import project_store as store
+        repo = Path(os.path.realpath(self.home)) / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True, capture_output=True, stdin=subprocess.DEVNULL)
+        store.write_setting(repo, "decision-matrix", {"rows": {"implement.fix": {"4": list(reversed(FIX_4))}}})
+        self.assertEqual(store.settings_state(repo)[0], "approved")
+        picked = self.script(PICK, "pick", "--kind", "implement.fix", "--level", "4", "--author", "antigravity",
+                             cwd=repo).splitlines()
+        self.assertTrue(picked[0].startswith("codex gpt-6.2-astra effort=medium "), picked)
+        outside = self.script(PICK, "pick", "--kind", "implement.fix", "--level", "4", "--author", "antigravity")
+        self.assertTrue(outside.startswith("claude claude-opus-5-5 effort=high "), outside)
+        self.assertEqual(self.ledger_rank("claude", "claude-opus-5-5", "high", checkout=repo), ("implement.fix", 2))
+        self.assertEqual(self.ledger_rank("claude", "claude-opus-5-5", "high"), ("implement.fix", 1))
+
+    def review_row(self, kind="code", author="claude"):
+        text = dm.host_text()
+        return rr.route(author, text, qp.status_lines(), kinds=(kind,), level=3, source=dm.load_source(text))
+
+    def test_a_confirmed_review_falls_back_in_the_row_order(self):
+        """Code B3 (decision B22): with the first candidate out, the row's next candidate reviews, not the next family
+        in the global order (Codex through its extra install)."""
+        self.quota(default=0.0, alt=0.8)
+        self.place(review_3=[C("codex", "gpt-6.2-sol", "medium"), C("antigravity", "gemini-4-carbon", "medium"), EXTRA])
+        self.assertEqual(self.review_row(), [("antigravity", "headless", "capability")])
+        self.place(review_3=[C("codex", "gpt-6.2-sol", "medium"), EXTRA, C("antigravity", "gemini-4-carbon", "medium")])
+        self.assertEqual(self.review_row(), [("codex", "headless", "assigned")])
+
+    def test_a_docs_owner_running_an_author_model_routes_as_code(self):
+        """Code B3: the docs owner reviews only through a seat whose model family is not an author's (part E8): an
+        Antigravity install running a Claude model is no independent reviewer of a Claude change."""
+        data = matrix(self.text, review_3=[C("codex", "gpt-6.2-sol", "medium"),
+                                           C("antigravity", "gemini-4-carbon", "medium")])
+        data["rows"]["review.docs"] = {"1-5": [C("antigravity", "claude-opus-5-5", "medium"),
+                                               C("codex", "gpt-6.2-sol", "medium")]}
+        self.write("decision-matrix.json", json.dumps(data).encode())
+        self.assertEqual(self.review_row("docs"), [("codex", "headless", "assigned")])
+        self.assertEqual(self.review_row("docs", author="codex"), [("antigravity", "headless", "assigned")])
 
     def test_advisor_level_3(self):
         before = self.advisor_pick(3)
