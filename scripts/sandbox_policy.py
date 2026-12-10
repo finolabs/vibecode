@@ -505,6 +505,13 @@ def policy(family, config, settings, home, root, found, temporary):
         # A writable folder replaced by a link in an earlier run would move the write access somewhere else.
         if os.path.realpath(literal(path)) != str(path):
             raise ValueError('refused writable path')
+    for path in locks:
+        # A lock file hard-linked to another name would grant write access to that other file.
+        try:
+            if os.lstat(path).st_nlink > 1:
+                raise ValueError('refused writable path')
+        except FileNotFoundError:
+            pass
     own = {root / 'logs', root / 'state/review-posting', *locks}
     for path in write:
         # The default folder holds the pointer to a moved data root, so it is protected beside the root in use.

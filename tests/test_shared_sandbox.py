@@ -852,6 +852,19 @@ class SharedSandboxTest(SandboxFixture):
         (self.home / '.codex/sessions').symlink_to(self.home / '.ssh')
         self.assert_refused()
 
+    def test_a_lock_file_with_a_second_name_is_refused(self):
+        # Security B3: a lock file hard-linked to another name would make that other file writable.
+        self.config()
+        lock, other = self.root / 'light-3.lock', self.base / 'not-writable'
+        other.write_text('')
+        os.link(other, lock)
+        found = sp.checkout([])
+        with self.assertRaisesRegex(ValueError, 'refused writable path'):
+            sp.policy('codex', self.home / '.codex', sp.configuration(), self.home, self.root, found, self.base / 'temporary')
+        self.assert_refused()
+        lock.unlink()  # a missing or single-name lock file is fine
+        sp.policy('codex', self.home / '.codex', sp.configuration(), self.home, self.root, found, self.base / 'temporary')
+
     def test_a_checkout_that_names_another_repositorys_git_folder_is_refused(self):
         self.config()
         self.git('init', '-q', str(self.base / 'other'))
