@@ -1354,14 +1354,33 @@ def efforts_by_preference(family, reference, cost):
 def cohort(ctx, row, level, avoid, cost):
     """Part D2 step 1: every eligible (install or pool, model, effort) of this cell, before any ranking or cap. The
     resolver's own candidates for the cell come first, so a tie keeps them ahead of an alternative on the same
-    install; a pool stands for its members (part E2)."""
+    install; a pool stands for its members (part E2). Only members whose level band covers this level count, and a
+    gateway install offers only its own served ids (part D1)."""
     pools = ctx.data.get('pools') or {}
+    installs = ctx.data.get('installs') or {}
     pooled = {member: pool for pool, members in pools.items() for member in members}
     columns = []
-    for install in ctx.data.get('installs') or {}:
+    for install in installs:
         column = pooled.get(install, install)
         if column not in columns:
             columns.append(column)
+
+    def eligible(column):
+        """The members of an install or pool whose level band covers this level."""
+        return [m for m in pools.get(column, [column])
+                if isinstance(installs.get(m), dict) and len(installs[m].get('levels') or ()) == 2
+                and installs[m]['levels'][0] <= level <= installs[m]['levels'][1]]
+
+    def served(column):
+        """The models a column can offer: each member's gateway ids, else the family's catalog models."""
+        members = eligible(column)
+        models = []
+        for member in members:
+            ids = installs[member].get('gateway') if dm.gateway(ctx.data, member) else \
+                dm.FAM.get(dm.family_of(member), {}).get('models', {})
+            models += [m for m in ids if m not in models]
+        return models
+
     phases = dm.configured_phases(ctx, row, level, None, False)
     seeds = next((c for phase, c, _ in phases if phase == 'run'), phases[-1][1] if phases else [])
     reference = {}
@@ -1370,8 +1389,8 @@ def cohort(ctx, row, level, avoid, cost):
     def add(column, model, effort):
         item = {'pool': column, 'model': model, 'effort': effort} if column in pools else \
             {'install': column, 'model': model, 'effort': effort}
-        members = pools.get(column, [column])
-        if item not in items and dm.family_of(members[0]) not in avoid and any(
+        members = eligible(column)
+        if item not in items and members and dm.family_of(members[0]) not in avoid and any(
                 allowed_tuple(ctx, row, level, member, model, effort) for member in members):
             items.append(item)
 
@@ -1384,7 +1403,7 @@ def cohort(ctx, row, level, avoid, cost):
             add(column, cand.model, effort)
     for column in columns:
         family = dm.family_of(pools.get(column, [column])[0])
-        for model in dm.FAM.get(family, {}).get('models', {}):
+        for model in served(column):
             for effort in efforts_by_preference(family, reference.get(column, 'medium'), cost):
                 add(column, model, effort)
     return items
@@ -1515,7 +1534,7 @@ def read_offers(folder):
 
 def drift_ledger(source, text):
     """Part I1: confirmed cells whose ledger sample now meets the minimum and would change the recommendation, each
-    offered at most once per 30 days. The mark holds only row keys, level ranges and dates."""
+    offered at most once per 30 days. The mark holds only row keys, level ranges, work type words and dates."""
     if source.state != 'matrix':
         print(source.note or 'no confirmed matrix: nothing to compare')
         return 0
@@ -1527,11 +1546,17 @@ def drift_ledger(source, text):
             continue
         for key, levels, cell in spans(row, cells):
             own = cell.get('run') if isinstance(cell, dict) and 'plan' in cell else cell
-            if not isinstance(own, list):
-                continue
-            reordered = ledger_order(row, list(levels), own, stats, source.data.get('pools'))
-            if reordered is not None and reordered != own:
-                found.append((f'{row} {key}', ' > '.join(name_of(item) for item in reordered)))
+            # A confirmed `types` cell holds one list per work type (part E4); each is offered on its own.
+            if isinstance(own, dict) and isinstance(own.get('types'), dict):
+                configured = [(f'{row} {key} type {kind}', items) for kind, items in own['types'].items()]
+            else:
+                configured = [(f'{row} {key}', own)]
+            for label, items in configured:
+                if not isinstance(items, list):
+                    continue
+                reordered = ledger_order(row, list(levels), items, stats, source.data.get('pools'))
+                if reordered is not None and reordered != items:
+                    found.append((label, ' > '.join(name_of(item) for item in reordered)))
     with dr.data_folder('state', create=True, private=True) as folder:
         offers = read_offers(folder)
         offers = {cell: when for cell, when in offers.items()

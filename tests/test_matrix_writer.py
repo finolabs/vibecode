@@ -537,6 +537,39 @@ class Method(Base):
         self.assertTrue(any(line.startswith('evidence implement.fix 2 codex-accounts ')
                             for line in result['evidence']))
 
+    def cohort(self, installs, level, row='implement.fix'):
+        self.set_host(BARE)
+        data = {'schema': self.dm.SCHEMA, 'consent': TODAY, 'installs': installs, 'rows': {}}
+        ctx = self.dm.Context(BARE, data, 'matrix')
+        return self.writer.cohort(ctx, row, level, set(), 'balanced')
+
+    def test_the_cohort_respects_level_bands(self):
+        """Code B5: an install whose level band does not cover the cell is never proposed for it."""
+        installs = {'claude': {'levels': [1, 5]}, 'codex': {'levels': [4, 5]}}
+        self.assertEqual({c['install'] for c in self.cohort(installs, 2)}, {'claude'})
+        self.assertIn('codex', {c['install'] for c in self.cohort(installs, 4)})
+
+    def test_a_gateway_install_offers_its_own_served_ids(self):
+        """Code B5 (part D1): a gateway install proposes only its own listed ids, never the catalog's models."""
+        installs = {'claudegw': {'levels': [1, 5], 'gateway': ['vendor/model-x']}}
+        items = self.cohort(installs, 3)
+        self.assertTrue(items)
+        self.assertEqual({(c['install'], c['model']) for c in items}, {('claudegw', 'vendor/model-x')})
+
+    def test_drift_ledger_offers_a_typed_cell(self):
+        """Code B5: drift reads each confirmed `types` list, not only plain and plan lists."""
+        self.set_host(BARE)
+        fix = [C('claude', 'claude-sonnet-5-5', 'medium'), C('codex', 'gpt-6.2-sol', 'medium')]
+        typed = {'types': {'frontend': fix, '*': fix}}
+        cells = {'rows': {'implement.fix': {'1-4': typed, '5': {'plan': True, 'run': fix}}}}
+        _, token = self.preview(cells)
+        self.assertEqual(self.cli('apply', '--cells', self.cells(cells), '--yes', token)[0], 0)
+        self.ledger({('claude', 'claude-sonnet-5-5'): (10, 20), ('codex', 'gpt-6.2-sol'): (20, 20)})
+        out = self.cli('drift', '--ledger')[1]
+        self.assertIn('drift ledger implement.fix 1-4 type frontend: the ledger now meets the minimum sample; '
+                      'recommended order codex gpt-6.2-sol medium > claude claude-sonnet-5-5 medium', out)
+        self.assertIn('drift ledger implement.fix 1-4 type *: ', out)
+
     def test_drift_ledger_offers_a_pooled_cell(self):
         """Ledger samples are keyed by the dispatched install; a pool's candidate sums its members."""
         self.pooled()
