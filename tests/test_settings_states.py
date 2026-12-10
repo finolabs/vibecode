@@ -577,6 +577,19 @@ class E2c1States(unittest.TestCase):
 
 
 class E2cRoutingReaders(E2aRoot):
+    def test_matrix_checker_and_doctor_keep_inventory_when_host_file_is_lost(self):
+        import checkup
+        import decision_matrix as dm
+
+        self.install(document(agents={"inventory": {"codex": {"present": "yes", "allowed_models": "custom-one"}}}))
+        snap = settings.load(canonical_only=True)
+        status, _, text = checkup.canonical_matrix(snap)
+        self.assertEqual(status, "ok")
+        self.assertEqual(text, "")
+        self.assertIs(settings.snapshot_for(text), snap)
+        self.assertEqual(dm.Checker({}, text, datetime.date.today()).allowed,
+                         {"codex": ["custom-one"]})
+
     def test_review_and_reach_consumers_keep_one_snapshot(self):
         import review_config
         import run_choice

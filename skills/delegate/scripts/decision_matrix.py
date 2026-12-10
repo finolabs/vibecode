@@ -720,7 +720,7 @@ class Checker:
     """Part E7's `check` over one parsed file. Raises Refused with the first class found; collects thin lists."""
 
     def __init__(self, data, text, today):
-        self.data, self.text, self.today = data, text or "", today
+        self.data, self.text, self.today = data, text if text is not None else "", today
         self.allowed = host_allowed(self.text)
 
     def run(self):

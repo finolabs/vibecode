@@ -317,13 +317,15 @@ def agents_evidence(status, text, snap=None):
     return item("agents inventory", "ok", "recent file inventory only; live access unverified")
 
 
-def canonical_matrix():
-    """The readers take roles and judge from the canonical host config only, never from an override."""
+def canonical_matrix(snap=None):
+    """Use the canonical machine inventory and the assignment matrix text from the same read."""
     import assignments
-    try:
-        text = dr.read_data("host.md", MAX_BYTES).decode("utf-8")
-    except (OSError, ValueError, UnicodeError):
-        return "unverified", assignments.parse(""), ""
+    import settings
+    if snap is None:
+        snap = settings.load(canonical_only=True)
+    text = settings.RoutingText(snap)
+    if snap.error is not None and not (snap.converted and isinstance(snap.error, FileNotFoundError)):
+        return "unverified", assignments.parse(""), text
     return "ok", assignments.parse(text), text
 
 
@@ -1131,13 +1133,13 @@ def limit_lines(block):
     return lines
 
 
-def project_tracking(text, root):
+def project_tracking(text, root, snap=None):
     """Diagnose the ledger join from the repository's approved settings file without exporting values."""
     import project_progress as pp
     from settings import project_progress_ambiguous
 
     rows = []
-    if project_progress_ambiguous(legacy_text=text):
+    if project_progress_ambiguous(snap, legacy_text=text):
         rows.append(item('project progress', 'unverified', 'invalid Project progress section'))
     state, stored = pp.store.settings_state(root)
     if state != 'unset' and state != 'approved':
@@ -1505,7 +1507,7 @@ def collect(payload=False):
     snap = machine_settings.load(canonical_only=True)
     host_config = heading_check(status, text, snap)
     # Folded into this row so the report stays within forty lines.
-    matrix_status, _, matrix_text = canonical = canonical_matrix()
+    matrix_status, _, matrix_text = canonical = canonical_matrix(snap)
     found = assignments_evidence(*canonical)
     if found:
         if found[0] == "missing" and host_config["status"] == "ok":
@@ -1525,7 +1527,7 @@ def collect(payload=False):
                    "review-gate adoption line present", "review-gate adoption line absent", reader=context_read),
         item("workflow", "unverified", "files cannot prove agents follow routing or review gates"),
     ]
-    repository.extend(project_tracking(config_text, root))
+    repository.extend(project_tracking(config_text, root, snap))
     data_path, data_source = dr.data_root()
     from quota_probe import status_lines
     quota = item("quota", "unverified", "advisory cache; " + " | ".join(status_lines()))

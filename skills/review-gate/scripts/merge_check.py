@@ -659,10 +659,12 @@ def out_families(evidence, text=None, kinds=("code", "security"), source=None):
     # be shown out, on every pool its models spend: a depleted default never stands in for an extra install
     # (`codex<suffix>`, `claude<suffix>`) that has no live reading. A family with no potential candidate is judged as
     # a whole.
-    source = source or dm.load_source(text or "")  # the caller's snapshot, so the family set and quota agree
-    if source.state in ("invalid", "unsupported") and "## Assignment matrix" not in (text or ""):
+    if text is None:
+        text = ""
+    source = source or dm.load_source(text)  # the caller's snapshot, so the family set and quota agree
+    if source.state in ("invalid", "unsupported") and "## Assignment matrix" not in text:
         return set()  # no route: nothing is shown out
-    ctx = dm.Context(text or "", source.data, source.state)
+    ctx = dm.Context(text, source.data, source.state)
     out = None
     for kind in kinds:
         installs = {family: [] for family in review_route.ORDER}
@@ -680,7 +682,7 @@ def out_families(evidence, text=None, kinds=("code", "security"), source=None):
         if source.state != "matrix":
             for route in ((kind, "code") if kind in ("ui", "docs") else (kind,)):
                 for level in (None, 1, 2, 3, 4, 5):
-                    for family, lined in dm.legacy_review_installs(text or "", f"{route}-review", level).items():
+                    for family, lined in dm.legacy_review_installs(text, f"{route}-review", level).items():
                         for install, _ in lined:
                             labels = dm.install_labels(install)
                             if family in installs and labels and labels not in installs[family]:
