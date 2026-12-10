@@ -18,7 +18,9 @@ Read [parallel-dispatch.md](parallel-dispatch.md) for family pools, shared quota
 
 ## Heavy-job lock
 
-Run each test or heavy command through the wrapper, which holds one machine-wide lock and waits for load and memory:
+Run each local test or heavy command through the wrapper, a light targeted test included, which holds one machine-wide lock and waits for load and memory. A review or delegated run that is active does not by itself hold a test back; the lock does. The lock covers local runs only: the hosted CI command is unchanged.
+
+The form:
 
 ```bash
 python3 -I <this skill folder>/scripts/heavy_run.py run --label "<what it is>" -- <heavy command...>
