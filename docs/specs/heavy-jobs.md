@@ -169,32 +169,45 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   command ran; exit 77 means a pause refused the start; a command that itself exits 75 or 77 is reported as 1. In that
   case `run` prints one fixed stderr line: `heavy_run: the command exited <n>, a code heavy_run reserves; reported as 1`.
 - Batch (owner decision, 2026-12-10): `heavy_run.py run --batch [--max-minutes-each N] -- <python> -m unittest
-  <module>...` accepts only module names after `-m unittest` (no option, no `discover`; anything else exits 2), and
-  `--max-minutes-each` without `--batch` exits 2. The batch is classified as its modules would be one by one (each
-  `<python> -m unittest <module>`): heavy when any of them is heavy, else light, and the unit test memory tier and RSS
+  <module>...` accepts only module names after `-m unittest` (no option, no `discover`) and, as the program, a bare
+  `python3` or `python` or a path to the wrapper's own interpreter; anything else exits 2, and `--max-minutes-each`
+  without `--batch` exits 2. Every module runs as `<the wrapper's own interpreter> -m unittest <module>`, so a
+  look-alike program is never run. The batch is classified as its modules would be one by one (each
+  `python3 -m unittest <module>`): heavy when any of them is heavy, else light, and the unit test memory tier and RSS
   ceiling apply when every one is the plain unit test form. It goes through the same entry checks and the same one
   admission (wait, lock or light slot, second pause check), then runs the modules in order, one child each, holding
   the lock or slot throughout. Before every module after the first it rechecks only the one-minute load (against the
   limit of its tier) and, where the memory gates exist, the pressure level (critical or unreadable waits; warning waits
-  below the memory minimum), with no swap-out window; a failed recheck polls with the lock held up to the wait cap, and
-  a cap that ends, a pause that began or a forwarded signal stops the batch before the next module. Each module has its
+  below the memory minimum), with no swap-out window; a failed recheck polls with the lock held up to the wait cap or
+  the batch's end, whichever comes first, and a cap that ends, the batch's end, a pause that began or a forwarded
+  signal stops the batch before the next module. The end and a signal are checked again right before each launch. Each module has its
   own maximum run time (`--max-minutes-each`, default `Max job minutes`), enforced on its process group as for a single
-  command; `--max-minutes`, when given, caps the whole batch. The holder record is rewritten for each module's child.
+  command; `--max-minutes`, when given, caps the whole batch, and no module starts after it. The holder record is
+  rewritten for each module's child. From a successful launch on, each child is supervised; when its setup (the holder
+  record, the output readers or the supervision itself) fails, its group gets SIGTERM, then SIGKILL after 10 s, it is
+  reaped, the module reads `STOPPED (setup failed)` and the batch stops (with the record kept when the group survives).
   A module whose group outlives it stops the batch with its record kept. Output on stdout: per module one line
-  `=== <module> rc=<n> <seconds>s <OK|FAILED (failures=a, errors=b)|TIMEOUT|STOPPED (memory ceiling)>`, followed by
-  that module's last 200 lines of merged output only when it did not pass (at most 64 KiB is kept in memory), a
+  `=== <module> rc=<n> <seconds>s <OK|FAILED (failures=a, errors=b)|FAILED (no unittest summary)|FAILED (could not
+  start)|TIMEOUT|STOPPED (memory ceiling)|STOPPED (setup failed)>`, followed by that module's last 200 lines of
+  stdout and stderr only when it did not pass (at most 64 KiB is kept in memory), a
   `=== <module> NOT RUN` line for each module never started, and one summary line `=== batch: <n> modules, <a> OK,
   <b> FAILED, <c> TIMEOUT, <d> NOT RUN; tests ran <t>, failures <f>, errors <e>; <seconds>s[; stopped: <reason>]`.
   Exit 0 when every module passed, 128 + the signal number after a forwarded signal, else 1; the entry and admission
-  exits (2, 64, 75, 77, 78) are unchanged. The lock and slot are released when the list ends, on an error and after a
-  signal. In a delegated run each module's plain unittest run is one test-receipt entry. Without `--batch` the
+  exits (2, 64, 75, 77, 78) are unchanged. The counts and the test receipt come from the last 8 KiB of the module's
+  stderr alone, through the same strict summary parser as a single run; a missing, ambiguous or malformed summary
+  counts as unavailable and never stops the batch. The batch's own output (the `===` lines, the failing output and
+  the waiting reports) is handed to one writer thread, so a stalled reader of stdout or stderr never keeps the lock:
+  the lock is released first, then the wrapper waits at most 30 s for the rest. The lock and slot are released when
+  the list ends, on an error and after a signal, and the batch's signal handlers are put back. In a delegated run each
+  module's plain unittest run is one test-receipt entry, which stores the module name like any receipt. Without `--batch` the
   single-command behavior is unchanged.
 - Environment: the child and the script's own `vm_stat` launches start with the allowlisted environment of
   `run_env.py` (`run_env.environment()`), the same helper that `verify_claim.py` and `delegate_env.py` use, plus only
   the variable names the caller lists in `--pass-env NAME`; the structural launch-site test in `test_run_hygiene.py`
   covers the new script. The script never prints, logs or stores the environment, the command's arguments beyond a
   40-character label passed with `--label`, or any output (the batch form prints the module names and the output of
-  a module that did not pass, and stores neither). Working folder is the caller's, no shell.
+  a module that did not pass, and stores no output; a delegated run's test receipt stores the module names, as for a
+  single run). Working folder is the caller's, no shell.
 - No network, no hook, no background process.
 
 Review findings carried to the implementation, not decided here: a kernel advisory lock on a never-replaced file was
@@ -246,8 +259,8 @@ A `PreToolUse` hook with a `Bash|Monitor` matcher (it makes no decision for `Mon
   prefix is also recognised and skipped. The gate recognises a wrapped command by this grammar: after `shlex` splitting,
   an optional `run_env.py --` prefix, then an optional `python3`/`python` word with `-I`, then a word whose basename is
   `heavy_run.py`, then `run`. The batch form (`run --batch ... -- python3 -m unittest <module>...`, part A) is an
-  option of `run`, so it is wrapped by the same grammar; the same module list run without the wrapper stays heavy when
-  it names more than two modules.
+  option of `run`, so it is wrapped by the same grammar; under the built-in list, the same module list run without the
+  wrapper stays heavy when it names more than two modules (custom patterns replace that list).
 - The command is split into simple commands at `;`, `&`, `&&`, `|`, `||` and newlines, and each is matched on its own,
   so `cd app && docker compose up` is denied and `heavy_run.py run -- docker compose up` is not. A command holding a
   here-document, a subshell, command or process substitution, a comment (`#`), a backslash or an unclosed quote is not
