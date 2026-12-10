@@ -222,8 +222,7 @@ def routed_kinds(start):
     started before routed kinds were recorded, which counts as before); an empty set when the value is malformed."""
     if not isinstance(start, dict):
         return frozenset()
-    listed = start.get("review_kinds")
-    if listed is None:
+    if "review_kinds" not in start:
         query = start.get("pick_query")
         value = query.get("review_kind") if isinstance(query, dict) else None
         if value is None:
@@ -232,6 +231,7 @@ def routed_kinds(start):
             return frozenset(review_kinds(value))
         except ValueError:
             return frozenset()
+    listed = start["review_kinds"]  # present: anything but a well-formed list fails closed
     if not isinstance(listed, list) or not listed or any(not isinstance(kind, str) for kind in listed):
         return frozenset()
     try:
@@ -241,10 +241,10 @@ def routed_kinds(start):
 
 
 def routed_for(routed, kind):
-    """Whether a marker of `kind` may count for a dispatch routed for `routed` (`routed_kinds`): a legacy dispatch
-    (None) counts as before; a docs marker or verdict also counts from a dispatch routed for code, since a code review
-    serves the docs kind (`merge_check.docs_verdict`)."""
-    return routed is None or kind in routed or (kind == "docs" and "code" in routed)
+    """Whether a marker whose literal kind is `kind` may count for, or be posted by, a dispatch routed for `routed`
+    (`routed_kinds`): a legacy dispatch (None) counts as before. A code marker that serves the docs kind is checked as
+    code (`merge_check.marker_kind`)."""
+    return routed is None or kind in routed
 
 
 # Owner exceptions (docs/specs/review-scope.md part D): an unedited comment by the account the user's own host CLI is

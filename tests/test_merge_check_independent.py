@@ -35,12 +35,32 @@ class IndependentMergeTest(unittest.TestCase):
                 if not ok:
                     self.assertIn("BLOCK independent security review: the codex dispatch that recorded it was not "
                                   "routed for security", lines)
-        # A docs verdict a code marker serves counts from a dispatch routed for code.
+        # The literal marker kind decides (code review B1 of PR 552): a docs-only dispatch never backs a code marker.
         self.assertEqual(mc.tied({**fam(posted={"codex"}), "kinds_of": lambda d: frozenset({"code"})}, 5, "codex",
-                                 "Reviewer: codex", kind="docs"), ("d-codex-5", None))
+                                 "Reviewer: codex", kind="docs")[1],
+                         "the codex dispatch that recorded it was not routed for docs")
         self.assertEqual(mc.tied({**fam(posted={"codex"}), "kinds_of": lambda d: frozenset({"docs"})}, 5, "codex",
                                  "Reviewer: codex", kind="code")[1],
                          "the codex dispatch that recorded it was not routed for code")
+
+    def test_a_code_marker_serves_docs_only_from_a_dispatch_routed_for_code(self):
+        # Code review B1 of PR 552: on a docs-only pull request the code marker that serves docs is checked as code.
+        code = comment(marker("code", "APPROVE") + "\nReviewer: codex\nreport", cid=5, at="2026-11-02T02:00:00Z")
+        docs = comment(marker("docs", "APPROVE") + "\nReviewer: codex\nreport", cid=6, at="2026-11-02T01:00:00Z")
+
+        def run(comments, routed):
+            families = {**fam("claude", posted={"codex"}), "kinds_of": lambda dispatch: routed[dispatch]}
+            return mc.evaluate(pr(comments=comments), lambda who: who in WRITERS, adopted=False, independent=True,
+                               families=families, required={"docs"})
+        ok, lines = run([code], {"d-codex-5": frozenset({"docs"})})
+        self.assertFalse(ok, lines)
+        self.assertIn("BLOCK docs review: no counted verdict for this head", lines)
+        self.assertTrue(run([code], {"d-codex-5": frozenset({"code"})})[0])
+        # A newer code marker from a docs-only dispatch does not shadow the docs marker its own dispatch was routed for.
+        ok, lines = run([docs, code], {"d-codex-5": frozenset({"docs"}), "d-codex-6": frozenset({"docs"})})
+        self.assertTrue(ok, lines)
+        # A docs marker from a dispatch routed for code only does not count.
+        self.assertFalse(run([docs], {"d-codex-6": frozenset({"code"})})[0])
 
     def test_either_same_family_marker_refuses(self):
         for code, security in (("codex", "codex"), ("codex", "claude"), ("claude", "codex")):
