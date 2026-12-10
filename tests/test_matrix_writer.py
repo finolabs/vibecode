@@ -185,6 +185,14 @@ class Apply(Base):
         code, _, err = self.cli('preview', '--cells', self.cells(DOCS))
         self.assertEqual(code, 3)
         self.assertIn('newer version', err)
+        # Security B4: convert refuses the same file before any backup or publish, preview and write alike.
+        newer = self.matrix.read_bytes()
+        for args in (('convert',), ('convert', '--yes', '0' * 64)):
+            code, _, err = self.cli(*args)
+            self.assertEqual(code, 3)
+            self.assertIn('matrix written by a newer version; update the plugin', err)
+        self.assertEqual(self.matrix.read_bytes(), newer)
+        self.assertEqual(self.backups(), [])
 
     def test_legacy_section_must_convert_first(self):
         self.set_host(LEGACY)

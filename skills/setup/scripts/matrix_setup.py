@@ -921,6 +921,9 @@ def classify(row, level):
 
 def plan_convert(folder):
     host_raw, text, current, source = state_of(folder)
+    if source.state == 'unsupported':
+        # As `apply` (guard): a file from a newer version is never backed up and replaced by an older one.
+        raise Refusal('matrix written by a newer version; update the plugin')
     if source.state == 'matrix':
         raise Refusal('nothing to convert: decision-matrix.json is already the routing source')
     if not dm.config.usable(am.parse(text)):
