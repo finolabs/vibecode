@@ -3040,7 +3040,8 @@ def snapshot_floors(text):
 
 
 def quota_lines(text=""):
-    """Read cached evidence for a stable binding, using the canonical weekly floors."""
+    """Read cached evidence for a stable binding, using the canonical weekly floors. Only a `RoutingText` carries
+    its snapshot here; plain text (or none) reads this machine's own canonical settings, as the CLI caller wants."""
     snap = config.settings.snapshot_for(text) if isinstance(text, config.settings.RoutingText) else None
     lines, _ = quota_probe.routing_evidence(environment=False, snap=snap)
     return [] if lines == ["Quota: unverified (no reading)."] else lines

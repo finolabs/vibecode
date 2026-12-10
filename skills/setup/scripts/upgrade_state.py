@@ -83,7 +83,10 @@ def state(name):
         import settings
         snap = settings.load(canonical_only=True)
         if snap.converted:
-            return DONE
+            # Done only when every area reads from settings.json and host.md holds no moved section.
+            if snap.source in ("invalid", "unsupported"):
+                return OPEN
+            return OPEN if any(line.startswith("stale section:") for line in settings.show(snap)) else DONE
         if snap.error is not None and not isinstance(snap.error, FileNotFoundError):
             return UNKNOWN
         return OPEN if any(snap.state(area) == "legacy" for area in settings.AREAS) else NOT_APPLICABLE

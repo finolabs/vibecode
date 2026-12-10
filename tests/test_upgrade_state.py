@@ -90,6 +90,28 @@ class UpgradeStateTest(unittest.TestCase):
         (self.host.parent / 'settings.json').unlink()
         self.assertEqual(self.state('settings-file'), us.DONE)
 
+    def test_settings_file_step_walks_a_030_host_with_the_review_and_light_limits(self):
+        from settings_writer import transact
+
+        old = ('## Reviews\n- Rework limit: 3\n- Review test modules: 6\n- PR size limit: 2000\n\n'
+               '## Heavy jobs\n- Light slots: 4\n- Light load: 12\n- Unit test memory minimum GB: 0.75\n'
+               '- Unit test memory ceiling GB: 3\n')
+        self.assertEqual(self.state('settings-file', old), us.OPEN)
+        preview = transact('convert')
+        transact('convert', token=preview.token)
+        self.assertEqual(self.state('settings-file'), us.DONE)
+        import settings
+        snap = settings.load(canonical_only=True)
+        self.assertEqual(snap.data['reviews'], {'rework_limit': 3, 'review_test_modules': 6, 'pr_size_limit': 2000})
+        self.assertEqual(snap.data['heavy_jobs']['limits'], {'light_slots': 4, 'light_load': 12.0,
+                                                             'unit_test_memory_gb': 0.75, 'unit_test_ceiling_gb': 3.0})
+        self.assertEqual(settings.review_test_modules(snap), 6)
+        self.assertEqual(settings.heavy_limits(snap)[0]['light_slots'], 4)
+        # A moved section written back by hand leaves the step open until it is gone.
+        converted = self.host.read_text()
+        self.assertEqual(self.state('settings-file', converted + '\n## Heavy jobs\n- Light slots: 2\n'), us.OPEN)
+        self.assertEqual(self.state('settings-file', converted), us.DONE)
+
     def test_roles_retired_is_done_without_agent_roles_or_with_a_valid_matrix(self):
         matrix = '## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: host\n- codex: levels 1-5; roles code-review\n'
         self.assertEqual(self.state('roles-retired'), us.DONE)
