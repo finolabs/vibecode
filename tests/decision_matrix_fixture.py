@@ -198,6 +198,62 @@ BASELINE_BLOBS = {
     "route_pick": "a9204635b7c7c5987bdf3c3015d1874b48da3a45",
     "run_choice": "129ff6e0d69e3c1738a64f6bb716923d54f73496",
 }
+# Owner decision 09/12/2026 (decision-matrix spec decisions 37 to 40, parts J2 and J3): the owner's yes to break
+# parity for the review rows, the Astra and Fable efforts and the desktop review transport only. These are the only
+# edits made to the pinned copies, each a (pinned text, re-pinned text) pair; `PinnedBaseline` reverses them and checks
+# the pinned blob, so every other row keeps exact parity.
+REPINNED = {
+    "run_choice": (
+        ('H, S, O = CLAUDE["haiku"], CLAUDE["sonnet"], CLAUDE["opus"]\n',
+         'H, S, O, F = CLAUDE["haiku"], CLAUDE["sonnet"], CLAUDE["opus"], "claude-fable-5-'
+         '2"\n'),
+        ('        "codex": _row((TERRA, "low"), (SOL, "low"), (SOL, "medium"), (SOL, "high'
+         '"), (ASTRA, "high")),\n',
+         '        "codex": _row((TERRA, "low"), (SOL, "low"), (SOL, "medium"), (SOL, "high'
+         '"), (ASTRA, "medium")),\n'),
+        ('        "claude": _row((S, "low"), (S, "low"), (S, "medium"), (O, "medium"), (O,'
+         ' "high")),\n'
+         '        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (SOL, "medium"), (SO'
+         'L, "high"), (ASTRA, "high")),\n',
+         '        "claude": _row((S, "low"), (S, "low"), (S, "medium"), (F, "medium"), (F,'
+         ' "medium")),\n'
+         '        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (SOL, "medium"), (SO'
+         'L, "high"), (ASTRA, "medium")),\n'),
+        ('        "claude": _row((S, "medium"), (S, "medium"), (S, "medium"), (O, "medium"'
+         '), (O, "high")),\n'
+         '        "codex": _row((SOL, "medium"), (SOL, "medium"), (SOL, "medium"), (SOL, "'
+         'high"), (ASTRA, "high")),\n',
+         '        "claude": _row((S, "medium"), (S, "medium"), (S, "medium"), (F, "medium"'
+         '), (F, "medium")),\n'
+         '        "codex": _row((SOL, "medium"), (SOL, "medium"), (SOL, "medium"), (SOL, "'
+         'high"), (ASTRA, "medium")),\n'),
+        ('        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (TERRA, "medium"), ('
+         'SOL, "high"), (SOL, "high")),\n'
+         '        "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "'
+         'medium"), (CARBON, "high"),\n'
+         '                            (CARBON, "high")),\n',
+         '        "codex": _row((SOL, "medium"), (SOL, "medium"), (SOL, "medium"), (SOL, "'
+         'high"), (ASTRA, "medium")),\n'
+         '        "antigravity": _row((NEON, "medium"), (NEON, "medium"), (NEON, "medium")'
+         ', (NEON, "high"),\n'
+         '                            (NEON, "high")),\n'),
+        ('        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (SOL, "medium"), (SO'
+         'L, "medium"), (ASTRA, "high")),\n',
+         '        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (SOL, "medium"), (SO'
+         'L, "medium"), (ASTRA, "medium")),\n'),
+        ('        "codex": _row((SOL, "low"), (SOL, "low"), (SOL, "medium"), (SOL, "high")'
+         ', (ASTRA, "high")),\n',
+         '        "codex": _row((SOL, "low"), (SOL, "low"), (SOL, "medium"), (SOL, "high")'
+         ', (ASTRA, "medium")),\n'),
+        ('    if model == "app":\n',
+         '    if model == "app" and not kind.endswith("-review"):\n'),
+        ('    excluded = easy or bool(model) and bool(EXCLUDED.search(model) or (model == '
+         'LUNA and kind != "mechanical"))\n',
+         '    excluded = easy or bool(model) and bool(EXCLUDED.search(model) or (model == '
+         'LUNA and kind != "mechanical")\n'
+         '                                            or model == "app")\n'),
+    ),
+}
 
 
 def run_baseline(cases):

@@ -178,12 +178,16 @@ def capped(effort, level, retry, top):
 def legacy_choice(agent, model, kind, level, work_type=None, retry=False):
     """`run_choice.choice`: (model, effort, why, reason required) for one candidate."""
     name = family_of(agent)
-    if model == "app":
+    # No review runs on the desktop transport (owner decision 09/12/2026, spec decision 39): an `app` pin on a review
+    # kind is replaced by the table's model, which the headless command line names.
+    review = kind.endswith("-review")
+    if model == "app" and not review:
         return "app", "app", "matrix-model,app-effort", False
     if model == "default" and name == "antigravity":
         return "default", "none", "matrix-model,no-effort-flag", False
     easy = name == "claude" and below_floor(model, level)
-    excluded = easy or bool(model) and bool(UNAVAILABLE.search(model) or (model == LUNA and kind != "mechanical"))
+    excluded = easy or bool(model) and bool(UNAVAILABLE.search(model) or (model == LUNA and kind != "mechanical")
+                                            or model == "app")
     found = legacy_cell(name, kind, work_type, level)
     if found is None:
         if excluded:
@@ -571,11 +575,17 @@ def contrast_installs(text, coordinator):
 
 
 def choose_tuple(family, level):
-    """Part J2: the family's ordinary `advisor` default at the level at `medium`, at level 5 its frontier at `high`."""
+    """Part J2: the family's ordinary `advisor` default at the level at `medium`, at level 5 its frontier at `high`,
+    or at the model's own default effort where the catalog states one (Astra and Fable, spec decision 41)."""
     found = legacy_cell(family, "advisor", None, level)
     if found is None:
         return "default", "none"
-    return (found[0], "high") if level == 5 else (found[0], "medium")
+    return (found[0], default_effort(family, found[0], "high")) if level == 5 else (found[0], "medium")
+
+
+def default_effort(family, model, otherwise):
+    """The catalog's default effort for a model wherever the product defaults pick it, else `otherwise`."""
+    return FAM.get(family, {}).get("models", {}).get(model, {}).get("default_effort", otherwise)
 
 
 def choose_eligible(install, model, effort, level, served=None):
@@ -1328,6 +1338,8 @@ def product_rules(ctx, row, level, cand, first=True):
         cand.drop = "below level floor"
     elif cand.effort in FAM[family].get("never", []):
         cand.drop = "effort never routed"
+    elif model == "app" and row.startswith("review."):
+        cand.drop = "no desktop review"  # owner decision 09/12/2026, spec decision 39
     if cand.drop:
         return
     if row in VOLUME and cand.effort in SCALE and SCALE.index(cand.effort) > SCALE.index("medium"):
@@ -2022,7 +2034,7 @@ def coordinator_seat(family, level):
     model = FAM.get(family, {}).get(seat)
     if not model:
         return None
-    return model, "high" if seat == "frontier" else "medium"
+    return model, default_effort(family, model, "high") if seat == "frontier" else "medium"
 
 
 def default_seats(ctx, level, others, retry=False):

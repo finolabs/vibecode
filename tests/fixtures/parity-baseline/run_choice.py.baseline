@@ -29,23 +29,23 @@ def _row(*cells):
     return dict(enumerate(cells, 1))
 
 
-H, S, O = CLAUDE["haiku"], CLAUDE["sonnet"], CLAUDE["opus"]
+H, S, O, F = CLAUDE["haiku"], CLAUDE["sonnet"], CLAUDE["opus"], "claude-fable-5-2"
 MATRIX = {
     "implement": {
         "claude": _row((H, "low"), (S, "medium"), (S, "medium"), (O, "medium"), (O, "high")),
-        "codex": _row((TERRA, "low"), (SOL, "low"), (SOL, "medium"), (SOL, "high"), (ASTRA, "high")),
+        "codex": _row((TERRA, "low"), (SOL, "low"), (SOL, "medium"), (SOL, "high"), (ASTRA, "medium")),
         "antigravity": _row((HYDROGEN, "low"), (HYDROGEN, "medium"), (HYDROGEN, "medium"),
                             (ORCHESTRATOR_NEON, None), (ORCHESTRATOR_CARBON, None)),
     },
     "code-review": {
-        "claude": _row((S, "low"), (S, "low"), (S, "medium"), (O, "medium"), (O, "high")),
-        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (SOL, "medium"), (SOL, "high"), (ASTRA, "high")),
+        "claude": _row((S, "low"), (S, "low"), (S, "medium"), (F, "medium"), (F, "medium")),
+        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (SOL, "medium"), (SOL, "high"), (ASTRA, "medium")),
         "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "medium"), (NEON, "high"),
                             (CARBON, "high")),
     },
     "security-review": {
-        "claude": _row((S, "medium"), (S, "medium"), (S, "medium"), (O, "medium"), (O, "high")),
-        "codex": _row((SOL, "medium"), (SOL, "medium"), (SOL, "medium"), (SOL, "high"), (ASTRA, "high")),
+        "claude": _row((S, "medium"), (S, "medium"), (S, "medium"), (F, "medium"), (F, "medium")),
+        "codex": _row((SOL, "medium"), (SOL, "medium"), (SOL, "medium"), (SOL, "high"), (ASTRA, "medium")),
         "antigravity": _row((NEON, "medium"), (NEON, "medium"), (NEON, "medium"), (CARBON, "medium"), (CARBON, "high")),
     },
     "docs-review": {
@@ -56,13 +56,13 @@ MATRIX = {
     },
     "ui-review": {
         "claude": _row((S, "medium"), (S, "medium"), (O, "medium"), (O, "high"), (O, "high")),
-        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (TERRA, "medium"), (SOL, "high"), (SOL, "high")),
-        "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "medium"), (CARBON, "high"),
-                            (CARBON, "high")),
+        "codex": _row((SOL, "medium"), (SOL, "medium"), (SOL, "medium"), (SOL, "high"), (ASTRA, "medium")),
+        "antigravity": _row((NEON, "medium"), (NEON, "medium"), (NEON, "medium"), (NEON, "high"),
+                            (NEON, "high")),
     },
     "advisor": {
         "claude": _row((S, "low"), (S, "low"), (S, "medium"), (S, "medium"), (O, "high")),
-        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (SOL, "medium"), (SOL, "medium"), (ASTRA, "high")),
+        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (SOL, "medium"), (SOL, "medium"), (ASTRA, "medium")),
         "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "medium"), (NEON, "high"),
                             (CARBON, "high")),
     },
@@ -70,7 +70,7 @@ MATRIX = {
     # and planning is mostly input tokens.
     "plan": {
         "claude": _row((S, "medium"), (S, "medium"), (O, "medium"), (O, "medium"), (O, "high")),
-        "codex": _row((SOL, "low"), (SOL, "low"), (SOL, "medium"), (SOL, "high"), (ASTRA, "high")),
+        "codex": _row((SOL, "low"), (SOL, "low"), (SOL, "medium"), (SOL, "high"), (ASTRA, "medium")),
         "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "medium"), (NEON, "high"),
                             (CARBON, "high")),
     },
@@ -190,13 +190,14 @@ def capped(effort, level, retry, top):
 def choice(agent, model, kind, level, work_type=None, retry=False):
     """(model, effort, why, reason required) for one candidate: a matrix pin keeps its model, the cell gives the effort."""
     name = config.family_of(agent)
-    if model == "app":
+    if model == "app" and not kind.endswith("-review"):
         return "app", "app", "matrix-model,app-effort", False
     if model == "default" and name == "antigravity":
         # The host's own default model: no model id to suffix, and its quota is judged like `app` (every pool).
         return "default", "none", "matrix-model,no-effort-flag", False
     easy = name == "claude" and below_floor(model, level)
-    excluded = easy or bool(model) and bool(EXCLUDED.search(model) or (model == LUNA and kind != "mechanical"))
+    excluded = easy or bool(model) and bool(EXCLUDED.search(model) or (model == LUNA and kind != "mechanical")
+                                            or model == "app")
     found = cell(name, kind, work_type, level)
     if found is None:
         if excluded:

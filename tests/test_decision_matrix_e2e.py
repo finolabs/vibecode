@@ -130,7 +130,7 @@ class OneCellEveryConsumer(unittest.TestCase):
     def test_review_code_level_3(self):
         before = self.consumers("review.code", 3)
         self.assertTrue(before["pick"][0].startswith("antigravity gemini-4-carbon-medium effort=medium "), before)
-        self.assertEqual(before["review_route"], [("antigravity", "desktop", "assigned")])
+        self.assertEqual(before["review_route"], [("antigravity", "headless", "assigned")])
         self.assertEqual(before["grid"], ["| review.code | 3 | antigravity gemini-4-carbon-medium medium > "
                                           "codex gpt-6.2-sol medium > codexalt gpt-6.2-sol medium |"])
         self.assertIn("drop codexalt: out of quota", before["pick"])  # the quota cache is read

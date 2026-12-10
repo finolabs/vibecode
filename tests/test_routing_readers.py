@@ -207,7 +207,7 @@ class SourceStateMatrix(unittest.TestCase):
                 if name == "none":
                     self.assertEqual([row[:3] for row in rows], [("codex", "headless", "capability-one-run-two-comments")] * 2)
                 elif name == "matrix":
-                    self.assertEqual([row[:3] for row in rows], [("antigravity", "desktop", "assigned"),
+                    self.assertEqual([row[:3] for row in rows], [("antigravity", "headless", "assigned"),
                                                                  ("codex", "headless", "assigned")])
                 else:
                     self.assertEqual(rows, legacy)

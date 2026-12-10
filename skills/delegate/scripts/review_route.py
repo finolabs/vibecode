@@ -35,10 +35,11 @@ from run_choice import below_floor, install_labels, model_state, quota_pool  # n
 import review_pr
 import git_metadata as metadata
 
-# ZCode reviews headless in `plan` mode (owner decision, 17/11/2026); Antigravity through the agybird desktop
-# transport (owner decision, 28/11/2026); a family missing here never reviews or authors.
+# ZCode reviews headless in `plan` mode (owner decision, 17/11/2026); Antigravity headless with the model the resolver
+# names, never through the desktop transport (owner decision 09/12/2026, replacing that of 28/11/2026; decision-matrix
+# spec decision 39); a family missing here never reviews or authors.
 # A ZCode-authored range does not route yet: `author_families` accepts no ZCode trailer, so it fails closed.
-FORMS = {"claude": "agent", "codex": "headless", "antigravity": "desktop", "zcode": "headless"}
+FORMS = {"claude": "agent", "codex": "headless", "antigravity": "headless", "zcode": "headless"}
 ORDER = tuple(f for f in config.FAMILIES if f in FORMS)
 KINDS = ("code", "security", "docs", "ui")
 OID = re.compile(r"[0-9a-f]{40}")
@@ -963,8 +964,8 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
         both = combined and kind in ("code", "security")
         reason += "-one-run-two-comments" if both else ""
         run = own.get("security" if both else kind)
-        # The desktop transport takes no model, and a higher-model review counts only for the model it names.
-        form = "headless" if run and family == "antigravity" else FORMS[family]
+        # A higher-model review counts only for the model it names.
+        form = FORMS[family]
         rows.append((family, form, reason) + ((run.agent, run.model, f"effort={run.effort}") if run else ()))
     return rows
 

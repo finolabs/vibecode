@@ -13,8 +13,8 @@ import unittest
 from datetime import date, datetime, timedelta, timezone
 from unittest import mock
 
-from tests.decision_matrix_fixture import (BASELINE_BLOBS, BASELINE_COMMIT, BASELINE_DIR, ROOT, advice_case, am, dm,
-                                           generated, host, machine, pick_case, rc, reach, reading, resolver_advice,
+from tests.decision_matrix_fixture import (BASELINE_BLOBS, BASELINE_COMMIT, BASELINE_DIR, REPINNED, ROOT, advice_case,
+                                           am, dm, generated, host, machine, pick_case, rc, reach, reading, resolver_advice,
                                            resolver_pick, run_baseline, section, stamp)
 
 TODAY = date(2026, 12, 8)
@@ -894,13 +894,13 @@ class Commands(unittest.TestCase):
         self.assertIn("| judge | all | host-managed |", lines)
         code, lines = run_main(["configured", "--row", "review.ui", "--level", "2"], BARE, data)
         self.assertEqual(lines[0], "configured source=matrix")
-        self.assertEqual(tuples(lines), [("antigravity", "gemini-4-carbon-medium", "medium"),
+        self.assertEqual(tuples(lines), [("antigravity", "gemini-4-neon-high", "high"), ("codex", "gpt-6.2-sol", "medium"),
                                          ("claude", "claude-opus-5-5", "medium")])
         code, lines = run_main(["configured", "--models"], BARE, data)
         self.assertIn("gpt-6.2-astra", lines)
         self.assertIn("claude-fable-5-2", lines)  # a retry's model step
         code, lines = run_main(["potential", "--row", "review.ui"], BARE, data)
-        self.assertIn("antigravity pool=- model=gemini-4-carbon-medium quota=antigravity", lines)
+        self.assertIn("antigravity pool=- model=gemini-4-neon-high quota=antigravity", lines)
         self.assertIn("codex pool=- model=gpt-6.2-sol quota=codex", lines)  # the code route
         code, lines = run_main(["rank", "--row", "implement.fix", "--level", "4", "--install", "codex", "--model",
                                 "gpt-6.2-astra", "--effort", "medium"], BARE, data)
@@ -1287,7 +1287,12 @@ class PinnedBaseline(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in BASELINE_DIR.iterdir()),
                          sorted(f"{name}.py.baseline" for name in BASELINE_BLOBS))
         for name, blob in BASELINE_BLOBS.items():
-            self.assertEqual(git_blob((BASELINE_DIR / f"{name}.py.baseline").read_bytes()), blob, name)
+            text = (BASELINE_DIR / f"{name}.py.baseline").read_text()
+            # The owner's recorded parity break (09/12/2026): each re-pinned text occurs once and reverses to the pin.
+            for pinned, repinned in REPINNED.get(name, ()):
+                self.assertEqual(text.count(repinned), 1, (name, repinned))
+                text = text.replace(repinned, pinned)
+            self.assertEqual(git_blob(text.encode()), blob, name)
         self.assertTrue(re.fullmatch(r"[0-9a-f]{40}", BASELINE_COMMIT))
 
     def test_runner_answers_from_the_copies_only(self):

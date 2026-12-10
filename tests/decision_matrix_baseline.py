@@ -35,6 +35,9 @@ FAST = {"claude": ("claude-haiku-5-5",), "codex": ("gpt-6.1-terra", "gpt-6-luna"
 TIER = {model: tier for tier, table in (("strong", STRONG), ("frontier", FRONTIER), ("fast", FAST))
         for models in table.values() for model in models}
 LISTED = ("claude", "codex", "antigravity", "zcode")
+# Re-pinned 09/12/2026 for the owner decision of that date (decision-matrix spec decision 41): Astra and Fable run at
+# `medium` wherever the defaults pick them, so the level-5 choose tuple and the committee's frontier seat take it.
+DEFAULT_EFFORT = {"gpt-6.2-astra": "medium", "claude-fable-5-2": "medium"}
 DISPLAY = {"Claude Code": "claude", "Codex": "codex", "Antigravity": "antigravity", "ZCode": "zcode"}
 
 
@@ -154,7 +157,7 @@ def advice(rp, rc, case):
         cell = rc.cell(family, "advisor", None, level)
         if cell is None:
             return "below strong"
-        model, effort = cell[0], ("high" if level == 5 else "medium")
+        model, effort = cell[0], (DEFAULT_EFFORT.get(cell[0], "high") if level == 5 else "medium")
         listed = pin(install) if install == holder else None
         if listed:
             model = rc.SUFFIX.sub("", listed) if family == "antigravity" else listed
@@ -226,7 +229,8 @@ def advice(rp, rc, case):
         return {"entries": entries, "drops": drops}
     seats = []
     if own in FRONTIER and own in STRONG:
-        model, effort = (FRONTIER[own][0], "high") if level >= 4 else (STRONG[own][0], "medium")
+        model, effort = ((FRONTIER[own][0], DEFAULT_EFFORT.get(FRONTIER[own][0], "high")) if level >= 4
+                         else (STRONG[own][0], "medium"))
         shown = f"{model}-{effort}" if own == "antigravity" else model
         seats.append([own, shown, effort, effort == "high" or bool(rc.FRONTIER.search(shown.lower())), "coordinator"])
     other = next((entry for entry in entries if config.family_of(entry[0]) != own), None)

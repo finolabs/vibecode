@@ -15,7 +15,7 @@ Claude Code, Codex and Antigravity each ship ways to run more than one agent and
 | What a run may touch | Each host has its own sandbox with its own allowlist and limits. | On macOS, opt-in: one policy for every delegated Codex, Claude Code and Antigravity command-line run, built on the open source `srt`, or the run is refused. Each of the three has a recorded real run inside it, and the Antigravity desktop app stays outside it. |
 | How work is shaped | Whatever the prompt asks. | `coding-router` picks depth and gates before the first edit; `checks` decides what proof is enough; `tidy` keeps sessions named and handovers saved. |
 
-Antigravity takes delegated work and reviews through the `agybird` desktop transport first (28/11/2026): the signed-in desktop app does the work, one run at a time per machine, and the plugin keeps its ledger, brief limits and review markers around it; `agy -p` is used only when the app cannot be, or when the work must run a chosen model.
+Antigravity takes delegated work through the `agybird` desktop transport first (28/11/2026): the signed-in desktop app does the work, one run at a time per machine, and the plugin keeps its ledger and brief limits around it; `agy -p` is used only when the app cannot be, or when the work must run a chosen model. Reviews run on `agy -p` with a named model, never on the desktop app, and post their own markers (09/12/2026).
 
 They work together: an agent following `delegate` may still use its host's subagents inside its own task. The plugin decides what reaches `main`; the host decides how one task's work is split.
 
