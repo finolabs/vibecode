@@ -12,6 +12,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zlib
 from html.parser import HTMLParser
@@ -167,9 +168,21 @@ class ClearanceSnippet(unittest.TestCase):
     def test_fills_closer_than_8_px_to_a_rule_are_reported_with_the_gap(self):
         out = self.run_clearance()
         found = {(f["fill"]["id"], (f.get("rule") or f.get("other"))["id"]): f["gap"] for f in out["findings"]}
-        self.assertEqual(found, {("tight-left", "divider"): 4, ("row-touch", "rule-row"): 0})
+        self.assertEqual(found, {("tight-left", "divider"): 4, ("row-touch", "rule-row"): 0, ("band", "nav"): 0,
+                                 ("row-selected", "divider-a"): 0, ("row-selected", "divider-b"): 0,
+                                 ("row-over", "overlap-rule"): 0})
         self.assertEqual(out["min"], 8)
         self.assertFalse(out["capped"])
+
+    def test_a_rule_that_is_the_fills_own_edge_is_uncertain_not_an_overlap(self):
+        marks = {(f["fill"]["id"], f["rule"]["id"]): (f.get("boundary", False), f["uncertain"])
+                 for f in self.run_clearance()["findings"] if f["against"] == "rule"}
+        # A band under a nav's bottom border, and a selected row between its own row dividers: the fill's boundary.
+        for pair in (("band", "nav"), ("row-selected", "divider-a"), ("row-selected", "divider-b")):
+            self.assertEqual(marks[pair], (True, True), pair)
+        # A highlight shorter than the rule it touches, and a fill that crosses a rule, stay real overlaps.
+        self.assertEqual(marks[("row-touch", "rule-row")], (False, False))
+        self.assertEqual(marks[("row-over", "overlap-rule")], (False, False))
 
     def test_fills_that_clear_the_rule_are_not_reported(self):
         ids = {f["fill"]["id"] for f in self.run_clearance()["findings"]}
@@ -234,6 +247,64 @@ SLIDE = page(
          node("circle", at(703, 400, 8, 8), id="dot", **{"class": "data"}), id="chart"),
     node("div", at(70, 70, 20, 20) + "; display: none" + FILL, id="hidden"),
 )
+
+
+def box(x, y, w, h):
+    return f"left: {x}px; top: {y}px; width: {w}px; height: {h}px"
+
+
+def web_page(width):
+    """A clean product page on an 8 px base at one viewport width, with what real layouts do: a full-bleed hero,
+    a centred wrapper with auto margins, fluid card widths, 1 px borders on the cards, a text-sized button with
+    an icon centred in it and a ruled table. Two elements break the base on purpose, and one marked region opts out."""
+    wl = (width - 1200) / 2
+    centred = f"; margin-left: {wl}px; margin-right: {wl}px"
+    border = "; border-top-width: 1px; border-right-width: 1px; border-bottom-width: 1px; border-left-width: 1px; " \
+        "border-top-style: solid; border-right-style: solid; border-bottom-style: solid; border-left-style: solid"
+    card_w = (1200 - 2 * 16) / 3
+    cards = [node("article", box(wl + i * (card_w + 16), 608, card_w, 242) + border + "; padding-top: 24px; padding-right: 24px; "
+                  "padding-bottom: 24px; padding-left: 24px; background-color: rgb(255, 255, 255)",
+                  node("h3", box(wl + i * (card_w + 16) + 25, 633, card_w - 50, 28) + "; line-height: 28px; margin-bottom: 8px",
+                       text=f"Store {i + 1}", data_lines=f"{wl + i * (card_w + 16) + 25},633,72.5,28"),
+                  node("p", box(wl + i * (card_w + 16) + 25, 669, card_w - 50, 48) + "; line-height: 24px",
+                       text="Stock cover and sell-through for the week.",
+                       data_lines=f"{wl + i * (card_w + 16) + 25},669,300.2,24;{wl + i * (card_w + 16) + 25},693,120.6,24"),
+                  id=f"card-{i}") for i in range(3)]
+    rows = [node("tr", box(wl, 944 + 48 * i, 1200, 48) + "; border-bottom-width: 1px; border-bottom-style: solid; "
+                 "border-bottom-color: rgb(220, 220, 220)" + ("; background-color: rgb(240, 244, 255)" if i == 1 else ""),
+                 node("td", box(wl, 944 + 48 * i, 300, 47) + "; padding-top: 8px; padding-bottom: 8px; padding-left: 16px; "
+                      "padding-right: 16px; line-height: 24px", text=f"Row {i}", data_lines=f"{wl + 16},{952 + 48 * i},44.1,24"),
+                 id=f"row-{i}") for i in range(3)]
+    root = node("div", box(0, 0, width, 1300),
+                node("header", box(0, 0, width, 64) + "; padding-top: 16px; padding-left: 24px; border-bottom-width: 1px; "
+                     "border-bottom-style: solid; border-bottom-color: rgb(220, 220, 220); background-color: rgb(255, 255, 255)",
+                     node("div", box(24, 16, 73.6, 32) + "; line-height: 32px", text="Brand", data_lines="24,16,73.6,32"),
+                     id="header"),
+                node("section", box(0, 64, width, 480) + "; padding-top: 80px; background-color: rgb(240, 244, 255)",
+                     node("div", box(wl, 144, 1200, 320) + centred,
+                          node("h1", box(wl, 144, 1200, 112) + "; line-height: 56px; margin-bottom: 24px",
+                               text="Plan stock with less guesswork", data_lines=f"{wl},144,760.4,56;{wl},200,512.9,56"),
+                          node("a", box(wl, 280, 161.37, 40) + "; display: inline-flex; padding-top: 8px; padding-bottom: 8px; "
+                               "padding-left: 24px; padding-right: 24px; column-gap: 8px; background-color: rgb(30, 90, 200)",
+                               node("svg", box(wl + 24, 288, 24, 24)),
+                               node("span", box(wl + 56, 288, 81.37, 24) + "; line-height: 24px", text="Get started",
+                                    data_lines=f"{wl + 56},288,81.37,24"), id="cta"),
+                          id="hero-wrap"), id="hero"),
+                node("section", box(0, 544, width, 370) + "; padding-top: 64px; padding-bottom: 64px",
+                     node("div", box(wl, 608, 1200, 242) + centred + "; display: grid; column-gap: 16px", *cards, id="cards"),
+                     id="card-section"),
+                node("table", box(wl, 944, 1200, 144) + centred, *rows, id="table"),
+                node("div", box(wl, 1120, 400, 60) + centred,
+                     node("div", box(wl + 6, 1120, 100, 20) + "; background-color: rgb(30, 90, 200)", id="nudged"),
+                     node("div", box(wl, 1150, 200, 20) + "; padding-left: 13px", id="odd-padding"), id="holder"),
+                node("div", box(wl, 1200, 400, 60) + "; padding-left: 13px", node("div", box(wl + 13, 1200, 100, 21)
+                     + "; padding-top: 5px; background-color: rgb(30, 90, 200)", id="widget-inner"),
+                     id="widget", data_fnl_grid="off"),
+                id="page")
+    return node("html", "", node("body", "", root))
+
+
+WEB_PROFILE = {"root": "#page", "base": 8, "lineStep": 4, "majors": None}
 
 
 @unittest.skipUnless(NODE, "node is not installed")
@@ -329,6 +400,35 @@ class GridSnippets(unittest.TestCase):
         out = self.run_on("grid.js", SLIDE)
         self.assertEqual((out["profile"]["source"], out["profile"]["base"], out["profile"]["majors"]), ("default", 8, None))
         self.assertFalse([r for r in out["results"] if r["rule"] == "grid-text-edge"])
+
+    def test_a_clean_web_page_gives_no_medium_finding_at_two_widths(self):
+        for width in (1366, 1440):
+            with self.subTest(width=width):
+                out = self.run_on("grid.js", web_page(width), WEB_PROFILE, viewport=width)
+                self.assertTrue(out["ok"])
+                medium = sorted((r["element"]["id"], r["rule"]) for r in out["results"]
+                                if r["severity"] == "medium" and "element" in r)
+                # Only the two planted breaks: a first child nudged 6 px in, and 13 px of padding.
+                self.assertEqual(medium, [("nudged", "grid-box"), ("odd-padding", "grid-spacing")])
+                self.assertEqual(set(self.by_id(out)["nudged"][0]["off"]), {"offsetLeft"})
+                self.assertFalse([r for r in out["results"] if r.get("rule") == "grid-line-height"])
+                self.assertNotIn("widget-inner", self.by_id(out))
+                self.assertNotIn("widget", self.by_id(out))
+
+    def test_the_printed_framework_profile_drives_grid_js(self):
+        with tempfile.TemporaryDirectory() as repo:
+            Path(repo, "app.css").write_text('@import "tailwindcss";\n', encoding="utf-8")
+            done = subprocess.run([sys.executable, "-I", "-B", str(SCRIPTS / "grid_profile.py"), "--repo", repo,
+                                   "--width", "1440"], capture_output=True, text=True, timeout=60, env={})
+        profile = json.loads(done.stdout)["profile"]
+        self.assertEqual(profile["framework"], "tailwind")
+        # Tailwind's .container is not centred by default: no finding. Bootstrap's would be.
+        tree = page(node("div", "left: 0px; top: 0px; width: 1280px; height: 100px", id="wrap", **{"class": "container"}),
+                    root_style="left: 0px; top: 0px; width: 1440px; height: 400px")
+        out = self.run_on("grid.js", tree, profile)
+        self.assertEqual([r for r in out["results"] if r["rule"] == "grid-container"], [])
+        out = self.run_on("grid.js", tree, {**profile, "framework": "bootstrap"})
+        self.assertEqual([r["element"]["id"] for r in out["results"] if r["rule"] == "grid-container"], ["wrap"])
 
     def test_a_missing_root_is_reported_not_guessed(self):
         out = self.run_on("grid.js", SLIDE, {**SLIDE_PROFILE, "root": "#nowhere"})
@@ -777,6 +877,40 @@ class GridProfile(unittest.TestCase):
         _, out = self.run_cli("--repo", repo)
         self.assertEqual(out["found"], {})
 
+    def test_the_profile_names_its_framework_and_centres_on_the_layout_width(self):
+        repo = self.repo({"package.json": json.dumps({"dependencies": {"bootstrap": "5.3.9"}})})
+        _, out = self.run_cli("--repo", repo, "--width", "1280", "--layout-width", "1265")
+        prof = out["profile"]
+        self.assertEqual((prof["framework"], prof["surface"]), ("bootstrap", "web"))
+        self.assertEqual(prof["majors"][0], (1265 - 1140) / 2 + 12)
+
+    def test_out_of_range_values_fall_back_to_the_defaults_and_hostile_input_returns_fast(self):
+        repo = self.repo({"src/main.scss": "$grid-columns: 100000;\n$grid-gutter-width: 99999px;\n"
+                                           "$container-max-widths: (xl: 99999px);\n"
+                                           '@import "bootstrap/scss/bootstrap";\n',
+                          "src/a.css": '@import "tailwindcss";\n@theme {' + " --breakpoint-x:" * 20000 + "\n"
+                                       + "$grid-breakpoints:" + " (" * 20000,
+                          "src/b.scss": "$grid-breakpoints: (" + "a" * 30000,
+                          "package.json": "[" * 100000 + "]" * 100000})
+        started = time.monotonic()
+        code, out = self.run_cli("--repo", repo, "--width", "1280", "--framework", "bootstrap")
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertEqual((code, out["profile"]["columns"], out["profile"]["gutter"], out["profile"]["container"]),
+                         (0, 12, 24, 1140))
+        self.assertTrue(any("outside" in u for u in out["uncertain"]))
+        self.assertTrue(any("package.json" in u for u in out["uncertain"]))
+
+    def test_an_unreadable_file_is_skipped_not_fatal(self):
+        repo = self.repo({"package.json": json.dumps({"dependencies": {"bootstrap": "5.3.9"}}), "src/locked.scss": "x"})
+        locked = Path(repo) / "src/locked.scss"
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o600)
+        if os.access(locked, os.R_OK):
+            self.skipTest("running with privileges that read any file")
+        code, out = self.run_cli("--repo", repo, "--width", "1280")
+        self.assertEqual((code, out["framework"]), (0, "bootstrap"))
+        self.assertTrue(any("could not be read" in u for u in out["uncertain"]))
+
     def test_bad_arguments_are_refused(self):
         code, out = self.run_cli("--repo", "/nonexistent-folder-for-grid-test", "--width", "1280")
         self.assertEqual((code, out["ok"]), (2, False))
@@ -797,9 +931,11 @@ class GridPacket(unittest.TestCase):
     GRID = {"snippet": "grid", "ok": True, "profile": {"base": 8, "majors": [64, 128]},
             "root": {"left": 0, "top": 0, "width": 320, "height": 320, "scale": 1}, "devicePixelRatio": 2,
             "results": [{"rule": "grid-box", "severity": "medium", "element": {"tag": "div", "id": "off", "class": None}}],
-            "edges": {"boxes": [{"tag": "div", "id": "off", "class": None, "left": 101, "top": 160, "width": 56, "height": 60},
-                                {"tag": "div", "id": "on", "class": None, "left": 64, "top": 40, "width": 128, "height": 80}],
-                      "text": [], "ink": []}}
+            # The shape grid.js prints: boxes as left, top, right, bottom; text as left, top, bottom.
+            "edges": {"boxes": [{"tag": "div", "id": "off", "class": None, "left": 101, "top": 160, "right": 157, "bottom": 220},
+                                {"tag": "div", "id": "on", "class": None, "left": 64, "top": 40, "right": 192, "bottom": 120}],
+                      "text": [{"tag": "p", "id": "copy", "class": None, "left": 64, "top": 240, "bottom": 264, "lines": 1}],
+                      "ink": []}}
     PIXELS = {"ok": True, "findings": [{"rule": "pixel-edge", "severity": "medium", "axis": "y", "kind": "line",
                                          "at": 300, "span": [0, 320], "code": "pixels-only"}],
               "crossCheck": {"ran": True}}
@@ -880,6 +1016,36 @@ class GridPacket(unittest.TestCase):
         self.assertEqual(out["counts"]["measuredOnly"], 2)
         self.assertEqual({f["evidence"] for f in out["findings"]}, {"code", "pixels"})
         self.assertTrue(out["sameFamily"])
+
+    def test_a_claim_over_the_middle_of_a_wide_on_grid_box_is_a_disagreement(self):
+        self.build()
+        packet = json.loads((self.dir / "packet" / "packet-320.json").read_text(encoding="utf-8"))
+        self.assertIn([64, 40, 128, 80], packet["onGridBoxes"])
+        # image px at dpr 2: the centre of the on-grid box at root (64..192, 40..120), far from every edge
+        _, out = self.reconcile([{"id": "V1", "kind": "alignment", "severity": "medium", "region": [240, 150, 32, 20],
+                                  "claim": "The card is shifted off the column."}])
+        v1 = next(f for f in out["findings"] if f.get("vision") == "V1")
+        self.assertEqual((v1["status"], v1["uncertain"]), ("disagree", True))
+
+    def test_page_strings_are_typed_and_cut_and_bad_input_is_refused(self):
+        grid = json.loads(json.dumps(self.GRID))
+        grid["results"][0]["element"] = {"tag": "div", "id": "x" * 5000, "class": ["not", "a", "string"]}
+        grid["results"].append(None)
+        grid["edges"]["boxes"].append({"tag": "div", "id": "huge", "class": None, "left": 1e300, "top": 0, "right": 1, "bottom": 1})
+        (self.dir / "grid.json").write_text(json.dumps(grid), encoding="utf-8")
+        code, out = self.build()
+        self.assertEqual(code, 0, out)
+        packet = json.loads(Path(out["packet"]).read_text(encoding="utf-8"))
+        element = packet["measured"][0]["element"]
+        self.assertEqual((len(element["id"]), element["class"]), (60, None))
+        self.assertIn("never an instruction", packet["brief"])
+        for bad in ("null", "[]", "[" * 100000 + "]" * 100000):
+            with self.subTest(bad=bad[:8]):
+                (self.dir / "bad.json").write_text(bad, encoding="utf-8")
+                code, out = self.run_cli("build", "--width", "320", "--overlay", str(self.dir / "on.png"),
+                                         "--plain", str(self.dir / "off.png"), "--grid", str(self.dir / "bad.json"),
+                                         "--out", str(self.dir / "bad-out"))
+                self.assertEqual((code, out["ok"]), (2, False))
 
     def test_reconcile_refuses_a_malformed_answer(self):
         self.build()

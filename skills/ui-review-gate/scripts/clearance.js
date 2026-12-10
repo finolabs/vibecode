@@ -52,8 +52,15 @@
       if (f.el === r.el || f.el.contains(r.el)) continue;
       const g = gap(f.b, r.b); checked++;
       if (g === null || g >= MIN || findings.length >= LIMIT) continue;
+      /* A rule exactly as long as the fill's edge, touching it from outside, is the fill's own boundary (a band under a
+         nav's bottom border, a selected row between its row dividers): reported as uncertain, never as an overlap. */
+      const a = f.b, b = r.b, horizontal = b.bottom - b.top <= b.right - b.left;
+      const spans = horizontal ? Math.abs(b.left - a.left) <= 1 && Math.abs(b.right - a.right) <= 1
+        : Math.abs(b.top - a.top) <= 1 && Math.abs(b.bottom - a.bottom) <= 1;
+      const outside = horizontal ? b.bottom <= a.top + 0.5 || b.top >= a.bottom - 0.5 : b.right <= a.left + 0.5 || b.left >= a.right - 0.5;
+      const boundary = g === 0 && spans && outside;
       findings.push({ fill: describe(f.el), against: "rule", rule: { ...describe(r.el), side: r.side }, gap: g,
-        uncertain: f.odd || r.odd });
+        ...(boundary ? { boundary: true } : {}), uncertain: boundary || f.odd || r.odd });
     }
     for (const o of fills.slice(i + 1)) {
       if (f.el.contains(o.el) || o.el.contains(f.el)) continue;

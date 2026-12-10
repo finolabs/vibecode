@@ -17,11 +17,14 @@
     lineStep: pos(given && g.lineStep, 4), source: given ? "global" : "default",
     framework: given && typeof g.framework === "string" ? g.framework.slice(0, 20) : null,
     frameworkBase: pos(given && g.frameworkBase, null), container: pos(given && g.container, null),
+    surface: given && (g.surface === "web" || g.surface === "canvas") ? g.surface : null,
     scale: given && Array.isArray(g.scale) ? g.scale.filter((n) => typeof n === "number" && n > 0).slice(0, 40) : [] };
   const r2 = (v) => Math.round(v * 100) / 100;
   let root = null;
   try { root = profile.root ? document.querySelector(profile.root) : document.documentElement; } catch (e) { root = null; }
   if (!root) return JSON.stringify({ snippet: "grid", ok: false, reason: "no element matches the grid root", profile });
+  if (!profile.surface) profile.surface = profile.lineStep === 8 ? "canvas" : "web";
+  const web = profile.surface === "web";
   const rr = root.getBoundingClientRect();
   if (!(rr.width > 0 && rr.height > 0)) return JSON.stringify({ snippet: "grid", ok: false, reason: "the grid root has no box", profile });
   const scale = root.offsetWidth > 0 ? rr.width / root.offsetWidth : 1;
@@ -70,10 +73,27 @@
   const add = (r) => { if (results.length >= LIMIT) { capped = true; return; } counts[r.severity]++; results.push(r); };
   const offsOf = (vals, step) => { const o = {}; for (const k of Object.keys(vals)) { const d = grade(vals[k], step);
     if (d) o[k] = d; } return o; };
+  const prevElement = (el) => { let n = el.previousElementSibling; while (n && !visible(getComputedStyle(n), n.getBoundingClientRect()))
+    n = n.previousElementSibling; return n; };
+  /* On a fixed canvas every box is placed on the grid. On the web, layout sizes are fluid, content-sized or
+     centred, so only a first child's offset from its parent's content edge is graded; sizes and later siblings'
+     positions follow from spacing values, which the spacing check grades. */
+  const webOffsets = (el, r) => {
+    const parent = el.parentElement;
+    if (!parent || el === root || prevElement(el)) return {};
+    const ps = getComputedStyle(parent), pr = parent.getBoundingClientRect(), px = (k) => (parseFloat(ps[k]) || 0) * scale;
+    const left = pr.left + px("borderLeftWidth") + px("paddingLeft"), right = pr.right - px("borderRightWidth") - px("paddingRight");
+    const top = pr.top + px("borderTopWidth") + px("paddingTop");
+    const out = {}, lg = r.left - left, rg = right - r.right;
+    if (!(lg > 1 && Math.abs(lg - rg) <= 1) && lg > 0.01) out.offsetLeft = lg / scale;
+    if (r.top - top > 0.01) out.offsetTop = (r.top - top) / scale;
+    return out;
+  };
   const boxCheck = (el, r, rule, extra) => {
     if (measured.has(el)) return;
     measured.add(el);
-    const offs = offsOf({ left: X(r.left), top: Y(r.top), width: r.width / scale, height: r.height / scale }, profile.base);
+    const offs = offsOf(web ? webOffsets(el, r)
+      : { left: X(r.left), top: Y(r.top), width: r.width / scale, height: r.height / scale }, profile.base);
     if (Object.keys(offs).length) add({ rule, severity: sev(offs), element: describe(el), off: offs, ...(extra || {}) });
   };
   const within = (el, test) => { for (let n = el.parentElement; n && n !== root.parentElement; n = n.parentElement)
@@ -111,7 +131,8 @@
       && !Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim());
     if (small && (tag === "svg" || tag === "img" || wrapsIcon)) {
       if (wrapsIcon) iconDone.add(kids[0]);
-      const offs = offsOf({ left: X(r.left), top: Y(r.top), width: r.width / scale, height: r.height / scale }, profile.base);
+      const offs = web ? offsOf({ width: r.width / scale, height: r.height / scale }, Math.min(profile.base, 4))
+        : offsOf({ left: X(r.left), top: Y(r.top), width: r.width / scale, height: r.height / scale }, profile.base);
       for (const [k, v] of [["pixelLeft", r.left], ["pixelTop", r.top]]) if (Math.abs(v - Math.round(v)) > 0.01)
         offs[k] = { at: r2(v), nearest: Math.round(v), off: r2(Math.abs(v - Math.round(v))), subpixel: true };
       measured.add(el);
@@ -122,6 +143,7 @@
     if (s.display !== "inline") {
       const vals = {};
       for (const k of SPACING) { const v = String(s[k] || ""); if (/^-?[\d.]+px$/.test(v) && parseFloat(v) !== 0) vals[k] = Math.abs(parseFloat(v)); }
+      if (web && vals.marginLeft && Math.abs(vals.marginLeft - (vals.marginRight || 0)) <= 1) { delete vals.marginLeft; delete vals.marginRight; }
       const offs = offsOf(vals, profile.base);
       for (const k of Object.keys(offs)) if (onScale(vals[k])) offs[k].onScale = true;
       if (Object.keys(offs).length) add({ rule: "grid-spacing", severity: sev(offs), element: describe(el), off: offs });

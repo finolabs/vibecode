@@ -326,6 +326,29 @@ Q1 to Q8 are settled (see "Settled decisions"); the rows stay here for the recor
 | Q8 (settled 09/12/2026) | The six lessons: land them as advisory rules in `ui-review-gate` (all agent judgment except the text-edge measurement), or keep lessons 2 and 6 out of the gate, as design guidance only? | In the gate, advisory. |
 | Q9 (open, nothing waits on it) | The analyser uses the standard library only; a library such as OpenCV or Pillow would add Hough lines, JPEG input and faster decoding, but the plugin installs nothing. Add one later, as an optional companion the user installs, if the standard-library reading proves too weak on real products? | Not now: on the synthetic fixtures and the live run (10/12/2026: a slide at 1x and 2x, its native-size export, and a web page with fluid CSS grid columns), every off-grid edge, rule and multi-line text edge the code reported was found at the same position in the pixels, with no disagreement, and a 2880 by 1800 capture decodes and measures in a few seconds. Revisit after grid mode has run on a few products (with Q5). |
 
+## Changes from review round 1 (pull request 545, 10/12/2026)
+
+- **Web surface.** On a fixed canvas every box is graded. On the web, `grid.js` grades only spacing values and a first child's offset from its parent's content edge (`surface: "web"`), because box sizes and later positions are fluid, content-sized or centred. It does not grade:
+  - equal side margins, which are auto centring;
+  - a child centred in its parent;
+  - icon positions, only icon sizes, which are graded on a 4 px step.
+
+  The analyser reports a web edge only when `grid.js` flags the element it belongs to. Elements under `data-fnl-grid="off"` are skipped. The live run showed 11 to 13 false `medium` findings on a clean page at 1366 and 1440 px before this change.
+- **Clearance.** A gap of 0 is `high` only for a real overlap. A rule that runs along the fill's whole edge, outside it, is the fill's boundary: a band under a nav's bottom border, a selected row between its dividers. It is reported `uncertain` with `boundary: true`.
+- **Framework profile.**
+  - It carries `framework` and `surface`.
+  - It centres the container on `--layout-width` (`document.documentElement.clientWidth`).
+  - It bounds every value it reads; an out-of-range value is `uncertain` and the default is used.
+  - It skips a file it cannot read or parse.
+  - Its patterns are linear on any input.
+- **Packet.** Rectangles come from `right` and `bottom` when `grid.js` gives no width or height. Page strings are typed and cut, and the brief says they are data.
+
+## Known limits
+
+- Heading line-heights follow the same 4 px web step as body text. The owner's airy heading pairs (30/36, 48/56) are judged by eye.
+- There is no Material (MUI, Material Web) profile: Material 3's layout pages could not be read on 10/12/2026. A Material product sets its profile by hand.
+- A PNG's `tRNS` chunk (transparency on grey or RGB images) is ignored: those pixels are read as opaque. Captures from a browser carry an alpha channel instead, so this matters only for exported images.
+
 ## Out of scope
 
 - Snapping or fixing values automatically: the gate reports, the implementer fixes.

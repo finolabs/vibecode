@@ -55,6 +55,9 @@ class Element_ {
     }
   }
   get children() { return this.childNodes.filter((c) => c.nodeType === 1); }
+  get previousElementSibling() { const p = this.parentElement; if (!p) return null; const k = p.children, i = k.indexOf(this);
+    return i > 0 ? k[i - 1] : null; }
+  closest(selector) { for (let n = this; n; n = n.parentElement) if (matches(n, selector)) return n; return null; }
   getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
   hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
   setAttribute(k, v) { this.attrs[k] = String(v); if (k === "style") this.parseStyle(); }
@@ -97,9 +100,10 @@ class Element_ {
 
 const style = (el) => {
   const out = {};
+  let parent = null;  // the parent's style, computed once: per inherited key it would grow exponentially with depth
   for (const [k, v] of Object.entries(DEFAULTS)) {
     if (k in el.declared) out[k] = el.declared[k];
-    else if (INHERITED.includes(k) && el.parentElement) out[k] = style(el.parentElement)[k];
+    else if (INHERITED.includes(k) && el.parentElement) out[k] = (parent || (parent = style(el.parentElement)))[k];
     else out[k] = v;
   }
   out.display = el.declared.display || (INLINE.has(el.tagName.toLowerCase()) ? "inline" : "block");

@@ -190,7 +190,7 @@ def load_json(path):
         value = json.loads(read_bounded(path, MAX_JSON).decode("utf-8"))
         if isinstance(value, str):
             value = json.loads(value)
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         raise Refused(f"{os.path.basename(path)} is not JSON")
     if not isinstance(value, dict):
         raise Refused(f"{os.path.basename(path)} does not hold a JSON object")
@@ -341,16 +341,21 @@ def find_edges(rows, region, k, threshold, min_length):
 
 def _group(segments, reach):
     """Group edge segments (position, start, end) whose positions lie within reach and whose spans overlap."""
-    groups = []
+    groups, active = [], []
     for pos, a, b in sorted(segments):
-        for g in groups:
-            if pos - g["last"] <= reach and a < g["end"] and b > g["start"]:
+        # Segments come in position order, so a group whose last position is out of reach never grows again:
+        # only the groups still in reach are searched, which keeps the work near linear on a busy capture.
+        active = [g for g in active if pos - g["last"] <= reach]
+        for g in active:
+            if a < g["end"] and b > g["start"]:
                 g["positions"].append(pos)
                 g["last"] = pos
                 g["start"], g["end"] = min(g["start"], a), max(g["end"], b)
                 break
         else:
-            groups.append({"positions": [pos], "last": pos, "start": a, "end": b})
+            g = {"positions": [pos], "last": pos, "start": a, "end": b}
+            groups.append(g)
+            active.append(g)
     return groups
 
 
@@ -492,6 +497,11 @@ def analyse(rows, width, height, profile, box, scale, dpr, grid, threshold=24, m
         features.append({"axis": "x", "kind": "text", "at": at, "span": [(a - top) / k, (b - top) / k],
                          "positions": [at], "lines": lines})
     code = _code_edges(grid) if grid else []
+    # On the web, grid.js grades spacing and first-child offsets, not every box edge: the pixels only confirm
+    # what it still raises, so an edge whose element grid.js did not flag is not a finding (owner review, PR 545).
+    web = bool(grid) and (grid.get("profile") or {}).get("surface") == "web"
+    flagged = {tuple(sorted((r.get("element") or {}).items())) for r in (grid or {}).get("results", [])
+               if isinstance(r, dict) and isinstance(r.get("element"), dict)}
     used = set()
     findings, items = [], []
     counts = {"vertical": 0, "horizontal": 0, "lines": 0, "text": 0, "onGrid": 0}
@@ -554,7 +564,10 @@ def analyse(rows, width, height, profile, box, scale, dpr, grid, threshold=24, m
                 record["element"] = element
         if f.get("uncertain") or (f["kind"] == "text" and status in (None, "pixels-only")):
             record["uncertain"] = True
-        if severity:
+        if severity and web and not (status == "agree" and element and tuple(sorted(element.items())) in flagged):
+            record["uncertain"] = True
+            cross["notConfirmed"] = cross.get("notConfirmed", 0) + 1
+        elif severity:
             findings.append({"rule": rule, "severity": severity, **record})
         if status in ("disagree", "pixels-only"):
             items.append({"status": status, "pixelSeverity": severity or "on-grid", **record})

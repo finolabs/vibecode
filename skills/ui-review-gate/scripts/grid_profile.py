@@ -72,14 +72,40 @@ DEPENDENCIES = {
     "@atlaskit/tokens": "atlassian", "@atlaskit/primitives": "atlassian",
 }
 TAILWIND_CONFIG = re.compile(r"tailwind\.config\.(js|cjs|mjs|ts)$")
-TAILWIND_IMPORT = re.compile(r"""@import\s+["']tailwindcss["']""")
-BOOTSTRAP_IMPORT = re.compile(r"""@(?:import|use|forward)\s+["'][^"']*bootstrap(?:/scss)?(?:/bootstrap)?["']""")
-THEME_BLOCK = re.compile(r"@theme\b[^{]*\{([^}]*)\}")
-LENGTH = r"(-?\d+(?:\.\d+)?)(px|rem)"
+TAILWIND_IMPORT = re.compile(r"""@import[ \t]{1,8}["']tailwindcss["']""")
+BOOTSTRAP_IMPORT = re.compile(r"""@(?:import|use|forward)[ \t]{1,8}["'][^"'\n]{0,200}bootstrap(?:/scss)?(?:/bootstrap)?["']""")
+# Every repeat is bounded, so each pattern does constant work per position and a hostile file stays linear.
+LENGTH = r"(\d{1,5}(?:\.\d{1,4})?)(px|rem)"
+NAME = r"([a-z0-9]{1,16})"
+BOUNDS = {"columns": (1, 48), "gutter": (0, 256), "base": (1, 64), "breakpoint": (0, 8192), "container": (100, 8192)}
 
 
 class Refused(Exception):
     pass
+
+
+def theme_blocks(text):
+    """The bodies of Tailwind @theme blocks, found with plain string search (linear on any input)."""
+    out, at = [], 0
+    while len(out) < 50:
+        start = text.find("@theme", at)
+        if start < 0:
+            break
+        brace = text.find("{", start, start + 200)
+        end = text.find("}", brace) if brace >= 0 else -1
+        if brace < 0 or end < 0:
+            break
+        out.append(text[brace + 1:end])
+        at = end + 1
+    return out
+
+
+def bounded(kind, value, uncertain, what):
+    low, high = BOUNDS[kind]
+    if low <= value <= high:
+        return value
+    uncertain.append(f"{what} = {value} is outside {low} to {high}; the default is used")
+    return None
 
 
 def px(number, unit):
@@ -132,50 +158,68 @@ def detect(repo):
         seen.setdefault(name, os.path.relpath(path, repo))
 
     for path in candidates(repo):
-        text = read_small(path)
+        try:
+            text = read_small(path)
+        except OSError:
+            uncertain.append("a candidate file could not be read and was skipped")
+            continue
         if text is None:
             continue
         name = os.path.basename(path)
         if name == "package.json":
             try:
                 data = json.loads(text)
-            except ValueError:
+            except (ValueError, RecursionError):
+                uncertain.append("a package.json could not be parsed and was skipped")
+                continue
+            if not isinstance(data, dict):
+                uncertain.append("a package.json is not a JSON object and was skipped")
                 continue
             for key in ("dependencies", "devDependencies", "peerDependencies"):
-                for dep in (data.get(key) or {}) if isinstance(data, dict) else {}:
+                for dep in data.get(key) if isinstance(data.get(key), dict) else {}:
                     if dep in DEPENDENCIES:
                         mark(DEPENDENCIES[dep], path)
         elif TAILWIND_CONFIG.search(name):
             mark("tailwind", path)
-            if re.search(r"\b(screens|spacing|container)\s*:", text):
+            if re.search(r"\b(screens|spacing|container)[ \t]{0,8}:", text):
                 uncertain.append("tailwind config overrides screens, spacing or container in JavaScript; "
                                  "the defaults are used")
         else:
             if TAILWIND_IMPORT.search(text):
                 mark("tailwind", path)
-            for block in THEME_BLOCK.findall(text):
+            for block in theme_blocks(text):
                 t = overrides.setdefault("tailwind", {})
-                for key, number, unit in re.findall(r"--breakpoint-([a-z0-9]+)\s*:\s*" + LENGTH, block):
-                    t.setdefault("breakpoints", {})[key] = px(number, unit)
-                m = re.search(r"--spacing\s*:\s*" + LENGTH, block)
+                for key, number, unit in re.findall(r"--breakpoint-" + NAME + r"[ \t]{0,8}:[ \t]{0,8}" + LENGTH, block):
+                    v = bounded("breakpoint", px(number, unit), uncertain, "--breakpoint-" + key)
+                    if v is not None:
+                        t.setdefault("breakpoints", {})[key] = v
+                m = re.search(r"--spacing[ \t]{0,8}:[ \t]{0,8}" + LENGTH, block)
                 if m:
-                    t["base"] = px(*m.groups())
+                    v = bounded("base", px(*m.groups()), uncertain, "--spacing")
+                    if v is not None:
+                        t["base"] = v
             if name.endswith(".scss") and BOOTSTRAP_IMPORT.search(text):
                 mark("bootstrap", path)
             b = overrides.setdefault("bootstrap", {}) if "$grid-" in text or "$container-max-widths" in text else None
             if b is not None:
-                m = re.search(r"\$grid-columns\s*:\s*(\d+)", text)
+                m = re.search(r"\$grid-columns[ \t]{0,8}:[ \t]{0,8}(\d{1,6})", text)
                 if m:
-                    b["columns"] = int(m.group(1))
-                m = re.search(r"\$grid-gutter-width\s*:\s*" + LENGTH, text)
+                    v = bounded("columns", int(m.group(1)), uncertain, "$grid-columns")
+                    if v is not None:
+                        b["columns"] = v
+                m = re.search(r"\$grid-gutter-width[ \t]{0,8}:[ \t]{0,8}" + LENGTH, text)
                 if m:
-                    b["gutter"] = px(*m.groups())
+                    v = bounded("gutter", px(*m.groups()), uncertain, "$grid-gutter-width")
+                    if v is not None:
+                        b["gutter"] = v
                 for var, key in (("$grid-breakpoints", "breakpoints"), ("$container-max-widths", "containers")):
-                    m = re.search(re.escape(var) + r"\s*:\s*\(([^)]*)\)", text)
+                    m = re.search(re.escape(var) + r"[ \t]{0,8}:[ \t\n]{0,8}\(([^)]{0,2000})\)", text)
                     if m:
-                        pairs = re.findall(r"([a-z0-9]+)\s*:\s*" + LENGTH, m.group(1))
-                        if pairs:
-                            b[key] = {k: px(n, u) for k, n, u in pairs}
+                        pairs = re.findall(NAME + r"[ \t]{0,8}:[ \t]{0,8}" + LENGTH, m.group(1))
+                        kind = "breakpoint" if key == "breakpoints" else "container"
+                        values = {k: bounded(kind, px(n, u), uncertain, f"{var} {k}") for k, n, u in pairs[:12]}
+                        if pairs and all(v is not None for v in values.values()):
+                            b[key] = values
                         else:
                             uncertain.append(var + " is set in a form this script cannot read")
     return seen, {k: v for k, v in overrides.items() if v}, uncertain
@@ -205,7 +249,7 @@ def framework_data(name, override):
     return data
 
 
-def profile_for(name, data, width):
+def profile_for(name, data, width, layout=None):
     """The grid profile at one viewport width: breakpoint, columns, container and the majors in page pixels."""
     active = data["breakpoints"][0][0]
     for bp, minimum in data["breakpoints"]:
@@ -218,12 +262,14 @@ def profile_for(name, data, width):
             container = data["containers"][bp]
     if name == "carbon":
         margin = data["margins"][active]
-        container = min(width, data["containers"]["max"])
-        left = (width - container) / 2 + margin
+        layout = layout or width
+        container = min(layout, data["containers"]["max"])
+        left = (layout - container) / 2 + margin
         inner = container - 2 * margin
     elif name == "bootstrap":
-        container = min(width, container) if container else width
-        left = (width - container) / 2
+        layout = layout or width
+        container = min(layout, container) if container else layout
+        left = (layout - container) / 2
         inner = container
         margin = data["padding"]
     else:
@@ -234,7 +280,7 @@ def profile_for(name, data, width):
         step = inner / columns
         majors = [round(left + data["padding"] + i * step, 2) for i in range(columns)]
     return {
-        "root": "html", "base": data["base"], "lineStep": 4, "majors": majors,
+        "root": "html", "surface": "web", "framework": name, "base": data["base"], "lineStep": 4, "majors": majors,
         "margin": round(left + (data["padding"] or 0), 2) if majors else None,
         "scale": data["scale"] or [], "frameworkBase": data["base"],
         "container": container, "breakpoint": active, "columns": columns, "gutter": data["gutter"],
@@ -244,15 +290,18 @@ def profile_for(name, data, width):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo", required=True, help="the repository folder to read")
-    parser.add_argument("--width", type=int, help="the viewport width in CSS px to build the profile for")
+    parser.add_argument("--width", type=int, help="the viewport width in CSS px, which picks the breakpoint")
+    parser.add_argument("--layout-width", type=int, help="document.documentElement.clientWidth (the viewport less "
+                        "a scrollbar), which centres the container; default --width")
     parser.add_argument("--framework", choices=sorted(FRAMEWORKS), help="use this framework, found or not")
     args = parser.parse_args(argv)
     try:
         repo = os.path.realpath(args.repo)
         if not os.path.isdir(repo):
             raise Refused("--repo is not a folder")
-        if args.width is not None and not 200 <= args.width <= 8192:
-            raise Refused("--width must be between 200 and 8192 CSS px")
+        for value, label in ((args.width, "--width"), (args.layout_width, "--layout-width")):
+            if value is not None and not 200 <= value <= 8192:
+                raise Refused(label + " must be between 200 and 8192 CSS px")
         seen, overrides, uncertain = detect(repo)
         name = args.framework
         if name is None and len(seen) == 1:
@@ -265,13 +314,13 @@ def main(argv=None):
             out["source"] = seen.get(name, "--framework")
             out["overrides"] = overrides.get(name, {})
             if args.width is not None:
-                out["profile"] = profile_for(name, data, args.width)
+                out["profile"] = profile_for(name, data, args.width, args.layout_width)
                 if out["profile"]["majors"] is None:
                     out["uncertain"].append(name + " has no column grid: majors come from the product's grid tokens, "
                                             "or the text-edge check is skipped")
         print(json.dumps(out, sort_keys=True))
         return 0
-    except (Refused, OSError, ValueError) as exc:
+    except (Refused, OSError, ValueError, OverflowError, RecursionError) as exc:
         print(json.dumps({"ok": False, "reason": str(exc) if isinstance(exc, Refused) else exc.__class__.__name__}))
         return 2
 
