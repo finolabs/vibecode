@@ -52,7 +52,7 @@ Subagents, Claude Code agent teams, Antigravity `/swarm`, `/loop`, `/goal` and s
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/host-vs-vibecode-dark.png">
-    <img src="assets/host-vs-vibecode-light.png" alt="Two bands. Around the task, finolabs-vibecode takes your request, coding-router routes it by depth and gates, and delegate picks the agent across vendors and sends a brief. Inside the task, the host agent splits the work among subagents, an agent team or /swarm, while /loop, /goal and scheduled runs keep an agent taking turns within the host's permissions. The diff comes back to checks, which require the worker's passing verification receipt for the head and, when there is none, send the task back to the delegate; a review gate of another model family posts the reviews the changed files need; the merge requires merge_check.py and your go unless auto-merge is on." width="920">
+    <img src="assets/host-vs-vibecode-light.png" alt="Two bands. Around the task, finolabs-vibecode takes your request, coding-router routes it by depth and gates, and delegate picks the agent across vendors and sends a brief. Inside the task, the host agent splits the work among subagents, an agent team or /swarm, while /loop, /goal and scheduled runs keep an agent taking turns within the host's permissions. The diff comes back to checks, which require the worker's passing verification receipt for the head and, when there is none, send the task back to the agent that did the work; a review gate of another model family posts the reviews the changed files need; the merge requires merge_check.py and your go unless auto-merge is on." width="920">
   </picture>
 </p>
 
@@ -89,7 +89,7 @@ One request, from your words to a merged pull request: the router picks depth an
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/request-to-merge-dark.png">
-    <img src="assets/request-to-merge-light.png" alt="Swimlane of one coding request: you describe it; when the idea is unclear, shape interviews you first; the coding router names the session and picks depth and gates; delegate picks an agent from the assignment matrix and records the dispatch; another agent builds it in one worktree per branch while the main checkout stays on the default branch; checks require the worker's passing verification receipt for the head and, when there is none, send the task back to the delegate; reviewers of another model family post markers for the reviews the changed files need; the merge requires merge_check.py and your go unless auto-merge is on; the agent removes the worktree and branch it created, leaves delegated runs' merged worktrees to a background cleanup, and lists the rest; the release waits for you." width="920">
+    <img src="assets/request-to-merge-light.png" alt="Swimlane of one coding request: you describe it; when the idea is unclear, shape interviews you first; the coding router names the session and picks depth and gates; delegate picks an agent from the assignment matrix and records the dispatch; another agent builds it in one worktree per branch while the main checkout stays on the default branch; checks require the worker's passing verification receipt for the head and, when there is none, send the task back to the implementer; reviewers of another model family post markers for the reviews the changed files need; the merge requires merge_check.py and your go unless auto-merge is on; the agent removes the worktree and branch it created, leaves delegated runs' merged worktrees to a background cleanup, and lists the rest; the release waits for you." width="920">
   </picture>
 </p>
 
@@ -638,7 +638,7 @@ Two sequence diagrams follow the agents step by step. [One delegated task, dispa
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/delegation-sequence-dark.png">
-    <img src="assets/delegation-sequence-light.png" alt="Sequence diagram of one delegated task: the coordinator grades and routes, records the dispatch and its run label in the ledger, starts the implementer in the background in its own worktree while the main checkout stays on the default branch, accepts on the worker's passing receipt for the head (with none, sending the task back to the delegate), opens the pull request, routes the reviewers the changed files need (for this code change, a code and a security reviewer), of another family when one is available, who post markers, and merges only when merge_check passes at the reviewed head, on the owner's go or under auto-merge." width="900">
+    <img src="assets/delegation-sequence-light.png" alt="Sequence diagram of one delegated task: the coordinator grades and routes, records the dispatch and its run label in the ledger, starts the implementer in the background in its own worktree while the main checkout stays on the default branch, accepts on the worker's passing receipt for the head (with none, sending the task back to the implementer), opens the pull request, routes the reviewers the changed files need (for this code change, a code and a security reviewer), of another family when one is available, who post markers, and merges only when merge_check passes at the reviewed head, on the owner's go or under auto-merge." width="900">
   </picture>
 </p>
 
