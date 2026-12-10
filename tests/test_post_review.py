@@ -540,20 +540,102 @@ else:
         self.assertIn("refused", error)
         self.assertFalse((self.base / "comments.json").exists())
 
-    def test_a_failed_later_comment_reports_what_was_posted(self):
-        self.body.write_text(self.several("code", "security"))
-        calls = []
-        real = post.gh_call
+    def flaky(self, fail):
+        """Patch gh_call so `fail(args, calls, real)` may raise for a call; returns the patch."""
+        calls, real = [], post.gh_call
 
-        def flaky(executable, args, body=None, not_found=None):
+        def call(executable, args, body=None, not_found=None):
             calls.append(args[:2])
+            return fail(args, calls, lambda: real(executable, args, body, not_found))
+        return mock.patch.object(post, "gh_call", side_effect=call)
+
+    def posted_kinds(self):
+        path = self.base / "comments.json"
+        return [c["body"].split(" ", 3)[2] for c in json.loads(path.read_text())] if path.exists() else []
+
+    def test_a_failure_before_a_write_reports_it_and_a_rerun_posts_only_the_rest(self):
+        # Code review B2 of PR 552: a rerun never posts a verified section twice.
+        self.body.write_text(self.several("code", "security"))
+
+        def fail(args, calls, run):
             if args[:2] == ["pr", "comment"] and calls.count(["pr", "comment"]) == 2:
                 raise post.CannotPost("no-network")
-            return real(executable, args, body, not_found)
-        with mock.patch.object(post, "gh_call", side_effect=flaky):
+            return run()
+        with self.flaky(fail):
             code, output, _ = self.main(["31", "--body-file", str(self.body)])
-        self.assertEqual((code, output), (1, "posted code only; the rest was not posted\ncannot-post: no-network\n"))
-        self.assertTrue(self.body.exists())  # the draft stays; nothing is retried
+        self.assertEqual((code, output), (1, "posted code; not posted security; rerun the same command: comments "
+                                             "already posted are skipped\ncannot-post: no-network\n"))
+        self.assertTrue(self.body.exists())
+        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
+        self.assertEqual(self.posted_kinds(), ["kind=code", "kind=security"])
+        self.assertFalse(self.body.parent.exists())
+
+    def test_a_write_github_accepted_is_reconciled_by_one_read(self):
+        self.body.write_text(self.several("code", "security"))
+
+        def fail(args, calls, run):
+            answer = run()
+            if args[:2] == ["pr", "comment"] and calls.count(["pr", "comment"]) == 2:
+                raise post.CannotPost("no-network")  # the write landed; its answer was lost
+            return answer
+        with self.flaky(fail):
+            self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
+        self.assertEqual(self.posted_kinds(), ["kind=code", "kind=security"])
+
+    def test_a_write_github_accepted_but_not_verified_is_found_on_rerun(self):
+        self.body.write_text(self.several("code", "security"))
+
+        def fail(args, calls, run):
+            answer = run()
+            if calls.count(["pr", "comment"]) == 2:
+                raise post.CannotPost("no-network")  # the write landed; its answer and the next read were lost
+            return answer
+        with self.flaky(fail):
+            code, output, _ = self.main(["31", "--body-file", str(self.body)])
+        self.assertEqual((code, output), (1, "posted code; security sent but not verified; rerun the same command: "
+                                             "comments already posted are skipped\ncannot-post: no-network\n"))
+        before = len(self.calls())
+        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
+        self.assertNotIn(["pr", "comment"], [call[:2] for call in self.calls()[before:]])
+        self.assertEqual(self.posted_kinds(), ["kind=code", "kind=security"])
+
+    def test_a_later_section_is_checked_again_against_the_refreshed_history(self):
+        # A security REWORK that appears while the code comment posts leaves the security APPROVE without rulings.
+        self.body.write_text(self.several("code", "security"))
+        rework = (MARKER.replace("kind=code", "kind=security").replace("APPROVE", "REWORK") + "\nReviewer: codex\n"
+                  "<!-- fnl-review-blocking 1 -->\n### Blocking findings\n- B1: a finding\n")
+
+        def fail(args, calls, run):
+            answer = run()
+            if args[:2] == ["pr", "comment"]:
+                self.earlier(rework, cid=901)
+            return answer
+        with self.flaky(fail):
+            code, output, error = self.main(["31", "--body-file", str(self.body)])
+        self.assertEqual(code, 2)
+        self.assertEqual(output, "posted code; not posted security; rerun the same command: comments already "
+                                 "posted are skipped\n")
+        self.assertIn("refused", error)
+        self.assertEqual(self.posted_kinds(), ["kind=code", "kind=security"])  # the second is the earlier REWORK
+        self.assertEqual(len([c for c in self.calls() if c[:2] == ["pr", "comment"]]), 1)
+
+    def test_an_owner_exception_never_rides_in_a_batch(self):
+        # Code review B3 of PR 552: refused before any gh call, with or without a dispatch id.
+        self.body.write_text(self.several("code") + self.several("security", between="Reviewer: codex exception=950\n"))
+        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[0], 2)
+        self.assertEqual(self.calls(), [])
+
+    def test_an_exception_dispatch_posts_one_marker_naming_its_exception(self):
+        body = MARKER + "\nReviewer: codex model=gpt-6.2-sol exception=950\n"
+        for start, text in (({"review_kinds": ["code"], "exception": 950}, MARKER + "\nReviewer: codex\n"),
+                            ({"review_kinds": ["code"], "exception": 950}, body.replace("950", "951")),
+                            ({"review_kinds": ["code"]}, body)):
+            with self.subTest(start=start, text=text.splitlines()[1]):
+                self.ledger(start)
+                self.body.write_text(text)
+                with self.assertRaises(post.Refused):
+                    post.post(31, self.body, self.checkout, dispatch="d20261211-010203-abcd")
+        self.assertEqual(self.calls(), [])
 
     def ledger(self, start):
         dr.write_data("ledger.jsonl", (json.dumps({"event": "start", "id": "d20261211-010203-abcd", "kind": "review",
@@ -577,11 +659,15 @@ else:
                     self.assertFalse((self.base / "comments.json").exists())
                 else:
                     post.post(31, body, self.checkout, dispatch="d20261211-010203-abcd")
-        # A docs marker also posts from a dispatch routed for code, which serves the docs kind.
-        self.ledger({"review_kinds": ["code"]})
-        body = post.create_run_folder()
-        body.write_text(self.several("docs"))
-        post.post(31, body, self.checkout, dispatch="d20261211-010203-abcd")
+        # The literal kind decides (code review B1 of PR 552): a dispatch routed for code posts no docs marker, and a
+        # present but malformed kind list refuses every marker.
+        for start in ({"review_kinds": ["code"]}, {"review_kinds": None}, {"review_kinds": []}):
+            with self.subTest(start=start):
+                self.ledger(start)
+                body = post.create_run_folder()
+                body.write_text(self.several("docs"))
+                with self.assertRaises(post.Refused):
+                    post.post(31, body, self.checkout, dispatch="d20261211-010203-abcd")
         # An unknown dispatch, or one that is not a review, is refused input.
         for dispatch in ("d20261211-010203-ffff",):
             with self.assertRaises(ValueError):

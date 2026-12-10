@@ -407,8 +407,8 @@ def split_report(body):
     return sections
 
 
-def dispatch_routed(dispatch):
-    """The kinds a review dispatch was routed for (`review_pr.routed_kinds` of its one start record), read only."""
+def dispatch_start(dispatch):
+    """The one start record of a review dispatch, read only from the local ledger."""
     found = []
     for line in dr.read_data("ledger.jsonl", 16 * 1024 * 1024).decode("utf-8").split("\n"):
         if line.strip():
@@ -417,7 +417,7 @@ def dispatch_routed(dispatch):
                 found.append(rec)
     if len(found) != 1 or found[0].get("kind") != "review":
         raise ValueError("no review dispatch")
-    return review_pr.routed_kinds(found[0])
+    return found[0]
 
 
 def check_relay(body, relay):
@@ -460,65 +460,124 @@ def check_exception(executable, body, comments):
         raise Refused(f"exception {cid} is no owner exception for this kind, head and reviewer by the host CLI's login")
 
 
-class PartlyPosted(CannotPost):
-    """A later comment of a several-kind report could not be posted after the earlier ones were observed."""
+class PartlyPosted(Exception):
+    """A several-kind report stopped after some of its comments were verified (code review B2 of PR 552): `done` holds
+    (kind, comment id or None) of each verified comment, `unverified` the kind whose write may have landed, `pending`
+    the kinds not sent, and `error` the CannotPost or Refused that stopped it. The draft stays; a rerun of the same
+    command skips every comment already on the pull request, so nothing is posted twice."""
 
-    def __init__(self, reason, posted):
-        super().__init__(reason)
-        self.posted = posted
+    def __init__(self, error, done, unverified, pending):
+        super().__init__(str(error))
+        self.error, self.done, self.unverified, self.pending = error, done, unverified, pending
+
+    def status(self):
+        parts = ["posted " + ", ".join(kind + (f" (comment {cid})" if cid else "") for kind, cid in self.done)
+                 if self.done else "posted nothing"]
+        if self.unverified:
+            parts.append(f"{self.unverified} sent but not verified")
+        if self.pending:
+            parts.append("not posted " + ", ".join(self.pending))
+        return "; ".join(parts) + "; rerun the same command: comments already posted are skipped"
+
+
+def second_line(section):
+    return (section.split("\n") + ["", ""])[1]
+
+
+def find_posted(comments, section):
+    """(True, comment id or None) when an unedited comment holds exactly `section`, else (False, None)."""
+    for comment in comments:
+        if isinstance(comment, dict) and comment.get("body") == section and comment.get("includesCreatedEdit") is False:
+            return True, review_pr.comment_id(comment)
+    return False, None
 
 
 def post(pr, path, checkout, relay=None, dispatch=None):
     repo = checkout_remote(checkout)
     body = read_body(path)
     sections = split_report(body)
-    if relay is not None and len(sections) > 1:
+    several = len(sections) > 1
+    if relay is not None and several:
         raise ValueError("a relay posts one kind")
     relayed = check_relay(body, relay)
-    routed = dispatch_routed(dispatch) if dispatch is not None else None
+    # An owner exception covers one kind at one head (docs/specs/review-scope.md D1): it never rides in a batch.
+    if several and any(review_pr.exception_field(second_line(section)) != (None, None) for section in sections):
+        raise Refused("a review under an owner exception posts its one kind alone")
+    start = dispatch_start(dispatch) if dispatch is not None else None
     for section in sections:
         marker = MARKER.fullmatch(marker_line(section))
-        if dispatch is not None and not review_pr.routed_for(routed, marker[1]):
-            raise Refused(f"the review dispatch was not routed for {marker[1]}")
+        if start is not None:
+            if not review_pr.routed_for(review_pr.routed_kinds(start), marker[1]):
+                raise Refused(f"the review dispatch was not routed for {marker[1]}")
+            recorded = start.get("exception") if type(start.get("exception")) is int else None
+            named, _ = review_pr.exception_field(second_line(section))
+            if recorded != named:
+                raise Refused("the marker must name exactly the owner exception its review dispatch recorded")
         problem = review_pr.structure_problem(marker[3], section)
         if problem:
             raise Refused(problem)
     executable = trusted_gh()
-    before = view(executable, pr, repo)
-    if MARKER.fullmatch(marker_line(body))[2] != before["headRefOid"]:
+    current = view(executable, pr, repo)
+    head = current["headRefOid"]
+    if MARKER.fullmatch(marker_line(body))[2] != head:
         raise ValueError("reviewed head changed")
-    if len(before["comments"]) + len(sections) > review_pr.PAGE:
+    done, pending = [], []
+    for section in sections:
+        found, cid = find_posted(current["comments"], section)
+        (done.append((MARKER.fullmatch(marker_line(section))[1], cid)) if found else pending.append(section))
+    if len(current["comments"]) + len(pending) > review_pr.PAGE:
         raise Refused(f"{review_pr.PAGE} or more comments; an earlier report may be cut off")
     can_write = writer_check(executable, repo)
-    for section in sections:
-        problem = review_pr.report_problem(section, before["comments"], can_write)
+
+    def validate(section, comments):
+        problem = review_pr.report_problem(section, comments, can_write)
         if problem:
             raise Refused(problem)
-        check_exception(executable, section, before["comments"])
-    posted = []
-    for section in sections:
+        check_exception(executable, section, comments)
+    for section in pending:  # every comment is checked before the first write
+        validate(section, current["comments"])
+
+    def kinds(items):
+        return [MARKER.fullmatch(marker_line(section))[1] for section in items]
+
+    def stop(error, index, unverified=None):
+        if not several:
+            raise error
+        raise PartlyPosted(error, done, unverified, kinds(pending[index + (unverified is not None):])) from None
+    for index, section in enumerate(pending):
+        kind = kinds([section])[0]
+        if index:
+            # Revalidate against the refreshed head and round history the last read returned.
+            try:
+                validate(section, current["comments"])
+            except (Refused, CannotPost) as error:
+                stop(error, index)
         # Supply the already verified bytes on stdin, so gh never reopens a swapped
         # body pathname. Beyond the round structure checked above, the body is opaque.
         try:
             gh_call(executable, ["pr", "comment", str(pr), "--repo", repo, "--body-file", "-"], section)
-            after = view(executable, pr, repo)
-            if after["headRefOid"] != before["headRefOid"]:
-                raise CannotPost("other")
-            if not any(isinstance(c, dict) and c.get("body") == section for c in after["comments"]):
-                raise CannotPost("other")
+            failed = None
         except CannotPost as error:
-            if posted:
-                raise PartlyPosted(error.reason, posted) from None
-            raise
-        posted.append(MARKER.fullmatch(marker_line(section))[1])
-    # Delete only this validated run's draft, after observing the exact post.
+            failed = error  # the write may have landed: reconcile with one read before reporting
+        try:
+            after = view(executable, pr, repo)
+        except CannotPost as error:
+            stop(failed or error, index, kind)  # unverified; a rerun finds it if it landed
+        found, cid = find_posted(after["comments"], section)
+        if failed is not None and not found:
+            stop(failed, index)
+        if after["headRefOid"] != head or not found:
+            stop(CannotPost("other"), index, kind)
+        done.append((kind, cid))
+        current = after
+    # Delete only this validated run's draft, after observing every comment.
     root = dr.consent_root()
     relative = Path(os.path.abspath(path)).relative_to(root / ROOT)
     with dr.data_folder(ROOT, private=True) as parent:
         with dr.descend(parent, relative.parts[0], private=True) as folder:
             os.unlink("body.md", dir_fd=folder)
         os.rmdir(relative.parts[0], dir_fd=parent)
-    if relayed:
+    if relayed and pending:
         try:
             return record.write_relay(relative.parts[0][len("post-"):], **relayed)
         except Exception as error:
@@ -590,9 +649,14 @@ def main(argv=None):
             receipt = post(args.pr, args.body_file, Path.cwd(), relay if all(relay) else None, dispatch=dispatch)
             print("posted" + ("; relay receipt recorded" if receipt else ""))
         return 0
+    except PartlyPosted as partly:
+        print(partly.status())
+        if isinstance(partly.error, CannotPost):
+            print("cannot-post: " + partly.error.reason)
+            return 1
+        print("refused: " + str(partly.error), file=sys.stderr)
+        return 2
     except CannotPost as error:
-        if isinstance(error, PartlyPosted):
-            print("posted " + ",".join(error.posted) + " only; the rest was not posted")
         print("cannot-post: " + error.reason)
         return 1
     except Refused as error:
