@@ -31,6 +31,8 @@ For reviews, route reviews with `review_route.py`; the reference retains reachab
 
 Follow the accounting rule in [references/route.md](references/route.md).
 
+What the coordinator itself does, proposes and then waits on, hands off or does not do follows the coordinator action matrix that `coding-router` "Proportion" points to (advisory, agent judgment).
+
 ## Capabilities and budget
 
 Read [references/capabilities-and-budget.md](references/capabilities-and-budget.md) for this step.
