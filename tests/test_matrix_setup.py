@@ -655,6 +655,26 @@ class MatrixSetupTest(unittest.TestCase):
         code, out, err = self.cli('preview', '--judge', 'host', '--consent', 'yes', *args)
         self.assertEqual(code, 0, err)
 
+    def test_show_and_recommend_follow_a_decision_matrix_in_force(self):
+        """Part E7: with `decision-matrix.json` in force, show renders the resolver's grid and recommend proposes no
+        assignment matrix lines, so setup never reports the legacy roles as effective."""
+        self.inventory([('Claude Code', 'yes'), ('Codex', 'yes'), ('Antigravity', 'yes')])
+        data = json.loads((ROOT / 'tests/fixtures/decision-matrix-example.json').read_text())
+        data['consent'] = '2026-11-01'
+        matrix = self.host.parent / 'decision-matrix.json'
+        matrix.write_text(json.dumps(data))
+        matrix.chmod(0o600)
+        code, out, _ = self.cli('show')
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines()[0], 'source=matrix')
+        self.assertIn('| implement.fix | 3 | claude claude-opus-5-5 medium > codex gpt-6.2-sol medium |',
+                      out.splitlines())
+        self.assertNotIn('Judge:', out)
+        result = self.recommend()
+        self.assertFalse(result['recommend'])
+        self.assertNotIn('lines', result)
+        self.assertIn('decision-matrix.json', result['reason'])
+
     def test_recommend_adds_named_work_types_and_an_extra_install(self):
         self.inventory([('Claude Code', 'yes'), ('Codex', 'yes'), ('Antigravity', 'no')])
         (self.home / '.claude-alt').mkdir()
@@ -724,6 +744,42 @@ class MatrixSetupTest(unittest.TestCase):
         text = SCRIPT.read_text()
         for word in ('subprocess', 'socket', 'urllib', 'os.environ'):
             self.assertNotIn(word, text)
+
+    def tie(self, items, cost):
+        """Part D2 step 4 over one tie group: every candidate scores the same on one vendor-reported benchmark."""
+        writer = load('matrix_setup_tie', SCRIPT)
+        evidence = {'classes': ['vendor-reported'], 'tie_margin': 2, 'benchmarks': [
+            {'name': 'Bench', 'class': 'vendor-reported', 'read': '2026-12-01', 'rows': ['implement.fix'],
+             'scores': {item['model']: 80 for item in items}}]}
+        ranked, lines = writer.evidence_order('implement.fix', items, {'claude': 0, 'claudealt': 1, 'codex': 2},
+                                              evidence, cost)
+        return [writer.name_of(item) for item in ranked], [lines[id(item)] for item in ranked]
+
+    def test_best_breaks_a_tie_of_one_family_by_rank_then_lower_effort(self):
+        items = [{'install': 'claude', 'model': 'claude-sonnet-5-5', 'effort': 'medium'},
+                 {'install': 'claudealt', 'model': 'claude-opus-5-5', 'effort': 'high'},
+                 {'install': 'claudealt', 'model': 'claude-opus-5-5', 'effort': 'medium'}]
+        names, lines = self.tie(items, 'best')
+        self.assertEqual(names, ['claudealt claude-opus-5-5 medium', 'claudealt claude-opus-5-5 high',
+                                 'claude claude-sonnet-5-5 medium'])
+        self.assertTrue(all(line == 'Bench (vendor-reported, read 2026-12-01) 80; '
+                                    'tie, best: higher rank first, then lower effort' for line in lines))
+        installs = ['claude claude-sonnet-5-5 medium', 'claudealt claude-opus-5-5 high', 'claudealt claude-opus-5-5 medium']
+        for cost in ('economical', 'balanced', None):
+            names, lines = self.tie(items, cost)
+            self.assertEqual(names, installs, cost)
+            self.assertTrue(all(line.endswith('80; tie, cost unknown') for line in lines), cost)
+
+    def test_best_keeps_installs_order_across_families_or_an_unknown_rank(self):
+        opus = {'install': 'claudealt', 'model': 'claude-opus-5-5', 'effort': 'medium'}
+        cases = [({'install': 'claude', 'model': 'claude-haiku-5-5', 'effort': 'low'},  # one family ...
+                  {'install': 'codex', 'model': 'gpt-6.2-sol', 'effort': 'medium'}),  # ... and another
+                 ({'install': 'claude', 'model': 'model-x', 'effort': 'low'},)]  # a rank the catalog does not know
+        for others in cases:
+            names, lines = self.tie([opus, *others], 'best')
+            installs = sorted([opus, *others], key=lambda item: ['claude', 'claudealt', 'codex'].index(item['install']))
+            self.assertEqual(names, [f"{i['install']} {i['model']} {i['effort']}" for i in installs])
+            self.assertTrue(all(line.endswith('80; tie, cost unknown') for line in lines))
 
 
 if __name__ == '__main__':

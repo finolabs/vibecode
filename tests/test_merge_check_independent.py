@@ -60,7 +60,9 @@ class IndependentMergeTest(unittest.TestCase):
                    run(None, opus, recorded="claude-fable-5-2"), run("gpt-6.2-astra", authors=("codex",), family="codex")]
         for ok, lines in refused:
             self.assertFalse(ok)
-            self.assertTrue(any(line.endswith("same family as the pull request author") for line in lines), lines)
+            # A dispatch that observed no model backs no model= field (decision-matrix.md part E8).
+            self.assertTrue(any(line.endswith(("same family as the pull request author", "reported no model"))
+                                for line in lines), lines)
         self.assertFalse(run("claude-fable-5-2", opus, recorded="claude-opus-5-5")[0])
 
     def test_a_higher_model_counts_for_docs_and_ui_reviews(self):
@@ -104,7 +106,7 @@ class IndependentMergeTest(unittest.TestCase):
         # Round-3 review of PR 418: a dispatch that recorded the code comment does not back the security comment.
         data = pr(comments=reviewed("codex"))
         code, security = (mc.comment_id(c) for c in data["comments"])
-        families = {"authors": ("claude",), "posted": {"codex"}, "reviews": {(code, "codex"): (None, "r1")}}
+        families = {"authors": ("claude",), "posted": {"codex"}, "reviews": {(code, "codex"): ("synthetic", "r1")}}
         ok, lines = self.evaluate(families, data)
         self.assertFalse(ok)
         self.assertIn("ok    independent code review: different family (codex)", lines)
@@ -113,7 +115,7 @@ class IndependentMergeTest(unittest.TestCase):
         families["reviews"][(security, "codex")] = ("synthetic", "r1")  # the model the marker names
         self.assertTrue(self.evaluate(families, data)[0])
         other = pr(comments=[data["comments"][0], comment(marker("security", "APPROVE") + "\nReviewer: codex model=gpt-z")])
-        families["reviews"] = {(code, "codex"): (None, "r1"), (mc.comment_id(other["comments"][1]), "codex"): ("gpt-y", "r2")}
+        families["reviews"] = {(code, "codex"): ("synthetic", "r1"), (mc.comment_id(other["comments"][1]), "codex"): ("gpt-y", "r2")}
         ok, lines = self.evaluate(families, other)
         self.assertFalse(ok)
         self.assertIn("BLOCK independent security review: the codex dispatch that recorded it ran another model", lines)
@@ -143,7 +145,7 @@ class IndependentMergeTest(unittest.TestCase):
             return mc.evaluate(pr(comments=reviewed("codex") + [ui(second)]), lambda who: who in WRITERS,
                                adopted=False, independent=True, families=families,
                                required={"code", "security", "ui"})
-        ok, lines = run_ui("Reviewer: antigravity model=x", fam("claude", posted={"codex", "antigravity"}))
+        ok, lines = run_ui("Reviewer: antigravity model=synthetic", fam("claude", posted={"codex", "antigravity"}))
         self.assertTrue(ok, lines)
         self.assertIn("ok    independent ui review: different family (antigravity)", lines)
         for second, families in (("report", fam("claude", posted={"codex"})),
@@ -257,7 +259,11 @@ class IndependentMergeTest(unittest.TestCase):
         snapshot = patch.object(review_route, "read_ledger", return_value="SNAPSHOT")
         snapshot.start()
         self.addCleanup(snapshot.stop)
-        with patch.object(review_route, "author_evidence", return_value=(("codex",), {"codex": (3, True)})) as authors, \
+        # The posted review's dispatch, read from the same snapshot for its evidence family (decision-matrix.md E8).
+        records = [{"event": "start", "id": "r1", "kind": "review", "agent": "claude", "model": "claude-opus-5-5"},
+                   {"event": "finish", "id": "r1", "outcome": "accepted"}]
+        with patch.object(review_route, "ledger_records", return_value=records) as read, \
+             patch.object(review_route, "author_evidence", return_value=(("codex",), {"codex": (3, True)})) as authors, \
              patch.object(review_route, "posted_reviews", return_value={(5, "claude"): (None, "r1")}) as posted, \
              patch.object(review_route, "route", side_effect=AssertionError("routing is not evidence")), \
              patch.object(review_route, "review_states", side_effect=AssertionError("quota is not evidence")):
@@ -270,6 +276,7 @@ class IndependentMergeTest(unittest.TestCase):
             posted.assert_called_once_with(HEAD, "SNAPSHOT")
             reviews_at(OLD)  # a carried marker reads the same snapshot at the head it names
             posted.assert_called_with(OLD, "SNAPSHOT")
+            read.assert_called_once_with("SNAPSHOT")
         with patch.object(review_route, "author_evidence", side_effect=ValueError("unverified ledger author")):
             self.assertIsNone(mc.independent_families(data))
         for answer in ((), ("gemini",)):

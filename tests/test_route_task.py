@@ -9,30 +9,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/route_task.py"
 COPY = ROOT / "skills/delegate/scripts/route_task.py"
-CODE_ORDER = "agents=claude-code>codex>antigravity>zcode"
 
-# Written out from `delegate` "Decision matrix" and "Budget and liveness",
-# independently of the script's tables.
-EXPECTED = {
-    ("implement", "easy"): "tier=fast effort=medium budget-min=20 runs-as=headless agents=most-quota-left",
-    ("implement", "medium"): f"tier=strong effort=medium budget-min=30-45 runs-as=headless {CODE_ORDER}",
-    ("implement", "hard"): "tier=frontier tier-alt=strong-with-clear-acceptance-tests effort=medium"
-                           f" budget-min=60-90 runs-as=headless {CODE_ORDER} reason=required",
-    ("implement", "very-hard"): "tier=frontier effort=high budget-min=90-per-sub-run runs-as=session"
-                                f" {CODE_ORDER} reason=required",
-    ("implement", "ultra-hard"): "tier=frontier effort=high retry-effort=xhigh budget-min=90-per-sub-run"
-                                 f" runs-as=session {CODE_ORDER} reason=required",
-}
-# Reviews, advice and committee seats take the tier of the work, at least strong (owner, 30/11/2026).
-OTHER_TIERS = {kind: ("strong", "strong", "frontier", "frontier", "frontier") for kind in ("review", "advise", "committee")}
-GRADES = ("easy", "medium", "hard", "very-hard", "ultra-hard")
-EFFORT = ("effort=medium", "effort=medium", "effort=medium", "effort=high", "effort=high retry-effort=xhigh")
+# Budget and run form written out from `delegate` "Decision matrix" and "Budget and liveness", independently of the
+# script's tables. Tier and effort are the resolved line's, passed in (docs/specs/decision-matrix.md part G2).
+RUN_FORM = {"easy": "budget-min=20 runs-as=headless", "medium": "budget-min=30-45 runs-as=headless",
+            "hard": "budget-min=60-90 runs-as=headless", "very-hard": "budget-min=90-per-sub-run runs-as=session",
+            "ultra-hard": "budget-min=90-per-sub-run runs-as=session"}
 BUDGET = {"review": "30", "advise": "15-30", "committee": "30-45"}
-for _kind, _tiers in OTHER_TIERS.items():
-    for _grade, _tier, _effort in zip(GRADES, _tiers, EFFORT):
-        EXPECTED[(_kind, _grade)] = (f"tier={_tier} {_effort} budget-min={BUDGET[_kind]} runs-as=fresh-context"
-                                     f" {CODE_ORDER} agent-rule=not-the-implementer"
-                                     + (" reason=required" if _tier == "frontier" else ""))
+GRADES = tuple(RUN_FORM)
+EXPECTED = {}
+for _grade, _form in RUN_FORM.items():
+    EXPECTED[("implement", _grade)] = _form
+    for _kind, _budget in BUDGET.items():
+        EXPECTED[(_kind, _grade)] = f"budget-min={_budget} runs-as=fresh-context agent-rule=not-the-implementer"
 
 
 def run(*args, script=SCRIPT):
@@ -40,18 +29,32 @@ def run(*args, script=SCRIPT):
 
 
 class RouteTaskTest(unittest.TestCase):
-    def test_every_kind_and_grade_prints_its_matrix_row(self):
+    def test_every_kind_and_grade_prints_its_budget_and_run_form(self):
         self.assertEqual(len(EXPECTED), 20)
         for (kind, grade), fields in EXPECTED.items():
             with self.subTest(kind=kind, grade=grade):
-                result = run("--kind", kind, "--grade", grade)
+                result = run("--kind", kind, "--grade", grade, "--tier", "strong", "--effort", "medium")
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout, f"route kind={kind} grade={grade} {fields} model=coordinator\n")
+                self.assertEqual(result.stdout, f"route kind={kind} grade={grade} tier=strong effort=medium {fields}"
+                                                " model=coordinator\n")
+
+    def test_tier_and_effort_are_the_resolved_lines(self):
+        for tier, effort, reason in (("fast", "medium", False), ("frontier", "medium", True), ("strong", "high", True),
+                                     ("strong", "low", True)):
+            with self.subTest(tier=tier, effort=effort):
+                out = run("--kind", "implement", "--grade", "easy", "--tier", tier, "--effort", effort).stdout
+                self.assertIn(f" tier={tier} effort={effort} ", out)
+                self.assertEqual(" reason=required " in out, reason)
+                self.assertNotIn("agents=", out)
+                self.assertNotIn("retry-effort", out)
 
     def test_invalid_arguments_exit_2(self):
-        for args in ([], ["--kind", "implement"], ["--grade", "easy"],
-                     ["--kind", "build", "--grade", "easy"], ["--kind", "implement", "--grade", "trivial"],
-                     ["--kin", "implement", "--grade", "easy"]):
+        good = ["--tier", "strong", "--effort", "medium"]
+        for args in ([], ["--kind", "implement"], ["--grade", "easy"], ["--kind", "implement", "--grade", "easy"],
+                     ["--kind", "build", "--grade", "easy", *good], ["--kind", "implement", "--grade", "trivial", *good],
+                     ["--kin", "implement", "--grade", "easy", *good],
+                     ["--kind", "implement", "--grade", "easy", "--tier", "top", "--effort", "medium"],
+                     ["--kind", "implement", "--grade", "easy", "--tier", "strong", "--effort", "ultra"]):
             with self.subTest(args=args):
                 result = run(*args)
                 self.assertEqual(result.returncode, 2)
@@ -59,8 +62,8 @@ class RouteTaskTest(unittest.TestCase):
 
     def test_the_copy_in_fnl_delegate_is_identical(self):
         self.assertEqual(SCRIPT.read_bytes(), COPY.read_bytes())
-        self.assertEqual(run("--kind", "review", "--grade", "hard", script=COPY).stdout,
-                         run("--kind", "review", "--grade", "hard").stdout)
+        args = ("--kind", "review", "--grade", "hard", "--tier", "frontier", "--effort", "medium")
+        self.assertEqual(run(*args, script=COPY).stdout, run(*args).stdout)
 
     def test_it_imports_nothing_that_runs_a_model_a_process_or_the_network(self):
         tree = ast.parse(SCRIPT.read_text(encoding="utf-8"))

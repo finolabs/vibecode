@@ -98,6 +98,8 @@ class ReviewConfigTest(unittest.TestCase):
             skills = ("delegate", "review-gate") if name != "post_review.py" else ("review-gate",)
             if name == "git_metadata.py":  # project_store's identity resolver needs it beside every copy
                 skills += ("checks", "setup", "status")
+            if name == "review_config.py":  # the resolver's copy in setup imports it
+                skills += ("setup",)
             copies ={f"scripts/{name}", *[f"skills/{skill}/scripts/{name}" for skill in skills]}
             actual = {str(p.relative_to(ROOT)) for base in (ROOT / "scripts", ROOT / "skills") for p in base.rglob(name)}
             with self.subTest(script=name):
@@ -221,8 +223,8 @@ class RouteTest(unittest.TestCase):
 
     def test_assigned_family(self):
         rows = self.pick(host() + matrix(code="antigravity", security="codex"))
-        # Antigravity reviews through agybird's desktop transport (owner decision 2, 28/11/2026).
-        self.assertEqual(rows, [("antigravity", "desktop", "assigned"), ("codex", "headless", "assigned")])
+        # Antigravity reviews headless with a named model, never on the desktop transport (owner decision 09/12/2026).
+        self.assertEqual(rows, [("antigravity", "headless", "assigned"), ("codex", "headless", "assigned")])
 
     def test_ui_review_goes_to_its_role_owner_else_the_code_route(self):
         """A `kind=ui` review (ui-review-gate) routes to the ui-review role, else as a code review (28/11/2026)."""
@@ -536,6 +538,25 @@ class HigherModelRouteTest(unittest.TestCase):
         # Fable counts without complete evidence of the author's model, unless it wrote part of the change.
         self.assertEqual(self.pick(self.work(), ranks={"claude": (0, False)}), [row, row])
 
+    def test_an_owner_marked_default_is_the_codex_review_pin(self):
+        # Spec decision 37 (owner decision 10/12/2026): the level-5 Codex default of the code and security rows counts
+        # as `pin=explicit`; an unmarked default (level 4, Sol over a Terra author) still supplies no pin.
+        from datetime import date
+        data = {"schema": 1, "consent": "2026-12-07", "source": {"legacy_digest": None, "converted": None},
+                "installs": {name: {"levels": [1, 5]} for name in ("claude", "codex", "antigravity")}, "rows": {}}
+        text = host()
+        confirmed = route.dm.source_state(text, json.dumps(data).encode(), date(2026, 12, 9))
+        self.assertEqual(confirmed.state, "matrix")
+        sol = {"codex": (route.model_rank("codex", "gpt-6.2-sol"), True)}
+        row = ("codex", "headless", "assigned-higher-model", "codex", "gpt-6.2-astra", "effort=medium")
+        for kind in ("code", "security"):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.pick(text, author="codex", ranks=sol, level=5, kinds=(kind,), source=confirmed),
+                                 [row])
+        terra = {"codex": (route.model_rank("codex", "gpt-6.1-terra"), True)}
+        rows = self.pick(text, author="codex", ranks=terra, level=4, kinds=("code",), source=confirmed)
+        self.assertEqual(rows[0][:3], ("claude", "agent", "assigned"))
+
     def test_every_missing_condition_goes_to_another_family(self):
         reach = ("\n## Coordinators and reach\n\n| Coordinator | Claude Code | Codex | Antigravity |\n| --- | --- | --- | --- |\n"
                  "| Codex | no | — | yes |\n\n")
@@ -658,8 +679,8 @@ class HigherModelRouteTest(unittest.TestCase):
         rows = self.pick(text, author="antigravity", ranks={"antigravity": (2, True)})
         self.assertEqual(set(rows), {("antigravity", "headless", "assigned-higher-model-one-run-two-comments", "antigravity",
                                       "gemini-4-carbon-high", "effort=high")})
-        # Any other Antigravity review keeps the desktop transport.
-        self.assertEqual({r[1] for r in self.pick(text)}, {"desktop"})
+        # Every other Antigravity review is headless too (owner decision 09/12/2026).
+        self.assertEqual({r[1] for r in self.pick(text)}, {"headless"})
 
     def test_pins_that_differ_in_their_effort_suffix_are_two_runs(self):
         def rows(pins):
@@ -687,12 +708,13 @@ class HigherModelRouteTest(unittest.TestCase):
                     for level in range(1, 6):
                         role = kind + "-review"
                         text = host() + self.matrix(f"{family}: levels 1-5{pin.format(role)}; roles {role}", "zcode: levels 1-5")
-                        run = route.family_run(route.run_choice.runs(text, [], role, level), family)
+                        run = route.family_run(route.dm.legacy_runs(text, [], role, level), family)
                         found = route_pick.lines(route_pick.pick(text, None, level, kind=role))[0].split()
                         self.assertEqual([run.agent, run.model, f"effort={run.effort}"], found[:3])
                         if family == "antigravity":
-                            self.assertEqual(route.review_pools(text, family, kind, level), [run.pool])
-                            self.assertEqual(run.pool, route.quota_pool(family, found[1]))
+                            self.assertEqual(route.review_pools(text, family, kind, level),
+                                             [route.quota_pool(family, run.model)])
+                            self.assertEqual(route.quota_pool(family, run.model), route.quota_pool(family, found[1]))
 
     def test_fallback_evidence_reads_the_pool_of_the_replaced_pin(self):
         text = host() + self.matrix("codex: levels 1-5", "antigravity: levels 1-5; models gpt-6-luna for code-review; roles code-review")
@@ -702,8 +724,8 @@ class HigherModelRouteTest(unittest.TestCase):
     def test_every_antigravity_review_cell_reads_one_pool(self):
         # `options` reads a cell as level 3 when the level is unknown.
         for kind in ("code-review", "security-review", "docs-review", "ui-review"):
-            self.assertEqual({route.quota_pool("antigravity", model) for model, _ in
-                              route.run_choice.MATRIX[kind]["antigravity"].values()}, {"gemini"})
+            cells = route.dm.D["kinds"][route.dm.D["kind_alias"].get(kind, kind)]["antigravity"]
+            self.assertEqual({route.quota_pool("antigravity", model) for model, _ in cells}, {"gemini"})
 
 
 class SharedQuotaTest(unittest.TestCase):
@@ -727,7 +749,7 @@ class SharedQuotaTest(unittest.TestCase):
             f"- codex: {pin}; roles code-review\n- codexalt: {pin}; roles security-review\n- codexthird: {pin}\n")
         rows = route.route("claude", text, lines, level=3)
         self.assertEqual(rows, [("codex", "headless", "assigned-one-run-two-comments")] * 2)
-        firsts = {kind: next(run.agent for run in route.run_choice.runs(text, lines, kind + "-review", 3)
+        firsts = {kind: next(run.agent for run in route.dm.legacy_runs(text, lines, kind + "-review", 3)
                              if run.drop is None) for kind in ("code", "security")}
         self.assertEqual(firsts, {"code": "codexalt", "security": "codexalt"})
 

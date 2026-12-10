@@ -351,6 +351,8 @@ def assignments_evidence(status, matrix, text):
     from assignments import ROLES
     if status != "ok":
         return None
+    if json_matrix_in_force(text):
+        return "ok", "decision-matrix.json in force; the assignment matrix and its roles are not read"
     # A leftover Agent roles or Agent levels section beside a matrix is named in the legacy host settings row instead.
     unset = "roles and judge unset, reviews not routed, judge falls to the host model"
     if matrix.state == "absent":
@@ -371,6 +373,77 @@ def assignments_evidence(status, matrix, text):
     judge = "host (jev retired)" if matrix.judge == "jev" else matrix.judge
     return "ok", (f"matrix valid; {len(matrix.agents)} agents; judge {judge}; roles assigned: "
                   + (", ".join(roles) or "none"))
+
+
+def json_matrix_in_force(text):
+    """True when the resolver routes from `decision-matrix.json` (source state `matrix`, part E7)."""
+    import decision_matrix as dm
+    try:
+        raw, refused = dm.read_file()
+        return dm.source_state(text, raw, refused=refused).state == "matrix"
+    except (OSError, ValueError):
+        return False
+
+
+def decision_matrix_evidence(status, text, root=None):
+    """The `decision-matrix.json` row (part E7): source state, refusal class, thin rows, a leftover assignment matrix
+    and the repository's project override, in fixed words only; never a value from either file. None when the
+    canonical host config cannot be read."""
+    if status != "ok":
+        return None
+    import decision_matrix as dm
+    raw, refused = dm.read_file()
+    source = dm.source_state(text, raw, refused=refused)
+    fix = "fix: /setup delegation"
+    if source.state == "none":
+        return item("decision matrix", "ok", "source=none; no matrix file and no assignment matrix; defaults route")
+    if source.state == "legacy":
+        return item("decision matrix", "ok", "source=legacy; routing reads the assignment matrix as before; "
+                                              "/setup delegation converts it (matrix_setup.py convert)")
+    if source.state == "legacy-newer":
+        return item("decision matrix", "missing", "source=legacy-newer; " + source.note +
+                    "; routing reads the assignment matrix; /setup delegation converts again")
+    if source.state == "unsupported":
+        return item("decision matrix", "missing", "source=unsupported; matrix written by a newer version; "
+                    + ("routing reads the assignment matrix; " if source.legacy else "no route; ") + "update the plugin")
+    if source.state == "invalid":
+        return item("decision matrix", "missing", f"source=invalid; refusal class {source.cls}; "
+                    + ("routing reads the assignment matrix; " if source.legacy else "no route; ")
+                    + fix + " or matrix_setup.py rollback")
+    reason = f"source=matrix; thin rows {len(source.thin)}" + (f" ({fix})" if source.thin else "")
+    if dm.legacy_digest(text) is not None:
+        reason += ("; leftover ## Assignment matrix beside the matrix, not read while it matches "
+                   "(information; cleanup is offered in a later release)")
+    status = "ok"
+    if root is not None:
+        override, note = dm.read_override(str(root), source.data, text)
+        if note:
+            status, reason = "missing", reason + "; this repository: " + note + " (ignored; fix its project settings)"
+        elif override:
+            reason += "; this repository: project override in force"
+    return item("decision matrix", status, reason + "; grid: checkup.py --grid")
+
+
+def repository_of(root):
+    """The repository root that holds the working folder, or None outside a repository."""
+    return root if os.path.lexists(root / ".git") else None
+
+
+def decision_matrix_grid(root=None):
+    """The effective grid for this repository (decision B24), rendered by the resolver's `show`."""
+    import decision_matrix as dm
+    text = canonical_matrix()[2]
+    raw, refused = dm.read_file()
+    source = dm.source_state(text, raw, refused=refused)
+    ctx = dm.Context(text, source.data, source.state)
+    lines = []
+    if root is not None and source.state == "matrix":
+        ctx.override, note = dm.read_override(str(root), source.data, text)
+        if note:
+            lines.append(note)
+    if source.note:
+        lines.append(source.note)
+    return lines + dm.show_lines(ctx, source)
 
 
 def retired_evidence(paths, reader=read):
@@ -1414,7 +1487,8 @@ def collect(payload=False):
     snap = machine_settings.load(canonical_only=True)
     host_config = heading_check(status, text, snap)
     # Folded into this row so the report stays within forty lines.
-    found = assignments_evidence(*canonical_matrix())
+    matrix_status, _, matrix_text = canonical = canonical_matrix()
+    found = assignments_evidence(*canonical)
     if found:
         if found[0] == "missing" and host_config["status"] == "ok":
             host_config["status"] = "missing"
@@ -1450,6 +1524,7 @@ def collect(payload=False):
             "limits": effective_limits(root, snap), "setup": [
             item("data root", data_source, str(data_path)), host_config, inventory, quota,
             *legacy_evidence(config_status, config_text),
+            *[row for row in [decision_matrix_evidence(matrix_status, matrix_text, repository_of(root))] if row],
             *sandbox_rows, *compaction_evidence(claude_home, root),
             *other_claude_homes(home, claude_home),
             *claude_plugin_enablement(home, claude_home),
@@ -1464,9 +1539,14 @@ def collect(payload=False):
 
 def main():
     try:
-        if any(arg not in {"--json", "--judge-payload"} for arg in sys.argv[1:]) or len(sys.argv[1:]) > 1:
+        if any(arg not in {"--json", "--judge-payload", "--grid"} for arg in sys.argv[1:]) or len(sys.argv[1:]) > 1:
             result = {"principle": PRINCIPLE, "hosts": {},
-                      "setup": [item("arguments", "unverified", "usage: checkup.py [--json | --judge-payload]")]}
+                      "setup": [item("arguments", "unverified", "usage: checkup.py [--json | --judge-payload | --grid]")]}
+        elif "--grid" in sys.argv[1:]:
+            cwd = Path.cwd()
+            root = next((p for p in (cwd, *cwd.parents) if os.path.lexists(p / ".git")), None)
+            print("\n".join(decision_matrix_grid(root)))
+            return 0
         else:
             result = collect(payload=True) if "--judge-payload" in sys.argv[1:] else collect()
     except Exception:
