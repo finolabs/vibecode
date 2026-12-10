@@ -27,6 +27,7 @@ PICK = ROOT / "skills/delegate/scripts/route_pick.py"
 LEDGER = ROOT / "skills/delegate/scripts/ledger.py"
 CHECKUP = ROOT / "skills/setup/scripts/checkup.py"
 PROGRESS = ROOT / "skills/setup/scripts/project_progress.py"
+RESOLVER = ROOT / "skills/delegate/scripts/decision_matrix.py"
 
 
 def C(install, model, effort):
@@ -255,6 +256,79 @@ class OneCellEveryConsumer(unittest.TestCase):
         self.write("decision-matrix.json", json.dumps(data).encode())
         self.assertEqual(self.review_row("docs"), [("codex", "headless", "assigned")])
         self.assertEqual(self.review_row("docs", author="codex"), [("antigravity", "headless", "assigned")])
+
+    def resolve(self, *argv):
+        """`decision_matrix.py resolve` lines: (head line, [(install, model, {field: value})] of its runnable lines)."""
+        lines = self.script(RESOLVER, "resolve", *argv).splitlines()
+        entries = []
+        for line in lines[1:]:
+            words = line.split()
+            if len(words) > 2 and words[2].startswith("effort="):
+                entries.append((words[0], words[1], dict(w.split("=", 1) for w in words[2:] if "=" in w)))
+        return lines[0], entries
+
+    def start_tuple(self, install, model, effort, *more, kind="implement", level=4, coordinator="antigravity"):
+        family = dm.family_of(install)
+        agent = ("--agent", family) + (("--install", install) if install != family else ())
+        return self.run_script(LEDGER, "start", "--project", "e2e", "--task", "t", "--kind", kind, "--grade", "hard",
+                               "--level", str(level), *agent, "--model", model, "--effort", effort, "--budget", "30",
+                               "--coordinator", coordinator, *more)
+
+    def test_a_start_binds_the_phase_and_step_of_its_entry(self):
+        """Code B2 of round 2: a level-5 plan and run are separate entries; each start records its own phase and step,
+        and a step that names another entry is refused before anything is written."""
+        _, entries = self.resolve("--row", "implement.fix", "--level", "5", "--coordinator", "antigravity")
+        self.assertEqual({fields["step"].split(".")[0] for _, _, fields in entries}, {"plan", "run"})
+        for install, model, fields in entries:
+            with self.subTest(step=fields["step"]):
+                done = self.start_tuple(install, model, fields["effort"], "--shape", "fix", "--step", fields["step"],
+                                        level=5)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                record = json.loads(self.starts()[-1])
+                self.assertEqual((record["phase"], record["step"]), (fields["step"].split(".")[0], fields["step"]))
+        one, other = next((a, b) for a in entries for b in entries
+                          if (a[0], a[1], a[2]["effort"]) != (b[0], b[1], b[2]["effort"]))
+        before = len(self.starts())
+        done = self.start_tuple(one[0], one[1], one[2]["effort"], "--shape", "fix", "--step", other[2]["step"], level=5)
+        self.assertIn("step or seat not in the routing answer", done.stderr)
+        self.assertEqual(len(self.starts()), before)
+
+    def test_a_retry_start_is_the_step_resolve_printed(self):
+        """Code B2 of round 2: `resolve --retry-from` output reaches start through the same values."""
+        head, entries = self.resolve("--row", "implement.fix", "--level", "4", "--coordinator", "antigravity")
+        origin = head.split("origin=", 1)[1].split()[0]
+        failed = entries[0]
+        retry = (origin, failed[2]["step"], failed[0], failed[1], failed[2]["effort"])
+        _, following = self.resolve("--row", "implement.fix", "--level", "4", "--coordinator", "antigravity",
+                                    "--retry-from", *retry)
+        self.assertEqual(len(following), 1, following)
+        install, model, fields = following[0]
+        done = self.start_tuple(install, model, fields["effort"], "--shape", "fix", "--retry-from", *retry)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(self.starts()[-1])["step"], fields["step"])
+        before = len(self.starts())
+        again = self.start_tuple(failed[0], failed[1], failed[2]["effort"], "--shape", "fix", "--retry-from", *retry)
+        self.assertNotEqual(again.returncode, 0)
+        plain = self.start_tuple(install, model, fields["effort"], "--shape", "fix", "--retry")
+        self.assertIn("resolve --retry-from", plain.stderr)
+        self.assertEqual(len(self.starts()), before)
+
+    def test_committee_and_choose_starts_follow_their_own_rows(self):
+        """Code B8 of round 2: a committee member is checked against its seat, and choose-mode advice against the
+        `advisor.choose` row, not the ordinary advice pick (which drops the coordinator's family)."""
+        _, seats = self.resolve("--row", "committee", "--level", "3", "--coordinator", "claude")
+        mine = next(entry for entry in seats if entry[2].get("seat") == "coordinator")
+        done = self.start_tuple(mine[0], mine[1], mine[2]["effort"], "--seat", "coordinator", kind="committee",
+                                level=3, coordinator="claude")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(self.starts()[-1])["seat"], "coordinator")
+        hosts = ("--lease-hosts", "codex,antigravity")
+        _, chosen = self.resolve("--row", "advisor.choose", "--level", "3", "--coordinator", "claude", *hosts)
+        install, model, fields = chosen[0]
+        done = self.start_tuple(install, model, fields["effort"], "--pick-kind", "advisor.choose", *hosts,
+                                kind="advise", level=3, coordinator="claude")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(self.starts()[-1])["row"], "advisor.choose")
 
     def test_advisor_level_3(self):
         before = self.advisor_pick(3)

@@ -621,6 +621,12 @@ class SameFamilyFallbackTest(unittest.TestCase):
         self.assertLessEqual({"afk.py", "away_lease.py", "afk_stop_hook.py", "afk_permit_hook.py", "merge_check.py",
                               "afk_overlay.py", "project_store.py", "review_carry.py"}, mc.ENFORCERS)
 
+    def test_the_resolver_and_its_defaults_are_enforcers(self):
+        # Every copy of the resolver and of its trusted defaults counts, whatever skill folder holds it.
+        for name in ("scripts/decision_matrix.py", "skills/review-gate/scripts/decision_matrix.py",
+                     "skills/setup/scripts/matrix_defaults.json", "scripts/matrix_defaults.json"):
+            self.assertIn(name.rsplit("/", 1)[-1].casefold(), mc.ENFORCERS)
+
     def test_cli_needs_independent(self):
         import contextlib
         import io

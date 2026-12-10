@@ -226,7 +226,7 @@ def choose_model(entry, kind='implement', work_type=None, level=None):
 
 def pool(model):
     """The cached Antigravity quota pool (`quota_probe.parse_agy`) a model id reads."""
-    if re.match(r'gemini-\d+-argon-', model):
+    if model.startswith('gemini-4-argon-'):
         return 'argon'
     if model.startswith('gemini-'):
         return 'gemini'
