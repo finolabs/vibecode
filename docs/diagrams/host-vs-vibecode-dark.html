@@ -17,7 +17,7 @@ svg{width:100%;min-width:900px;display:block}
 <p class="sub">The hosts' subagents, agent teams, /swarm, loops, goals and scheduled runs split and continue the work inside one task. finolabs-vibecode works around the task: it routes it, picks the agent, requires proof, gates the review and requires merge_check.py and your go unless auto-merge is on.</p>
 <svg viewBox="0 0 1280 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="host-vs-vibecode-dark-title host-vs-vibecode-dark-desc">
 <title id="host-vs-vibecode-dark-title">The host splits the task; finolabs-vibecode governs it</title>
-<desc id="host-vs-vibecode-dark-desc">Diagram of where finolabs-vibecode and the host&#x27;s own agent features meet: around the task, finolabs-vibecode takes your request, coding-router routes it by depth and gates, and delegate picks the agent across vendors; inside the task, the host agent splits the work among its subagents, agent team or /swarm, and /loop, /goal and scheduled runs keep an agent taking turns within the host&#x27;s permissions; the diff comes back to checks, which rerun the tests and write a receipt, a review gate of another model family posts the reviews the changed files need. The merge requires merge_check.py and your go unless auto-merge is on.</desc>
+<desc id="host-vs-vibecode-dark-desc">Diagram of where finolabs-vibecode and the host&#x27;s own agent features meet: around the task, finolabs-vibecode takes your request, coding-router routes it by depth and gates, and delegate picks the agent across vendors; inside the task, the host agent splits the work among its subagents, agent team or /swarm, and /loop, /goal and scheduled runs keep an agent taking turns within the host&#x27;s permissions; the diff comes back to verify, which reruns the tests and write a receipt, a review gate of another model family posts the reviews the changed files need. The merge requires merge_check.py and your go unless auto-merge is on.</desc>
 <defs><marker id="host-vs-vibecode-dark-default" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#BCBCD0"/></marker></defs>
 <rect width="100%" height="100%" fill="#050510"/>
 <text x="40" y="72" fill="#FFFFFF" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.14em">FINOLABS-VIBECODE · AROUND THE TASK</text>
@@ -59,7 +59,7 @@ svg{width:100%;min-width:900px;display:block}
 <g class="node">
 <rect x="680" y="112" width="160" height="104" rx="8" fill="#050510"/>
 <rect x="680" y="112" width="160" height="104" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
-<text x="760" y="152" fill="#FFFFFF" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">checks</text>
+<text x="760" y="152" fill="#FFFFFF" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">verify</text>
 <text x="760" y="176" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">reruns the tests</text>
 <text x="760" y="196" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">writes a receipt</text>
 </g>

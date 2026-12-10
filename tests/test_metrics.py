@@ -19,7 +19,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 CORE = ROOT / "scripts/fnl_metrics.py"
 COPIES = [ROOT / "skills" / skill / "scripts/fnl_metrics.py"
-          for skill in ("coding-router", "status", "update", "review-gate", "checks", "delegate")]
+          for skill in ("coding-router", "status", "update", "review-gate", "verify", "delegate")]
 
 spec = importlib.util.spec_from_file_location("fnl_metrics", CORE)
 m = importlib.util.module_from_spec(spec)
@@ -96,12 +96,16 @@ class MetricsTest(unittest.TestCase):
         self.record()
         good = json.loads(next(self.dir.glob("events-*.jsonl")).read_text().splitlines()[0])
         for old, new in (("autopilot", "afk"), ("session-hygiene", "tidy"),
-                         ("fnl-autopilot", "afk"), ("fnl-session-hygiene", "tidy")):
+                         ("fnl-autopilot", "afk"), ("fnl-session-hygiene", "tidy"),
+                         ("checks", "verify"), ("fnl-checks", "verify"), ("verification", "verify")):
             with self.subTest(old=old):
                 self.assertTrue(m.valid_event({**good, "name": old}))
                 self.assertEqual(m.skill_name(old), new)
         self.assertNotIn("autopilot", m.SKILLS)
         self.assertNotIn("session-hygiene", m.SKILLS)
+        # `checks` was renamed `verify` in 0.4.0: a stored line keeps its value and counts as verify.
+        self.assertNotIn("checks", m.SKILLS)
+        self.assertIn("verify", m.SKILLS)
         # Every current skill folder counts; an alias or a renamed folder does not.
         folders = {d.name for d in (ROOT / "skills").iterdir() if (d / "SKILL.md").is_file() and not d.name.startswith("fnl-")}
         self.assertEqual(set(m.SKILLS), folders - set(m.RENAMED))
@@ -120,6 +124,8 @@ class MetricsTest(unittest.TestCase):
         # A new line holds the current name.
         self.assertTrue(self.record(name="session-hygiene"))
         self.assertEqual(self.events()[-1]["name"], "tidy")
+        self.assertTrue(self.record(name="checks"))
+        self.assertEqual(self.events()[-1]["name"], "verify")
 
     def test_an_invalid_event_is_dropped_and_counted(self):
         self.consent()

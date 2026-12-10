@@ -1,5 +1,5 @@
 ---
-name: trigger-checks-done-question
+name: trigger-verify-done-question
 tags: [trigger]
 runs: 3
 max_turns: 5

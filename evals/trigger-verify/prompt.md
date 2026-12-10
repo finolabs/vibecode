@@ -1,5 +1,5 @@
 ---
-name: trigger-checks
+name: trigger-verify
 tags: [trigger]
 runs: 3
 max_turns: 5

@@ -565,6 +565,22 @@ class CheckupTest(unittest.TestCase):
         self.write(self.repo / "AGENTS.md", "Invoke tidy; type /afk start.\n")
         self.assertFalse([r for r in self.data()["setup"] if r["check"] == "old skill names"])
 
+    def test_the_checks_skill_is_listed_as_verify_in_its_explicit_forms(self):
+        # `checks` was renamed `verify` in 0.4.0; a command, the backticked name or a script path names it.
+        self.write(self.repo / "AGENTS.md", "Invoke `checks` before done.\nRun /checks.\n"
+                   "Run python3 plugin/skills/checks/scripts/checks.py run.\n")
+        row = self.setup_item("old skill names")
+        self.assertEqual(row["status"], "missing")
+        self.assertIn("checks -> verify", row["reason"])
+        rows = [r for r in self.instruction_rows("I14") if r["pattern"] == "old-skill-name"]
+        self.assertEqual(sorted(r["line"] for r in rows), [1, 2, 3])
+        self.assertEqual({r["reason"] for r in rows}, {"checks: use verify"})
+        self.assertEqual(checkup.RENAMED["fnl-checks"], "verify")
+        # The plain word, the stored data names and the new name are not old names.
+        self.write(self.repo / "AGENTS.md", "Run the checks; keep .finolabs/vibecode/checks.json and "
+                   "state/checks-receipts.\nInvoke `verify`; run /setup verify.\n")
+        self.assertFalse([r for r in self.data()["setup"] if r["check"] == "old skill names"])
+
     def test_an_explicit_retired_ask_or_pause_command_is_listed_in_both_views(self):
         self.write(self.repo / "AGENTS.md", "Run /pause before a restart.\nUse $ask for plugin help.\n"
                    "Type /finolabs-vibecode:pause. Then $finolabs-vibecode:ask.\n")
@@ -607,7 +623,7 @@ class CheckupTest(unittest.TestCase):
         row = self.setup_item("legacy host settings")
         self.assertEqual(row["status"], "missing")
         self.assertEqual(row["reason"], "no longer read: ## Checks, Ledger project:/Task file: lines; set again per "
-                         "repository (/setup project, /setup checks), then delete by hand")
+                         "repository (/setup project, /setup verify), then delete by hand")
         self.assertNotIn("zq-", json.dumps(self.data()))
         self.write(config, "## Routing\n- on\n")
         self.assertFalse([r for r in self.data()["setup"] if r["check"] == "legacy host settings"])
@@ -623,7 +639,7 @@ class CheckupTest(unittest.TestCase):
         self.write(config, "## Checks\n- repo: zq-check\n\n## Agent roles\n- judge: jev\n\n" + matrix)
         self.assertEqual(self.setup_item("legacy host settings")["reason"],
                          "no longer read: ## Checks, ## Agent roles beside the matrix; set again per repository "
-                         "(/setup project, /setup checks), then delete by hand; the matrix holds roles and "
+                         "(/setup project, /setup verify), then delete by hand; the matrix holds roles and "
                          "the judge, so delete Agent roles by hand")
         self.assertNotIn("zq-", json.dumps(self.data()))
         # Without a matrix the host config row reports it with the conversion, not this row.

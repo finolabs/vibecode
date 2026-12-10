@@ -54,6 +54,12 @@ REMOVED_ALLOWED = ("CHANGELOG.md", "skills/update/references/upgrades.json")
 REMOVED_NAMES = "(" + "|".join(re.escape(name) for name in REMOVED_SKILLS) + ")"
 REMOVED_USE = re.compile(r"(?:`|(?<![\w.-])[/$]|skills/|finolabs-vibecode:)" + REMOVED_NAMES + r"(?:`|(?![\w-]|\.\w))"
                          r"|references/skills/" + REMOVED_NAMES + r"\.md")
+# `checks` was renamed `verify` in 0.4.0 with no alias (owner decisions 4 and 6, 05/12/2026; same spec). The old name
+# stays only where removed names may, and on a line saying it was renamed; the plain word, `checks.py`, `checks.json`
+# and the `checks-*` state folders are not the skill.
+RENAMED_SKILLS = {"checks": "verify"}
+RENAMED_USE = re.compile(r"`checks`|(?:(?<![\w.-])[/$]|skills/|finolabs-vibecode:|/setup )checks(?![\w-]|\.\w)"
+                         r"|references/(?:skills|features)/checks\.md")
 SETUP_HISTORY = {
     "docs/specs/agent-roles.md", "docs/specs/agent-scan-and-consolidation.md",
     "docs/specs/release-0.1.8.md", "docs/specs/setup-restructure.md",
@@ -315,6 +321,9 @@ def check_skill_inventory(root, problems):
     for name in REMOVED_SKILLS:
         if (root / "skills" / name).exists():
             problems.append(f"skills/{name}: removed in 0.4.0; no skill or alias of that name ships")
+    for name, new in RENAMED_SKILLS.items():
+        if (root / "skills" / name).exists():
+            problems.append(f"skills/{name}: renamed {new} in 0.4.0; no skill or alias of that name ships")
     for relative in ("README.md", "skills/help/references/map.md"):
         path = root / relative
         # The canonical skill table lives under Skills, before the next heading.
@@ -347,6 +356,8 @@ def check_skill_inventory(root, problems):
                     and relative not in REMOVED_ALLOWED):
                 for found in ([] if "removed in 0.4.0" in line else REMOVED_USE.finditer(line)):
                     problems.append(f"{relative}:{n}: removed skill name {found.group(1) or found.group(2)}")
+                for found in ([] if "renamed `verify`" in line else RENAMED_USE.finditer(line)):
+                    problems.append(f"{relative}:{n}: renamed skill name checks; use verify")
             if not relative.startswith("tests/"):
                 for old, new in SETUP_RETIRED.items():
                     if not re.search(r"(?<![\w-])" + re.escape(old) + r"(?![\w-])", line):
