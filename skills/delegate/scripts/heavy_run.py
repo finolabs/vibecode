@@ -1202,36 +1202,18 @@ REGISTER_PAUSE = 0.01
 PENDING_NS = 5 * 10 ** 9
 MARK = b'%010d %020d\n'
 MARK_LEN = 32
+# Each heavy waiter keeps its own record, so one waiter that leaves never erases another's.
+MARK_RECORDS = 16
 
 
-def mark_pending(intent, until=None):
-    """Write, before each try to register, this wrapper's pid and the system-wide monotonic time of its wait cap, so
-    light admissions refuse while this heavy waiter lives and may still start. Writing needs no lock, so the mark is in
-    place even while a light admission holds the intent lock exclusively. True only when the whole mark was written."""
-    deadline = time.monotonic_ns() + PENDING_NS if until is None else int(until * 10 ** 9)
-    try:
-        return os.pwrite(intent, MARK % (os.getpid(), max(deadline, 0)), 0) == MARK_LEN
-    except OSError:
-        return False
-
-
-def heavy_pending(intent):
-    """True when a heavy waiter's mark names a live wrapper before its wait cap. An empty intent file holds no mark;
-    one that cannot be read counts as pending, and so does one that does not hold one exact mark while it was written
-    in the last `PENDING_NS` (fail closed: a waiter whose write was cut short rewrites it on its next try)."""
-    try:
-        raw = os.pread(intent, MARK_LEN + 1, 0)
-        written = os.fstat(intent).st_mtime_ns
-    except OSError:
-        return True
-    if not raw:
-        return False
-    parts = raw[:-1].split(b' ')
-    if (len(raw) != MARK_LEN or not raw.endswith(b'\n') or len(parts) != 2 or len(parts[0]) != 10
+def mark_live(record, now):
+    """True when `record` is one whole mark naming a live pid before its wait cap; None when it is not a whole mark."""
+    parts = record[:-1].split(b' ')
+    if (len(record) != MARK_LEN or not record.endswith(b'\n') or len(parts) != 2 or len(parts[0]) != 10
             or len(parts[1]) != 20 or not all(part.isdigit() for part in parts)):
-        return time.time_ns() - written < PENDING_NS
+        return None
     pid, deadline = int(parts[0]), int(parts[1])
-    if time.monotonic_ns() >= deadline:
+    if now >= deadline:
         return False
     if pid <= 1:
         return True
@@ -1242,6 +1224,56 @@ def heavy_pending(intent):
     except OSError:
         return True
     return True
+
+
+def mark_pending(intent, until=None):
+    """Write, before each try to register, this wrapper's pid and the system-wide monotonic time of its wait cap into
+    its own record, so light admissions refuse while this heavy waiter lives and may still start. The record is the one
+    that already names this pid, else the first that is empty or names no live waiter, else the pid's own index.
+    Writing needs no lock, so the mark is in place even while a light admission holds the intent lock exclusively.
+    True only when the whole record was written."""
+    now = time.monotonic_ns()
+    deadline = now + PENDING_NS if until is None else int(until * 10 ** 9)
+    own = b'%010d ' % os.getpid()
+    mark = MARK % (os.getpid(), max(deadline, 0))
+    taken = set()
+    try:
+        for _ in range(MARK_RECORDS):
+            raw = os.pread(intent, MARK_LEN * MARK_RECORDS, 0)
+            records = [raw[k:k + MARK_LEN] for k in range(0, MARK_LEN * MARK_RECORDS, MARK_LEN)]
+            index = next((k for k, record in enumerate(records) if record.startswith(own)), None)
+            if index is None:
+                index = next((k for k, record in enumerate(records) if k not in taken and (
+                    not record.strip(b'\0') or mark_live(record, now) is False)), os.getpid() % MARK_RECORDS)
+            if os.pwrite(intent, mark, index * MARK_LEN) != MARK_LEN:
+                return False
+            # Two new waiters may pick the same free record; the one whose write did not stay moves to another.
+            if os.pread(intent, MARK_LEN, index * MARK_LEN) == mark:
+                return True
+            taken.add(index)
+        return False
+    except OSError:
+        return False
+
+
+def heavy_pending(intent):
+    """True when any heavy waiter's record names a live wrapper before its wait cap. An empty intent file holds no
+    mark; one that cannot be read counts as pending, and so does a record that is not one whole mark while the file
+    was written in the last `PENDING_NS` (fail closed: a waiter whose write was cut short rewrites it on its next try)."""
+    try:
+        raw = os.pread(intent, MARK_LEN * MARK_RECORDS, 0)
+        written = os.fstat(intent).st_mtime_ns
+    except OSError:
+        return True
+    now = time.monotonic_ns()
+    for k in range(0, len(raw), MARK_LEN):
+        record = raw[k:k + MARK_LEN]
+        if not record.strip(b'\0'):
+            continue
+        live = mark_live(record, now)
+        if live or (live is None and time.time_ns() - written < PENDING_NS):
+            return True
+    return False
 
 
 def announce_waiting(intent, until=None):

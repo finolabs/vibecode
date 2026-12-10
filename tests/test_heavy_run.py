@@ -1070,6 +1070,26 @@ class LightSlotTest(HeavyRunBase):
         with mock.patch.object(heavy.os, 'pread', side_effect=OSError('synthetic read error')):
             self.assertTrue(heavy.heavy_pending(intent))
 
+    def test_a_heavy_waiter_that_leaves_does_not_erase_another_waiters_mark(self):
+        # Code B1 (round 4 retry): each waiter writes its own record, so a second waiter that exits or gives up leaves
+        # the first one's mark in place.
+        intent = os.open(self.root / 'heavy-intent.lock', os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, intent)
+        later = time.monotonic() + 600
+        first = heavy.MARK % (424242, int(later * 10 ** 9))
+        os.pwrite(intent, first, 0)
+        self.assertTrue(heavy.mark_pending(intent, later))  # this process: the second waiter
+        self.assertEqual(os.pread(intent, heavy.MARK_LEN, 0), first)
+        self.assertEqual(os.pread(intent, heavy.MARK_LEN, heavy.MARK_LEN)[:11], b'%010d ' % os.getpid())
+
+        def kill(pid, signal):
+            if pid == os.getpid():
+                raise ProcessLookupError  # the second waiter is gone
+        with mock.patch.object(heavy.os, 'kill', kill):
+            self.assertTrue(heavy.heavy_pending(intent))  # the first still waits
+        with mock.patch.object(heavy.os, 'kill', side_effect=ProcessLookupError):
+            self.assertFalse(heavy.heavy_pending(intent))
+
     def test_a_light_admission_during_a_heavy_waiters_retry_pause_does_not_start(self):
         # Code B1 (round 3): the first light admission ends during the waiter's pause and a second light admission
         # takes the intent lock before the waiter's next try; the waiter's pending mark must keep it out.
