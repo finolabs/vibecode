@@ -531,7 +531,8 @@ class Snapshot:
         self.override_separate = False
         self.override_set = False
         self.converted = False    # computed by part 4.3; ignored in legacy-only mode
-        self.coinciding = False   # E6: data root and repository project settings coincide
+        self.coinciding = False   # E6: data root and repository project settings coincide (confirmed only)
+        self.collision = None     # E6: `collision()` answer, or None when it was not computed
         self.source = None        # None (legacy), "settings", "missing", "invalid", "unsupported"
         self.word = None          # class word when invalid
         self.data = None          # parsed settings file when source == "settings"
@@ -594,17 +595,26 @@ def _mode_text(path):
         os.close(fd)
 
 
-def coinciding(root):
-    """E6: the data root is also the project settings folder in the main checkout holding it.
-    Any doubt counts as coinciding: ignore the project file, leaving only the conversion marker."""
+CONFIRMED, NO_COLLISION, INDETERMINATE = "confirmed", "none", "indeterminate"
+
+
+def collision(root):
+    """E6: whether the data root is also the project settings folder in the main checkout holding it.
+
+    `confirmed` only when the repository identity was read without error and matches; `none` when there is
+    positively no checkout, or the identity was read and differs; `indeterminate` when unreadable, malformed or
+    missing Git metadata leaves it unknown. An indeterminate identity is not a collision: every caller fails
+    closed on it (the reader answers as for an invalid settings file, writers and relocation refuse)."""
     import git_metadata
     try:
         _, _, common = git_metadata.checkout_dirs(root)
     except git_metadata.NoCheckout:
-        return False
+        return NO_COLLISION
     except Exception:
-        return True
-    return Path(os.path.abspath(root)) == Path(os.path.abspath(common)).parent / ".finolabs" / "vibecode"
+        return INDETERMINATE
+    if Path(os.path.abspath(root)) == Path(os.path.abspath(common)).parent / ".finolabs" / "vibecode":
+        return CONFIRMED
+    return NO_COLLISION
 
 
 def has_marker(text):
@@ -626,7 +636,8 @@ def load(today=None, *, canonical_only=False):
         return snap
     try:
         root = dr.data_root()[0]
-        snap.coinciding = coinciding(root)
+        snap.collision = collision(root)
+        snap.coinciding = snap.collision == CONFIRMED
         present = False
         if not snap.coinciding:
             try:
@@ -659,6 +670,10 @@ def load(today=None, *, canonical_only=False):
         return snap
     if snap.coinciding:
         snap.source = "missing"
+        return snap
+    if snap.collision == INDETERMINATE:
+        # E6: an unknown identity is not a collision, so the file counts as present above; fail closed.
+        snap.source, snap.word = "invalid", "identity"
         return snap
     try:
         raw, info = dr.read_settings_file(MAX_BYTES)

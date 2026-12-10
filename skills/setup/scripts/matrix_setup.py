@@ -259,8 +259,11 @@ def migration_update(folder, root, kind, values, remove, instruction, approved):
     if instruction is None:
         return None
     writer.check_root(folder, root)
-    if settings.coinciding(root):
+    found = settings.collision(root)
+    if found == settings.CONFIRMED:
         return None
+    if found != settings.NO_COLLISION:
+        raise Refusal("data root identity unknown; run /setup doctor")
     host, raw, snap = writer.source(folder)
     if not snap.converted:
         return None

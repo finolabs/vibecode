@@ -1435,6 +1435,8 @@ def settings_evidence(snap):
     states = {snap.state(area) for area in settings.AREAS}
     if snap.coinciding:
         lines.append("repository settings at the data root; move the data root through /setup")
+    elif snap.collision == settings.INDETERMINATE:
+        lines.append("data root repository identity unknown; repair the git metadata around the data root")
     elif snap.source == "missing":
         # Only the fixed backup filename is evidence here. Doctor never loads a backup's values.
         from settings_writer import BACKUPS, conversion_backup_name
