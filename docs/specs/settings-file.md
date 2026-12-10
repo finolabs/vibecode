@@ -125,6 +125,8 @@ Location `<data root>/settings.json` (E6), mode exactly 0600, at most 256 KiB (t
 | `review_posting.<family>` | object: `state` (`"yes"`, `"no"`, `"unverified"`), `checked` (date) | family absent |
 | `reviews.rework_limit` | integer 2..4 | 4 |
 | `reviews.fix_now_cap` | integer 0 or more, no upper bound (as today) | 5 |
+| `reviews.review_test_modules` | integer 0..20 (owner decision, 10/12/2026) | 4 |
+| `reviews.pr_size_limit` | integer 100 or more, no upper bound (owner decision, 10/12/2026) | 1500 |
 | `reviews.same_family_security_fallback` | object: `value` (`"yes"`, `"no"`), `date` | off |
 | `reviews.auto_merge` | object: `value` (`"on"`, `"off"`), `date` | off |
 | `quota_probe.enabled` | boolean | false (probe off) |
@@ -135,7 +137,7 @@ Location `<data root>/settings.json` (E6), mode exactly 0600, at most 256 KiB (t
 | `quota_probe.claude_configs` | array of at most 4 objects `label`, `folder` (absolute) | none |
 | `quota_probe.codex_homes` | array of at most 4 objects `label`, `folder` (absolute); `check` refuses, as today's reader does, a `default` that does not name exactly the account's default home (class `path`) | none (default home only) |
 | `quota_probe.weekly_floors` | object `"<family>/<label>"` to integer 10..95; `check` refuses a floor that names an install outside the executable view (class `bound`), and conversion never writes one (part 8.1), so the weekly-floor view is every floor while the probe is on | none |
-| `heavy_jobs.limits` | object with `load` (1..256), `memory_gb` (0..64), `memory_window_seconds` (1..900), `swapout_mb_per_second` (0..10,000), `wait_minutes` (1..720), `max_minutes` (1..720); numbers with at most three decimals | 25, 4, 60, 5, 40, 90 |
+| `heavy_jobs.limits` | object with `load` (1..256), `memory_gb` (0..64), `memory_window_seconds` (1..900), `swapout_mb_per_second` (0..10,000), `wait_minutes` (1..720), `max_minutes` (1..720), `unit_test_memory_gb` and `unit_test_ceiling_gb` (0.125..4), `light_slots` (integer 1..6), `light_load` (any number greater than 0) (the last four by owner decision, 10/12/2026); numbers with at most three decimals | 25, 4, 60, 5, 40, 90 |
 | `heavy_jobs.gate.enabled` | boolean | false |
 | `heavy_jobs.gate.commands` | array of arrays of words, each a non-empty `shlex` split of one `Heavy command` line, in recorded order; no count cap beyond the file's size, as `gate_on` today | built-in default list |
 | `heavy_jobs.load_guard.enabled` | boolean | false |

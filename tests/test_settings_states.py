@@ -638,6 +638,9 @@ class ActivationDiagnostics(E2aRoot):
         self.assertIn("stale section: reviews", item["reason"])
         self.assertNotIn("stale section: instruction_check", item["reason"])
         self.assertNotIn("private-decoy", item["reason"])
+        # A visible stale section keeps the step open: host.md must hold prose only.
+        self.assertEqual(upgrade_state.state("settings-file"), upgrade_state.OPEN)
+        self.host("## Notes\n```md\n## Instruction check\n```\n")
         self.assertEqual(upgrade_state.state("settings-file"), upgrade_state.DONE)
         self.install(document(extra="private-decoy"))
         item = checkup.settings_evidence(settings.load(canonical_only=True))
