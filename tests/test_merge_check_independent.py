@@ -268,6 +268,7 @@ class IndependentMergeTest(unittest.TestCase):
              patch.object(review_route, "review_states", side_effect=AssertionError("quota is not evidence")):
             answer = mc.independent_families(data)
             reviews_at = answer.pop("reviews_at")
+            exception_of = answer.pop("exception_of")  # owner exceptions (review-scope.md D) read the same snapshot
             self.assertEqual(answer, {"authors": ("codex",), "ranks": {"codex": (3, True)}, "posted": {"claude"},
                                       "reviews": {(5, "claude"): (None, "r1")}})
             self.assertEqual(authors.call_args.kwargs, dict(base=BASE, head=HEAD, carried=()))
@@ -275,6 +276,9 @@ class IndependentMergeTest(unittest.TestCase):
             posted.assert_called_once_with(HEAD, "SNAPSHOT")
             reviews_at(OLD)  # a carried marker reads the same snapshot at the head it names
             posted.assert_called_with(OLD, "SNAPSHOT")
+            with patch.object(review_route, "dispatch_exception", return_value=None) as excepted:
+                self.assertIsNone(exception_of("d1"))
+            excepted.assert_called_once_with("d1", "SNAPSHOT")
         with patch.object(review_route, "author_evidence", side_effect=ValueError("unverified ledger author")):
             self.assertIsNone(mc.independent_families(data))
         for answer in ((), ("gemini",)):
