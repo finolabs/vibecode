@@ -757,7 +757,7 @@ class HeavyRunTest(HeavyRunBase):
         (repo / 'tests' / 'test_x.py').write_text(module or (
             'import unittest\nclass Target(unittest.TestCase):\n    def test_runs(self):\n        %s\n'
             '    @unittest.skip("synthetic")\n    def test_skipped(self):\n        pass\n' % body))
-        git = ['git', '-c', 'user.name=synthetic', '-c', 'user.email=synthetic@example.invalid', '-C', str(repo)]
+        git = ['git', '-c', 'user.name=synthetic', '-c', 'user.email=synthetic@example.com', '-C', str(repo)]
         env = {'PATH': os.environ['PATH'], 'HOME': str(self.home), 'GIT_CONFIG_NOSYSTEM': '1'}
         for command in (['init', '-q'], ['add', '.'], ['commit', '-q', '-m', 'synthetic']):
             subprocess.run([*git, *command], env=env, check=True, capture_output=True)
