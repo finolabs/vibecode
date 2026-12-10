@@ -249,7 +249,19 @@ def main():
         table = mt.load()
         proposals = {}
         new = inventory(args.host, previous, confirmed, table, args.refresh_models, proposals)
-        digest = hashlib.sha256(new.encode()).hexdigest()
+        import settings_writer as writer
+        with writer.locked_root(root) as folder:
+            plan = writer.feature_plan(folder, root, "agents", lambda _: writer.section_value("agents", new))
+            if plan is not None:
+                if snap.source is None or plan.before != (snap.data or {}) or (plan.old_host or b"") != text.encode():
+                    raise ValueError("preview stale")
+                digest = plan.token
+            else:
+                if snap.source is not None:
+                    raise ValueError("preview stale")
+                old_raw = None if isinstance(snap.error, FileNotFoundError) else text.encode()
+                new_raw = replace_section(old_raw or b"", HEADING, new.split("\n", 1)[1])
+                digest = writer.legacy_token(root, old_raw, new_raw)
         print("Digest: " + digest)
         normalized = old.replace("\r\n", "\n")
         print("Version output is untrusted text. Models/effort are not probed.")
@@ -273,18 +285,19 @@ def main():
                 if not args.digest or not re.fullmatch(r"[0-9a-fA-F]{8,64}", args.digest) or not digest.startswith(args.digest.lower()):
                     print("Digest missing or mismatched; nothing written.")
                     return 0
-                if snap.source is not None:  # The settings writer lands with E4.
-                    raise ValueError("settings write unavailable")
-                def update(current):
-                    if current != text.encode():
-                        raise ValueError("host changed since preview")
-                    return replace_section(current, HEADING, new.split("\n", 1)[1])
-                with dr.data_folder(create=True) as folder:
-                    try:
-                        current = dr.read_file(folder, "host.md", 262144)
-                    except FileNotFoundError:
-                        current = b""
-                    dr.atomic_write(folder, "host.md", update(current))
+                if plan is not None:
+                    writer.transact("set", area="agents", value=plan.after["agents"], token=digest, root=root)
+                else:
+                    with writer.locked_root(root) as folder:
+                        if writer.feature_plan(folder, root, "agents", lambda _: {}) is not None:
+                            raise ValueError("preview stale")
+                        try:
+                            current = dr.read_file(folder, "host.md", settings.MAX_BYTES)
+                        except FileNotFoundError:
+                            current = None
+                        if current != old_raw:
+                            raise ValueError("preview stale")
+                        dr.atomic_write(folder, "host.md", new_raw)
                 print("Updated Agents on this machine.")
             else:
                 print("Preview only; confirm models and a clear yes before writing.")
