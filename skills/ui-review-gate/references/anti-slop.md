@@ -32,6 +32,8 @@ Open the rendered images first. Say what the audience needs to read or do and wh
 | Artifacts | Check that headings, reading order and page breaks serve the actual document or output. Flag generic modules and recurring ornament that make information harder to find. |
 | Charts and dashboards | Check the marks against the data and the scales against the claim. Bars need a zero baseline. Label units and disclose zoomed or truncated scales where appropriate. Flag misleading comparisons, missing context that changes the reading, and fabricated data as Floor when confirmed. Treat gauges, heavy grids, 3D effects or crowded series as Reflex when they obscure what matters. |
 
+**KPI strip repeats (dashboards and slides; agent judgment, advisory; owner lesson, 10/12/2026).** When a KPI strip must not repeat a number that the body shows, decide a repeat by metric identity: the same label or meaning. Equal values and shared data ids do not decide it. Two different metrics that both read 95% are not a repeat, and both stay. When the same metric appears in the strip and again in a body column, the body copy drops its figure and keeps its metric sentence. Its empty figure slot keeps the row's alignment on the grid.
+
 ## Report
 
 For each finding, give its tier, the labelled image and exact region, the source location (file and line, or the native slide, layer or object), and the user impact. State what to fix or record the waiver with its evidence. Separate what the image shows from behavior verified by source tracing or an authorized interaction. Mark behavior that was not verified as unverified.
