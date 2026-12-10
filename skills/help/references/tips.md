@@ -3,6 +3,7 @@
 Read the shared rules in [map.md](map.md#rules). Give the tips that fit the user's question, not the whole list.
 
 - **Open a new session after installing or updating.** Plugins load when a session starts.
+- **Ask whether the work is still on track.** `/advisor goal` checks the work against its confirmed goal and criteria; when work grows past what the goal needs, the agent asks it the proportion question and you choose `continue`, `narrow` or `stop`.
 - **Check before you change.** `/setup doctor` changes no setting and shows what is set up and what happens automatically on this host.
 - **See how reviews and heavy jobs are going.** Opt in with `/setup metrics`, then open the plugin's `status` for merge outcomes, dispatch effort, quota spent and heavy-job waits.
 - **Type the full name when a host command shares it.** On Claude Code, `/finolabs-vibecode:help` and `/finolabs-vibecode:status` reach this plugin; on Codex type `$` instead of `/`.

@@ -38,7 +38,9 @@ RENAMED = {"fnl-" + name: target for name, target in (
 # so it and its fnl- name no longer load at all.
 RENAMED.update({"autopilot": "afk"})
 # The agents lost the prefix in 0.3.2; a brief or instruction file naming an old one points at nothing.
-RENAMED.update({"fnl-" + name: name for name in ("reviewer", "security-reviewer", "navigator")})
+RENAMED.update({"fnl-" + name: name for name in ("reviewer", "security-reviewer")})
+# The navigator agent and role were retired in 0.4.0; the course check is the advisor's goal mode (`/advisor goal`).
+RENAMED.update({name: "advisor" for name in ("navigator", "fnl-navigator")})
 # The aliases removed in 0.4.0: the plain `ask` stays out (see below); brb and session-hygiene name their skill.
 RENAMED.update({"brb": "afk", "session-hygiene": "tidy"})
 # Skills removed in 0.4.0 with no successor: a file naming one, or its fnl- name, points at nothing. The plain
@@ -369,8 +371,10 @@ def assignments_evidence(status, matrix, text):
     roles = [role for role in ROLES if role in matrix.roles]
     # Jev was retired (owner decision, 26/11/2026): `judge.py` reads `Judge: jev` as host, and so does this row.
     judge = "host (jev retired)" if matrix.judge == "jev" else matrix.judge
+    # The navigator role was retired in 0.4.0: a line naming it is read as advisor, and this row says so once.
+    retired = "; navigator retired, read as advisor" if matrix.retired else ""
     return "ok", (f"matrix valid; {len(matrix.agents)} agents; judge {judge}; roles assigned: "
-                  + (", ".join(roles) or "none"))
+                  + (", ".join(roles) or "none") + retired)
 
 
 def retired_evidence(paths, reader=read):

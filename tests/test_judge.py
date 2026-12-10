@@ -141,7 +141,7 @@ class JudgeTest(unittest.TestCase):
         # Retired 26/11/2026: the judge makes no network call in any copy.
         import ast
         copies = [ROOT / 'scripts/judge.py', *sorted(ROOT.glob('skills/*/scripts/judge.py'))]
-        self.assertEqual(len(copies), 4)
+        self.assertEqual(len(copies), 5)
         for path in copies:
             with self.subTest(path=path.relative_to(ROOT).as_posix()):
                 text = path.read_text()
@@ -214,7 +214,7 @@ class AwayEvaluationSiteTest(unittest.TestCase):
         # The yes/no payload never serves the choice site, and the choice payload never serves a yes/no site.
         with self.assertRaises(judge.Unavailable):
             judge.payload('Q', 'E', 'away-evaluation')
-        for site in ('verification', 'navigator', 'unknown', ''):
+        for site in ('verification', 'goal', 'unknown', ''):
             with self.assertRaises(judge.Unavailable):
                 judge.choice_payload('Q', self.OPTIONS, 'E', site)
 

@@ -82,7 +82,6 @@ MATRIX = {
                             (HYDROGEN, "medium")),
     },
 }
-MATRIX["navigator"] = MATRIX["advisor"]
 # Graphics, frontend, video and 3D work on Claude Code takes Opus at medium from level 3 (the owner's work preference).
 VISUAL_TYPES = ("frontend", "design", "video", "three-d")
 # Models never routed: removed by the provider, not selectable, not a diff reviewer, or dominated (models.md

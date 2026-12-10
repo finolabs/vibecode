@@ -64,6 +64,16 @@ These hold on every path:
 Build what the acceptance criteria require at the stage the product is at now. Every changed hunk traces to an acceptance criterion; a hunk that does not is removed or justified. Set this limit in the brief and the plan, where it costs nothing, rather than after the work is written.
 - **Over-engineering** looks like: an abstraction with one use, options or flags nobody asked for, defensive checks for cases that cannot happen, a compatibility shim with no consumer, an extra layer, retries or fallbacks before a real failure, comments or documents longer than the code, and scale or performance work (optimizing, hardening, load tests) beyond the stage the product has reached. Three similar lines beat a premature abstraction.
 - Follow [references/proportion.md](references/proportion.md) for spikes, view mapping, effects and test scope, and run `checks` at checkpoints.
+- What a coordinator does without asking, proposes and then waits on, hands off, or does not do: the coordinator action matrix in [references/coordinator-actions.md](references/coordinator-actions.md). It works inside the routing and authority rules and never replaces them (advisory, agent judgment).
+
+## Over signals
+
+Stop adding work on any of these signals (advisory, agent judgment):
+- **Thinking**: repeated planning, exploring or questions that produce no new evidence or decision; a plan that adds steps no criterion or required proof needs.
+- **Engineering**: hunks, hardening or docs that trace to no criterion; a review round spent fixing `### Deferrable` findings no one authorized; a follow-up proposed for a risk that was there before the change or is only theoretical; a task session that starts another session the router did not direct. A large diff is not a signal by itself.
+- **Testing**: redundant proof: tests above the level `checks` chose, a second test of the same boundary, or a rerun with no new question. Several cases that prove different boundaries, and the final scoped run, are not signals.
+
+Then run `/advisor goal` with the proportion question: given the goal, its acceptance criteria, the diff summary (`git diff --stat` against the base and the core files) and the plan or open follow-ups, is the next step needed for a criterion? It routes as any advisor run (another family, read-only, level 2 unless the work is higher) and costs one short run. The answer is `continue` (the work traces to a criterion), `narrow` (named hunks, tests or follow-ups to drop or defer) or `stop` (the goal is met; record what waits for a real failure). The user chooses, or afk "Decide" under a lease; never widen the work on the advisor's word alone. `review_route.py` prints one advisory line naming this check when a review stop or the round cap holds routing (enforcer for that line: the script; the check itself stays agent judgment). When a user story closes or before a release is cut, run `/advisor goal` against the story's or release's criteria too.
 
 ## Checkpoint: stop repeated local fixes
 

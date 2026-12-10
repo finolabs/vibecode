@@ -75,7 +75,9 @@ RENAMED = {"autopilot": "afk", "session-hygiene": "tidy", "verification": "check
 # Skills and aliases removed in 0.4.0: a new line never holds one; a line stored before then keeps its own name.
 RETIRED = ("ask", "brb", "gtg", "pause", "restore-point")
 # The plugin's agent names: a closed set. They lost the `fnl-` prefix in 0.3.2; a stored older name counts as the new one.
-AGENTS = ("navigator", "reviewer", "security-reviewer")
+AGENTS = ("reviewer", "security-reviewer")
+# Agents retired in 0.4.0 (navigator, folded into `/advisor goal`): a new line never holds one; a stored line keeps it.
+RETIRED_AGENTS = ("navigator",)
 REPO = re.compile(r"^[0-9a-f]{8}\Z")
 TS = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}\+00:00\Z")
 EVENT_FILE = re.compile(r"^events-(\d{4})-(\d{2})\.jsonl\Z")
@@ -113,8 +115,8 @@ def agent_name(v):
 
 
 def _agent(v):
-    # A current agent name, or an older `fnl-` agent name in a line stored before 0.3.2.
-    return agent_name(v) == v or _name(v)
+    # A current agent name, a retired one in a line stored before 0.4.0, or an older `fnl-` name stored before 0.3.2.
+    return agent_name(v) == v or v in RETIRED_AGENTS or _name(v)
 
 
 def _skill(v):

@@ -114,7 +114,7 @@ jobs:
                     ["scripts/project_progress.py", "skills/status/scripts/project_progress.py", "skills/setup/scripts/project_progress.py", "skills/checks/scripts/project_progress.py", "skills/review-gate/scripts/project_progress.py"],
                     ["scripts/agent_processes.py", "skills/delegate/scripts/agent_processes.py", "skills/status/scripts/agent_processes.py", "skills/setup/scripts/agent_processes.py"],
                     ["scripts/load_guard_config.py", "skills/delegate/scripts/load_guard_config.py", "skills/setup/scripts/load_guard_config.py", "skills/tidy/scripts/load_guard_config.py"],
-                    ["scripts/judge.py", "skills/delegate/scripts/judge.py", "skills/tidy/scripts/judge.py", "skills/checks/scripts/judge.py"],
+                    ["scripts/judge.py", "skills/delegate/scripts/judge.py", "skills/tidy/scripts/judge.py", "skills/checks/scripts/judge.py", "skills/advisor/scripts/judge.py"],
                     ["scripts/assignments.py", "skills/setup/scripts/assignments.py", "skills/delegate/scripts/assignments.py", "skills/review-gate/scripts/assignments.py", "skills/tidy/scripts/assignments.py", "skills/checks/scripts/assignments.py"],
                     ["scripts/verify_claim.py", "skills/checks/scripts/verify_claim.py"],
                     ["scripts/select_tests.py", "skills/checks/scripts/select_tests.py"],

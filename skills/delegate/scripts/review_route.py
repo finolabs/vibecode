@@ -1159,6 +1159,12 @@ def show_rounds(args, kinds):
     return 0 if complete else 2
 
 
+# One advisory line after a routing stop or the round cap (docs/specs/advisor-goal-and-verify.md I.5): the host runs the
+# proportion check by judgment; nothing else in the output, routing or exit status changes.
+PROPORTION_LINE = ("advisory: before another round, run the /advisor goal proportion check "
+                   "(coding-router \"Over signals\"): continue, narrow or stop")
+
+
 def held_lines(args, kinds, text):
     """(held, lifted): the routing stops (6.1, 6.2) and the round cap (6.3) that no `--checkpoint` of this continuation
     names, and the kinds a named checkpoint actually lifted a current stop of (every kind when it lifted the cap)."""
@@ -1233,6 +1239,7 @@ def main(argv=None):
             held, lifted = held_lines(args, kinds, text)
             if held:
                 print("\n".join(held))
+                print(PROPORTION_LINE)
                 return 1
         if args.base is None or not (OID.fullmatch(args.base) or re.fullmatch(r"refs/[A-Za-z0-9_/.-]+", args.base)):
             print("--base needs a full commit SHA or a full ref name", file=sys.stderr)

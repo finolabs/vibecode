@@ -74,10 +74,10 @@ def bound(head, agent):
 
 
 def matrix(judge="host", **roles):
-    """A consented matrix giving each role (code, security, navigator, advisor) to the named agent."""
+    """A consented matrix giving each role (code, security, advisor) to the named agent."""
     owned = {}
     for role, agent in roles.items():
-        owned.setdefault(agent, []).append(role if role in ("navigator", "advisor") else role + "-review")
+        owned.setdefault(agent, []).append(role if role == "advisor" else role + "-review")
     lines = "".join(f"- {agent}: levels 1-5; roles {', '.join(names)}\n" for agent, names in owned.items())
     return f"## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: {judge}\n" + lines
 
@@ -136,8 +136,8 @@ class ReviewConfigTest(unittest.TestCase):
                         self.assertNotIn("Traceback", result.stderr)
 
     def test_exact_roles_and_judge_from_the_matrix(self):
-        text = host() + matrix("jev", code="antigravity", security="codex", navigator="claude")
-        self.assertEqual(config.read_roles(text), {"code review": "antigravity", "security review": "codex", "navigator": "claude", "judge": "jev"})
+        text = host() + matrix("jev", code="antigravity", security="codex", advisor="claude")
+        self.assertEqual(config.read_roles(text), {"code review": "antigravity", "security review": "codex", "advisor": "claude", "judge": "jev"})
         self.assertEqual(config.read_roles(host() + matrix(code="codex"))["judge"], "host")
 
     def test_legacy_roles_section_alone_sets_no_role_and_judge_host(self):
@@ -164,8 +164,8 @@ class ReviewConfigTest(unittest.TestCase):
 
     def test_valid_matrix_alone_decides_roles_and_judge(self):
         text = host(roles="- code review: antigravity\n- security review: antigravity\n- judge: host") + MATRIX
-        self.assertEqual(config.read_roles(text), {"judge": "jev", "code review": "codex", "navigator": "claude",
-                                                   "advisor": "antigravity"})
+        # claudealt's retired navigator role reads as advisor only where no line names advisor (0.4.0).
+        self.assertEqual(config.read_roles(text), {"judge": "jev", "code review": "codex", "advisor": "antigravity"})
         self.assertEqual(config.matrix_agents(text), 3)
         # Security review is named by no matrix line: unassigned, and the legacy line never resurrects it.
         self.assertNotIn("security review", config.read_roles(text))
@@ -427,7 +427,7 @@ OWNER_LINE = ("- antigravity: levels 1-5; works on design, video, image-generati
 
 def owner(roles="code-review, security-review"):
     return ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n"
-            "- codex: levels 1-5; roles navigator\n" + OWNER_LINE.format(roles=roles) + "\n")
+            "- codex: levels 1-5; roles advisor\n" + OWNER_LINE.format(roles=roles) + "\n")
 
 
 class ModelQuotaTest(unittest.TestCase):
@@ -476,13 +476,13 @@ class ModelQuotaTest(unittest.TestCase):
         self.assertEqual(self.families([marker] + self.agy(argon=60, gemini=60)), ("codex", "codex"))
 
     def test_default_choice_reads_the_review_cell_pool(self):
-        text = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n- codex: levels 1-5; roles navigator\n"
+        text = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n- codex: levels 1-5; roles advisor\n"
                 "- antigravity: levels 1-5; models gemini-4-argon-high for implement; roles code-review, security-review\n")
         self.assertEqual(self.families(self.agy(argon=60, gemini=60, other=3), text), ("antigravity", "antigravity"))
         self.assertEqual(self.families(self.agy(argon=60, gemini=3), text), ("codex", "codex"))
 
     def test_level_bound_rule_needs_the_level(self):
-        text = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n- codex: levels 1-5; roles navigator\n"
+        text = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n- codex: levels 1-5; roles advisor\n"
                 "- antigravity: levels 1-5; models gemini-3.8-flash-high for code-review, levels 3-4; roles code-review\n")
         lines = self.agy(argon=3, gemini=60)
         self.assertEqual(route.route("claude", host() + text, lines, kinds=("code",), level=3)[0][0], "antigravity")
@@ -491,7 +491,7 @@ class ModelQuotaTest(unittest.TestCase):
         self.assertEqual(route.route("claude", host() + text, self.agy(argon=60, gemini=3), kinds=("code",))[0][0], "codex")
 
     def test_without_rules_the_review_cell_pool_decides(self):
-        text = matrix(code="antigravity", security="antigravity", navigator="codex")
+        text = matrix(code="antigravity", security="antigravity", advisor="codex")
         self.assertEqual(self.families(self.agy(argon=3, gemini=60), text), ("antigravity", "antigravity"))
         self.assertEqual(self.families(self.agy(argon=60, gemini=3), text), ("codex", "codex"))
         # The family as a whole (the app, unset or default model) is out only when every pool is out.
@@ -550,7 +550,7 @@ class HigherModelRouteTest(unittest.TestCase):
             "an alias": (self.work("fable for code-review, security-review"), {}),
             "no pin": (host(("claude", "codex")) + self.matrix("claude: levels 1-5; roles code-review, security-review",
                                                                "codex: levels 1-5"), {"ranks": {"claude": (2, True)}}),
-            "not the holder": (self.work(self.FABLE, "navigator", "codex: levels 1-5; roles code-review, security-review"), {}),
+            "not the holder": (self.work(self.FABLE, "advisor", "codex: levels 1-5; roles code-review, security-review"), {}),
             "line outside the level": (text.replace("claudealt: levels 1-5", "claudealt: levels 1-3"), {}),
             "unreachable": (text + reach, {"dispatcher": "codex"}),
         }
@@ -723,7 +723,7 @@ class SharedQuotaTest(unittest.TestCase):
                  f"{qp.stamp(now + timedelta(hours=2))}" for label, left in (("default", 3), ("alt", 20), ("third", 90))]
         pin = "levels 1-5; model gpt-6.2-sol"
         text = host(("claude", "codex")) + (
-            "## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: host\n- claude: levels 1-5; roles navigator\n"
+            "## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: host\n- claude: levels 1-5; roles advisor\n"
             f"- codex: {pin}; roles code-review\n- codexalt: {pin}; roles security-review\n- codexthird: {pin}\n")
         rows = route.route("claude", text, lines, level=3)
         self.assertEqual(rows, [("codex", "headless", "assigned-one-run-two-comments")] * 2)
@@ -736,7 +736,7 @@ class SharedQuotaTest(unittest.TestCase):
         lines = self.codex(79, 2)
         self.assertEqual(qp.quota_state(lines, "codex"), "out")
         self.assertEqual(route.blocked_families(lines), {"codex"})
-        rows = route.route("claude", host(("claude", "codex")) + matrix(code="codex", security="codex", navigator="claude"), lines)
+        rows = route.route("claude", host(("claude", "codex")) + matrix(code="codex", security="codex", advisor="claude"), lines)
         self.assertEqual([r[0] for r in rows], ["claude", "claude"])
         self.assertTrue(all(r[2].startswith("same-family") for r in rows))
 
@@ -755,12 +755,12 @@ class SharedQuotaTest(unittest.TestCase):
         lines = self.codex(80, 12, floor=20)
         self.assertEqual(qp.quota_state(lines, "codex"), "reserve")
         self.assertEqual(route.blocked_families(lines), set())
-        rows = route.route("claude", host(("claude", "codex")) + matrix(code="codex", security="codex", navigator="claude"), lines)
+        rows = route.route("claude", host(("claude", "codex")) + matrix(code="codex", security="codex", advisor="claude"), lines)
         self.assertEqual([r[0] for r in rows], ["codex", "codex"])
         # The implementation picker keeps dropping it, as the floor intends.
         sys.path.insert(0, str(ROOT / "skills/delegate/scripts"))
         import route_pick
-        text = host() + matrix(code="codex", security="codex", navigator="claude")
+        text = host() + matrix(code="codex", security="codex", advisor="claude")
         self.assertIn(("codex", "below weekly floor"), route_pick.pick(text, None, 3, quota_lines=lines).drops)
         review = route_pick.pick(text, None, 3, author="claude", quota_lines=lines, kind="code-review")
         self.assertEqual(route_pick.rank(review, "codex", "gpt-6.2-sol"), (1, None))
@@ -1456,13 +1456,21 @@ class RoundCapTest(unittest.TestCase):
                 with self.subTest(configured=configured, scope=scope), contextlib.redirect_stdout(io.StringIO()) as out:
                     dr.write_data("host.md", (host() + configured).encode())
                     self.assertEqual(route.main(self.args + scope), code)
-                    self.assertEqual(out.getvalue().splitlines(), [line])
+                    # The round cap adds one advisory line naming the proportion check; a route is unchanged.
+                    self.assertEqual(out.getvalue().splitlines(), [line] + ([route.PROPORTION_LINE] if code == 1 else []))
             # The cap answers before the base is looked at.
             dr.write_data("host.md", (host() + CAP_2).encode())
             bare = [word for index, word in enumerate(self.args) if "--base" not in self.args[max(index - 1, 0):index + 1]]
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(route.main(bare), 1)
-            self.assertEqual(out.getvalue(), "round cap: 2/2 checkpoint=docs:3\n")
+            self.assertEqual(out.getvalue(), "round cap: 2/2 checkpoint=docs:3\n" + route.PROPORTION_LINE + "\n")
+
+    def test_proportion_line_names_the_goal_check_and_prints_only_on_the_two_refusals(self):
+        self.assertIn("/advisor goal", route.PROPORTION_LINE)
+        self.assertIn("proportion", route.PROPORTION_LINE)
+        self.assertEqual(len(route.PROPORTION_LINE.splitlines()), 1)
+        source = (ROOT / "scripts/review_route.py").read_text()
+        self.assertEqual(source.count("print(PROPORTION_LINE)"), 1)
 
     def test_round_cap_refuses_to_route_with_a_full_comment_page(self):
         dr.write_data("host.md", host().encode())
@@ -1761,7 +1769,14 @@ class RoutingStopTest(unittest.TestCase):
                 mock.patch.object(route.review_pr, "writer_check", return_value=lambda who: True), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             code = route.main(["--base", HEAD, "--kind", kinds, "--pr", "7", "--repo", "owner/demo", *extra])
-        return code, out.getvalue().splitlines()
+        lines = out.getvalue().splitlines()
+        # A stop or the round cap ends with exactly one advisory line naming the proportion check (advisor-goal-and-verify
+        # I.5); a route prints none. The callers compare the rest unchanged.
+        if code == 1:
+            self.assertEqual(lines[-1], route.PROPORTION_LINE)
+            lines = lines[:-1]
+        self.assertNotIn(route.PROPORTION_LINE, lines)
+        return code, lines
 
     STALLED = [marker(101, HEAD, count=2), marker(102, HEAD, count=2),
                marker(201, HEAD, kind="security", count=1), marker(202, HEAD, kind="security", count=1)]

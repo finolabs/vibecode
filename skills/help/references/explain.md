@@ -18,7 +18,7 @@ Routing means starting with the coding guideline. It defaults to on; off removes
 
 ## Roles, verification and run hygiene
 
-For roles and posting, read `review-gate` and its routing/posting script headers: the assigned family is a preference, independence comes first, and a posting setting is verified only after the expected author and marker are observed. For drift, read `agents/navigator.md` and `delegate`’s navigator procedure. For acceptance, read `checks`: a current-head receipt gates ledger acceptance, with a reason-digested escape hatch; neither a test tick nor a judge answer accepts work.
+For roles and posting, read `review-gate` and its routing/posting script headers: the assigned family is a preference, independence comes first, and a posting setting is verified only after the expected author and marker are observed. For drift and proportion, read `advisor` `references/goal.md` (`/advisor goal`) and `coding-router` "Over signals". For acceptance, read `checks`: a current-head receipt gates ledger acceptance, with a reason-digested escape hatch; neither a test tick nor a judge answer accepts work.
 
 The judge is the small host model; `judge.py` screens the question and checks the answer and makes no network call (Jev was retired on 26/11/2026; an old `Judge: jev` line reads as the host model). `typesafe-ai` is an optional companion skill, outside the plugin. For hygiene, explain `brief_check.py`, `delegate_env.py`, `run_env.py` and `log_scan.py show`; protection covers allowlisted headless forms and local logs, while HOME remains reachable. Quota is read on demand before routing; the Claude Code StopFailure marker stores only family and time and starts no reading.
 

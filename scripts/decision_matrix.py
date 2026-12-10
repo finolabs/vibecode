@@ -64,7 +64,7 @@ VOLUME = ("implement.mechanical", "implement.migrate", "mechanical")
 LEGACY_KIND = {f"implement.{shape}": "implement" for shape in SHAPES}
 LEGACY_KIND.update({"plan": "plan", "review.code": "code-review", "review.security": "security-review",
                     "review.docs": "docs-review", "review.ui": "ui-review", "advisor": "advisor",
-                    "advisor.goal": "navigator", "advisor.choose": "advisor", "committee": "advisor",
+                    "advisor.goal": "advisor", "advisor.choose": "advisor", "committee": "advisor",
                     "mechanical": "mechanical"})
 ADVICE = ("advisor", "advisor.choose")
 TYPES = am.TYPES
