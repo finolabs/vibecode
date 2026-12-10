@@ -342,10 +342,13 @@ def check_skill_inventory(root, problems):
         return
     for relative in result.stdout.decode().split("\0"):
         path = root / relative
-        if not relative or not path.is_file():
-            continue  # a tracked deletion in the working tree
+        if not relative or not path.is_file() or "__pycache__" in Path(relative).parts:
+            continue  # a tracked deletion in the working tree, or byte-compiled output
+        data = path.read_bytes()
+        if b"\0" in data:
+            continue  # binary
         version = heading = ""
-        for n, line in enumerate(path.read_bytes().decode("utf-8", errors="replace").splitlines(), 1):
+        for n, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
             if line.startswith("## "):
                 version, heading = line, ""
             elif line.startswith("### "):
