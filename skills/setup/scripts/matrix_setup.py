@@ -1175,10 +1175,36 @@ def tie_groups(scored, margin):
     return [members for _, members in groups]
 
 
-def evidence_order(row, items, order, evidence=None):
+def tie_rank(item, family):
+    """(model family, ladder rank) of a candidate, the rank None where the catalog does not know the model."""
+    try:
+        model_family = dm.model_family(family(item), item.get('model'))
+    except StopIteration:  # an install name of no known family
+        return None, None
+    return model_family, dm.model_rank(model_family, item.get('model'))
+
+
+def tie_order(group, by_install, cost, family):
+    """Part D2 step 4 inside one tie group: (members, note). Under `best`, when every member is of one model family
+    with a known rank, the higher rank goes first and, at equal rank, the lower effort (the cheaper); otherwise the
+    group keeps `installs` order (the catalog records no cost class, so `economical` and `balanced` decide nothing)."""
+    ranks = [tie_rank(item, family) for item in group] if cost == 'best' else []
+    if not ranks or len({f for f, _ in ranks}) != 1 or any(r is None for _, r in ranks):
+        return by_install(group), 'tie, cost unknown'
+    rank = {id(item): r for item, (_, r) in zip(group, ranks)}
+    effort = {id(item): dm.SCALE.index(item['effort']) if item.get('effort') in dm.SCALE else len(dm.SCALE)
+              for item in group}
+    keep = {id(item): n for n, item in enumerate(by_install(group))}
+    members = sorted(group, key=lambda item: (-rank[id(item)], effort[id(item)], keep[id(item)]))
+    return members, 'tie, best: higher rank first, then lower effort'
+
+
+def evidence_order(row, items, order, evidence=None, cost=None, family=None):
     """(candidates, evidence line per candidate) by part D2 steps 2 and 4. `order` gives each install's place in
-    `installs`; a tie keeps that order (the catalog records no cost class, so cost decides nothing)."""
+    `installs`; a tie keeps that order unless `tie_order` ranks it under the `best` cost preference. `family` maps a
+    candidate to its install family (default: the install's own)."""
     evidence = EVIDENCE if evidence is None else evidence
+    family = family or (lambda item: dm.family_of(item.get('install') or ''))
     place = {id(item): (order.get(tuple_of(item)[0], len(order)), n) for n, item in enumerate(items)}
     by_install = lambda group: sorted(group, key=lambda item: place[id(item)])  # noqa: E731
     bench = cohort_source(row, items, evidence)
@@ -1190,9 +1216,10 @@ def evidence_order(row, items, order, evidence=None):
     ranked, lines = [], {}
     label = f"{bench['name']} ({bench['class']}, read {bench['read']})"
     for group in tie_groups(covered, margin):
-        for item in by_install(group):
+        members, note = tie_order(group, by_install, cost, family) if len(group) > 1 else (group, '')
+        for item in members:
             ranked.append(item)
-            lines[id(item)] = f'{label} {score(bench, item)}' + ('; tie, cost unknown' if len(group) > 1 else '')
+            lines[id(item)] = f'{label} {score(bench, item)}' + (f'; {note}' if note else '')
     for item in by_install([item for item in items if score(bench, item) is None]):
         ranked.append(item)
         lines[id(item)] = f"incomparable: {bench['name']} does not cover it; the user places it"
@@ -1279,13 +1306,13 @@ def ledger_note(row, levels, item, stats, best, pools=None):
     return note
 
 
-def method(ctx, row, level, items, stats, evidence=None):
+def method(ctx, row, level, items, stats, evidence=None, cost=None):
     """(candidates, {id: evidence line}) for one cell by part D2 steps 2 to 5, before the floor fillers."""
     order = {name: n for n, name in enumerate(ctx.data.get('installs') or {})}
     pools = ctx.data.get('pools') or {}
     for pool, members in pools.items():
         order[pool] = min(order.get(member, len(order)) for member in members)
-    ranked, lines = evidence_order(row, items, order, evidence)
+    ranked, lines = evidence_order(row, items, order, evidence, cost, lambda item: family_of_item(ctx, item))
     reordered = ledger_order(row, [level], ranked, stats, pools)
     if reordered is not None and reordered != ranked:
         ranked = reordered
@@ -1396,7 +1423,7 @@ def propose(path):
         avoid = set(next((v for g, v in prefs.get('avoid', {}).items() if GROUPS[g](row)), []))
         cells = {}
         for level in dm.all_levels(row):
-            items, lines = method(ctx, row, level, cohort(ctx, row, level, avoid, cost), stats)
+            items, lines = method(ctx, row, level, cohort(ctx, row, level, avoid, cost), stats, cost=cost)
             items = capped(items, APPLY_CAP)
             for item in items:
                 evidence.append(f'evidence {row} {level} {name_of(item)}: {lines[id(item)]}')
