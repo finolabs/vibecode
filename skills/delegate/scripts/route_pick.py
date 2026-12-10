@@ -16,8 +16,9 @@ line pins the model the review runs (docs/specs/higher-model-reviews.md part F).
 It answers in every source state of the resolver (part E7): a confirmed `decision-matrix.json` through `resolve` (a
 level-5 `implement.*` row lists its plan lines first, and `--retry` points to `resolve --retry-from`); a rejected file
 without a usable legacy section with the resolver's one no-route line; otherwise the legacy reader, followed by the
-resolver's note when it set a file aside. With neither file nor section the first line is `no preference: use the
-strength table`, except that base merges need a matrix to route (base merges always use the legacy reader). A valid
+resolver's note when it set a file aside. With neither file nor section it answers from the resolver's default rows
+(part E7, state `none`), except base merges, which always use the legacy reader and say `no eligible runner`. A legacy
+section that cannot route prints the one no-route line `matrix invalid; no route, run /setup delegation`. A valid
 query with no survivor says so.
 Only the exact coordinator install gets trailing `self`. Without an explicit label, this is the coordinator family's
 default install, as named by `--coordinator` or the existing host config. No environment variable identifies the install.
@@ -48,7 +49,7 @@ import review_config as config
 from run_choice import (EXTRA_KINDS, MATRIX, ORCHESTRATOR_CARBON, ORCHESTRATOR_NEON, SUFFIX, capped, cell, choice,  # noqa: F401
                         coordinator, install_labels, unreachable)
 
-NO_PREFERENCE = dm.NO_PREFERENCE
+LEGACY_INVALID = dm.LEGACY_INVALID
 NO_SURVIVORS = dm.NO_SURVIVORS
 RETRY_FROM = "retry in a confirmed matrix: run decision_matrix.py resolve --retry-from with the failed step"
 MAX_LINES = dm.PICK_LINES
@@ -130,7 +131,9 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
     # one `author_model` ranks each of them, as before.
     authors = {family: author_model for family in ([author] if isinstance(author, str) else author or ())}
     source = source or dm.source_state(text, None)
-    if source.state == "matrix" and kind != "base-merge":
+    if source.state == "none" and kind != "base-merge":
+        source = dm.Source("none", dm.default_data(text))  # part E7: the default rows
+    if source.state in ("matrix", "none") and kind != "base-merge":
         return matrix_pick(source, text, work_type, level, authors, quota_lines, dispatcher, row_kind, retry, shape,
                            ui, open_runs)
     if source.state in ("invalid", "unsupported") and not source.legacy:
@@ -164,9 +167,9 @@ def lines(result, coordinator_install=None):
         answer.append(f"{agent} {model} effort={effort} why={why}" + (" reason-required" if reason else "")
                       + (" quota-fallback" if fell_back else "")
                       + (" self" if agent == coordinator_install else ""))
-    answer = answer or [NO_SURVIVORS if result.state == "valid" or result.kind == "base-merge" else NO_PREFERENCE]
     if result.state == "invalid":
-        answer.append("matrix invalid")
+        return [LEGACY_INVALID] + ([result.note] if result.note else [])
+    answer = answer or [NO_SURVIVORS]
     if result.note:
         answer.append(result.note)
     answer += [f"drop {agent}: {reason}" for agent, reason in result.drops]
@@ -174,7 +177,7 @@ def lines(result, coordinator_install=None):
 
 
 def rank(result, name, model):
-    """(1-based rank, None) for a survivor, (0, reason) outside the set, None when there is no preference."""
+    """(1-based rank, None) for a survivor, (0, reason) outside the set, None when there is no route."""
     if result.state != "valid":
         return None
     for position, (agent, listed) in enumerate(result.survivors, 1):
