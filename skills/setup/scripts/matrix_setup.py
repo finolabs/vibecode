@@ -261,17 +261,23 @@ def migration_update(folder, root, kind, values, remove, instruction, approved):
     writer.check_root(folder, root)
     if settings.coinciding(root):
         return None
-    _, _, snap = writer.source(folder)
+    host, raw, snap = writer.source(folder)
     if not snap.converted:
         return None
+    if snap.source in ("invalid", "unsupported"):
+        state = snap.source + (": " + snap.word if snap.word else "")
+        raise Refusal("settings " + state + "; run /setup doctor")
     present = (snap.data or {}).get("instruction_check")
     value = present if present is not None else writer.section_value(
         "instruction_check", INSTRUCTION_HEADING + "\n" + instruction + "\n")
-    if present is None and value["enabled"] and not approved:
-        raise ValueError("Enable instruction check? Preview again with --approve-instruction-check only after yes.")
     final = dict(values, consent="yes", date=today()) if kind == "migrate" else values
-    return writer.prepare(folder, root, "set", area="instruction_check", value=value,
-                          host_edit=lambda repaired: transform(repaired, final, remove, None))
+    # Write the value against the very bytes it was derived from, so a newer JSON off is never replaced.
+    update = writer.prepare(folder, root, "set", area="instruction_check", value=value,
+                            host_edit=lambda repaired: transform(repaired, final, remove, None),
+                            expected_inputs=(host, raw))
+    if "instruction_check.enabled" in update.consent and not approved:
+        raise Refusal("Enable instruction check? Preview again with --approve-instruction-check only after yes.")
+    return update
 
 
 def preview(kind, values, dropped=(), notes=(), instruction=None, route=False, approve_instruction=False, expected_host=None):
@@ -282,6 +288,7 @@ def preview(kind, values, dropped=(), notes=(), instruction=None, route=False, a
         raise ValueError('invalid data root')
     with dr.root_folder(create=True) as folder:
         fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        writer.check_root(folder, root)
         raw, mode = read_host(folder)
         if expected_host is not None and (raw or b"") != expected_host:
             raise ValueError("preview stale")
@@ -353,7 +360,7 @@ def apply(value, consent, acknowledged):
             fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
             raw, mode = read_host(folder)
             if discovery_digest(settings.load(canonical_only=True)) != plan['settings_digest']:
-                raise ValueError('preview stale: settings changed')
+                raise writer.SettingsWriteError('stale')
             if cs.content_hash(raw) != plan['sha256'] or mode != plan['mode']:
                 raise ValueError('host changed; preview again')
             if plan['kind'] == 'migrate' and raw is not None and sections(raw.decode('utf-8'), am.HEADING):
@@ -723,11 +730,17 @@ def checked(raw, text):
     return data, thin
 
 
-def lock(folder):
+def lock(folder, root):
     try:
         fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         raise Refusal('setup busy: another setup step holds the lock; try again') from None
+    if root is None:
+        raise Refusal('data root moved; run again')
+    try:
+        writer.check_root(folder, root)
+    except (OSError, ValueError):
+        raise Refusal('data root moved; run again') from None
 
 
 def publish(folder, name, raw, text=None):
@@ -878,16 +891,19 @@ def guard(source, text):
         raise Refusal('convert first: the assignment matrix is still the routing source (matrix_setup.py convert)')
 
 
-def plan_apply(folder, cells):
+def plan_apply(folder, cells, token=None):
     host_raw, text, current, source = state_of(folder)
     guard(source, text)
     data, changed = compose(cells, source, text)
+    raw = encode(data)
+    # A changed allowlist can now reject a previously valid candidate. Check the preview first.
+    if token is not None and token != token_of(raw, host_raw, text):
+        raise Refusal('preview stale: preview again')
     for row in changed:
         if row in data['rows']:
             refused, _ = product_rules(data, row, data['rows'][row])
             if refused:
                 raise Refusal(f'refused by product rule: {refused} ({row})')
-    raw = encode(data)
     data, thin = checked(raw, text)
     over = sorted({item for row in changed if row in data['rows']
                    for item in product_rules(data, row, data['rows'][row])[1]})
@@ -938,11 +954,10 @@ def preview_cells(path):
 
 
 def apply_cells(path, value):
+    root = dr.consent_root()
     with dr.root_folder() as folder:
-        lock(folder)
-        host_raw, text, current, _, _, raw, _, _, _ = plan_apply(folder, load_cells(path))
-        if value != token_of(raw, host_raw, text):
-            raise Refusal('preview stale: preview again')
+        lock(folder, root)
+        _, text, current, _, _, raw, _, _, _ = plan_apply(folder, load_cells(path), token=value)
         write_matrix(folder, raw, text, current)
     print('decision-matrix.json saved; host.md unchanged; no command was run.')
 
@@ -972,9 +987,10 @@ def plan_convert(folder):
 
 
 def convert(value=None):
+    root = dr.consent_root()
     with dr.root_folder() as folder:
         if value is not None:
-            lock(folder)
+            lock(folder, root)
         host_raw, text, current, data, raw, problems = plan_convert(folder)
         if problems:
             for problem in problems:
@@ -1042,6 +1058,7 @@ def plan_rollback(folder, target, none):
 
 
 def rollback(target=None, none=False, value=None):
+    root = dr.consent_root()
     with dr.root_folder() as folder:
         if target is None and not none:
             _, text, current, source = state_of(folder)
@@ -1056,7 +1073,7 @@ def rollback(target=None, none=False, value=None):
                 return 3
             return 0
         if value is not None:
-            lock(folder)
+            lock(folder, root)
         host_raw, text, current, raw, token = plan_rollback(folder, target, none)
         if value is None:
             if raw is not None:
@@ -1697,8 +1714,9 @@ def run(argv=None):
     except Dropped:
         print('Assignment matrix setup refused: unmapped legacy lines need --ack-dropped.', file=sys.stderr)
         return 3
-    except (OSError, ValueError, TypeError, KeyError, UnicodeError, OverflowError, RecursionError):
-        print('Assignment matrix setup refused: invalid arguments, unsafe or changed file, or stale preview; preview again.', file=sys.stderr)
+    except (OSError, ValueError, TypeError, KeyError, UnicodeError, OverflowError, RecursionError) as error:
+        message = writer.diagnostic(error) or 'invalid arguments, unsafe or changed file, or stale preview; preview again.'
+        print('Assignment matrix setup refused: ' + message, file=sys.stderr)
         return 1
 
 

@@ -577,6 +577,19 @@ class E2c1States(unittest.TestCase):
 
 
 class E2cRoutingReaders(E2aRoot):
+    def test_matrix_checker_and_doctor_keep_inventory_when_host_file_is_lost(self):
+        import checkup
+        import decision_matrix as dm
+
+        self.install(document(agents={"inventory": {"codex": {"present": "yes", "allowed_models": "custom-one"}}}))
+        snap = settings.load(canonical_only=True)
+        status, _, text = checkup.canonical_matrix(snap)
+        self.assertEqual(status, "ok")
+        self.assertEqual(text, "")
+        self.assertIs(settings.snapshot_for(text), snap)
+        self.assertEqual(dm.Checker({}, text, datetime.date.today()).allowed,
+                         {"codex": ["custom-one"]})
+
     def test_review_and_reach_consumers_keep_one_snapshot(self):
         import review_config
         import run_choice
@@ -631,6 +644,22 @@ class ActivationDiagnostics(E2aRoot):
         self.assertIn("settings invalid: unknown-key", item["reason"])
         self.assertNotIn("private-decoy", item["reason"])
 
+    def test_doctor_names_the_conversion_backup_after_settings_loss(self):
+        import checkup
+        from settings_writer import BACKUPS, transact
+
+        self.host("## Reviews\n- Rework limit: 2\n")
+        transact("convert", token=transact("convert").token)
+        backups = self.root / BACKUPS
+        conversion = next(backups.glob("*-host.md"))
+        later = backups / "99991231T235959999999Z-host.md"
+        later.write_text("Later prose.\n")
+        later.chmod(0o600)
+        self.path.unlink()
+        reason = checkup.settings_evidence(settings.load(canonical_only=True))["reason"]
+        self.assertIn("host backup: " + conversion.name, reason)
+        self.assertNotIn(later.name, reason)
+
     def test_metrics_purge_preserves_both_settings_backups(self):
         import fnl_metrics
         from settings_writer import BACKUPS, transact
@@ -640,7 +669,88 @@ class ActivationDiagnostics(E2aRoot):
         transact("set", token=transact("set", **args).token, **args)
         backups = self.root / BACKUPS
         kept = {p.name: p.read_bytes() for p in backups.iterdir()}
-        self.assertEqual(len(kept), 2)
+        self.assertEqual(len([name for name in kept if name.endswith(("-host.md", "-settings.json"))]), 2)
+        self.assertIn("conversion-host", kept)
         fnl_metrics.purge_store()
         fnl_metrics.purge_canonical()
         self.assertEqual(kept, {p.name: p.read_bytes() for p in backups.iterdir()})
+
+
+class ConvertedConsentStates(E2aRoot):
+    def consent_answers(self):
+        snap = settings.load(canonical_only=True)
+        try:
+            away = settings.afk(snap)[0]
+        except ValueError as error:
+            self.assertEqual(str(error), "afk setup is missing")
+            away = {}
+        sandbox = settings.sandbox(snap)
+        return {
+            "delegation.auto_gate": settings.delegation(snap)["auto_gate"] == "on",
+            "heavy_jobs.gate.enabled": settings.heavy_gate(snap)[0],
+            "heavy_jobs.load_guard.enabled": settings.load_guard(snap) is not None,
+            "project_progress.enabled": settings.project_progress(snap) is not None,
+            "agent_snapshot.enabled": settings.agent_snapshot("dashboard", snap),
+            "instruction_check.enabled": settings.instruction_check(snap),
+            "compaction_stop.enabled": settings.compaction_stop(snap) is not None,
+            "quota_probe.enabled": bool(settings.quota_probe(snap, inventory=True)),
+            "sandbox.enabled": sandbox is not None,
+            "sandbox.network.github.com": bool(sandbox and "github.com" in sandbox["hosts"]),
+            "reviews.auto_merge": settings.auto_merge(snap),
+            "reviews.same_family_security_fallback": settings.security_fallback(snap),
+            "review_posting.claude": settings.review_posting(snap).get("claude") == "yes",
+            "afk.excerpts_leave_the_machine": away.get("Excerpts leave the machine") == "yes",
+            "afk.default_branch": away.get("Default branch") == "open",
+            "afk.third_party_instructions": away.get("Third-party instructions") == "open",
+            "delegate_environment.codex_home_row": settings.delegate_environment("codex", snap)[1],
+            "delegate_environment.claude.EXAMPLE_OPTION": "EXAMPLE_OPTION" in settings.delegate_environment("claude", snap)[0],
+            "delegate_environment.codex.EXAMPLE_API_TOKEN": "EXAMPLE_API_TOKEN" in settings.delegate_environment("codex", snap)[0],
+        }
+
+    def test_writer_revocations_survive_every_source_state_until_confirmed_rollback(self):
+        from settings_writer import transact
+
+        template = (REPO / "tests/fixtures/settings/legacy/template.md").read_text()
+        original = template.replace("- Project progress: off", "- Project progress: on") + "\n" + HOST_ON
+        original = original.replace("- Shared sandbox: on\n", "- Shared sandbox: on\n- Network: api.github.com, github.com\n")
+        self.host(original)
+        preview = transact("convert")
+        transact("convert", token=preview.token)
+        marker = self.host_path.read_text()
+        on = self.consent_answers()
+        self.assertTrue(all(on.values()), on)
+        for area in sorted({key.split(".")[0] for key in on}):
+            value = {"enabled": False} if area == "project_progress" else {}
+            update = transact("set", area=area, value=value)
+            transact("set", area=area, value=value, token=update.token)
+
+        off = dict.fromkeys(on, False)
+        revoked = self.path.read_bytes()
+        for host in (marker + original, original, None):
+            with self.subTest(host="absent" if host is None else "stale"):
+                if host is None:
+                    self.host_path.unlink()
+                else:
+                    self.host(host)
+                self.assertEqual(self.consent_answers(), off)
+        self.host(marker + original)
+        self.path.unlink()
+        self.assertEqual(self.consent_answers(), off)
+        for word, raw in BAD_DOCUMENTS.items():
+            with self.subTest(refused=word):
+                self.install(raw, mode=0o644 if word == "file" else 0o600)
+                self.assertEqual(settings.load(canonical_only=True).word, word)
+                self.assertEqual(self.consent_answers(), off)
+        for raw in (document(), {**document(), "schema": 2}):
+            self.install(raw)
+            self.assertEqual(self.consent_answers(), off)
+
+        self.host(marker)
+        self.install(revoked)
+        restore = transact("rollback", target="host")
+        self.assertEqual(set(restore.consent), set(on))
+        with self.assertRaisesRegex(ValueError, "separate consent required"):
+            transact("rollback", target="host", token=restore.token)
+        self.assertEqual(self.consent_answers(), off)
+        transact("rollback", target="host", token=restore.token, approvals=restore.consent)
+        self.assertEqual(self.consent_answers(), on)

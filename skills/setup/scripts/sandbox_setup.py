@@ -246,7 +246,7 @@ def preview(args):
     host_digest = common.content_hash(raw)
     update = writer.feature_preview(root, 'sandbox', area_edit(new))
     if update:
-        raw, result = update.old_file, update.file
+        raw, result = writer.encode(update.before.get("sandbox")), writer.encode(update.after["sandbox"])
     else:
         result = host_change(raw, new)
     plan = {'on': args.on, 'created': time.time(), 'root': str(root), 'sha256': host_digest,
@@ -277,7 +277,7 @@ def preview(args):
     else:
         print(''.join(line if line.endswith('\n') else line + '\n' for line in difflib.unified_diff(
             (raw or b'').decode().splitlines(), result.decode().splitlines(), 'before', 'after', n=0, lineterm='')), end='')
-        if raw is not None:
+        if (update.old_file if update else raw) is not None:
             print('Backup: ' + str(root / (writer.BACKUPS if update else backup)))
     print('Digest: ' + value)
     print('The preview expires in 60 minutes; host.md is unchanged.')
@@ -332,8 +332,11 @@ def apply(value, yes):
             raw, mode = common.read_target(folder, 'host.md')
             if common.content_hash(raw) != plan['sha256'] or mode != plan['mode']:
                 raise Refusal('host.md changed; preview again')
+            approvals = ["sandbox.enabled"] if plan["on"] else []
+            if plan["on"] and sp.PUSH_HOST in settings["hosts"]:
+                approvals.append("sandbox.network.github.com")
             update = writer.feature_apply(folder, root, "sandbox", area_edit(plan["section"]),
-                                          plan.get("settings_token"), ["sandbox.enabled"])
+                                          plan.get("settings_token"), approvals)
             if update:
                 writer.publish(folder, update)
             elif (result := host_change(raw, plan['section'])) != raw:
@@ -411,8 +414,8 @@ def main(argv=None):
         return 0
     except Refusal as error:
         print('Shared sandbox setup refused: ' + str(error), file=sys.stderr)
-    except (OSError, ValueError, TypeError, KeyError, RecursionError):
-        print('Shared sandbox setup refused: unsafe, unreadable or invalid file or plan', file=sys.stderr)
+    except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
+        print(writer.diagnostic(error) or 'Shared sandbox setup refused: unsafe, unreadable or invalid file or plan', file=sys.stderr)
     return 1
 
 

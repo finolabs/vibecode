@@ -131,10 +131,14 @@ class Defaults(unittest.TestCase):
         for level in range(1, 6):
             self.assertEqual(dm.D["ceiling"][str(level)], "medium" if level <= 3 else "high")
 
-    def test_catalog_ladders_equal_review_route(self):
+    def test_review_route_ranks_through_the_catalog(self):
+        """Code B7: review routing keeps no ladder of its own; a catalog rank is what it reads."""
         from tests.decision_matrix_fixture import rr
-        for family, ranks in rr.MODEL_RANKS.items():
-            self.assertEqual(dm.FAM[family]["ranks"], ranks)
+        self.assertFalse(hasattr(rr, "MODEL_RANKS"))
+        with mock.patch.dict(rr.dm.FAM["codex"]["ranks"], {"sol": 9}):
+            self.assertEqual(rr.model_rank("codex", "gpt-6.2-sol"), 9)
+            self.assertEqual(rr.named_rank("codex", "Codex (sol)"), 9)
+            self.assertTrue(rr.higher_model("codex", "gpt-6.2-sol", {"codex": (4, True)}))
 
     def test_codex_effort_words_have_no_light(self):
         self.assertNotIn("light", dm.FAM["codex"]["words"])
@@ -1766,7 +1770,7 @@ def model_family_of(install, model):
 
 def higher(family, model, author_model):
     from tests.decision_matrix_fixture import rr
-    ranks = rr.MODEL_RANKS.get(family, {})
+    ranks = rr.dm.FAM.get(family, {}).get("ranks") or {}
     word = lambda m: next((w for w in ranks if m and re.search(rf"\b{w}\b", m)), None)  # noqa: E731
     mine = ranks.get(word(model))
     if mine is None:
@@ -1819,7 +1823,7 @@ class ConversionParity(unittest.TestCase):
             found.append([install, model, effort, reason, fell_back])
         return found
 
-    def e8(self, text, kind, level, holder, entries, drops, authors, quota=()):
+    def e8(self, text, kind, level, holder, entries, drops, authors, quota=(), default_cell=False):
         """Class 2's keep rule, with each candidate's pin read from the original host (never from the converter). It
         also decides the installs `route_pick` dropped as `author family`: its author rule keeps no same-family review
         whose author model it cannot rank, where part E8 (unchanged from `review_route.higher_model`) keeps Claude
@@ -1835,7 +1839,8 @@ class ConversionParity(unittest.TestCase):
                 continue
             run = options[0]
             family, mfamily = dm.family_of(install), model_family_of(install, run.model)
-            if family == mfamily and self.first_explicit(text, kind, level, holder, mfamily, install) and \
+            if family == mfamily and \
+                    self.first_pin(text, kind, level, holder, mfamily, install, run.model, default_cell) and \
                     higher(mfamily, run.model, authors.get(mfamily)) and \
                     dm.quota_of(list(quota), install, run.model) != "reserve":
                 entry = [install, run.model, run.effort, run.reason_required, False]
@@ -1850,7 +1855,7 @@ class ConversionParity(unittest.TestCase):
             if mfamily == "unknown":
                 dropped.append([install, "family unknown"])
             elif {family, mfamily} & set(authors):
-                first = self.first_explicit(text, kind, level, holder, mfamily, install)
+                first = self.first_pin(text, kind, level, holder, mfamily, install, model, default_cell)
                 if family == mfamily and first and higher(mfamily, model, authors.get(mfamily)):
                     kept.append(entry)
                 else:
@@ -1869,7 +1874,8 @@ class ConversionParity(unittest.TestCase):
             if mfamily == "unknown":
                 dropped[position] = [install, "family unknown"]
             elif {family, mfamily} & set(authors) and not (
-                    family == mfamily and self.first_explicit(text, kind, level, holder, mfamily, install)
+                    family == mfamily and self.first_pin(text, kind, level, holder, mfamily, install, run.model,
+                                                         default_cell)
                     and higher(mfamily, run.model, authors.get(mfamily))
                     and dm.quota_of(list(quota), install, run.model) != "reserve"):
                 dropped[position] = [install, "author family"]
@@ -1882,6 +1888,17 @@ class ConversionParity(unittest.TestCase):
                 later = [i for i, e in enumerate(kept) if order.index(e[0]) > order.index(install)]
                 kept = kept[:later[0]] + [entry] + kept[later[0]:] if later else kept + [entry]
         return kept, [drop for drop in dropped if drop]
+
+    def first_pin(self, text, kind, level, holder, mfamily, install, model, default_cell):
+        """`first_explicit`, plus the recorded break of decision 37 (part J2, "Codex L5 default cell: `pin=default` →
+        `pin=explicit`", default cells only): where the converted file leaves the cell to the defaults (state
+        `matrix`), the owner-marked default model is its family's role pin, held by the first install of that family
+        whose levels cover `level`; the legacy reader and the pinned baseline keep `pin=default`."""
+        if default_cell and dm.D["review_pins"].get(kind, {}).get(mfamily, {}).get(str(level)) == model:
+            agents = am.parse(text).agents
+            return install == next((name for name, entry in agents.items() if dm.family_of(name) == mfamily
+                                    and entry["levels"][0] <= level <= entry["levels"][1]), None)
+        return self.first_explicit(text, kind, level, holder, mfamily, install)
 
     @staticmethod
     def first_explicit(text, kind, level, holder, mfamily, install):
@@ -1939,13 +1956,16 @@ class ConversionParity(unittest.TestCase):
             if work_type is not None and typed["state"] == "valid" and not typed["survivors"] and only_levels:
                 expected = untyped
             entries, drops = self.survivors(expected), [list(d) for d in expected["drops"]]
+            # Decision 37's recorded break applies where the converted file states no cell (part J2).
+            default = dm.row_cell(data, row, level)[1] in (None, {"default": True})
             if holder:
                 # Class 2 is computed by `widened`, which moves the holder's line first on the baseline side.
                 classes += [1, 2] if list(am.parse(text).agents).index(holder) else [1]
                 if asked:
-                    entries, drops = self.e8(text, dm.LEGACY_KIND[row], level, holder, entries, drops, asked, quota)
+                    entries, drops = self.e8(text, dm.LEGACY_KIND[row], level, holder, entries, drops, asked, quota,
+                                             default)
             elif asked:
-                entries, drops = self.e8(text, dm.LEGACY_KIND[row], level, None, entries, drops, asked, quota)
+                entries, drops = self.e8(text, dm.LEGACY_KIND[row], level, None, entries, drops, asked, quota, default)
             if row in dm.VOLUME:
                 capped = self.capped(entries, frontier)
                 if capped != entries:

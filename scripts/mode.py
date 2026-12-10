@@ -185,10 +185,9 @@ def main():
                         canonical_change(root, changes, args.yes, args.token)
     except SystemExit:
         pass
-    except ValueError as error:
-        print("Preview stale; preview again." if str(error) == "preview stale" else "Settings unavailable or unsafe path; nothing written.")
-    except OSError:
-        print("Settings unavailable or unsafe path; nothing written.")
+    except (OSError, ValueError) as error:
+        from settings_writer import diagnostic
+        print(diagnostic(error) or "Settings unavailable or unsafe path; nothing written.")
     return 0
 
 

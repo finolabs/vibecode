@@ -72,6 +72,24 @@ class UpgradeStateTest(unittest.TestCase):
         self.assertEqual(self.state('afk', '## Autopilot\n- Merge: no\n'), us.OPEN)
         self.assertEqual(self.state('afk-decisions', '## Autopilot\n- Excerpts leave the machine: no\n'), us.OPEN)
 
+    def test_settings_file_step_tracks_conversion_even_when_one_file_is_lost(self):
+        from settings_writer import transact
+
+        self.assertEqual(self.state('settings-file'), us.NOT_APPLICABLE)
+        self.assertEqual(self.state('settings-file', '# Personal instructions\n'), us.NOT_APPLICABLE)
+        self.host.write_bytes(b'\xff')
+        self.assertEqual(self.state('settings-file'), us.UNKNOWN)
+        self.assertEqual(self.state('settings-file', '## Routing\non\n'), us.OPEN)
+        preview = transact('convert')
+        transact('convert', token=preview.token)
+        self.assertEqual(self.state('settings-file'), us.DONE)
+        marker = self.host.read_bytes()
+        self.host.unlink()
+        self.assertEqual(self.state('settings-file'), us.DONE)
+        self.host.write_bytes(marker)
+        (self.host.parent / 'settings.json').unlink()
+        self.assertEqual(self.state('settings-file'), us.DONE)
+
     def test_roles_retired_is_done_without_agent_roles_or_with_a_valid_matrix(self):
         matrix = '## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: host\n- codex: levels 1-5; roles code-review\n'
         self.assertEqual(self.state('roles-retired'), us.DONE)

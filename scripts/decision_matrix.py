@@ -123,7 +123,8 @@ def model_family(quota, model, gateway=False):
 
 
 def model_rank(family, model):
-    """The rank of a full model id inside its family (the ladder of `review_route.MODEL_RANKS`), or None."""
+    """The rank of a full model id inside its family on the catalog's ladder, or None; `review_route` ranks through
+    this function and keeps no ladder of its own."""
     info = FAM.get(family, {})
     pattern = info.get("id")
     match = re.fullmatch(pattern, model) if pattern and isinstance(model, str) else None
@@ -719,7 +720,7 @@ class Checker:
     """Part E7's `check` over one parsed file. Raises Refused with the first class found; collects thin lists."""
 
     def __init__(self, data, text, today):
-        self.data, self.text, self.today = data, text or "", today
+        self.data, self.text, self.today = data, text if text is not None else "", today
         self.allowed = host_allowed(self.text)
 
     def run(self):

@@ -20,9 +20,10 @@ PLUGIN = "finolabs-vibecode"
 PRINCIPLE = "A file that says something is on is not proof that it runs."
 # Required sections; Effort preference, Delegation mode, Routing and ZCode are optional, and the `## Limits` section
 # retired in 0.2.5 (nothing reads it) is optional too, so a host config that dropped it stays complete.
-HEADINGS = {"Briefs folder", "Coordinators and reach", "Instruction check",
-            "Dispatch marker", "Claude Code", "Codex", "Antigravity",
-            "Review posting", "Delegate environment"}
+# Machine sections are not required (settings-file spec parts 5 and 8.2): absent, their areas read as defaults, so a
+# prose-only host config is complete; the machine settings row reports each area's state.
+HEADINGS = {"Briefs folder", "Dispatch marker", "Claude Code", "Codex", "Antigravity"}
+MACHINE_HEADINGS = {"Coordinators and reach", "Instruction check", "Review posting", "Delegate environment"}
 MAX_BYTES = 262144
 # Skills that lost the fnl- prefix in 0.2.5; the old names were removed in 0.3.2 and no longer load at all.
 # Each maps to the name files must use.
@@ -317,13 +318,15 @@ def agents_evidence(status, text, snap=None):
     return item("agents inventory", "ok", "recent file inventory only; live access unverified")
 
 
-def canonical_matrix():
-    """The readers take roles and judge from the canonical host config only, never from an override."""
+def canonical_matrix(snap=None):
+    """Use the canonical machine inventory and the assignment matrix text from the same read."""
     import assignments
-    try:
-        text = dr.read_data("host.md", MAX_BYTES).decode("utf-8")
-    except (OSError, ValueError, UnicodeError):
-        return "unverified", assignments.parse(""), ""
+    import settings
+    if snap is None:
+        snap = settings.load(canonical_only=True)
+    text = settings.RoutingText(snap)
+    if snap.error is not None and not (snap.converted and isinstance(snap.error, FileNotFoundError)):
+        return "unverified", assignments.parse(""), text
     return "ok", assignments.parse(text), text
 
 
@@ -1131,13 +1134,13 @@ def limit_lines(block):
     return lines
 
 
-def project_tracking(text, root):
+def project_tracking(text, root, snap=None):
     """Diagnose the ledger join from the repository's approved settings file without exporting values."""
     import project_progress as pp
     from settings import project_progress_ambiguous
 
     rows = []
-    if project_progress_ambiguous(legacy_text=text):
+    if project_progress_ambiguous(snap, legacy_text=text):
         rows.append(item('project progress', 'unverified', 'invalid Project progress section'))
     state, stored = pp.store.settings_state(root)
     if state != 'unset' and state != 'approved':
@@ -1418,7 +1421,7 @@ def heading_check(status, text, snap):
     present = settings.doctor_headings(text, snap)
     missing = sorted(HEADINGS - present)
     # Posting has its own setup step, so only the delegation template's sections show it ran.
-    never = not (HEADINGS - {"Review posting"}) & present
+    never = not ((HEADINGS | MACHINE_HEADINGS) - {"Review posting"}) & present
     return item("host config", status if status != "ok" else ("missing" if missing and not never else "ok"),
                 ("delegation not set up; /setup delegation sets it up" if never else
                  "required headings present; values not validated" if not missing else
@@ -1434,14 +1437,14 @@ def settings_evidence(snap):
         lines.append("repository settings at the data root; move the data root through /setup")
     elif snap.source == "missing":
         # Only the fixed backup filename is evidence here. Doctor never loads a backup's values.
-        from settings_writer import BACKUPS, backup_names
+        from settings_writer import BACKUPS, conversion_backup_name
         try:
             with dr.data_folder(BACKUPS, private=True) as folder:
-                names = backup_names(folder, "host.md")
+                name = conversion_backup_name(folder)
         except (OSError, ValueError):
-            names = []
-        if names:
-            lines.append("host backup: " + names[-1] + "; preview rollback through /setup")
+            name = None
+        if name:
+            lines.append("host backup: " + name + "; preview rollback through /setup")
     if states & {"missing", "invalid"}:
         lines.append("recover through /setup rollback or /setup <feature>")
     elif "legacy" in states:
@@ -1505,7 +1508,7 @@ def collect(payload=False):
     snap = machine_settings.load(canonical_only=True)
     host_config = heading_check(status, text, snap)
     # Folded into this row so the report stays within forty lines.
-    matrix_status, _, matrix_text = canonical = canonical_matrix()
+    matrix_status, _, matrix_text = canonical = canonical_matrix(snap)
     found = assignments_evidence(*canonical)
     if found:
         if found[0] == "missing" and host_config["status"] == "ok":
@@ -1525,7 +1528,7 @@ def collect(payload=False):
                    "review-gate adoption line present", "review-gate adoption line absent", reader=context_read),
         item("workflow", "unverified", "files cannot prove agents follow routing or review gates"),
     ]
-    repository.extend(project_tracking(config_text, root))
+    repository.extend(project_tracking(config_text, root, snap))
     data_path, data_source = dr.data_root()
     from quota_probe import status_lines
     quota = item("quota", "unverified", "advisory cache; " + " | ".join(status_lines()))

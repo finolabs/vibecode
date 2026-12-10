@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import stat
 import sys
 from pathlib import Path
@@ -20,13 +21,18 @@ FILES = {"host.md", "ledger.jsonl", "settings.json", "decision-matrix.json"}
 FOLDERS = {"state", "logs", "bin"}
 
 
+def existing_ancestor(path):
+    current = path
+    while not os.path.lexists(current):
+        current = current.parent
+    return current
+
+
 def target_path(value):
     path = Path(value)
     if not path.is_absolute() or ".." in path.parts:
         raise ValueError("target must be absolute")
-    current = path
-    while not os.path.lexists(current):
-        current = current.parent
+    current = existing_ancestor(path)
     with dr.relocated_folder(current) as folder:
         if current == path and os.listdir(folder):
             raise ValueError("target must be empty")
@@ -72,12 +78,13 @@ def settings_bytes(folder):
 def inventory(folder, prefix=Path(), *, skip_settings=False):
     result = {}
     for name in sorted(os.listdir(folder)):
-        info = os.stat(name, dir_fd=folder, follow_symlinks=False)
-        relative = prefix / name
         if not prefix.parts and name == "settings.json":
             if not skip_settings:
                 result[name] = hashlib.sha256(settings_bytes(folder)).hexdigest()
-        elif stat.S_ISREG(info.st_mode) and (prefix.parts or name in FILES):
+            continue
+        info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+        relative = prefix / name
+        if stat.S_ISREG(info.st_mode) and (prefix.parts or name in FILES):
             result[str(relative)] = file_hash(folder, name)
         elif stat.S_ISDIR(info.st_mode) and (prefix.parts or name in FOLDERS):
             with dr.descend(folder, name) as child:
@@ -123,35 +130,56 @@ def copy_locked(source, target, files, skip_settings):
     identity = os.urandom(24).hex()
     if len(json.dumps({"root": str(target), "id": identity}).encode()) > dr.MAX_POINTER:
         raise ValueError("target is too long")
-    with dr.relocated_folder(target, create=True) as destination:
-        fcntl.flock(destination, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if os.listdir(destination):
-            raise ValueError("target must be empty")
-        os.fchmod(destination, 0o700)
-        for relative, expected_hash in files.items():
-            path = Path(relative)
-            with dr.descend(source, path.parent) as old, dr.descend(destination, path.parent, create=True) as new:
-                if relative == "settings.json":
-                    raw = settings_bytes(old)
-                    copied_hash = hashlib.sha256(raw).hexdigest()
-                    if copied_hash != expected_hash:
-                        raise ValueError("source changed during copy; pointer unchanged")
-                    dr.atomic_write(new, path.name, raw)
-                else:
-                    fd = os.open(path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                                 0o600, dir_fd=new)
-                    with os.fdopen(fd, "wb") as stream:
-                        copied_hash = file_hash(old, path.name, stream)
-                        stream.flush()
-                        os.fsync(stream.fileno())
-                    if copied_hash != expected_hash:
-                        raise ValueError("source changed during copy; pointer unchanged")
-        if inventory(source, skip_settings=skip_settings) != files:
-            raise ValueError("source changed during copy; pointer unchanged")
-        dr.atomic_write(destination, ".root-id", identity.encode())
-        # Publish only after the copied bytes and root identity are durable.
-        dr.write_pointer(target, identity)
+    # A late settings refusal must also leave an existing empty target (and its mode) untouched.
+    with dr.relocated_folder(existing_ancestor(target)) as parent:
+        stage = ".move-" + identity
+        os.mkdir(stage, 0o700, dir_fd=parent)
+        try:
+            with dr.descend(parent, stage, private=True) as staged:
+                copy_files(source, staged, files)
+                if inventory(source, skip_settings=skip_settings) != files:
+                    raise ValueError("source changed during copy; pointer unchanged")
+                with dr.relocated_folder(target, create=True) as destination:
+                    fcntl.flock(destination, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    siblings = os.listdir(destination)
+                    if os.path.samestat(os.fstat(destination), os.fstat(parent)):
+                        siblings.remove(stage)
+                    if siblings:
+                        raise ValueError("target must be empty")
+                    os.fchmod(destination, 0o700)
+                    for name in os.listdir(staged):
+                        # Reserve each name exclusively if another writer populated the target after the check.
+                        if name in FOLDERS:
+                            os.mkdir(name, 0o700, dir_fd=destination)
+                        else:
+                            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                                         0o600, dir_fd=destination)
+                            os.close(fd)
+                        os.rename(name, name, src_dir_fd=staged, dst_dir_fd=destination)
+                    dr.atomic_write(destination, ".root-id", identity.encode())
+                    dr.write_pointer(target, identity)
+        finally:
+            shutil.rmtree(stage, dir_fd=parent)
     return target
+
+
+def copy_files(source, destination, files):
+    for relative, expected_hash in files.items():
+        path = Path(relative)
+        with dr.descend(source, path.parent) as old, dr.descend(destination, path.parent, create=True) as new:
+            if relative == "settings.json":
+                raw = settings_bytes(old)
+                copied_hash = hashlib.sha256(raw).hexdigest()
+                dr.atomic_write(new, path.name, raw)
+            else:
+                fd = os.open(path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                             0o600, dir_fd=new)
+                with os.fdopen(fd, "wb") as stream:
+                    copied_hash = file_hash(old, path.name, stream)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            if copied_hash != expected_hash:
+                raise ValueError("source changed during copy; pointer unchanged")
 
 
 def main():

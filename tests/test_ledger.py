@@ -927,7 +927,7 @@ class LedgerTest(unittest.TestCase):
                                                  "--grade", "hard", "--agent", "claude", "--budget", "30",
                                                  "--work-type", "frontend", "--level", "3"])
         output = io.StringIO()
-        with mock.patch.object(route_pick, "answer", side_effect=RuntimeError("synthetic")), \
+        with mock.patch.object(route_pick, "pick", side_effect=RuntimeError("synthetic")), \
                 mock.patch.dict(os.environ, self.env, clear=True), contextlib.redirect_stdout(output), \
                 self.assertRaises(SystemExit) as refused:
             args.func(args)

@@ -775,23 +775,41 @@ class CheckupTest(unittest.TestCase):
         self.assertEqual(row["status"], "missing")
         self.assertIn("Briefs folder", row["reason"])
         self.assertNotIn("Agent roles", row["reason"])
-        self.assertIn("Review posting", row["reason"])
-        self.assertIn("Delegate environment", row["reason"])
+        for heading in checkup.MACHINE_HEADINGS:
+            self.assertNotIn(heading, row["reason"])
         config.write_text("\n".join("## " + h for h in sorted(checkup.HEADINGS)))
         self.assertEqual(self.setup_item("host config")["status"], "ok")
         template = (ROOT / "skills/delegate/references/host-template.md").read_text()
-        moved = {"Coordinators and reach", "Instruction check", "Review posting", "Delegate environment"}
-        self.assertEqual(checkup.HEADINGS - moved, set(re.findall(r"^## (.+)$", template, re.M)) - {"Effort preference", "ZCode", "Machine rules"})
+        self.assertEqual(checkup.HEADINGS, set(re.findall(r"^## (.+)$", template, re.M)) - {"Effort preference", "ZCode", "Machine rules"})
         self.assertNotIn("ZCode", checkup.HEADINGS)  # host configs written before ZCode stay complete
         self.assertNotIn("Limits", checkup.HEADINGS)  # retired in 0.2.5: a host config without it is complete
         config.write_text("\n".join("## " + h for h in sorted(checkup.HEADINGS)) + "\n## Machine rules\n")
         self.assertEqual(self.setup_item("host config")["status"], "ok")
-        for heading in ("Review posting", "Delegate environment"):
+        for heading in ("Briefs folder", "Dispatch marker"):
             with self.subTest(heading=heading):
                 config.write_text("\n".join("## " + h for h in sorted(checkup.HEADINGS - {heading})))
                 row = self.setup_item("host config")
                 self.assertEqual(row["status"], "missing")
                 self.assertEqual(row["reason"], "required headings absent: " + heading)
+
+    def test_prose_only_host_config_is_complete(self):
+        """Settings-file parts 5 and 8.2: a new install with no machine sections reads as defaults."""
+        config = self.home / ".finolabs/vibecode/host.md"
+        prose = "# Host\n\nKeep this.\n\n" + "\n".join("## " + h for h in sorted(checkup.HEADINGS)) + "\n"
+        self.write(config, prose)
+        row = self.setup_item("host config")
+        self.assertEqual(row["status"], "ok")
+        self.assertTrue(row["reason"].startswith("required headings present; values not validated"))
+        self.assertFalse(checkup.HEADINGS & checkup.MACHINE_HEADINGS)
+        for heading in sorted(checkup.MACHINE_HEADINGS):
+            with self.subTest(heading=heading):
+                self.write(config, prose + "## " + heading + "\n")
+                self.assertEqual(self.setup_item("host config")["status"], "ok")
+        # Machine sections alone still show that delegation was set up, so the prose sections are reported.
+        self.write(config, "## Coordinators and reach\n")
+        row = self.setup_item("host config")
+        self.assertEqual(row["status"], "missing")
+        self.assertEqual(row["reason"], "required headings absent: " + ", ".join(sorted(checkup.HEADINGS)))
 
     def test_settings_heading_check_uses_areas_not_stale_markdown_or_override(self):
         import settings
@@ -811,9 +829,9 @@ class CheckupTest(unittest.TestCase):
                 self.write(path, json.dumps(document)).chmod(0o600)
                 snap = settings.load(canonical_only=True)
                 row = checkup.heading_check("ok", "## Unrelated override\n", snap)
-                self.assertEqual(row["status"], "ok" if present else "missing")
-                if not present:
-                    self.assertEqual(row["reason"], "required headings absent: Review posting")
+                # An absent area is the machine settings row's finding, never a missing host heading.
+                self.assertEqual(row, {"check": "host config", "status": "ok",
+                                       "reason": "required headings present; values not validated"})
 
     def test_assignment_matrix_states_and_fixed_reasons(self):
         config = self.home / ".finolabs/vibecode/host.md"

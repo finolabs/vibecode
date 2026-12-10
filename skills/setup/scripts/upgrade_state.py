@@ -2,8 +2,8 @@
 """Read-only upgrade-note checks and the legacy host settings Check reports.
 
 `upgrade_state.py <state>` exits 0 when done, 1 when open, 3 when not applicable and 2 when unknown.
-It reads the canonical host config, `decision-matrix.json` beside it (and, for `repo-checks`, the current
-repository's approved check list), prints nothing, writes nothing, runs nothing and makes no network call.
+It reads the canonical machine settings, host prose, decision matrix and, for `repo-checks`, the
+current repository's approved check list. It prints nothing, writes nothing and makes no network call.
 """
 
 import os
@@ -84,6 +84,8 @@ def state(name):
         snap = settings.load(canonical_only=True)
         if snap.converted:
             return DONE
+        if snap.error is not None and not isinstance(snap.error, FileNotFoundError):
+            return UNKNOWN
         return OPEN if any(snap.state(area) == "legacy" for area in settings.AREAS) else NOT_APPLICABLE
     if name in {"afk", "afk-decisions", "afk-section"}:
         import settings as machine_settings

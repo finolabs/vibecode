@@ -145,8 +145,9 @@ def main(argv=None):
         print(result if args.dry_run else "Setup feature record saved (%s %s); nothing else was changed." % (args.action, args.feature))
         return 0
     except (OSError, ValueError, UnicodeError) as error:
+        from settings_writer import diagnostic
         detail = " malformed Setup features section; repair it first;" if str(error).startswith("malformed Setup features") else ""
-        print("Setup feature record refused;" + detail + " nothing saved.", file=sys.stderr)
+        print(diagnostic(error) or "Setup feature record refused;" + detail + " nothing saved.", file=sys.stderr)
         return 1
 
 

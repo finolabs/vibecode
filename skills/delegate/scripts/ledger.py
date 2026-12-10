@@ -228,14 +228,16 @@ def row_key(pick_kind, ledger_kind, shape):
     return PICK_ROWS.get(pick_kind)
 
 
-def resolver_fields(args, pick_kind, runner):
+def resolver_fields(args, pick_kind, runner, text=None, source=None, repo=None):
     """(fields, stored model) from the resolver (docs/specs/decision-matrix.md part G2): the row key, the shape, the
     rank of (install, model, effort) in the row's configured list (`decision_matrix.py rank`), the quota family and
     the family of the requested model (part E8); a gateway install's id is stored as its opaque key (part E9). The
-    requested model is never evidence of what ran: `finish` fixes that."""
+    requested model is never evidence of what ran: `finish` fixes that. `text` and `source` are the snapshot the
+    routing answer came from, so the rank is taken on the same rows (and the same project override)."""
     import decision_matrix as dm
-    text = dm.host_text()
-    source = dm.load_source(text)
+    if source is None:
+        text = dm.host_text()
+        source = dm.load_source(text)
     gateway = source.state == "matrix" and dm.gateway(source.data, runner)
     model = args.model
     if not gateway and not EVIDENCE_ID.fullmatch(model):
@@ -251,27 +253,29 @@ def resolver_fields(args, pick_kind, runner):
     row = row_key(pick_kind, args.kind, args.shape)
     if row is not None:
         ctx = dm.Context(text, source.data, source.state, args.coordinator)
+        if repo is not None and source.state == "matrix":
+            ctx.override, _ = dm.read_override(repo, source.data, text)
         position, _ = dm.rank_of(ctx, source, row, args.level, runner, model, args.effort or "")
         fields.update(row=row, row_rank=position)
     return fields, opaque_model(runner, model) if gateway else model
 
 
-def review_pick(args, family, runner):
-    """Resolve the requested review first, then rank the install for its effective kind."""
-    import quota_probe
+def review_pick(args, family, runner, text, source, repo=None):
+    """Resolve the requested review first, then rank the install for its effective kind, every step on the one
+    resolver source the standalone router reads (`text`, `source`)."""
+    import decision_matrix as dm
     import review_route
     import route_pick
     requested = args.review_kind
     kinds = ("code", "security") if requested == "both" else (requested,)
-    text = route_pick.host_text()
-    lines = route_pick.quota_lines()
-    configured = quota_probe.configured_labels()
+    lines, configured = route_pick.routing_evidence(text)
     authors = args.author
     # --author-model ranks the author family whose model id it is; another author family's rank stays unknown.
     ranks = {author: (rank, True) for author in authors
              if (rank := review_route.model_rank(author, args.author_model))}
     rows = review_route.route(authors, text, lines, kinds=kinds, level=args.level, ranks=ranks,
-                              dispatcher=args.coordinator, configured=configured)
+                              dispatcher=args.coordinator, configured=configured, source=source,
+                              open_runs=dm.ledger_counts)
     row = rows[-1]
     if requested == "both" and not all(r[2].endswith("-one-run-two-comments") for r in rows):
         sys.exit("ledger: refused: code and security need separate review dispatches")
@@ -282,7 +286,7 @@ def review_pick(args, family, runner):
     effective = kinds[-1]
     if len(row) == 3:
         effective = review_route.effective_kind(text, lines, effective, set(authors), args.level,
-                                                configured=configured)
+                                                configured=configured, source=source)
     kind = effective + "-review"
     if args.pick_kind and args.pick_kind != kind:
         sys.exit(f"ledger: refused: the routed pick kind is {kind}")
@@ -291,7 +295,8 @@ def review_pick(args, family, runner):
     if len(authors) == 1:
         excluded = excluded[0] if excluded else None
     return route_pick.pick(text, None, args.level, author=excluded, quota_lines=lines, dispatcher=args.coordinator,
-                           kind=kind, retry=args.retry, author_model=args.author_model, configured=configured)
+                           kind=kind, retry=args.retry, author_model=args.author_model, configured=configured,
+                           source=source, open_runs=dm.ledger_counts, repo=repo)
 
 
 def pick_fields(args):
@@ -326,22 +331,36 @@ def pick_fields(args):
              **({"author_model": args.author_model} if args.author_model else {})}
     first = None
     try:
+        import decision_matrix as dm
         import route_pick
+        # One resolver snapshot for the routing answer, the review route and the recorded rank (part G2).
+        text = route_pick.host_text()
+        source = dm.load_source(text)
+        repo = route_pick.repository(args.checkout)
         if args.kind == "review":
-            result = review_pick(args, family, runner)
+            result = review_pick(args, family, runner, text, source, repo)
             query.update(kind=result.kind, review_kind=args.review_kind)
         else:
             authors = author if len(args.author) == 1 else args.author or None
-            result = route_pick.answer(args.work_type, args.level, author=authors, dispatcher=args.coordinator,
-                                       kind=kind, retry=bool(args.retry), author_model=args.author_model)
+            lines, configured = route_pick.routing_evidence(text)
+            result = route_pick.pick(text, args.work_type, args.level, author=authors,
+                                     quota_lines=lines, configured=configured, dispatcher=args.coordinator, kind=kind,
+                                     retry=bool(args.retry), author_model=args.author_model,
+                                     shape=args.shape if kind == "implement" else None, source=source,
+                                     open_runs=dm.ledger_counts, repo=repo)
         if result.state == "invalid":
             sys.exit("ledger: refused: invalid assignment matrix; repair it through setup")
+        # Part E7: with neither file nor section, the start keeps today's behavior (decision B11): the defaults
+        # answer the router, and nothing is enforced here. Base merges keep the legacy reader in every state.
+        unenforced = source.state == "none" and kind != "base-merge"
+        if result.state == "noroute" and not unenforced:
+            sys.exit(f"ledger: refused: no route; {result.note}")
         if kind == "base-merge" and result.state == "absent":
             sys.exit("ledger: refused: base-merge requires an assignment matrix")
         first = route_pick.lines(result)[0]
         if result.survivors:
             first = " ".join(first.split()[:2])
-        ranked = route_pick.rank(result, runner, args.model)
+        ranked = None if unenforced else route_pick.rank(result, runner, args.model)
         fields["pick_result"] = [agent for agent, _ in result.survivors][:route_pick.MAX_LINES]
         same_family = route_pick.family(runner) == family
     except Exception:
@@ -352,7 +371,7 @@ def pick_fields(args):
         sys.exit(f"ledger: refused: install belongs to a different agent family; route: {first}")
     fields["pick_query"] = query
     try:
-        found, stored = resolver_fields(args, query["kind"], runner)
+        found, stored = resolver_fields(args, query["kind"], runner, text, source, repo)
     except Exception:
         sys.exit(f"ledger: refused: decision matrix query failed; route: {first}")
     fields.update(found)
@@ -362,7 +381,10 @@ def pick_fields(args):
     rank, reason = ranked
     if rank == 0:
         sys.exit(f"ledger: refused: {reason}; route: {first}")
-    if kind == "base-merge" and args.effort is not None and args.effort != result.emitted[runner][1]:
+    # The effort is checked against the routed tuple where the resolver states it: base merges, and a confirmed
+    # matrix's line (its effort is part of the cell); the legacy reader keeps today's answers (decision B11).
+    if ((kind == "base-merge" or source.state == "matrix") and args.effort is not None
+            and args.effort != result.emitted[runner][1]):
         sys.exit(f"ledger: refused: effort not listed for {runner}; route: {first}")
     fields["pick_rank"] = rank
     return fields, f"off the preferred order: rank {rank}" if rank > 1 else None
@@ -689,32 +711,6 @@ def range_commits(common, base, head):
     return ancestry(head) - ancestry(base)
 
 
-def binding_entries(record, start):
-    """[(family, model or None)] one valid binding counts for: its quota family and, when known and different, the
-    evidence family of its dispatch (part E8). A family whose model is not recorded, or a binding whose evidence family
-    is `unknown`, gives None (an author model not recorded). A `bind` line's own model is the session's statement."""
-    import decision_matrix as dm
-    import review_route as rr
-    if record.get("event") == "bind":
-        quota = rr.ledger_family(record.get("agent"))
-        model = record.get("model") if isinstance(record.get("model"), str) and record.get("model") else None
-        family = dm.model_family(quota, model) if model else quota
-    else:
-        quota = rr.ledger_family(start.get("agent"))
-        family = record.get("evidence_family")
-        if family is None:  # a finish written before part E8: no observed model
-            family = finish_evidence(start, None)["evidence_family"]
-        observed = record.get("evidence_model")
-        model = start.get("model") if observed in (None, "unknown") else observed
-        model = model if isinstance(model, str) and model else None
-    if family not in rr.ORDER:
-        return [(quota, None)]
-    entries = [(quota, model if quota == family else None)]
-    if family != quota:
-        entries.append((family, model))
-    return entries
-
-
 def cmd_authors(args):
     """Print the `--authors` value of a commit range from the ledger's bindings only (part G2): one
     `<family>=<model or unknown>` per author family, the highest model when every binding of that family names a
@@ -744,7 +740,7 @@ def cmd_authors(args):
             continue
         if record.get("event") not in ("bind", "finish"):
             continue
-        for family, model in binding_entries(record, start):
+        for family, model in rr.binding_entries(record, start):
             found.setdefault(family, []).append(model)
     if not found:
         sys.exit("ledger: authors refused: no binding in the range")

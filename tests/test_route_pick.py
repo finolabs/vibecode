@@ -214,7 +214,7 @@ class PickTest(unittest.TestCase):
             output = io.StringIO()
             with self.subTest(quota=quota, want=want), contextlib.redirect_stdout(output), \
                     mock.patch.object(self.rp, "host_text", return_value=host(matrix)), \
-                    mock.patch.object(self.rp, "quota_lines", return_value=quota):
+                    mock.patch.object(self.rp, "routing_evidence", return_value=(quota, {})):
                 self.assertEqual(self.rp.main(argv), 0)
                 offered = [line.split()[0] for line in output.getvalue().splitlines()
                            if line.startswith(("codex ", "codexalt "))]
@@ -313,7 +313,7 @@ class PickTest(unittest.TestCase):
         with mock.patch.object(subprocess, "run", guard), mock.patch.object(subprocess, "Popen", guard), \
                 mock.patch.object(os, "system", guard), mock.patch.object(socket, "socket", guard), \
                 mock.patch.object(self.rp, "host_text", return_value=host()), \
-                mock.patch.object(self.rp, "quota_lines", return_value=[]):
+                mock.patch.object(self.rp, "routing_evidence", return_value=([], {})):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--type", "frontend", "--level", "3"])
@@ -493,7 +493,7 @@ class ModelsTest(unittest.TestCase):
 
     def test_pick_without_type_runs_from_the_command_line(self):
         with mock.patch.object(self.rp, "host_text", return_value=host(OWNER)), \
-                mock.patch.object(self.rp, "quota_lines", return_value=agy(claude_gpt=3, gemini=60)):
+                mock.patch.object(self.rp, "routing_evidence", return_value=(agy(claude_gpt=3, gemini=60), {})):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--kind", "security-review", "--level", "3"])
@@ -681,7 +681,7 @@ class ModelsTest(unittest.TestCase):
 
     def test_mechanical_kind_runs_from_the_command_line(self):
         with mock.patch.object(self.rp, "host_text", return_value=host(OWNER)), \
-                mock.patch.object(self.rp, "quota_lines", return_value=[]):
+                mock.patch.object(self.rp, "routing_evidence", return_value=([], {})):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--kind", "mechanical", "--level", "1"])
@@ -734,7 +734,7 @@ class PlanKindTest(unittest.TestCase):
 
     def test_command_line_accepts_plan(self):
         with mock.patch.object(self.rp, "host_text", return_value=host(PLAN)), \
-                mock.patch.object(self.rp, "quota_lines", return_value=[]):
+                mock.patch.object(self.rp, "routing_evidence", return_value=([], {})):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--kind", "plan", "--level", "4"])
