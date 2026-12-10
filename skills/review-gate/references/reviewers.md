@@ -42,6 +42,7 @@ Build the packet with `review_route.build_packet(checkout, base, head, criteria,
 - known consumers of the changed code, as a starting list the reviewer extends;
 - tests and configuration run, with their results and limits;
 - the requested coverage (correctness, security, performance) and the report format: each finding with file, line, severity and a concrete failure scenario, plus the round structure `post_review.py` checks ([routing-and-posting.md](routing-and-posting.md) "Post").
+- for a finding whose invariant other code shares: the shared invariant, the evidence in this diff, the sibling consumers (or "unknown") and whether the change introduces, worsens or only exposes it. The report labels it `cross-cutting`; severity and marker do not change ([rework.md](rework.md) "Cross-cutting findings"; advisory, agent judgment).
 
 ## Criteria trace
 

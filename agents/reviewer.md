@@ -25,7 +25,7 @@ Follow `review-gate` "Review scope". On a re-review, use the last reviewed head 
 
 ## Output
 
-1. **Findings**, one per item: `[CRITICAL|HIGH|MEDIUM|LOW] file:line` — **Problem**: the concrete failure scenario. **Evidence**: the code path or caller. **Fix**: the smallest change and the test that proves it. Write `No findings.` when there are none.
+1. **Findings**, one per item: `[CRITICAL|HIGH|MEDIUM|LOW] file:line` — **Problem**: the concrete failure scenario. **Evidence**: the code path or caller. **Fix**: the smallest change and the test that proves it. Write `No findings.` when there are none. Label a finding whose invariant other code shares `cross-cutting` and state the shared invariant, sibling consumers (or "unknown") and whether the change introduces, worsens or only exposes it (`review-gate` "Findings"); severity and marker stay as they are.
 2. **Deferrable**: put all findings that do not meet the blocking rule under `### Deferrable`, including follow-ups outside the change.
 3. **Coverage**: changed files read (count of total) and the engine-only files, the impact set as `symbol → consumers checked`, and what was not traced with the reason.
 4. **Verdict** bound to the range: `Verdict: APPROVE | REWORK (<n> blocking, <n> non-blocking) — <base>..<head>`. Apply `review-gate` "Findings" and approve if only Deferrable findings remain.
