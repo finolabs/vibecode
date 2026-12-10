@@ -319,6 +319,8 @@ class EndedLineTest(unittest.TestCase):
         self.start_drain.assert_called_once_with(DISPATCH)
 
     def test_slow_noisy_drain_starts_after_ended_and_does_not_hold_up_the_wrapper(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.home)  # outside every checkout, so the child could not have written the worker
         popen = subprocess.Popen
         workers = []
         launches = []
@@ -372,6 +374,30 @@ class EndedLineTest(unittest.TestCase):
         self.assertTrue(options['start_new_session'])
         self.assertEqual([options[stream] for stream in ('stdin', 'stdout', 'stderr')], [subprocess.DEVNULL] * 3)
         self.assertEqual(set(options['env']), set())
+
+    def test_no_drain_starts_from_a_folder_the_child_could_write(self):
+        # The host would run the worker and its sibling imports with the wrapper's rights: a launch from the checkout
+        # the child worked in, or a worker folder the shared sandbox lets a run write, starts nothing.
+        worker = (ROOT / 'skills/delegate/scripts').resolve()
+        self.addCleanup(os.chdir, os.getcwd())
+        cases = [(ROOT, None), (self.home, {'writable': []})]
+        for cwd, settings in cases:
+            os.chdir(cwd)
+            listed = [worker / 'synthetic-subfolder'] if settings is not None else []
+            with self.subTest(cwd=cwd), mock.patch.object(subprocess, 'Popen') as popen, \
+                    mock.patch.object(delegate_env.sandbox_policy, 'configuration', return_value=settings), \
+                    mock.patch.object(delegate_env.sandbox_policy, 'every_writable', return_value=listed):
+                self.real_start_drain(DISPATCH)
+                popen.assert_not_called()
+        with mock.patch.object(subprocess, 'Popen') as popen, \
+                mock.patch.object(delegate_env.sandbox_policy, 'configuration', return_value=None):
+            self.real_start_drain(DISPATCH)
+            popen.assert_called_once()
+        with mock.patch.object(subprocess, 'Popen') as popen, \
+                mock.patch.object(delegate_env.sandbox_policy.git_metadata, 'checkout_dirs',
+                                  side_effect=ValueError('unsafe .git entry')):
+            self.real_start_drain(DISPATCH)
+            popen.assert_not_called()
 
     def test_a_drain_start_failure_preserves_the_child_status_and_output(self):
         self.start_drain.side_effect = self.real_start_drain

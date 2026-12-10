@@ -353,11 +353,32 @@ def record_ended(code, ident):
         return False
 
 
+def child_writable():
+    """What the finished child could write: the checkout it ran in and its git common folder, and with the shared
+    sandbox on, every folder a sandboxed run may write. Raises when the checkout cannot be read."""
+    try:
+        worktree, _, common = sandbox_policy.git_metadata.checkout_dirs(os.getcwd())
+        found = [worktree, common]
+    except sandbox_policy.git_metadata.NoCheckout:
+        found = []
+    settings = sandbox_policy.configuration()
+    if settings is not None:
+        found += sandbox_policy.every_writable(settings, dr.account_home(), dr.consent_root())
+    return [Path(os.path.realpath(path)) for path in found]
+
+
 def start_event_drain(ident):
     with suppress(Exception):  # Shadow work must never change the wrapper result.
         script = Path(__file__).resolve().with_name('event_drain.py')
         if not script.is_file():  # The repository's scripts/ copy uses the skill's worker.
             script = script.parent.parent / 'skills/delegate/scripts/event_drain.py'
+        script = script.resolve()
+        folder = script.parent
+        # The host runs the worker and the sibling modules it imports with the wrapper's rights; when the child could
+        # have written that folder (a launch from the checkout it worked in), the best-effort drain is skipped.
+        for path in child_writable():
+            if path == folder or path in folder.parents or folder in path.parents:
+                return
         subprocess.Popen([sys.executable, '-I', str(script), ident], env={}, start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
