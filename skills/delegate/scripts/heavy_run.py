@@ -425,7 +425,8 @@ def lock_state(name=LOCK_NAME):
 
 
 def intent_state():
-    """'held' while a heavy run waits (or a light run is admitting), 'free', or 'refused' when the location is unsafe."""
+    """'held' while a heavy run waits (heavy waiters hold the intent lock shared), 'admitting' while only a light run's
+    admission holds it (exclusively), 'free', or 'refused' when the location is unsafe."""
     try:
         fd = open_lock(INTENT_NAME)
     except Refused:
@@ -434,6 +435,11 @@ def intent_state():
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return 'admitting'
+            fcntl.flock(fd, fcntl.LOCK_UN)
             return 'held'
         fcntl.flock(fd, fcntl.LOCK_UN)
         return 'free'
@@ -475,7 +481,7 @@ def slot_orphaned(index):
     except Refused:
         return False
     try:
-        return previous_group_running(fd)
+        return previous_group_running(fd, strict=True)
     finally:
         os.close(fd)
 
@@ -571,8 +577,12 @@ def valid_record(data):
 
 
 def read_record(fd):
+    return parse_record(os.pread(fd, 1024, 0))
+
+
+def parse_record(raw):
     try:
-        data = json.loads(os.pread(fd, 1024, 0).decode('utf-8'))
+        data = json.loads(raw.decode('utf-8'))
     except (UnicodeError, ValueError):
         return None
     return data if valid_record(data) else None
@@ -625,10 +635,16 @@ def describe(data):
 
 
 def record(fd, data):
+    """Publish the record, writing the rest after a short write; a record left partial reads as held (fail closed)."""
     raw = (json.dumps(data, separators=(',', ':')) + '\n').encode('utf-8')
     if len(raw) <= 1024:
         os.ftruncate(fd, 0)
-        os.pwrite(fd, raw, 0)
+        done = 0
+        while done < len(raw):
+            written = os.pwrite(fd, raw[done:], done)
+            if written <= 0:
+                break
+            done += written
 
 
 def resource_wait(config, watch=None):
@@ -972,7 +988,7 @@ def run(args):
         watch = MemoryWatch(unit_test=unit_test)
         while True:
             if not light:
-                announce_waiting(intent)
+                announce_waiting(intent, until=deadline)
             reason, wait_kind = resource_wait_kind(config, watch)
             if reason is None:
                 reason, wait_kind, slot = take_slot(lock, intent, config['light_slots']) if light else take_lock(lock)
@@ -1098,10 +1114,24 @@ def run(args):
     return status if status >= 0 else 128 - status
 
 
-def previous_group_running(fd):
-    """True when the record left by an earlier wrapper names a process group that is alive and within its deadline."""
-    data = read_record(fd)
-    return bool(data and data.get('child') and group_alive(data['child']))
+PARTIAL_CHILD = re.compile(rb'"child":([1-9][0-9]{0,9})[,}]')
+
+
+def previous_group_running(fd, strict=False):
+    """True when the record left by an earlier wrapper names a process group that is alive. With `strict` (a light
+    slot's record), an empty record is free and a nonempty one that cannot be decoded or validated (an interrupted or
+    short publication) counts as held, unless the complete `child` field it still shows names a group that is gone
+    (fail closed); without it, an invalid record reads as unknown and holds nothing."""
+    raw = os.pread(fd, 1024, 0)
+    data = parse_record(raw)
+    if data is not None:
+        return bool(data.get('child') and group_alive(data['child']))
+    if not strict or not raw:
+        return False
+    match = PARTIAL_CHILD.search(raw)
+    if match and int(match.group(1)) < PID_LIMIT:
+        return group_alive(int(match.group(1)))
+    return True
 
 
 def open_record(name):
@@ -1134,7 +1164,7 @@ def light_group_running():
         if fd is None:
             continue
         try:
-            if previous_group_running(fd):
+            if previous_group_running(fd, strict=True):
                 return 'a light run started by a stopped wrapper is still running'
         except OSError:
             return 'a light slot record cannot be checked'
@@ -1161,15 +1191,44 @@ def slots_usable(count):
     return True
 
 
-def announce_waiting(intent):
+REGISTER_PAUSE = 0.01
+
+
+def announce_waiting(intent, until=None):
     """Hold the intent lock shared while a heavy run waits, so no new light run is admitted; every heavy waiter holds it
-    at once. Retried each poll until held: a light admission holds it exclusively for a moment."""
+    at once. A light admission holds it exclusively for a moment, so a try that collides with one is retried at once,
+    until it holds or `until` (a monotonic time) passes, never after a whole poll in which more light runs could pass."""
     if intent is None:
         return
+    while True:
+        try:
+            fcntl.flock(intent, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if until is None or time.monotonic() >= until:
+                return
+            time.sleep(REGISTER_PAUSE)
+
+
+def slot_busy(index):
+    """True when slot `index` is held, names a live group, or cannot be checked; False when free or missing."""
     try:
-        fcntl.flock(intent, fcntl.LOCK_SH | fcntl.LOCK_NB)
-    except BlockingIOError:
-        pass
+        fd = open_record(SLOT_NAME % index)
+    except Refused:
+        return True
+    if fd is None:
+        return False
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return previous_group_running(fd, strict=True)
+    except OSError:
+        return True
+    finally:
+        os.close(fd)
 
 
 def release(lock, slot):
@@ -1220,6 +1279,11 @@ def admit_light(fd, count):
     if previous_group_running(fd):
         fcntl.flock(fd, fcntl.LOCK_UN)
         return 'a heavy job started by a stopped wrapper is still running', 'orphan', None
+    # Slots above a lowered limit may still be held; they count against it. Every light admission holds the intent
+    # lock exclusively, so no slot is taken between this count and the take below.
+    if sum(slot_busy(index) for index in range(1, SLOT_MAX + 1)) >= count:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return 'all %d light slots are in use' % count, 'lock', None
     for index in range(1, count + 1):
         try:
             slot = open_lock(SLOT_NAME % index)
@@ -1236,7 +1300,7 @@ def admit_light(fd, count):
             os.close(held)
             os.close(slot)
             continue
-        if previous_group_running(slot):
+        if previous_group_running(slot, strict=True):
             os.close(held)
             os.close(slot)
             continue
@@ -1274,7 +1338,7 @@ def status():
             continue
         who = holder(SLOT_NAME % index)
         print('light slot %d: owner unknown' % index if not who else 'light slot %d:\n' % index + describe(who))
-    print('heavy job waiting: %s' % {'held': 'yes', 'free': 'no'}.get(intent_state(), 'unknown'))
+    print('heavy job waiting: %s' % {'held': 'yes', 'free': 'no', 'admitting': 'no'}.get(intent_state(), 'unknown'))
     processes = waiting_count()
     running = (1 if state == 'held' else 0) + len(in_use)
     waiting = None if processes is None else max(0, processes - running)

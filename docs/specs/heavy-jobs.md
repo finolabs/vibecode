@@ -99,11 +99,12 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   A light run checks the lower of `Light load` and `Load limit` instead of `Load limit` alone, and waits while a heavy job holds or waits for the lock or
   every light slot is taken; at the cap it exits 75 the same way, naming the gate that held it.
 - Light slots (mechanism, 2026-12-09; kernel locks only, so a killed process leaves nothing to clean up): a heavy run
-  holds a shared `flock` on a separate intent file from its first poll until it starts or gives up (retried each poll
-  until held), so every waiting heavy run is represented at once, then takes the main lock exclusively, so it waits
+  holds a shared `flock` on a separate intent file from its first poll until it starts or gives up (a try that
+  collides with a light admission is retried at once, in short pauses, until held or the wait cap ends), so every waiting heavy run is represented at once, then takes the main lock exclusively, so it waits
   for every shared holder. A light run takes the intent file exclusively without blocking and holds it across its
   whole admission (a shared `flock` on the main lock, then an exclusive one on one of `Light slots` slot files, all
-  non-blocking), then releases it: no light run is admitted while any heavy run waits, and a heavy run that arrives
+  non-blocking; a slot above a lowered `Light slots` that is still in use counts against the new limit), then
+  releases it: no light run is admitted while any heavy run waits, and a heavy run that arrives
   during a light admission registers right after it. Each lock and slot file is opened twice (owner decision,
   2026-12-10): a writable descriptor that writes the holder record and never takes a lock, and a separate read-only
   open file description (`O_RDONLY | O_NOFOLLOW`, the same safety checks, the same file) on which the wrapper takes
@@ -117,8 +118,11 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   descriptor: a light run whose slot records a live process group
   of a stopped wrapper takes another slot; a light run waits while the main lock records such a heavy group; and a
   heavy run waits while the main lock or any slot file records one; a slot file that exists but cannot be opened
-  read-only or read safely counts as such a record (fail closed), and a missing one is free. `status` counts a slot
-  whose kernel lock is free but whose record names a live group as in use, held by a stopped wrapper's live group.
+  read-only or read safely counts as such a record (fail closed), and so does a nonempty record that cannot be
+  decoded or validated (an interrupted publication), unless the complete `child` field it still shows names a group
+  that is gone; a missing or empty one is free, and publication writes the rest after a short write. `status` counts
+  a slot whose kernel lock is free but whose record names a live group as in use, held by a stopped wrapper's live
+  group, and reports a heavy job waiting only for a shared holder of the intent file, not for a light admission.
   One start instant, taken right before the launch, sets both the enforced maximum run time and the recorded start
   and deadline. The intent lock works
   without metrics consent; the queue tickets stay a metrics count only. When a slot or intent file's location is
@@ -129,7 +133,9 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   machine. It does not stop tampering by code that runs as the same user: such code can reopen the lock files by name
   and rewrite or empty a holder record, and `flock` is advisory, so the command can also release the lock it
   inherited. Keeping lock descriptors from the child is therefore not a protection, and the shared sandbox keeps its
-  scope of the eight named lock files.
+  scope of the eight named lock files. Accepted limit (owner decision, 2026-12-10): when a command starts a worker that
+  does not keep the inherited lock descriptors and the wrapper is killed before it writes the holder record, nothing
+  holds the lock or records that worker, so a later run can start beside it.
 - Detached work: `run` refuses a command that asks for detached work: `-d` or `--detach` as an option of `up` or `run`
   in any Compose spelling (`docker compose`, `docker-compose`) or of `docker run` and `docker container run`; exit 64
   with a fixed message that tells the caller to wrap a foreground script that starts, tests and tears down.

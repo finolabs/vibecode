@@ -955,11 +955,11 @@ class LightSlotTest(HeavyRunBase):
         self.addCleanup(os.close, waiter)
         real, calls = heavy.previous_group_running, []
 
-        def previous_group_running(fd):
+        def previous_group_running(fd, **options):
             if not calls:
                 heavy.announce_waiting(waiter)
             calls.append(fd)
-            return real(fd)
+            return real(fd, **options)
 
         def registered():
             probe = os.open(self.root / 'heavy-intent.lock', os.O_RDWR)
@@ -995,6 +995,80 @@ class LightSlotTest(HeavyRunBase):
         self.assertIn('heavy job waiting: yes', self.run_cli('status')[1])
         os.close(waiters[1])
         self.assertEqual(self.light()[0], 0)
+
+    def test_a_heavy_waiter_whose_registration_collides_retries_before_another_light_passes(self):
+        # Code B1 (round 2): the waiter tries while a light admission holds the intent lock exclusively; the next
+        # light admission must not get in between that admission's end and the waiter's next try.
+        import fcntl
+        admitting = self.take('heavy-intent.lock', fcntl.LOCK_EX)
+        waiter = os.open(self.root / 'heavy-intent.lock', os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, waiter)
+        pauses = []
+
+        def pause(seconds):
+            pauses.append(seconds)
+            if admitting in self.held:
+                self.drop(admitting)  # the first light admission ends
+
+        with mock.patch.object(heavy.time, 'sleep', pause):
+            heavy.announce_waiting(waiter, until=time.monotonic() + 60)
+        self.assertEqual(pauses, [heavy.REGISTER_PAUSE])  # retried at once, not after a poll
+        code, _, err = self.light()
+        self.assertEqual(code, 75)
+        self.assertTrue(err.startswith('no test ran: a heavy job is waiting for the lock'), err)
+
+    def test_a_slot_held_above_a_lowered_limit_counts_against_it(self):
+        # Code B10: slot 2 is still held from a higher limit; with the limit lowered to 1 a fresh light run waits.
+        import fcntl
+        config = self.root / 'host.md'
+        config.write_text('## Heavy jobs\n- Light slots: 1\n')
+        config.chmod(0o600)
+        second = self.take('light-2.lock', fcntl.LOCK_EX)
+        code, _, err = self.light()
+        self.assertEqual(code, 75)
+        self.assertTrue(err.startswith('no test ran: all 1 light slots are in use'), err)
+        self.drop(second)
+        self.assertEqual(self.light()[0], 0)
+
+    def test_a_nonempty_slot_record_that_cannot_be_validated_is_held(self):
+        # Code B3: an interrupted or short publication leaves a partial record; only an empty one is free, and a
+        # partial one is free only when the group its complete `child` field names is gone.
+        worker = subprocess.Popen(['sleep', '30'], start_new_session=True)
+        self.addCleanup(self.stop, worker)
+        gone = subprocess.Popen(['true'], start_new_session=True)
+        gone.wait()
+        slot = self.root / 'light-2.lock'
+        for raw, held in ((b'{"v":1,"pid":', True), (b'\xff\xfe', True), (b'{"v":1,"pid":1,"child":null,', True),
+                          (b'{"v":1,"pid":1,"child":%d,"sta' % worker.pid, True),
+                          (b'{"v":1,"pid":1,"child":%d,"sta' % gone.pid, False), (b'', False)):
+            with self.subTest(raw=raw):
+                slot.write_bytes(raw)
+                slot.chmod(0o600)
+                self.assertEqual(heavy.slot_busy(2), held)
+                self.classify = lambda argv: True
+                code, _, err = self.light()
+                self.classify = lambda argv: False
+                if held:
+                    self.assertEqual(code, 75)
+                    self.assertTrue(err.startswith('no test ran: a light run started by a stopped wrapper'), err)
+                else:
+                    self.assertEqual(code, 0, err)
+
+    def test_a_short_write_of_a_record_is_completed(self):
+        # Code B3: publication checks the written length and writes the rest.
+        fd = os.open(self.root / 'light-1.lock', os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, fd)
+        real, calls = os.pwrite, []
+
+        def short(handle, data, offset):
+            calls.append(len(data))
+            return real(handle, data[:5] if len(calls) == 1 else data, offset)
+
+        data = heavy.source('short', ['python3'], 60, child=4242, now=1000)
+        with mock.patch.object(heavy.os, 'pwrite', short):
+            heavy.record(fd, data)
+        self.assertGreater(len(calls), 1)
+        self.assertEqual(heavy.read_record(fd), data)
 
     def test_light_limits_come_from_the_host_config_and_bad_values_fall_back(self):
         config = self.root / 'host.md'
@@ -1116,13 +1190,22 @@ class LightSlotTest(HeavyRunBase):
         now = int(time.time())
         os.pwrite(slot, (json.dumps({'v': 1, 'pid': os.getpid(), 'child': None, 'started': now, 'deadline': now + 60,
                                      'label': 'beta', 'repo_name': 'demo', 'dispatch': 'd-1', 'exe': 'python3'}) + '\n').encode(), 0)
-        self.take('heavy-intent.lock', fcntl.LOCK_EX)
+        self.take('heavy-intent.lock', fcntl.LOCK_SH)  # heavy waiters hold the intent lock shared
         with mock.patch.object(heavy, 'process_age', return_value=0):
             text = self.run_cli('status')[1]
         self.assertIn('heavy lock: free\nlight slots: 1 of 3 in use\nlight slot 2:\n  label: beta\n', text)
         for part in ('repo: demo', 'dispatch: d-1', 'command: python3', 'heavy job waiting: yes'):
             self.assertIn(part, text)
         self.assertNotIn(str(self.home), text)
+
+    def test_status_does_not_report_a_light_admission_as_a_heavy_waiter(self):
+        # Code B11: a light admission holds the intent lock exclusively; only a shared holder is a heavy waiter.
+        import fcntl
+        holder = self.take('heavy-intent.lock', fcntl.LOCK_EX)
+        self.assertIn('heavy job waiting: no\n', self.run_cli('status')[1])
+        fcntl.flock(holder, fcntl.LOCK_UN)
+        fcntl.flock(holder, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        self.assertIn('heavy job waiting: yes\n', self.run_cli('status')[1])
 
     def test_status_counts_a_free_slot_whose_record_names_a_live_group(self):
         # Code B7: the wrapper died, its kernel lock is gone, but its group still runs; admission skips the slot.
