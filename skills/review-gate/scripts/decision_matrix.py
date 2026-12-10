@@ -486,6 +486,7 @@ class Entry:
         self.capped = None
         self.gateway = False
         self.listed = None  # the legacy line's own model, before the cell and the rules (`route_pick` survivors)
+        self.dispatcher = None  # the coordinator `answer` resolved this entry for
 
     @property
     def quota(self):
@@ -1891,11 +1892,20 @@ def step_entry(ctx, row, phase_step, member, level):
 
 
 def retry_answer(ctx, row, level, work_type, ui, origin_now, retry_from):
+    """The printed lines of `resolve --retry-from` (part D5), from `retry_result`."""
+    notes, entry, drops = retry_result(ctx, row, level, work_type, ui, origin_now, retry_from)
+    body = [format_entry(entry)] if entry else []
+    return notes + body + ([f"drop {i}: {r}" for i, r in dedupe_drops(drops)] if drops is not None else [])
+
+
+def retry_result(ctx, row, level, work_type, ui, origin_now, retry_from):
+    """(note lines, the next step's Entry or None, drops or None when no drop line prints) of `--retry-from`: the one
+    retry answer `resolve` prints and `ledger.py start --retry-from` accepts."""
     origin, step, install, model, effort = retry_from
     phase = step.split(".")[0] if re.fullmatch(r"(plan|run|check)\.c\d+\.m\d+\.e\d+", step) else None
     phases = {name: cands for name, cands, _ in configured_phases(ctx, row, level, work_type, ui)}
     if phase is None or phase not in phases:
-        return ["retry origin changed; restart"]
+        return ["retry origin changed; restart"], None, None
     steps = sequence(ctx, row, level, phase, phases[phase])
     lines = []
     position = None
@@ -1913,7 +1923,7 @@ def retry_answer(ctx, row, level, work_type, ui, origin_now, retry_from):
         remaining = steps[position + 1:]
         fresh = False
     if not remaining:
-        return lines + ["retry exhausted"]
+        return lines + ["retry exhausted"], None, None
     drops = []
     failed = steps[position] if position is not None else None
     firsts = first_explicits(phases[phase])
@@ -1935,8 +1945,8 @@ def retry_answer(ctx, row, level, work_type, ui, origin_now, retry_from):
                 cap = model_cap(family, failed[2], row in VOLUME)[0] if failed[3] in SCALE else failed[3]
                 if failed[3] == cap or failed[5] == "mechanical":
                     entry.capped = failed[5]
-            return lines + [format_entry(entry)] + [f"drop {i}: {r}" for i, r in dedupe_drops(drops)]
-    return lines + ["no eligible candidate"] + [f"drop {i}: {r}" for i, r in dedupe_drops(drops)]
+            return lines, entry, drops
+    return lines + ["no eligible candidate"], None, drops
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -2272,6 +2282,26 @@ def matrix_answer(ctx, row, level, work_type=None, ui=False):
             entries.append(entry)
         body.append((phase, entries, phase_drops))
     return body, drops if staged else install_order(ctx, dedupe_drops(drops))
+
+
+def answer(ctx, source, row, level, work_type=None, ui=False, retry_from=None):
+    """The one routing answer of a confirmed matrix or the default rows (states `matrix` and `none`, part G1): (every
+    runnable Entry in printed order, drops). Each entry carries its install, model, effort, phase, step (the resolver
+    step: the first answer's, or with `retry_from` the next step of part D5), committee seat and `dispatcher`, the
+    coordinator it was resolved for. `resolve` prints it, and `route_pick.pick`, `review_route.route` and
+    `ledger.py start` read it, so no consumer derives a tuple of its own."""
+    if row == "committee":
+        entries, drops = matrix_committee(ctx, level)
+    elif retry_from:
+        origin = origin_of(row, level, ui, work_type, ctx, source, D["version"])
+        _, entry, drops = retry_result(ctx, row, level or 1, work_type, ui, origin, retry_from)
+        entries, drops = [entry] if entry else [], list(drops or ())
+    else:
+        phases, drops = matrix_answer(ctx, row, level, work_type, ui)
+        entries = [entry for _, found, _ in phases for entry in found]
+    for entry in entries:
+        entry.dispatcher = ctx.coordinator
+    return entries, drops
 
 
 def configured_entries(ctx, source, row, level, work_type=None, ui=False):

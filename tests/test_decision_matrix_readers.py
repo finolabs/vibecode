@@ -83,13 +83,19 @@ def start_args(**changes):
     return argparse.Namespace(**values)
 
 
+def resolver_fields(args, pick_kind, runner):
+    """`ledger.resolver_fields` on the one snapshot its entry point (`pick_fields`) loads and passes down."""
+    text = dm.host_text()
+    return ledger.resolver_fields(args, pick_kind, runner, text, dm.load_source(text))
+
+
 class StartRank(unittest.TestCase):
     """`ledger.py start` records the row key, shape, resolver rank, quota and requested family (part G2)."""
 
     def fields(self, state, runner="codex", pick_kind="implement", **changes):
         text, data = STATES[state]
         with source(text, data):
-            return ledger.resolver_fields(start_args(**changes), pick_kind, runner)
+            return resolver_fields(start_args(**changes), pick_kind, runner)
 
     def test_each_source_state(self):
         expected = {"none": 0, "legacy": 2, "legacy-newer": 2, "invalid": 2, "unsupported": 2, "matrix": 2}
@@ -100,21 +106,21 @@ class StartRank(unittest.TestCase):
                                           "row": "implement.fix", "row_rank": rank})
                 self.assertEqual(model, "gpt-6.2-sol")
         with source(BARE, dict(matrix(), bogus=1)):  # invalid with no legacy section: no route, so no rank
-            fields, _ = ledger.resolver_fields(start_args(shape="fix"), "implement", "codex")
+            fields, _ = resolver_fields(start_args(shape="fix"), "implement", "codex")
         self.assertEqual(fields["row_rank"], 0)
 
     def test_one_changed_cell_moves_the_recorded_rank(self):
         data = matrix()
         data["rows"]["implement.fix"]["1-4"].reverse()
         with source(BARE, data):
-            fields, _ = ledger.resolver_fields(start_args(shape="fix"), "implement", "codex")
+            fields, _ = resolver_fields(start_args(shape="fix"), "implement", "codex")
         self.assertEqual(fields["row_rank"], 1)
 
     def test_an_ineligible_candidate_ranks_zero(self):
         data = matrix()
         data["rows"]["implement.fix"]["1-4"].insert(0, C("claude", "claude-fable-5-2", "medium"))  # below its floor
         with source(BARE, data):
-            fields, _ = ledger.resolver_fields(start_args(model="claude-fable-5-2", shape="fix"), "implement",
+            fields, _ = resolver_fields(start_args(model="claude-fable-5-2", shape="fix"), "implement",
                                                "claude")
         self.assertEqual(fields["row_rank"], 0)
 
@@ -141,17 +147,17 @@ class StartRank(unittest.TestCase):
         key = "gw-claudegw-" + hashlib.sha256(GATEWAY_ID.encode()).hexdigest()[:12]
         for model in (GATEWAY_ID, "claude-opus-5-5"):  # a catalog id served by a gateway is still opaque
             with self.subTest(model=model), source(BARE, with_gateway()):
-                fields, stored = ledger.resolver_fields(start_args(model=model, shape="fix"), "implement",
+                fields, stored = resolver_fields(start_args(model=model, shape="fix"), "implement",
                                                         "claudegw")
             self.assertEqual(stored, "gw-claudegw-" + hashlib.sha256(model.encode()).hexdigest()[:12])
             self.assertTrue(ledger.EVIDENCE_ID.fullmatch(stored))
             self.assertEqual((fields["family"], fields["gateway"]), ("unknown", True))
         self.assertTrue(key.startswith("gw-claudegw-"))
         with source(BARE, with_gateway()):
-            fields, _ = ledger.resolver_fields(start_args(model=GATEWAY_ID, shape="fix"), "implement", "claudegw")
+            fields, _ = resolver_fields(start_args(model=GATEWAY_ID, shape="fix"), "implement", "claudegw")
         self.assertEqual(fields["row_rank"], 1)
         with source(LEGACY, None), self.assertRaises(SystemExit):  # a slash is no model id off a gateway
-            ledger.resolver_fields(start_args(model=GATEWAY_ID), "implement", "claude")
+            resolver_fields(start_args(model=GATEWAY_ID), "implement", "claude")
 
 
 class FinishEvidence(unittest.TestCase):

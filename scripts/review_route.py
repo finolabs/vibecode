@@ -821,18 +821,25 @@ class Seat:
         self.drop = "below weekly floor" if state == "reserve" else None
 
 
-def matrix_runs(text, source, lines, kind, level, dispatcher=None, open_runs=dict):
-    """The installs a review of `kind` at `level` would run on in a confirmed matrix: the resolver's first answer for
-    `review.<kind>` (`resolve`, before the author rule, which `route` applies over the E8 fields), each a `Seat`."""
-    ctx = dm.Context(text, source.data, source.state, dispatcher, lines, open_runs)
-    phases, _ = dm.matrix_answer(ctx, f"review.{kind}", level)
+def matrix_runs(text, source, lines, kind, level, dispatcher=None, open_runs=dict, authors=None):
+    """The installs a review of `kind` at `level` would run on in a confirmed matrix or the default rows (states
+    `matrix` and `none`): the resolver's one answer for `review.<kind>` (`decision_matrix.answer`, what `resolve`
+    prints) for `dispatcher`, each a `Seat`. With `authors` the resolver applies the author rule of part E8 while it
+    selects among each family's runnable entries (so an entry of an author's model family never hides a later entry of
+    the same install or family), as the picker `ledger.py start` checks does; without them the seats are what each
+    family would run after the quota and reach filters, which the role-pin test reads (decision B21)."""
+    ctx = dm.Context(text, source.data, source.state, dispatcher, lines, open_runs,
+                     authors={family: None for family in authors} if authors else None)
+    entries, _ = dm.answer(ctx, source, f"review.{kind}", level)
     firsts = {}
-    for entry in candidates(text, source, kind, level):
-        if entry.pin == "explicit":
-            firsts.setdefault(entry.family, entry.tuple())
+    for _, cands, _ in dm.configured_phases(ctx, f"review.{kind}", level, None, False):
+        for cand in cands:
+            if cand.drop is None and cand.pin == "explicit":
+                for member in cand.members:
+                    entry = dm.entry_of(cand, member, "run", None, data=ctx.data)
+                    firsts.setdefault(entry.family, entry.tuple())
     return [Seat(entry, entry.family == entry.quota and firsts.get(entry.family) == entry.tuple(),
-                 dm.quota_of(lines, entry.install, entry.model))
-            for _, entries, _ in phases for entry in entries]
+                 dm.quota_of(lines, entry.install, entry.model)) for entry in entries]
 
 
 def review_states(text, lines, kind, level=None, current=None, configured=None, source=None):
@@ -870,10 +877,12 @@ def review_states(text, lines, kind, level=None, current=None, configured=None, 
     return states
 
 
-def effective_kind(text, lines, kind, authors, level=None, current=None, configured=None, source=None):
+def effective_kind(text, lines, kind, authors, level=None, current=None, configured=None, source=None,
+                   dispatcher=None, open_runs=dict):
     """The kind whose route a review of `kind` takes (routing-resolver.md decision 6): a ui or docs review goes to its
     role's owner when that family is present, none of `authors` and neither out nor reserve for that kind, else it is
-    routed as a code review. Routing and the merge check's fallback evidence both read this."""
+    routed as a code review. Routing and the merge check's fallback evidence both read this; `route` passes its
+    `dispatcher`, so the owner's seat is the one the dispatching coordinator can reach (code review B1 of PR 529)."""
     if kind not in ("ui", "docs"):
         return kind
     source = source_of(text, source)
@@ -885,7 +894,7 @@ def effective_kind(text, lines, kind, authors, level=None, current=None, configu
     if source.state == "matrix" and level is not None:
         # The owner reviews only through a runnable seat of its row whose model family is neither an author's nor
         # unknown (part E8), and not one held back by its weekly floor.
-        run = family_run(matrix_runs(text, source, lines, kind, level), owner)
+        run = family_run(matrix_runs(text, source, lines, kind, level, dispatcher, open_runs, authors), owner)
         if run is None or run.drop is not None or run.evidence in set(authors) | {"unknown"}:
             return "code"
     return kind
@@ -941,7 +950,7 @@ def one_run(code, security):
 
 
 def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), level=None, configured=None, ranks=None,
-          dispatcher=None, source=None, open_runs=dict):
+          dispatcher=None, source=None, open_runs=dict, answer=None):
     """Rows for each kind. `author` is one family or every author family (`author_families`). None of them reviews
     independently, except through the install that holds that review's own role with a pinned model ranking above the
     family's authors (`ranks` from `author_evidence`; docs/specs/higher-model-reviews.md part F): its row also names the
@@ -954,12 +963,21 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
     (decision B11). In a confirmed matrix a review role is its row: the row's first candidate at the level holds it
     at every level (decision B14), and for each author family only its first `pin=explicit` candidate of the row,
     when it is what that family would run at the level after the quota and reach filters, keeps a same-family review
-    with a higher model (decision B21, `CLAUDE.md` "Reviews")."""
+    with a higher model (decision B21, `CLAUDE.md` "Reviews"). With neither file nor section (state `none`) the
+    owner-marked review pins of the default rows (decision 37) are the role pins, and every other choice keeps the
+    legacy order. A family other than the authors' reviews through the resolver's answer with the author rule applied
+    while it selects among that family's entries (code review B3 of PR 529).
+
+    `answer`, a dict when given, receives what `ledger.py start` checks the dispatch against, so no caller derives it
+    again: `effective` ({kind: the kind whose route it took, for the same dispatcher})."""
     authors = {author} if isinstance(author, str) else set(author)
     if not authors or authors - set(ORDER):
         raise ValueError("unverified author")
     source = source_of(text, source)
     confirmed = source.state == "matrix"
+    # Part E7 state `none`: the default rows hold the owner-marked review pins (decision 37), read for the role-pin
+    # test only, so the deferred family order of the default rows is not activated (code review B7 of PR 529).
+    defaults = dm.Source("none", dm.default_data(text)) if source.state == "none" else None
     matrix = config.matrix_state(text, source)
     if matrix == "unset":
         raise ValueError("assignment matrix unset")
@@ -968,7 +986,8 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
         raise ValueError("no present family")
     posting = config.read_posting(text)
     holders = am.parse(text).roles if matrix == "valid" and not confirmed else {}
-    listed = {}
+    listed, independent, pinned = {}, {}, {}
+    effective = {}
 
     def runs(kind, at):
         if (kind, at) not in listed:
@@ -976,15 +995,35 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
                 else dm.legacy_runs(text, quota_lines, kind + "-review", at, dispatcher=dispatcher, configured=configured)
         return listed[kind, at]
 
+    def chosen(kind, at):
+        """The runs another family reviews through: in a confirmed matrix the resolver's answer with the author rule
+        applied at selection, else `runs`."""
+        if not confirmed:
+            return runs(kind, at)
+        if (kind, at) not in independent:
+            independent[kind, at] = matrix_runs(text, source, quota_lines, kind, at, dispatcher, open_runs, authors)
+        return independent[kind, at]
+
+    def seat(kind, at, family):
+        return family_run(runs(kind, at) if family in authors else chosen(kind, at), family)
+
+    def pin_runs(kind, at):
+        """The runs the role-pin test reads: the confirmed matrix's, or in state `none` the default rows'."""
+        if defaults is None:
+            return runs(kind, at)
+        if (kind, at) not in pinned:
+            pinned[kind, at] = matrix_runs(text, defaults, quota_lines, kind, at, dispatcher, open_runs)
+        return pinned[kind, at]
+
     def higher(kind):
-        """The run of this review role's own holder (in a confirmed matrix, of an author family's first explicit pin)
-        when it counts although its family wrote the change, else None."""
+        """The run of this review role's own holder (in a confirmed matrix or the default rows, of an author family's
+        first explicit pin) when it counts although its family wrote the change, else None."""
         if level is None:
             return None
-        if confirmed:
+        if confirmed or defaults is not None:
             # The role pin is tested after selection: the run each author family would get at this level.
-            found = [run for family in authors if (run := family_run(runs(kind, level), family))]
-            found.sort(key=runs(kind, level).index)
+            found = [run for family in authors if (run := family_run(pin_runs(kind, level), family))]
+            found.sort(key=pin_runs(kind, level).index)
             return next((run for run in found if run.drop is None and run.first and run.family in present
                          and higher_model(run.family, run.model, ranks)), None)
         run = next((run for run in runs(kind, level) if run.agent == holders.get(kind + "-review")), None)
@@ -996,7 +1035,9 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
         # routed as a code review (owner decision, 28/11/2026).
         # A docs review (docs/specs/review-kinds.md decision 5) works the same way with the docs-review role.
         if kind in ("ui", "docs"):
-            if effective_kind(text, quota_lines, kind, authors, level, configured=configured, source=source) == "code":
+            effective[kind] = effective_kind(text, quota_lines, kind, authors, level, configured=configured,
+                                             source=source, dispatcher=dispatcher, open_runs=open_runs)
+            if effective[kind] == "code":
                 return choose("code")
             return role_family(text, source, kind, level), "assigned"
         states = review_states(text, quota_lines, kind + "-review", level, configured=configured, source=source)
@@ -1010,7 +1051,7 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
             # A confirmed row is its own fallback order (decision B22): a family reviews only through a runnable seat
             # of the row, whose model family is neither an author's nor unknown (part E8), in the row's order, and a
             # seat held back by its weekly floor comes after every ordinary one.
-            found = runs(kind, level)
+            found = chosen(kind, level)
             seats = {f: run for f in other if (run := family_run(found, f)) is not None
                      and run.evidence not in authors | {"unknown"}}
             other = sorted(seats, key=lambda f: found.index(seats[f]))
@@ -1060,7 +1101,7 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
     if combined:
         # Without a level one run must do at every level, because a pin may hold at some of them only.
         family = picks["code"][0]
-        combined = all(one_run(family_run(runs("code", at), family), family_run(runs("security", at), family))
+        combined = all(one_run(seat("code", at, family), seat("security", at, family))
                        for at in ([level] if level else range(1, 6)))
     rows = []
     for kind in kinds:
@@ -1071,6 +1112,11 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
         # A higher-model review counts only for the model it names.
         form = FORMS[family]
         rows.append((family, form, reason) + ((run.agent, run.model, f"effort={run.effort}") if run else ()))
+        if answer is not None:
+            # A ui or docs review that stays with the authors runs as a code review (`effective_kind`).
+            route_kind = kind if kind not in ("ui", "docs") else "code" if picks[kind][1] == "same-family" \
+                else effective.get(kind, kind)
+            answer.setdefault("effective", {})[kind] = route_kind
     return rows
 
 
@@ -1426,6 +1472,12 @@ def main(argv=None):
         return show_rounds(args, kinds)
     try:
         text = routing_host_text()
+        # One resolver snapshot for the whole command (part E7): a rejected file with no usable legacy section is the
+        # resolver's own refusal line, never a generic error (code review B7 of PR 529).
+        source = dm.load_source(text)
+        if source.state in ("invalid", "unsupported") and not source.legacy:
+            print(source.note)
+            return 2
         lifted = set()
         if args.pr is not None:
             held, lifted = held_lines(args, kinds, text)
@@ -1438,7 +1490,7 @@ def main(argv=None):
         authors, ranks = author_evidence(Path.cwd(), base=args.base)
         rows = route(authors, text, quota_probe.status_lines(), lane=args.lane, kinds=args.kind, level=args.level,
                      configured=quota_probe.configured_labels(), ranks=ranks, dispatcher=args.coordinator,
-                     source=dm.load_source(text), open_runs=dm.ledger_counts)
+                     source=source, open_runs=dm.ledger_counts)
         # The continuation's scope applies only where a named checkpoint lifted a current stop or the cap (6.2).
         for kind, row in zip(kinds, rows):
             scope = f"-scope={args.owner_scope}" if args.owner_scope and kind in lifted else ""

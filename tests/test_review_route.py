@@ -560,6 +560,65 @@ class HigherModelRouteTest(unittest.TestCase):
         rows = self.pick(text, author="codex", ranks=terra, level=4, kinds=("code",), source=confirmed)
         self.assertEqual(rows[0][:3], ("claude", "agent", "assigned"))
 
+    def test_state_none_keeps_the_owner_marked_codex_pin(self):
+        # Code review B7 of PR 529: with neither file nor section the default rows still hold decision 37's pin, and
+        # every other choice keeps the legacy order (the default rows' family order stays deferred).
+        text = host()
+        none = route.dm.source_state(text, None)
+        self.assertEqual(none.state, "none")
+        sol = {"codex": (route.model_rank("codex", "gpt-6.2-sol"), True)}
+        row = ("codex", "headless", "assigned-higher-model", "codex", "gpt-6.2-astra", "effort=medium")
+        for kind in ("code", "security"):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.pick(text, author="codex", ranks=sol, level=5, kinds=(kind,), source=none),
+                                 [row])
+        terra = {"codex": (route.model_rank("codex", "gpt-6.1-terra"), True)}
+        rows = self.pick(text, author="codex", ranks=terra, level=4, kinds=("code",), source=none)
+        self.assertEqual(rows[0][:3], ("claude", "agent", "capability"))
+        # A Codex reading out of quota leaves the pin unusable.
+        out = [self.quota("codex", "default", 0, pool="week-all")]
+        rows = self.pick(text, out, author="codex", ranks=sol, level=5, kinds=("code",), source=none)
+        self.assertNotEqual(rows[0][0], "codex")
+
+    @staticmethod
+    def confirmed(text, rows):
+        from datetime import date
+        data = {"schema": 1, "consent": "2026-12-07", "source": {"legacy_digest": None, "converted": None},
+                "installs": {name: {"levels": [1, 5]} for name in ("claude", "codex", "antigravity")}, "rows": rows}
+        source = route.dm.source_state(text, json.dumps(data).encode(), date(2026, 12, 9))
+        assert source.state == "matrix", source.note
+        return source
+
+    def test_an_author_model_entry_never_hides_a_later_entry_of_its_install(self):
+        # Code review B3 of PR 529: the author rule applies while the resolver selects among the family's entries, so
+        # the Gemini candidate of the Antigravity install reviews a Claude change though a Claude-model candidate of
+        # the same install comes first.
+        def C(install, model, effort="medium"):
+            return {"install": install, "model": model, "effort": effort}
+        source = self.confirmed(host(), {"review.code": {"1-5": [
+            C("antigravity", "claude-opus-5-5"), C("antigravity", "gemini-4-carbon"), C("codex", "gpt-6.2-sol")]}})
+        self.assertEqual(self.pick(host(), author="claude", level=3, kinds=("code",), source=source),
+                         [("antigravity", "headless", "assigned")])
+
+    def test_a_docs_review_follows_the_dispatching_coordinator(self):
+        # Code review B1 of PR 529: the docs owner is checked from the coordinator that dispatches, not the one the
+        # host config records; Codex cannot reach Antigravity here, so its docs review takes the code route.
+        from tests.decision_matrix_fixture import machine
+        text = machine() + ("## Coordinators and reach\n\n| Coordinator | Claude Code | Codex | Antigravity | ZCode |\n"
+                            "| --- | --- | --- | --- | --- |\n| Claude Code | — | yes | yes | yes |\n"
+                            "| Codex | yes | — | no: blocked | yes |\n| Antigravity | yes | yes | — | yes |\n\n")
+        source = self.confirmed(text, {"review.docs": {"1-5": [
+            {"install": "antigravity", "model": "gemini-4-carbon", "effort": "medium"},
+            {"install": "codex", "model": "gpt-6.2-sol", "effort": "medium"}]}})
+        answer = {}
+        rows = self.pick(text, author="claude", level=3, kinds=("docs",), source=source, answer=answer)
+        self.assertEqual((rows, answer["effective"]), ([("antigravity", "headless", "assigned")], {"docs": "docs"}))
+        answer = {}
+        rows = self.pick(text, author="claude", level=3, kinds=("docs",), source=source, dispatcher="codex",
+                         answer=answer)
+        self.assertEqual(answer["effective"], {"docs": "code"})
+        self.assertNotEqual(rows[0][0], "antigravity")
+
     def test_every_missing_condition_goes_to_another_family(self):
         reach = ("\n## Coordinators and reach\n\n| Coordinator | Claude Code | Codex | Antigravity |\n| --- | --- | --- | --- |\n"
                  "| Codex | no | — | yes |\n\n")
@@ -1397,6 +1456,19 @@ class LocalEvidenceTest(unittest.TestCase):
         with mock.patch.object(route.Path, "cwd", return_value=self.checkout), contextlib.redirect_stdout(io.StringIO()), \
              contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             route.main(["--base", self.first, "--level", "9"])
+
+    def test_main_prints_the_resolvers_refusal_for_a_rejected_file_without_a_section(self):
+        # Code review B7 of PR 529: part E7's no-route line, not a generic error, and nothing is routed.
+        dr.write_data("host.md", host().encode())
+        dr.write_data("decision-matrix.json", b'{"schema": 1, "bogus": 1}')
+        output, error = io.StringIO(), io.StringIO()
+        with mock.patch.object(route.Path, "cwd", return_value=self.checkout), contextlib.redirect_stdout(output), \
+                contextlib.redirect_stderr(error):
+            self.assertEqual(route.main(["--base", self.first, "--level", "3"]), 2)
+        lines = output.getvalue().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn("no route", lines[0])
+        self.assertEqual(error.getvalue(), "")
 
     def test_kind_list_and_scope_on_a_higher_model_row(self):
         dr.write_data("host.md", host().encode())
