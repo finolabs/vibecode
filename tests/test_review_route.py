@@ -56,13 +56,14 @@ def marker(cid, head, verdict="REWORK", kind="code", reviewer="claude model=clau
 
 
 def review_dispatch(head, comments, agent="claude", model="claude-opus-5-5", ident="r1", outcome="accepted",
-                    actual="requested", exception=None):
+                    actual="requested", exception=None, kinds=None):
     """An accepted review dispatch at `head` that recorded `comments` (`ledger.py finish --review-url`); the run
     reported `actual` (the requested model by default, None for no report); `exception` is the owner exception its
     start recorded (`ledger.py start --exception`)."""
     actual = model if actual == "requested" else actual
     return records({"event": "start", "id": ident, "kind": "review", "agent": agent, "model": model,
-                    **({"exception": exception} if exception is not None else {})},
+                    **({"exception": exception} if exception is not None else {}),
+                    **({"review_kinds": kinds} if kinds is not None else {})},
                    {"event": "finish", "id": ident, "outcome": outcome, "reviewed_head": head, "review_posted": True,
                     "review_comments": list(comments), **({"actual_model": actual} if actual else {})})
 
@@ -1211,6 +1212,12 @@ class LocalEvidenceTest(unittest.TestCase):
         self.assertTrue(pr_.routed_for(None, "security"))
         self.assertFalse(pr_.routed_for(frozenset({"code"}), "docs"))  # code review B1 of PR 552: the literal kind
         self.assertEqual(pr_.routed_kinds({"review_kinds": None, "pick_query": {"review_kind": "code"}}), frozenset())
+        # Code review B3 / security review B3 of PR 552: stored elements are literal kinds, never CLI syntax.
+        for listed in (["both"], ["code,security"], ["code", "code"], ["ui", "code"], ["code", 1], ["Code"]):
+            with self.subTest(listed=listed):
+                self.assertEqual(pr_.routed_kinds({"review_kinds": listed}), frozenset())
+        self.assertEqual(pr_.routed_kinds({"review_kinds": ["ui"]}), frozenset({"ui"}))
+        self.assertEqual(pr_.routed_kinds({"pick_query": {"review_kind": "both"}}), frozenset({"code", "security"}))
         self.assertFalse(pr_.routed_for(frozenset({"docs"}), "code"))
         self.assertFalse(pr_.routed_for(frozenset(), "code"))
 
@@ -1929,6 +1936,15 @@ class ReviewRoundsTest(unittest.TestCase):
         # A later APPROVE that rules the open ids is the latest marker, and its tie qualifies it.
         approve = marker(101, self.h0, verdict="APPROVE", rulings=["102#B1"], created="2026-12-01T03:00:00Z")
         self.assertEqual(self.view([marker(102, self.h0), approve], h1)["scope"], "narrowed")
+
+    def test_a_docs_baseline_checks_the_literal_kind_of_the_marker_it_selects(self):
+        # Code review B1 of PR 552 round 2: a code marker that decides the docs round qualifies only from a dispatch
+        # routed for code; a docs-only dispatch never makes it a docs baseline.
+        h1 = self.amend()
+        for kinds, scope in ((["docs"], "whole:no-baseline"), (["code"], "narrowed"), (["code", "docs"], "narrowed")):
+            with self.subTest(kinds=kinds):
+                view = self.view([marker(101, self.h0)], h1, ledger=self.ledger(kinds=kinds), kind="docs")
+                self.assertEqual(view["scope"], scope)
 
     def test_a_retry_at_an_earlier_reviewed_head_keeps_its_round(self):
         # Code review B1 of PR 530: back at the first reviewed head after another, the head keeps round 1 and the later

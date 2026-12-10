@@ -1478,7 +1478,7 @@ def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True)
             routed = dispatch_kinds(reviews[(marker["cid"], family)][1], ledger)
         except (ValueError, KeyError, TypeError, AttributeError):
             raise Whole("no-ledger") from None
-        if not review_pr.routed_for(routed, kind):
+        if not review_pr.routed_for(routed, marker["kind"]):  # the selected report's own kind
             raise Whole("no-baseline")
         base, diff = record_d(checkout, h0, h1, tip, fetch)
         try:

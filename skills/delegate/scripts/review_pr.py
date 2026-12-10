@@ -232,12 +232,12 @@ def routed_kinds(start):
         except ValueError:
             return frozenset()
     listed = start["review_kinds"]  # present: anything but a well-formed list fails closed
-    if not isinstance(listed, list) or not listed or any(not isinstance(kind, str) for kind in listed):
+    # Each stored element is one literal kind: the `both` alias and comma lists are CLI and `pick_query` syntax only.
+    if (not isinstance(listed, list) or not listed or len(set(map(repr, listed))) != len(listed)
+            or any(kind not in ("code", "security", "docs", "ui") for kind in listed)
+            or ("ui" in listed and len(listed) > 1)):
         return frozenset()
-    try:
-        return frozenset(review_kinds(",".join(listed)))
-    except ValueError:
-        return frozenset()
+    return frozenset(listed)
 
 
 def routed_for(routed, kind):
