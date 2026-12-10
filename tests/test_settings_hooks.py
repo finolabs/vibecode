@@ -7,7 +7,7 @@ import stat
 import subprocess
 import sys
 
-from tests.settings_e2a_fixture import E2aRoot, LEGACY_ON, MARKER, OFF, ON, REPO, document
+from tests.settings_e2a_fixture import E2aRoot, LEGACY_ON, MARKER as E2A_MARKER, OFF as E2A_OFF, ON as E2A_ON, REPO, document
 
 from compact_nudge import MESSAGE, THRESHOLD
 from compact_stop_hook import STOP
@@ -16,7 +16,7 @@ from heavy_gate_hook import MESSAGE as HEAVY_DENIAL
 
 # Launch the actual entry point with only a synthetic account and the existing test injection.
 # The fault targets the data root, never a host's own settings.json or a project's settings.
-BOOT = """
+E2A_BOOT = """
 import os, runpy, sys, unittest
 from pathlib import Path
 
@@ -91,7 +91,7 @@ class SettingsHooksE2a(E2aRoot):
         if fault == "swapped":
             self.place(fault)
         result = subprocess.run(
-            [sys.executable, "-I", "-c", BOOT, str(REPO), str(self.home), fault,
+            [sys.executable, "-I", "-c", E2A_BOOT, str(REPO), str(self.home), fault,
              str(REPO / "scripts" / (name + ".py")), *args],
             cwd=self.repository, env={"HOME": str(self.home), "CLAUDE_PLUGIN_ROOT": str(REPO)},
             input=json.dumps(payload), capture_output=True, text=True, timeout=BOUNDS[name],
@@ -101,7 +101,7 @@ class SettingsHooksE2a(E2aRoot):
 
     def place(self, fault):
         self.path.unlink(missing_ok=True)
-        raw = document(**ON)
+        raw = document(**E2A_ON)
         if fault == "missing":
             return
         if fault == "symlink":
@@ -111,13 +111,13 @@ class SettingsHooksE2a(E2aRoot):
             self.path.symlink_to(target)
             return
         if fault == "legacy":
-            raw = document(**OFF)
+            raw = document(**E2A_OFF)
         elif fault == "oversized":
             raw = b" " * (256 * 1024 + 1)
         elif fault == "invalid":
             raw = b"{"
         elif fault == "invalid-bands":
-            raw["compaction_stop"] = {**ON["compaction_stop"], "nudge_bands": [95, 85]}
+            raw["compaction_stop"] = {**E2A_ON["compaction_stop"], "nudge_bands": [95, 85]}
         elif fault == "unsupported":
             raw["schema"] = 2
         elif fault == "absent-area":
@@ -171,7 +171,7 @@ class SettingsHooksE2a(E2aRoot):
         self.nudge_mark.unlink()  # Start each fault at the first nudge band, not a previous mark.
 
     def test_e2a_hooks_keep_bounds_and_write_rules_for_refused_files(self):
-        self.host(MARKER + LEGACY_ON)
+        self.host(E2A_MARKER + LEGACY_ON)
         before = self.host_path.read_bytes()
         for fault in FAULTS:
             with self.subTest(fault=fault):
@@ -183,17 +183,171 @@ class SettingsHooksE2a(E2aRoot):
                     self.assertFalse((self.root / "replacement.json").exists())
 
     def test_e2a_hooks_use_valid_settings_only_through_test_injection(self):
-        self.host(MARKER)
+        self.host(E2A_MARKER)
         self.place("valid")
         before = self.path.read_bytes()
         self.assert_answers("valid", on=True)
         self.assertEqual(self.path.read_bytes(), before)
-        self.assertEqual(self.host_path.read_text(), MARKER)
+        self.assertEqual(self.host_path.read_text(), E2A_MARKER)
 
     def test_e2a_legacy_only_hooks_ignore_valid_file_without_opening_it(self):
-        self.host(MARKER + LEGACY_ON)
+        self.host(E2A_MARKER + LEGACY_ON)
         self.place("legacy")
         before = self.path.read_bytes()
         self.assert_answers("legacy", on=True)
         self.assertEqual(self.path.read_bytes(), before)
-        self.assertEqual(self.host_path.read_text(), MARKER + LEGACY_ON)
+        self.assertEqual(self.host_path.read_text(), E2A_MARKER + LEGACY_ON)
+
+
+"""E2b hook answers, marks and alarm bounds (settings-file.md parts 6.3 and 8.3 item 6)."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+from tests.test_settings_states import HEADER, HOST_ON, MARKER, ON, ROOT
+
+SESSION = "36eef0d5-0bbb-426d-9132-6464cb041f1f"
+MARK = hashlib.sha256(SESSION.encode()).hexdigest()[:16]
+AFK_LEASE_VALUES = {"Hosts": "Claude Code, Codex", "Lease hours": 3, "Quota floor percent": 25,
+                    "Third-party instructions": "open", "Default branch": "open", "Excerpts leave the machine": "yes"}
+AFK_DECISION = "The user is away under an afk lease:"
+
+BOOT = """
+import os, runpy, signal, sys, time, unittest
+from pathlib import Path
+repo, home, path, case, kind, cap = sys.argv[1:]
+sys.dont_write_bytecode = True
+sys.path.insert(0, repo)
+sys.path.insert(0, str(Path(repo) / 'scripts'))
+from tests.data_root_fixture import account
+account(unittest.TestCase(), home)
+import settings
+settings._TEST_JSON_PATH = case != 'legacy'
+root = Path(home) / '.finolabs/vibecode'
+mark = root / 'state/afk-stop' / MARK
+limit = root / 'state/quota/limits.json'
+opened = []
+real_open = os.open
+
+def open_settings(name, *args, **kwargs):
+    if name == 'settings.json':
+        opened.append(True)
+        assert mark.exists() == (kind == 'afk'), 'wrong afk mark order'
+        assert not limit.exists(), 'quota mark preceded the settings read'
+        if case == 'unreadable':
+            raise PermissionError('synthetic unreadable settings file')
+        if case == 'swap':
+            os.replace(root / 'replacement.json', root / 'settings.json')
+    return real_open(name, *args, **kwargs)
+
+alarms = []
+real_alarm = signal.alarm
+def alarm(seconds):
+    alarms.append(seconds)
+    return real_alarm(seconds)
+
+signal.alarm = alarm
+os.open = open_settings
+start = time.monotonic()
+try:
+    runpy.run_path(path, run_name='__main__')
+except SystemExit as done:
+    assert done.code == 0, done.code
+assert time.monotonic() - start < int(cap), 'hook exceeded its existing time bound'
+assert alarms == [int(cap), 0], alarms
+assert opened == ([] if case == 'legacy' else [True]), opened
+"""
+
+
+class E2bHookBounds(unittest.TestCase):
+    def fixture(self, root, case):
+        for relative in ("state/autopilot", "state/quota"):
+            folder = root / relative
+            folder.mkdir(parents=True, mode=0o700)
+            folder.parent.chmod(0o700)
+        root.parent.chmod(0o700)
+        root.chmod(0o700)
+        self.write(root / "host.md", MARKER + HOST_ON)
+        start = time.time() - 60
+        digest = hashlib.sha256(json.dumps(AFK_LEASE_VALUES, sort_keys=True, separators=(",", ":")).encode())
+        self.write(root / "state/autopilot/lease.json",
+                   json.dumps({"id": "1" * 32, "start": start, "expiry": start + 3600, "settings_hash": digest.hexdigest()}))
+        file = root / "settings.json"
+        valid = json.dumps({**HEADER, **ON})
+        if case == "missing":
+            return
+        if case == "symlink":
+            self.write(root / "target.json", valid)
+            file.symlink_to(root / "target.json")
+            return
+        if case == "legacy":
+            valid = json.dumps(HEADER)  # a contradictory, valid file must remain unopened
+        elif case == "oversized":
+            valid += " " * (256 * 1024)
+        elif case == "invalid":
+            valid = "{"
+        mode = {"0644": 0o644, "0640": 0o640}.get(case, 0o600)
+        self.write(file, valid, mode)
+        if case == "swap":
+            self.write(root / "replacement.json", valid, 0o644)
+
+    def write(self, path, value, mode=0o600):
+        path.write_text(value)
+        path.chmod(mode)
+
+    def hooks(self, kind, script, cap, payload):
+        for case in ("valid", "legacy", "missing", "unreadable", "symlink", "0644", "0640",
+                     "swap", "oversized", "invalid"):
+            with self.subTest(hook=kind, case=case), tempfile.TemporaryDirectory() as tmp:
+                home = Path(tmp).resolve() / "home"
+                root = home / ".finolabs/vibecode"
+                self.fixture(root, case)
+                good = case in ("valid", "legacy")
+                before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+                if case == "swap":
+                    before[Path("settings.json")] = before.pop(Path("replacement.json"))
+                boot = f"MARK = {MARK!r}\n" + BOOT
+                result = subprocess.run([sys.executable, "-I", "-c", boot, str(ROOT), str(home),
+                                         str(ROOT / "scripts" / script), case, kind, str(cap)],
+                                        input=json.dumps(payload), env={"PATH": os.defpath},
+                                        capture_output=True, text=True, timeout=cap + 3)
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+                limit = root / "state/quota/limits.json"
+                mark = root / "state/afk-stop" / MARK
+                if kind == "quota":
+                    self.assertEqual(result.stdout, "")
+                    self.assertFalse(mark.exists())
+                    self.assertEqual(limit.exists(), good)
+                    if good:
+                        value = json.loads(limit.read_text())
+                        self.assertEqual(set(value), {"claude"})
+                        self.assertRegex(value["claude"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{6})?Z$")
+                        self.assertEqual(limit.stat().st_mode & 0o777, 0o600)
+                else:
+                    self.assertFalse(limit.exists())
+                    self.assertTrue(mark.exists())
+                    self.assertEqual(mark.stat().st_mode & 0o777, 0o600)
+                    self.assertEqual([p.name for p in mark.parent.iterdir()], [MARK])
+                    self.assertRegex(mark.read_text(), r"^\d+\.\d{3}$")
+                    if good:
+                        result = json.loads(result.stdout)
+                        self.assertEqual(set(result), {"decision", "reason"})
+                        self.assertEqual(result["decision"], "block")
+                        self.assertTrue(result["reason"].startswith(AFK_DECISION))
+                    else:
+                        self.assertEqual(result.stdout, "")
+                after = {p.relative_to(root): p.read_bytes() for p in root.rglob("*")
+                         if p.is_file() and p not in (limit, mark)}
+                self.assertEqual(after, before)
+
+    def test_e2b_quota_hook_preserves_alarm_and_only_marks_when_enabled(self):
+        self.hooks("quota", "quota_limit_hook.py", 2, {"error": "rate_limit"})
+
+    def test_e2b_afk_hook_preserves_alarm_and_marks_before_settings_read(self):
+        self.hooks("afk", "afk_stop_hook.py", 3, {"hook_event_name": "Stop", "session_id": SESSION})

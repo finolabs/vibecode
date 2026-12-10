@@ -1171,6 +1171,24 @@ class QuotaTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"FNL_QUOTA_PROBE": "off"}):
             self.assertEqual(qp.weekly_floors(), {})
 
+    def test_settings_state_keeps_the_inventory_executable_and_floor_views(self):
+        settings = qp.machine_settings
+        self.configure({"agy": self.fake("agy")})
+        host = self.root / "host.md"
+        host.write_bytes(host.read_bytes().rstrip() + b"\n- Weekly floor: agy/default=20\n")
+        legacy = (qp.config(), qp.canonical_config(inventory=True), qp.canonical_config(strict=True),
+                  qp.weekly_floors())
+        self.assertEqual(legacy[1], {"agy": {"configs": {"default": None}}})
+        self.assertEqual(legacy[3], {"agy/default": 20})
+        stored, text = settings.build_conversion(host.read_bytes(), settings.datetime.date(2026, 12, 8))
+        host.write_bytes(text)
+        path = self.root / "settings.json"
+        path.write_bytes(stored)
+        path.chmod(0o600)
+        with mock.patch.object(settings, "_TEST_JSON_PATH", True):
+            self.assertEqual((qp.config(), qp.canonical_config(inventory=True), qp.canonical_config(strict=True),
+                              qp.weekly_floors()), legacy)
+
     def test_weekly_floor_refuses_unknown_installs_and_out_of_range_values(self):
         setup = self.setup_module()
         self.fake("agy")

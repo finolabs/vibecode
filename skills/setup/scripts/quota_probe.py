@@ -31,6 +31,7 @@ from zoneinfo import ZoneInfo
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data_root as dr
+import settings as machine_settings
 
 LIMIT = 65536
 TIMEOUT = 30
@@ -228,112 +229,17 @@ def parse(agent, raw, measured=None):
 
 
 def section(text):
-    """Unique real heading only; examples in fenced blocks cannot opt in."""
-    lines, fence = [], None
-    for line in text.splitlines():
-        match = re.match(r"^\s*(`{3,}|~{3,})", line)
-        if match:
-            token = match[1]
-            if fence is None:
-                fence = token
-            elif token[0] == fence[0] and len(token) >= len(fence):
-                fence = None
-            continue
-        if fence is None:
-            lines.append(line)
-    parts = re.split(r"^## (.+?)\s*$", "\n".join(lines), flags=re.M)
-    found = [parts[i + 1] for i in range(1, len(parts), 2) if parts[i] == "Quota probe"]
-    if len(found) != 1:
-        return ""
-    return found[0]
+    """Legacy section of supplied Markdown, also used when preparing a host.md write."""
+    return machine_settings.quota_section(text)
 
 
-def config():
-    if os.environ.get("FNL_QUOTA_PROBE", "").lower() == "off":
-        return {}
-    return canonical_config()
+def config(snap=None):
+    return machine_settings.quota_config(snap)
 
 
-def canonical_config(*, inventory=False, strict=False):
-    """Read recorded installs for display; this alone never authorizes execution.
-
-    With `inventory`, every agent the config lists appears with its installs, even one whose executable still needs a
-    confirmation (the installs routing and the merge check expect; routing-resolver.md decision 4), so an incomplete
-    enabled config is never taken for an absent family. With `strict`, a config that cannot be read raises
-    ValueError instead of reading as none; a missing file is still no config."""
-    try:
-        text = dr.read_data("host.md").decode()
-        if strict and len(re.findall(r"^## Quota probe\s*$", text, re.M)) > 1:
-            raise ValueError("duplicate quota section")
-        # Preserve non-CR/LF separators while locating the section so they
-        # cannot disappear before configuration values are validated.
-        guarded = text.translate(str.maketrans({char: "\0" for char in "\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"}))
-        if "\0" in section(guarded):
-            raise ValueError("line break in quota config")
-        body = section(text)
-        values, folders, homes = {}, {}, {}
-        for line in body.splitlines():
-            if not line.strip():
-                continue
-            match = re.fullmatch(r"- ([A-Za-z ]+): (.+)", line)
-            if not match:
-                raise ValueError("config")
-            key, value = match.groups()
-            if key in ("Claude config", "Codex home"):
-                target = folders if key == "Claude config" else homes
-                label, path = value.split(": ", 1)
-                if not LABEL.fullmatch(label) or label in target:
-                    raise ValueError("label")
-                target[label] = path
-            elif key in values:
-                raise ValueError("duplicate")
-            else:
-                values[key] = value
-        if values.get("Quota probe") != "on":
-            return {}
-        datetime.strptime(values["Date"], "%Y-%m-%d")
-        agents = values["Agents"].split(", ")
-        if not agents or len(set(agents)) != len(agents) or set(agents) - SOURCES.keys():
-            raise ValueError("agents")
-        allowed = {"Quota probe", "Date", "Agents", "Weekly floor"} | {f"{kind} {a}" for a in agents for kind in ("Executable", "Resolved", "Resolved digest", "Interpreter")}
-        if (set(values) - allowed or ("claude" in agents and not 1 <= len(folders) <= MAX_INSTALLS)
-                or (folders and "claude" not in agents) or len(homes) > MAX_INSTALLS or (homes and "codex" not in agents)):
-            raise ValueError("config")
-        if len(set(folders.values())) != len(folders) or len(set(homes.values())) != len(homes):
-            raise ValueError("duplicate folder")
-        # One key per Codex install (owner decision, 01/12/2026; codex-installs.md): `default` names exactly
-        # `~/.codex`, and only it. A section without Codex home lines keeps the default home alone.
-        if homes and homes.get("default") != str(dr.account_home() / ".codex"):
-            raise ValueError("codex default home")
-        if "Weekly floor" in values:
-            parse_floors(values["Weekly floor"], agents, folders, homes)
-        installs = {"claude": folders, "codex": homes or {"default": None}}
-        result = {}
-        for agent in agents:
-            if inventory:
-                result[agent] = {"configs": installs.get(agent, {"default": None})}
-                continue
-            if "Resolved " + agent not in values:
-                continue  # Legacy records need a new preview and confirmation.
-            resolved = values["Resolved " + agent]
-            confirmed = values.get("Resolved digest " + agent, "")
-            if confirmed != hashlib.sha256(resolved.encode()).hexdigest():
-                continue  # Missing or changed confirmation requires a new preview.
-            executable = values["Executable " + agent]
-            interpreter = values.get("Interpreter " + agent)
-            for path in [executable, *([interpreter] if interpreter else [])]:
-                if not Path(path).is_absolute():
-                    raise ValueError("absolute executable")
-            result[agent] = {"executable": executable, "interpreter": interpreter,
-                             "configs": installs.get(agent, {"default": None})}
-            result[agent]["resolved"] = values["Resolved " + agent]
-        return result
-    except FileNotFoundError:
-        return {}
-    except (OSError, ValueError, KeyError, UnicodeError) as error:
-        if strict:
-            raise ValueError("quota config invalid") from error
-        return {}
+def canonical_config(*, inventory=False, strict=False, snap=None):
+    """Confirmed executables by default, or all recorded installs for routing and display."""
+    return machine_settings.quota_probe(snap, inventory=inventory, strict=strict)
 
 
 FLOOR = re.compile(r"(claude|codex|agy)/([A-Za-z0-9_-]{1,32})=([0-9]{1,2})")
@@ -357,24 +263,8 @@ def parse_floors(value, agents, folders, homes=None):
     return floors
 
 
-def weekly_floors():
-    """The recorded weekly floors while the probe is on, else {}; an invalid section turns the probe off (and these)."""
-    try:
-        if not config():
-            return {}
-        values = {}
-        for line in section(dr.read_data("host.md").decode()).splitlines():
-            if line.startswith("- Weekly floor: "):
-                values["Weekly floor"] = line[len("- Weekly floor: "):]
-        if "Weekly floor" not in values:
-            return {}
-        recorded = canonical_config()
-        agents = list(recorded)
-        folders = recorded.get("claude", {}).get("configs", {})
-        homes = recorded.get("codex", {}).get("configs", {})
-        return parse_floors(values["Weekly floor"], agents, folders, homes)
-    except (OSError, ValueError, KeyError, UnicodeError):
-        return {}
+def weekly_floors(snap=None, *, environment=True):
+    return machine_settings.weekly_floors(snap, environment=environment)
 
 
 def in_homebrew(path):
@@ -1299,15 +1189,17 @@ def live_out(evidence, family, pool=None, installs=()):
     return True
 
 
-def configured_labels(strict=False):
+def configured_labels(strict=False, *, snap=None):
     """{family: labels} of the installs the canonical quota config records, for `quota_state`'s `configured`.
 
     One snapshot lists every agent the config records, confirmed or not, for routing and the merge check alike; a
     family the config does not record reads its installs from the status lines. With `strict` (the merge check's
     fallback evidence) a config that cannot be read raises ValueError, so a broken config is never taken for a
     missing one."""
+    entries = (canonical_config(inventory=True, strict=strict) if snap is None else
+               canonical_config(inventory=True, strict=strict, snap=snap))
     return {("antigravity" if agent == "agy" else agent): set(entry["configs"])
-            for agent, entry in canonical_config(inventory=True, strict=strict).items()}
+            for agent, entry in entries.items()}
 
 
 def exact_percent(fraction):
@@ -1325,7 +1217,7 @@ def percent_text(fraction):
     return f"{tenths // 10}%" if tenths % 10 == 0 else f"{tenths // 10}.{tenths % 10}%"
 
 
-def status_lines(strict=False):
+def status_lines(strict=False, *, snap=None, environment=True):
     """The status lines every quota consumer reads. `strict` (the merge check's fallback evidence) raises ValueError
     on unreadable or malformed state, so it never reads as no reading; a missing state folder is still no reading."""
     try:
@@ -1346,7 +1238,7 @@ def status_lines(strict=False):
             end = limited_until(agent, marked, cache, now(), backoffs)
             if end:
                 lines.append(f"Quota {agent}: rate-limit marker {marked}; out of quota until {stamp(end)} (advisory)")
-        floors = weekly_floors()
+        floors = weekly_floors() if snap is None and environment else weekly_floors(snap, environment=environment)
         for agent, labels in cache.items():
             for label, entry in labels.items():
                 current = now()
@@ -1365,6 +1257,28 @@ def status_lines(strict=False):
         if strict:
             raise ValueError("quota state unreadable") from error
         return ["Quota: unverified (no reading)."]
+
+
+def routing_evidence(*, environment=True):
+    """Return (status lines, configured labels) from one quota binding, or discard the lines.
+
+    E4 can pass the pair to routing instead of loading status and labels independently. Bracket the
+    state read with settings loads: a rebind can publish while a consumer already holds old cache bytes.
+    Matrix routing uses environment=False, keeping its canonical floor view.
+    """
+    before = machine_settings.load(canonical_only=True)
+    lines = status_lines(snap=before, environment=environment)
+    after = machine_settings.load(canonical_only=True)
+
+    def binding(snap):
+        executable = config(snap) if environment else canonical_config(snap=snap)
+        return (snap.state("quota_probe"), machine_settings.quota_revision(snap),
+                canonical_config(inventory=True, snap=snap), executable, weekly_floors(snap, environment=environment))
+
+    labels = configured_labels(snap=after)
+    if binding(before) != binding(after) or after.state("quota_probe") in {"missing", "invalid", "unsupported"}:
+        return ["Quota: unverified (no reading)."], labels
+    return lines, labels
 
 
 def main():

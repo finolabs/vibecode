@@ -102,7 +102,7 @@ def afk_module():
 
 
 def lease_over(current):
-    """True when the lease lets no action run any more (afk.py `lease_over`)."""
+    """Keep afk.py's lease and settings-digest check inside the existing alarm."""
     import away_lease
     import data_root as dr
     afk = afk_module()

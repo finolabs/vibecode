@@ -101,6 +101,26 @@ class AfkBase(unittest.TestCase):
 
 
 class AfkTest(AfkBase):
+    def test_live_lease_keeps_its_digest_in_settings_state(self):
+        import settings
+
+        self.start(OLD_STRICT)
+        before = self.lease()
+        ap = self.load()
+        values, notices = ap.read_settings()
+        path = self.root / 'host.md'
+        stored, host = settings.build_conversion(path.read_bytes(), settings.datetime.date(2026, 12, 8))
+        path.write_bytes(host)
+        settings_path = self.root / 'settings.json'
+        settings_path.write_bytes(stored)
+        settings_path.chmod(0o600)
+        with patch.object(settings, '_TEST_JSON_PATH', True):
+            self.assertEqual(ap.read_settings(), (values, notices))
+            with ap.dr.data_folder('state/autopilot', private=True) as folder:
+                self.assertFalse(ap.lease_over(folder, self.clock + 1))
+        self.assertEqual(before['settings_hash'], ap.digest(values))
+        self.assertEqual(self.lease(), before)
+
     def test_start_requires_setup(self):
         for text in ('', '## Other\n'):
             self.setup_config(text)
