@@ -1,0 +1,271 @@
+# Grok delegate family
+
+Status: draft; spec only, no code. Owner decision, 11/12/2026: add a fifth delegate family `grok` (the Grok Build CLI) in 0.4.1, spec first. Every open decision in part H waits for the owner, and so does the `CLAUDE.md` text in part G, which is **not yet approved**.
+
+## A. Why
+
+Today the plugin delegates to four families: `claude`, `codex`, `antigravity` and `zcode`. Each family is a closed list in code: a tuple, a dict or a regex. Nothing generic exists, and nothing in the plugin names `grok`.
+
+The Grok Build CLI (`grok`) is its own program, account and model family. It cannot be recorded as an install of an existing family, for three reasons:
+
+- **Installs exist only inside a family.** The install grammars accept `claude<suffix>`, `codex<suffix>` and `zcode<suffix>` only (`assignments.py` `NAME`, `ledger.py` `INSTALL`).
+- **The launch word decides the family.** `delegate_env.py` reads the family from the launch word and checks the model flag per family.
+- **Review evidence is per family.** If `grok` ran as a `codex<suffix>` install, a Grok-written range would count as Codex for review independence, which is wrong.
+
+So `grok` needs a fifth family. This spec copies the shape `zcode` was added with, then adds what Grok offers beyond ZCode: a model flag, an effort flag, a permission mode and its own sandbox.
+
+## B. Goal and acceptance criteria
+
+Goal: the user can assign `grok` levels and roles in the decision matrix. The coordinator can route tasks and reviews to it, and launch it headless through `delegate_env.py` with the same ledger, run-name, load-guard and sandbox rules as the other families. Every gap fails closed.
+
+- **AC1. Family word.** `grok` is a family word wherever the four are listed: the settings schema, the assignment and decision matrices, the ledger, review configuration, parallel slots, metrics and the process snapshot. A file that names `grok` stays valid. A file that names an unknown family stays invalid, as today.
+- **AC2. Launch.**
+  - `delegate_env.py --family grok -- <grok> …` accepts the launch form in part C.
+  - The program check compares `argv[0]` with the executable recorded for the family.
+  - The model flag `-m`/`--model` is checked against the ledger's model.
+  - The approve flags (`--yolo`, `--always-approve`, `--permission-mode bypassPermissions`) and a host-sandbox-off flag (`--sandbox disabled`, `--sandbox off`) are refused for every run the shared sandbox has not wrapped.
+- **AC3. Result.** `ledger.py finish` decides the outcome from the JSON result in part C.
+  - Success needs all of these: exit 0, `type` `result`, `subtype` `success`, `is_error` `false`, and `stopReason` `end_turn`.
+  - Any other `stopReason`, including an unknown one, is not a success: `max_tokens`, a refusal, `hook_blocked` and `hook_stopped` all fail.
+- **AC4. Evidence.**
+  - `--actual-model` takes the model the run reports (part C, `modelUsage`), never the model requested.
+  - A reported id that the catalog places in the `grok` family gives evidence family `grok`. A missing report gives `unknown`, unless decision D6 marks the transport single-family.
+- **AC5. Review routing.**
+  - `review_route.py` routes a review to `grok` in the `headless` form when a matrix line fits the kind and level.
+  - A `grok` review counts as independent only under the existing Independence rule.
+  - A range Grok wrote has no accepted co-author trailer, so it fails closed at merge (decision D1).
+- **AC6. Quota.** `grok` has no quota probe in v1 (decision D2). Status reports it `unverified`, and routing never counts it as out of quota for lack of a reading.
+- **AC7. Setup.**
+  - `agent_scan.py` finds `grok` on `PATH` and records its version.
+  - `/setup delegation` offers `grok` and writes its rows: the delegate environment, the agents table, the assignment-matrix line and a `grok` area or section with the executable, version and check date.
+  - Check reports it.
+- **AC8. Isolation from the coordinator's own config.** A `grok` delegate run does not load the user's Claude Code skills, MCP servers, hooks or rules through Grok's compatibility switches (decision D3).
+- **AC9. Shared sandbox.**
+  - While decision D4 is open, `grok` is not covered: like `zcode` today, it runs outside the shared sandbox.
+  - While the shared sandbox is on and `grok` is not covered, every `grok` run is refused, as for any uncovered family.
+- **AC10. Docs.** The product docs listed in `CLAUDE.md` "Versions" describe `grok`, and a new `skills/delegate/references/agents/grok.md` follows the shape of `zcode.md`.
+
+## C. Headless launch form
+
+Grok 1.0.106 offers everything a delegate run needs. The behaviour below was read from `grok --help` and from Grok's bundled user guide (headless mode, sandbox, permissions):
+
+```
+python3 -I <delegate skill>/scripts/delegate_env.py --family grok --dispatch-id <id> --hard-cap-minutes <minutes> -- \
+  <grok> --prompt-file <brief> --output-format json \
+  -m <model> --reasoning-effort <none|minimal|low|medium|high|xhigh|max> \
+  --permission-mode <mode from D5> --cwd <worktree> --max-turns <n> \
+  --no-auto-update --sandbox <profile from D4>
+```
+
+- **Prompt.** `--prompt-file` starts headless mode on its own (decision D7). `delegate_env.py` closes the child's stdin, so a bare `-p` that reads stdin cannot be used. `-p "<brief>"` also works, but Grok refuses a run when a word placed right after a flag names a Grok subcommand (`update`, `login`, …), unless the prompt follows `-p` directly or comes after `--`.
+- **Approvals.** In headless mode a tool call that needs approval is refused unless an approve flag is passed. The refusal returns to the model, so the run can still exit 0.
+- **Model and effort.** `-m` pins the model. `--reasoning-effort` (alias `--effort`) takes the canonical levels; a model accepts only the levels its menu lists. `grok models` lists the ids, which needs a login (part I).
+- **Updates.** `--no-auto-update` turns off the update check for the run, so the program cannot change during a dispatch (decision D9).
+- **Home folder.** `GROK_HOME` (default `~/.grok`) holds config, logins, sessions and logs. `GROK_LEADER_SOCKET` and `--leader-socket` name the leader socket.
+- **Compatibility switches.** `GROK_CLAUDE_SKILLS_ENABLED`, `GROK_CLAUDE_MCPS_ENABLED`, `GROK_CLAUDE_HOOKS_ENABLED`, `GROK_CLAUDE_RULES_ENABLED` and `GROK_CLAUDE_AGENTS_ENABLED` govern reading Claude Code configuration.
+- **Alternative transport.** `grok agent stdio` speaks ACP. It is out of scope for v1.
+
+### C1. JSON fields the ledger reads
+
+With `--output-format json`, stdout holds one object written after the run:
+
+| Field | Use |
+| --- | --- |
+| `type` | must be `result` |
+| `subtype` | `success`, or `error` (cancelled, turn limit, hook stop) and `error_max_structured_output_retries` |
+| `is_error` | must be `false` |
+| `stopReason` | **decides success**: `end_turn` only. A refusal or `max_tokens` still reports `subtype: success` and exits 0, so the exit code and `subtype` alone never prove success. `hook_blocked` and `hook_stopped` add `error`. New values may appear: an unknown one is not a success |
+| `result` / `text` | the final answer (the same text) |
+| `session_id` / `sessionId`, `request_id` / `requestId` | recorded as run identifiers |
+| `num_turns`, `usage`, `modelUsage`, cost fields | spend; `modelUsage` supplies the reported model for `--actual-model` (AC4; its key shape is unverified, part I) |
+
+Ledger outcomes, as in `zcode.md`:
+
+| Result | Outcome |
+| --- | --- |
+| exit 0, `stopReason` `end_turn`, `is_error` false | verify, then `accepted` / rework / `rejected` |
+| an answer or stderr showing a refused tool call | `needs-permission` (never granted on the user's behalf) |
+| the wrapper's time limit or a signal | `timeout` |
+| a provider error naming quota, rate limit or 429 | `quota` |
+| any other `stopReason`, `is_error` true, a missing object, or another exit code | `error` |
+
+## D. Units
+
+This spec is one unit under [review-scope.md](review-scope.md) part C: one integration branch from `main` and one draft pull request listing the stories below. The coordinator's brief named "part I", which that spec does not have (decision D10). Each story is a sub-branch that passes its own `verify` and tests before the next one starts.
+
+Shared scripts are edited in `scripts/`, and every copy under `skills/*/scripts/` is synced; `tests/test_shared_copies.py` checks the copies. The symbols below come from `dev/v0.4.0` at `2f28f1c9`. Re-read them before implementing, because the line numbers drift.
+
+### U1. Launch and ledger (story: "I can dispatch a task to grok")
+
+- `scripts/delegate_env.py`:
+  - `FAMILIES`.
+  - The `## Delegate environment` row regex.
+  - The program check: a recorded executable, as for ZCode.
+  - Launch-word detection: `grok` and `grok<suffix>`.
+  - The model check: Grok has `-m`, so it is checked, unlike ZCode.
+  - Leave `launch_install`'s folder forms alone (decision D8).
+  - Fixed environment: the compatibility switches from decision D3.
+- `scripts/sandbox_policy.py` `BYPASS`: add `--always-approve`, `--permission-mode bypassPermissions` (with `--permission-mode=bypassPermissions`), `--sandbox disabled` and `--sandbox off`. `--yolo` is already listed.
+- `scripts/settings.py`: `FAMILIES`, `AGENT_NAMES` (`Grok`), and the per-family branches that special-case `zcode`.
+- `scripts/assignments.py` `NAME`: `grok<suffix>` is reserved but has no folder form (decision D8).
+- `scripts/review_config.py`: `family_of` and the family lists.
+- `skills/delegate/scripts/ledger.py`: `AGENTS`, `COORDINATORS` (decision D11), `INSTALL`, `FAMILIES`, and the outcome rules of part C1.
+- Docs:
+  - New `skills/delegate/references/agents/grok.md`, with the bullets Headless, Modes, Denials, Result and Provenance and data, the outcome table and a first-dispatch permission check.
+  - Its row in `skills/delegate/references/agents.md`.
+  - `skills/delegate/SKILL.md` and `references/ledger.md`.
+- Tests:
+  - `test_delegate_env` covers: the launch form is accepted; a wrong program is refused; a model mismatch is refused; each approve or sandbox-off flag is refused outside the sandbox; the D3 environment is set.
+  - `test_ledger` covers the `grok` install grammar and each outcome row of C1, including `max_tokens` and an unknown `stopReason`.
+  - `test_settings_schema` and `test_settings_parity` cover the family word, and `tests/fixtures/settings/baseline/*` is updated.
+
+### U2. Catalog and routing (story: "routing can pick grok by level and kind")
+
+- `scripts/matrix_defaults.json`:
+  - Add `families.grok`: `words`, `never`, `encoding` (`flag`), `single_family` (decision D6), `id` regex, `ranks` (none, decision D1), `models` (decision D12), `ladder`, `special`, `strong` and `frontier`.
+  - Add `grok` to `contrast_order`.
+- `scripts/decision_matrix.py`: the family-to-model-family map (no `unknown` special case), `DISPLAY`, the agent maps, and the allowed-pattern branches that special-case `zcode`.
+- Routing scripts:
+  - `scripts/run_choice.py` takes `DISPLAY` from `decision_matrix.py`, so it needs no edit of its own.
+  - `skills/delegate/scripts/route_pick.py`.
+  - `scripts/parallel_slots.py`.
+- Setup scripts: `skills/setup/scripts/matrix_setup.py` and `model_table.py`.
+- `skills/delegate/references/models.md`: add a `## Grok` block (ids, effort words, no ranks, quota `unverified`).
+- Tests:
+  - `test_decision_matrix` and its fixtures: `decision_matrix_fixture.py`, `decision_matrix_baseline.py` and the parity baselines under `tests/fixtures/parity-baseline/`.
+  - `test_decision_matrix_readers`, `test_decision_source`, `test_decision_outcome`, `test_route_pick`, `test_parallel_slots`, `test_matrix_setup` and `test_token_budget`.
+
+### U3. Setup, scan and status (story: "setup finds grok and records it")
+
+- Scan: `skills/setup/scripts/agent_scan.py` (`AGENTS`, `EXECUTABLES`) and `checkup.py` (inventory rows).
+- `scripts/session_start.py`: the families, the quota family and the posting line (`grok: unverified`).
+- Setup references: `skills/setup/references/scan.md`, `matrix.md` and `features/delegation.md`.
+- `skills/delegate/references/host-template.md`: add a `grok` area or section next to ZCode's.
+- `skills/setup/references/check.md`.
+- Tests: `test_agent_scan` (new grok cases), `test_checkup`, `test_session_start` and `test_delegation_mode`.
+
+### U4. Review and merge (story: "grok can review, and grok-written work fails closed")
+
+- `scripts/review_route.py`:
+  - `FORMS`: `grok` is `headless`.
+  - `AGENT_FAMILY`.
+  - `TRAILER` gets no Grok name in v1, so a Grok-written range fails closed (decision D1).
+  - `MODEL_RANKS` / `MODEL_ID` get no Grok ladder in v1.
+- `scripts/post_review.py` and `scripts/review_pr.py`: the reviewer family words.
+- `skills/review-gate/scripts/merge_check.py`: the `RECORDED_REVIEWER` regex and the known-family set.
+- References:
+  - `skills/review-gate/references/reviewers.md`, `routing-and-posting.md` and `relay-and-posting-setup.md`.
+  - `skills/handoff/SKILL.md`.
+- Tests:
+  - `test_review_route`: `grok` is routed in the `headless` form; a range with only a Grok trailer is refused.
+  - `test_merge_check_fallback`: a `Reviewer: grok` marker counts only with its accepted dispatch and a known evidence family.
+
+### U5. Metrics, processes and afk (story: "dashboards and away runs see grok")
+
+- Metrics: `scripts/fnl_metrics.py` (the family enum; check whether the `SCHEMA` and `docs/specs/usage-metrics.md` change, and update `PRIVACY.md` if they do) and `scripts/project_progress.py`.
+- Processes: `scripts/agent_processes.py` `ROOTS` gets `grok`. `zcode` is missing there today, which part H notes as a follow-up.
+- `skills/delegate/scripts/afk.py`: `PROGRAMS`, `ADVISOR` and `AGENT_PROGRAMS`.
+- `scripts/check-references.py`: the install-word regex and the per-agent docs list.
+- Tests: `test_metrics`, `test_project_progress`, `test_agent_processes`, `test_refresh` and `test_upgrade_notes`.
+
+### U6. Shared sandbox coverage (story: "grok runs inside the shared sandbox"; held until D4 and part G are approved)
+
+- `scripts/sandbox_policy.py`:
+  - `PROVIDER_HOSTS['grok']`: the xAI endpoints, verified from a real run.
+  - Grok's session, log and cache folders under its home: writable.
+  - Settings, hooks, plugins and skills: denied.
+  - `KEPT_FILE`, if Grok rewrites a file at every start.
+  - `DEFAULT_FOLDER` and `AGENT_FOLDERS`.
+- Inside the policy, Grok runs with `--sandbox disabled`. The reason: on macOS a process that is already under Seatbelt cannot apply a narrower Seatbelt profile, which Grok's sandbox guide says too.
+- `PRIVACY.md` "Shared sandbox" and `CLAUDE.md` (part G1).
+- Tests: `test_shared_sandbox` checks that the policy for `grok` holds exactly the listed hosts and folders, and that the bypass flags are allowed only when wrapped.
+
+### U7. Product docs (lands with each story that changes them, closed before ready)
+
+Update these to describe the `grok` family:
+
+- `README.md`: the agent tables and the release section.
+- `PRIVACY.md`: delegation, a paragraph that says the brief and the repository code Grok reads go to xAI under the user's own account.
+- `docs/how-it-compares.md`.
+- `skills/help/references/map.md`, plus `skills/delegate.md`, `review-gate.md` and `handoff.md` under `skills/help/references/skills/`.
+- `skills/delegate/references/parallel-dispatch.md`.
+- `skills/update/references/upgrades.json`: a note that the user may add `grok` through `/setup delegation`.
+- `CHANGELOG.md` `Unreleased`.
+
+Diagrams follow the release drift review (`CLAUDE.md` "Diagrams that describe the product").
+
+## E. Tests per unit
+
+| Unit | Test modules (at most two per command, through the heavy-job lock) |
+| --- | --- |
+| U1 | `test_delegate_env`, `test_ledger`, `test_settings_schema`, `test_settings_parity`, `test_shared_copies` |
+| U2 | `test_decision_matrix`, `test_decision_matrix_readers`, `test_decision_source`, `test_decision_outcome`, `test_route_pick`, `test_parallel_slots`, `test_matrix_setup`, `test_token_budget` |
+| U3 | `test_agent_scan`, `test_checkup`, `test_session_start`, `test_delegation_mode` |
+| U4 | `test_review_route`, `test_merge_check_fallback` |
+| U5 | `test_metrics`, `test_project_progress`, `test_agent_processes`, `test_refresh`, `test_upgrade_notes` |
+| U6 | `test_shared_sandbox` |
+| all | `python3 scripts/select_tests.py --base origin/main` for the final list; `python3 scripts/check-references.py .`; `claude plugin validate .` |
+
+A live proof follows after `grok login`: one dispatched read-only review and one edit task, through `delegate_env.py`, with their ledger lines and their JSON `stopReason`.
+
+## F. Not changed
+
+- No new hook.
+- No new network call by the plugin. Grok contacts xAI with the user's own account, as the other agent programs contact their providers.
+- No quota probe in v1.
+- No change to the run-name gate, which has no family list.
+- No change to how the other four families launch.
+
+## G. `CLAUDE.md` text (draft, **not yet approved**)
+
+### G1. Fourteenth scoped exception, "Host sandboxes" bullet (needed for U6 only)
+
+Add the following to the existing bullet; the rest stays unchanged:
+
+> Inside that policy only, the child runs with its host's own sandbox off (`codex exec --dangerously-bypass-approvals-and-sandbox`, `agy -p` without `--sandbox` and with `--dangerously-skip-permissions` (owner decision, 07/12/2026), `grok` with `--sandbox disabled` and `--permission-mode bypassPermissions` (owner decision, pending; design in `docs/specs/grok-family.md`), Claude Code's Bash sandbox off). `delegate_env.py` refuses those flags, and Grok's `--always-approve`, `--yolo` and `--sandbox off`, for any run it has not wrapped, and the Antigravity desktop transport is never wrapped.
+
+"Policy" bullet: add Grok's provider endpoints to "the family's provider endpoints" by naming no host in `CLAUDE.md` (the spec and `sandbox_policy.py` list them). Also extend "one small file per family that … rewrite at every start" with a Grok file only if U6 finds one.
+
+### G2. Quota probe exception, "Commands" bullet (deferred, decision D2)
+
+This lands only if the owner later approves a Grok probe:
+
+> and `grok usage --json`, once for the default install (owner decision, pending; design in `docs/specs/grok-family.md`), which prints the plan's usage limit through Grok's own background service, with `GROK_HOME` left unset so the program resolves its own folder and login.
+
+Before this text can be proposed, the probe needs evidence: the reply shape, whether the background service starts and stays running after the call, and the 30-second limit.
+
+### G3. Independence and higher-model text (no change in v1)
+
+Decision D1 adds no Grok ladder. The ladders in "Higher-model exception" stay as they are, and Grok-written ranges fail closed because no accepted trailer names Grok.
+
+## H. Open decisions (owner settles; each with a recommendation)
+
+- **D1. Model ranks and the co-author trailer.** Recommend none in v1. A Grok-written range then fails closed at merge, as a ZCode-written one does today. Add the trailer and a ladder in a later spec, once Grok's model ids and trailer form are verified.
+- **D2. Quota probe.** Recommend none in v1, so status reports `unverified`. A `grok usage --json` probe can come later under its own `CLAUDE.md` text (G2).
+- **D3. Reading Claude Code configuration.** Recommend that `delegate_env.py` set each `GROK_CLAUDE_*_ENABLED` switch to off for every `grok` run, so a delegate does not load the coordinator's skills, MCP servers, hooks, rules or agents. The accepted value spelling is unverified (part I).
+- **D4. Shared sandbox hosts.** Recommend adding xAI's provider hosts to `PROVIDER_HOSTS` once a real run has verified them (U6, with G1 approved). Until then, `grok` stays uncovered. When the shared sandbox is off, Grok's own `--sandbox workspace` profile applies: it limits writes to the working folder, temporary folders and `~/.grok`, but it does not block child network on macOS.
+- **D5. Permission mapping.** Recommend:
+  - Code tasks: `--permission-mode acceptEdits`, with `--allow` rules only for the commands the brief names.
+  - Reviews: `--permission-mode default`, with the edit tools removed by `--disallowed-tools`.
+  - `bypassPermissions`, `--always-approve` and `--yolo` only inside the shared sandbox.
+  - `plan` is not used for delegate runs.
+- **D6. Evidence family.** Recommend leaving `single_family` false. The reason: Grok Build can be configured with other model providers, so a run's family is known only from its reported model. With a reported `grok-*` id in `modelUsage` the evidence family is `grok`; with no report it is `unknown`, and the review earns no credit.
+- **D7. Prompt form.** Recommend `--prompt-file <brief>` over `-p "$(cat <brief>)"`. It avoids the argv length limit and the subcommand-word refusal. The run-name gate and the ledger do not read the prompt, so neither changes.
+- **D8. Extra installs.** Recommend one default install in v1: `grok<suffix>` is accepted as a command name, but there is no `--grok-home` folder form and no per-install quota. A `GROK_HOME` folder form (the same checks as `--codex-home`) can follow in its own spec.
+- **D9. Updates during a run.** Recommend always passing `--no-auto-update`. The executable check then stays valid for the whole run, and an update never runs inside a dispatch.
+- **D10. Pull request shape.** The brief asked for "one PR each under `review-scope.md` part I"; that spec has no part I. Its part C says one integration branch and one pull request per spec, with stories as sub-branches. Recommend part C: one draft pull request for U1–U5 and U7. U6 lands later, in its own pull request, after G1 is approved.
+- **D11. Coordinator.** Recommend that `grok` be a delegate only, not a coordinator, in v1. It stays out of `COORDINATORS` and out of `agents.coordinator` in the settings schema, because the plugin ships no Grok manifest or hooks.
+- **D12. Catalog seed.** Recommend seeding `families.grok.models` empty, with the `id` regex `grok-[a-z0-9.-]+`. The user's own matrix cells then name the ids `grok models` prints. Product defaults that pin an id would rest on unverified names.
+
+Follow-up outside this spec: `agent_processes.py` `ROOTS` lacks `zcode` too.
+
+## I. Unverified points
+
+These need `grok login` on a real install first:
+
+- The model ids from `grok models`, and whether a `grok-*` id appears in the JSON `modelUsage` keys (D6, D12).
+- The `grok usage --json` reply shape and the background service it needs (D2).
+- The xAI endpoints a run reaches, and any file Grok rewrites at every start (D4, U6).
+- The accepted values of the `GROK_CLAUDE_*_ENABLED` switches (D3).
+- How a refused tool call shows up in a headless run: answer text, stderr or a JSON field (part C1, `needs-permission`).
+- Whether a headless `-p` / `--prompt-file` run attaches to a shared leader process.
