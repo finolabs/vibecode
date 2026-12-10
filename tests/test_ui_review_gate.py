@@ -144,8 +144,36 @@ class SnippetResults(unittest.TestCase):
         self.assertFalse(any("value" in f for f in out["fields"]))
 
 
+@unittest.skipUnless(NODE, "node is not installed")
+class ClearanceSnippet(unittest.TestCase):
+    """clearance.js on its own fixture: a split layout with a divider and a ruled row with fills beside it."""
+
+    def run_clearance(self):
+        parser = _Tree()
+        parser.feed((ROOT / "tests/fixtures/ui-review-gate/clearance.html").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "tree.json"
+            tree.write_text(json.dumps(parser.root), encoding="utf-8")
+            done = subprocess.run([NODE, str(RUNNER), str(SCRIPTS / "clearance.js"), str(tree), "1440"],
+                                  capture_output=True, text=True, timeout=30, env={})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def test_fills_closer_than_8_px_to_a_rule_are_reported_with_the_gap(self):
+        out = self.run_clearance()
+        found = {(f["fill"]["id"], (f.get("rule") or f.get("other"))["id"]): f["gap"] for f in out["findings"]}
+        self.assertEqual(found, {("tight-left", "divider"): 4, ("row-touch", "rule-row"): 0})
+        self.assertEqual(out["min"], 8)
+        self.assertFalse(out["capped"])
+
+    def test_fills_that_clear_the_rule_are_not_reported(self):
+        ids = {f["fill"]["id"] for f in self.run_clearance()["findings"]}
+        self.assertNotIn("clear-right", ids)
+        self.assertNotIn("row-inset", ids)
+
+
 class SnippetRules(unittest.TestCase):
-    SNIPPETS = ("contrast.js", "targets.js", "overflow.js", "fields.js")
+    SNIPPETS = ("contrast.js", "targets.js", "overflow.js", "fields.js", "clearance.js")
     # Page reads only: nothing that reaches the network, writes storage, navigates, changes the DOM or reads a value.
     FORBIDDEN = re.compile(r"\bfetch\b|XMLHttpRequest|WebSocket|sendBeacon|EventSource|\bimport\s*\(|localStorage|"
                            r"sessionStorage|indexedDB|document\.cookie|\blocation\b|\bhistory\b|window\.open|"
