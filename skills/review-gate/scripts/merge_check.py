@@ -931,8 +931,9 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
         if kind in kinds or kind in reviewed_kinds:
             lines.extend(stop_line(kind, stop) for stop in due_stops(pr["comments"], can_write, kind, head)[:1])
     if carried:
-        # A carried review never saw the merged tree, so hosted checks must have proved it (review-carry.md D).
-        need_success, local_receipt = True, None
+        # A carried review never saw the merged tree, so hosted checks must have proved it (review-carry.md D); a
+        # required local receipt must still match, but it never stands in (review-merge-throughput part C3).
+        need_success = True
     # Every required kind, ui included, needs an independent reviewer (routing-resolver.md decision 9).
     reviewed = [kind for kind in ("code", "security", "docs", "ui") if kind in kinds]
     if independent:
@@ -998,7 +999,9 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
         ok = False
         lines.append("BLOCK author lacks write access and no owner approved this head")
     passed, detail = checks(pr, need_success, carried)
-    if not passed and local_receipt is not None and checks_pending(pr):
+    if carried and not passed:
+        pass  # hosted checks already block a carried review, and a receipt never stands in for them
+    elif not passed and local_receipt is not None and checks_pending(pr):
         detail += "; local receipt: not used while hosted checks are still running"
     elif local_receipt is not None:
         found = local_receipt(head, repo)  # None: the mode is off, so nothing changes
