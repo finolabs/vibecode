@@ -422,3 +422,38 @@ class Conversion(legacy.TemporaryRoot):
             self.assertEqual(settings.state("project_progress", snap), "missing")
             self.assertIsNone(settings.project_progress(snap))
         self.assertTrue(path.is_file())
+
+    def malformed_home_identity(self):
+        # A .git file that is not a gitdir link: the identity is unknown, never "no repository".
+        (self.home / ".git").write_text("not a gitdir\n")
+        self.assertEqual(settings.collision(self.root), settings.INDETERMINATE)
+
+    def test_indeterminate_identity_with_surviving_file_reads_every_consent_off(self):
+        raw = self.fixture("template")
+        self.assertTrue(settings._legacy_instruction_check(raw.decode()))  # host.md alone would reauthorize
+        stored, _ = self.convert(raw)
+        self.assertTrue(json.loads(stored)["instruction_check"]["enabled"])
+        path = self.install(stored, raw)  # the marker is lost, the settings file survives
+        self.malformed_home_identity()
+        with mock.patch.object(settings, "_TEST_JSON_PATH", True), \
+                mock.patch.object(settings.dr, "read_settings_file", side_effect=AssertionError("opened")):
+            snap = settings.load(TODAY)
+        self.assertEqual(snap.collision, settings.INDETERMINATE)
+        self.assertFalse(snap.coinciding)
+        self.assertTrue(snap.converted)
+        self.assertEqual({settings.state(area, snap) for area in settings.AREAS}, {"invalid"})
+        self.assertFalse(settings.instruction_check(snap))
+        self.assertIn("settings invalid: identity", settings.show(snap))
+        self.assertEqual(path.read_bytes(), stored)
+
+    def test_indeterminate_identity_refuses_conversion_and_feature_writes(self):
+        from settings_writer import transact, feature_preview
+        raw = self.fixture("template")
+        self.host(raw.decode())
+        self.malformed_home_identity()
+        with self.assertRaisesRegex(ValueError, "^data root identity unknown$"):
+            transact("convert", day=TODAY)
+        with self.assertRaisesRegex(ValueError, "^data root identity unknown$"):
+            feature_preview(settings.dr.consent_root(), "reviews", lambda area: area)
+        self.assertEqual((self.root / "host.md").read_bytes(), raw)
+        self.assertFalse((self.root / "settings.json").exists())

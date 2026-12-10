@@ -266,7 +266,7 @@ class DataRootTest(unittest.TestCase):
             (source / "host.md").write_text("## Reviews\n- Rework limit: 3\n")
             project = source / "settings.json"
             project.write_bytes(b'{"project":"synthetic"}')
-            self.assertTrue(move.settings.coinciding(source))
+            self.assertEqual(move.settings.collision(source), move.settings.CONFIRMED)
             with mock.patch.object(move, "settings_bytes", side_effect=AssertionError("read project file")):
                 _, files, token = move.preview(self.target)
                 self.assertNotIn("settings.json", files)
@@ -275,6 +275,21 @@ class DataRootTest(unittest.TestCase):
             self.assertFalse((self.target / "settings.json").exists())
             self.assertEqual(project.read_bytes(), b'{"project":"synthetic"}')
             self.assertEqual(move.settings.rework_limit(), 3)
+
+    def test_move_refuses_an_indeterminate_repository_identity(self):
+        move = self.location()
+        checkout = self.home / "dotfiles"
+        checkout.mkdir()
+        (checkout / ".git").write_text("not a gitdir\n")
+        with mock.patch.object(pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(checkout))):
+            source = dr.default_root()
+            source.mkdir(parents=True)
+            (source / "host.md").write_text("## Reviews\n- Rework limit: 3\n")
+            (source / "settings.json").write_bytes(b'{"project":"synthetic"}')
+            self.assertEqual(move.settings.collision(source), move.settings.INDETERMINATE)
+            with self.assertRaisesRegex(ValueError, "^data root identity unknown$"):
+                move.preview(self.target)
+            self.assertEqual(dr.data_root()[0], source)
 
     def test_copy_change_never_publishes_pointer(self):
         self.seed_move()

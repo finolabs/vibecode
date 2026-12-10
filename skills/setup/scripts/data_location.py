@@ -97,11 +97,19 @@ def digest_for(target, files):
     return hashlib.sha256(body.encode()).hexdigest()
 
 
+def skip_repository_settings(root):
+    """E6: leave the file behind only on a confirmed collision; an unknown identity refuses the move."""
+    found = settings.collision(root)
+    if found not in (settings.CONFIRMED, settings.NO_COLLISION):
+        raise ValueError("data root identity unknown")
+    return found == settings.CONFIRMED
+
+
 def preview(target):
     target = target_path(target)
     try:
         with dr.root_folder() as source:
-            files = inventory(source, skip_settings=settings.coinciding(dr.data_root()[0]))
+            files = inventory(source, skip_settings=skip_repository_settings(dr.data_root()[0]))
     except FileNotFoundError:
         if os.path.lexists(dr.data_root()[0]):
             raise  # A disappearing source file is not an empty installation.
@@ -118,7 +126,7 @@ def apply(target, digest, yes=False):
         fcntl.flock(source, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if original != dr.consent_root() or not os.path.samestat(os.fstat(source), original.stat()):
             raise ValueError("data root moved; run again")
-        skip_settings = settings.coinciding(original)
+        skip_settings = skip_repository_settings(original)
         files = inventory(source, skip_settings=skip_settings)
         if digest_for(target, files) != digest.lower():
             raise ValueError("digest mismatch")

@@ -58,7 +58,7 @@ def diagnostic(error):
     if message in ("data root changed", "data root moved; run again"):
         return str(SettingsWriteError("moved"))
     if message in ("preview stale", "afk digest changed", "already converted", "no rollback target", "host too large", "unsafe host file",
-                   "invalid data root", "quota cache refused", "data root inside a repository",
+                   "invalid data root", "quota cache refused", "data root inside a repository", "data root identity unknown",
                    "not converted: data root inside a repository", "rollback refused: ambiguous marker",
                    "rollback refused: effective settings changed", "not converted; offer conversion or preview the legacy change"):
         return message
@@ -352,8 +352,11 @@ def prepare(folder, root, operation, *, area=None, value=None, target=None, day=
             expected_inputs=None):
     """Build every prospective byte. edit, when supplied by a feature writer, receives the current area."""
     day = day or datetime.date.today()
-    if settings.coinciding(root):
+    found = settings.collision(root)
+    if found == settings.CONFIRMED:
         raise ValueError("not converted: data root inside a repository")
+    if found != settings.NO_COLLISION:
+        raise ValueError("data root identity unknown")  # E6: an unknown identity never permits a write
     host, raw, snap = source(folder, conversion_day=day if operation == "convert" else None)
     if expected_inputs is not None and (host, raw) != expected_inputs:
         raise SettingsWriteError("stale")
@@ -571,10 +574,13 @@ def check_root(folder, root):
 def feature_plan(folder, root, area, edit):
     """Under the caller's root lock, build the JSON transaction or select the unconverted writer."""
     check_root(folder, root)
-    if settings.coinciding(root):
+    found = settings.collision(root)
+    if found == settings.CONFIRMED:
         if settings.has_marker(settings.load(canonical_only=True).host()):
             raise ValueError("data root inside a repository")
         return None
+    if found != settings.NO_COLLISION:
+        raise ValueError("data root identity unknown")  # never fall back to the legacy host.md writer
     _, _, snap = source(folder)
     return prepare(folder, root, "set", area=area, edit=edit) if snap.converted else None
 
