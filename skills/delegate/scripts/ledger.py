@@ -489,6 +489,27 @@ def cmd_finish(args):
     spawn_cleanup(args.checkout)
 
 
+def verified_head(dispatch, checkout, start, head=None):
+    """The head a matching verification receipt proves, else ValueError (review-merge-throughput part C3).
+
+    Seam with release-0.4.0 Pillar F2: the receipt is the one the delegate's single run writes through `record.py`
+    (`checks.py run --dispatch` over the approved list, or `verify_claim.py` over the brief's tests), read with
+    `record.read_verification`. Only evidence for this dispatch, this clean checkout and its current committed head,
+    with passing tests and mechanical checks, counts; missing, stale, mismatched, dirty or failing evidence refuses."""
+    from record import checkout_identity, current_head, git, read_verification
+    receipt = read_verification(dispatch)
+    identity = checkout_identity(checkout)
+    # The tracked tree must still be what passed: an edit after the run changes nothing in HEAD.
+    if git(checkout, "status", "--porcelain", "--untracked-files=no"):
+        raise ValueError("checkout changed since the receipt")
+    if (start.get("checkout_id") != identity or receipt["checkout_id"] != identity
+            or receipt["head"] != current_head(checkout)
+            or (head is not None and receipt["head"] != head)
+            or receipt["mechanical"] != "passed" or receipt["tests"] != "passed"):
+        raise ValueError("verification mismatch")
+    return receipt["head"]
+
+
 def finish_locked(args, status, thread=None):
     starts, finishes = load()
     if args.id not in starts:
@@ -532,18 +553,8 @@ def finish_locked(args, status, thread=None):
                       file=sys.stderr)
         else:
             try:
-                from record import checkout_identity, current_head, git, read_verification
-                receipt = read_verification(args.id)
-                identity = checkout_identity(args.checkout)
-                # The tracked tree must still be what passed: an edit after the run changes nothing in HEAD.
-                if git(args.checkout, "status", "--porcelain", "--untracked-files=no"):
-                    raise ValueError("checkout changed since the receipt")
-                if (starts[args.id].get("checkout_id") != identity or receipt["checkout_id"] != identity
-                        or receipt["head"] != current_head(args.checkout)
-                        or (args.head is not None and receipt["head"] != args.head)
-                        or receipt["mechanical"] != "passed" or receipt["tests"] != "passed"):
-                    raise ValueError("verification mismatch")
-                extra = {"verified_head": receipt["head"], "accept_unverified": False}
+                extra = {"verified_head": verified_head(args.id, args.checkout, starts[args.id], args.head),
+                         "accept_unverified": False}
             except (ImportError, OSError, ValueError, TypeError, subprocess.SubprocessError):
                 sys.exit("ledger: acceptance refused: current checkout head needs a passing verify receipt; "
                          "or use --accept-unverified --reason")
