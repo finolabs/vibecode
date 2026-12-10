@@ -410,3 +410,33 @@ def feature_apply(folder, root, area, edit, token, approvals=()):
 
 def legacy_token(root, host, new_host):
     return digest(encode(["host.md", str(root), digest(host), digest(new_host)]))
+
+
+def simple_feature(area, edit, legacy, *, dry_run, token, approvals=(), save_legacy=None):
+    """A single-file setup step, including its independent preview after a declined conversion."""
+    root = dr.consent_root()
+    with locked_root(root) as folder:
+        plan = feature_plan(folder, root, area, edit)
+        if plan is not None:
+            if dry_run:
+                return encode(plan.after[area]).decode() + "Token: " + plan.token
+            authorize(plan, token, approvals)
+            publish(folder, plan)
+            return ""
+        try:
+            old = dr.read_file(folder, "host.md", settings.MAX_BYTES)
+        except FileNotFoundError:
+            old = None
+        changed, summary = legacy(old or b"")
+        if len(changed) > settings.MAX_BYTES:
+            raise ValueError("host too large")
+        expected = legacy_token(root, old, changed)
+        if dry_run:
+            return summary.rstrip() + "\nToken: " + expected
+        if token != expected:
+            raise ValueError("preview stale")
+        if changed != (old or b""):
+            if save_legacy and old is not None:
+                save_legacy(folder, old)
+            dr.atomic_write(folder, "host.md", changed)
+        return ""

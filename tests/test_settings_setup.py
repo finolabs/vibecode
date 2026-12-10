@@ -246,3 +246,19 @@ class SettingsTransactions(E2aRoot):
         with self.assertRaisesRegex(ValueError, 'preview stale'):
             mode.canonical_change(self.root, changes, True, token)
         self.assertTrue(writer.settings.has_marker(self.host_path.read_text()))
+
+    def test_feature_writer_binds_unrelated_edits_and_updates_only_its_area(self):
+        import agent_processes
+
+        self.save('convert')
+        preview = agent_processes.configure('on', dry_run=True)
+        token = preview.split('Token: ')[1]
+        self.save('set', area='reviews', value={'fix_now_cap': 1001})
+        with self.assertRaisesRegex(ValueError, 'preview stale'):
+            agent_processes.configure('on', yes=True, token=token)
+        token = agent_processes.configure('on', dry_run=True).split('Token: ')[1]
+        agent_processes.configure('on', yes=True, token=token)
+        values = json.loads(self.path.read_bytes())
+        self.assertEqual(values['reviews']['fix_now_cap'], 1001)
+        self.assertTrue(values['agent_snapshot']['enabled'])
+        self.assertNotIn('## Agent snapshot', self.host_path.read_text())

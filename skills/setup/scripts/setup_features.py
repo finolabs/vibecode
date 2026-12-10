@@ -91,31 +91,34 @@ def checked_headings(text):
     return headings, indexes
 
 
-def write(features, dry_run):
-    section = render(features) if features else ""
-    if dry_run:
-        checked_headings(read_host())
-        return section or "(section removed)\n"
-    with dr.root_folder(create=True) as folder:
-        fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        try:
-            text = dr.read_file(folder, "host.md", CAP).decode()
-        except FileNotFoundError:
-            text = ""
+def write(feature, decline, dry_run, token):
+    from settings_writer import simple_feature
+
+    def wanted(previous):
+        choices = set(previous)
+        if decline:
+            choices.add(feature)
+        else:
+            choices.discard(feature)
+        return [name for name in FEATURES if name in choices]
+
+    def legacy(raw):
+        text = raw.decode()
+        chosen = wanted(parse(text) or [])
+        rendered = render(chosen) if chosen else ""
         headings, indexes = checked_headings(text)
         newline = "\r\n" if "\r\n" in text else "\n"
-        section = section.replace("\n", newline)
+        section = rendered.replace("\n", newline)
         if indexes:
             index = indexes[0]
             end = headings[index + 1][0] if index + 1 < len(headings) else len(text)
             text = text[:headings[index][0]] + section + text[end:]
         elif section:
             text += (newline * 2 if text and not text.endswith(newline) else newline if text and not text.endswith(newline * 2) else "") + section
-        raw = text.encode()
-        if len(raw) > CAP:
-            raise ValueError("host cap")
-        dr.atomic_write(folder, "host.md", raw)
-    return section
+        return text.encode(), rendered or "(section removed)"
+
+    return simple_feature("setup_features", lambda old: {"declined": wanted(old.get("declined", []))},
+                          legacy, dry_run=dry_run, token=token)
 
 
 def main(argv=None):
@@ -126,19 +129,19 @@ def main(argv=None):
         sub = commands.add_parser(name)
         sub.add_argument("feature", choices=FEATURES)
         sub.add_argument("--yes", action="store_true")
+        sub.add_argument("--token")
         sub.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     try:
-        current = declined()
         if args.action == "show":
+            current = declined()
             print("declined: " + (", ".join(current) or "none"))
             return 0
         if not args.yes and not args.dry_run:
             raise ValueError("confirmation required")
         if dr.consent_root() is None:
             raise ValueError("root")
-        wanted = set(current) | {args.feature} if args.action == "decline" else set(current) - {args.feature}
-        result = write(wanted, args.dry_run)
+        result = write(args.feature, args.action == "decline", args.dry_run, args.token)
         print(result if args.dry_run else "Setup feature record saved (%s %s); nothing else was changed." % (args.action, args.feature))
         return 0
     except (OSError, ValueError, UnicodeError) as error:
