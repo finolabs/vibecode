@@ -246,6 +246,10 @@ class RouteRefused(ValueError):
     """The command does not match an open routed dispatch."""
 
 
+class EffortRefused(RouteRefused):
+    """The transport or command cannot run the selected review effort."""
+
+
 def launch_install(family, program, folder):
     """Resolve a folder to the default or one named install. Any shim must agree with it."""
     if folder is None:
@@ -280,6 +284,33 @@ def launch_install(family, program, folder):
     if program not in (family, install) or len(set(install_labels(install)).intersection(entry['configs'])) != 1:
         raise RouteRefused()
     return install
+
+
+def review_effort(family, command, model, effort):
+    """Can this headless command run the effort recorded for the selected review cell?"""
+    if family == 'claude':
+        return effort in ('low', 'medium', 'high', 'xhigh', 'max') and sandbox_policy.values(
+            command, '--effort') == [effort]
+    if family == 'codex':
+        settings = sandbox_policy.values(command, '-c', '--config')
+        settings.extend(word[2:] for word in command if word.startswith('-c') and not word.startswith('--')
+                        and len(word) > 2)
+        values = []
+        for setting in settings:
+            key, sep, value = setting.partition('=')
+            if key.strip().strip('"\'') == 'model_reasoning_effort':
+                values.append(value.strip() if sep else '')
+        return effort in ('low', 'medium', 'high', 'xhigh', 'max') and len(values) == 1 and values[0] in (
+            effort, f'"{effort}"', f"'{effort}'")
+    if family == 'antigravity':
+        # Desktop cannot select a review model or effort. Named CLI models encode effort in their id.
+        from decision_matrix import FAM, SUFFIX
+        suffix = SUFFIX.search(model)
+        if suffix:
+            return suffix[1] == effort
+        return (effort == 'planner' and FAM[family]['models'].get(model, {}).get('orchestrator')) or (
+            effort == 'none' and model == 'default')
+    return family == 'zcode' and effort == 'none'
 
 
 def validate_dispatch(family, argv, folder, launch, ident):
@@ -318,9 +349,15 @@ def validate_dispatch(family, argv, folder, launch, ident):
             or starts[0].get('agent') != actual or starts[0].get('install', actual) != install):
         raise RouteRefused()
 
+    start = starts[0]
+    model = start.get('model')
+    query = start.get('pick_query') or {}
+    if start.get('kind') == 'review' and (query.get('nearest_level') or 'selected_effort' in query):
+        effort = query.get('selected_effort')
+        if not isinstance(model, str) or effort != start.get('effort') or not review_effort(family, command, model, effort):
+            raise EffortRefused()
     if family == 'zcode':
         return release  # Its install selects the model.
-    model = starts[0].get('model')
     flags = ('--model',) if family == 'antigravity' else ('-m', '--model')
     models = sandbox_policy.values(command, *flags)
     if starts[0].get('gateway') is True and len(models) == 1:
@@ -452,6 +489,9 @@ def main():
         if stopped:
             return 124 if stopped == 'hard_cap' else 1
         return code if 0 <= code <= 255 and code != REFUSED else 1
+    except EffortRefused:
+        print('delegate_env: refused: the command must honor the selected review effort', file=sys.stderr)
+        return REFUSED
     except RouteRefused:
         print('delegate_env: refused: use an open dispatch id and its routed agent, install and model', file=sys.stderr)
         return REFUSED

@@ -235,6 +235,28 @@ class EndedLineTest(unittest.TestCase):
                         mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs):
                     self.assertEqual(delegate_env.main(), want)
 
+    def test_borrowed_review_spawns_only_with_the_selected_effort(self):
+        self.starts['codex'].update(kind='review', effort='high', pick_query={
+            'requested_level': 2, 'selected_level': 3, 'nearest_level': True, 'selected_effort': 'high'})
+        for suffix, accepted in (((), False), (('-c', 'model_reasoning_effort=medium'), False),
+                                 (('--config=model_reasoning_effort=high', '-cmodel_reasoning_effort=low'), False),
+                                 (('-c', 'model_reasoning_effort=high'), True)):
+            with self.subTest(suffix=suffix), mock.patch.object(subprocess, 'call', return_value=0) as child:
+                self.write_starts()
+                self.assertEqual(self.run_wrapper('pass', suffix=suffix), 0 if accepted else 125)
+                self.assertEqual(child.called, accepted)
+
+    def test_review_transport_must_encode_the_selected_effort(self):
+        for family, model, effort, command, expected in (
+                ('claude', 'claude-sonnet-5-5', 'medium', ['claude', '--effort', 'medium'], True),
+                ('claude', 'claude-sonnet-5-5', 'medium', ['claude', '--effort', 'high'], False),
+                ('antigravity', 'gemini-4-neon-high', 'high', ['agy'], True),
+                ('antigravity', 'gemini-4-neon-high', 'medium', ['agy'], False),
+                ('antigravity', 'app', 'high', ['node', 'desktop.mjs'], False),
+                ('zcode', 'default', 'medium', ['zcode'], False)):
+            with self.subTest(family=family, model=model, effort=effort):
+                self.assertEqual(delegate_env.review_effort(family, command, model, effort), expected)
+
     def test_zcode_requires_its_own_open_start(self):
         command = ['delegate_env.py', '--family', 'zcode', '--', 'zcode']
         for dispatch in (None, DISPATCH):
