@@ -71,14 +71,30 @@ def test_level_ok(lines):
                                   for name in ('Question', 'Cost', 'Stop'))
 
 
-def review_round_errors(lines):
-    """Rule 8 for a review brief (docs/specs/review-rounds.md 5.4): one `Round: <n>` line (missing or invalid warns and
-    reads as round 1); either one `Scope: whole (<reason>)` line, or, from round 2, `Reviewed head:` and `Shared base:`
-    with 40-hex SHAs and a `## Delta` section; and `## Earlier findings` in both shapes (it may say none)."""
+KIND_HEADING = re.compile(r'###[ \t]+(code|security|docs|ui)[ \t]*')
+
+
+def record_keys(lines):
+    """Per line, (its `#`/`##` section, the kind of the `### <kind>` heading it sits under or None). A generated brief
+    keeps one round record per kind this way (docs/specs/review-scope.md E1); a heading of another kind ends it."""
+    section, kind, keys = None, None, []
+    for line in lines:
+        if re.match(r'#{1,2}[ \t]', line):
+            section, kind = line.rstrip(), None
+        elif HEADING.match(line):
+            match = KIND_HEADING.fullmatch(line.rstrip())
+            kind = match[1] if match else None
+        keys.append((section, kind))
+    return keys
+
+
+def round_record_errors(lines, keep, delta, delta_line):
+    """Rule 8 for one round record: the lines `keep(index)` selects, with or without its delta section."""
     errors = []
 
     def fields(label):
-        return [(i, line[len(label):].strip()) for i, line in enumerate(lines, 1) if line.startswith(label)]
+        return [(i, line[len(label):].strip()) for i, line in enumerate(lines, 1)
+                if keep(i - 1) and line.startswith(label)]
 
     rounds = fields('Round:')
     if len(rounds) != 1 or not re.fullmatch(r'[1-9][0-9]{0,3}', rounds[0][1]):
@@ -88,7 +104,6 @@ def review_round_errors(lines):
         number = int(rounds[0][1])
     scopes = fields('Scope:')
     narrowed = fields('Reviewed head:') + fields('Shared base:')
-    delta = '## Delta' in lines
     if scopes:
         reason = re.fullmatch(r'whole \((.+)\)', scopes[0][1])
         whole = len(scopes) == 1 and reason and reason[1].strip()
@@ -98,9 +113,34 @@ def review_round_errors(lines):
         complete = (delta and all(len(fields(label)) == 1 for label in ('Reviewed head:', 'Shared base:'))
                     and all(re.fullmatch(r'[0-9a-f]{40}', value) for _, value in narrowed))
         if not complete or number < 2:
-            errors.append(('rule_8_scope', narrowed[0][0] if narrowed else lines.index('## Delta') + 1))
+            errors.append(('rule_8_scope', narrowed[0][0] if narrowed else delta_line))
     else:
         errors.append(('rule_8_scope', 1))
+    return errors
+
+
+def review_round_errors(lines):
+    """Rule 8 for a review brief (docs/specs/review-rounds.md 5.4): one `Round: <n>` line (missing or invalid warns and
+    reads as round 1); either one `Scope: whole (<reason>)` line, or, from round 2, `Reviewed head:` and `Shared base:`
+    with 40-hex SHAs and a `## Delta` section; and `## Earlier findings` in both shapes (it may say none). A brief whose
+    record lines sit under `### <kind>` headings (the generated brief, one record per kind) is checked per kind, its
+    delta being that kind's `### <kind>` under `## Delta`; a brief without them keeps the single-record check."""
+    keys = record_keys(lines)
+    labels = ('Round:', 'Scope:', 'Reviewed head:', 'Shared base:')
+    kinds = {keys[i][1] for i, line in enumerate(lines) if line.startswith(labels)}
+    if not kinds - {None}:
+        delta_line = lines.index('## Delta') + 1 if '## Delta' in lines else 1
+        errors = round_record_errors(lines, lambda i: True, '## Delta' in lines, delta_line)
+    else:
+        errors = []
+        if None in kinds:
+            errors.append(('rule_8_scope', next(i for i, line in enumerate(lines, 1)
+                                                if line.startswith(labels) and keys[i - 1][1] is None)))
+        for kind in sorted(kinds - {None}):
+            deltas = [i for i, line in enumerate(lines, 1) if keys[i - 1] == ('## Delta', kind)
+                      and KIND_HEADING.fullmatch(line.rstrip())]
+            errors += round_record_errors(lines, lambda i, kind=kind: keys[i][1] == kind, bool(deltas),
+                                          deltas[0] if deltas else 1)
     if '## Earlier findings' not in lines:
         errors.append(('rule_8_earlier_findings', 1))
     return errors

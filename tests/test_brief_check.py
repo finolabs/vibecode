@@ -108,6 +108,30 @@ class BriefCheckTest(unittest.TestCase):
         rework = '# Rework brief\n' + self.brief() + '\n## Dispositions\n' + threshold
         self.assertEqual(self.check_file('brief.md', rework, ''), (0, []))
 
+    def test_a_brief_for_several_kinds_keeps_one_round_record_per_kind(self):
+        # Code B2 of PR 526: the generated brief has one record per kind, each under its `### <kind>` heading.
+        head, base = 'a' * 40, 'b' * 40
+        start = '# Code review\n' + self.brief() + '\n## Proportion\nnone\n'
+        earlier = '## Earlier findings\nnone\n'
+
+        def brief(code_scope, security_scope, delta=''):
+            return (start + '## Scope\n### code\n- `"x.py"`\n' + code_scope + '### security\n- `"x.py"`\n'
+                    + security_scope + '### Commits, in order\n- none\n' + delta
+                    + '## Depth\n### code\nRound: {}\n### security\nRound: 1\n' + earlier)
+        whole = 'Scope: whole (round 1)\n'
+        narrowed = f'Reviewed head: {head}\nShared base: {base}\n'
+        code_delta = '## Delta\n### code\n```diff\n+one\n```\n'
+        for text, rules in (
+            (brief(whole, whole).format(1), []),
+            (brief(narrowed, whole, code_delta).format(2), []),
+            (brief(narrowed, whole).format(2), ['rule_8_scope']),  # the narrowed kind has no delta of its own
+            (brief(whole, whole, code_delta).format(1), ['rule_8_scope']),  # a whole kind with a delta
+            (brief(whole, whole).format(1) + 'Round: 1\n', ['rule_8_scope']),  # a record outside every kind
+            (brief(whole, whole + whole).format(1), ['rule_8_scope']),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.check_file('brief.md', text, ''), (int(bool(rules)), rules))
+
     def test_a_review_brief_without_need_or_a_test_module_budget_warns(self):
         # docs/specs/review-scope.md E2: warnings only, never a failure.
         fields = '## Proportion\nnone\nRound: 1\nScope: whole (first-round)\n## Earlier findings\nnone\n'
