@@ -10,7 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import settings
 from settings_writer import display, encode, transact
 
-MANUAL = ("reach", "delegate_environment", "review_posting", "reviews", "instruction_check")
+MANUAL = ("reach", "delegate_environment", "review_posting", "reviews", "instruction_check",
+          "heavy_jobs.limits", "heavy_jobs.gate.commands")
 
 
 def main(argv=None):
@@ -36,6 +37,7 @@ def main(argv=None):
             operation = words.pop(0)
         else:
             operation = args.action
+        edit = None
         if operation == "set":
             if len(words) != 1 or words[0] not in MANUAL or args.value is None:
                 raise ValueError("specify a manual area and its JSON value")
@@ -46,11 +48,19 @@ def main(argv=None):
                 raise
             except (ValueError, RecursionError):
                 raise ValueError("settings invalid: json") from None
+            if area == "heavy_jobs.limits":
+                if not isinstance(value, dict):
+                    raise settings.Refused("type")
+                area = "heavy_jobs"
+                edit = lambda old: {**old, "limits": {**old.get("limits", {}), **value}}
+            elif area == "heavy_jobs.gate.commands":
+                area = "heavy_jobs"
+                edit = lambda old: {**old, "gate": {**old.get("gate", {}), "commands": value}}
         else:
             area = value = None
         if words:
             raise ValueError("unexpected arguments")
-        plan = transact(operation, token=args.yes, approvals=args.approve, area=area, value=value, target=args.to)
+        plan = transact(operation, token=args.yes, approvals=args.approve, area=area, value=value, target=args.to, edit=edit)
         if args.yes is None:
             display(plan, args.approve)
         else:

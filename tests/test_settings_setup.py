@@ -190,6 +190,31 @@ class SettingsTransactions(E2aRoot):
                 self.assertEqual(settings_setup.main(args + [raw]), 1)
                 self.assertEqual(error.getvalue(), 'settings invalid: ' + word + '\n')
 
+    def test_heavy_limit_and_command_cli_preserves_siblings_and_feature_consents(self):
+        import settings_setup
+
+        self.save('convert')
+        initial = {'limits': {'memory_gb': 6}, 'gate': {'enabled': False},
+                   'load_guard': {'enabled': True, 'limit': 18}}
+        self.save('set', area='heavy_jobs', value=initial, approvals=['heavy_jobs.load_guard.enabled'])
+        for field, value in [('limits', {'load': 18}), ('gate.commands', [['synthetic', 'work']])]:
+            args = ['set', 'heavy_jobs.' + field, '--value', json.dumps(value)]
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(settings_setup.main(args), 0)
+                token = out.getvalue().split('Token: ')[1].splitlines()[0]
+                self.assertEqual(settings_setup.main(['apply', *args, '--yes', token]), 0)
+        actual = json.loads(self.path.read_bytes())['heavy_jobs']
+        self.assertEqual(actual, {'limits': {'memory_gb': 6, 'load': 18},
+                                  'gate': {'enabled': False, 'commands': [['synthetic', 'work']]},
+                                  'load_guard': initial['load_guard']})
+        before = self.path.read_bytes()
+        for field, value in [('heavy_jobs', {'gate': {'enabled': True}}), ('heavy_jobs.gate.enabled', True),
+                             ('heavy_jobs.limits', {'load': 999}), ('heavy_jobs.gate.commands', [42])]:
+            with self.subTest(field=field), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(settings_setup.main(['set', field, '--value', json.dumps(value)]), 1)
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_legacy_codex_home_permission_needs_its_own_confirmation(self):
         self.save('convert')
         args = dict(area='delegate_environment', value={'codex_home_row': True})
