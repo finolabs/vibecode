@@ -56,7 +56,7 @@ ENDED = {"id", "ts", "exit"}
 # It is no dispatch: load() skips it, and review_route.author_families reads it.
 BIND = {"ts", "head", "agent"}
 # The routing kinds `--pick-kind` names (route_pick.py `--kind`), and the defaults per ledger kind.
-PICK_KINDS = ["implement", "code-review", "security-review", "docs-review", "ui-review", "advisor", "navigator", "plan",
+PICK_KINDS = ["implement", "code-review", "security-review", "docs-review", "ui-review", "advisor", "plan",
               "mechanical", "base-merge"]
 PICK_DEFAULT = {"implement": "implement", "advise": "advisor", "committee": "advisor", "review": "code-review"}
 FAMILIES = ["claude", "codex", "antigravity", "zcode"]
@@ -207,6 +207,18 @@ def model_id(value):
     return value
 
 
+def comment_number(value):
+    if not re.fullmatch(r"[1-9][0-9]{0,19}", value):
+        raise argparse.ArgumentTypeError("a positive number")
+    return int(value)
+
+
+def repository_name(value):
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", value):
+        raise argparse.ArgumentTypeError("owner/name")
+    return value
+
+
 def wide_model_id(value):
     """A model id as the coordinator passes it: a gateway id may be wider (part E9); it is never stored as given."""
     if not GATEWAY_ID.fullmatch(value):
@@ -273,6 +285,15 @@ def review_pick(args, family, runner, text, source, repo=None):
     # --author-model ranks the author family whose model id it is; another author family's rank stays unknown.
     ranks = {author: (rank, True) for author in authors
              if (rank := review_route.model_rank(author, args.author_model))}
+    excluded = [author for author in authors if author != family]
+    if len(authors) == 1:
+        excluded = excluded[0] if excluded else None
+    if args.exception is not None:
+        # An owner exception replaces the route for its kind, head and family only (docs/specs/review-scope.md D1).
+        exception_check(args, family, requested)
+        return route_pick.pick(text, None, args.level, author=excluded, quota_lines=lines, dispatcher=args.coordinator,
+                               kind=requested + "-review", retry=args.retry, author_model=args.author_model,
+                               configured=configured, source=source, open_runs=dm.ledger_counts, repo=repo)
     rows = review_route.route(authors, text, lines, kinds=kinds, level=args.level, ranks=ranks,
                               dispatcher=args.coordinator, configured=configured, source=source,
                               open_runs=dm.ledger_counts)
@@ -291,12 +312,28 @@ def review_pick(args, family, runner, text, source, repo=None):
     if args.pick_kind and args.pick_kind != kind:
         sys.exit(f"ledger: refused: the routed pick kind is {kind}")
     # The review router alone can authorize an author's own family.
-    excluded = [author for author in authors if author != family]
-    if len(authors) == 1:
-        excluded = excluded[0] if excluded else None
     return route_pick.pick(text, None, args.level, author=excluded, quota_lines=lines, dispatcher=args.coordinator,
                            kind=kind, retry=args.retry, author_model=args.author_model, configured=configured,
                            source=source, open_runs=dm.ledger_counts, repo=repo)
+
+
+def exception_check(args, family, requested):
+    """Refuse unless comment `args.exception` is a counted owner exception on the pull request (written by the login the
+    user's own host CLI reports) for this review kind, the pull request's current head and this family,
+    an author family included (Q7, owner decision 10/12/2026; docs/specs/review-scope.md D1 rules 2 and 3)."""
+    import review_pr
+    try:
+        pr = review_pr.read_pull_request(str(args.pr), args.repo, "comments,headRefOid", review_pr.gh)
+        review_pr.check_review_pages(pr.get("comments"))
+        granted = review_pr.counted_exceptions(pr.get("comments")).get(args.exception)
+        head = pr.get("headRefOid")
+    except (review_pr.Unknown, ValueError, TypeError, AttributeError):
+        sys.exit("ledger: refused: the pull request or the host CLI's login could not be read")
+    if granted is None:
+        sys.exit(f"ledger: refused: comment {args.exception} is no owner exception by the host CLI's login")
+    kind, at, named = granted
+    if kind != requested or at != head or named != family:
+        sys.exit(f"ledger: refused: exception {args.exception} names kind {kind}, head {at[:12]} and family {named}")
 
 
 def pick_fields(args):
@@ -313,6 +350,11 @@ def pick_fields(args):
             sys.exit("ledger: refused: base-merge requires --author")
         if len(args.author) != 1:
             sys.exit("ledger: refused: base-merge requires a single author family")
+    if args.exception is not None and (args.kind != "review" or args.review_kind in (None, "both")
+                                       or args.pr is None or args.repo is None):
+        sys.exit("ledger: refused: --exception needs --kind review, one --review-kind, --pr and --repo")
+    if (args.pr is not None or args.repo is not None) and args.exception is None:
+        sys.exit("ledger: refused: --pr and --repo go with --exception")
     if args.kind == "review":
         if not args.author:
             sys.exit("ledger: refused: a review requires --author")
@@ -360,7 +402,8 @@ def pick_fields(args):
         first = route_pick.lines(result)[0]
         if result.survivors:
             first = " ".join(first.split()[:2])
-        ranked = None if unenforced else route_pick.rank(result, runner, args.model)
+        # Under an owner exception the named family reviews whatever its quota reading says.
+        ranked = None if unenforced or args.exception is not None else route_pick.rank(result, runner, args.model)
         fields["pick_result"] = [agent for agent, _ in result.survivors][:route_pick.MAX_LINES]
         same_family = route_pick.family(runner) == family
     except Exception:
@@ -376,6 +419,8 @@ def pick_fields(args):
         sys.exit(f"ledger: refused: decision matrix query failed; route: {first}")
     fields.update(found)
     args.model = stored
+    if args.exception is not None:
+        fields["exception"] = args.exception
     if ranked is None:
         return fields, None
     rank, reason = ranked
@@ -579,6 +624,27 @@ def cmd_finish(args):
     spawn_cleanup(args.checkout)
 
 
+def verified_head(dispatch, checkout, start, head=None):
+    """The head a matching verification receipt proves, else ValueError (review-merge-throughput part C3).
+
+    Seam with release-0.4.0 Pillar F2: the receipt is the one the delegate's single run writes through `record.py`
+    (`checks.py run --dispatch` over the approved list, or `verify_claim.py` over the brief's tests), read with
+    `record.read_verification`. Only evidence for this dispatch, this clean checkout and its current committed head,
+    with passing tests and mechanical checks, counts; missing, stale, mismatched, dirty or failing evidence refuses."""
+    from record import checkout_identity, current_head, git, read_verification
+    receipt = read_verification(dispatch)
+    identity = checkout_identity(checkout)
+    # The tracked tree must still be what passed: an edit after the run changes nothing in HEAD.
+    if git(checkout, "status", "--porcelain", "--untracked-files=no"):
+        raise ValueError("checkout changed since the receipt")
+    if (start.get("checkout_id") != identity or receipt["checkout_id"] != identity
+            or receipt["head"] != current_head(checkout)
+            or (head is not None and receipt["head"] != head)
+            or receipt["mechanical"] != "passed" or receipt["tests"] != "passed"):
+        raise ValueError("verification mismatch")
+    return receipt["head"]
+
+
 def finish_locked(args, status, thread=None):
     starts, finishes = load()
     if args.id not in starts:
@@ -622,18 +688,8 @@ def finish_locked(args, status, thread=None):
                       file=sys.stderr)
         else:
             try:
-                from record import checkout_identity, current_head, git, read_verification
-                receipt = read_verification(args.id)
-                identity = checkout_identity(args.checkout)
-                # The tracked tree must still be what passed: an edit after the run changes nothing in HEAD.
-                if git(args.checkout, "status", "--porcelain", "--untracked-files=no"):
-                    raise ValueError("checkout changed since the receipt")
-                if (starts[args.id].get("checkout_id") != identity or receipt["checkout_id"] != identity
-                        or receipt["head"] != current_head(args.checkout)
-                        or (args.head is not None and receipt["head"] != args.head)
-                        or receipt["mechanical"] != "passed" or receipt["tests"] != "passed"):
-                    raise ValueError("verification mismatch")
-                extra = {"verified_head": receipt["head"], "accept_unverified": False}
+                extra = {"verified_head": verified_head(args.id, args.checkout, starts[args.id], args.head),
+                         "accept_unverified": False}
             except (ImportError, OSError, ValueError, TypeError, subprocess.SubprocessError):
                 sys.exit("ledger: acceptance refused: current checkout head needs a passing verify receipt; "
                          "or use --accept-unverified --reason")
@@ -2350,6 +2406,11 @@ def build_parser():
                         "families it ranks the one whose model id it is")
     s.add_argument("--retry", action="store_true", help="the dispatch was routed with route_pick.py --retry")
     s.add_argument("--effort", choices=EFFORTS, help="the effort word of the route_pick.py pick line (effort=<value>)")
+    s.add_argument("--exception", type=comment_number,
+                   help="the comment id of the owner exception this review runs under (docs/specs/review-scope.md D); "
+                        "only the number is stored")
+    s.add_argument("--pr", type=comment_number, help="with --exception: the pull request number")
+    s.add_argument("--repo", type=repository_name, help="with --exception: owner/name of the pull request's repository")
     s.set_defaults(func=cmd_start)
 
     b = sub.add_parser("bind-head", help="bind the checkout's current head to the agent that committed it")

@@ -24,6 +24,7 @@ import json
 import subprocess
 import os
 import re
+import stat
 import sys
 from pathlib import Path
 
@@ -37,7 +38,7 @@ REASONS = ("needs-context", "brief-costs-more", "hard-grade", "no-delegate", "ne
 ROUTE_BY = ("table", "judge", "user")
 OVERRIDE_REASONS = ("needs-context", "never-delegated", "user-choice")
 # A copy of route_pick.py's kinds (assignments.KINDS + run_choice.EXTRA_KINDS); a test keeps them equal.
-KEEP_KINDS = ("implement", "code-review", "security-review", "navigator", "advisor", "ui-review", "docs-review", "plan",
+KEEP_KINDS = ("implement", "code-review", "security-review", "advisor", "ui-review", "docs-review", "plan",
               "mechanical", "base-merge")
 AUTO_ROUTER_LINE = ("Delegation mode auto: run delegate keep-or-hand-off now, before reading code; "
                     "context you build by reading is not a reason to keep.")
@@ -124,16 +125,41 @@ def write_verification(dispatch, head, tests, mechanical, criteria, checkout, ev
     if current_head(checkout) != head:
         raise ValueError("checkout head changed")
     with dr.data_folder("state/verification", create=True, private=True) as folder:
-        dr.atomic_write(folder, dispatch + ".json", json.dumps(rec).encode())
+        try:
+            dr.atomic_write(folder, dispatch + ".json", json.dumps(rec).encode())
+        except PermissionError:
+            # Inside the shared sandbox a run may write its own receipt file but not rename into the folder.
+            write_own_file(folder, dispatch + ".json", json.dumps(rec).encode())
     return rec
+
+
+def write_own_file(folder, name, data):
+    """Write `name` in place: no link followed, a regular owner-only file with one link, truncated first."""
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=folder)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+                or stat.S_IMODE(info.st_mode) & 0o077):
+            raise ValueError("unsafe receipt file")
+        os.ftruncate(fd, 0)
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def read_verification(dispatch):
     import data_root as dr
     dispatch_id(dispatch)
     with dr.data_folder("state/verification", private=True) as folder:
-        rec = json.loads(dr.read_file(folder, dispatch + ".json", 65536))
-    rec = validate_verification(rec)
+        raw = dr.read_file(folder, dispatch + ".json", 65536)
+    if not raw:
+        # The shared sandbox's wrapper makes the run's receipt empty before launch, and a retired one is emptied
+        # where it cannot be unlinked: an empty file is no receipt.
+        raise FileNotFoundError("no verification receipt")
+    rec = validate_verification(json.loads(raw))
     if rec["id"] != dispatch:
         raise ValueError("receipt belongs to another dispatch")
     return rec

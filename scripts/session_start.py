@@ -88,7 +88,7 @@ def present_families(text=None):
 
 def roles_words(families=ALL_FAMILIES, text=None):
     """Read canonical roles once; render only closed enumerations, never config text."""
-    keys = ("code review", "security review", "navigator", "judge")
+    keys = ("code review", "security review", "judge")
     try:
         import review_config as config
         if text is None:
@@ -115,9 +115,13 @@ def roles_words(families=ALL_FAMILIES, text=None):
             value = posting.get(family, "unverified")
             word = value if isinstance(value, str) and value in ("yes", "no", "unverified") else "unknown"
             posts.append(f"{family} {word}")
+        # A matrix line that still names the retired navigator role is read as advisor (0.4.0) and named once here.
+        import assignments
+        if assignments.parse(text).retired:
+            parts.append("navigator retired, read as advisor")
         return "; ".join(parts) + "; posting " + ", ".join(posts)
     except Exception:
-        return ("code review unknown; security review unknown; navigator unknown; judge unknown; "
+        return ("code review unknown; security review unknown; judge unknown; "
                 "posting claude unknown, codex unknown, antigravity unknown, zcode unknown")
 
 

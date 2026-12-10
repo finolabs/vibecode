@@ -80,7 +80,7 @@ HEAVY_BOUNDS = {"load": (1, 256), "memory_gb": (0, 64), "memory_window_seconds":
                 "swapout_mb_per_second": (0, 10000), "wait_minutes": (1, 720), "max_minutes": (1, 720)}
 AFK_HOSTS = ("Claude Code", "Codex", "Antigravity")
 AFK_NOTICES = ("strict-removed", "limits-removed")
-SETUP_FEATURES = ("delegation", "roles", "quota", "afk", "metrics", "compaction", "companions", "project", "checks",
+SETUP_FEATURES = ("delegation", "roles", "quota", "afk", "metrics", "compaction", "companions", "project", "verify",
                   "auto-merge")
 
 
@@ -767,11 +767,15 @@ def _legacy_review_section(text, heading, maximum=10):
 
 
 REVIEW_LIMITS = {"Rework limit": (4, 2, 4), "Fix-now cap": (5, 0, None)}
+# The review brief's settings (docs/specs/review-scope.md C1 rule 7 and E1 item 6). Like the
+# unit-test heavy limits, they have no schema key yet: host.md rows are read, conversion refuses them.
+REVIEW_BRIEF_LIMITS = {"Review test modules": (4, 0, 20), "PR size limit": (1500, 100, None)}
+LEGACY_REVIEW_LIMITS = {**REVIEW_LIMITS, **REVIEW_BRIEF_LIMITS}
 
 
 def _legacy_review_settings(text):
     """review_limits.py `review_settings`."""
-    values = {name: default for name, (default, _, _) in REVIEW_LIMITS.items()}
+    values = {name: default for name, (default, _, _) in LEGACY_REVIEW_LIMITS.items()}
     lines, sections, active, fence = {}, [], None, None
     for number, line in enumerate(text.splitlines(), 1):
         mark = re.match(r"^\s*(`{3,}|~{3,})", line)
@@ -791,7 +795,7 @@ def _legacy_review_settings(text):
             active.append((number, line))
     if len(sections) != 1:
         return values, lines
-    for name, (_, minimum, maximum) in REVIEW_LIMITS.items():
+    for name, (_, minimum, maximum) in LEGACY_REVIEW_LIMITS.items():
         key = f"- {name}:"
         entries = [(number, line) for number, line in sections[0] if line.startswith(key)]
         if len(entries) != 1:
@@ -943,15 +947,20 @@ def _legacy_unreachable(text, own=None):
 
 HEAVY_DEFAULTS = {"load": 25.0, "memory_gb": 4.0, "wait_minutes": 40.0, "max_minutes": 90.0,
                   "memory_window_seconds": 60.0, "swapout_mb_per_second": 5.0,
-                  "unit_test_memory_gb": 0.5, "unit_test_ceiling_gb": 2.0}
+                  "unit_test_memory_gb": 0.5, "unit_test_ceiling_gb": 2.0, "light_slots": 3, "light_load": 15.0}
 UNIT_TEST_LIMITS = {"Unit test memory minimum GB": "unit_test_memory_gb",
                     "Unit test memory ceiling GB": "unit_test_ceiling_gb"}
-LEGACY_HEAVY_BOUNDS = {**HEAVY_BOUNDS, **dict.fromkeys(UNIT_TEST_LIMITS.values(), (0.125, 4.0))}
+# The light-slot limits (docs/specs/heavy-jobs.md) have no schema key yet either: read from host.md,
+# refused by conversion. `Light load` takes any positive number; `Light slots` an integer from 1 to 6.
+LIGHT_LIMITS = {"Light slots": "light_slots", "Light load": "light_load"}
+LEGACY_HEAVY_BOUNDS = {**HEAVY_BOUNDS, **dict.fromkeys(UNIT_TEST_LIMITS.values(), (0.125, 4.0)),
+                       "light_slots": (1, 6)}
 HEAVY_KEYS = {"Load limit": "load", "Memory minimum GB": "memory_gb", "Wait cap minutes": "wait_minutes",
               "Max job minutes": "max_minutes", "Memory window seconds": "memory_window_seconds",
               "Swap-out limit MB per second": "swapout_mb_per_second"}
-LEGACY_HEAVY_KEYS = {**HEAVY_KEYS, **UNIT_TEST_LIMITS}
-KEY_LINE = re.compile(r"(?:- )?(%s): (\d{1,6}(?:\.\d{1,3})?)" % "|".join(map(re.escape, LEGACY_HEAVY_KEYS)))
+LEGACY_HEAVY_KEYS = {**HEAVY_KEYS, **UNIT_TEST_LIMITS, **LIGHT_LIMITS}
+KEY_LINE = re.compile(r"(?:- )?(%s): (\d{1,15}(?:\.\d{1,15})?)" % "|".join(map(re.escape, LEGACY_HEAVY_KEYS)))
+SHORT_VALUE = re.compile(r"\d{1,6}(?:\.\d{1,3})?")
 
 
 def _legacy_heavy_limits(text):
@@ -967,6 +976,16 @@ def _legacy_heavy_limits(text):
         match = KEY_LINE.fullmatch(line.strip())
         if match:
             key, value = LEGACY_HEAVY_KEYS[match[1]], float(match[2])
+            if key == "light_load":
+                if value > 0:
+                    values[key], lines[key] = value, number
+                continue
+            if not SHORT_VALUE.fullmatch(match[2]):
+                continue
+            if key == "light_slots":
+                if value != int(value):
+                    continue
+                value = int(value)
             low, high = LEGACY_HEAVY_BOUNDS[key]
             if low <= value <= high:
                 values[key], lines[key] = value, number
@@ -1176,7 +1195,7 @@ def _legacy_nudge_bands(text):
     return _checked_nudge_bands([int(value) for value in match.groups()])
 
 
-FEATURE_ALIASES = {"review-tools": "companions", "autopilot": "afk"}
+FEATURE_ALIASES = {"review-tools": "companions", "autopilot": "afk", "checks": "verify"}
 FEATURE_LINE = re.compile(r"- (" + "|".join((*SETUP_FEATURES, *FEATURE_ALIASES)) + r"): declined")
 
 
@@ -1537,8 +1556,10 @@ def review_settings(snap=None):
     current, area = _area(snap, "reviews")
     if current not in ("legacy", "none"):
         area = area or {}
-        return {label: area.get(key, REVIEW_LIMITS[label][0])
-                for label, key in (("Rework limit", "rework_limit"), ("Fix-now cap", "fix_now_cap"))}, {}
+        values = {label: area.get(key, REVIEW_LIMITS[label][0])
+                  for label, key in (("Rework limit", "rework_limit"), ("Fix-now cap", "fix_now_cap"))}
+        values.update({label: default for label, (default, _, _) in REVIEW_BRIEF_LIMITS.items()})
+        return values, {}
     return _legacy_review_settings(snap.host())
 
 
@@ -1548,6 +1569,14 @@ def rework_limit(snap=None):
 
 def fix_now_cap(snap=None):
     return review_settings(snap)[0]["Fix-now cap"]
+
+
+def review_test_modules(snap=None):
+    return review_settings(snap)[0]["Review test modules"]
+
+
+def pr_size_limit(snap=None):
+    return review_settings(snap)[0]["PR size limit"]
 
 
 def routing_review_settings(snap=None):

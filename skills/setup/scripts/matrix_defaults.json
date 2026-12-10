@@ -805,9 +805,7 @@
    ]
   }
  },
- "kind_alias": {
-  "navigator": "advisor"
- },
+ "kind_alias": {},
  "review_pins": {
   "code-review": {
    "codex": {

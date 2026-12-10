@@ -518,7 +518,7 @@ class HeavyRunRefusalTest(Base):
 class PackagedCopyRefusalTest(Base):
     """The checks copy of heavy_run, run alone in an isolated interpreter, finds its own pause reader."""
 
-    PACKAGED = ROOT / 'skills' / 'checks' / 'scripts'
+    PACKAGED = ROOT / 'skills' / 'verify' / 'scripts'
     CHILD = '\n'.join((
         'import sys, unittest',
         'from pathlib import Path',

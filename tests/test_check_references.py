@@ -50,8 +50,8 @@ BREAKS = [
      "--route-by tables is not one of"),
     ("skills/delegate/references/host-template.md", "--max-turns <n>", "--max-turnz <n>",
      "--max-turnz is not described in agents/claude-code.md"),
-    ("skills/delegate/SKILL.md", '`checks` "Accepting someone else\'s work"', '`checks` "No such heading"',
-     '`checks` has no section "No such heading"'),
+    ("skills/delegate/SKILL.md", '`verify` "Accepting someone else\'s work"', '`verify` "No such heading"',
+     '`verify` has no section "No such heading"'),
     ("skills/status/SKILL.md", '`delegate` "Ledger"', "`delegate`'s \"Nope\"",
      '`delegate` has no section "Nope"'),
     ("skills/delegate/references/ledger.md", 'python3 -I "$L" open', "python3 -I $L open --outcom accepted",
@@ -229,6 +229,26 @@ class CheckReferencesTest(unittest.TestCase):
         path.write_text(path.read_text() + "".join(
             "\nThe `" + name + "` skill was removed in 0.4.0.\nUse `" + name + "-later` or " + name + " in prose.\n"
             for name in REMOVED))
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_the_checks_skill_renamed_verify_is_refused(self):
+        # `checks` was renamed `verify` in 0.4.0 with no alias; its folder and its skill uses are refused.
+        folder = self.root / "skills/checks"
+        folder.mkdir()
+        (folder / "SKILL.md").write_text("---\nname: checks\n---\nGone.\n")
+        path = self.root / "skills/advisor/SKILL.md"
+        path.write_text(path.read_text() + "\nInvoke `checks` first.\nRun /setup checks.\n"
+                        "Run skills/checks/scripts/checks.py.\nRead `skills/help/references/skills/checks.md`.\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("skills/checks: renamed verify in 0.4.0", result.stdout)
+        self.assertEqual(result.stdout.count("renamed skill name checks; use verify"), 4, result.stdout)
+
+    def test_checks_as_a_word_a_script_or_stored_data_passes(self):
+        path = self.root / "skills/advisor/SKILL.md"
+        path.write_text(path.read_text() + "\nRun the checks with `checks.py run`; it reads `checks.json` and "
+                        "state/checks-receipts.\nThe `checks` skill was renamed `verify` in 0.4.0.\n")
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout)
 

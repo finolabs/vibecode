@@ -688,6 +688,17 @@ class LedgerTest(unittest.TestCase):
                 self.assertIn("--level", result.stderr)
         self.assertFalse(self.path.exists())
 
+    def test_every_kind_requires_a_level_with_a_usable_matrix(self):
+        self.write_matrix_host()
+        base = START[:-2]
+        for kind in ("implement", "review", "advise", "committee"):
+            argv = [kind if arg == "implement" else arg for arg in base]
+            with self.subTest(kind=kind):
+                result = self.run_ledger(*argv, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("--level", result.stderr)
+                self.assertFalse(self.path.exists())
+
     def test_user_choice_cannot_override_a_routed_model(self):
         self.write_matrix_host()
         result = self.run_ledger(*START, "--level", "1", "--agent", "claude",
@@ -724,6 +735,62 @@ class LedgerTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("assigned this review to codex" if authors else "requires --author", result.stderr)
                 self.assertFalse(self.path.exists())
+
+    def exception_gh(self, comments, login="owner", head="a" * 40):
+        """A fake gh on a synthetic PATH: the pull request view and the host CLI's login (docs/specs/review-scope.md D)."""
+        folder = Path(self.dir.name) / "bin"
+        folder.mkdir(exist_ok=True)
+        state = Path(self.dir.name) / "gh.json"
+        state.write_text(json.dumps({"pr": {"headRefOid": head, "comments": comments}, "login": login}))
+        fake = folder / "gh"
+        fake.write_text(f"#!{sys.executable}\n" + f"""import json, sys
+state = json.load(open({str(state)!r}))
+args = sys.argv[1:]
+if args[:2] == ["pr", "view"] and args[2] == "7" and args[3:5] == ["--repo", "owner/demo"]:
+    print(json.dumps(state["pr"]))
+elif args == ["api", "user", "--jq", ".login"] and state["login"]:
+    print(state["login"])
+else:
+    sys.exit(1)
+""")
+        fake.chmod(0o700)
+        self.env["PATH"] = f"{folder}{os.pathsep}{os.defpath}"
+
+    def test_an_owner_exception_lets_its_family_start_that_review(self):
+        # docs/specs/review-scope.md D3: the route assigns codex; the owner's exception names claude for code.
+        self.write_matrix_host()
+        head = "a" * 40
+
+        def note(cid, reviewer="claude", at=head, who="owner", kind="code"):
+            return {"body": f"<!-- fnl-exception kind={kind} head={at} reviewer={reviewer} -->", "author": {"login": who},
+                    "includesCreatedEdit": False, "url": f"https://github.com/owner/demo/pull/7#issuecomment-{cid}"}
+        argv = [*START, "--kind", "review", "--level", "3", "--author", "antigravity", "--agent", "claude",
+                "--model", "claude-sonnet-5-5"]
+        refused = self.run_ledger(*argv, check=False)
+        self.assertIn("assigned this review to codex", refused.stderr)  # no exception: as today
+        exception = ["--review-kind", "code", "--exception", "301", "--pr", "7", "--repo", "owner/demo"]
+        for comments, login, extra, reason in (
+            ([note(301, who="org-admin")], "owner", exception, "no owner exception by the host CLI's login"),
+            ([note(301)], None, exception, "no owner exception by the host CLI's login"),
+            ([note(301, at="b" * 40)], "owner", exception, "names kind code, head bbbbbbbbbbbb and family claude"),
+            ([note(301, kind="security")], "owner", exception, "names kind security"),
+            ([note(301)], "owner", exception[:-4], "needs --kind review, one --review-kind, --pr and --repo"),
+            ([note(301)], "owner", ["--review-kind", "both", *exception[2:]], "one --review-kind"),
+        ):
+            with self.subTest(reason=reason, login=login):
+                self.exception_gh(comments, login)
+                result = self.run_ledger(*argv, *extra, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+                self.assertFalse(self.path.exists())
+        self.exception_gh([note(301, reviewer="antigravity")])
+        result = self.run_ledger(*[a if a != "claude" else "antigravity" for a in argv[:-2]], "--model", "default",
+                                 *exception, check=False)
+        self.assertNotIn("names an author family", result.stderr)  # Q7, owner decision 10/12/2026
+        self.exception_gh([note(301)])
+        self.run_ledger(*argv, *exception)
+        record = self.records()[-1]
+        self.assertEqual((record["exception"], record["pick_query"]["review_kind"]), (301, "code"))
 
     def test_a_review_of_two_author_families_routes_to_a_third(self):
         # A pull request with claude and codex commits: neither author family may review it, a third one does.

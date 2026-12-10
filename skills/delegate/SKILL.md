@@ -31,6 +31,8 @@ For reviews, route reviews with `review_route.py`; the reference retains reachab
 
 Follow the accounting rule in [references/route.md](references/route.md).
 
+What the coordinator itself does, proposes and then waits on, hands off or does not do follows the coordinator action matrix that `coding-router` "Proportion" points to (advisory, agent judgment).
+
 ## Capabilities and budget
 
 Read [references/capabilities-and-budget.md](references/capabilities-and-budget.md) for this step.
@@ -49,7 +51,7 @@ Read [references/heavy-jobs.md](references/heavy-jobs.md) for this step.
 
 ## Accept
 
-Use `checks` "Accepting someone else's work"; read [references/accept.md](references/accept.md) for the receipt gate, which of `checks.py run --dispatch <id>` (an approved check list) or `verify_claim.py` (the brief's tests) writes the receipt, and the explicit exception for work with nothing to check. The coordinator retains the verdict.
+Use `verify` "Accepting someone else's work"; read [references/accept.md](references/accept.md) for the receipt gate, which of `checks.py run --dispatch <id>` (an approved check list) or `verify_claim.py` (the brief's tests) writes the receipt, and the explicit exception for work with nothing to check. The coordinator retains the verdict.
 
 ## Handover after an interrupted run
 

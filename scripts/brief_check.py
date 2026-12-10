@@ -18,8 +18,10 @@ FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
 REVIEW = re.compile(r'(?<![a-z0-9])review(?![a-z0-9])', re.I)
 DISPOSITION = re.compile(r'^(?:#{3,6}[ \t]+)?(?:\*\*)?(fix[ -]now|defer|reject):?(?:\*\*)?:?$', re.I)
 # Reported, never refused: a brief written before 0.4.0 has no level line (docs/specs/review-convergence.md), and one
-# from an older coordinator has no round line (docs/specs/review-rounds.md 5.4).
-WARNINGS = {'rule_7_test_level', 'rule_8_round'}
+# from an older coordinator has no round line (docs/specs/review-rounds.md 5.4); a review brief without the generated
+# brief's Need section or a test-module count in its budget warns (docs/specs/review-scope.md E2).
+WARNINGS = {'rule_7_test_level', 'rule_8_round', 'rule_9_need', 'rule_9_budget'}
+MODULE_COUNT = re.compile(r'\b[0-9]+ test modules?\b', re.I)
 LIST_ITEM = re.compile(r'^( {0,3})(?:[-+*]|[0-9]+[.)])[ \t]+\S')
 
 
@@ -69,14 +71,30 @@ def test_level_ok(lines):
                                   for name in ('Question', 'Cost', 'Stop'))
 
 
-def review_round_errors(lines):
-    """Rule 8 for a review brief (docs/specs/review-rounds.md 5.4): one `Round: <n>` line (missing or invalid warns and
-    reads as round 1); either one `Scope: whole (<reason>)` line, or, from round 2, `Reviewed head:` and `Shared base:`
-    with 40-hex SHAs and a `## Delta` section; and `## Earlier findings` in both shapes (it may say none)."""
+KIND_HEADING = re.compile(r'###[ \t]+(code|security|docs|ui)[ \t]*')
+
+
+def record_keys(lines):
+    """Per line, (its `#`/`##` section, the kind of the `### <kind>` heading it sits under or None). A generated brief
+    keeps one round record per kind this way (docs/specs/review-scope.md E1); a heading of another kind ends it."""
+    section, kind, keys = None, None, []
+    for line in lines:
+        if re.match(r'#{1,2}[ \t]', line):
+            section, kind = line.rstrip(), None
+        elif HEADING.match(line):
+            match = KIND_HEADING.fullmatch(line.rstrip())
+            kind = match[1] if match else None
+        keys.append((section, kind))
+    return keys
+
+
+def round_record_errors(lines, keep, delta, delta_line):
+    """Rule 8 for one round record: the lines `keep(index)` selects, with or without its delta section."""
     errors = []
 
     def fields(label):
-        return [(i, line[len(label):].strip()) for i, line in enumerate(lines, 1) if line.startswith(label)]
+        return [(i, line[len(label):].strip()) for i, line in enumerate(lines, 1)
+                if keep(i - 1) and line.startswith(label)]
 
     rounds = fields('Round:')
     if len(rounds) != 1 or not re.fullmatch(r'[1-9][0-9]{0,3}', rounds[0][1]):
@@ -86,7 +104,6 @@ def review_round_errors(lines):
         number = int(rounds[0][1])
     scopes = fields('Scope:')
     narrowed = fields('Reviewed head:') + fields('Shared base:')
-    delta = '## Delta' in lines
     if scopes:
         reason = re.fullmatch(r'whole \((.+)\)', scopes[0][1])
         whole = len(scopes) == 1 and reason and reason[1].strip()
@@ -96,12 +113,54 @@ def review_round_errors(lines):
         complete = (delta and all(len(fields(label)) == 1 for label in ('Reviewed head:', 'Shared base:'))
                     and all(re.fullmatch(r'[0-9a-f]{40}', value) for _, value in narrowed))
         if not complete or number < 2:
-            errors.append(('rule_8_scope', narrowed[0][0] if narrowed else lines.index('## Delta') + 1))
+            errors.append(('rule_8_scope', narrowed[0][0] if narrowed else delta_line))
     else:
         errors.append(('rule_8_scope', 1))
+    return errors
+
+
+def review_round_errors(lines):
+    """Rule 8 for a review brief (docs/specs/review-rounds.md 5.4): one `Round: <n>` line (missing or invalid warns and
+    reads as round 1); either one `Scope: whole (<reason>)` line, or, from round 2, `Reviewed head:` and `Shared base:`
+    with 40-hex SHAs and a `## Delta` section; and `## Earlier findings` in both shapes (it may say none). A brief whose
+    record lines sit under `### <kind>` headings (the generated brief, one record per kind) is checked per kind, its
+    delta being that kind's `### <kind>` under `## Delta`; a brief without them keeps the single-record check."""
+    keys = record_keys(lines)
+    labels = ('Round:', 'Scope:', 'Reviewed head:', 'Shared base:')
+    kinds = {keys[i][1] for i, line in enumerate(lines) if line.startswith(labels)}
+    if not kinds - {None}:
+        delta_line = lines.index('## Delta') + 1 if '## Delta' in lines else 1
+        errors = round_record_errors(lines, lambda i: True, '## Delta' in lines, delta_line)
+    else:
+        errors = []
+        if None in kinds:
+            errors.append(('rule_8_scope', next(i for i, line in enumerate(lines, 1)
+                                                if line.startswith(labels) and keys[i - 1][1] is None)))
+        for kind in sorted(kinds - {None}):
+            deltas = [i for i, line in enumerate(lines, 1) if keys[i - 1] == ('## Delta', kind)
+                      and KIND_HEADING.fullmatch(line.rstrip())]
+            errors += round_record_errors(lines, lambda i, kind=kind: keys[i][1] == kind, bool(deltas),
+                                          deltas[0] if deltas else 1)
     if '## Earlier findings' not in lines:
         errors.append(('rule_8_earlier_findings', 1))
     return errors
+
+
+def review_brief_warnings(lines):
+    """Rule 9 (warnings only): a review brief has a `## Need` section and a `## Budget` section naming a test-module
+    count (docs/specs/review-scope.md E2)."""
+    warnings = []
+    if '## Need' not in lines:
+        warnings.append(('rule_9_need', 1))
+    budget = []
+    if '## Budget' in lines:
+        for line in lines[lines.index('## Budget') + 1:]:
+            if re.match(r'#{1,2}[ \t]', line):
+                break
+            budget.append(line)
+    if not any(MODULE_COUNT.search(line) for line in budget):
+        warnings.append(('rule_9_budget', lines.index('## Budget') + 1 if '## Budget' in lines else 1))
+    return warnings
 
 
 def lint(text, filename=''):
@@ -127,6 +186,7 @@ def lint(text, filename=''):
         errors.append(('rule_6_proportion', 1))
     if not rework and (REVIEW.search(title) or REVIEW.search(filename)):
         errors.extend(review_round_errors(lines))
+        errors.extend(review_brief_warnings(lines))
     if '## Tests to run' in lines and not test_level_ok(lines):
         errors.append(('rule_7_test_level', lines.index('## Tests to run') + 1))
     batch_line = next((i for i, line in enumerate(lines, 1) if line.rstrip() == 'Batch: mechanical'), None)

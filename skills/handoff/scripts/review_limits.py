@@ -1,4 +1,4 @@
-"""Compatibility views for `Rework limit` and `Fix-now cap`."""
+"""Compatibility views for `Rework limit`, `Fix-now cap`, `Review test modules` and `PR size limit`."""
 import sys
 from pathlib import Path
 
@@ -35,3 +35,11 @@ def rework_limit(text=None):
 
 def fix_now_cap(text=None):
     return settings.fix_now_cap(_snapshot(text))
+
+
+def review_test_modules(text=None):
+    return settings.review_test_modules(_snapshot(text))
+
+
+def pr_size_limit(text=None):
+    return settings.pr_size_limit(_snapshot(text))

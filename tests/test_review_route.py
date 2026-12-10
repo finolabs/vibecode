@@ -55,9 +55,12 @@ def marker(cid, head, verdict="REWORK", kind="code", reviewer="claude model=clau
             "createdAt": created or f"2026-12-01T02:{cid % 60:02d}:00Z", "url": url(cid)}
 
 
-def review_dispatch(head, comments, agent="claude", model="claude-opus-5-5", ident="r1", outcome="accepted"):
-    """An accepted review dispatch at `head` that recorded `comments` (`ledger.py finish --review-url`)."""
-    return records({"event": "start", "id": ident, "kind": "review", "agent": agent, "model": model},
+def review_dispatch(head, comments, agent="claude", model="claude-opus-5-5", ident="r1", outcome="accepted",
+                    exception=None):
+    """An accepted review dispatch at `head` that recorded `comments` (`ledger.py finish --review-url`); `exception`
+    is the owner exception its start recorded (`ledger.py start --exception`)."""
+    return records({"event": "start", "id": ident, "kind": "review", "agent": agent, "model": model,
+                    **({"exception": exception} if exception is not None else {})},
                    {"event": "finish", "id": ident, "outcome": outcome, "reviewed_head": head, "review_posted": True,
                     "review_comments": list(comments)})
 
@@ -74,10 +77,10 @@ def bound(head, agent):
 
 
 def matrix(judge="host", **roles):
-    """A consented matrix giving each role (code, security, navigator, advisor) to the named agent."""
+    """A consented matrix giving each role (code, security, advisor) to the named agent."""
     owned = {}
     for role, agent in roles.items():
-        owned.setdefault(agent, []).append(role if role in ("navigator", "advisor") else role + "-review")
+        owned.setdefault(agent, []).append(role if role == "advisor" else role + "-review")
     lines = "".join(f"- {agent}: levels 1-5; roles {', '.join(names)}\n" for agent, names in owned.items())
     return f"## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: {judge}\n" + lines
 
@@ -97,7 +100,7 @@ class ReviewConfigTest(unittest.TestCase):
         for name in ("review_route.py", "review_carry.py", "run_choice.py", "review_config.py", "post_review.py", "git_metadata.py"):
             skills = ("delegate", "review-gate") if name != "post_review.py" else ("review-gate",)
             if name == "git_metadata.py":  # project_store's identity resolver needs it beside every copy
-                skills += ("checks", "setup", "status")
+                skills += ("verify", "setup", "status")
             if name == "review_config.py":  # the resolver's copy in setup imports it
                 skills += ("setup",)
             copies ={f"scripts/{name}", *[f"skills/{skill}/scripts/{name}" for skill in skills]}
@@ -138,8 +141,8 @@ class ReviewConfigTest(unittest.TestCase):
                         self.assertNotIn("Traceback", result.stderr)
 
     def test_exact_roles_and_judge_from_the_matrix(self):
-        text = host() + matrix("jev", code="antigravity", security="codex", navigator="claude")
-        self.assertEqual(config.read_roles(text), {"code review": "antigravity", "security review": "codex", "navigator": "claude", "judge": "jev"})
+        text = host() + matrix("jev", code="antigravity", security="codex", advisor="claude")
+        self.assertEqual(config.read_roles(text), {"code review": "antigravity", "security review": "codex", "advisor": "claude", "judge": "jev"})
         self.assertEqual(config.read_roles(host() + matrix(code="codex"))["judge"], "host")
 
     def test_legacy_roles_section_alone_sets_no_role_and_judge_host(self):
@@ -166,8 +169,8 @@ class ReviewConfigTest(unittest.TestCase):
 
     def test_valid_matrix_alone_decides_roles_and_judge(self):
         text = host(roles="- code review: antigravity\n- security review: antigravity\n- judge: host") + MATRIX
-        self.assertEqual(config.read_roles(text), {"judge": "jev", "code review": "codex", "navigator": "claude",
-                                                   "advisor": "antigravity"})
+        # claudealt's retired navigator role reads as advisor only where no line names advisor (0.4.0).
+        self.assertEqual(config.read_roles(text), {"judge": "jev", "code review": "codex", "advisor": "antigravity"})
         self.assertEqual(config.matrix_agents(text), 3)
         # Security review is named by no matrix line: unassigned, and the legacy line never resurrects it.
         self.assertNotIn("security review", config.read_roles(text))
@@ -429,7 +432,7 @@ OWNER_LINE = ("- antigravity: levels 1-5; works on design, video, image-generati
 
 def owner(roles="code-review, security-review"):
     return ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n"
-            "- codex: levels 1-5; roles navigator\n" + OWNER_LINE.format(roles=roles) + "\n")
+            "- codex: levels 1-5; roles advisor\n" + OWNER_LINE.format(roles=roles) + "\n")
 
 
 class ModelQuotaTest(unittest.TestCase):
@@ -478,13 +481,13 @@ class ModelQuotaTest(unittest.TestCase):
         self.assertEqual(self.families([marker] + self.agy(argon=60, gemini=60)), ("codex", "codex"))
 
     def test_default_choice_reads_the_review_cell_pool(self):
-        text = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n- codex: levels 1-5; roles navigator\n"
+        text = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n- codex: levels 1-5; roles advisor\n"
                 "- antigravity: levels 1-5; models gemini-4-argon-high for implement; roles code-review, security-review\n")
         self.assertEqual(self.families(self.agy(argon=60, gemini=60, other=3), text), ("antigravity", "antigravity"))
         self.assertEqual(self.families(self.agy(argon=60, gemini=3), text), ("codex", "codex"))
 
     def test_level_bound_rule_needs_the_level(self):
-        text = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n- codex: levels 1-5; roles navigator\n"
+        text = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n- codex: levels 1-5; roles advisor\n"
                 "- antigravity: levels 1-5; models gemini-3.8-flash-high for code-review, levels 3-4; roles code-review\n")
         lines = self.agy(argon=3, gemini=60)
         self.assertEqual(route.route("claude", host() + text, lines, kinds=("code",), level=3)[0][0], "antigravity")
@@ -493,7 +496,7 @@ class ModelQuotaTest(unittest.TestCase):
         self.assertEqual(route.route("claude", host() + text, self.agy(argon=60, gemini=3), kinds=("code",))[0][0], "codex")
 
     def test_without_rules_the_review_cell_pool_decides(self):
-        text = matrix(code="antigravity", security="antigravity", navigator="codex")
+        text = matrix(code="antigravity", security="antigravity", advisor="codex")
         self.assertEqual(self.families(self.agy(argon=3, gemini=60), text), ("antigravity", "antigravity"))
         self.assertEqual(self.families(self.agy(argon=60, gemini=3), text), ("codex", "codex"))
         # The family as a whole (the app, unset or default model) is out only when every pool is out.
@@ -571,7 +574,7 @@ class HigherModelRouteTest(unittest.TestCase):
             "an alias": (self.work("fable for code-review, security-review"), {}),
             "no pin": (host(("claude", "codex")) + self.matrix("claude: levels 1-5; roles code-review, security-review",
                                                                "codex: levels 1-5"), {"ranks": {"claude": (2, True)}}),
-            "not the holder": (self.work(self.FABLE, "navigator", "codex: levels 1-5; roles code-review, security-review"), {}),
+            "not the holder": (self.work(self.FABLE, "advisor", "codex: levels 1-5; roles code-review, security-review"), {}),
             "line outside the level": (text.replace("claudealt: levels 1-5", "claudealt: levels 1-3"), {}),
             "unreachable": (text + reach, {"dispatcher": "codex"}),
         }
@@ -745,7 +748,7 @@ class SharedQuotaTest(unittest.TestCase):
                  f"{qp.stamp(now + timedelta(hours=2))}" for label, left in (("default", 3), ("alt", 20), ("third", 90))]
         pin = "levels 1-5; model gpt-6.2-sol"
         text = host(("claude", "codex")) + (
-            "## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: host\n- claude: levels 1-5; roles navigator\n"
+            "## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: host\n- claude: levels 1-5; roles advisor\n"
             f"- codex: {pin}; roles code-review\n- codexalt: {pin}; roles security-review\n- codexthird: {pin}\n")
         rows = route.route("claude", text, lines, level=3)
         self.assertEqual(rows, [("codex", "headless", "assigned-one-run-two-comments")] * 2)
@@ -758,7 +761,7 @@ class SharedQuotaTest(unittest.TestCase):
         lines = self.codex(79, 2)
         self.assertEqual(qp.quota_state(lines, "codex"), "out")
         self.assertEqual(route.blocked_families(lines), {"codex"})
-        rows = route.route("claude", host(("claude", "codex")) + matrix(code="codex", security="codex", navigator="claude"), lines)
+        rows = route.route("claude", host(("claude", "codex")) + matrix(code="codex", security="codex", advisor="claude"), lines)
         self.assertEqual([r[0] for r in rows], ["claude", "claude"])
         self.assertTrue(all(r[2].startswith("same-family") for r in rows))
 
@@ -777,12 +780,12 @@ class SharedQuotaTest(unittest.TestCase):
         lines = self.codex(80, 12, floor=20)
         self.assertEqual(qp.quota_state(lines, "codex"), "reserve")
         self.assertEqual(route.blocked_families(lines), set())
-        rows = route.route("claude", host(("claude", "codex")) + matrix(code="codex", security="codex", navigator="claude"), lines)
+        rows = route.route("claude", host(("claude", "codex")) + matrix(code="codex", security="codex", advisor="claude"), lines)
         self.assertEqual([r[0] for r in rows], ["codex", "codex"])
         # The implementation picker keeps dropping it, as the floor intends.
         sys.path.insert(0, str(ROOT / "skills/delegate/scripts"))
         import route_pick
-        text = host() + matrix(code="codex", security="codex", navigator="claude")
+        text = host() + matrix(code="codex", security="codex", advisor="claude")
         self.assertIn(("codex", "below weekly floor"), route_pick.pick(text, None, 3, quota_lines=lines).drops)
         review = route_pick.pick(text, None, 3, author="claude", quota_lines=lines, kind="code-review")
         self.assertEqual(route_pick.rank(review, "codex", "gpt-6.2-sol"), (1, None))
@@ -1478,13 +1481,21 @@ class RoundCapTest(unittest.TestCase):
                 with self.subTest(configured=configured, scope=scope), contextlib.redirect_stdout(io.StringIO()) as out:
                     dr.write_data("host.md", (host() + configured).encode())
                     self.assertEqual(route.main(self.args + scope), code)
-                    self.assertEqual(out.getvalue().splitlines(), [line])
+                    # The round cap adds one advisory line naming the proportion check; a route is unchanged.
+                    self.assertEqual(out.getvalue().splitlines(), [line] + ([route.PROPORTION_LINE] if code == 1 else []))
             # The cap answers before the base is looked at.
             dr.write_data("host.md", (host() + CAP_2).encode())
             bare = [word for index, word in enumerate(self.args) if "--base" not in self.args[max(index - 1, 0):index + 1]]
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(route.main(bare), 1)
-            self.assertEqual(out.getvalue(), "round cap: 2/2 checkpoint=docs:3\n")
+            self.assertEqual(out.getvalue(), "round cap: 2/2 checkpoint=docs:3\n" + route.PROPORTION_LINE + "\n")
+
+    def test_proportion_line_names_the_goal_check_and_prints_only_on_the_two_refusals(self):
+        self.assertIn("/advisor goal", route.PROPORTION_LINE)
+        self.assertIn("proportion", route.PROPORTION_LINE)
+        self.assertEqual(len(route.PROPORTION_LINE.splitlines()), 1)
+        source = (ROOT / "scripts/review_route.py").read_text()
+        self.assertEqual(source.count("print(PROPORTION_LINE)"), 1)
 
     def test_round_cap_refuses_to_route_with_a_full_comment_page(self):
         dr.write_data("host.md", host().encode())
@@ -1630,6 +1641,17 @@ class ReviewRoundsTest(unittest.TestCase):
         self.assertEqual(fetches, [remote, missing, remote])
         self.git("cat-file", "-e", remote)  # fetched into the clone's own objects
 
+    def test_a_read_only_round_never_fetches_and_a_missing_baseline_is_whole(self):
+        # Code B4 of PR 526: the brief generator passes fetch=False, so nothing is written to the clone's objects.
+        h1 = self.amend()
+        missing = "e" * 40
+        self.git("remote", "add", "origin", str(self.checkout))
+        with mock.patch.object(route, "fetch_once") as fetch:
+            view = route.kind_round([marker(101, missing)], lambda who: who == "reviewer", "code", h1, self.m1,
+                                    self.checkout, self.ledger(missing), fetch=False)
+        self.assertEqual(view["scope"], "whole:missing-object")
+        fetch.assert_not_called()
+
     def test_the_comparison_runs_in_review_carrys_isolated_git(self):
         self.git("checkout", "-q", "-B", "renamed", self.h0)
         self.git("mv", "lib.txt", "library.txt")
@@ -1680,6 +1702,11 @@ class ReviewRoundsTest(unittest.TestCase):
             # A same-family fallback by a higher model never qualifies a baseline either.
             ("higher model of the author", [marker(101, self.h0, reviewer="codex model=gpt-6.2-astra")],
              self.ledger(agent="codex", model="gpt-6.2-astra"), "whole:no-baseline"),
+            # A review under an owner exception counts only at its own head (security B3 of PR 526): a valid
+            # exception naming a non-author family is never a baseline, by its marker or by its dispatch alone.
+            ("owner exception on the marker", [marker(101, self.h0, reviewer="claude model=claude-opus-5-5 exception=301")],
+             self.ledger(exception=301), "whole:no-baseline"),
+            ("owner exception recorded by the dispatch only", tie, self.ledger(exception=301), "whole:no-baseline"),
         ):
             with self.subTest(name):
                 self.assertEqual(self.view(comments, h1, ledger=ledger)["scope"], scope)
@@ -1783,7 +1810,14 @@ class RoutingStopTest(unittest.TestCase):
                 mock.patch.object(route.review_pr, "writer_check", return_value=lambda who: True), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             code = route.main(["--base", HEAD, "--kind", kinds, "--pr", "7", "--repo", "owner/demo", *extra])
-        return code, out.getvalue().splitlines()
+        lines = out.getvalue().splitlines()
+        # A stop or the round cap ends with exactly one advisory line naming the proportion check (advisor-goal-and-verify
+        # I.5); a route prints none. The callers compare the rest unchanged.
+        if code == 1:
+            self.assertEqual(lines[-1], route.PROPORTION_LINE)
+            lines = lines[:-1]
+        self.assertNotIn(route.PROPORTION_LINE, lines)
+        return code, lines
 
     STALLED = [marker(101, HEAD, count=2), marker(102, HEAD, count=2),
                marker(201, HEAD, kind="security", count=1), marker(202, HEAD, kind="security", count=1)]
@@ -1856,6 +1890,163 @@ class RoutingStopTest(unittest.TestCase):
         # The default limit is 4: two REWORK heads route.
         dr.write_data("host.md", host().encode())
         self.assertEqual(self.run_route(comments, kinds="code")[0], 0)
+
+
+
+def exception(cid, head, kind="code", reviewer="claude", login="owner", edited=False):
+    """An owner exception comment (docs/specs/review-scope.md D1 rule 2)."""
+    return {"body": f"<!-- fnl-exception kind={kind} head={head} reviewer={reviewer} -->\nWait no longer.",
+            "includesCreatedEdit": edited, "author": {"login": login}, "createdAt": "2026-12-09T01:00:00Z",
+            "url": url(cid)}
+
+
+class OnePullRequestPerSpecTest(unittest.TestCase):
+    """docs/specs/review-scope.md C3: drafts, local integration of tasks and their author families."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.base = Path(folder.name).resolve()
+        account(self, self.base / "account")
+        self.checkout = self.base / "checkout"
+        self.checkout.mkdir()
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.name", "Synthetic Author")
+        self.git("config", "user.email", "author@example.com")
+        self.main = self.commit("Add base", None, **{"app.txt": "one\ntwo\n"})
+        self.git("checkout", "-q", "-b", "spec")  # the integration branch, seeded by the writing family
+
+    def git(self, *args):
+        env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(self.base), "LC_ALL": "C",
+               "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+        return subprocess.run(["git", *args], cwd=self.checkout, check=True, capture_output=True, text=True,
+                              env=env).stdout
+
+    TRAILERS = {"codex": "Codex <noreply@example.com>", "claude": "Claude Opus 5.5 <noreply@example.com>"}
+
+    def commit(self, message, family="codex", **files):
+        for name, text in files.items():
+            (self.checkout / name).write_text(text)
+        self.git("add", "-A")
+        trailer = f"\n\nCo-Authored-By: {self.TRAILERS[family]}" if family else ""
+        self.git("commit", "-q", "--allow-empty", "-m", message + trailer)
+        return self.git("rev-parse", "HEAD").strip()
+
+    def task(self, name, family="codex", **files):
+        """A task on its own sub-branch cut from the integration branch."""
+        self.git("checkout", "-q", "-b", name, "spec")
+        head = self.commit(f"Do {name}", family, **files)
+        self.git("checkout", "-q", "spec")
+        return head
+
+    def test_a_draft_routes_nothing_and_says_why(self):
+        dr.write_data("host.md", host().encode())
+        with mock.patch.object(route, "author_evidence", return_value=(("codex",), {})):
+            for draft, code, lines in ((True, 1, [route.DRAFT_LINE]), (False, 0, ["claude agent capability"])):
+                pr = {"comments": [], "headRefOid": HEAD, "isDraft": draft}
+                with self.subTest(draft=draft), \
+                        mock.patch.object(route.review_pr, "read_pull_request", return_value=pr) as read, \
+                        mock.patch.object(route.review_pr, "writer_check", return_value=lambda who: True), \
+                        contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(route.main(["--base", HEAD, "--kind", "code", "--pr", "7", "--repo", "owner/demo"]),
+                                     code)
+                    self.assertEqual(out.getvalue().splitlines(), lines)
+                    self.assertIn("isDraft", read.call_args.args[2])
+
+    def test_two_tasks_of_one_family_integrated_locally_have_that_family_alone(self):
+        self.task("t1", **{"one.txt": "first task\n"})
+        self.task("t2", **{"two.txt": "second task\n"})
+        self.git("merge", "-q", "--ff-only", "t1")
+        self.git("rebase", "-q", "spec", "t2")
+        self.git("checkout", "-q", "spec")
+        self.git("merge", "-q", "--ff-only", "t2")
+        head = self.git("rev-parse", "HEAD").strip()
+        self.assertEqual(route.author_families(self.checkout, bound(head, "codex"), base=self.main), ("codex",))
+
+    def test_a_task_by_a_second_family_routes_away_from_both(self):
+        self.task("t1", **{"one.txt": "first task\n"})
+        self.git("merge", "-q", "--ff-only", "t1")
+        inner = self.git("rev-parse", "HEAD").strip()
+        self.task("t2", "claude", **{"two.txt": "second task\n"})
+        self.git("merge", "-q", "--ff-only", "t2")
+        head = self.git("rev-parse", "HEAD").strip()
+        ledger = bound(inner, "codex") + "\n" + bound(head, "claude-session")
+        authors = route.author_families(self.checkout, ledger, base=self.main)
+        self.assertEqual(authors, ("claude", "codex"))
+        rows = route.route(authors, host() + matrix(code="codex", security="codex", advisor="antigravity"), [])
+        self.assertEqual([row[0] for row in rows], ["antigravity", "antigravity"])
+
+    def test_a_non_fast_forward_integration_bound_to_the_writing_family_keeps_it_alone(self):
+        self.task("t1", **{"app.txt": "one\ntwo\nfirst task\n"})
+        self.task("t2", **{"app.txt": "one\ntwo\nsecond task\n"})
+        self.git("merge", "-q", "--ff-only", "t1")
+        conflicted = subprocess.run(["git", "merge", "-q", "--no-ff", "t2"], cwd=self.checkout, capture_output=True,
+                                    env={"PATH": os.environ.get("PATH", os.defpath), "HOME": str(self.base),
+                                         "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull})
+        self.assertNotEqual(conflicted.returncode, 0)  # the conflict is resolved in the merge commit
+        (self.checkout / "app.txt").write_text("one\ntwo\nfirst task\nsecond task\n")
+        self.git("add", "app.txt")
+        self.git("commit", "-q", "--no-edit")
+        merge = self.git("rev-parse", "HEAD").strip()
+        tasks = bound(self.git("rev-parse", "t1").strip(), "codex")
+        self.assertEqual(route.author_families(self.checkout, tasks + "\n" + bound(merge, "codex"), base=self.main),
+                         ("codex",))
+        with self.assertRaisesRegex(ValueError, "ledger author"):
+            route.author_families(self.checkout, tasks, base=self.main)
+
+
+class OwnerExceptionRouteTest(unittest.TestCase):
+    """docs/specs/review-scope.md D3 for `review_route.py --pr`."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        account(self, Path(folder.name) / "account")
+        authors = mock.patch.object(route, "author_evidence", return_value=(("codex",), {"codex": (3, True)}))
+        authors.start()
+        self.addCleanup(authors.stop)
+        dr.write_data("host.md", host(("codex",)).encode())  # no other family present: only the same-family route
+
+    def run_route(self, comments, login="owner", kinds="code,security"):
+        pr = {"comments": comments, "headRefOid": HEAD, "isDraft": False}
+        with mock.patch.object(route.review_pr, "read_pull_request", return_value=pr), \
+                mock.patch.object(route.review_pr, "writer_check", return_value=lambda who: True), \
+                mock.patch.object(route.review_pr, "host_login", return_value=login) as who, \
+                contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            code = route.main(["--base", HEAD, "--kind", kinds, "--pr", "7", "--repo", "owner/demo"])
+        return code, out.getvalue().splitlines(), err.getvalue(), who.call_count
+
+    SAME = ["codex headless same-family-one-run-two-comments"] * 2
+
+    def test_no_exception_keeps_the_same_family_route_and_reads_no_login(self):
+        self.assertEqual(self.run_route([]), (0, self.SAME, "", 0))
+
+    def test_an_exception_at_the_head_routes_its_kind_to_the_named_family(self):
+        code, lines, _, reads = self.run_route([exception(301, HEAD)])
+        self.assertEqual((code, lines, reads), (0, ["claude agent owner-exception-301", "codex headless same-family"], 1))
+
+    def test_an_older_head_another_account_or_an_unreadable_login_is_ignored(self):
+        for comments, login in (([exception(301, "b" * 40)], "owner"),
+                                ([exception(301, HEAD, login="org-admin")], "owner"),
+                                ([exception(301, HEAD, edited=True)], "owner"),
+                                ([exception(301, HEAD)], None)):
+            with self.subTest(comments=comments[0]["author"], login=login):
+                self.assertEqual(self.run_route(comments, login)[:2], (0, self.SAME))
+        # On an organization-owned repository the logged-in account is accepted, whatever its role.
+        self.assertEqual(self.run_route([exception(301, HEAD, login="org-admin")], "org-admin")[1][0],
+                         "claude agent owner-exception-301")
+
+    def test_an_exception_may_name_an_author_family(self):
+        # Q7, owner decision 10/12/2026: the owner may let the author's own family review under an exception.
+        code, lines, err, _ = self.run_route([exception(301, HEAD, reviewer="codex")], kinds="code")
+        self.assertEqual(code, 0)
+        self.assertTrue(lines[0].startswith("codex ") and lines[0].endswith("owner-exception-301"), lines)
+        self.assertNotIn("refused", err)
+
+    def test_an_independent_reviewer_with_quota_goes_first(self):
+        dr.write_data("host.md", host().encode())
+        self.assertEqual(self.run_route([exception(301, HEAD, reviewer="antigravity")], kinds="code")[:2],
+                         (0, ["claude agent capability"]))
 
 
 if __name__ == "__main__":

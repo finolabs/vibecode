@@ -547,7 +547,7 @@ class CheckupTest(unittest.TestCase):
     def test_renamed_names_cover_every_removed_alias(self):
         # The fnl- aliases were removed in 0.3.2; every older name still maps to the skill files must use.
         self.assertEqual(list((ROOT / "skills").glob("fnl-*")), [])
-        self.assertEqual(len(checkup.RENAMED), 31)
+        self.assertEqual(len(checkup.RENAMED), 32)
         self.assertTrue({"fnl-setup", "fnl-ask", "fnl-gtg", "session-hygiene", "autopilot", "brb"} <= set(checkup.RENAMED))
         # Skills removed in 0.4.0 have no successor; plain ask and pause stay out as everyday words.
         for gone in ("gtg", "restore-point", "fnl-gtg", "fnl-pause", "fnl-restore-point"):
@@ -555,6 +555,9 @@ class CheckupTest(unittest.TestCase):
         self.assertNotIn("ask", checkup.RENAMED)
         self.assertNotIn("pause", checkup.RENAMED)
         self.assertEqual(checkup.RENAMED["fnl-security-reviewer"], "security-reviewer")
+        # The navigator agent and role were retired in 0.4.0; both names point at the advisor's goal mode.
+        self.assertEqual((checkup.RENAMED["navigator"], checkup.RENAMED["fnl-navigator"]), ("advisor", "advisor"))
+        self.assertFalse((ROOT / "agents/navigator.md").exists())
         self.assertTrue((ROOT / "agents/security-reviewer.md").is_file())
         self.assertEqual((checkup.RENAMED["session-hygiene"], checkup.RENAMED["fnl-session-hygiene"]), ("tidy", "tidy"))
         self.assertEqual((checkup.RENAMED["autopilot"], checkup.RENAMED["fnl-autopilot"]), ("afk", "afk"))
@@ -578,6 +581,34 @@ class CheckupTest(unittest.TestCase):
         self.assertEqual(rows, {"gtg: removed in 0.4.0", "restore-point: removed in 0.4.0"})
         # tidy and afk themselves are not old names.
         self.write(self.repo / "AGENTS.md", "Invoke tidy; type /afk start.\n")
+        self.assertFalse([r for r in self.data()["setup"] if r["check"] == "old skill names"])
+
+    def test_the_checks_skill_is_listed_as_verify_in_its_explicit_forms(self):
+        # `checks` was renamed `verify` in 0.4.0; a command, the backticked name or a script path names it.
+        self.write(self.repo / "AGENTS.md", "Invoke `checks` before done.\nRun /checks.\n"
+                   "Run python3 plugin/skills/checks/scripts/checks.py run.\n")
+        row = self.setup_item("old skill names")
+        self.assertEqual(row["status"], "missing")
+        self.assertIn("checks -> verify", row["reason"])
+        rows = [r for r in self.instruction_rows("I14") if r["pattern"] == "old-skill-name"]
+        self.assertEqual(sorted(r["line"] for r in rows), [1, 2, 3])
+        self.assertEqual({r["reason"] for r in rows}, {"checks: use verify"})
+        self.assertEqual(checkup.RENAMED["fnl-checks"], "verify")
+        # The plain word, the stored data names and the new name are not old names.
+        self.write(self.repo / "AGENTS.md", "Run the checks; keep .finolabs/vibecode/checks.json and "
+                   "state/checks-receipts.\nInvoke `verify`; run /setup verify.\n")
+        self.assertFalse([r for r in self.data()["setup"] if r["check"] == "old skill names"])
+
+    def test_the_old_setup_checks_step_points_to_setup_verify_in_both_views(self):
+        self.write(self.repo / "AGENTS.md", "Run /setup checks.\nThen $finolabs-vibecode:setup checks.\n")
+        row = self.setup_item("old skill names")
+        self.assertEqual(row["status"], "missing")
+        self.assertIn("setup checks -> /setup verify", row["reason"])
+        rows = [r for r in self.instruction_rows("I14") if r["pattern"] == "old-skill-name"]
+        self.assertEqual(sorted(r["line"] for r in rows), [1, 2])
+        self.assertEqual({r["reason"] for r in rows}, {"setup checks: use /setup verify"})
+        # The new step and the setup command alone are not old names.
+        self.write(self.repo / "AGENTS.md", "Run /setup verify, or /setup.\n")
         self.assertFalse([r for r in self.data()["setup"] if r["check"] == "old skill names"])
 
     def test_an_explicit_retired_ask_or_pause_command_is_listed_in_both_views(self):
@@ -622,7 +653,7 @@ class CheckupTest(unittest.TestCase):
         row = self.setup_item("legacy host settings")
         self.assertEqual(row["status"], "missing")
         self.assertEqual(row["reason"], "no longer read: ## Checks, Ledger project:/Task file: lines; set again per "
-                         "repository (/setup project, /setup checks), then delete by hand")
+                         "repository (/setup project, /setup verify), then delete by hand")
         self.assertNotIn("zq-", json.dumps(self.data()))
         self.write(config, "## Routing\n- on\n")
         self.assertFalse([r for r in self.data()["setup"] if r["check"] == "legacy host settings"])
@@ -638,7 +669,7 @@ class CheckupTest(unittest.TestCase):
         self.write(config, "## Checks\n- repo: zq-check\n\n## Agent roles\n- judge: jev\n\n" + matrix)
         self.assertEqual(self.setup_item("legacy host settings")["reason"],
                          "no longer read: ## Checks, ## Agent roles beside the matrix; set again per repository "
-                         "(/setup project, /setup checks), then delete by hand; the matrix holds roles and "
+                         "(/setup project, /setup verify), then delete by hand; the matrix holds roles and "
                          "the judge, so delete Agent roles by hand")
         self.assertNotIn("zq-", json.dumps(self.data()))
         # Without a matrix the host config row reports it with the conversion, not this row.
@@ -850,11 +881,13 @@ class CheckupTest(unittest.TestCase):
                          "judge is host; /setup delegation (migrate) converts it"})
         self.write(config, legacy + matrix)
         self.assertEqual(self.setup_item("host config"), {"check": "host config", "status": "ok", "reason": present +
-                         "matrix valid; 2 agents; judge host (jev retired); roles assigned: code-review, navigator"})
+                         "matrix valid; 2 agents; judge host (jev retired); roles assigned: code-review, advisor; "
+                         "navigator retired, read as advisor"})
         # Retired 15/11/2026 (0.3.1): a legacy levels section sets no levels; beside a matrix the legacy row names it.
         self.write(config, legacy + "## Agent levels\n" + matrix)
         self.assertEqual(self.setup_item("host config")["reason"],
-                         present + "matrix valid; 2 agents; judge host (jev retired); roles assigned: code-review, navigator")
+                         present + "matrix valid; 2 agents; judge host (jev retired); roles assigned: code-review, advisor; "
+                         "navigator retired, read as advisor")
         self.write(config, legacy + "## Agent levels\n- Consent: yes (2026-10-01)\n- codex: levels 1-4\n")
         self.assertEqual(self.setup_item("host config"), {"check": "host config", "status": "missing", "reason": present +
                          "levels: missing; matrix absent and Agent levels no longer read, so levels are unset and the "
