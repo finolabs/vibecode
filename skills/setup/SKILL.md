@@ -2,7 +2,7 @@
 name: setup
 description: User-run finolabs-vibecode host configuration and instruction files for Claude Code, Codex and Antigravity; a feature by name, instructions, doctor, scan, mode.
 disable-model-invocation: true
-argument-hint: "[afk | auto-merge | checks | companions | compaction | delegation | metrics | project | quota | roles | instructions | doctor | scan | mode [args]]"
+argument-hint: "[afk | auto-merge | branch-policy | checks | companions | compaction | delegation | metrics | project | quota | roles | instructions | doctor | scan | mode [args]]"
 ---
 
 # Set up finolabs-vibecode
@@ -11,8 +11,8 @@ Show `host.md` (local settings) and data root (settings/records folder) before a
 
 | Command (Codex: `$setup <word>`) | Loads |
 | --- | --- |
-| none | the core path below, then the menu |
-| `<feature>` | `references/features/<feature>.md` (menu below); another word: list these words, stop |
+| none | core path, then menu |
+| `<feature>` | `references/features/<feature>.md`; another word: list these words, stop |
 | `add <x>` / `check` | no alias; say: "The syntax is now `/setup <x>`." (`check`: `/setup doctor`); stop |
 | `instructions` | `references/instructions/procedure.md` |
 | `doctor` | `references/check.md`, then stop |

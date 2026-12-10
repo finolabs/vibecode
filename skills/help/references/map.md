@@ -79,6 +79,7 @@ The skill folders and their purposes match the README.
 | Save which checks a repository runs before a push (read from its CI, `package.json`, `pyproject.toml` or `Makefile`) | `/setup checks` (reads the files, runs nothing, saves after a yes) | |
 | Assign review families, the rework limit or posting setup (the judge is always the small host model) | `/setup roles` | |
 | Let a pull request that passes `merge_check.py` merge without asking you | `/setup auto-merge` (off by default; user scope or this repository, which wins) | |
+| Diagnose an up-to-date requirement or change one exact classic branch rule | Ask setup for the read-only doctor or open `/setup branch-policy` for a confirmed change or undo | |
 | Set concurrent-run total and optional family caps, or the assignment matrix | `/setup delegation` | |
 | Read how much quota each agent has left before routing, or stop using one install before its week runs out | `/setup quota` (opt-in, off by default; `--weekly-floor` per install) | |
 | Turn usage metrics, project progress or the running-agent snapshot on or off | `/setup metrics` (each needs its own consent) | |
@@ -201,6 +202,8 @@ Paths below are relative to the full plugin root. There are three agent definiti
 | `skills/setup/scripts/afk_native_rules.py` | Previews and writes Claude Code's own deny rules for the afk credential floor into `permissions.deny` of the settings files you name, with a digest and backup; `--remove` takes them out. |
 | `skills/setup/scripts/afk_setup.py` | Previews and writes only the `## afk` section of the host config (an older `## Autopilot` section is left for the user to delete), with a digest and backup; the two guards come first, and it never writes a Mode or limit line. |
 | `skills/setup/scripts/checks_setup.py` | Detects a repository's checks without running them, then previews and applies its `.finolabs/vibecode/checks.json` and approved digest after a digest-bound yes (undo: `remove`); a check is an argument array, never a shell string, and the host config is never opened. Also sets the local-receipt mode and installs or removes the optional pre-push hook (resolved hooks folder, refusal under `core.hooksPath`, backup, no silent overwrite). `ci` writes one cheaper CI workflow from the list, previewed; never commits. |
+| `skills/setup/scripts/uptodate_doctor.py` | Reads effective rules, classic protection and the open PR count for one base on request. |
+| `skills/setup/scripts/uptodate_writer.py` | Previews, confirms, backs up and verifies a single classic strictness field or its undo. |
 | `skills/setup/scripts/checkup.py` | Read-only setup and instruction evidence, including effective limits, their sources and possible load gates in approved check wrappers, and the decision matrix's source state, refusal class and thin rows; `--grid` prints the effective grid for the current repository. |
 | `skills/setup/scripts/claude_rules_setup.py` | Previews and adds permissions for direct and capped dispatches. Removal covers current and stale dispatch rules in the selected Claude Code install. |
 | `skills/setup/scripts/agy_rules_setup.py` | Previews/adds Antigravity reviewer allow-rules from a closed list (read-only git prefixes, this install's `post_review.py`), with a backup; prints no other rule. |

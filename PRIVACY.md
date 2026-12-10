@@ -1,10 +1,18 @@
 # Privacy
 
-`finolabs-vibecode` is a set of Agent Skills: Markdown instructions plus small local Python scripts. It has no server. Its only network call is the update check described below; it sends nothing else about you or your sessions. If you choose, it records usage metadata on your machine so you can see how the practice performs; that record never leaves the machine, and it is off until you consent.
+`finolabs-vibecode` is a set of Agent Skills: Markdown instructions plus small local Python scripts. It has no server. The update check described below is its only network call on its own initiative. If you choose, it records usage metadata on your machine so you can see how the practice performs; that record never leaves the machine, and it is off until you consent.
 
 The agent scan script itself uses no network and runs `--version` only on three fixed executables (`claude`, `codex`, `agy`) without a shell and reads `host.md`; it stores nothing outside `host.md`.
 
 Setup may write the user's own host compaction setting only after a previewed yes, keeping a private local plan and local backups; no data leaves the machine.
+
+## GitHub branch policy
+
+On your explicit request, the up-to-date doctor uses your existing `gh api` login to read the branch's effective active rules, including inherited rules, classic required checks and open pull requests filtered to that base. It uses PR numbers, states and base names to count across pages. It stores nothing.
+
+The optional `/setup branch-policy` writer uses the same login on github.com to read active rules, classic protections, repository and rule identities, matching scope and your GitHub permission. Preview stays in memory. Apply and undo each show the preview in a local desktop dialog. After your yes the writer sends GitHub the classic rule ID and the new strictness boolean and reads back the policy.
+
+Before each write, the writer saves a mode-0600 rollback record in the mode-0700 `<data root>/state/branch-policy/` directory. It contains the host, repository and branch, repository and rule IDs, field, old and new values, a hash of the other observed settings and the previous verified backup ID. A small per-target file identifies the last verified operation. Records stay local until you remove them. Deleting a backup removes its undo information. These operations produce no metrics event.
 
 ## Compaction handover
 
