@@ -292,9 +292,16 @@ class SharedSandboxTest(SandboxFixture):
                          ([], False, True))
         common, codex = self.main / '.git', self.home / '.codex'
         temporary, = [path for path in files['allowWrite'] if Path(path).parent == self.base and Path(path).name.startswith('fnl-run-')]
+        locks = [self.root / name for name in ('heavy.lock', 'heavy-intent.lock', 'light-1.lock', 'light-2.lock',
+                                               'light-3.lock', 'light-4.lock', 'light-5.lock', 'light-6.lock')]
+        # Each lock file is writable on its own; the fixed folder that holds them never is.
+        self.assertEqual([path for path in files['allowWrite'] if Path(path).parent == self.root
+                          and Path(path).name.endswith('.lock')], list(map(str, locks)))
+        self.assertNotIn(str(self.root), files['allowWrite'])
         self.assertEqual(set(files['allowWrite']) - {temporary}, set(map(str, (
-            self.worktree, common, self.root / 'logs', self.root / 'state/review-posting', self.root / 'heavy.lock',
-            self.root / 'state/verification' / (DISPATCH + '.json'), codex / 'sessions', codex / 'archived_sessions', codex / 'thread-writer-locks', codex / 'log', codex / 'cache',
+            self.worktree, common, self.root / 'logs', self.root / 'state/review-posting', *locks,
+            self.root / 'state/verification' / (DISPATCH + '.json'),
+            codex / 'sessions', codex / 'archived_sessions', codex / 'thread-writer-locks', codex / 'log', codex / 'cache',
             codex / 'installation_id', extra))))
         own = common / 'worktrees/task'
         for path in (common / 'hooks', common / 'config', common / 'config.worktree', common / 'modules',
@@ -926,6 +933,49 @@ class SharedSandboxTest(SandboxFixture):
         self.config()
         (self.home / '.codex/sessions').symlink_to(self.home / '.ssh')
         self.assert_refused()
+
+    def test_a_lock_file_with_a_second_name_is_refused(self):
+        # Security B3: a lock file hard-linked to another name would make that other file writable.
+        self.config()
+        lock, other = self.root / 'light-3.lock', self.base / 'not-writable'
+        other.write_text('')
+        os.link(other, lock)
+        found = sp.checkout([])
+        with self.assertRaisesRegex(ValueError, 'refused writable path'):
+            sp.policy('codex', self.home / '.codex', sp.configuration(), self.home, self.root, found, self.base / 'temporary')
+        self.assert_refused()
+        lock.unlink()  # a missing or single-name lock file is fine
+        sp.policy('codex', self.home / '.codex', sp.configuration(), self.home, self.root, found, self.base / 'temporary')
+
+    def test_a_folder_at_a_lock_name_is_refused(self):
+        # Security B4: the runtime grants a subtree for each path, so a folder there would make its children writable.
+        self.config()
+        lock = self.root / 'heavy-intent.lock'
+        lock.mkdir()
+        found = sp.checkout([])
+        with self.assertRaisesRegex(ValueError, 'refused writable path'):
+            sp.policy('codex', self.home / '.codex', sp.configuration(), self.home, self.root, found, self.base / 'temporary')
+        self.assert_refused()
+        lock.rmdir()
+        sp.policy('codex', self.home / '.codex', sp.configuration(), self.home, self.root, found, self.base / 'temporary')
+
+    def test_a_missing_lock_name_is_created_as_a_file_and_nothing_below_a_lock_name_is_writable(self):
+        # Security B4 (round 3): the runtime's subtree grant must never become a folder's, so a missing name is
+        # created as a private regular file, and `<name>/*` keeps the file writable but denies replacing it.
+        self.config()
+        names = ('heavy.lock', 'heavy-intent.lock', *('light-%d.lock' % index for index in range(1, 7)))
+        for name in names:
+            with contextlib.suppress(FileNotFoundError):
+                (self.root / name).unlink()
+        policy = sp.policy('codex', self.home / '.codex', sp.configuration(), self.home, self.root, sp.checkout([]),
+                           self.base / 'temporary')
+        for name in names:
+            info = os.lstat(self.root / name)
+            self.assertTrue(stat.S_ISREG(info.st_mode), name)
+            self.assertEqual((info.st_nlink, stat.S_IMODE(info.st_mode), info.st_uid), (1, 0o600, os.getuid()), name)
+            self.assertIn(str(self.root / name), policy['filesystem']['allowWrite'])
+            self.assertIn(str(self.root / name / '*'), policy['filesystem']['denyWrite'])
+            self.assertNotIn(str(self.root / name / '**'), policy['filesystem']['denyWrite'])
 
     def test_a_checkout_that_names_another_repositorys_git_folder_is_refused(self):
         self.config()
