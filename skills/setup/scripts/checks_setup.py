@@ -168,10 +168,10 @@ def default_light(checks, light_names=(), heavy_names=()):
     return frozenset((light | light_names) - heavy_names)
 
 
-LIGHT_NOTICE = ("Light checks run outside the machine-wide heavy-job lock and its load gate; they still refuse during "
-                "a pause and wait while memory pressure is critical. Keep heavy (the default for anything that is not "
-                "named test modules) every check that starts containers or a database, drives a browser, runs a whole "
-                "integration or contract suite, or is a large build.")
+LIGHT_NOTICE = ("Light is a mark only: a light check waits for the machine-wide heavy-job lock, the load and the free "
+                "memory like every other check. Keep heavy (the default for anything that is not named test modules) "
+                "every check that starts containers or a database, drives a browser, runs a whole integration or "
+                "contract suite, or is a large build.")
 
 
 def plan_for(found, action, checks=None, receipt=None, light=frozenset()):
@@ -238,7 +238,7 @@ def preview(found, action, checks=None, receipt=None, light=frozenset()):
         print(plan['content'], end='')
         print(PREVIEW_NOTICE)
         names = [name for name, _ in checks]
-        print('Light (outside the heavy-job lock): ' + (', '.join(n for n in names if n in light) or 'none'))
+        print('Light (every check still takes the heavy-job lock): ' + (', '.join(n for n in names if n in light) or 'none'))
         print('Heavy (queue for the heavy-job lock): ' + (', '.join(n for n in names if n not in light) or 'none'))
         print(LIGHT_NOTICE)
     if plan['content'] is not None:

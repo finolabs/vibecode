@@ -22,8 +22,11 @@ Two gaps caused it:
 - Test scope is a rule: run only the tests covering the changed code and its traced consumers, never batch more than two modules in one
   command. **Owner decision, 2026-12-08:** manual test runs use the wrapper, which holds the machine-wide lock
   and admits load at or below the one-minute limit. A running review or delegated run does not by itself block
-  admission. F2 tracks stored light checks in `skills/verify/scripts/checks.py`
-  (`run_light`) and the unittest examples in `CONTRIBUTING.md`. Both currently run outside the wrapper.
+  admission. Since F2 of 0.4.0 (`release-0.4.0.md`), every local test goes through the wrapper: a stored light
+  check in `skills/verify/scripts/checks.py` and each brief test `verify_claim.py` runs wait for the lock like any
+  other job. The delegate's single run and its matching receipt are the acceptance evidence; the coordinator does not
+  rerun the delegate's tests, and a spec's integrated check runs once after its last pull request. The lock covers
+  local runs only; the hosted CI command is unchanged.
 - **Enforcement (owner, 2026-11-08):** script and rules, plus the opt-in `PreToolUse` gate on Claude Code (part D). The
   gate is the fifth scoped exception in `CLAUDE.md`, recorded in the same pull request as this spec, and no gate code
   lands before that rule is merged. It never covers Codex or Antigravity.

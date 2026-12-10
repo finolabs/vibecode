@@ -5,7 +5,8 @@ The list lives in the main checkout's project data folder (`PROJECT_FOLDERS`), i
 the digest approved in the private state folder; nothing else is read, and the host config is never consulted.
 Shared, read-mostly: `checks_setup.py` writes the file and its approval, `checks.py` writes a receipt,
 `merge_check.py` reads both. A check is a short name and a JSON argument array, never a shell string, and may carry
-`"heavy": false` to run outside the machine-wide heavy-job lock (no key means heavy). An invalid file counts as unset
+`"heavy": false` to mark it light (no key means heavy); light is a mark only, and every check takes the machine-wide
+heavy-job lock. An invalid file counts as unset
 and is never repaired here. Runs no command and makes no network call.
 """
 import hashlib
