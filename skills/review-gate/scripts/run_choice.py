@@ -69,5 +69,5 @@ def independent_review(text, source, lines, kind, level, authors, dispatcher=Non
                        open_runs=dict, retry=False):
     """One level-bound review query for both routers, with all authors excluded."""
     ctx = dm.Context(text, source.data, source.state, dispatcher, lines, open_runs,
-                     authors=dict.fromkeys(authors))
-    return dm.independent_review(ctx, source, "review." + kind, level, configured=configured, retry=retry)
+                     authors=dict.fromkeys(authors), configured=configured)
+    return dm.independent_review(ctx, source, "review." + kind, level, retry=retry)

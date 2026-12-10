@@ -783,6 +783,16 @@ class IndependentReviewLevelTest(unittest.TestCase):
                 self.assertNotIn("codexalt", dict(result.survivors))
                 self.assertIn(("codexalt", "level 2 outside 3-5"), result.drops)
 
+    def test_only_review_cli_queries_accumulate_author_exclusions(self):
+        from tests.decision_matrix_fixture import rp
+        result = rp.Pick("valid", None, 2)
+        result.coordinator = "claude"
+        for kind, authors in (("review.code", ["claude", "codex"]), ("plan", "codex"), ("base-merge", "codex")):
+            with self.subTest(kind=kind), mock.patch.object(rp, "answer", return_value=result) as query:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    rp.main(["pick", "--level", "2", "--kind", kind, "--author", "claude", "--author", "codex"])
+                self.assertEqual(query.call_args.args[2], authors)
+
 
 class PlanKindTest(unittest.TestCase):
     """docs/specs/plan-kind.md: `--kind plan` puts the `plan` role holder first; the rest keep line order."""

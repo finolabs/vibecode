@@ -532,9 +532,10 @@ def legacy_pick(text, kind, level, work_type=None, authors=None, lines=(), dispa
                 reserve and run.family in (authors or {}) or legacy_author_drop(run.family, run.model, kind, authors)):
             run.drop = "author family"
         if independent and run.drop is None:
+            model = base_model(run.family, run.model)
             if model_family(run.family, run.model) in set(authors) | {"unknown"}:
                 run.drop = "no independent model family"
-            elif not serves(None, run.agent, base_model(run.family, run.model), run.effort, allowed):
+            elif not serves(None, run.agent, model, run.effort, allowed) or not effort_ok(run.agent, model, run.effort):
                 run.drop = "model not served"
         if run.drop is None and run.family in families:
             run.drop = "earlier eligible install of the same family"
@@ -1169,7 +1170,7 @@ class Context:
     """What one resolution reads: the host text, the source, the dispatch inputs."""
 
     def __init__(self, text, data, state, coordinator=None, lines=(), open_runs=dict, lease_hosts=None, authors=None,
-                 named=None, third=False, outs=(), override=None):
+                 named=None, third=False, outs=(), override=None, configured=None):
         self.text, self.data, self.state = text or "", data, state
         self.own, self.unreached = unreachable(self.text, coordinator)
         self.coordinator = coordinator or self.own
@@ -1178,6 +1179,7 @@ class Context:
         self.outs = list(outs)
         self.allowed = host_allowed(self.text)
         self.override = override
+        self.configured = configured or {}
         self._counts = None
 
     def counts(self):
@@ -1616,7 +1618,7 @@ def author_drop(ctx, row, cand, member, first_explicit):
 
 
 def quota_state(ctx, member, cand):
-    return quota_of(ctx.lines, member, printed(member, cand.model, cand.effort))
+    return quota_of(ctx.lines, member, printed(member, cand.model, cand.effort), ctx.configured.get(family_of(member)))
 
 
 def first_explicits(cands):
@@ -2404,12 +2406,12 @@ class ReviewCell:
         return self.selected != self.requested
 
 
-def independent_review(ctx, source, row, level, *, configured=None, retry=False):
+def independent_review(ctx, source, row, level, *, retry=False):
     """Resolve the actual row first, then each distance in turn. Never search defaults without an approved source."""
     authors = set(ctx.authors or ())
     if not row.startswith("review.") or row not in ROWS or not authors or authors - set(config.FAMILIES):
         raise ValueError("invalid review query")
-    if source.state not in ("matrix", "legacy", "legacy-newer"):
+    if source.state != "matrix" and not source.legacy:
         return None
     kind = LEGACY_KIND[row]
     legacy = am.parse(ctx.text) if source.legacy else None
@@ -2417,15 +2419,17 @@ def independent_review(ctx, source, row, level, *, configured=None, retry=False)
         return None
     present_families = config.present_families(ctx.text)
     posting = config.read_posting(ctx.text)
-    for distance in range(max(level - 1, 5 - level) + 1):
+    # A rejected file may leave a usable legacy section. Preserve its in-level route only.
+    radius = 0 if source.state in ("invalid", "unsupported") else max(level - 1, 5 - level)
+    for distance in range(radius + 1):
         choices = []
         for at in all_levels(row):
             if abs(at - level) != distance:
                 continue
             if source.legacy:
                 _, entries, drops = legacy_pick(ctx.text, kind, at, authors=ctx.authors, lines=ctx.lines,
-                                            dispatcher=ctx.coordinator, retry=retry, configured=configured,
-                                            independent=bool(distance))
+                                                dispatcher=ctx.coordinator, retry=retry, configured=ctx.configured,
+                                                independent=bool(distance))
                 holder = family_of(legacy.roles[kind])
             else:
                 if retry:
@@ -2441,7 +2445,7 @@ def independent_review(ctx, source, row, level, *, configured=None, retry=False)
                 # confirmed matrix cell, needs a known independent model family as well.
                 if (distance or not source.legacy) and entry.family in authors | {"unknown"}:
                     continue
-                state = quota_of(ctx.lines, entry.install, entry.model, (configured or {}).get(entry.quota))
+                state = quota_of(ctx.lines, entry.install, entry.model, ctx.configured.get(entry.quota))
                 if state == "out":
                     continue
                 reserve = state == "reserve"
@@ -2459,14 +2463,15 @@ def review_gaps(text, source, lines, configured=None, open_runs=dict):
     """Preview independent routes for each possible single author; the doctor has no diff or author-model evidence."""
     gaps = []
     for author in sorted(config.review_families(text, source)):
-        ctx = Context(text, source.data, source.state, lines=lines, open_runs=open_runs, authors={author: None})
+        ctx = Context(text, source.data, source.state, lines=lines, open_runs=open_runs, authors={author: None},
+                      configured=configured)
         for level in range(1, 6):
             kinds = {}
             for kind in ("code", "security", "docs", "ui"):
                 effective = effective_kind(text, lines, kind, {author}, level, configured=configured, source=source)
                 kinds.setdefault(effective, []).append(kind)
             for effective, requested in kinds.items():
-                cell = independent_review(ctx, source, "review." + effective, level, configured=configured)
+                cell = independent_review(ctx, source, "review." + effective, level)
                 if cell is None or cell.borrowed:
                     route = "no independent cell" if cell is None else (
                         f"L{cell.selected} {cell.entry.install} {cell.entry.model} effort={cell.entry.effort}")

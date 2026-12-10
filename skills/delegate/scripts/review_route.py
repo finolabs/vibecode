@@ -870,11 +870,12 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
             if cell:
                 cells[kind] = cell
                 return cell.entry.quota, "independence-level-band" if cell.borrowed else cell.reason
-            if source.state in ("matrix", "legacy", "legacy-newer") and present - authors:
+            alternatives = config.facts(text, source)[0]["lined"] - authors
+            if alternatives:
                 if role_family(text, source, effective, level) is None:
                     raise UnassignedReview("review role unassigned")
                 ctx = dm.Context(text, source.data, source.state, dispatcher, quota_lines)
-                if not dm.review_alternatives_out(ctx, source, "review." + effective, present - authors, configured):
+                if not dm.review_alternatives_out(ctx, source, "review." + effective, alternatives, configured):
                     raise NoFallbackFamily(effective)
         kind = effective
         if kind in ("ui", "docs"):
@@ -950,9 +951,8 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
         if code.family == security.family:
             if code.borrowed or security.borrowed:
                 # There is one selected level and one executable tuple on a borrowed dispatch.
-                combined = code.selected == security.selected and code.run and security.run and (
-                    code.run.agent, code.run.model, code.run.effort) == (
-                    security.run.agent, security.run.model, security.run.effort)
+                combined = (code.selected == security.selected and one_run(code.run, security.run)
+                            and (code.run.model, code.run.effort) == (security.run.model, security.run.effort))
             elif level is None:
                 combined = all(one_run(family_run(runs("code", at), code.family),
                                        family_run(runs("security", at), code.family)) for at in range(1, 6))

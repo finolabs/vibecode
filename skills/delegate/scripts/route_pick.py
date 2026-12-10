@@ -135,7 +135,7 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
     if authors and kind.endswith("-review") and not set(authors) <= set(config.FAMILIES):
         raise ValueError("unverified author")
     if (resolve_review and authors and kind.endswith("-review") and work_type is None
-            and source.state in ("matrix", "legacy", "legacy-newer") and not (retry and source.state == "matrix")
+            and (source.state == "matrix" or source.legacy) and not (retry and source.state == "matrix")
             and (source.state == "matrix" or config.usable(am.parse(text)))):
         import review_route
         ranks = dm.author_ranks(authors)
@@ -148,6 +148,7 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
         except review_route.NoFallbackFamily:
             result = Pick("valid", work_type, level, kind)
             result.coordinator = dispatcher or coordinator(text)
+            result.note = source.note
             return result
         else:
             if assignment.cell or assignment.reason == "assigned-higher-model":
@@ -260,9 +261,13 @@ def quota_lines():
 def answer(work_type, level, author=None, dispatcher=None, kind="implement", retry=False, author_model=None,
            shape=None, ui=False, resolve_review=True):
     text = host_text()
+    configured = None
+    if resolve_review and work_type is None and author and legacy_kind(kind).endswith("-review"):
+        import quota_probe
+        configured = quota_probe.configured_labels()
     return pick(text, work_type, level, author=author, quota_lines=quota_lines(), dispatcher=dispatcher,
                 kind=kind, retry=retry, author_model=author_model, shape=shape, ui=ui, source=dm.load_source(text),
-                open_runs=dm.ledger_counts, resolve_review=resolve_review)
+                open_runs=dm.ledger_counts, resolve_review=resolve_review, configured=configured)
 
 
 def build_parser():
@@ -294,8 +299,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.kind == "base-merge" and not args.author:
         parser.error("base-merge requires --author")
-    if args.author and len(args.author) == 1:
-        args.author = args.author[0]
+    if args.author and (len(args.author) == 1 or not legacy_kind(args.kind).endswith("-review")):
+        args.author = args.author[-1]
     if args.shape and args.kind not in ("implement", f"implement.{args.shape}"):
         parser.error("--shape applies to implement only")
     try:
