@@ -348,12 +348,15 @@ class Plan:
     area: str
 
 
-def prepare(folder, root, operation, *, area=None, value=None, target=None, day=None, edit=None, host_edit=None):
+def prepare(folder, root, operation, *, area=None, value=None, target=None, day=None, edit=None, host_edit=None,
+            expected_inputs=None):
     """Build every prospective byte. edit, when supplied by a feature writer, receives the current area."""
     day = day or datetime.date.today()
     if settings.coinciding(root):
         raise ValueError("not converted: data root inside a repository")
     host, raw, snap = source(folder, conversion_day=day if operation == "convert" else None)
+    if expected_inputs is not None and (host, raw) != expected_inputs:
+        raise SettingsWriteError("stale")
     before = snap.data or {}
     if operation != "rollback" and snap.source in ("invalid", "unsupported"):
         raise SettingsWriteError(snap.source, snap.word)

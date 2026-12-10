@@ -261,7 +261,7 @@ def migration_update(folder, root, kind, values, remove, instruction, approved):
     writer.check_root(folder, root)
     if settings.coinciding(root):
         return None
-    _, _, snap = writer.source(folder)
+    host, raw, snap = writer.source(folder)
     if not snap.converted:
         return None
     if snap.source in ("invalid", "unsupported"):
@@ -271,8 +271,10 @@ def migration_update(folder, root, kind, values, remove, instruction, approved):
     value = present if present is not None else writer.section_value(
         "instruction_check", INSTRUCTION_HEADING + "\n" + instruction + "\n")
     final = dict(values, consent="yes", date=today()) if kind == "migrate" else values
+    # Write the value against the very bytes it was derived from, so a newer JSON off is never replaced.
     update = writer.prepare(folder, root, "set", area="instruction_check", value=value,
-                            host_edit=lambda repaired: transform(repaired, final, remove, None))
+                            host_edit=lambda repaired: transform(repaired, final, remove, None),
+                            expected_inputs=(host, raw))
     if "instruction_check.enabled" in update.consent and not approved:
         raise Refusal("Enable instruction check? Preview again with --approve-instruction-check only after yes.")
     return update

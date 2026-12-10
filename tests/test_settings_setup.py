@@ -186,6 +186,19 @@ class SettingsTransactions(E2aRoot):
             self.plan('set', token=plan.token, **args)
         self.assertEqual(self.path.read_bytes(), before)
 
+    def test_prepare_refuses_inputs_other_than_the_ones_the_caller_read(self):
+        self.save('convert')
+        root = writer.dr.consent_root()
+        args = dict(area='instruction_check', value={'enabled': False}, day=self.day)
+        with writer.locked_root(root) as folder:
+            host, raw, _ = writer.source(folder)
+            plan = writer.prepare(folder, root, 'set', expected_inputs=(host, raw), **args)
+            self.assertEqual((plan.old_host, plan.old_file), (host, raw))
+            for stale in ((host + b'\n', raw), (host, raw + b' '), (None, raw), (host, None)):
+                with self.subTest(stale=stale):
+                    with self.assertRaisesRegex(writer.SettingsWriteError, 'preview stale'):
+                        writer.prepare(folder, root, 'set', expected_inputs=stale, **args)
+
     def test_writer_diagnostics_contain_only_bounded_classes_and_fixed_recovery_guidance(self):
         for error, expected in [
             (writer.SettingsWriteError('stale'), 'preview stale'),

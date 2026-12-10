@@ -887,6 +887,33 @@ class MachineSettingsDiscovery(matrix_fixtures.Base):
                     self.assertNotIn('Digest:', out)
                 self.assertEqual((self.host.read_bytes(), path.read_bytes()), (host, raw))
 
+    def test_migration_refuses_settings_changed_after_its_value_was_read(self):
+        self.set_host(matrix_fixtures.BARE + '## Route judgment\n- Instruction check: on\n')
+        path = self.convert_settings_fixture()
+        module = self.writer.writer
+        original = module.source
+        document = json.loads(path.read_bytes())
+        self.assertNotIn('instruction_check', document)
+        newer = module.encode({**document, 'instruction_check': {'enabled': False}})
+        calls = []
+
+        def off_after_first_read(folder, **kwargs):
+            result = original(folder, **kwargs)
+            calls.append(result[1])
+            if len(calls) == 1:
+                path.write_bytes(newer)
+            return result
+
+        host = self.host.read_bytes()
+        with mock.patch.object(module, 'source', side_effect=off_after_first_read):
+            code, out, err = self.cli('migrate', '--approve-instruction-check')
+        self.assertNotEqual(code, 0)
+        self.assertIn('preview stale', err)
+        self.assertNotIn('Digest:', out)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual((self.host.read_bytes(), path.read_bytes()), (host, newer))
+        self.assertFalse(self.writer.settings.instruction_check())
+
     def test_both_conversion_orders_keep_discovery_answers(self):
         from tests.decision_matrix_fixture import host
         source = host(['claude: levels 1-5', 'codex: levels 1-5'], blocked=('codex',))
