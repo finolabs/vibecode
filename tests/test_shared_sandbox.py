@@ -865,6 +865,18 @@ class SharedSandboxTest(SandboxFixture):
         lock.unlink()  # a missing or single-name lock file is fine
         sp.policy('codex', self.home / '.codex', sp.configuration(), self.home, self.root, found, self.base / 'temporary')
 
+    def test_a_folder_at_a_lock_name_is_refused(self):
+        # Security B4: the runtime grants a subtree for each path, so a folder there would make its children writable.
+        self.config()
+        lock = self.root / 'heavy-intent.lock'
+        lock.mkdir()
+        found = sp.checkout([])
+        with self.assertRaisesRegex(ValueError, 'refused writable path'):
+            sp.policy('codex', self.home / '.codex', sp.configuration(), self.home, self.root, found, self.base / 'temporary')
+        self.assert_refused()
+        lock.rmdir()
+        sp.policy('codex', self.home / '.codex', sp.configuration(), self.home, self.root, found, self.base / 'temporary')
+
     def test_a_checkout_that_names_another_repositorys_git_folder_is_refused(self):
         self.config()
         self.git('init', '-q', str(self.base / 'other'))

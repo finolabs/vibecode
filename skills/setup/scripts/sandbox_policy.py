@@ -506,12 +506,14 @@ def policy(family, config, settings, home, root, found, temporary):
         if os.path.realpath(literal(path)) != str(path):
             raise ValueError('refused writable path')
     for path in locks:
-        # A lock file hard-linked to another name would grant write access to that other file.
+        # A lock file hard-linked to another name would grant write access to that other file, and the runtime turns
+        # each path into a subtree grant, so a folder at a lock name would make everything below it writable.
         try:
-            if os.lstat(path).st_nlink > 1:
-                raise ValueError('refused writable path')
+            info = os.lstat(path)
         except FileNotFoundError:
-            pass
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
+            raise ValueError('refused writable path')
     own = {root / 'logs', root / 'state/review-posting', *locks}
     for path in write:
         # The default folder holds the pointer to a moved data root, so it is protected beside the root in use.
