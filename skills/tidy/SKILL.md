@@ -5,6 +5,8 @@ description: Name and rename sessions, save handovers and write back decisions. 
 
 # Tidy: session hygiene
 
+In a delegated run, do not run this skill; the coordinator does (enforcer: `context_snapshot.py probe`, `quota_probe.py read` and `delegate`'s `handover_state.py write` refuse in worker mode).
+
 ## Context pressure
 
 **Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged.

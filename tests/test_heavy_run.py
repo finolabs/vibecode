@@ -721,6 +721,166 @@ class HeavyRunTest(HeavyRunBase):
         finally:
             os.chdir(cwd)
 
+    WORKER = 'd20261209-101500-a1b2'
+
+    def worker_repo(self, body='pass', module=None):
+        """A committed synthetic repository with one test module (`module` replaces its whole text)."""
+        repo = self.home / 'repo'
+        (repo / 'tests').mkdir(parents=True)
+        (repo / 'tests' / '__init__.py').touch()
+        (repo / '.gitignore').write_text('__pycache__/\n')  # as in a real repository
+        (repo / 'tests' / 'test_x.py').write_text(module or (
+            'import unittest\nclass Target(unittest.TestCase):\n    def test_runs(self):\n        %s\n'
+            '    @unittest.skip("synthetic")\n    def test_skipped(self):\n        pass\n' % body))
+        git = ['git', '-c', 'user.name=synthetic', '-c', 'user.email=synthetic@example.invalid', '-C', str(repo)]
+        env = {'PATH': os.environ['PATH'], 'HOME': str(self.home), 'GIT_CONFIG_NOSYSTEM': '1'}
+        for command in (['init', '-q'], ['add', '.'], ['commit', '-q', '-m', 'synthetic']):
+            subprocess.run([*git, *command], env=env, check=True, capture_output=True)
+        head = subprocess.run([*git, 'rev-parse', 'HEAD'], env=env, check=True, capture_output=True, text=True).stdout.strip()
+        return repo, head
+
+    def run_worker(self, repo, signal_names=True, *command, patch='', options=(), cwd=None):
+        """The wrapper as its own process, in a synthetic environment, with its output captured."""
+        pre = ('import sys, pwd, types; sys.path.insert(0, %r); '
+               'pwd.getpwuid = lambda uid: types.SimpleNamespace(pw_dir=%r); import heavy_run as h; '
+               'h.read_load = lambda: 1.0; h.read_free_gb = lambda: 8.0; h.read_pressure = lambda: "normal"; '
+               'h.read_swapout_bytes = lambda: 0; h.DEFAULTS["memory_window_seconds"] = 0.01; '
+               % (str(SCRIPTS), str(self.home))) + patch
+        argv = ['--poll', '0.02', 'run', *options, '--', *(command or ('python3', '-m', 'unittest', 'tests.test_x'))]
+        env = {'PATH': os.environ['PATH']}
+        if signal_names:
+            env.update(FNL_DISPATCH_ID=self.WORKER, FNL_RUN_ROLE='worker')
+        return subprocess.run([sys.executable, '-c', pre + 'sys.exit(h.main(%r))' % (argv,)], cwd=cwd or repo, env=env,
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+
+    def receipt(self):
+        return self.root / 'state' / 'test-receipts' / (self.WORKER + '.json')
+
+    def test_a_worker_unittest_run_writes_a_metadata_receipt(self):
+        # docs/specs/worker-mode.md A4: exactly the listed fields, owner-only, in a private folder.
+        repo, head = self.worker_repo()
+        done = self.run_worker(repo)
+        self.assertEqual(done.returncode, 0)
+        self.assertIn(b'Ran 2 tests', done.stderr)
+        self.assertEqual(oct(self.receipt().stat().st_mode & 0o777), '0o600')
+        self.assertEqual(oct(self.receipt().parent.stat().st_mode & 0o777), '0o700')
+        data = json.loads(self.receipt().read_text())
+        self.assertEqual(set(data), {'v', 'writer', 'id', 'runs'})
+        self.assertEqual((data['writer'], data['id'], len(data['runs'])), ('heavy_run', self.WORKER, 1))
+        run = data['runs'][0]
+        self.assertEqual(set(run), {'head', 'checkout_id', 'at_top', 'extra_env', 'clean_before', 'clean_after', 'modules',
+                                    'exit', 'passed', 'failed', 'skipped', 'time'})
+        identity = __import__('hashlib').sha256(os.fsencode(repo.resolve())).hexdigest()
+        self.assertEqual({k: v for k, v in run.items() if k != 'time'},
+                         {'head': head, 'checkout_id': identity, 'at_top': True, 'extra_env': False,
+                          'clean_before': True, 'clean_after': True,
+                          'modules': ['tests.test_x'], 'exit': 0, 'passed': 1, 'failed': 0, 'skipped': 1})
+        self.assertNotIn(str(repo), self.receipt().read_text())
+
+    def test_a_failing_or_dirty_run_is_recorded_as_such_and_keeps_its_exit_code(self):
+        repo, _ = self.worker_repo('self.fail("synthetic")')
+        done = self.run_worker(repo)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(b'FAILED (failures=1, skipped=1)', done.stderr)
+        (repo / 'untracked.txt').write_text('synthetic')
+        self.run_worker(repo)
+        runs = json.loads(self.receipt().read_text())['runs']
+        self.assertEqual([(r['exit'], r['failed'], r['clean_before'], r['clean_after']) for r in runs],
+                         [(1, 1, True, True), (1, 1, False, False)])
+
+    def test_a_setup_error_that_runs_no_test_is_recorded_as_a_failed_run(self):
+        # Negative evidence (review round 1 of pull request 535): "Ran 0 tests" with an error parses as no summary, and
+        # is still recorded as a failure, so it hides any earlier pass at the same head.
+        repo, _ = self.worker_repo(module='import unittest\nclass Target(unittest.TestCase):\n'
+                                          '    @classmethod\n    def setUpClass(cls):\n        raise RuntimeError("synthetic")\n'
+                                          '    def test_runs(self):\n        pass\n')
+        done = self.run_worker(repo)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(b'Ran 0 tests', done.stderr)
+        run = json.loads(self.receipt().read_text())['runs'][-1]
+        self.assertEqual((run['exit'], run['passed'], run['failed'], run['skipped']), (1, 0, 1, 0))
+
+    def test_a_run_records_whether_it_ran_at_the_top_level_and_with_extra_environment(self):
+        # Review round 2 of pull request 535: two booleans only, never the folder or a name.
+        repo, _ = self.worker_repo()
+        self.run_worker(repo, options=('--pass-env', 'FNL_SYNTHETIC_SETTING'))
+        self.run_worker(repo, cwd=repo / 'tests')
+        runs = json.loads(self.receipt().read_text())['runs']
+        self.assertEqual([(r['at_top'], r['extra_env']) for r in runs], [(True, True), (False, False)])
+        self.assertNotIn('FNL_SYNTHETIC_SETTING', self.receipt().read_text())
+
+    def test_a_copy_that_outlives_its_grace_writes_no_receipt_and_keeps_the_exit_code(self):
+        repo, _ = self.worker_repo()
+        started = time.monotonic()
+        done = self.run_worker(repo, patch='h.COPY_GRACE = 0.1; h.copy_stderr = lambda stream, tail, finished: '
+                                           '(__import__("time").sleep(30), finished.append(True)); ')
+        self.assertEqual(done.returncode, 0)
+        self.assertLess(time.monotonic() - started, 25)
+        self.assertFalse(self.receipt().exists())
+
+    def test_no_receipt_when_the_capture_did_not_finish(self):
+        repo, _ = self.worker_repo()
+        done = self.run_worker(repo, patch='h.copy_stderr = lambda stream, tail, finished: None; ')
+        self.assertEqual(done.returncode, 0)
+        self.assertFalse(self.receipt().exists())
+
+    def test_stderr_copy_retries_short_and_blocked_writes_and_stops_on_a_closed_sink(self):
+        with mock.patch.object(heavy.os, 'write', side_effect=[2, BlockingIOError(), 3]) as write, \
+                mock.patch.object(heavy.select, 'select') as wait:
+            self.assertTrue(heavy.write_stderr(memoryview(b'abcde')))
+        self.assertEqual([bytes(c.args[1]) for c in write.call_args_list], [b'abcde', b'cde', b'cde'])
+        self.assertEqual(wait.call_count, 2)
+        with mock.patch.object(heavy.os, 'write', side_effect=BrokenPipeError()), \
+                mock.patch.object(heavy.select, 'select'):
+            self.assertFalse(heavy.write_stderr(memoryview(b'abc')))
+
+    def test_stderr_copy_drains_to_the_end_after_the_sink_closes(self):
+        read, write = os.pipe()
+        os.write(write, b'one\ntwo\n')
+        os.close(write)
+        tail, finished = bytearray(), []
+        with os.fdopen(read, 'rb') as stream, mock.patch.object(heavy, 'write_stderr', return_value=False) as sink:
+            heavy.copy_stderr(stream, tail, finished)
+        self.assertEqual((bytes(tail), finished), (b'one\ntwo\n', [True]))
+        self.assertEqual(sink.call_count, 1)
+        tail, finished = bytearray(), []
+        heavy.copy_stderr(types.SimpleNamespace(fileno=lambda: -1), tail, finished)  # a read error is no capture
+        self.assertEqual(finished, [])
+
+    def test_no_receipt_outside_worker_mode_or_for_another_command(self):
+        repo, _ = self.worker_repo()
+        self.assertEqual(self.run_worker(repo, False).returncode, 0)
+        self.assertEqual(self.run_worker(repo, True, sys.executable, '-c', 'pass').returncode, 0)
+        self.assertFalse(self.receipt().parent.exists())
+
+    def test_a_failed_receipt_write_changes_neither_exit_code_nor_output(self):
+        repo, _ = self.worker_repo()
+        quiet = self.run_worker(repo, False)
+        (self.root / 'state').mkdir(mode=0o700)
+        (self.root / 'state' / 'test-receipts').write_text('not a folder')
+        done = self.run_worker(repo)
+        self.assertEqual(done.returncode, 0)
+        timing = lambda text: __import__('re').sub(rb'in [0-9.]+s', b'in Ts', text)
+        self.assertEqual((done.stdout, timing(done.stderr)), (quiet.stdout, timing(quiet.stderr)))
+
+    def test_unittest_summaries_parse_only_when_consistent(self):
+        for tail, want in [(b'Ran 3 tests in 0.1s\n\nOK\n', (3, 0, 0)),
+                           (b'Ran 3 tests in 0.1s\n\nOK (skipped=1)\n', (2, 0, 1)),
+                           (b'Ran 4 tests in 0.1s\n\nFAILED (failures=1, errors=1, skipped=1)\n', (1, 2, 1)),
+                           (b'Ran 1 test in 0.1s\n\nFAILED (unexpected successes=1)\n', (0, 1, 0)),
+                           (b'Ran 1 test in 0.1s\n\nOK (failures=1)\n', None),
+                           (b'Ran 1 test in 0.1s\n\nFAILED (failures=2)\n', None),
+                           (b'Ran 1 test in 0.1s\n\nFAILED (other=1)\n', None),
+                           (b'OK\n', None), (b'', None),
+                           # Review round 2 of pull request 535: one coherent pair, nothing else.
+                           (b'Ran 3 tests in 0.1s\n\nOK (skipped=3)\nOK\n', None),
+                           (b'OK\nRan 3 tests in 0.1s\n\nOK\n', None),
+                           (b'Ran 1 test in 0.1s\n\nOK\nRan 1 test in 0.1s\n\nOK\n', None),
+                           (b'Ran 2 tests in 0.1s\nOK\n', None),
+                           (b'Ran 2 tests in 0.1s\r\n\r\nOK (skipped=1)\r\n', (1, 0, 1))]:
+            with self.subTest(tail=tail):
+                self.assertEqual(heavy.test_counts(tail), want)
+
     def test_detach_is_found_after_global_options_and_not_in_the_container_command(self):
         for command in (['docker', 'compose', '-f', 'fixture.yml', 'up', '-d'],
                         ['docker-compose', '-f', 'fixture.yml', 'up', '--detach'],

@@ -10,6 +10,7 @@ Typed by the user, or proposed by the agent, which waits for your yes.
 
 ## Tips
 
+- In a delegated run, the worker asks no advisor: `route_pick.py` and `ledger.py start` refuse there, so it reports the question to its coordinator.
 - Each run spends quota, so the agent proposes one and waits; asking for it yourself needs no proposal.
 - The agent you name in the question is the advisor; otherwise the skill takes the first candidate `decision_matrix.py resolve --row advisor` prints, which keeps a family other than the one you run on first (change the candidates with `/setup delegation`). A committee takes its two seats from `resolve --row committee`.
 - You get the advisor's verdict and the agent's own recommendation, with where they agree and differ.

@@ -7,6 +7,8 @@ argument-hint: "[start [hours]|stop]"
 
 # afk: start or stop an away mandate
 
+In a delegated run, do not run this skill; the coordinator does (enforcer: `afk.py` refuses in worker mode).
+
 Dependency: `delegate`. <script> is <delegate folder>/scripts/afk.py; if it is absent, report the missing dependency and stop. It classifies requests, keeps the lease and the log, executes nothing and makes no network call. What `check` allows is [references/rules.md](references/rules.md), the output of `afk.py rules`; read it, never restate it.
 
 **Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged.

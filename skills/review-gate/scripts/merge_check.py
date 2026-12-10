@@ -1299,6 +1299,8 @@ def adoption_at(repo, base):
 
 
 def main(argv=None):
+    from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
+    refuse_in_worker_mode()
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("number")
     parser.add_argument("--repo", required=True, help="owner/name of the repository the pull request belongs to")

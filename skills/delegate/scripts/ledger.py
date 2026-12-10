@@ -2495,6 +2495,9 @@ def build_parser():
 
 def main():
     args = build_parser().parse_args()
+    if args.func in (cmd_start, cmd_finish, cmd_bind_head):
+        from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
+        refuse_in_worker_mode()
     try:
         args.func(args)
     except ValueError as error:

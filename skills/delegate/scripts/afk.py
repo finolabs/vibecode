@@ -1852,6 +1852,8 @@ def rules():
     print('\n'.join(out))
 
 def main(argv=None):
+    from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
+    refuse_in_worker_mode()
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0], allow_abbrev=False)
     sub = parser.add_subparsers(dest='command', required=True)
     begin = sub.add_parser('start', allow_abbrev=False)
