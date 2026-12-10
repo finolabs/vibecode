@@ -74,8 +74,8 @@ SCENARIOS = {
         "coding-router/SKILL.md",
         "coding-router/references/proportion.md",
         "coding-router/references/workflows/none.md",
-        "checks/SKILL.md",
-        "checks/references/proportion.md",
+        "verify/SKILL.md",
+        "verify/references/proportion.md",
     ]),
     "delegated code review through delegate, then review-gate": (44190.025, [  # 40,172.75
         "delegate/SKILL.md",
@@ -102,7 +102,7 @@ SCENARIOS = {
         "review-gate/references/convergence.md",
         "review-gate/references/relay-and-posting-setup.md",
         "review-gate/references/rework.md",
-        "checks/SKILL.md",
+        "verify/SKILL.md",
     ]),
     "release pass through versioning": (16776.65, [  # 15,251.5
         "versioning/SKILL.md",
@@ -119,11 +119,11 @@ CONDITIONAL_CEILINGS = {
     "coding-router/references/decisions.md": 187,                 # 170
     "coding-router/references/checkpoint.md": 269.775,            # 245.25
     "coding-router/references/pr-marker.md": 411.125,             # 373.75
-    "checks/references/checks.md": 2578.675,                      # 2,344.25
-    "checks/references/ci.md": 1609.575,                          # 1,463.25
-    "checks/references/proportion.md": 778.8,                     # 708
-    "checks/references/accepting.md": 1147.575,                   # 1,043.25
-    "checks/references/judgments.md": 924.55,                     # 840.5
+    "verify/references/checks.md": 2578.675,                      # 2,344.25
+    "verify/references/ci.md": 1609.575,                          # 1,463.25
+    "verify/references/proportion.md": 778.8,                     # 708
+    "verify/references/accepting.md": 1147.575,                   # 1,043.25
+    "verify/references/judgments.md": 924.55,                     # 840.5
     "tidy/SKILL.md": 1717.65,                                     # 1,561.5
     "tidy/references/titles.md": 1642.85,                         # 1,493.5
     "tidy/references/handover.md": 854.425,                       # 776.75
