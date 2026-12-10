@@ -816,6 +816,23 @@ class CheckupTest(unittest.TestCase):
         self.assertEqual(row["status"], "missing")
         self.assertIn("assignments: matrix without consent; roles and judge unset", row["reason"])
 
+    def test_e2a_doctor_reader_views_from_settings(self):
+        from tests.settings_e2a_fixture import stored_settings
+        root = self.home / ".finolabs/vibecode"
+        malformed = "## Project progress\n## Project progress\n"
+        self.write(root / "host.md", malformed + "## Instruction check\n- Instruction check: off\n")
+        warning = checkup.item("project progress", "unverified", "invalid Project progress section")
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertIn(warning, checkup.project_tracking(malformed, self.repo))
+            self.assertFalse(checkup.instruction_consent())
+            with stored_settings(root, project_progress={"enabled": True}, instruction_check={"enabled": True},
+                                 heavy_jobs={"limits": {"load": 33}, "load_guard": {"enabled": True}}):
+                self.assertNotIn(warning, checkup.project_tracking(malformed, self.repo))
+                self.assertTrue(checkup.instruction_consent())
+                values = checkup.effective_limits(self.repo)["values"]
+                self.assertEqual(values["Load limit"], {"value": 33.0, "source": "machine settings"})
+                self.assertEqual(values["Load guard"], {"value": "on", "source": "machine settings"})
+
     def test_template_structure_and_instruction_consent(self):
         template = (ROOT / "skills/delegate/references/host-template.md").read_text()
         headings = re.findall(r"^## (.+)$", template, re.M)

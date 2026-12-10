@@ -51,6 +51,13 @@ class SetupFeaturesTest(unittest.TestCase):
                 code = exc.code
         return code, out.getvalue(), err.getvalue()
 
+    def test_declined_features_from_settings(self):
+        from tests.settings_e2a_fixture import stored_settings
+        self.host.parent.mkdir(parents=True)
+        self.host.write_text("## Setup features\n- roles: declined\n")
+        with stored_settings(self.host.parent, setup_features={"declined": ["quota", "afk"]}):
+            self.assertEqual(sf.declined(), ["quota", "afk"])
+
     def test_decline_needs_a_confirmation_and_records_only_its_section(self):
         self.host.parent.mkdir(parents=True)
         self.host.write_text("## Routing\non\n")

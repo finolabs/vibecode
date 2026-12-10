@@ -443,20 +443,9 @@ def unfenced(text):
             yield number, line
 
 
-def instruction_consent(text):
-    sections, active = [], None
-    text = re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S)
-    for _, line in unfenced(text):
-        if re.match(r"^#{1,2} ", line):
-            active = [] if line.strip() == "## Instruction check" else None
-            if active is not None:
-                sections.append(active)
-        elif active is not None:
-            active.append(line)
-    if len(sections) != 1:
-        return False
-    values = [line.strip() for line in sections[0] if re.match(r"^- Instruction check:", line)]
-    return len(values) == 1 and bool(re.fullmatch(r"- Instruction check: on(?:[ .].*)?", values[0]))
+def instruction_consent(text=None):
+    from settings import Snapshot, instruction_check
+    return instruction_check(Snapshot(text) if text is not None else None)
 
 
 def instruction_scan(home, codex, root, cwd, git, common_git=None, claude=None):
@@ -1033,17 +1022,13 @@ def load_wrappers(root):
 
 def effective_limits(root):
     import parallel_slots as slots
-    from host_limits import heavy_limits
-    from load_guard_config import reading as load_guard_reading
+    import settings
     from review_limits import review_settings
 
-    try:
-        text = dr.read_data("host.md").decode("utf-8")
-    except (OSError, ValueError):
-        text = ""
-    heavy, heavy_lines = heavy_limits(text)
-    reviews, review_lines = review_settings(text)
-    guard, guard_line = load_guard_reading(text)
+    snapshot = settings.load(canonical_only=True)
+    heavy, heavy_lines = settings.heavy_limits(snapshot)
+    reviews, review_lines = review_settings(snapshot.host())
+    guard, guard_line = settings.load_guard_reading(snapshot)
     guard_values = {"Load guard": "off" if guard is None else "on"}
     guard_lines = {} if guard_line is None else {"Load guard": guard_line}
     values = {}
@@ -1056,7 +1041,10 @@ def effective_limits(root):
             ("Rework limit", "Rework limit", reviews, review_lines),
             ("Fix-now cap", "Fix-now cap", reviews, review_lines),
             ("Load guard", "Load guard", guard_values, guard_lines)):
-        source = f"host config line {lines[key]}" if key in lines else "built-in default"
+        if snapshot.source == "settings" and (readings is heavy or readings is guard_values):
+            source = settings.provenance("heavy_jobs", key, snapshot)
+        else:
+            source = f"host config line {lines[key]}" if key in lines else "built-in default"
         values[label] = {"value": readings[key], "source": source}
     try:
         parallel = slots.config(root)
@@ -1085,10 +1073,10 @@ def limit_lines(block):
 def project_tracking(text, root):
     """Diagnose the ledger join from the repository's approved settings file without exporting values."""
     import project_progress as pp
+    from settings import project_progress_ambiguous
+
     rows = []
-    try:
-        pp.host_section(text)
-    except ValueError:
+    if project_progress_ambiguous(legacy_text=text):
         rows.append(item('project progress', 'unverified', 'invalid Project progress section'))
     state, stored = pp.store.settings_state(root)
     if state != 'unset' and state != 'approved':
@@ -1374,13 +1362,8 @@ def collect(payload=False):
     selected = os.environ.get("CLAUDE_CONFIG_DIR", "")
     claude_home = Path(os.path.abspath(selected)) if os.path.isabs(selected) else home / ".claude"
     config_status, config_text = host_config_text(home)
-    if payload:
-        try:
-            consent_text = dr.read_data("host.md").decode("utf-8")
-        except (OSError, ValueError, UnicodeError):
-            return ""
-        if not instruction_consent(consent_text):
-            return ""
+    if payload and not instruction_consent():
+        return ""
     cwd = Path.cwd()
     root = next((p for p in (cwd, *cwd.parents) if os.path.lexists(p / ".git")), cwd)
     git = root / ".git"
