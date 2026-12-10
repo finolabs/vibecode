@@ -180,8 +180,8 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   the lock or slot throughout. Before every module after the first it rechecks only the one-minute load (against the
   limit of its tier) and, where the memory gates exist, the pressure level (critical or unreadable waits; warning waits
   below the memory minimum), with no swap-out window; a failed recheck polls with the lock held up to the wait cap or
-  the batch's end, whichever comes first (no reading starts past that cap, and a healthy reading counts only when it
-  came back within it), and a cap that ends, the batch's end, a pause that began or a forwarded
+  the batch's end, whichever comes first (no reading or probe starts past that cap, each probe's timeout ends at it,
+  and a healthy reading counts only when it came back within it), and a cap that ends, the batch's end, a pause that began or a forwarded
   signal stops the batch before the next module. The end and a signal are checked again right before each launch. Each module has its
   own maximum run time (`--max-minutes-each`, default `Max job minutes`), enforced on its process group as for a single
   command; `--max-minutes`, when given, caps the whole batch, and no module starts after it. The holder record is
@@ -204,10 +204,10 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   wrapper waits at most 30 s for the rest. Failing output queued behind a slow sink is capped at 256 KiB for the whole
   batch; what does not fit is dropped and one `heavy_run: <n> failure tails dropped` line says so. The lock and slot are released when
   the list ends, on an error and after a signal, and the batch's signal handlers are put back. In a delegated run each
-  module's plain unittest run is one test-receipt entry, which stores the module name like any receipt; the entries are
-  written after the lock is released, from the clean-state reading taken at each module's end, and only when bare
-  `python3` on the child's PATH is the wrapper's own interpreter outside any virtual environment (else the batch
-  records no receipt). Without `--batch` the
+  module that did not pass is one test-receipt entry, which stores the module name like any receipt: negative evidence
+  that hides an earlier pass. A pass in a batch records nothing, because neither its interpreter nor its order against
+  the dispatch's other runs can be bound to the verifier's own launch; run a module on its own for a reusable pass.
+  The entries are written after the lock is released, from the clean-state reading taken at each module's end. Without `--batch` the
   single-command behavior is unchanged.
 - Environment: the child and the script's own `vm_stat` launches start with the allowlisted environment of
   `run_env.py` (`run_env.environment()`), the same helper that `verify_claim.py` and `delegate_env.py` use, plus only
