@@ -11,6 +11,7 @@ Typed by the user only.
 ## Tips
 
 - `/setup doctor` changes no setting: run it to see what is set up and what happens automatically.
+- When `merge_check.py` reports `BEHIND`, ask setup whether the branch requires up-to-date pull requests: the read-only `uptodate_doctor.py` reads the branch's rulesets and classic protection with your `gh` login and reports `strict: on`, `off` or `unknown`; it changes nothing.
 - The `/setup doctor` limits block shows where the effective values came from and flags approved check wrappers that appear to set their own load gate.
 - Configuration is local by default. Plugin and agent settings go in the data root or untracked local files. Use a tracked file only when you name it.
 - `/setup <feature>` opens one feature, for example `afk`, `checks` or `metrics`. The older `/setup add <feature>` and `/setup check` were removed in 0.3.5 with no alias: `/setup add <x>` answers in one line that the syntax is now `/setup <x>`, and the read-only check is `/setup doctor`.
