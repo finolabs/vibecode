@@ -1,0 +1,215 @@
+"""Tests for skills/review-gate/scripts/merge_check.py: the deferred checks line (docs/specs/review-scope.md I2, I4.4)."""
+
+import importlib
+import importlib.util
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from tests.merge_check_fixture import HEAD, OLD, WRITERS, comment, mc, pr, report
+
+BATCH = "20261211T000000Z-abcdef"
+MASKED = "tests.test_x.T.test_old"
+
+
+def line(lines):
+    return next(entry for entry in lines if " checks:" in entry)
+
+
+class DeferredLineTest(unittest.TestCase):
+    """While deferred tests are on, the batch receipt at the head is the test evidence; a failing hosted check always
+    blocks, and hosted checks stand in for the receipt only where hosted CI is on."""
+
+    def evaluate(self, data, found, **extra):
+        return mc.evaluate(data, lambda who: who in WRITERS, adopted=False, deferred=lambda _pr: found,
+                           repo="acme/demo", **extra)
+
+    def test_a_matching_receipt_passes_without_hosted_checks_and_lists_the_masked_ids(self):
+        for hosted in (False, True):
+            with self.subTest(hosted_ci=hosted):
+                ok, lines = self.evaluate(pr(checks=[]), (hosted, True, f"batch {BATCH}", [MASKED]))
+                self.assertTrue(ok, lines)
+                self.assertEqual(line(lines), f"ok    checks: batch {BATCH} ({HEAD[:12]}); baseline-masked: {MASKED}")
+
+    def test_no_masked_ids_print_no_masked_list(self):
+        ok, lines = self.evaluate(pr(), (False, True, f"batch {BATCH}", []))
+        self.assertTrue(ok, lines)
+        self.assertEqual(line(lines), f"ok    checks: batch {BATCH} ({HEAD[:12]})")
+
+    def test_a_failing_hosted_check_blocks_whatever_hosted_ci_says(self):
+        failing = [{"name": "validate", "conclusion": "FAILURE"}]
+        for hosted in (False, True):
+            with self.subTest(hosted_ci=hosted):
+                ok, lines = self.evaluate(pr(checks=failing), (hosted, True, f"batch {BATCH}", []))
+                self.assertFalse(ok)
+                self.assertEqual(line(lines), "BLOCK checks: validate=FAILURE (a failing hosted check blocks)")
+
+    def test_running_hosted_checks_hold_the_receipt(self):
+        running = [{"name": "validate", "status": "IN_PROGRESS"}]
+        ok, lines = self.evaluate(pr(checks=running), (False, True, f"batch {BATCH}", []))
+        self.assertFalse(ok)
+        self.assertEqual(line(lines), "BLOCK checks: hosted checks are still running")
+
+    def test_without_a_receipt_hosted_checks_stand_in_only_where_hosted_ci_is_on(self):
+        ok, lines = self.evaluate(pr(), (False, False, "no batch receipt at this head", []))
+        self.assertFalse(ok)
+        self.assertEqual(line(lines), "BLOCK checks: batch receipt: no batch receipt at this head "
+                                      "(hosted checks stand in only where hosted CI is on)")
+        ok, lines = self.evaluate(pr(), (True, False, "no batch receipt at this head", []))
+        self.assertTrue(ok, lines)
+        self.assertEqual(line(lines), "ok    checks: all passed; batch receipt: no batch receipt at this head")
+        ok, lines = self.evaluate(pr(checks=[]), (True, False, "no batch receipt at this head", []))
+        self.assertFalse(ok)
+
+    def test_auto_merge_still_needs_a_hosted_success(self):
+        skipped = [{"name": "validate", "conclusion": "SKIPPED"}]
+        ok, lines = self.evaluate(pr(checks=skipped), (False, True, f"batch {BATCH}", []), need_success=True)
+        self.assertFalse(ok)
+        self.assertIn("no check succeeded", line(lines))
+        ok, lines = self.evaluate(pr(), (False, True, f"batch {BATCH}", []), need_success=True)
+        self.assertTrue(ok, lines)
+
+    def test_a_carried_review_takes_the_receipt_at_the_final_head(self):
+        carried = [comment(report("code", "APPROVE", OLD), cid=101), comment(report("security", "APPROVE", OLD), cid=102)]
+        ok, lines = self.evaluate(pr(comments=carried, checks=[]), (False, True, f"batch {BATCH}", []),
+                                  carry=lambda: ([HEAD, OLD], None))
+        self.assertTrue(ok, lines)
+        self.assertEqual(line(lines), f"ok    checks: batch {BATCH} ({HEAD[:12]})")
+        ok, lines = self.evaluate(pr(comments=carried), (False, False, "no batch receipt at this head", []),
+                                  carry=lambda: ([HEAD, OLD], None))
+        self.assertFalse(ok, lines)
+        ok, lines = self.evaluate(pr(comments=carried), (True, False, "no batch receipt at this head", []),
+                                  carry=lambda: ([HEAD, OLD], None))
+        self.assertTrue(ok, lines)
+
+    def test_with_deferred_tests_off_the_hosted_rule_stands(self):
+        ok, lines = self.evaluate(pr(checks=[]), None)
+        self.assertFalse(ok)
+        self.assertEqual(line(lines), "BLOCK checks: none reported")
+
+
+class DeferredReceiptTest(unittest.TestCase):
+    """`deferred_receipt` reads the release keys and the newest batch receipt at the head from this checkout."""
+
+    def setUp(self):
+        from tests.data_root_fixture import account
+        root = Path(__file__).resolve().parent.parent
+        scratch = root / ".finolabs/tmp"  # git-ignored; keeps test files inside the checkout
+        scratch.mkdir(parents=True, exist_ok=True)
+        temp = tempfile.TemporaryDirectory(dir=scratch)
+        self.addCleanup(temp.cleanup)
+        base = Path(temp.name).resolve()
+        self.home = account(self, base / "home")
+        env = patch.dict(os.environ, {"HOME": str(self.home), "PATH": os.environ.get("PATH", "")}, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+        (self.home / ".finolabs/vibecode").mkdir(parents=True, exist_ok=True)
+        self.repo = base / "repo"
+        files = {"scripts/alpha.py": "A = 1\n", "scripts/beta.py": "B = 1\n", "tests/__init__.py": "",
+                 "tests/test_alpha.py": "import alpha\n", "tests/test_beta.py": "import beta\n"}
+        for relative, text in files.items():
+            (self.repo / relative).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / relative).write_text(text)
+        self.git("init", "-q", "-b", "main")
+        self.git("add", ".")
+        self.commit("Start")
+        self.base = self.git("rev-parse", "HEAD")
+        (self.repo / "scripts/alpha.py").write_text("A = 2\n")
+        self.commit("Change alpha", "-a")
+        self.head = self.git("rev-parse", "HEAD")
+        self.git("remote", "add", "origin", "https://github.com/acme/demo.git")
+        cwd = os.getcwd()
+        os.chdir(self.repo)
+        self.addCleanup(os.chdir, cwd)
+        scripts = root / "skills/review-gate/scripts"
+        sys.path.insert(0, str(scripts))
+        loaded = importlib.util.spec_from_file_location("test_summary_for_deferred", scripts / "test_summary.py")
+        self.ts = importlib.util.module_from_spec(loaded)
+        loaded.loader.exec_module(self.ts)
+        self.code = self.ts.checkout_code(str(self.repo))
+        self.files = [{"filename": "scripts/alpha.py", "status": "modified"}]
+
+    def git(self, *argv):
+        env = {"HOME": str(self.home), "PATH": os.defpath + ":/usr/local/bin:/opt/homebrew/bin",
+               "GIT_CONFIG_NOSYSTEM": "1"}
+        return subprocess.run(["git", *argv], cwd=self.repo, env=env, capture_output=True, text=True,
+                              check=True).stdout.strip()
+
+    def commit(self, message, *extra):
+        self.git("-c", "user.name=Synthetic", "-c", "user.email=synthetic@example.com", "commit", "-q", *extra,
+                 "-m", message)
+
+    def store(self, modules, head=None, baseline=None, clean=True):
+        self.tick = getattr(self, "tick", 0) + 1  # one second apart, so the newest batch is the last one stored
+        batch = self.ts.new_batch_id(time.time() - 100 + self.tick)
+        receipt = {"kind": "test-batch", "id": batch, "head": head or self.head, "checkout_id": None,
+                   "clean_before": clean, "clean_after": clean, "baseline": baseline, "time": int(time.time()),
+                   "modules": modules}
+        self.ts.store_batch(self.code, batch, receipt, {})
+        return batch
+
+    def module(self, name, result="passed", failed=(), known=()):
+        return {"name": name, "result": result, "exit": 0 if result == "passed" else 1, "ran": 1,
+                "failures": len(failed) + len(known), "errors": 0, "failed_ids": list(failed),
+                "known_ids": list(known), "complete": result in ("passed", "failed")}
+
+    def found(self, files=None, merge_base=None, head_ref="claude/unit"):
+        data = dict(pr(), headRefOid=self.head, headRefName=head_ref)
+        return mc.deferred_receipt(data, "acme/demo", files if files is not None else self.files,
+                                   merge_base or self.base)
+
+    def test_a_receipt_that_covers_the_selected_modules_matches(self):
+        batch = self.store([self.module("tests.test_alpha")])
+        self.assertEqual(self.found(), (False, True, f"batch {batch}", []))
+
+    def test_baseline_failures_are_masked_only_against_the_merge_base(self):
+        known = self.module("tests.test_alpha", "failed", known=["tests.test_alpha.T.test_old"])
+        batch = self.store([known], baseline=self.base)
+        self.assertEqual(self.found(), (False, True, f"batch {batch}", ["tests.test_alpha.T.test_old"]))
+        batch = self.store([known], baseline="e" * 40)
+        self.assertEqual(self.found(), (False, False, f"batch {batch}: its baseline is not the merge base", []))
+
+    def test_each_gap_in_the_receipt_says_why(self):
+        cases = {
+            "does not cover tests.test_alpha": dict(modules=[self.module("tests.test_beta")]),
+            "new failures in tests.test_alpha": dict(modules=[self.module("tests.test_alpha", "failed",
+                                                                          failed=["tests.test_alpha.T.test_new"])]),
+            "tests.test_alpha did not run": dict(modules=[self.module("tests.test_alpha", "timeout")]),
+            "the checkout was not clean": dict(modules=[self.module("tests.test_alpha")], clean=False),
+        }
+        for reason, args in cases.items():
+            with self.subTest(reason):
+                batch = self.store(**args)
+                self.assertEqual(self.found(), (False, False, f"batch {batch}: {reason}", []))
+
+    def test_no_receipt_at_the_head(self):
+        self.store([self.module("tests.test_alpha")], head=self.base)
+        self.assertEqual(self.found(), (False, False, "no batch receipt at this head", []))
+
+    def test_a_release_branch_needs_every_test_module(self):
+        self.store([self.module("tests.test_alpha")])
+        found = self.found(head_ref="dev/v1.2.0")
+        self.assertEqual(found[:2], (False, False))
+        self.assertIn("does not cover tests.test_beta", found[2])
+
+    def test_hosted_ci_and_deferred_tests_come_from_the_approved_settings(self):
+        project_store = importlib.import_module("project_store")
+        self.store([self.module("tests.test_alpha")])
+        project_store.write_setting(self.repo, "hosted-ci", "on")
+        self.assertEqual(self.found()[0], True)
+        project_store.write_setting(self.repo, "deferred-tests", "off")
+        self.assertIsNone(self.found())
+
+    def test_another_origin_or_no_checkout_leaves_the_hosted_rule(self):
+        self.git("remote", "set-url", "origin", "https://github.com/acme/other.git")
+        self.assertIsNone(self.found())
+
+
+
+if __name__ == "__main__":
+    unittest.main()
