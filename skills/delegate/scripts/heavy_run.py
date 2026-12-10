@@ -521,15 +521,21 @@ def unittest_discovery(argv):
 
 
 def heavy_command(argv):
-    """True when the heavy-job gate's matcher marks the command heavy: the host config's `Heavy command:` patterns,
-    else the built-in list; unittest discovery in any letter case is always heavy. The host config is read once, and
+    """True when the heavy-job gate's matcher marks the command heavy: the machine settings' heavy commands (on a
+    legacy install the host config's `Heavy command:` patterns), else the built-in list; unittest discovery in any letter case is always heavy. The host config is read once, and
     an unreadable or unparsable user pattern list makes every command heavy (fail closed)."""
     import heavy_gate_hook as gate
+    import settings
     try:
-        text = data_root.read_data('host.md').decode('utf-8')
+        snap = settings.load(canonical_only=True)
     except (OSError, ValueError, UnicodeError):
-        text = ''
-    patterns = heavy_patterns(text)
+        snap = None
+    if snap is not None and snap.source is not None:
+        # After conversion the patterns live in settings.json (`heavy_jobs.gate.commands`), as the gate reads them.
+        patterns = settings.heavy_gate(snap)[1]
+    else:
+        # The snapshot's own host text, so the check and the match use one read.
+        patterns = heavy_patterns(snap.host() if snap is not None else '')
     if patterns is None or unittest_discovery(argv):
         return True
     return gate.heavy(argv, patterns)

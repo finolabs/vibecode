@@ -1132,8 +1132,12 @@ def effective_limits(root, snap=None):
             ("Unit test memory minimum GB", "unit_test_memory_gb", "heavy_jobs", heavy),
             ("Unit test memory ceiling GB", "unit_test_ceiling_gb", "heavy_jobs", heavy),
             ("Wait cap minutes", "wait_minutes", "heavy_jobs", heavy),
+            ("Light slots", "light_slots", "heavy_jobs", heavy),
+            ("Light load", "light_load", "heavy_jobs", heavy),
             ("Rework limit", "Rework limit", "reviews", reviews),
             ("Fix-now cap", "Fix-now cap", "reviews", reviews),
+            ("Review test modules", "Review test modules", "reviews", reviews),
+            ("PR size limit", "PR size limit", "reviews", reviews),
             ("Load guard", "Load guard", "heavy_jobs", {"Load guard": "off" if guard is None else "on"})):
         values[label] = {"value": readings[key], "source": settings.provenance(area, key, snap)}
     try:
