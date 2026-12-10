@@ -667,93 +667,50 @@ def finish_locked(args, status, thread=None):
 
 
 def finish_evidence(start, actual):
-    """The dispatch's evidence model and family (docs/specs/decision-matrix.md part E8), fixed at finish. An observed
-    model (`--actual-model`, the model the host reported) is the evidence, whatever was requested. Without one the
-    evidence model is `unknown`, and the evidence family is the transport's own only on a program the catalog marks
-    single-family (a non-gateway Claude or Codex program; never a host subagent), else `unknown`."""
-    import decision_matrix as dm
-    install = start.get("install") or AGENT_INSTALL.get(start.get("agent"))
+    """The dispatch's evidence model and family (docs/specs/decision-matrix.md part E8), fixed at finish by
+    `review_route.derive_evidence`, the function every reader derives them with again: an observed model
+    (`--actual-model`, the model the host reported) is the evidence whatever was requested, with the family its
+    catalog lists; without one the evidence model is `unknown`."""
+    import review_route as rr
+    install = rr.start_install(start)[0]
     if not isinstance(install, str):
         sys.exit("ledger: refused: the start record names no known agent")
-    quota = dm.family_of(install)
     gateway = start.get("gateway") is True
+    model = None
     if actual is not None:
         if not gateway and not EVIDENCE_ID.fullmatch(actual):
             sys.exit("ledger: invalid --actual-model")
         model = opaque_model(install, actual) if gateway else actual
-        return {"actual_model": model, "evidence_model": model,
-                "evidence_family": dm.model_family(quota, model, gateway)}
-    single = (not gateway and start.get("agent") != "subagent"
-              and dm.FAM.get(quota, {}).get("single_family") is True)
-    return {"evidence_model": "unknown", "evidence_family": quota if single else "unknown"}
-
-
-def range_commits(common, base, head):
-    """The commits reachable from `head` and not from `base`, read with review routing's bounded object reader."""
-    import review_route as rr
-    parents = {}
-
-    def ancestry(start):
-        seen, pending = set(), [start]
-        while pending:
-            oid = pending.pop()
-            if oid in seen:
-                continue
-            if len(seen) >= 10000:
-                raise ValueError("oversized commit range")
-            seen.add(oid)
-            kind, commit = rr.git_object(common, oid)
-            if kind != "commit":
-                raise ValueError("not a commit")
-            parents[oid] = rr.commit_parents(commit)
-            pending.extend(p for p in parents[oid] if p not in seen)
-        return seen
-
-    return ancestry(head) - ancestry(base)
+    derived = rr.derive_evidence(start, model)
+    if derived is None:
+        sys.exit("ledger: invalid --actual-model")
+    family, evidence = derived
+    return {**({"actual_model": model} if model is not None else {}), "evidence_model": evidence,
+            "evidence_family": family}
 
 
 def cmd_authors(args):
-    """Print the `--authors` value of a commit range from the ledger's bindings only (part G2): one
-    `<family>=<model or unknown>` per author family, the highest model when every binding of that family names a
-    ranked one, else `unknown`."""
+    """Print the `--authors` value of a commit range (part G2) from `review_route.author_evidence`, the one author
+    evidence the merge gate and review routing read: one `<family>=<model or unknown>` per author family, the catalog
+    ladder's model of the highest rank found when every binding of that family names a ranked model, else `unknown`
+    (an implementation dispatch with unknown evidence keeps it `unknown`, security review B1 of PR 529)."""
     import review_route as rr
     import decision_matrix as dm
     base, sep, head = args.range.partition("..")
     if not sep or not base or not head:
         sys.exit("ledger: authors refused: give a range as <base>..<head>")
     try:
-        git, common = rr.git_dirs(args.checkout)
-        base, head = rr.resolve_ref(git, common, base), rr.resolve_ref(git, common, head)
-        commits = range_commits(common, base, head)
-        records = rr.ledger_index(rr.ledger_records())
-        _, doubtful = rr.bindings(records)
-        pairs = rr.ledger_pairs(records)
+        families, ranks = rr.author_evidence(args.checkout, rr.read_ledger(), base=base, head=head)
+    except ValueError as error:
+        # `author_evidence` raises fixed refusal texts only (an unbound or malformed binding, a trailer, the range).
+        sys.exit(f"ledger: authors refused: {error}")
     except Exception:
         sys.exit("ledger: authors refused: the range or the ledger cannot be read")
-    if commits & doubtful:
-        sys.exit("ledger: authors refused: a commit in the range has a malformed binding")
-    found = {}
-    for position, record in enumerate(records):
-        if record.get("head") not in commits:
-            continue
-        start = pairs.get(position) if record.get("event") == "finish" else None
-        if record.get("event") == "finish" and (start is None or start.get("kind") != "implement"):
-            continue
-        if record.get("event") not in ("bind", "finish"):
-            continue
-        for family, model in rr.binding_entries(record, start):
-            found.setdefault(family, []).append(model)
-    if not found:
-        sys.exit("ledger: authors refused: no binding in the range")
     parts = []
-    for family in rr.ORDER:
-        if family not in found:
-            continue
-        models = found[family]
-        ranked = [m for m in models if m is not None and dm.model_rank(family, m) is not None]
-        complete = len(ranked) == len(models)
-        top = max(ranked, key=lambda m: dm.model_rank(family, m)) if ranked and complete else None
-        parts.append(f"{family}={top or 'unknown'}")
+    for family in families:
+        top, complete = ranks.get(family, (0, False))
+        model = next((m for m in dm.FAM.get(family, {}).get("ladder", ()) if dm.model_rank(family, m) == top), None)
+        parts.append(f"{family}={model if complete and top else 'unknown'}")
     print(",".join(parts))
 
 

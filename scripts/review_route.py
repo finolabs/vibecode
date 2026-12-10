@@ -398,34 +398,63 @@ AGENT_INSTALL = {"claude": "claude", "claude-session": "claude", "subagent": "cl
                  "antigravity": "antigravity", "zcode": "zcode"}
 
 
-def dispatch_evidence(start, finish):
-    """(evidence family, evidence model or None) of one dispatch (docs/specs/decision-matrix.md part E8), derived at
-    read time from the trusted start and the model the finish observed (`actual_model`), never from the requested
-    model and never from the stored evidence fields alone. An observed model is the evidence: its catalog family, or
-    `unknown` for a gateway, an opaque key or an id the catalog does not list. Without one the evidence model is
-    unknown, and the family is the transport's own only on a program the catalog marks single-family (a non-gateway
-    Claude or Codex program, never a host subagent), else `unknown`. A finish whose stored evidence fields disagree
-    with that derivation, or whose observed id is outside the E9 grammar, proves nothing: (`unknown`, None)."""
+# An implementation dispatch whose evidence model is unknown: an author model not recorded that no other binding of
+# the head completes (part E8; security review B1 of PR 529). A `bind` line without a model stays None, which a later
+# `bind-head --model` of the same head completes.
+UNRECORDED = "unknown"
+
+
+def start_install(start):
+    """(install, quota family) of a start whose agent, install and recorded quota family agree as one identity, else
+    (None, None): an inconsistent start establishes no family (security review B2 of PR 529)."""
     agent = start.get("agent")
-    install = start.get("install") or AGENT_INSTALL.get(agent)
-    quota = dm.family_of(install) if isinstance(install, str) else None
+    family = ledger_family(agent)
+    install = start.get("install") if start.get("install") is not None else AGENT_INSTALL.get(agent)
+    if family is None or not isinstance(install, str) or not install.startswith(family):
+        return None, None
+    if start.get("quota") is not None and start.get("quota") != family:
+        return None, None
+    return install, family
+
+
+def derive_evidence(start, actual):
+    """(evidence family, evidence model) of a dispatch as `ledger.py finish` stores them (part E8), from the trusted
+    start and the observed model `actual` (None when the run reported none); None when they prove nothing. An observed
+    model is the evidence: its catalog family (`decision_matrix.catalog_family`), or `unknown` for a gateway, an
+    opaque key or an id the install's catalog does not list, since a grammar match alone is no evidence (security
+    review B2 of PR 529). Without one the model is `unknown`, and the family is the transport's own only on a program
+    the catalog marks single-family (a non-gateway Claude or Codex program, never a host subagent), else `unknown`. A
+    start whose agent, install and quota family do not agree (`start_install`), or an observed id outside the E9
+    grammar, gives None."""
+    install, quota = start_install(start)
     if quota not in dm.FAM:
-        return "unknown", None
+        return None
     gateway = start.get("gateway") is True
-    actual = finish.get("actual_model")
     if actual is not None:
         if not isinstance(actual, str) or not EVIDENCE_ID.fullmatch(actual) or (
                 gateway and not re.fullmatch(rf"gw-{re.escape(install)}-[0-9a-f]{{12}}", actual)):
-            return "unknown", None
-        family, model = dm.model_family(quota, actual, gateway), actual
-    else:
-        single = not gateway and agent != "subagent" and dm.FAM.get(quota, {}).get("single_family") is True
-        family, model = (quota if single else "unknown"), "unknown"
-    stored = (finish.get("evidence_family"), finish.get("evidence_model"))
-    if stored != (None, None) and stored != (family, model):
+            return None
+        return ("unknown" if gateway else dm.catalog_family(quota, actual)), actual
+    single = not gateway and start.get("agent") != "subagent" and dm.FAM.get(quota, {}).get("single_family") is True
+    return (quota if single else "unknown"), "unknown"
+
+
+def dispatch_evidence(start, finish):
+    """(evidence family, evidence model or None) of one dispatch (docs/specs/decision-matrix.md part E8), derived at
+    read time by `derive_evidence` from the trusted start and the model the finish observed (`actual_model`), never
+    from the requested model and never from the stored evidence fields alone. A derivation that proves nothing, a
+    finish whose stored evidence fields disagree with it, or an evidence family outside the catalog gives
+    (`unknown`, None). It is the one reviewer-evidence function: `posted_reviews` (the merge gate and the round
+    baseline) and `binding_entries` (author evidence) read it."""
+    derived = derive_evidence(start, finish.get("actual_model"))
+    if derived is None:
         return "unknown", None
+    stored = (finish.get("evidence_family"), finish.get("evidence_model"))
+    if stored != (None, None) and stored != derived:
+        return "unknown", None
+    family, model = derived
     if family not in dm.FAM:
-        family = "unknown"
+        return "unknown", None
     return family, None if model == "unknown" else model
 
 
@@ -433,8 +462,9 @@ def binding_entries(record, start):
     """[(family, model or None)] one valid binding counts for (part E8): its quota family and, when known and
     different, the evidence family of its dispatch. A `bind` line's own model is the session's statement; an
     implementation finish counts its evidence model only (`dispatch_evidence`), never the model its start requested.
-    A family whose model is not recorded, or a binding whose evidence family is `unknown`, gives None (an author model
-    not recorded)."""
+    A `bind` line with no model gives None (an author model not recorded, which a later bind of the head may complete);
+    an implementation finish with no evidence model, or whose evidence family is `unknown`, gives `UNRECORDED`, which
+    nothing completes (part E8)."""
     if record.get("event") == "bind":
         # The session's own statement (`bind-head --model`) stays its family's author model as given, so an alias or
         # an id no ladder ranks keeps that family's evidence incomplete; a model of another family adds that family.
@@ -445,8 +475,9 @@ def binding_entries(record, start):
     else:
         quota = ledger_family(start.get("agent"))
         family, model = dispatch_evidence(start, record)
+        model = model or UNRECORDED
     if family not in ORDER:
-        return [(quota, None)]
+        return [(quota, UNRECORDED)]
     entries = [(quota, model if quota == family else None)]
     if family != quota:
         entries.append((family, model))
@@ -649,10 +680,13 @@ def author_family(checkout, ledger_text=None, *, base=None, head="HEAD"):
 
 
 def posted_reviews(head, ledger_text=None):
-    """{(comment id, family): (model, dispatch id)} of the posted reviews at `head`: each review comment a posted,
-    accepted review dispatch recorded (`ledger.py finish --review-url`, stored as `review_comments`), the evidence
-    `merge_check.py` ties each counted marker to (routing-resolver.md decision 9). A comment two dispatches claim is
-    corrupt and raises; a finish with no recorded comment backs no marker."""
+    """{(comment id, evidence family): (evidence model, dispatch id)} of the posted reviews at `head`: each review
+    comment a posted, accepted review dispatch recorded (`ledger.py finish --review-url`, stored as
+    `review_comments`), the evidence `merge_check.py` and the round baseline tie each counted marker to
+    (routing-resolver.md decision 9). Family and model are the dispatch's evidence (`dispatch_evidence`, part E8),
+    never the launch agent or the requested model, so a review whose evidence family is `unknown` matches no
+    `Reviewer: <family>` marker. A comment two dispatches claim is corrupt and raises; a finish with no recorded
+    comment backs no marker."""
     records = ledger_records(ledger_text)
     records = ledger_index(records)
     pairs, reviews = ledger_pairs(records), {}
@@ -681,14 +715,13 @@ def posted_reviews(head, ledger_text=None):
         if (not isinstance(comments, list) or len(comments) > 8 or len(set(map(repr, comments))) != len(comments)
                 or any(type(c) is not int or c < 1 for c in comments)):
             raise ValueError("corrupt ledger")
-        model = start.get("model")
-        if not isinstance(model, str):
+        if not isinstance(start.get("model"), str):
             raise ValueError("corrupt ledger")  # `ledger.py start` always writes the model, possibly empty
-        model = model or None
+        evidence, model = dispatch_evidence(start, record)
         for comment in comments:
             if claims.get(comment, set()) != {position}:
                 raise ValueError("corrupt ledger")
-            reviews[(comment, family)] = (model, record["id"])
+            reviews[(comment, evidence)] = (model, record["id"])
     return reviews
 
 
@@ -1128,8 +1161,10 @@ def marker_family(second):
 
 
 def marker_tied(reviews, cid, family, second):
-    """Whether the marker's comment was recorded by an accepted, posted review dispatch of `family` at its head whose
-    model, when both name one, is the marker's (`merge_check.tied` without the two-model rule)."""
+    """Whether the marker's comment was recorded by an accepted, posted review dispatch whose evidence family is
+    `family` at its head (`posted_reviews`, part E8), and whose evidence model is the marker's when the marker names
+    one: `merge_check.tied` without the two-model rule, so a marker that earns no merge credit never qualifies a
+    baseline (security review B3 of PR 529)."""
     record = reviews.get((cid, family)) if cid is not None else None
     if record is None:
         return False
@@ -1138,7 +1173,7 @@ def marker_tied(reviews, cid, family, second):
         return False
     named = fields[0].casefold() if fields else None
     recorded = record[0].casefold() if isinstance(record[0], str) and record[0] else None
-    return not (named and recorded and named != recorded)
+    return not (named and recorded != named)
 
 
 def local_ledger():

@@ -55,11 +55,14 @@ def marker(cid, head, verdict="REWORK", kind="code", reviewer="claude model=clau
             "createdAt": created or f"2026-12-01T02:{cid % 60:02d}:00Z", "url": url(cid)}
 
 
-def review_dispatch(head, comments, agent="claude", model="claude-opus-5-5", ident="r1", outcome="accepted"):
-    """An accepted review dispatch at `head` that recorded `comments` (`ledger.py finish --review-url`)."""
+def review_dispatch(head, comments, agent="claude", model="claude-opus-5-5", ident="r1", outcome="accepted",
+                    actual="requested"):
+    """An accepted review dispatch at `head` that recorded `comments` (`ledger.py finish --review-url`); the run
+    reported `actual` (the requested model by default, None for no report)."""
+    actual = model if actual == "requested" else actual
     return records({"event": "start", "id": ident, "kind": "review", "agent": agent, "model": model},
                    {"event": "finish", "id": ident, "outcome": outcome, "reviewed_head": head, "review_posted": True,
-                    "review_comments": list(comments)})
+                    "review_comments": list(comments), **({"actual_model": actual} if actual else {})})
 
 
 def records(*rows):
@@ -1048,9 +1051,11 @@ class LocalEvidenceTest(unittest.TestCase):
             {"event": "start", "id": "r3", "kind": "review", "agent": "antigravity", "model": "gemini-4-neon"},
             {"event": "finish", "id": "r3", "outcome": "accepted", "reviewed_head": HEAD, "review_posted": True,
              "review_comments": [13]})
-        self.assertEqual(route.posted_reviews(HEAD, ledger), {(11, "codex"): ("gpt-x", "r1"),
-                                                              (12, "codex"): ("gpt-x", "r1"),
-                                                              (13, "antigravity"): ("gemini-4-neon", "r3")})
+        # Keyed by each dispatch's evidence (part E8): no run reported a model, so Codex counts by family only and the
+        # multi-family Antigravity run counts for no family.
+        self.assertEqual(route.posted_reviews(HEAD, ledger), {(11, "codex"): (None, "r1"),
+                                                              (12, "codex"): (None, "r1"),
+                                                              (13, "unknown"): (None, "r3")})
         self.assertEqual(route.posted_reviewers(HEAD, ledger), {"codex", "antigravity"})
         claimed = ledger + "\n" + records(
             {"event": "start", "id": "r4", "kind": "review", "agent": "claude"},
@@ -1680,6 +1685,16 @@ class ReviewRoundsTest(unittest.TestCase):
             # A same-family fallback by a higher model never qualifies a baseline either.
             ("higher model of the author", [marker(101, self.h0, reviewer="codex model=gpt-6.2-astra")],
              self.ledger(agent="codex", model="gpt-6.2-astra"), "whole:no-baseline"),
+            # Security B3 of round 2: the baseline reads the dispatch's evidence as the merge gate does. An
+            # Antigravity run with no observed model has an unknown family, and a marker naming a model the run did
+            # not report earns nothing.
+            ("unobserved multi-family run", [marker(101, self.h0, reviewer="antigravity")],
+             self.ledger(agent="antigravity", model="claude-opus-5-5", actual=None), "whole:no-baseline"),
+            ("unobserved multi-family run named by its model", [marker(101, self.h0, reviewer="claude")],
+             self.ledger(agent="antigravity", model="claude-opus-5-5", actual=None), "whole:no-baseline"),
+            ("marker model never reported", tie, self.ledger(actual=None), "whole:no-baseline"),
+            ("observed through another transport", [marker(101, self.h0)],
+             self.ledger(agent="antigravity", model="claude-opus-5-5"), "narrowed"),
         ):
             with self.subTest(name):
                 self.assertEqual(self.view(comments, h1, ledger=ledger)["scope"], scope)

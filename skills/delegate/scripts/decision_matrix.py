@@ -122,6 +122,13 @@ def model_family(quota, model, gateway=False):
     return "unknown"
 
 
+def catalog_family(quota, model):
+    """Part E8 on the credit path: the family the catalog lists for `model` on an install of `quota`, else `unknown`.
+    Only a catalog entry is evidence; an id that merely fits a family's id grammar is not (security review B2 of PR 529)."""
+    info = FAM.get(quota, {}).get("models", {}).get(base_model(quota, model)) if isinstance(model, str) else None
+    return info.get("family", quota) if info else "unknown"
+
+
 def model_rank(family, model):
     """The rank of a full model id inside its family on the catalog's ladder, or None; `review_route` ranks through
     this function and keeps no ladder of its own."""
