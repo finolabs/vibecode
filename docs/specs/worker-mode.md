@@ -1,6 +1,6 @@
 # Worker mode: a delegated run does its brief, the coordinator does the rest
 
-Status: accepted; owner decision 09/12/2026. Part A (the signal, quiet hooks, the brief rules, the worker's own final verification, test receipts as its fallback and the tier rule in the accept docs) lands with this spec. Part B (script refusals and skill lines) lands in a later pull request; this spec holds its text.
+Status: accepted; owner decision 09/12/2026. Part A (the signal, quiet hooks, the brief rules, the worker's own final verification, test receipts as its fallback and the tier rule in the accept docs) and part B (script refusals and skill lines) land in the same pull request. Review round 1 of that pull request changed the contract in places, each marked 10/12/2026.
 
 ## Why
 
@@ -25,6 +25,8 @@ Worker mode holds only when both are present, the role is exactly `worker` and t
 
 Both names are in `run_env.BASE_NAMES`, the allowlist every child environment the plugin builds starts from, so they reach the hooks the child's host runs and every `heavy_run.py` the worker starts, and they survive the shared sandbox's desktop filter (which keeps only the base names). A host config row that names either variable in `## Delegate environment` is refused as a duplicate, as it already is for the other base names.
 
+Desktop transport (10/12/2026): the Antigravity desktop transport drives an already-running app, so the two markers reach only its launcher, never the commands the app runs. Worker mode does not cover that transport: its runs keep today's behavior (no quiet hooks, no script refusals, no test receipts), and the coordinator gives them no receipt reuse; it verifies them as before. The markers stay on the launcher, where nothing reads them, so they are harmless. No new mechanism carries them into the app.
+
 One shared helper, `run_env.worker_mode()`, decides. `run_env.py` is already copied beside every script that needs it; the copies stay identical (CI checks).
 
 The signal is metadata the plugin's own scripts read. It is not a security boundary: a process running as the user can set or clear it.
@@ -48,11 +50,15 @@ Foreground rule (owner's coordinator, 09/12/2026): "Constraints" also carries "I
 
 Second rule (owner's coordinator, 09/12/2026): an implementation brief's "Tests to run" ends with one `verify_claim.py` run, last, at the worker's final committed head, with the JSON brief path and the full base SHA the brief gives; the worker reports its exit and PASS/FAIL lines. `brief_check.py` refuses a brief whose "Tests to run" names no `verify_claim.py` with `rule_8_final_verify`, except an advice or review brief (the word in its title or file name, and not a rework) and a brief at `Level: 0`. A rework brief is an implementation brief.
 
+How the linter reads the final step (10/12/2026): only a line in "Tests to run" that is an instruction to run `verify_claim.py` counts, so a note not to run it never satisfies the rule. Inside a fenced block, any line that names it and is not a `#` comment counts as a command. Outside one, the clause that holds the mention (the text after the last `.`, `;`, `:`, `,`, `!` or `?` followed by a space before it) must say to run it (`run`, `runs` or a `python3` command) and hold no negation (`not`, `never`, `no`, `don't`, `without`, `skip`, `instead`). The advice, review and `Level: 0` exceptions stay, and a section whose first non-empty line starts with `None.` (the form of a brief that runs no test) needs no final step either.
+
 ## A3a. The worker's own verification is the primary evidence
 
 The worker's last-step `verify_claim.py` writes the normal verification receipt for the dispatch and its final head through `record.py`. At accept, when the worker reports that run passed and the checkout's head has not moved, the coordinator reads the output and accepts; `ledger.py finish --outcome accepted` already refuses without a passing receipt for the checkout's current head (script-enforced), and nothing reruns.
 
 Why this path is primary: it closes the gap where the evidence already lives, with one receipt format and one gate in `ledger.py finish`, and the worker that ran the tests already holds the JSON brief, the base and its own head. Coordinators kept running `verify_claim.py` after a worker only because briefs did not ask the worker to, and assembling a valid run afterwards (a full base SHA, the JSON brief, the requests file) was fiddly.
+
+Desktop transport: worker mode does not cover it (A1), so the coordinator verifies such a run itself.
 
 Shared sandbox: a wrapped worker cannot write that receipt. The policy makes the data root's `logs/`, `state/review-posting` and the heavy-job lock folder writable, not `state/verification` (`sandbox_policy.py`), and this spec does not widen it. The worker's `verify_claim.py` then exits 2 (receipt storage refused), and the coordinator runs `verify_claim.py` itself.
 
@@ -68,20 +74,25 @@ The receipt is `state/test-receipts/<dispatch id>.json` under the data root, in 
 
 ```json
 {"v": 1, "writer": "heavy_run", "id": "d20261209-101500-a1b2",
- "runs": [{"head": "<40 or 64 hex>", "clean_before": true, "clean_after": true,
+ "runs": [{"head": "<40 or 64 hex>", "checkout_id": "<64 hex>", "clean_before": true, "clean_after": true,
            "modules": ["tests.test_x", "tests.test_y"], "exit": 0,
            "passed": 41, "failed": 0, "skipped": 2, "time": 1765274100}]}
 ```
 
 - `head` is the working folder's `HEAD` commit before the run. `clean_before` and `clean_after` are whether `git status --porcelain --untracked-files=all` printed nothing before and after the run; a `HEAD` that moved during the run makes `clean_after` false.
+- `checkout_id` (10/12/2026) is the identity `record.checkout_identity` gives for the working folder: the SHA-256 of its top-level path, never the path. Reuse requires it to equal the verified checkout's identity, so a run in another worktree at the same commit does not count.
 - `modules` are the module names from the command, which `heavy_run.py` already matches against a plain dotted-name pattern.
 - `exit` is the command's exit code. `passed`, `failed` and `skipped` come from the unittest summary on the command's stderr: `failed` counts failures, errors and unexpected successes; `passed` is the tests run minus failed and skipped.
 - `time` is the Unix time the run ended. `writer` is always `heavy_run`.
-- At most 32 runs are kept per dispatch, the oldest dropped first.
+- At most 32 runs are kept per dispatch, the oldest dropped first. A receipt file whose embedded dispatch id differs from the one being appended is never carried forward (10/12/2026): the append starts a fresh receipt for this dispatch.
 
 No command output, no environment value and no path is stored. The module names are the same kind of identifier `select_tests.py` prints.
 
-To read the summary, `heavy_run.py` passes the command's stderr through itself in that mode: every byte is copied to its own stderr as it arrives, and only the last 8 KiB are kept in memory to parse. A stopped run (maximum time or memory ceiling), an unparsable summary, a `HEAD` that cannot be read or any error writes nothing. A failure to write never changes the command's exit code or output.
+To read the summary, `heavy_run.py` passes the command's stderr through itself in that mode: every byte is copied to its own stderr as it arrives, and only the last 8 KiB are kept in memory to parse. A short or would-block write is retried until every byte is written or the sink is closed; a closed sink loses the copy, never the drain. The wrapper waits for the copy to finish before it writes a receipt, and writes none when the capture did not reach the end of the stream cleanly (10/12/2026).
+
+Negative evidence (10/12/2026): a finished run whose summary cannot be parsed, including a setup error that reports zero tests run with an error, is recorded as a failed run (`passed` 0, `failed` 1), so a later failure at the same head always hides an earlier pass. A stopped run (maximum time or memory ceiling), a `HEAD` that cannot be read or any error writes nothing. A failure to write never changes the command's exit code or output.
+
+The pipe in place of an inherited stderr applies only to a plain unittest run in worker mode; every other command keeps its inherited stderr. That is acceptable because unittest's results and summary do not depend on a terminal: the same tests run and the same summary is printed whether stderr is a terminal or a pipe. Only presentation may differ (newer Python versions color the output only on a terminal).
 
 ### Shared sandbox
 
@@ -94,8 +105,8 @@ Under the shared sandbox (`docs/specs/shared-sandbox.md`), a wrapped child may w
 1. The receipt validates, names this dispatch and its `writer` is `heavy_run`.
 2. The ledger holds exactly one `start` record for this dispatch and no `finish` record for it (an open start). It reads the ledger and never edits it.
 3. The checkout's `HEAD` equals the head under verification, and the checkout is clean.
-4. Every test command in the brief is a plain unittest (`python3 -m unittest`, optionally `python3 -I -m unittest`, followed only by module names). A command whose module set cannot be read with certainty means rerun.
-5. For every module those commands name, the latest recorded run at that head that lists it was clean before and after, exited 0 and has `failed` 0.
+4. Every test command in the brief is exactly the form `heavy_run.py` records: `python3 -m unittest` followed only by module names (10/12/2026). Any other form reruns: `-I`, a path or versioned interpreter, another interpreter or an option is a different command whose result the receipt does not establish.
+5. For every module those commands name, the latest recorded run at that head and in this checkout (`checkout_id`) that lists it was clean before and after, exited 0, and passed in full: `failed` 0, `skipped` 0 and `passed` above 0 (10/12/2026). A skipped or partial run is not a pass.
 
 When they hold, it prints `PASS test <n>: exit=0 receipt` for each command and writes the normal verification receipt through `record.py` with `tests` `passed`, as a rerun would. Otherwise it reruns exactly as today. A model's own report of its tests never counts.
 
@@ -123,7 +134,7 @@ In worker mode these refuse with one fixed message, `coordinator-only; report to
 
 One helper beside `worker_mode()` in every `run_env.py` copy, `refuse_in_worker_mode()`, prints the message and exits; each script calls it once at its command-line entry (`main()` or the subcommand it refuses), never at import time, so a module another script imports keeps working. `ledger.py`'s other subcommands (`open`, `summary` and the rest), `quota_probe.py status`, `context_snapshot.py record` and `handover_state.py read` keep working in worker mode. `review-gate` and `tidy` gain a `run_env.py` copy, identical to the others and in the same CI copy group.
 
-Exception: a review worker's `post_review.py` stays allowed. In worker mode it reads the local ledger the way `verify_claim.py` `open_start` does and runs only when the start record of `FNL_DISPATCH_ID` has kind `review`; with any other kind, no start record, more than one or an unreadable ledger it refuses with the same message and code. `verify_claim.py` and `heavy_run.py` stay allowed and unchanged.
+Exception: a review worker's `post_review.py` stays allowed. In worker mode it reads the local ledger the way `verify_claim.py` `open_start` does and runs only for an open review dispatch (10/12/2026): exactly one start record of `FNL_DISPATCH_ID`, of kind `review`, and no finish record. With any other kind, no start record, more than one, a finish (the coordinator closed the dispatch) or an unreadable ledger it refuses with the same message and code. `verify_claim.py` and `heavy_run.py` stay allowed and unchanged.
 
 Settled decisions (coordinator, 10/12/2026):
 
@@ -157,7 +168,7 @@ A hook that denies, for example, a Bash call to `gh pr` would need a new scoped 
 - `delegate_env.py`: every family path passes `FNL_DISPATCH_ID` and `FNL_RUN_ROLE` to the child (checked by variable name only); the allowlists carry `FNL_RUN_ROLE`.
 - `session_start.py`: valid, invalid and absent signals; the worker line alone; the id value never echoed.
 - `compact_nudge.py` and `update_check.py`: nothing printed in worker mode, exit 0.
-- `heavy_run.py`: the receipt's exact fields, owner-only and atomic; nothing written outside worker mode; a write failure leaves exit code and output unchanged.
-- `verify_claim.py`: a matching receipt accepted without a rerun; a rerun for a moved head, a dirty tree, a failed run, a missing module, another dispatch, no open start record and a receipt not written by `heavy_run.py`.
-- The refusals (`tests/test_worker_refusals.py`): each refusing entry exits 125 with the message in worker mode and does not refuse with another role, on a synthetic environment of `FNL_DISPATCH_ID`, `FNL_RUN_ROLE` and an empty temporary home; `post_review.py` runs in worker mode only for a review dispatch.
-- `brief_check.py`: a brief without the worker rule or the foreground rule is refused; an implementation brief without a final `verify_claim.py` step is refused, and advice, review and level 0 briefs are not; the template passes.
+- `heavy_run.py`: the receipt's exact fields, the checkout identity included, owner-only and atomic; nothing written outside worker mode; a write failure leaves exit code and output unchanged; a setup error that runs no test is recorded as a failed run; no receipt when the capture did not finish; short, blocked and closed stderr writes.
+- `verify_claim.py`: a matching receipt accepted without a rerun; a rerun for a moved head, a dirty tree, a failed run, a missing module, another dispatch, no open start record, a receipt not written by `heavy_run.py`, a skipped, partial or later unparsed run, another checkout and a command not in the exact recorded form; a receipt of another dispatch is not carried forward.
+- The refusals (`tests/test_worker_refusals.py`): each refusing entry exits 125 with the message in worker mode and does not refuse with another role, on a synthetic environment of `FNL_DISPATCH_ID`, `FNL_RUN_ROLE` and an empty temporary home that is also the account database's home; `post_review.py` runs in worker mode only for an open review dispatch (not closed, duplicated, missing or unreadable).
+- `brief_check.py`: a brief without the worker rule or the foreground rule is refused; an implementation brief without a final `verify_claim.py` step is refused, and advice, review, level 0 and `None.` briefs are not; a negated or passing mention does not count, a fenced command does; the template passes.
