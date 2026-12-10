@@ -254,16 +254,39 @@ class RouteTest(unittest.TestCase):
         # --lane is an alias of --kind docs.
         self.assertEqual(self.pick(text, lane=True), self.pick(text, kinds=("docs",)))
 
-    def test_any_pair_of_kinds_routes_without_a_combined_code_pair(self):
-        """Codex review of PR 411 finding 3: `security,docs` (an added kind) must route, not raise KeyError."""
+    def test_any_pair_of_kinds_routes_and_only_ui_stays_its_own_pass(self):
+        """Codex review of PR 411 finding 3: `security,docs` (an added kind) must route, not raise KeyError. One pass
+        may carry code, security and docs of one family (docs/specs/review-scope.md I6); ui never joins it."""
         text = host() + matrix(code="codex", security="codex")
-        for kinds in (("security", "docs"), ("code", "docs"), ("docs", "ui"), ("security", "ui")):
+        for kinds in (("docs", "ui"), ("security", "ui")):
             with self.subTest(kinds=kinds):
                 rows = self.pick(text, kinds=kinds)
                 self.assertEqual(len(rows), 2)
-                self.assertFalse(any(reason.endswith("-one-run-two-comments") for _, _, reason in rows))
-        self.assertTrue(all(reason.endswith("-one-run-two-comments")
-                            for _, _, reason in self.pick(text, kinds=("code", "security"))))
+                self.assertFalse(any("-one-run-" in reason for _, _, reason in rows))
+        for kinds in (("security", "docs"), ("code", "docs"), ("code", "security")):
+            with self.subTest(kinds=kinds):
+                self.assertTrue(all(reason.endswith("-one-run-two-comments")
+                                    for _, _, reason in self.pick(text, kinds=kinds)))
+        rows = self.pick(text, kinds=("code", "security", "docs"))
+        self.assertTrue(all(reason.endswith("-one-run-three-comments") for _, _, reason in rows), rows)
+
+    def test_a_shared_dispatch_names_its_kinds_and_a_ui_review_is_never_in_it(self):
+        text = host() + matrix(code="codex", security="codex")
+        found = []
+        rows = route.route("claude", text, [], kinds=("code", "security", "docs", "ui"), dispatches=found)
+        self.assertEqual(found, ["dispatch codex review-kind=code,security,docs"])
+        self.assertFalse(rows[3][2].endswith("-comments"))
+        assignments = route.resolve_reviews("claude", text, [], kinds=("code", "docs"))
+        self.assertEqual([a.group for a in assignments], [("code", "docs")] * 2)
+        self.assertIs(assignments[0].run, assignments[1].run)
+        self.assertEqual(route.lead_kind(("code", "docs")), "code")
+        self.assertEqual(route.lead_kind(("code", "security", "docs")), "security")
+        # Two families never share a dispatch.
+        split = host() + matrix(code="codex", security="antigravity")
+        found = []
+        route.route("claude", split, [], kinds=("code", "security", "docs"), dispatches=found)
+        self.assertEqual(len(found), 1)
+        self.assertNotIn("security", found[0])
 
     def test_model_ranks_and_floors(self):
         order = {"claude": ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"),
@@ -1152,6 +1175,31 @@ class LocalEvidenceTest(unittest.TestCase):
                 with self.subTest(check=check.__name__, corrupt=corrupt[-40:]), self.assertRaises(ValueError):
                     check(HEAD, corrupt)
 
+    def test_dispatch_kinds_read_the_routed_kinds_of_a_review_start(self):
+        # docs/specs/review-scope.md I6: the kinds `ledger.py start --review-kind` recorded, for post_review.py and
+        # merge_check.py to count each marker only for its own kind.
+        ledger = records(
+            {"event": "start", "id": "r1", "kind": "review", "agent": "codex", "review_kinds": ["code", "docs"]},
+            {"event": "start", "id": "r2", "kind": "review", "agent": "codex", "pick_query": {"review_kind": "both"}},
+            {"event": "start", "id": "r3", "kind": "review", "agent": "codex"},
+            {"event": "start", "id": "r4", "kind": "review", "agent": "codex", "review_kinds": ["code", "lint"]},
+            {"event": "start", "id": "r5", "kind": "review", "agent": "codex", "review_kinds": "code"})
+        self.assertEqual(route.dispatch_kinds("r1", ledger), {"code", "docs"})
+        self.assertEqual(route.dispatch_kinds("r2", ledger), {"code", "security"})
+        self.assertIsNone(route.dispatch_kinds("r3", ledger))
+        for dispatch in ("r4", "r5", "r9"):
+            self.assertEqual(route.dispatch_kinds(dispatch, ledger), frozenset())
+        pr_ = route.review_pr
+        self.assertEqual(pr_.review_kinds("docs,code"), ("code", "docs"))
+        self.assertEqual(pr_.review_kinds("ui"), ("ui",))
+        for value in ("ui,code", "code,code", "code,", "", None, "lint"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                pr_.review_kinds(value)
+        self.assertTrue(pr_.routed_for(None, "security"))
+        self.assertTrue(pr_.routed_for(frozenset({"code"}), "docs"))
+        self.assertFalse(pr_.routed_for(frozenset({"docs"}), "code"))
+        self.assertFalse(pr_.routed_for(frozenset(), "code"))
+
     def test_posted_reviews_tie_each_recorded_comment_to_its_dispatch(self):
         # Round-3 review of PR 418: the comments a dispatch recorded back markers, each to one dispatch only.
         ledger = records(
@@ -1501,11 +1549,12 @@ class LocalEvidenceTest(unittest.TestCase):
              mock.patch.object(qp, "read_family", side_effect=AssertionError("quota read forbidden")), \
              contextlib.redirect_stdout(output):
             self.assertEqual(route.main(["--base", self.first]), 0)
-        self.assertEqual(output.getvalue().splitlines(), ["claude agent capability-one-run-two-comments"] * 2)
+        shared = ["claude agent capability-one-run-two-comments"] * 2 + ["dispatch claude review-kind=code,security"]
+        self.assertEqual(output.getvalue().splitlines(), shared)
         output = io.StringIO()
         with mock.patch.object(route.Path, "cwd", return_value=self.checkout), contextlib.redirect_stdout(output):
             self.assertEqual(route.main(["--base", self.first, "--level", "3"]), 0)
-        self.assertEqual(output.getvalue().splitlines(), ["claude agent capability-one-run-two-comments"] * 2)
+        self.assertEqual(output.getvalue().splitlines(), shared)
         with mock.patch.object(route.Path, "cwd", return_value=self.checkout), contextlib.redirect_stdout(io.StringIO()), \
              contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             route.main(["--base", self.first, "--level", "9"])
@@ -1533,7 +1582,10 @@ class LocalEvidenceTest(unittest.TestCase):
                 except SystemExit as stop:
                     code = stop.code
             return code, out.getvalue().splitlines(), err.getvalue()
-        self.assertEqual(run("--kind", "ui,security,code")[1], ["claude agent capability-one-run-two-comments"] * 2 + ["claude agent capability"])
+        self.assertEqual(run("--kind", "ui,security,code")[1], ["claude agent capability-one-run-two-comments"] * 2
+                         + ["claude agent capability", "dispatch claude review-kind=code,security"])
+        self.assertEqual(run("--kind", "code,security,docs")[1], ["claude agent capability-one-run-three-comments"] * 3
+                         + ["dispatch claude review-kind=code,security,docs"])
         for value in ("code,code", "code,other", "", "both,ui"):
             self.assertEqual(run("--kind", value)[0], 2)
         for base, reason in (("origin/main", "full ref name"), ("refs/heads/missing", "cannot route")):
@@ -1562,7 +1614,8 @@ class LocalEvidenceTest(unittest.TestCase):
         output = io.StringIO()
         with mock.patch.object(route.Path, "cwd", return_value=self.checkout), contextlib.redirect_stdout(output):
             self.assertEqual(route.main(["--base", self.first, "--security-trigger"]), 1)
-        self.assertEqual(len(output.getvalue().splitlines()), 2)
+        self.assertEqual(len(output.getvalue().splitlines()), 3)
+        self.assertEqual(output.getvalue().splitlines()[-1], "dispatch codex review-kind=code,security")
         self.assertIn("same-family", output.getvalue())
 
 
@@ -1947,7 +2000,8 @@ class RoutingStopTest(unittest.TestCase):
                 mock.patch.object(route.review_pr, "writer_check", return_value=lambda who: True), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             code = route.main(["--base", HEAD, "--kind", kinds, "--pr", "7", "--repo", "owner/demo", *extra])
-        lines = out.getvalue().splitlines()
+        # The shared dispatch line (docs/specs/review-scope.md I6) follows the rows of a route; the callers compare the rows.
+        lines = [line for line in out.getvalue().splitlines() if not line.startswith("dispatch ")]
         # A stop or the round cap ends with exactly one advisory line naming the proportion check (advisor-goal-and-verify
         # I.5); a route prints none. The callers compare the rest unchanged.
         if code == 1:
@@ -2153,7 +2207,8 @@ class OwnerExceptionRouteTest(unittest.TestCase):
             code = route.main(["--base", HEAD, "--kind", kinds, "--pr", "7", "--repo", "owner/demo"])
         return code, out.getvalue().splitlines(), err.getvalue(), who.call_count
 
-    SAME = ["codex headless same-family-one-run-two-comments"] * 2
+    # One dispatch carries both reviews of the one family (docs/specs/review-scope.md I6).
+    SAME = ["codex headless same-family-one-run-two-comments"] * 2 + ["dispatch codex review-kind=code,security"]
 
     def test_no_exception_keeps_the_same_family_route_and_reads_no_login(self):
         self.assertEqual(self.run_route([]), (0, self.SAME, "", 0))

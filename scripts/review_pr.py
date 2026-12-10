@@ -200,6 +200,53 @@ def comment_marker(comment):
     return MARKER.fullmatch(first) if comment.get("includesCreatedEdit") is False else None
 
 
+# One review pass may post several kinds (docs/specs/review-scope.md I6): code, security and docs share one dispatch;
+# ui stays its own pass.
+SHARED_KINDS = ("code", "security", "docs")
+
+
+def review_kinds(value):
+    """The kinds a `--review-kind` value names, in marker order: one kind, `both` (code and security) or a comma list
+    of distinct kinds from code, security and docs. Raises ValueError for anything else."""
+    names = ["code", "security"] if value == "both" else value.split(",") if isinstance(value, str) else []
+    if len(names) == 1 and names[0] in ("code", "security", "docs", "ui"):
+        return tuple(names)
+    if len(names) < 2 or len(set(names)) != len(names) or not set(names) <= set(SHARED_KINDS):
+        raise ValueError("review kind")
+    return tuple(kind for kind in SHARED_KINDS if kind in names)
+
+
+def routed_kinds(start):
+    """The review kinds a review dispatch's start record says it was routed for: its `review_kinds` list, else the
+    `review_kind` of its `pick_query` (`ledger.py start --review-kind`). None when it recorded neither (a dispatch
+    started before routed kinds were recorded, which counts as before); an empty set when the value is malformed."""
+    if not isinstance(start, dict):
+        return frozenset()
+    listed = start.get("review_kinds")
+    if listed is None:
+        query = start.get("pick_query")
+        value = query.get("review_kind") if isinstance(query, dict) else None
+        if value is None:
+            return None
+        try:
+            return frozenset(review_kinds(value))
+        except ValueError:
+            return frozenset()
+    if not isinstance(listed, list) or not listed or any(not isinstance(kind, str) for kind in listed):
+        return frozenset()
+    try:
+        return frozenset(review_kinds(",".join(listed)))
+    except ValueError:
+        return frozenset()
+
+
+def routed_for(routed, kind):
+    """Whether a marker of `kind` may count for a dispatch routed for `routed` (`routed_kinds`): a legacy dispatch
+    (None) counts as before; a docs marker or verdict also counts from a dispatch routed for code, since a code review
+    serves the docs kind (`merge_check.docs_verdict`)."""
+    return routed is None or kind in routed or (kind == "docs" and "code" in routed)
+
+
 # Owner exceptions (docs/specs/review-scope.md part D): an unedited comment by the account the user's own host CLI is
 # logged into, whose first line is exactly this, lets that family review that kind at that head, never independently.
 EXCEPTION = re.compile(r"<!-- fnl-exception kind=(code|security|docs|ui) head=([0-9a-f]{40}) "
