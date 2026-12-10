@@ -553,6 +553,39 @@ class SameFamilyFallbackTest(unittest.TestCase):
             ok, lines = self.evaluate()  # both installs depleted
             self.assertTrue(ok, lines)
 
+    def test_the_family_set_and_the_quota_proof_read_one_source(self):
+        """Security B2: a family the confirmed file routes reviews to must be shown out too, even when the retained
+        legacy section the file was converted from does not list it; a file that gives no route grants nothing."""
+        if type(self) is not SameFamilyFallbackTest:
+            self.skipTest("outside a lease only")
+        import json
+        import decision_matrix as dm
+        import review_config
+        section = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n"
+                   "- claude: levels 1-5\n- codex: levels 1-5; roles code-review, security-review\n")
+        text = RECORDED_FALLBACK + section
+        cands = [{"install": "codex", "model": "gpt-6.2-sol", "effort": "medium"},
+                 {"install": "antigravity", "model": "gemini-4-carbon", "effort": "medium"}]
+        data = {"schema": 1, "consent": "2026-12-07",
+                "source": {"legacy_digest": dm.legacy_digest(text), "converted": "2026-12-08"},
+                "installs": {name: {"levels": [1, 5]} for name in ("claude", "codex", "antigravity")},
+                "rows": {"review.code": {"1-5": cands}, "review.security": {"1-5": cands}}}
+        found = dm.source_state(text, json.dumps(data).encode())
+        self.assertEqual(found.state, "matrix")
+        self.out = self.out[:1]  # codex is shown out; antigravity has no reading
+        with patch.object(review_config, "host_text", return_value=text):
+            self.assertTrue(self.evaluate()[0])  # the legacy reader alone: antigravity never reviews
+            with patch.object(dm, "load_source", return_value=found):
+                ok, lines = self.evaluate()
+                self.assertFalse(ok)
+                self.assertIn("BLOCK same-family review: no evidence that antigravity is out", lines)
+        rejected = dm.source_state(RECORDED_FALLBACK, b'{"schema": 1, "x": 1}')
+        with patch.object(review_config, "host_text", return_value=RECORDED_FALLBACK), \
+                patch.object(dm, "load_source", return_value=rejected):
+            ok, lines = self.evaluate()
+            self.assertFalse(ok)
+            self.assertIn("BLOCK same-family review: the decision matrix gives no route", lines)
+
     def test_partial_or_unknown_evidence_refuses(self):
         from datetime import timedelta
         iso = self.iso
@@ -834,6 +867,39 @@ class OpenLeaseFallbackTest(SameFamilyFallbackTest):
 
     def test_docs_and_ui_evidence_follows_the_effective_route(self):
         pass
+
+    def test_the_family_set_and_the_quota_proof_read_one_source(self):
+        """Security B2: a family the confirmed file routes reviews to must be shown out too, even when the retained
+        legacy section the file was converted from does not list it; a file that gives no route grants nothing."""
+        if type(self) is not SameFamilyFallbackTest:
+            self.skipTest("outside a lease only")
+        import json
+        import decision_matrix as dm
+        import review_config
+        section = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n"
+                   "- claude: levels 1-5\n- codex: levels 1-5; roles code-review, security-review\n")
+        text = RECORDED_FALLBACK + section
+        cands = [{"install": "codex", "model": "gpt-6.2-sol", "effort": "medium"},
+                 {"install": "antigravity", "model": "gemini-4-carbon", "effort": "medium"}]
+        data = {"schema": 1, "consent": "2026-12-07",
+                "source": {"legacy_digest": dm.legacy_digest(text), "converted": "2026-12-08"},
+                "installs": {name: {"levels": [1, 5]} for name in ("claude", "codex", "antigravity")},
+                "rows": {"review.code": {"1-5": cands}, "review.security": {"1-5": cands}}}
+        found = dm.source_state(text, json.dumps(data).encode())
+        self.assertEqual(found.state, "matrix")
+        self.out = self.out[:1]  # codex is shown out; antigravity has no reading
+        with patch.object(review_config, "host_text", return_value=text):
+            self.assertTrue(self.evaluate()[0])  # the legacy reader alone: antigravity never reviews
+            with patch.object(dm, "load_source", return_value=found):
+                ok, lines = self.evaluate()
+                self.assertFalse(ok)
+                self.assertIn("BLOCK same-family review: no evidence that antigravity is out", lines)
+        rejected = dm.source_state(RECORDED_FALLBACK, b'{"schema": 1, "x": 1}')
+        with patch.object(review_config, "host_text", return_value=RECORDED_FALLBACK), \
+                patch.object(dm, "load_source", return_value=rejected):
+            ok, lines = self.evaluate()
+            self.assertFalse(ok)
+            self.assertIn("BLOCK same-family review: the decision matrix gives no route", lines)
 
     def test_partial_or_unknown_evidence_refuses(self):
         pass
