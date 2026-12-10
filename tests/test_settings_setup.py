@@ -270,6 +270,40 @@ class SettingsTransactions(E2aRoot):
             for name in ('backoff.json', 'quota.json'):
                 self.assertEqual(qp.read_json(folder, name), {})
 
+    def test_both_rollback_targets_remove_rebound_quota_rows_before_publication(self):
+        import quota_probe as qp
+        from tests.test_settings_states import DIGEST, PROGRAM
+
+        self.host('## Quota probe\n- Quota probe: on\n- Date: 2026-11-01\n- Agents: claude\n'
+                  f'- Executable claude: {PROGRAM}\n- Resolved claude: {PROGRAM}\n'
+                  f'- Resolved digest claude: {DIGEST}\n- Claude config: claudealt: /opt/synthetic/old\n'
+                  '- Claude config: claudeother: /opt/synthetic/other\n')
+        self.save('convert')
+        changed = json.loads(self.path.read_bytes())['quota_probe']
+        changed['claude_configs'][0]['folder'] = '/opt/synthetic/new'
+        real_publish = writer.publish
+
+        def assert_cache_then_publish(folder, plan):
+            with qp.state_folder(read_only=True) as state:
+                for name in ('quota.json', 'backoff.json'):
+                    self.assertEqual(qp.read_json(state, name), {'claude': {'claudeother': {'kept': True}}})
+            with self.assertRaises(BlockingIOError), qp.state_folder():
+                self.fail('quota lock released before publication')
+            real_publish(folder, plan)
+
+        for target in ('settings', 'host'):
+            with self.subTest(target=target):
+                self.save('set', area='quota_probe', value=changed)
+                backup = self.backups('settings.json')[-1].name if target == 'settings' else 'host'
+                with qp.state_folder(create=True, writer=True) as state:
+                    for name in ('quota.json', 'backoff.json'):
+                        qp.write_json(state, name, {'claude': {'claudealt': {'stale': True},
+                                                             'claudeother': {'kept': True}}})
+                with mock.patch.object(writer, 'publish', side_effect=assert_cache_then_publish):
+                    self.save('rollback', target=backup)
+                current = writer.settings.quota_probe(writer.settings.load(canonical_only=True))
+                self.assertEqual(current['claude']['configs']['claudealt'], '/opt/synthetic/old')
+
     def test_inflight_result_cannot_publish_for_rebound_install(self):
         import copy
         import quota_probe as qp
