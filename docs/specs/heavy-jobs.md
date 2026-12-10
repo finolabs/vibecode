@@ -38,6 +38,11 @@ Two gaps caused it:
   job holds the lock or waits for it. A waiting heavy job blocks every new light start, waits for the running light
   runs to drain and then starts alone. Both values are optional lines under `## Heavy jobs`; an invalid or
   out-of-range value uses the default. The artificial-load refusal stays first for both classes.
+- **Batch mode (owner, 2026-12-10):** measured, 61 test modules run as one wrapper call each took 7,698 s of wall
+  time for 886 s of test time; the admission readings (load, memory pressure, the swap-out window) took most of the
+  rest. `run --batch` admits a module list once and runs each module as its own child under that one admission and
+  lock (part A, "Batch"). The limit of two modules per command applies to the plain form; the batch form runs one
+  module per child, so it is the way to run a longer list.
 - **Enforcement (owner, 2026-11-08):** script and rules, plus the opt-in `PreToolUse` gate on Claude Code (part D). The
   gate is the fifth scoped exception in `CLAUDE.md`, recorded in the same pull request as this spec, and no gate code
   lands before that rule is merged. It never covers Codex or Antigravity.
@@ -163,11 +168,33 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   unit test memory ceiling, 2 bad usage; otherwise the command's own status. Exit 75 means the wait cap ended and no
   command ran; exit 77 means a pause refused the start; a command that itself exits 75 or 77 is reported as 1. In that
   case `run` prints one fixed stderr line: `heavy_run: the command exited <n>, a code heavy_run reserves; reported as 1`.
+- Batch (owner decision, 2026-12-10): `heavy_run.py run --batch [--max-minutes-each N] -- <python> -m unittest
+  <module>...` accepts only module names after `-m unittest` (no option, no `discover`; anything else exits 2), and
+  `--max-minutes-each` without `--batch` exits 2. The batch is classified as its modules would be one by one (each
+  `<python> -m unittest <module>`): heavy when any of them is heavy, else light, and the unit test memory tier and RSS
+  ceiling apply when every one is the plain unit test form. It goes through the same entry checks and the same one
+  admission (wait, lock or light slot, second pause check), then runs the modules in order, one child each, holding
+  the lock or slot throughout. Before every module after the first it rechecks only the one-minute load (against the
+  limit of its tier) and, where the memory gates exist, the pressure level (critical or unreadable waits; warning waits
+  below the memory minimum), with no swap-out window; a failed recheck polls with the lock held up to the wait cap, and
+  a cap that ends, a pause that began or a forwarded signal stops the batch before the next module. Each module has its
+  own maximum run time (`--max-minutes-each`, default `Max job minutes`), enforced on its process group as for a single
+  command; `--max-minutes`, when given, caps the whole batch. The holder record is rewritten for each module's child.
+  A module whose group outlives it stops the batch with its record kept. Output on stdout: per module one line
+  `=== <module> rc=<n> <seconds>s <OK|FAILED (failures=a, errors=b)|TIMEOUT|STOPPED (memory ceiling)>`, followed by
+  that module's last 200 lines of merged output only when it did not pass (at most 64 KiB is kept in memory), a
+  `=== <module> NOT RUN` line for each module never started, and one summary line `=== batch: <n> modules, <a> OK,
+  <b> FAILED, <c> TIMEOUT, <d> NOT RUN; tests ran <t>, failures <f>, errors <e>; <seconds>s[; stopped: <reason>]`.
+  Exit 0 when every module passed, 128 + the signal number after a forwarded signal, else 1; the entry and admission
+  exits (2, 64, 75, 77, 78) are unchanged. The lock and slot are released when the list ends, on an error and after a
+  signal. In a delegated run each module's plain unittest run is one test-receipt entry. Without `--batch` the
+  single-command behavior is unchanged.
 - Environment: the child and the script's own `vm_stat` launches start with the allowlisted environment of
   `run_env.py` (`run_env.environment()`), the same helper that `verify_claim.py` and `delegate_env.py` use, plus only
   the variable names the caller lists in `--pass-env NAME`; the structural launch-site test in `test_run_hygiene.py`
   covers the new script. The script never prints, logs or stores the environment, the command's arguments beyond a
-  40-character label passed with `--label`, or any output. Working folder is the caller's, no shell.
+  40-character label passed with `--label`, or any output (the batch form prints the module names and the output of
+  a module that did not pass, and stores neither). Working folder is the caller's, no shell.
 - No network, no hook, no background process.
 
 Review findings carried to the implementation, not decided here: a kernel advisory lock on a never-replaced file was
@@ -218,7 +245,9 @@ A `PreToolUse` hook with a `Bash|Monitor` matcher (it makes no decision for `Mon
   allowlisted environment itself, so no outer `run_env.py` is required; an outer `python3 -I <path>/run_env.py --`
   prefix is also recognised and skipped. The gate recognises a wrapped command by this grammar: after `shlex` splitting,
   an optional `run_env.py --` prefix, then an optional `python3`/`python` word with `-I`, then a word whose basename is
-  `heavy_run.py`, then `run`.
+  `heavy_run.py`, then `run`. The batch form (`run --batch ... -- python3 -m unittest <module>...`, part A) is an
+  option of `run`, so it is wrapped by the same grammar; the same module list run without the wrapper stays heavy when
+  it names more than two modules.
 - The command is split into simple commands at `;`, `&`, `&&`, `|`, `||` and newlines, and each is matched on its own,
   so `cd app && docker compose up` is denied and `heavy_run.py run -- docker compose up` is not. A command holding a
   here-document, a subshell, command or process substitution, a comment (`#`), a backslash or an unclosed quote is not
@@ -270,6 +299,11 @@ A `PreToolUse` hook with a `Bash|Monitor` matcher (it makes no decision for `Mon
 15. `status` shows the light slots in use and a waiting heavy job; its heavy lines are unchanged.
 16. A command that exits 75 or 77 makes `run` exit 1 with the fixed reserved-code line; the wait cap still exits 75
     with `no test ran:` and a pause 77.
+17. `run --batch` admits once (one memory watch, one light slot for light modules) and runs each module as its own
+    child; a failing module prints its bounded output and the next one runs; a module past its own cap is stopped and
+    reported as `TIMEOUT`; a failed recheck waits with the lock held and, at the cap, ends the batch with `NOT RUN`
+    lines and a free lock; a pause between modules stops it; a command that is not a module list exits 2. The gate
+    allows the wrapped batch form.
 
 ## Out of scope
 
