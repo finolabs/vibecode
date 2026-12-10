@@ -7,14 +7,16 @@ nothing. `proof_nudge.py` (Stop) prints one fixed line as the Stop hook's non-bl
 HEAD is the new commit of a `commit`, `cherry-pick` or `revert` entry in that checkout's HEAD reflog written at or
 after the session's start; no `checks` receipt (`state/checks-receipts/<code>/<head>.json` or the legacy file)
 and no `verify_claim.py` or
-`checks.py --dispatch` receipt (`state/verification/<id>.json`) names that head; the hook input's
+`checks.py --dispatch` receipt (`state/verification/<id>.json`) names that head; HEAD is not a unit's branch while
+deferred tests are on (a named branch other than `main` and `dev/vX.Y.Z`, with the project settings' `deferred-tests`
+key on, absent meaning on: docs/specs/review-scope.md I2, the ready point runs the tests); the hook input's
 `stop_hook_active` is not true; and the mark does not already hold this head. The new mark (start time and a
 16-hex hash of the head) is written atomically, mode 0600, under `<data root>/state/proof-nudge/` before printing;
 when it cannot be written nothing is printed.
 
 It reads only git refs (HEAD, one ref file or packed-refs), the last 64 KiB of the HEAD reflog, keeping each
-entry's new commit id, time and action word and discarding the subject, the two receipt folders' head fields and
-its own mark. It never denies or blocks anything (never `decision: block`), records no metrics event, sends nothing
+entry's new commit id, time and action word and discarding the subject, the repository's approved project settings
+through `project_store.release_settings`, the two receipt folders' head fields and its own mark. It never denies or blocks anything (never `decision: block`), records no metrics event, sends nothing
 anywhere, prints nothing on any error and always exits 0. `FNL_PROOF_NUDGE=off` disables it.
 See docs/specs/proof-nudge.md.
 """
@@ -104,6 +106,23 @@ def resolve_head(gm, gitdir, common):
         if len(parts) == 2 and parts[1] == ref and sha.fullmatch(parts[0]):
             return parts[0]
     return None
+
+
+def head_branch(gm, gitdir):
+    """The branch name HEAD points at (`refs/heads/` dropped), or None for a detached or unreadable HEAD."""
+    line = gm.bounded(gitdir / "HEAD", 4096).decode("ascii").strip()
+    return line[len("ref: refs/heads/"):] if line.startswith("ref: refs/heads/") else None
+
+
+def unit_branch_deferred(gm, gitdir, store, root):
+    """True on a unit's integration or sub-branch while deferred tests are on for the repository
+    (docs/specs/review-scope.md I2): a named branch other than `main` and a release branch `dev/vX.Y.Z`, with the
+    project settings' `deferred-tests` key on (absent means on; unreadable or unapproved means off)."""
+    import re
+    branch = head_branch(gm, gitdir)
+    if branch is None or branch == "main" or re.fullmatch(r"dev/v[0-9]+\.[0-9]+\.[0-9]+", branch):
+        return False
+    return store.release_settings(root)["deferred-tests"][0] == "on"
 
 
 def reflog_commits(gm, gitdir):
@@ -219,6 +238,8 @@ def main(argv=()):
             return 0
         head_hash = hashlib.sha256(head.encode("ascii")).hexdigest()[:16]
         if head_hash == nudged:
+            return 0
+        if unit_branch_deferred(gm, gitdir, store, root):
             return 0
         if has_receipt(dr, store.repository_code(root), head):
             return 0
