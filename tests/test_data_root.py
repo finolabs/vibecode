@@ -2,6 +2,7 @@
 
 import contextlib
 import datetime
+import hashlib
 import importlib.util
 import io
 import json
@@ -499,11 +500,18 @@ class DataRootTest(unittest.TestCase):
         move = self.location()
         import quota_probe as quota
         import settings_writer as writer
-        from tests.test_settings_states import HOST_ON
+        from tests.test_settings_states import DIGEST, HOST_ON, PROGRAM
 
         self.default.mkdir(parents=True)
         host = self.default / "host.md"
-        host.write_text(HOST_ON)
+        program = self.home / "claude"
+        program.write_text("#!/bin/sh\nexit 1\n")
+        program.chmod(0o700)
+        config = self.home / "claudealt"
+        config.mkdir()
+        digest = hashlib.sha256(str(program).encode()).hexdigest()
+        host.write_text(HOST_ON.replace(PROGRAM, str(program)).replace(DIGEST, digest)
+                        .replace("/opt/synthetic/old", str(config)))
         applied = quota.timestamp("2026-12-08T11:00:00.800000Z")
         with mock.patch.object(writer, "now", return_value=applied):
             writer.transact("convert", token=writer.transact("convert").token)
