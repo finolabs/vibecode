@@ -1814,6 +1814,24 @@ class LedgerReviewFixesTest(unittest.TestCase):
                 self.run_ledger("finish", ident, "--outcome", "rejected", "--rework-rounds", str(limit))
                 self.assertEqual(self.records()[-1]["rework_rounds"], limit)
 
+    def test_settings_rework_limit_controls_finish_validation(self):
+        import settings
+
+        (self.path.parent / "host.md").write_text("## Reviews\n- Rework limit: 4\n")
+        path = self.path.parent / "settings.json"
+        path.write_text(json.dumps({"schema": 1, "converted": "2026-12-01", "reviews": {"rework_limit": 2}}))
+        path.chmod(0o600)
+        with mock.patch.object(settings, "_TEST_JSON_PATH", True):
+            self.assertEqual(self.ledger.rework_limit(), 2)
+            for rounds in (2, 3):
+                args = self.ledger.build_parser().parse_args(
+                    ["finish", "d20261110-010000-0000", "--outcome", "rejected", "--rework-rounds", str(rounds)])
+                if rounds == 2:
+                    self.ledger.validate_finish(args)
+                else:
+                    with self.assertRaisesRegex(SystemExit, "above 2 needs a --reason"):
+                        self.ledger.validate_finish(args)
+
     def test_accepted_with_failed_tests_is_refused(self):
         ident = self.run_ledger(*START).stdout.strip()
         refused = self.run_ledger("finish", ident, "--outcome", "accepted", "--tests", "failed",

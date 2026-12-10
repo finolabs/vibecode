@@ -7,7 +7,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import secret_patterns as sp
-from review_limits import fix_now_cap, host_text
+from review_limits import fix_now_cap
 
 HEADINGS = ('Task', 'Checkout', 'Context', 'Relevant files', 'Current state', 'What was tried',
             'Acceptance criteria', 'Tests to run', 'Constraints', 'Budget', 'Report')
@@ -121,7 +121,7 @@ def lint(text, filename=''):
             errors.append(('rule_5_dispositions', 1))
         else:
             index = lines.index('## Dispositions') + 1
-            if fix_now_count(lines[index:]) > fix_now_cap(host_text()):
+            if fix_now_count(lines[index:]) > fix_now_cap():
                 errors.append(('rule_5_dispositions', index))
     if (rework or REVIEW.search(title) or REVIEW.search(filename)) and '## Proportion' not in lines:
         errors.append(('rule_6_proportion', 1))
