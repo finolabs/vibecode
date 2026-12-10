@@ -237,6 +237,22 @@ class SettingsTransactions(E2aRoot):
         (self.root / writer.BACKUPS / 'conversion-host').unlink()
         self.assertEqual(self.plan('rollback', target='host').target, original)
 
+    def test_valid_backup_can_recover_a_mode_refused_file_with_identical_bytes(self):
+        self.save('convert')
+        self.save('set', area='reviews', value={'fix_now_cap': 3})
+        target = self.backups('settings.json')[-1]
+        self.path.write_bytes(target.read_bytes())
+        self.path.chmod(0o640)
+        self.assertFalse(writer.settings.auto_merge())
+        with self.assertRaisesRegex(ValueError, 'settings invalid: file'):
+            self.plan('set', area='reviews', value={})
+        preview = self.plan('rollback', target=target.name)
+        self.assertIn('reviews.auto_merge', preview.consent)
+        self.assertIn('project_progress.enabled', preview.consent)
+        self.save('rollback', target=target.name, approvals=preview.consent)
+        self.assertTrue(writer.settings.auto_merge())
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
     def test_host_rollback_refuses_prose_in_a_stale_section(self):
         self.save('convert')
         self.host_path.write_bytes(self.host_path.read_bytes() +

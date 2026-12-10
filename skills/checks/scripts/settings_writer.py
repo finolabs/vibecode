@@ -51,7 +51,7 @@ def private_bytes(folder, name):
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
             or stat.S_IMODE(info.st_mode) != 0o600):
         raise ValueError("settings invalid: file")
-    if len(raw) > settings.MAX_BYTES:
+    if len(raw) > settings.MAX_BYTES or info.st_size > settings.MAX_BYTES:
         raise ValueError("settings invalid: size")
     return raw
 
@@ -68,9 +68,18 @@ def source(folder, *, conversion_day=None):
     except FileNotFoundError:
         host = None
     try:
-        raw = private_bytes(folder, "settings.json")
+        raw, file_info = dr.read_file_stat(folder, "settings.json", settings.MAX_BYTES)
     except FileNotFoundError:
-        raw = None
+        raw = file_info = None
+    except OSError:
+        raise ValueError("settings invalid: file; run /setup doctor") from None
+    if file_info is not None:
+        # A same-owner bounded regular file can be preserved in a private backup even when
+        # its original mode fails check. Never follow or normalize another kind of entry.
+        if not stat.S_ISREG(file_info.st_mode) or file_info.st_uid != os.getuid():
+            raise ValueError("settings invalid: file; run /setup doctor")
+        if file_info.st_size > settings.MAX_BYTES or len(raw) > settings.MAX_BYTES:
+            raise ValueError("settings invalid: size; run /setup doctor")
     try:
         snap = settings.Snapshot((host or b"").decode("utf-8"))
     except UnicodeError:
@@ -81,7 +90,7 @@ def source(folder, *, conversion_day=None):
     snap.converted = raw is not None or settings.has_marker(snap.text)
     if raw is not None:
         try:
-            snap.data = settings.check(raw)
+            snap.data = settings.check(raw, file_info)
             snap.source = "settings"
         except settings.Unsupported:
             snap.source = "unsupported"
@@ -381,7 +390,7 @@ def publish(folder, plan):
             data = copy.deepcopy(plan.after)
             data["quota_probe"]["changed"] = now().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
             raw = encode(data)
-        if raw != plan.old_file:
+        if raw != plan.old_file or plan.operation == "rollback":
             dr.atomic_write(folder, "settings.json", raw)
 
 
