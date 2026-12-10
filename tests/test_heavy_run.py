@@ -22,6 +22,7 @@ sys.path.insert(0, str(SCRIPTS))
 import heavy_run as heavy
 
 HEAVY_COMMAND = heavy.heavy_command
+READ_PRESSURE = heavy.read_pressure
 
 
 class HeavyRunBase(unittest.TestCase):
@@ -1745,7 +1746,7 @@ class BatchTest(HeavyRunBase):
         answers = [('load 40.0 is above 25.0', 'load'), ('load 40.0 is above 25.0', 'load'), (None, None)]
         held = []
 
-        def recheck(config):
+        def recheck(config, deadline=None):
             held.append(heavy.lock_state())
             return answers.pop(0) if answers else (None, None)
         with mock.patch.object(heavy, 'batch_recheck', recheck):
@@ -1756,7 +1757,7 @@ class BatchTest(HeavyRunBase):
         self.assertIn('batch waiting on load', err)
 
     def test_the_wait_cap_between_modules_ends_the_batch_and_frees_the_lock(self):
-        with mock.patch.object(heavy, 'batch_recheck', lambda config: ('memory pressure is critical', 'memory')):
+        with mock.patch.object(heavy, 'batch_recheck', lambda config, deadline=None: ('memory pressure is critical', 'memory')):
             code, out, _ = self.batch('batch_ok', 'batch_ok', 'batch_ok', options=('--wait-seconds', '0.2'))
         self.assertEqual(code, 1)
         self.assertRegex(out, r'(?m)^=== batch_ok NOT RUN$')
@@ -1852,7 +1853,7 @@ class BatchTest(HeavyRunBase):
     def test_a_recheck_that_recovers_after_the_batch_end_starts_nothing(self):
         healthy_at = []
 
-        def recheck(config):
+        def recheck(config, deadline=None):
             if not healthy_at:
                 healthy_at.append(time.monotonic() + 1.5)
             return (None, None) if time.monotonic() >= healthy_at[0] else ('load 40.0 is above 25.0', 'load')
@@ -1866,7 +1867,7 @@ class BatchTest(HeavyRunBase):
     def test_a_signal_during_a_successful_recheck_starts_nothing_and_restores_handlers(self):
         before = signal.getsignal(signal.SIGTERM)
 
-        def recheck(config):
+        def recheck(config, deadline=None):
             os.kill(os.getpid(), signal.SIGTERM)  # handled by the batch's own handler in this thread
             return None, None
         with mock.patch.object(heavy, 'batch_recheck', recheck):
@@ -1912,7 +1913,6 @@ class BatchTest(HeavyRunBase):
         tails = []
         with mock.patch.object(heavy, 'receipt_dispatch', lambda command: 'd1'), \
                 mock.patch.object(heavy, 'worktree_state', lambda: ('h', True)), \
-                mock.patch.object(heavy, 'same_interpreter', lambda env: True), \
                 mock.patch.object(heavy, 'write_receipt', lambda *a, **k: tails.append(bytes(a[4]))):
             code, out, _ = self.batch('batch_noisy', 'batch_malformed', 'batch_ok')
         self.assertEqual(code, 1)
@@ -1920,7 +1920,7 @@ class BatchTest(HeavyRunBase):
         self.assertRegex(out, r'(?m)^=== batch_malformed rc=1 [0-9.]+s FAILED \(failures=1, errors=0\)$')
         self.assertRegex(out, r'(?m)^=== batch_ok rc=0 ')
         self.assertRegex(out, r'(?m)^=== batch: 3 modules, 1 OK, 2 FAILED, 0 TIMEOUT, 0 NOT RUN; tests ran 3, ')
-        self.assertEqual(len(tails), 3)
+        self.assertEqual(len(tails), 2)  # only the modules that did not pass
         self.assertTrue(all(b'Ran 99' not in tail and b'failures=)' not in tail for tail in tails))
         self.assertIn(b'Ran 1 test', tails[0])
 
@@ -1938,7 +1938,7 @@ class BatchTest(HeavyRunBase):
                 release.wait(10)
                 return super().write(text)
 
-        def recheck(config):
+        def recheck(config, deadline=None):
             os.kill(os.getpid(), signal.SIGTERM)
             return None, None
         start = time.monotonic()
@@ -1974,7 +1974,7 @@ class BatchTest(HeavyRunBase):
             with self.subTest(poll=poll, readings=len(answers)):
                 clock, pending = [0.0], list(answers)
 
-                def recheck(config):
+                def recheck(config, deadline=None):
                     clock[0] += 6  # each reading takes 6 s of fake time
                     return pending.pop(0)
                 fake = types.SimpleNamespace(monotonic=lambda: clock[0],
@@ -2015,42 +2015,57 @@ class BatchTest(HeavyRunBase):
         self.assertIn('its group is still running', out)
         self.assertEqual(heavy.lock_state(), 'free')
 
-    def receipts(self, *modules, same=None, which=None):
-        tails = []
-        patches = [mock.patch.object(heavy, 'receipt_dispatch', lambda command: 'd1'),
-                   mock.patch.object(heavy, 'worktree_state', lambda: ('h', True)),
-                   mock.patch.object(heavy, 'write_receipt', lambda *a, **k: tails.append(heavy.lock_state()))]
-        if same is not None:
-            patches.append(mock.patch.object(heavy, 'same_interpreter', lambda env: same))
-        if which is not None:
-            patches.append(mock.patch.object(heavy.shutil, 'which', lambda name, path=None: which))
-        with contextlib.ExitStack() as stack:
-            for patch in patches:
-                stack.enter_context(patch)
+    def receipts(self, *modules):
+        states = []
+        with mock.patch.object(heavy, 'receipt_dispatch', lambda command: 'd1'), \
+                mock.patch.object(heavy, 'worktree_state', lambda: ('h', True)), \
+                mock.patch.object(heavy, 'write_receipt',
+                                  lambda *a, **k: states.append((a[1][0], a[3], heavy.lock_state()))):
             code, _, _ = self.batch(*modules)
-        return code, tails
+        return code, states
 
-    def test_batch_receipts_need_the_brief_python3_to_be_this_interpreter(self):
-        # Code round 2 B3, security round 2 B2: a receipt is recorded as `python3 -m unittest <module>`, so it is kept
-        # only when bare `python3` on the child's PATH is this interpreter, outside any virtual environment.
-        other = Path(tempfile.mkdtemp(dir=self.home)) / 'python3'
-        other.write_text('#!/bin/sh\n')
-        other.chmod(0o700)
-        self.assertEqual(self.receipts('batch_ok', which=str(other))[1], [])
-        venv = Path(tempfile.mkdtemp(dir=self.home))
-        (venv / 'bin').mkdir()
-        (venv / 'bin' / 'python3').symlink_to(os.path.realpath(sys.executable))
-        (venv / 'pyvenv.cfg').write_text('home = /\n')
-        self.assertEqual(self.receipts('batch_ok', which=str(venv / 'bin' / 'python3'))[1], [])
-        self.assertEqual(self.receipts('batch_ok', which=None, same=False)[1], [])
-        if sys.prefix == sys.base_prefix:
-            self.assertEqual(len(self.receipts('batch_ok', which=os.path.realpath(sys.executable))[1]), 1)
+    def test_a_batch_records_receipts_only_for_modules_that_did_not_pass(self):
+        # Code round 3 B1 and B2: a pass in a batch is never reused, so neither a different Python on the verifier's
+        # PATH nor a newer failure published before the deferred flush can be outweighed by it; a failure still
+        # hides an earlier pass.
+        code, states = self.receipts('batch_ok', 'batch_fail', 'batch_ok')
+        self.assertEqual(code, 1)
+        self.assertEqual([(module, status != 0) for module, status, _ in states], [('batch_fail', True)])
 
     def test_batch_receipts_are_published_after_the_lock_is_released(self):
         # Security round 2 B3: a stalled receipt writer never holds the machine lock.
-        code, states = self.receipts('batch_ok', 'batch_ok', same=True)
-        self.assertEqual(code, 0)
-        self.assertEqual(states, ['free', 'free'])
+        code, states = self.receipts('batch_fail', 'batch_fail')
+        self.assertEqual(code, 1)
+        self.assertEqual([state for _, _, state in states], ['free', 'free'])
+
+    def test_a_warning_after_the_cap_starts_no_free_memory_probe(self):
+        # Code round 3 B3: the recheck checks the cap before each probe, so a warning that comes back after it starts
+        # no free-memory reading.
+        clock = [0.0]
+
+        def pressure():
+            clock[0] = 20.0  # the pressure probe returns after the cap
+            return 'warning'
+        fake = types.SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda seconds: None)
+        with mock.patch.object(heavy, 'time', fake), mock.patch.object(heavy, 'read_pressure', pressure), \
+                mock.patch.object(heavy, 'read_free_gb', side_effect=AssertionError('probe after the cap')):
+            reason, kind = heavy.batch_recheck(dict(heavy.DEFAULTS), 10.0)
+        self.assertEqual(kind, 'memory')
+        self.assertIn('wait cap', reason)
+
+    def test_recheck_probe_timeouts_end_at_the_cap(self):
+        # Code round 3 B3: each probe's own timeout is cut to the time left before the cap.
+        seen = []
+
+        def run(argv, **kwargs):
+            seen.append(kwargs['timeout'])
+            return subprocess.CompletedProcess(argv, 0, '1\n', '')
+        with mock.patch.object(heavy, 'read_pressure', READ_PRESSURE), mock.patch.object(heavy.subprocess, 'run', run):
+            self.assertEqual(heavy.batch_recheck(dict(heavy.DEFAULTS), time.monotonic() + 1.0), (None, None))
+            READ_PRESSURE()
+        self.assertEqual(len(seen), 2)
+        self.assertLessEqual(seen[0], 1.0)
+        self.assertEqual(seen[1], 5)
 
     def test_a_host_rule_for_the_wrappers_own_interpreter_makes_the_batch_heavy(self):
         # Security round 2 B1: admission classifies the argv the batch launches as well as the canonical form.

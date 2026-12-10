@@ -49,7 +49,6 @@ from pathlib import Path
 import re
 import select
 import selectors
-import shutil
 import signal
 import stat
 import subprocess
@@ -101,10 +100,26 @@ def read_load():
         return None
 
 
+PROBE_DEADLINE = None  # the monotonic time a batch recheck's probes must end by; None outside a recheck
+
+
+def probe_timeout():
+    """Seconds one memory probe may take: 5, cut to the time left before a batch recheck's cap."""
+    if PROBE_DEADLINE is None:
+        return 5
+    return max(0.05, min(5, PROBE_DEADLINE - time.monotonic()))
+
+
+def probe_late():
+    return PROBE_DEADLINE is not None and time.monotonic() >= PROBE_DEADLINE
+
+
 def read_free_gb():
     """Free GB by the kernel's own figure, else by the `vm_stat` estimate; None when neither is readable."""
     kernel = kernel_free_gb()
-    return kernel if kernel is not None else vm_stat_free_gb()
+    if kernel is not None or probe_late():
+        return kernel
+    return vm_stat_free_gb()
 
 
 def kernel_free_gb():
@@ -113,8 +128,12 @@ def kernel_free_gb():
     Only the one percentage line (0 to 100) and the byte count are parsed; nothing else is kept."""
     try:
         env = run_env.environment()
-        pressure = subprocess.run([TOOLS['memory_pressure']], env=env, capture_output=True, timeout=5, text=True)
-        sized = subprocess.run([TOOLS['sysctl'], '-n', 'hw.memsize'], env=env, capture_output=True, timeout=5, text=True)
+        pressure = subprocess.run([TOOLS['memory_pressure']], env=env, capture_output=True, timeout=probe_timeout(),
+                                  text=True)
+        if probe_late():
+            return None
+        sized = subprocess.run([TOOLS['sysctl'], '-n', 'hw.memsize'], env=env, capture_output=True,
+                               timeout=probe_timeout(), text=True)
         if pressure.returncode != 0 or sized.returncode != 0:
             return None
         found = re.search(r'^System-wide memory free percentage:\s*(\d{1,3})%', pressure.stdout, re.MULTILINE)
@@ -135,7 +154,7 @@ def vm_stat_free_gb():
     the inactive count and their overlap cannot be measured, so the fallback stays conservative. Compressed memory is
     never added: it is already holding data. The file-backed line is optional (0 when absent)."""
     try:
-        done = subprocess.run([TOOLS['vm_stat']], env=run_env.environment(), capture_output=True, timeout=5, text=True)
+        done = subprocess.run([TOOLS['vm_stat']], env=run_env.environment(), capture_output=True, timeout=probe_timeout(), text=True)
         if done.returncode != 0:
             return None
         page = int(re.search(r'page size of (\d+) bytes', done.stdout)[1])
@@ -163,7 +182,7 @@ def read_pressure():
     """'normal', 'warning' or 'critical' from `kern.memorystatus_vm_pressure_level`; None when unreadable."""
     try:
         done = subprocess.run([TOOLS['sysctl'], '-n', 'kern.memorystatus_vm_pressure_level'], env=run_env.environment(),
-                              capture_output=True, timeout=5, text=True)
+                              capture_output=True, timeout=probe_timeout(), text=True)
         if done.returncode != 0:
             return None
         return PRESSURE_LEVELS.get(int(done.stdout.strip()))
@@ -1142,28 +1161,13 @@ def batch_launch(module):
     return [sys.executable, '-m', 'unittest', module]
 
 
-def same_interpreter(env):
-    """True only when bare `python3` on the child's PATH is this interpreter, outside any virtual environment, so a
-    batch receipt (recorded as `python3 -m unittest <module>`) stands for the run the brief's own launch would make."""
-    try:
-        if sys.prefix != sys.base_prefix:
-            return False
-        found = shutil.which('python3', path=env.get('PATH'))
-        if not found or not os.path.isabs(found):
-            return False
-        folder = os.path.dirname(found)
-        if any(os.path.exists(os.path.join(place, 'pyvenv.cfg')) for place in (folder, os.path.dirname(folder))):
-            return False
-        return os.path.realpath(found) == os.path.realpath(sys.executable)
-    except (OSError, ValueError, TypeError, AttributeError):
-        return False
-
-
-def batch_recheck(config):
+def batch_recheck(config, deadline=None):
     """(reason, kind) to wait before the next module of a batch, else (None, None).
 
     A cheap reading only: the one-minute load and, where the memory gates exist, the kernel's pressure level (a
-    warning blocks only below the memory minimum, as at admission). No swap-out window."""
+    warning blocks only below the memory minimum, as at admission). No swap-out window. With a `deadline` (monotonic),
+    no probe starts at or after it and each probe's timeout ends at it."""
+    global PROBE_DEADLINE
     load = read_load()
     if load is None:
         return 'load is unreadable', 'load'
@@ -1171,16 +1175,24 @@ def batch_recheck(config):
         return 'load %.1f is above %.1f' % (load, config['load']), 'load'
     if not memory_gates_available():
         return None, None
-    level = read_pressure()
-    if level is None:
-        return 'memory pressure is unreadable', 'memory'
-    if level == 'critical':
-        return 'memory pressure is critical', 'memory'
-    if level == 'warning':
-        free = read_free_gb()
-        if free is None or free < config['memory_gb']:
-            return 'memory pressure is warning', 'memory'
-    return None, None
+    PROBE_DEADLINE = deadline
+    try:
+        if probe_late():
+            return 'the wait cap ended before the memory pressure reading', 'memory'
+        level = read_pressure()
+        if level is None:
+            return 'memory pressure is unreadable', 'memory'
+        if level == 'critical':
+            return 'memory pressure is critical', 'memory'
+        if level == 'warning':
+            if probe_late():
+                return 'the wait cap ended before the free memory reading', 'memory'
+            free = read_free_gb()
+            if free is None or free < config['memory_gb']:
+                return 'memory pressure is warning', 'memory'
+        return None, None
+    finally:
+        PROBE_DEADLINE = None
 
 
 def batch_wait(config, wait, poll, stopped, end, out):
@@ -1198,7 +1210,7 @@ def batch_wait(config, wait, poll, stopped, end, out):
             return why
         if time.monotonic() >= deadline:  # never start a reading past the cap
             return 'the wait cap ended before the next module: %s' % reason
-        reason, kind = batch_recheck(config)
+        reason, kind = batch_recheck(config, deadline)
         now = time.monotonic()
         if reason is None:
             # A healthy reading counts only when it came back within the cap.
@@ -1417,8 +1429,6 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
 
     previous = {}
     results, stop_reason, out, receipts = [], None, None, []
-    # A receipt is recorded as `python3 -m unittest <module>`: only when that is this interpreter (code round 2 B3).
-    reusable = same_interpreter(run_env.environment(names=extra))
     try:
         for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             previous[number] = signal.signal(number, forward)
@@ -1435,7 +1445,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                     stop_reason = 'a pause is active'
                     break
             command = batch_command(module)
-            dispatch, before = receipt_dispatch(command) if reusable else None, None
+            dispatch, before = receipt_dispatch(command), None
             if dispatch is not None:
                 try:
                     before = worktree_state()
@@ -1491,7 +1501,10 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
             seconds = time.monotonic() - begin
             code, words, failures, failed_errors, ran = module_result(status, stop_message, stop_code, errors)
             complete = len(finished) == 2 and all(finished) and not any(reader.is_alive() for reader in readers)
-            if dispatch is not None and not stop_message and complete:
+            if dispatch is not None and not stop_message and complete and status != 0:
+                # Only a module that did not pass is recorded: negative evidence that hides an earlier pass. A pass in a
+                # batch is never reused, since its interpreter and its order against other runs of the dispatch cannot
+                # be bound to the verifier's own launch (code round 3 B1, B2).
                 # The clean-state evidence is read at this module's boundary; the receipt is published after the lock
                 # is released, so a stalled receipt writer never holds admission (security round 2 B3).
                 try:
