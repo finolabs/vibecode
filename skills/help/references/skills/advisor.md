@@ -10,6 +10,7 @@ Typed by the user, or proposed by the agent, which waits for your yes.
 
 ## Tips
 
+- In a delegated run, the worker asks no advisor: `route_pick.py` and `ledger.py start` refuse there, so it reports the question to its coordinator.
 - Each run spends quota, so the agent proposes one and waits; asking for it yourself needs no proposal.
 - The agent you name in the question is the advisor; otherwise the skill tries the helper you gave the `advisor` role in the assignment matrix (`/setup delegation`) when it is of another family than the one you run on, then the matrix's ranked candidates from another family, then any family other than the one you run on.
 - You get the advisor's verdict and the agent's own recommendation, with where they agree and differ.
