@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 from tests.data_root_fixture import account
@@ -44,6 +45,10 @@ class EndedLineTest(unittest.TestCase):
         self.ledger.chmod(0o600)
         self.logs = base / 'logs'
         self.source = {'PATH': os.defpath, 'HOME': str(self.home), 'LANG': 'C', 'TMPDIR': str(base)}
+        self.real_start_drain = delegate_env.start_event_drain
+        drain = mock.patch.object(delegate_env, 'start_event_drain')
+        self.start_drain = drain.start()
+        self.addCleanup(drain.stop)
 
     def write_starts(self):
         self.ledger.write_text(''.join(json.dumps(row) + '\n' for row in self.starts.values()))
@@ -311,6 +316,80 @@ class EndedLineTest(unittest.TestCase):
             self.assertNotIn(leaked, text)  # no command text, output or path
         self.assertEqual(self.run_wrapper('pass'), 125)
         self.assertEqual(self.lines()[-1], ended)
+        self.start_drain.assert_called_once_with(DISPATCH)
+
+    def test_slow_noisy_drain_starts_after_ended_and_does_not_hold_up_the_wrapper(self):
+        popen = subprocess.Popen
+        workers = []
+        launches = []
+        ready = self.home / 'drain-ready'
+        worker = ('import os, pathlib, sys, time; assert os.read(0, 1) == b""; '
+                  'os.write(1, b"drain stdout"); os.write(2, b"drain stderr"); '
+                  'pathlib.Path(sys.argv[1]).touch(); time.sleep(30)')
+
+        def launch(argv, **options):
+            launches.append((argv, self.lines()[-1], options))
+            process = popen([sys.executable, '-I', '-c', worker, str(ready)], **options)
+            workers.append(process)
+            self.addCleanup(process.wait, 5)
+            self.addCleanup(process.kill)
+            return process
+
+        def start_drain(ident):
+            # Never forward the real drain command, even if its argv changes.
+            with mock.patch.object(subprocess, 'Popen', side_effect=launch):
+                self.real_start_drain(ident)
+
+        self.start_drain.side_effect = start_drain
+        child = ('import os, sys; os.write(1, b"child stdout"); os.write(2, b"child stderr"); sys.exit(7)')
+        with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+            saved = [os.dup(fd) for fd in (1, 2)]
+            try:
+                os.dup2(out.fileno(), 1)
+                os.dup2(err.fileno(), 2)
+                before = time.monotonic()
+                code = self.run_wrapper(child)
+                elapsed = time.monotonic() - before
+                deadline = time.monotonic() + 5
+                while not ready.exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+            finally:
+                for fd, original in zip((1, 2), saved):
+                    os.dup2(original, fd)
+                    os.close(original)
+            out.seek(0)
+            err.seek(0)
+            self.assertEqual((out.read(), err.read()), (b'child stdout', b'child stderr'))
+        self.assertEqual(code, 7)
+        self.assertLess(elapsed, 5)
+        self.assertTrue(ready.exists())
+        process, = workers
+        self.assertIsNone(process.poll())
+        (argv, ended, options), = launches
+        self.assertEqual(argv, [sys.executable, '-I',
+                               str(ROOT / 'skills/delegate/scripts/event_drain.py'), DISPATCH])
+        self.assertEqual((ended['event'], ended['id'], ended['exit']), ('ended', DISPATCH, 7))
+        self.assertTrue(options['start_new_session'])
+        self.assertEqual([options[stream] for stream in ('stdin', 'stdout', 'stderr')], [subprocess.DEVNULL] * 3)
+        self.assertEqual(set(options['env']), set())
+
+    def test_a_drain_start_failure_preserves_the_child_status_and_output(self):
+        self.start_drain.side_effect = self.real_start_drain
+
+        def child(*args, **options):
+            print('child stdout')
+            print('child stderr', file=sys.stderr)
+            return 7
+
+        with mock.patch.object(subprocess, 'call', side_effect=child), \
+                mock.patch.object(subprocess, 'Popen', side_effect=OSError('unavailable')) as spawn, \
+                contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            before = time.monotonic()
+            self.assertEqual(self.run_wrapper('pass'), 7)
+            self.assertLess(time.monotonic() - before, 5)
+        spawn.assert_called_once()
+        self.assertEqual((out.getvalue(), err.getvalue()), ('child stdout\n', 'child stderr\n'))
+        self.assertEqual(self.lines()[-1]['exit'], 7)
 
     def test_the_child_gets_a_closed_stdin_even_when_the_callers_stays_open(self):
         # `codex exec` appends piped stdin to its prompt and waits for EOF; an open pipe hung runs for hours.
@@ -508,6 +587,14 @@ class EndedLineTest(unittest.TestCase):
             with self.subTest(dispatch=dispatch):
                 self.assertEqual(self.run_wrapper('import sys; sys.exit(2)', dispatch), 125)
                 self.assertEqual(self.ledger.read_bytes(), before)
+        self.start_drain.assert_not_called()
+
+    def test_no_drain_without_a_dispatch_id_even_if_a_child_exits(self):
+        before = self.ledger.read_bytes()
+        with mock.patch.object(delegate_env, 'validate_dispatch', return_value=contextlib.ExitStack()):
+            self.assertEqual(self.run_wrapper('import sys; sys.exit(2)', dispatch=None), 2)
+        self.start_drain.assert_not_called()
+        self.assertEqual(self.ledger.read_bytes(), before)
 
     def test_nothing_is_written_without_a_ledger(self):
         self.ledger.unlink()
@@ -533,6 +620,7 @@ class EndedLineTest(unittest.TestCase):
         self.assertEqual(self.run_wrapper('import sys; sys.exit(6)'), 125)
         self.ledger.chmod(0o600)
         self.assertEqual(self.ledger.read_bytes(), before)
+        self.start_drain.assert_not_called()
 
     def read_ended(self):
         import importlib.util

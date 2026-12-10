@@ -8,6 +8,8 @@ The original design below records the 0.1.6 implementation and owner decisions. 
 
 For storage, `data_root.py` resolves canonical consent from the account home and optional relocation pointer. Environment overrides select only the compatibility event/dashboard folder; they cannot redirect consent or other trusted state. See [PRIVACY.md](../../PRIVACY.md#what-the-plugin-stores-on-your-machine) for current retained fields and purge boundaries. Review events parsed from command text are best effort: guarded `post_review.py` posting does not itself emit a review receipt, so a successful post need not appear in the review metrics. Neither a dashboard count nor its absence proves review approval.
 
+`<data root>/state/event-drain.jsonl` is local operational state, not a metrics event file. It does not use metrics consent, and metrics retention and purge do not manage it. Delete the file to remove its retained shadow verdicts. See [Event drain](../../PRIVACY.md#event-drain).
+
 ## Goal
 
 Show each user whether `finolabs-vibecode` earns its cost on their own machine: did their agents follow the practice, what did loading it cost, and what did delegation and review produce. Today the only evidence is the delegate ledger; everything else has to be reconstructed from host transcripts.

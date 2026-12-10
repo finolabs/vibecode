@@ -6,7 +6,7 @@ only when it is a regular file, because the `agybird` runner reads its brief the
 
 The dispatch id (argument or inherited FNL_DISPATCH_ID) must name an unused start for the launched agent, install and applicable model.
 After the child exits, when FNL_DISPATCH_ID holds a valid dispatch id, it appends one `ended` line (id, time, exit
-code, `hard_cap` or `load_guard`) to the dispatch ledger; any failure there is silent.
+code, `hard_cap` or `load_guard`) to the dispatch ledger, then starts the detached shadow drain. Failures are silent.
 
 With the opt-in shared sandbox on (`sandbox_policy.py`), a covered child runs inside `srt` or is refused. An
 argument that turns a host's own sandbox off is refused for every run outside it.
@@ -353,6 +353,15 @@ def record_ended(code, ident):
         return False
 
 
+def start_event_drain(ident):
+    with suppress(Exception):  # Shadow work must never change the wrapper result.
+        script = Path(__file__).resolve().with_name('event_drain.py')
+        if not script.is_file():  # The repository's scripts/ copy uses the skill's worker.
+            script = script.parent.parent / 'skills/delegate/scripts/event_drain.py'
+        subprocess.Popen([sys.executable, '-I', str(script), ident], env={}, start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def stdin_is_file():
     try:
         return stat.S_ISREG(os.fstat(0).st_mode)
@@ -443,7 +452,9 @@ def main():
                         awake.wait()
         if sandbox is not None and code < 0:
             code = 128 - code  # a signal that ended `srt` itself reads like one that ended the agent
-        if not record_ended(stopped or code, ident or ''):
+        if ident and record_ended(stopped or code, ident):
+            start_event_drain(ident)
+        else:
             release.pop_all()  # keep the reservation when the ledger cannot record the exit
         if stopped:
             return 124 if stopped == 'hard_cap' else 1
