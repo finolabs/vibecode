@@ -14,54 +14,68 @@ svg{width:100%;min-width:900px;display:block}
 </style></head><body><div class="frame">
 <p class="eyebrow">State machine · finolabs-vibecode</p>
 <h1>Life of a change under the coding router</h1>
-<p class="sub">From a coding request to a published release. Depth sets ceremony and writes the PR body marker; the gates hold at every depth. Tasks fan out to parallel pools within user limits; context snapshots feed the compaction steward. Two failed fixes stop at Checkpoint.</p>
+<p class="sub">From a coding request to a published release. Depth sets ceremony and writes the PR body marker; the gates hold at every depth. Tasks fan out to parallel pools within user limits; context snapshots feed the compaction steward. A stalled review kind stops routing until the owner continues; the Rework limit caps reworked heads; two failed fixes stop product edits at Checkpoint.</p>
 <svg viewBox="0 0 1280 610" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="task-lifecycle-dark-title task-lifecycle-dark-desc">
 <title id="task-lifecycle-dark-title">Life of a change under the coding router</title>
-<desc id="task-lifecycle-dark-desc">State machine: Inspect (quota on demand), Path (pool fan-out), Depth (PR marker), Red, Change (context snapshot), Proof (verify_claim and judge), Review (review_route and post_review), Merged (navigator check, merge_check), Released. Review sends blocking findings back to Change, up to the Rework limit (4 by default, 2 to 4). Two failed fixes move Change to Checkpoint, returning to Red with a design and a new failing test. Delegation runs with parallel pools (limits/caps), delegate_env allowlist and log_scan.</desc>
+<desc id="task-lifecycle-dark-desc">State machine: Inspect (quota on demand), Path (pool fan-out), Depth (PR marker), Red, Change (context snapshot), Proof (verify_claim and judge), Review (review_route and post_review), Merged (navigator check, merge_check), Released. Review sends a blocking finding back to Change for a new head. A review kind whose last two attempts are REWORK with a blocking count that is not lower, or whose third attempt at one head is REWORK, moves to Review stop: routing of that kind stops until an owner continuation names the checkpoint, which resumes routing without clearing the stop due notice; the notice never blocks merge. Separately, the Rework limit ceiling (4 by default, 2 to 4) counts distinct heads with REWORK across kinds and reports checkpoint due. Two failed fixes of one invariant move Change to the product-edit Checkpoint, returning to Red with a design and a new failing test. Delegation runs with parallel pools (limits/caps), delegate_env allowlist and log_scan.</desc>
 <defs>
 <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#BCBCD0"/></marker>
 <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#E5D2F4"/></marker>
 </defs>
 <rect width="100%" height="100%" fill="#050510"/>
 <path d="M120,58 L120,110" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="128" y="79" width="78.6" height="12" fill="#050510"/>
-<text x="132" y="88" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">coding request</text>
+<rect x="128.0" y="78" width="102.4" height="14" fill="#050510"/>
+<text x="132" y="89" fill="#8B8BA6" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">coding request</text>
 <path d="M200,142 L320,142" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="210.9" y="123" width="98.2" height="12" fill="#050510"/>
-<text x="260" y="132" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">criteria checkable</text>
+<rect x="225.3" y="109" width="69.4" height="27" fill="#050510"/>
+<text x="260" y="120" fill="#8B8BA6" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">criteria</text>
+<text x="260" y="133" fill="#8B8BA6" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">checkable</text>
 <path d="M480,142 L600,142" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="510.5" y="123" width="59.0" height="12" fill="#050510"/>
-<text x="540" y="132" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">path named</text>
+<rect x="502.0" y="122" width="76.0" height="14" fill="#050510"/>
+<text x="540" y="133" fill="#8B8BA6" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">path named</text>
 <path d="M760,142 L880,142" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="778.25" y="123" width="83.5" height="12" fill="#050510"/>
-<text x="820" y="132" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">depth + marker</text>
+<rect x="768.8" y="122" width="102.4" height="14" fill="#050510"/>
+<text x="820" y="133" fill="#8B8BA6" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">depth + marker</text>
 <path d="M960,174 L960,320" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="968" y="241" width="73.7" height="12" fill="#050510"/>
-<text x="972" y="250" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">red confirmed</text>
+<rect x="968.0" y="240" width="95.8" height="14" fill="#050510"/>
+<text x="972" y="251" fill="#8B8BA6" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">red confirmed</text>
 <path d="M880,352 L760,352" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="770.9" y="333" width="98.2" height="12" fill="#050510"/>
-<text x="820" y="342" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">targeted set green</text>
+<rect x="775.4" y="319" width="89.2" height="27" fill="#050510"/>
+<text x="820" y="330" fill="#8B8BA6" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">targeted set</text>
+<text x="820" y="343" fill="#8B8BA6" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">green</text>
 <path d="M600,352 L480,352" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="498.25" y="333" width="83.5" height="12" fill="#050510"/>
-<text x="540" y="342" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">criteria proven</text>
+<rect x="485.5" y="332" width="109.0" height="14" fill="#050510"/>
+<text x="540" y="343" fill="#8B8BA6" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">criteria proven</text>
 <path d="M320,352 L200,352" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="201" y="333" width="118" height="12" fill="#050510"/>
-<text x="260" y="342" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">merge_check.py passes</text>
-<path d="M400,320 L400,300 Q400,292 408,292 L922,292 Q930,292 930,300 L930,320" fill="none" stroke="#BCBCD0" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
-<rect x="586.5" y="273" width="157.0" height="12" fill="#050510"/>
-<text x="665" y="282" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">blocking finding, Rework limit (4)</text>
+<rect x="208.8" y="319" width="102.4" height="27" fill="#050510"/>
+<text x="260" y="330" fill="#8B8BA6" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">merge_check.py</text>
+<text x="260" y="343" fill="#8B8BA6" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">passes</text>
+<path d="M470,320 L470,300 Q470,292 478,292 L922,292 Q930,292 930,300 L930,320" fill="none" stroke="#BCBCD0" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+<rect x="509.2" y="285" width="181.6" height="14" fill="#050510"/>
+<text x="600" y="296" fill="#8B8BA6" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">blocking finding, new head</text>
+<path d="M760,292 L760,272" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="764.0" y="276" width="109.0" height="14" fill="#050510"/>
+<text x="768" y="287" fill="#8B8BA6" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">ceiling reached</text>
+<path d="M440,320 L440,226 Q440,218 432,218 L242,218" fill="none" stroke="#E5D2F4" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+<rect x="299.7" y="202" width="82.6" height="14" fill="#050510"/>
+<text x="341" y="213" fill="#8B8BA6" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">kind stalls</text>
+<path d="M240,256 L402,256 Q410,256 410,264 L410,318" fill="none" stroke="#E5D2F4" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+<rect x="260.6" y="263" width="128.8" height="40" fill="#050510"/>
+<text x="325" y="274" fill="#8B8BA6" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">owner continuation</text>
+<text x="325" y="287" fill="#8B8BA6" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">names checkpoint</text>
+<text x="325" y="300" fill="#8B8BA6" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">notice stays</text>
 <path d="M1040,352 L1157,352 Q1165,352 1165,344 L1165,274" fill="none" stroke="#E5D2F4" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
-<rect x="1062.7" y="333" width="78.6" height="12" fill="#050510"/>
-<text x="1102" y="342" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">2 failed fixes</text>
+<rect x="1050.8" y="332" width="102.4" height="14" fill="#050510"/>
+<text x="1102" y="343" fill="#8B8BA6" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">2 failed fixes</text>
 <path d="M1165,210 L1165,150 Q1165,142 1157,142 L1048,142" fill="none" stroke="#E5D2F4" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
-<rect x="1057.8" y="123" width="88.4" height="12" fill="#050510"/>
-<text x="1102" y="132" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">design + new red</text>
+<rect x="1044.2" y="122" width="115.6" height="14" fill="#050510"/>
+<text x="1102" y="133" fill="#8B8BA6" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">design + new red</text>
 <path d="M120,384 L120,500" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="128" y="437" width="59.0" height="12" fill="#050510"/>
-<text x="132" y="446" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">owner's go</text>
+<rect x="128.0" y="436" width="76.0" height="14" fill="#050510"/>
+<text x="132" y="447" fill="#8B8BA6" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">owner's go</text>
 <path d="M200,532 L322,532" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="224.15" y="513" width="73.7" height="12" fill="#050510"/>
-<text x="261" y="522" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">tag + release</text>
+<rect x="213.1" y="512" width="95.8" height="14" fill="#050510"/>
+<text x="261" y="523" fill="#8B8BA6" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">tag + release</text>
 <rect x="40" y="110" width="160" height="64" rx="8" fill="#050510"/>
 <rect x="40" y="110" width="160" height="64" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
 <text x="120.0" y="134" fill="#FFFFFF" font-size="13" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Inspect</text>
@@ -110,6 +124,17 @@ svg{width:100%;min-width:900px;display:block}
 <text x="1165.0" y="236" fill="#FFFFFF" font-size="13" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Checkpoint</text>
 <text x="1165.0" y="253" fill="#BCBCD0" font-size="9" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">stop product edits</text>
 <text x="1165.0" y="265" fill="#BCBCD0" font-size="9" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">read-only design check</text>
+<rect x="40" y="190" width="200" height="82" rx="8" fill="#050510"/>
+<rect x="40" y="190" width="200" height="82" rx="8" fill="rgba(151,80,196,0.18)" stroke="#E5D2F4" stroke-width="1.2"/>
+<text x="140.0" y="212" fill="#FFFFFF" font-size="13" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Review stop (per kind)</text>
+<text x="140.0" y="229" fill="#BCBCD0" font-size="9" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">2 REWORKs, count not lower,</text>
+<text x="140.0" y="242" fill="#BCBCD0" font-size="9" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">or 3rd REWORK at one head</text>
+<text x="140.0" y="255" fill="#BCBCD0" font-size="9" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">stop due: never blocks merge</text>
+<rect x="600" y="198" width="240" height="74" rx="8" fill="#050510"/>
+<rect x="600" y="198" width="240" height="74" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
+<text x="720.0" y="220" fill="#FFFFFF" font-size="13" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Rework limit (ceiling)</text>
+<text x="720.0" y="237" fill="#BCBCD0" font-size="9" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">heads with REWORK, all kinds</text>
+<text x="720.0" y="250" fill="#BCBCD0" font-size="9" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">default 4 · checkpoint due</text>
 <circle cx="120" cy="52" r="6" fill="#FFFFFF"/>
 <circle cx="330" cy="532" r="8" fill="none" stroke="#FFFFFF" stroke-width="1.2"/><circle cx="330" cy="532" r="5" fill="#FFFFFF"/>
 <rect x="480" y="486" width="760" height="92" rx="8" fill="none" stroke="rgba(255,255,255,0.55)" stroke-opacity="0.5" stroke-width="1" stroke-dasharray="4,3"/>

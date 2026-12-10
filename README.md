@@ -616,7 +616,7 @@ Claude Code and Codex, on by default: the compaction nudge, a `UserPromptSubmit`
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/task-lifecycle-dark.png">
-    <img src="assets/task-lifecycle-light.png" alt="State diagram of a change under the coding router: inspect, pick the workflow path, choose depth, red, change, proof, review, merge and release. Blocking review findings return to change up to the Rework limit (four rounds by default); two failed fixes of one invariant stop at a checkpoint." width="920">
+    <img src="assets/task-lifecycle-light.png" alt="State diagram of a change under the coding router: inspect, pick the workflow path, choose depth, red, change, proof, review, merge and release. A blocking review finding returns to change for a new head. A review kind whose last two attempts are REWORK with a blocking count that is not lower, or whose third attempt at one head is REWORK, stops routing for that kind until an owner continuation names its checkpoint; the stop due notice stays and never blocks merge. Separately, the Rework limit ceiling counts distinct heads with REWORK reviews across all kinds (four by default). Two failed fixes of one invariant stop product edits at a checkpoint." width="920">
   </picture>
 </p>
 
