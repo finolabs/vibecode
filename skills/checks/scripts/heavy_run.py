@@ -20,7 +20,7 @@ descriptor and however old the record is. A recycled process group id can keep a
 outside the lock's process group and is not tracked. The only gap is the instant between starting the command
 and writing that record. Nothing here prints or stores the environment or the command, except that in worker mode a
 plain targeted unittest also adds one run to the dispatch's test receipt (`record.append_test_run`): the head, the
-clean state before and after, the module names, the exit code and counts, and the time (docs/specs/worker-mode.md).
+checkout identity digest, the clean state before and after, the module names, the exit code and counts, and the time (docs/specs/worker-mode.md).
 """
 import argparse
 try:
@@ -31,6 +31,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import selectors
 import signal
 import stat
@@ -828,19 +829,32 @@ def test_counts(tail):
     return total - failed - skipped, failed, skipped
 
 
-def copy_stderr(stream, tail):
-    """Pass every byte of the command's stderr through unchanged; keep only the last TAIL_BYTES to parse."""
+def write_stderr(view):
+    """Write every byte to stderr, waiting while a short or would-block write leaves some; False once it is closed."""
+    while view:
+        try:
+            view = view[os.write(2, view):]
+        except BlockingIOError:
+            pass
+        except OSError:
+            return False
+        if view:
+            select.select([], [2], [], 1)
+    return True
+
+
+def copy_stderr(stream, tail, finished):
+    """Pass every byte of the command's stderr through unchanged; keep only the last TAIL_BYTES to parse.
+
+    `finished` gets True only when the stream reached its end with no read error: the capture is complete."""
     try:
+        sink = True
         while True:
             chunk = os.read(stream.fileno(), 65536)
             if not chunk:
+                finished.append(True)
                 return
-            view = memoryview(chunk)
-            while view:
-                try:
-                    view = view[os.write(2, view):]
-                except OSError:
-                    break  # a closed stderr loses the copy, never the drain
+            sink = sink and write_stderr(memoryview(chunk))  # a closed stderr loses the copy, never the drain
             tail += chunk
             del tail[:-TAIL_BYTES]
     except Exception:
@@ -848,19 +862,20 @@ def copy_stderr(stream, tail):
 
 
 def write_receipt(dispatch, modules, before, status, tail):
-    """Record one finished run; any failure writes nothing and changes nothing else."""
+    """Record one finished run; any failure writes nothing and changes nothing else.
+
+    A summary that cannot be parsed (a setup error that ran no test included) is recorded as a failed run, so a later
+    failure always hides an earlier pass (docs/specs/worker-mode.md A4)."""
     try:
         import record
-        counts = test_counts(bytes(tail))
-        if counts is None:
-            return False
+        counts = test_counts(bytes(tail)) or (0, 1, 0)
         head, clean = before
         try:
             after = worktree_state()
         except Exception:
             after = (None, False)
         record.append_test_run(dispatch, {
-            'head': head, 'clean_before': clean, 'clean_after': after == (head, True),
+            'head': head, 'checkout_id': record.checkout_identity('.'), 'clean_before': clean, 'clean_after': after == (head, True),
             'modules': list(modules),
             'exit': status, 'passed': counts[0], 'failed': counts[1], 'skipped': counts[2], 'time': int(time.time())})
         return True
@@ -955,7 +970,7 @@ def run(args):
             return refuse_paused()
     finally:
         dequeue(ticket)
-    dispatch, before, tail, copier = receipt_dispatch(args.command), None, bytearray(), None
+    dispatch, before, tail, copier, finished = receipt_dispatch(args.command), None, bytearray(), None, []
     if dispatch is not None:
         try:
             before = worktree_state()
@@ -972,7 +987,7 @@ def run(args):
         record_job('ran', 'start-failed', last_wait, waited, 0, queue)
         return 127
     if dispatch is not None:
-        copier = threading.Thread(target=copy_stderr, args=(child.stderr, tail), daemon=True)
+        copier = threading.Thread(target=copy_stderr, args=(child.stderr, tail, finished), daemon=True)
         copier.start()
     record(fd, source(args.label, args.command, max_seconds, child.pid))
 
@@ -1029,15 +1044,16 @@ def run(args):
     finally:
         os.close(fd)
         if copier is not None:
-            copier.join(5)  # the group is gone, so its stderr has closed; a stray holder only delays this
-            if not copier.is_alive():
-                child.stderr.close()
+            # The group is gone and the lock released; wait until every byte is copied, as a shell pipe would. Only a
+            # process that left the group can still hold the pipe open and delay this.
+            copier.join()
+            child.stderr.close()
     ran = time.monotonic() - started
     if stop_message:
         print(stop_message, file=sys.stderr)
         record_job('ran', 'stopped', last_wait, waited, ran, queue)
         return stop_code
-    if copier is not None and not copier.is_alive():
+    if finished:  # only a capture that reached its end cleanly is evidence
         write_receipt(dispatch, args.command[3:], before, status, tail)
     record_job('ran', 'ok' if status == 0 else 'failed', last_wait, waited, ran, queue)
     return status if status >= 0 else 128 - status

@@ -79,7 +79,8 @@ class VerificationTest(unittest.TestCase):
         import record
         dispatch = dispatch or self.dispatch
         for run in runs:
-            record.append_test_run(dispatch, {'head': self.head, 'clean_before': True, 'clean_after': True,
+            record.append_test_run(dispatch, {'head': self.head, 'checkout_id': record.checkout_identity(self.checkout),
+                                              'clean_before': True, 'clean_after': True,
                                               'modules': ['tests.test_a'], 'exit': 0, 'passed': 3, 'failed': 0,
                                               'skipped': 0, 'time': 1765274100, **run})
         if writer:
@@ -100,11 +101,24 @@ class VerificationTest(unittest.TestCase):
     def test_a_matching_passing_test_receipt_replaces_the_rerun(self):
         # docs/specs/worker-mode.md A4: nothing reruns, and the normal verification receipt is written.
         self.brief['tests'] = [['python3', '-m', 'unittest', 'tests.test_a'],
-                               ['python3', '-I', '-m', 'unittest', 'tests.test_b']]
+                               ['python3', '-m', 'unittest', 'tests.test_b']]
         self.heavy_receipt({}, {'modules': ['tests.test_b', 'tests.test_c']})
         self.assertEqual(self.verify_with_receipt(), (True, False))
         self.assertIn('PASS test 2: exit=0 receipt', self.output.getvalue())
         self.assertEqual((self.receipt()['tests'], self.receipt()['mechanical']), ('passed', 'passed'))
+
+    def test_a_receipt_of_another_dispatch_is_never_carried_forward(self):
+        # A misplaced receipt naming another dispatch starts a fresh one on the next append (worker-mode.md A4).
+        import record
+        other = 'd20261107-000000-ffff'
+        self.heavy_receipt({}, dispatch=other)
+        folder = self.home / '.finolabs/vibecode/state/test-receipts'
+        target = folder / (self.dispatch + '.json')
+        target.write_bytes((folder / (other + '.json')).read_bytes())
+        target.chmod(0o600)
+        self.heavy_receipt({'modules': ['tests.test_b']})
+        runs = record.read_test_receipt(self.dispatch)['runs']
+        self.assertEqual([run['modules'] for run in runs], [['tests.test_b']])
 
     def test_any_failed_receipt_condition_reruns_the_tests(self):
         self.brief['tests'] = [['python3', '-m', 'unittest', 'tests.test_a']]
@@ -123,6 +137,18 @@ class VerificationTest(unittest.TestCase):
             ('other writer', lambda: self.heavy_receipt({}, writer='verify_claim')),
             ('unreadable command', lambda: (self.heavy_receipt({}), self.brief.update(
                 tests=[['python3', '-m', 'unittest', '-v', 'tests.test_a']]))),
+            # Review round 1 of pull request 535: only a full pass of the exact recorded form in this checkout counts.
+            ('all skipped', lambda: self.heavy_receipt({'passed': 0, 'skipped': 3})),
+            ('some skipped', lambda: self.heavy_receipt({'passed': 2, 'skipped': 1})),
+            ('no test ran', lambda: self.heavy_receipt({'passed': 0})),
+            ('later unparsed run', lambda: self.heavy_receipt({}, {'exit': 1, 'passed': 0, 'failed': 1})),
+            ('other checkout', lambda: self.heavy_receipt({'checkout_id': 'f' * 64})),
+            ('isolated command', lambda: (self.heavy_receipt({}), self.brief.update(
+                tests=[['python3', '-I', '-m', 'unittest', 'tests.test_a']]))),
+            ('other interpreter', lambda: (self.heavy_receipt({}), self.brief.update(
+                tests=[['/opt/synthetic/bin/python3', '-m', 'unittest', 'tests.test_a']]))),
+            ('versioned interpreter', lambda: (self.heavy_receipt({}), self.brief.update(
+                tests=[['python3.12', '-m', 'unittest', 'tests.test_a']]))),
         ]:
             with self.subTest(name):
                 for folder in ('state/test-receipts', 'state/verification'):

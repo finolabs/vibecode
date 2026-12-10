@@ -148,19 +148,17 @@ def run_test(argv, checkout, timeout):
     return process.returncode == 0 and not failed, output, "limit" if failed else str(process.returncode)
 
 
-PYTHON = re.compile(r"python3(?:\.[0-9]+)?")
 RECEIPT_OUTPUT = "Passed per the heavy_run.py test receipt of this dispatch at this head; not rerun.\n"
 
 
 def brief_modules(argv):
-    """The modules of a plain `python3 [-I] -m unittest <module>...` command, else None (never guessed)."""
-    rest = argv[1:]
-    if rest[:1] == ["-I"]:
-        rest = rest[1:]
-    if (not PYTHON.fullmatch(Path(argv[0]).name) or rest[:2] != ["-m", "unittest"] or not rest[2:]
-            or not all(record.TEST_MODULE.fullmatch(word) for word in rest[2:])):
+    """The modules of a command in exactly the form heavy_run.py records, `python3 -m unittest <module>...`, else None.
+
+    Any other form (`-I`, a path or another interpreter, an option) is a different command, so it reruns."""
+    if (argv[:3] != ["python3", "-m", "unittest"] or not argv[3:]
+            or not all(word.lower() != "discover" and record.TEST_MODULE.fullmatch(word) for word in argv[3:])):
         return None
-    return rest[2:]
+    return argv[3:]
 
 
 def open_start(dispatch):
@@ -179,8 +177,9 @@ def open_start(dispatch):
 def receipt_covers(tests, dispatch, head, checkout):
     """True only when heavy_run.py's test receipt covers every brief test at this clean head (worker-mode.md A4).
 
-    Per module, the latest recorded run at this head that lists it must be clean before and after, exit 0 and have
-    no failure. Any doubt, missing piece or error is False, and the tests rerun as before."""
+    Per module, the latest recorded run at this head and in this checkout that lists it must be clean before and after,
+    exit 0, and have passed tests with none failed or skipped. Any doubt, missing piece or error is False, and the
+    tests rerun as before."""
     try:
         wanted = [brief_modules(argv) for argv in tests]
         if not wanted or None in wanted:
@@ -189,9 +188,12 @@ def receipt_covers(tests, dispatch, head, checkout):
         if (not open_start(dispatch) or record.current_head(checkout) != head
                 or record.git(checkout, "status", "--porcelain", "--untracked-files=all")):
             return False
-        latest = {module: run for run in receipt["runs"] if run["head"] == head for module in run["modules"]}
+        identity = record.checkout_identity(checkout)
+        latest = {module: run for run in receipt["runs"] if run["head"] == head and run["checkout_id"] == identity
+                  for module in run["modules"]}
         return all(module in latest and latest[module]["clean_before"] and latest[module]["clean_after"]
                    and latest[module]["exit"] == 0 and latest[module]["failed"] == 0
+                   and latest[module]["skipped"] == 0 and latest[module]["passed"] > 0
                    for modules in wanted for module in modules)
     except Exception:
         return False

@@ -570,15 +570,15 @@ class HeavyRunTest(unittest.TestCase):
 
     WORKER = 'd20261209-101500-a1b2'
 
-    def worker_repo(self, body='pass'):
-        """A committed synthetic repository with one test module."""
+    def worker_repo(self, body='pass', module=None):
+        """A committed synthetic repository with one test module (`module` replaces its whole text)."""
         repo = self.home / 'repo'
         (repo / 'tests').mkdir(parents=True)
         (repo / 'tests' / '__init__.py').touch()
         (repo / '.gitignore').write_text('__pycache__/\n')  # as in a real repository
-        (repo / 'tests' / 'test_x.py').write_text(
+        (repo / 'tests' / 'test_x.py').write_text(module or (
             'import unittest\nclass Target(unittest.TestCase):\n    def test_runs(self):\n        %s\n'
-            '    @unittest.skip("synthetic")\n    def test_skipped(self):\n        pass\n' % body)
+            '    @unittest.skip("synthetic")\n    def test_skipped(self):\n        pass\n' % body))
         git = ['git', '-c', 'user.name=synthetic', '-c', 'user.email=synthetic@example.invalid', '-C', str(repo)]
         env = {'PATH': os.environ['PATH'], 'HOME': str(self.home), 'GIT_CONFIG_NOSYSTEM': '1'}
         for command in (['init', '-q'], ['add', '.'], ['commit', '-q', '-m', 'synthetic']):
@@ -586,13 +586,13 @@ class HeavyRunTest(unittest.TestCase):
         head = subprocess.run([*git, 'rev-parse', 'HEAD'], env=env, check=True, capture_output=True, text=True).stdout.strip()
         return repo, head
 
-    def run_worker(self, repo, signal_names=True, *command):
+    def run_worker(self, repo, signal_names=True, *command, patch=''):
         """The wrapper as its own process, in a synthetic environment, with its output captured."""
         pre = ('import sys, pwd, types; sys.path.insert(0, %r); '
                'pwd.getpwuid = lambda uid: types.SimpleNamespace(pw_dir=%r); import heavy_run as h; '
                'h.read_load = lambda: 1.0; h.read_free_gb = lambda: 8.0; h.read_pressure = lambda: "normal"; '
                'h.read_swapout_bytes = lambda: 0; h.DEFAULTS["memory_window_seconds"] = 0.01; '
-               % (str(SCRIPTS), str(self.home)))
+               % (str(SCRIPTS), str(self.home))) + patch
         argv = ['--poll', '0.02', 'run', '--', *(command or ('python3', '-m', 'unittest', 'tests.test_x'))]
         env = {'PATH': os.environ['PATH']}
         if signal_names:
@@ -615,11 +615,12 @@ class HeavyRunTest(unittest.TestCase):
         self.assertEqual(set(data), {'v', 'writer', 'id', 'runs'})
         self.assertEqual((data['writer'], data['id'], len(data['runs'])), ('heavy_run', self.WORKER, 1))
         run = data['runs'][0]
-        self.assertEqual(set(run), {'head', 'clean_before', 'clean_after', 'modules', 'exit', 'passed', 'failed',
-                                    'skipped', 'time'})
+        self.assertEqual(set(run), {'head', 'checkout_id', 'clean_before', 'clean_after', 'modules', 'exit', 'passed',
+                                    'failed', 'skipped', 'time'})
+        identity = __import__('hashlib').sha256(os.fsencode(repo.resolve())).hexdigest()
         self.assertEqual({k: v for k, v in run.items() if k != 'time'},
-                         {'head': head, 'clean_before': True, 'clean_after': True, 'modules': ['tests.test_x'],
-                          'exit': 0, 'passed': 1, 'failed': 0, 'skipped': 1})
+                         {'head': head, 'checkout_id': identity, 'clean_before': True, 'clean_after': True,
+                          'modules': ['tests.test_x'], 'exit': 0, 'passed': 1, 'failed': 0, 'skipped': 1})
         self.assertNotIn(str(repo), self.receipt().read_text())
 
     def test_a_failing_or_dirty_run_is_recorded_as_such_and_keeps_its_exit_code(self):
@@ -632,6 +633,47 @@ class HeavyRunTest(unittest.TestCase):
         runs = json.loads(self.receipt().read_text())['runs']
         self.assertEqual([(r['exit'], r['failed'], r['clean_before'], r['clean_after']) for r in runs],
                          [(1, 1, True, True), (1, 1, False, False)])
+
+    def test_a_setup_error_that_runs_no_test_is_recorded_as_a_failed_run(self):
+        # Negative evidence (review round 1 of pull request 535): "Ran 0 tests" with an error parses as no summary, and
+        # is still recorded as a failure, so it hides any earlier pass at the same head.
+        repo, _ = self.worker_repo(module='import unittest\nclass Target(unittest.TestCase):\n'
+                                          '    @classmethod\n    def setUpClass(cls):\n        raise RuntimeError("synthetic")\n'
+                                          '    def test_runs(self):\n        pass\n')
+        done = self.run_worker(repo)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(b'Ran 0 tests', done.stderr)
+        run = json.loads(self.receipt().read_text())['runs'][-1]
+        self.assertEqual((run['exit'], run['passed'], run['failed'], run['skipped']), (1, 0, 1, 0))
+
+    def test_no_receipt_when_the_capture_did_not_finish(self):
+        repo, _ = self.worker_repo()
+        done = self.run_worker(repo, patch='h.copy_stderr = lambda stream, tail, finished: None; ')
+        self.assertEqual(done.returncode, 0)
+        self.assertFalse(self.receipt().exists())
+
+    def test_stderr_copy_retries_short_and_blocked_writes_and_stops_on_a_closed_sink(self):
+        with mock.patch.object(heavy.os, 'write', side_effect=[2, BlockingIOError(), 3]) as write, \
+                mock.patch.object(heavy.select, 'select') as wait:
+            self.assertTrue(heavy.write_stderr(memoryview(b'abcde')))
+        self.assertEqual([bytes(c.args[1]) for c in write.call_args_list], [b'abcde', b'cde', b'cde'])
+        self.assertEqual(wait.call_count, 2)
+        with mock.patch.object(heavy.os, 'write', side_effect=BrokenPipeError()), \
+                mock.patch.object(heavy.select, 'select'):
+            self.assertFalse(heavy.write_stderr(memoryview(b'abc')))
+
+    def test_stderr_copy_drains_to_the_end_after_the_sink_closes(self):
+        read, write = os.pipe()
+        os.write(write, b'one\ntwo\n')
+        os.close(write)
+        tail, finished = bytearray(), []
+        with os.fdopen(read, 'rb') as stream, mock.patch.object(heavy, 'write_stderr', return_value=False) as sink:
+            heavy.copy_stderr(stream, tail, finished)
+        self.assertEqual((bytes(tail), finished), (b'one\ntwo\n', [True]))
+        self.assertEqual(sink.call_count, 1)
+        tail, finished = bytearray(), []
+        heavy.copy_stderr(types.SimpleNamespace(fileno=lambda: -1), tail, finished)  # a read error is no capture
+        self.assertEqual(finished, [])
 
     def test_no_receipt_outside_worker_mode_or_for_another_command(self):
         repo, _ = self.worker_repo()

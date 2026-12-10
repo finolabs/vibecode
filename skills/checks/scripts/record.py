@@ -141,7 +141,8 @@ def read_verification(dispatch):
 
 # Test receipts `heavy_run.py` writes for a worker's plain unittest runs (docs/specs/worker-mode.md A4).
 TEST_RECEIPTS = "state/test-receipts"
-TEST_RUN_KEYS = {"head", "clean_before", "clean_after", "modules", "exit", "passed", "failed", "skipped", "time"}
+TEST_RUN_KEYS = {"head", "checkout_id", "clean_before", "clean_after", "modules", "exit", "passed", "failed", "skipped",
+                 "time"}
 TEST_RUNS = 32
 TEST_MODULE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", re.ASCII)
 
@@ -151,7 +152,8 @@ def bounded_count(value, high=10 ** 7):
 
 
 def validate_test_receipt(rec):
-    """Metadata only: the dispatch, then per run the head, clean state, modules, exit code, counts and time."""
+    """Metadata only: the dispatch, then per run the head, checkout identity, clean state, modules, exit code, counts
+    and time."""
     if (not isinstance(rec, dict) or set(rec) != {"v", "writer", "id", "runs"} or rec["v"] != 1
             or rec["writer"] != "heavy_run" or not isinstance(rec["id"], str) or dispatch_id(rec["id"]) != rec["id"]
             or not isinstance(rec["runs"], list) or not 1 <= len(rec["runs"]) <= TEST_RUNS):
@@ -159,6 +161,7 @@ def validate_test_receipt(rec):
     for run in rec["runs"]:
         if (not isinstance(run, dict) or set(run) != TEST_RUN_KEYS
                 or not isinstance(run["head"], str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", run["head"])
+                or not isinstance(run["checkout_id"], str) or not re.fullmatch(r"[0-9a-f]{64}", run["checkout_id"])
                 or type(run["clean_before"]) is not bool or type(run["clean_after"]) is not bool
                 or not isinstance(run["modules"], list) or not 1 <= len(run["modules"]) <= 50
                 or not all(isinstance(m, str) and len(m) <= 200 and TEST_MODULE.fullmatch(m) for m in run["modules"])
@@ -177,7 +180,9 @@ def append_test_run(dispatch, run):
     with dr.data_folder(TEST_RECEIPTS, create=True, private=True) as folder:
         fcntl.flock(folder, fcntl.LOCK_EX)  # released when the folder descriptor closes
         try:
-            runs = validate_test_receipt(json.loads(dr.read_file(folder, dispatch + ".json", 65536)))["runs"]
+            old = validate_test_receipt(json.loads(dr.read_file(folder, dispatch + ".json", 65536)))
+            # A receipt that names another dispatch is never carried forward under this one (worker-mode.md A4).
+            runs = old["runs"] if old["id"] == dispatch else []
         except (FileNotFoundError, ValueError):
             runs = []  # a missing or invalid receipt starts again; an unsafe one fails the write below
         rec = validate_test_receipt(dict(v=1, writer="heavy_run", id=dispatch, runs=[*runs, run][-TEST_RUNS:]))
