@@ -793,5 +793,205 @@ class MatrixSetupTest(unittest.TestCase):
             self.assertTrue(all(line.endswith('80; tie, cost unknown') for line in lines))
 
 
+from tests import test_matrix_writer as matrix_fixtures
+
+
+class MachineSettingsDiscovery(matrix_fixtures.Base):
+    def convert_settings_fixture(self):
+        from datetime import date
+        transaction = self.writer.writer.transact
+        day = date.fromisoformat(matrix_fixtures.TODAY)
+        plan = transaction('convert', day=day)
+        transaction('convert', token=plan.token, day=day)
+        return self.root / 'settings.json'
+
+    def test_settings_conversion_preview_expires_after_matrix_migration(self):
+        self.set_host(matrix_fixtures.BARE + '## Route judgment\n- Instruction check: off\n')
+        transaction = self.writer.writer.transact
+        plan = transaction('convert')
+        code, out, err = self.cli('migrate')
+        self.assertEqual(code, 0, err)
+        digest = out.split('Digest: ')[1].split()[0]
+        self.assertEqual(self.cli('apply', '--digest', digest)[0], 0)
+        with self.assertRaisesRegex(ValueError, 'preview stale'):
+            transaction('convert', token=plan.token)
+        self.assertFalse((self.root / 'settings.json').exists())
+
+    def test_json_only_matrix_apply_preserves_settings_preview(self):
+        self.set_host(matrix_fixtures.BARE)
+        transaction = self.writer.writer.transact
+        plan = transaction('convert')
+        _, token = self.preview(matrix_fixtures.DOCS)
+        self.assertEqual(self.cli('apply', '--cells', self.cells(matrix_fixtures.DOCS), '--yes', token)[0], 0)
+        transaction('convert', token=plan.token)
+        self.assertEqual(json.loads(self.matrix.read_bytes())['rows'], matrix_fixtures.DOCS['rows'])
+        self.assertEqual(self.writer.settings.load(canonical_only=True).state('agents'), 'settings')
+
+    def test_matrix_apply_refuses_a_root_relocated_before_its_lock(self):
+        import data_location
+
+        self.set_host(matrix_fixtures.BARE)
+        _, token = self.preview(matrix_fixtures.DOCS)
+        target = self.home / 'moved'
+        _, _, move_token = data_location.preview(target)
+        lock = self.writer.lock
+        def move_before_lock(folder, root):
+            data_location.apply(target, move_token, True)
+            lock(folder, root)
+
+        with mock.patch.object(self.writer, 'lock', side_effect=move_before_lock):
+            code, _, err = self.cli('apply', '--cells', self.cells(matrix_fixtures.DOCS), '--yes', token)
+        self.assertEqual(code, 3)
+        self.assertIn('data root moved', err)
+        self.assertEqual(self.writer.dr.consent_root(), target)
+        self.assertFalse(self.matrix.exists())
+        self.assertFalse((target / self.matrix.name).exists())
+
+    def test_route_migration_keeps_explicit_instruction_check_off(self):
+        self.set_host(matrix_fixtures.BARE + '## Instruction check\n- Instruction check: on\n'
+                      '## Route judgment\n- Instruction check: on\n')
+        destination = self.convert_settings_fixture()
+        code, out, err = self.cli('migrate')
+        self.assertEqual(code, 0, err)
+        old_token = out.split('Digest: ')[1].split()[0]
+        transaction = self.writer.writer.transact
+        change = dict(area='instruction_check', value={'enabled': False})
+        transaction('set', token=transaction('set', **change).token, **change)
+        self.assertNotEqual(self.cli('apply', '--digest', old_token)[0], 0)
+        code, out, err = self.cli('migrate')
+        self.assertEqual(code, 0, err)
+        self.assertIn('Instruction check in settings.json: off', out)
+        self.assertEqual(self.cli('apply', '--digest', out.split('Digest: ')[1].split()[0])[0], 0)
+        self.assertFalse(json.loads(destination.read_bytes())['instruction_check']['enabled'])
+        self.assertNotIn('## Route judgment', self.host.read_text())
+
+    def test_migrating_absent_instruction_check_needs_its_own_approval(self):
+        self.set_host(matrix_fixtures.BARE + '## Route judgment\n- Instruction check: on\n')
+        path = self.convert_settings_fixture()
+        before = self.host.read_bytes(), path.read_bytes()
+        code, out, err = self.cli('migrate')
+        self.assertEqual(code, 3)
+        self.assertIn('Enable instruction check?', err)
+        self.assertNotIn('Digest:', out)
+        self.assertEqual((self.host.read_bytes(), path.read_bytes()), before)
+        code, out, err = self.cli('migrate', '--approve-instruction-check')
+        self.assertEqual(code, 0, err)
+        self.assertIn('Instruction check in settings.json: on', out)
+        self.assertEqual(self.cli('apply', '--digest', out.split('Digest: ')[1].split()[0])[0], 0)
+        self.assertTrue(self.writer.settings.instruction_check())
+        self.assertNotIn('## Route judgment', self.host.read_text())
+
+    def test_migration_refuses_invalid_settings_before_asking_for_consent(self):
+        self.set_host(matrix_fixtures.BARE + '## Route judgment\n- Instruction check: on\n')
+        path = self.convert_settings_fixture()
+        host = self.host.read_bytes()
+        document = json.loads(path.read_bytes())
+        for change, refusal in (({'schema': 2}, 'unsupported'), ({'extra': True}, 'invalid: unknown-key')):
+            with self.subTest(refusal=refusal):
+                raw = json.dumps({**document, **change}).encode()
+                path.write_bytes(raw)
+                for flags in ((), ('--approve-instruction-check',)):
+                    code, out, err = self.cli('migrate', *flags)
+                    self.assertEqual(code, 3)
+                    self.assertIn('settings ' + refusal, err)
+                    self.assertNotIn('Enable instruction check?', err)
+                    self.assertNotIn('Digest:', out)
+                self.assertEqual((self.host.read_bytes(), path.read_bytes()), (host, raw))
+
+    def test_migration_refuses_settings_changed_after_its_value_was_read(self):
+        self.set_host(matrix_fixtures.BARE + '## Route judgment\n- Instruction check: on\n')
+        path = self.convert_settings_fixture()
+        module = self.writer.writer
+        original = module.source
+        document = json.loads(path.read_bytes())
+        self.assertNotIn('instruction_check', document)
+        newer = module.encode({**document, 'instruction_check': {'enabled': False}})
+        calls = []
+
+        def off_after_first_read(folder, **kwargs):
+            result = original(folder, **kwargs)
+            calls.append(result[1])
+            if len(calls) == 1:
+                path.write_bytes(newer)
+            return result
+
+        host = self.host.read_bytes()
+        with mock.patch.object(module, 'source', side_effect=off_after_first_read):
+            code, out, err = self.cli('migrate', '--approve-instruction-check')
+        self.assertNotEqual(code, 0)
+        self.assertIn('preview stale', err)
+        self.assertNotIn('Digest:', out)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual((self.host.read_bytes(), path.read_bytes()), (host, newer))
+        self.assertFalse(self.writer.settings.instruction_check())
+
+    def test_both_conversion_orders_keep_discovery_answers(self):
+        from tests.decision_matrix_fixture import host
+        source = host(['claude: levels 1-5', 'codex: levels 1-5'], blocked=('codex',))
+        source += ('## Quota probe\n- Quota probe: on\n- Date: 2026-11-09\n- Agents: claude\n'
+                   '- Claude config: claudealt: /opt/synthetic/old\n')
+        results = []
+        for settings_first in (True, False):
+            self.set_host(source)
+            with self.subTest(settings_first=settings_first):
+                if settings_first:
+                    self.convert_settings_fixture()
+                code, out, err = self.cli('convert')
+                self.assertEqual(code, 0, err)
+                self.assertEqual(self.cli('convert', '--yes', self.token(out))[0], 0)
+                if not settings_first:
+                    self.convert_settings_fixture()
+                with mock.patch.object(self.writer.settings, 'load', wraps=self.writer.settings.load) as loader:
+                    code, out, err = self.cli('discover')
+                    self.assertEqual(code, 0, err)
+                    loader.assert_called_once_with(canonical_only=True)
+                result = json.loads(out)
+                settings = self.writer.settings
+                snap = settings.load(canonical_only=True)
+                rows = settings.agents(snap, inventory=True)
+                for entry in result['installs']:
+                    row = rows[entry['family']]
+                    self.assertEqual(entry['present'], row['present'] == 'yes')
+                self.assertEqual(result['coordinator'], settings.coordinator(snap))
+                self.assertEqual(result['reach'], {family: sorted(settings.reach(snap, family)[1])
+                                                   for family in settings.FAMILIES})
+                self.assertEqual(result['quota_installs'], {family: sorted(record['configs']) for family, record
+                                                           in settings.quota_probe(snap, inventory=True).items()})
+                results.append(result)
+                self.matrix.unlink()
+                (self.root / 'settings.json').unlink()
+        self.assertEqual(results[0], results[1])
+        self.assertEqual(results[0]['reach']['claude'], ['codex'])
+        self.assertIn('claudealt', results[0]['quota_installs']['claude'])
+
+    def test_matrix_apply_refuses_changed_machine_answers(self):
+        from copy import deepcopy
+        from tests.test_settings_states import QUOTA
+
+        self.set_host(matrix_fixtures.BARE)
+        path = self.convert_settings_fixture()
+        data = json.loads(path.read_bytes())
+        agents = data['agents']
+        agents['inventory']['codex']['allowed_models'] = 'gpt-5'
+        reach = data['reach']
+        reach['codex']['claude'] = 'no'
+        program = deepcopy(QUOTA)
+        program['programs']['claude']['interpreter'] = '/opt/synthetic/interpreter'
+        floors = deepcopy(program)
+        floors['weekly_floors']['claude/claudealt'] = 35
+        for key, view, value in (('reach', 'exclusion', reach), ('quota_probe', 'inventory', QUOTA),
+                                 ('quota_probe', 'executable', program), ('quota_probe', 'weekly floors', floors),
+                                 ('agents', 'allowlist', agents)):
+            with self.subTest(view=view):
+                _, token = self.preview(matrix_fixtures.DOCS)
+                transaction = self.writer.writer.transact
+                plan = transaction('set', area=key, value=value)
+                transaction('set', area=key, value=value, token=plan.token, approvals=plan.consent)
+                code, _, err = self.cli('apply', '--cells', self.cells(matrix_fixtures.DOCS), '--yes', token)
+                self.assertEqual(code, 3, err)
+                self.assertIn('preview stale', err)
+                self.assertFalse(self.matrix.exists())
+
+
 if __name__ == '__main__':
     unittest.main()

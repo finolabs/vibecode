@@ -211,9 +211,9 @@ def rank(result, name, model):
     return 0, f"{name} not listed for {result.work_type or result.kind}"
 
 
-def quota_lines():
+def routing_evidence(text):
     import quota_probe
-    return quota_probe.status_lines()
+    return quota_probe.routing_evidence(snap=config.settings.snapshot_for(text))
 
 
 def repository(checkout):
@@ -228,7 +228,9 @@ def repository(checkout):
 def answer(work_type, level, author=None, dispatcher=None, kind="implement", retry=False, author_model=None,
            shape=None, ui=False):
     text = host_text()
-    return pick(text, work_type, level, author=author, quota_lines=quota_lines(), dispatcher=dispatcher,
+    lines, configured = routing_evidence(text)
+    return pick(text, work_type, level, author=author, quota_lines=lines, dispatcher=dispatcher,
+                configured=configured,
                 kind=kind, retry=retry, author_model=author_model, shape=shape, ui=ui, source=dm.load_source(text),
                 open_runs=dm.ledger_counts, repo=repository("."))
 

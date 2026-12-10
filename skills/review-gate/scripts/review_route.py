@@ -1553,10 +1553,10 @@ def main(argv=None):
             print("--base needs a full commit SHA or a full ref name", file=sys.stderr)
             return 2
         authors, ranks = author_evidence(Path.cwd(), base=args.base)
-        rows = route(authors, text, quota_probe.status_lines(), lane=args.lane, kinds=args.kind, level=args.level,
-                     configured=quota_probe.configured_labels(), ranks=ranks, dispatcher=args.coordinator,
-                     source=source, open_runs=dm.ledger_counts,
-                     exceptions=exceptions)
+        lines, labels = quota_probe.routing_evidence(snap=config.settings.snapshot_for(text))
+        rows = route(authors, text, lines, lane=args.lane, kinds=args.kind, level=args.level,
+                     configured=labels, ranks=ranks, dispatcher=args.coordinator,
+                     source=source, open_runs=dm.ledger_counts, exceptions=exceptions)
         # The continuation's scope applies only where a named checkpoint lifted a current stop or the cap (6.2).
         for kind, row in zip(kinds, rows):
             scope = f"-scope={args.owner_scope}" if args.owner_scope and kind in lifted else ""

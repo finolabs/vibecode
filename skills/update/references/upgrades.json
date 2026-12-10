@@ -828,6 +828,13 @@
           "text": "The older names were removed with no alias: type help instead of ask, afk instead of brb, and tidy instead of session-hygiene. /setup doctor lists instruction files that still name them."
         },
         {
+          "id": "0.4.0/settings-file",
+          "kind": "setup",
+          "text": "Update all hosts before /setup moves host.md settings to the data folder's settings.json with a backup. Older versions then disable opt-ins and enable project progress. Use /setup for later edits.",
+          "setup": "/setup doctor",
+          "check": ["skills/setup/scripts/upgrade_state.py", "settings-file"]
+        },
+        {
           "id": "0.4.0/decision-matrix",
           "kind": "setup",
           "text": "Routing can now read decision-matrix.json. Run /setup delegation to convert your assignment matrix; until then routing reads it as before.",

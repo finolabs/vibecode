@@ -683,10 +683,12 @@ def out_families(evidence, text=None, kinds=("code", "security"), source=None):
     # be shown out, on every pool its models spend: a depleted default never stands in for an extra install
     # (`codex<suffix>`, `claude<suffix>`) that has no live reading. A family with no potential candidate is judged as
     # a whole.
-    source = source or dm.load_source(text or "")  # the caller's snapshot, so the family set and quota agree
-    if source.state in ("invalid", "unsupported") and "## Assignment matrix" not in (text or ""):
+    if text is None:
+        text = ""
+    source = source or dm.load_source(text)  # the caller's snapshot, so the family set and quota agree
+    if source.state in ("invalid", "unsupported") and "## Assignment matrix" not in text:
         return set()  # no route: nothing is shown out
-    ctx = dm.Context(text or "", source.data, source.state)
+    ctx = dm.Context(text, source.data, source.state)
     out = None
     for kind in kinds:
         installs = {family: [] for family in review_route.ORDER}
@@ -704,7 +706,7 @@ def out_families(evidence, text=None, kinds=("code", "security"), source=None):
         if source.state != "matrix":
             for route in ((kind, "code") if kind in ("ui", "docs") else (kind,)):
                 for level in (None, 1, 2, 3, 4, 5):
-                    for family, lined in dm.legacy_review_installs(text or "", f"{route}-review", level).items():
+                    for family, lined in dm.legacy_review_installs(text, f"{route}-review", level).items():
                         for install, _ in lined:
                             labels = dm.install_labels(install)
                             if family in installs and labels and labels not in installs[family]:
@@ -729,7 +731,8 @@ def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("
         import review_config
         leased = away_lease.live_lease(time.time()) is not None
         # Outside a lease only the recorded `## Reviews` choice opens the fallback (owner decision 17/11/2026).
-        if not leased and not review_config.security_fallback(review_config.host_text()):
+        machine = review_config.host_text()
+        if not leased and not review_config.security_fallback(machine):
             return False, "no live away lease"
         if not isinstance(families, dict) or family not in (families.get("authors") or ()):
             return False, f"{family} is not one of the pull request author's families"
@@ -738,15 +741,14 @@ def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("
         # Only a family routing could pick for review counts (`review_config.review_families`, as `review_route` uses),
         # read from the one resolver source the quota evidence below reads too (part E7); no route grants nothing.
         import decision_matrix as dm
-        text = review_config.host_text()
-        source = dm.load_source(text)
+        source = dm.load_source(machine)
         if source.state in ("invalid", "unsupported") and not source.legacy:
             return False, "the decision matrix gives no route"
-        present = set(review_config.review_families(text, source))
+        present = set(review_config.review_families(machine, source))
         if family not in present:
             return False, f"{family} is not a present family"
         others = present - set(families["authors"])
-        out = out_families(quota_probe.live_evidence(), text=text, kinds=tuple(kinds), source=source)
+        out = out_families(quota_probe.live_evidence(), text=machine, kinds=tuple(kinds), source=source)
         reachable = sorted(others - out)
         if reachable:
             return False, f"no evidence that {', '.join(reachable)} is out"

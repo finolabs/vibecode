@@ -914,6 +914,13 @@ class ProgressTest(unittest.TestCase):
         self.assertEqual(self.pp.label_ids('003 T1-T99')[1], set())
         self.assertEqual(self.pp.label_ids('003 T1 T12')[1], {1, 12})
 
+    def test_project_progress_opt_in_from_settings(self):
+        from tests.settings_e2a_fixture import stored_settings
+        with stored_settings(self.data, project_progress={"enabled": False}):
+            self.assertIsNone(self.pp.config())  # The stale legacy opt-in is ignored.
+        with stored_settings(self.data, project_progress={"enabled": True}):
+            self.assertEqual(self.pp.config(), {})
+
     def test_configured_feature_and_project_alias(self):
         path = self.repo / 'custom/007-private/tasks.md'
         path.parent.mkdir(parents=True)
@@ -946,11 +953,13 @@ class ProgressTest(unittest.TestCase):
             self.assertFalse(self.pp.enabled())
         self.host.write_text('# host\n## Agent snapshot\n- Snapshot: on\n\n## Project progress\n- Task file: custom.md\n- Ledger project: alias\n')
         before = self.host.read_text().split('## Project progress')[0]
-        self.pp.configure('off', yes=True)
+        token = self.pp.configure('off', dry_run=True).split('Token: ')[1]
+        self.pp.configure('off', yes=True, token=token)
         self.assertFalse(self.pp.enabled())
         self.assertTrue(self.host.read_text().startswith(before))
         self.assertIn('Task file: custom.md', self.host.read_text())
-        self.pp.configure('on', yes=True)
+        token = self.pp.configure('on', dry_run=True).split('Token: ')[1]
+        self.pp.configure('on', yes=True, token=token)
         self.assertTrue(self.pp.enabled())
         with mock.patch.dict(os.environ, {'FNL_PROGRESS': 'off'}):
             self.assertFalse(self.pp.enabled())
@@ -1114,6 +1123,21 @@ class SettingsFileTest(unittest.TestCase):
         shown = self.pp.autopilot_preview(self.repo, json.dumps({'third-party-instructions': 'open'}))
         self.assertEqual(set(shown['effective']), {'Third-party instructions', 'Default branch'})
         self.assertEqual(shown['changed'], ['Third-party instructions'])
+
+    def test_away_preview_keeps_user_choices_in_settings_state(self):
+        import settings
+
+        self.host.write_text('## afk\n- Third-party instructions: open\n- Default branch: guard\n')
+        value = json.dumps({'default-branch': 'open'})
+        legacy = self.pp.autopilot_preview(self.repo, value)['effective']
+        self.assertEqual(legacy, {'Third-party instructions': 'open (user)', 'Default branch': 'open (repository)'})
+        stored, text = settings.build_conversion(self.host.read_bytes(), settings.datetime.date(2026, 12, 8))
+        self.host.write_bytes(text)
+        path = self.data / 'settings.json'
+        path.write_bytes(stored)
+        path.chmod(0o600)
+        with mock.patch.object(settings, '_TEST_JSON_PATH', True):
+            self.assertEqual(self.pp.autopilot_preview(self.repo, value)['effective'], legacy)
 
     def test_the_cli_previews_the_autopilot_object_and_writes_it_only_without_dry_run(self):
         import io

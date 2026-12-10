@@ -299,31 +299,11 @@ DISPLAY = {"Claude Code": "claude", "Codex": "codex", "Antigravity": "antigravit
 
 
 def host_coordinator(text):
-    for line in config.section(text, "Agents on this machine", 30) or []:
-        match = re.fullmatch(r"Coordinator: (.+?)\s*", line)
-        if match:
-            name = match[1]
-            return DISPLAY.get(name, name if name in config.FAMILIES else None)
-    return None
+    return config.settings.coordinator(config.settings.snapshot_for(text))
 
 
 def unreachable(text, own=None):
-    own = own or host_coordinator(text)
-    lines = config.section(text, "Coordinators and reach", 30)
-    if own is None or lines is None:
-        return own, set()
-    rows = [[c.strip() for c in line.strip().strip("|").split("|")] for line in lines if line.strip().startswith("|")]
-    if not rows or rows[0][:1] != ["Coordinator"]:
-        return own, set()
-    columns = [DISPLAY.get(c) for c in rows[0]]
-    blocked = set()
-    for cells in rows[1:]:
-        if DISPLAY.get(cells[0]) != own or len(cells) != len(columns):
-            continue
-        for name, cell in zip(columns[1:], cells[1:]):
-            if name and re.match(r"no\b", cell.lower()):
-                blocked.add(name)
-    return own, blocked
+    return config.settings.reach(config.settings.snapshot_for(text), own)
 
 
 def line_of(entry):
@@ -694,16 +674,13 @@ def parse_range(key, axis):
 
 def host_allowed(text):
     """{family: [patterns] or None}: the confirmed allowed models per family; None when not recorded as patterns."""
+    snap = config.settings.snapshot_for(text)
+    patterns = config.settings.model_cells(snap)
     found = {}
-    for line in config.section(text or "", "Agents on this machine", 30) or []:
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) != 5 or cells[0] not in DISPLAY:
-            continue
-        items = [item.strip() for item in cells[3].split(",")]
-        if cells[3] in ("", "unverified") or not all(ALLOWED_ITEM.fullmatch(item) for item in items):
-            found[DISPLAY[cells[0]]] = None
-        else:
-            found[DISPLAY[cells[0]]] = items
+    for family, cell in patterns.items():
+        items = [item.strip() for item in cell.split(",")]
+        found[family] = items if cell not in ("", "unverified") and all(
+            ALLOWED_ITEM.fullmatch(item) for item in items) else None
     return found
 
 
@@ -752,7 +729,7 @@ class Checker:
     """Part E7's `check` over one parsed file. Raises Refused with the first class found; collects thin lists."""
 
     def __init__(self, data, text, today):
-        self.data, self.text, self.today = data, text or "", today
+        self.data, self.text, self.today = data, text if text is not None else "", today
         self.allowed = host_allowed(self.text)
 
     def run(self):
@@ -1174,7 +1151,7 @@ class Context:
 
     def __init__(self, text, data, state, coordinator=None, lines=(), open_runs=dict, lease_hosts=None, authors=None,
                  named=None, third=False, outs=(), override=None):
-        self.text, self.data, self.state = text or "", data, state
+        self.text, self.data, self.state = text if text is not None else "", data, state
         self.own, self.unreached = unreachable(self.text, coordinator)
         self.coordinator = coordinator or self.own
         self.lines, self.open_runs = list(lines), open_runs
@@ -2838,58 +2815,14 @@ def host_text():
 def snapshot_floors(text):
     """The weekly floors recorded in the canonical host config's `## Quota probe`, read whatever the process
     environment says: an off switch for the probe stops readings, never the reserve a cached reading is judged by."""
-    try:
-        value = None
-        for line in quota_probe.section(text or "").splitlines():
-            if line.startswith("- Weekly floor: "):
-                value = line[len("- Weekly floor: "):]
-        if value is None:
-            return {}
-        recorded = quota_probe.canonical_config()
-        if not recorded:
-            return {}
-        return quota_probe.parse_floors(value, list(recorded), recorded.get("claude", {}).get("configs", {}),
-                                        recorded.get("codex", {}).get("configs", {}))
-    except (OSError, ValueError, KeyError, TypeError, UnicodeError):
-        return {}
+    return config.settings.weekly_floors(config.settings.snapshot_for(text), environment=False)
 
 
 def quota_lines(text=""):
-    """The status lines of the cached quota state, built here from the cache, the rate-limit markers and the recorded
-    floors, in the probe's own status line format, so routing reads no process environment, directly or through
-    the probe's switch. Any unreadable state reads as no reading."""
-    q = quota_probe
-    try:
-        with q.state_folder(read_only=True) as folder:
-            cache = q.read_cache(folder)
-            limits = q.limit_markers(folder)
-            unlimited = q.no_limits(folder)
-            try:
-                backoffs = q.read_json(folder, "backoff.json") if limits else {}
-            except FileNotFoundError:
-                backoffs = {}
-            except (OSError, ValueError, OverflowError):
-                backoffs = {}
-        lines = [f"Quota claude/{label}: no plan limits (no reading)" for label in sorted(unlimited)]
-        for agent, marked in limits.items():
-            end = q.limited_until(agent, marked, cache, q.now(), backoffs)
-            if end:
-                lines.append(f"Quota {agent}: rate-limit marker {marked}; out of quota until {q.stamp(end)} (advisory)")
-        floors = snapshot_floors(text)
-        for agent, labels in cache.items():
-            for label, entry in labels.items():
-                current = q.now()
-                pools = "; ".join(f"{g['name']} {g['window']}: " +
-                                  (f"reset passed at {g['reset_time']}" if q.timestamp(g['reset_time']) <= current else
-                                   f"{q.percent_text(g['remaining_fraction'])} remaining, resets {g['reset_time']}")
-                                  for g in entry["groups"])
-                floor = floors.get(f"{agent}/{label}")
-                lines.append(f"Quota {agent}/{label}: measured {entry['measured']}; {pools}" +
-                             (f"; weekly floor {floor}%" if floor else "") +
-                             (" (unverified: reset passed or future measurement)" if not q.fresh(entry, current) else ""))
-        return lines
-    except (OSError, ValueError, TypeError, KeyError, OverflowError):
-        return []
+    """Read cached evidence for a stable binding, using the canonical weekly floors."""
+    snap = config.settings.snapshot_for(text) if isinstance(text, config.settings.RoutingText) else None
+    lines, _ = quota_probe.routing_evidence(environment=False, snap=snap)
+    return [] if lines == ["Quota: unverified (no reading)."] else lines
 
 
 def load_source(text, today=None):

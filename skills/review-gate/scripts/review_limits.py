@@ -1,87 +1,45 @@
-"""The one reader of the `## Reviews` limits (`Rework limit`, `Fix-now cap`, `Review test modules`, `PR size limit`) in the canonical host config."""
-import re
+"""Compatibility views for `Rework limit`, `Fix-now cap`, `Review test modules` and `PR size limit`."""
 import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data_root as dr
-
-# Name: (default, minimum, maximum or None).
-SETTINGS = {"Rework limit": (4, 2, 4), "Fix-now cap": (5, 0, None)}
-
+import settings
 
 def routing_host_text():
     """A missing canonical host file means no matrix. Read errors must stop routing."""
-    try:
-        return dr.read_data("host.md").decode("utf-8")
-    except FileNotFoundError:
-        return ""
+    snap = settings.load(canonical_only=True)
+    if snap.error is not None and not isinstance(snap.error, FileNotFoundError):
+        raise snap.error
+    return settings.RoutingText(snap)
 
 
 def host_text():
-    """Display and advisory limits use their defaults on an unreadable host file."""
-    try:
-        return routing_host_text()
-    except (OSError, ValueError):
-        return ""
+    """Display readers use the available machine settings even if host prose was lost."""
+    return settings.RoutingText(settings.load(canonical_only=True))
 
 
-def review_settings(text):
-    """Effective values and line numbers: one valid line per setting under one `## Reviews` heading, outside fences."""
-    values = {name: default for name, (default, _, _) in SETTINGS.items()}
-    lines, sections, active, fence = {}, [], None, None
-    for number, line in enumerate(text.splitlines(), 1):
-        mark = re.match(r"^\s*(`{3,}|~{3,})", line)
-        if mark:
-            if fence is None:
-                fence = mark[1]
-            elif mark[1][0] == fence[0] and len(mark[1]) >= len(fence) and line.strip() == mark[1]:
-                fence = None
-            continue
-        if fence is not None:
-            continue
-        if re.match(r"^#{1,2} ", line):
-            active = [] if line.strip() == "## Reviews" else None
-            if active is not None:
-                sections.append(active)
-        elif active is not None:
-            active.append((number, line))
-    if len(sections) != 1:
-        return values, lines
-    for name, (_, minimum, maximum) in SETTINGS.items():
-        key = f"- {name}:"
-        entries = [(number, line) for number, line in sections[0] if line.startswith(key)]
-        if len(entries) != 1:
-            continue
-        number, line = entries[0]
-        match = re.fullmatch(re.escape(key) + r" ([0-9]+)\s*", line)
-        if not match:
-            continue
-        try:
-            limit = int(match[1])
-        except ValueError:  # more digits than int() converts
-            continue
-        if limit >= minimum and (maximum is None or limit <= maximum):
-            values[name], lines[name] = limit, number
-    return values, lines
+def _snapshot(text):
+    return settings.load(canonical_only=True) if text is None else settings.snapshot_for(text)
 
 
-def rework_limit(text):
-    return review_settings(text)[0]["Rework limit"]
+def review_settings(text=None):
+    """Effective values and their legacy line numbers, if any."""
+    return settings.review_settings(_snapshot(text))
 
 
-def fix_now_cap(text):
-    return review_settings(text)[0]["Fix-now cap"]
+def rework_limit(text=None):
+    return settings.rework_limit(_snapshot(text))
 
 
-# The review brief's settings (docs/specs/review-scope.md C1 rule 7 and E1 item 6).
-SETTINGS.update({"Review test modules": (4, 0, 20), "PR size limit": (1500, 100, None)})
+def fix_now_cap(text=None):
+    return settings.fix_now_cap(_snapshot(text))
 
 
-def review_test_modules(text):
-    return review_settings(text)[0]["Review test modules"]
+def review_test_modules(text=None):
+    return settings.review_test_modules(_snapshot(text))
 
 
-def pr_size_limit(text):
-    return review_settings(text)[0]["PR size limit"]
+def pr_size_limit(text=None):
+    return settings.pr_size_limit(_snapshot(text))

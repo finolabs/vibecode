@@ -125,6 +125,14 @@ class GateTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(self.bash(command), b'')
 
+    def test_gate_patterns_from_settings(self):
+        from tests.settings_e2a_fixture import stored_settings
+        self.host("## Heavy jobs\n- Heavy-job gate: off\n")
+        gate = {"enabled": True, "commands": [["synthetic", "work"]]}
+        with stored_settings(self.root, heavy_jobs={"gate": gate}):
+            self.assertEqual(self.bash("synthetic work"), hook.MESSAGE)
+            self.assertEqual(self.bash("docker compose up"), b"")
+
     def test_configured_patterns_replace_the_default_list(self):
         self.host('## Heavy jobs\n- Heavy-job gate: on\n- Heavy command: pnpm test:e2e\n')
         self.assertEqual(self.bash('pnpm test:e2e --project web'), hook.MESSAGE)
@@ -350,6 +358,21 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(self.apply(digest)[0], 0)
         self.assertEqual(self.groups()[:-1], [self.other, other])
         self.assertIn('args', self.groups()[-1]['hooks'][0])
+
+    def test_converted_preview_rejects_rebuilt_native_group_drift_and_hides_other_areas(self):
+        machine = self.root / 'settings.json'
+        machine.write_text('{"schema":1,"converted":"2026-11-01","reach":{"codex":{"claude":"private-content"}}}')
+        machine.chmod(0o600)
+        shown, token = self.preview('--on')
+        self.assertNotIn('private-content', shown)
+        before = self.settings.read_bytes(), self.host.read_bytes(), machine.read_bytes()
+        transform = setup.settings_change
+        with mock.patch.object(setup, 'settings_change', side_effect=lambda *args: transform(*args) + b' '):
+            code, error = self.apply(token)
+        self.assertEqual(code, 1)
+        self.assertIn('preview stale', error)
+        self.assertEqual((self.settings.read_bytes(), self.host.read_bytes(), machine.read_bytes()), before)
+        self.assertFalse(list(self.claude.glob('settings.json.bak-*')))
 
     def test_preview_is_a_dry_run(self):
         before = (self.settings.read_bytes(), self.host.read_bytes())

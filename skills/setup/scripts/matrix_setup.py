@@ -21,6 +21,8 @@ import data_root as dr
 import compact_setup as cs
 import model_table as mt
 import setup_features as sf
+import settings
+import settings_writer as writer
 
 CAP = sf.CAP
 STATE = 'state/matrix-setup'
@@ -36,7 +38,7 @@ INSTRUCTION_DATE = re.compile(r'\b(\d{2}/\d{2}/\d{4}|\d{4}-\d{2}-\d{2})\b')
 LEGACY_ROLE = {'code review': 'code-review', 'security review': 'security-review', 'navigator': 'advisor'}
 ROLE_LINE = re.compile(r'- (code review|security review|navigator): (.*)')
 JUDGE_LINE = re.compile(r'- judge: (.*)')
-PLAN_KEYS = {'kind', 'values', 'dropped', 'root', 'created', 'sha256', 'mode', 'backup', 'instruction', 'route'}
+PLAN_KEYS = {'kind', 'values', 'dropped', 'root', 'created', 'sha256', 'mode', 'backup', 'instruction', 'route', 'settings_digest', 'write_token', 'approve_instruction'}
 # `## Agent levels` is no longer read for routing (0.3.1); only `migrate` reads it, to carry the levels over.
 LEVELS_ENTRY = re.compile(r'- (claude|codex|antigravity|claude[a-z0-9]{1,24}): levels ([1-5])-([1-5])')
 LEVELS_CONSENT = re.compile(r'- Consent: (?:yes \((\d{4}-\d{2}-\d{2})\)|(no))')
@@ -253,7 +255,36 @@ def removed(kind, route):
     return (LEGACY if kind == 'migrate' else ()) + ((ROUTE_HEADING,) if route else ())
 
 
-def preview(kind, values, dropped=(), notes=(), instruction=None, route=False):
+def migration_update(folder, root, kind, values, remove, instruction, approved):
+    """The retired route's value may fill an absent JSON area. A recorded JSON off always wins."""
+    if instruction is None:
+        return None
+    writer.check_root(folder, root)
+    found = settings.collision(root)
+    if found == settings.CONFIRMED:
+        return None
+    if found != settings.NO_COLLISION:
+        raise Refusal("data root identity unknown; run /setup doctor")
+    host, raw, snap = writer.source(folder)
+    if not snap.converted:
+        return None
+    if snap.source in ("invalid", "unsupported"):
+        state = snap.source + (": " + snap.word if snap.word else "")
+        raise Refusal("settings " + state + "; run /setup doctor")
+    present = (snap.data or {}).get("instruction_check")
+    value = present if present is not None else writer.section_value(
+        "instruction_check", INSTRUCTION_HEADING + "\n" + instruction + "\n")
+    final = dict(values, consent="yes", date=today()) if kind == "migrate" else values
+    # Write the value against the very bytes it was derived from, so a newer JSON off is never replaced.
+    update = writer.prepare(folder, root, "set", area="instruction_check", value=value,
+                            host_edit=lambda repaired: transform(repaired, final, remove, None),
+                            expected_inputs=(host, raw))
+    if "instruction_check.enabled" in update.consent and not approved:
+        raise Refusal("Enable instruction check? Preview again with --approve-instruction-check only after yes.")
+    return update
+
+
+def preview(kind, values, dropped=(), notes=(), instruction=None, route=False, approve_instruction=False, expected_host=None):
     if values is not None:
         validate(values)
     root = dr.consent_root()
@@ -261,16 +292,26 @@ def preview(kind, values, dropped=(), notes=(), instruction=None, route=False):
         raise ValueError('invalid data root')
     with dr.root_folder(create=True) as folder:
         fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        writer.check_root(folder, root)
         raw, mode = read_host(folder)
-        transform(raw, values, removed(kind, route), instruction)
+        if expected_host is not None and (raw or b"") != expected_host:
+            raise ValueError("preview stale")
+        update = migration_update(folder, root, kind, values, removed(kind, route), instruction, approve_instruction)
+        if update is None:
+            transform(raw, values, removed(kind, route), instruction)
         plan = {'kind': kind, 'values': values, 'dropped': list(dropped), 'root': str(root), 'created': time.time(),
                 'sha256': cs.content_hash(raw), 'mode': mode, 'backup': cs.backup_name(folder, 'host.md'),
-                'instruction': instruction, 'route': route}
+                'instruction': instruction, 'route': route, 'approve_instruction': approve_instruction,
+                'write_token': update.token if update else None,
+                'settings_digest': discovery_digest(settings.load(canonical_only=True))}
     shown = am.render(values) if values is not None else ''
     if kind == 'migrate':
         shown += 'Consent is not inherited: a new yes is needed, so apply requires --consent yes and then writes the Consent line.\n'
         shown += 'The Agent roles and Agent levels sections are removed in the same write; the backup keeps them.\n'
-    if route:
+    if update:
+        shown += 'Instruction check in settings.json: ' + ('on' if update.after['instruction_check'].get('enabled') else 'off') + '\n'
+        shown += 'The retired Route judgment section is removed in the same transaction.\n'
+    elif route:
         shown += (f'{INSTRUCTION_HEADING}\n\n{instruction}\n' if instruction is not None else
                   'No Instruction check line carries over; record it again through setup if you want it on.\n')
         shown += 'The Route judgment section is removed in the same write; the backup keeps it.\n'
@@ -295,7 +336,7 @@ def apply(value, consent, acknowledged):
         if not isinstance(plan, dict) or set(plan) != PLAN_KEYS or plan['kind'] not in ('set', 'migrate', 'route'):
             raise ValueError('invalid plan')
         route, instruction = plan['route'], plan['instruction']
-        if type(route) is not bool or (plan['kind'] == 'route') != (plan['values'] is None) or \
+        if type(plan['approve_instruction']) is not bool or type(route) is not bool or (plan['kind'] == 'route') != (plan['values'] is None) or \
                 (plan['kind'] == 'route' and not route) or (plan['kind'] == 'set' and route):
             raise ValueError('invalid plan')
         if instruction is not None and not (route and isinstance(instruction, str) and
@@ -322,11 +363,20 @@ def apply(value, consent, acknowledged):
         with dr.root_folder() as folder:
             fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
             raw, mode = read_host(folder)
+            if discovery_digest(settings.load(canonical_only=True)) != plan['settings_digest']:
+                raise writer.SettingsWriteError('stale')
             if cs.content_hash(raw) != plan['sha256'] or mode != plan['mode']:
                 raise ValueError('host changed; preview again')
             if plan['kind'] == 'migrate' and raw is not None and sections(raw.decode('utf-8'), am.HEADING):
                 raise ValueError('matrix exists')
-            result = transform(raw, values, remove, instruction)
+            writer.check_root(folder, Path(plan['root']))
+            update = migration_update(folder, Path(plan['root']), plan['kind'], plan['values'], remove,
+                                      instruction, plan['approve_instruction'])
+            if (update.token if update else None) != plan['write_token']:
+                raise ValueError('preview stale')
+            if update:
+                writer.authorize(update, plan['write_token'], ['instruction_check.enabled'] if plan['approve_instruction'] else [])
+            result = update.host if update else transform(raw, values, remove, instruction)
             if result != raw:
                 if raw is not None:
                     fd = os.open(plan['backup'], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
@@ -335,7 +385,10 @@ def apply(value, consent, acknowledged):
                         stream.write(raw)
                         stream.flush()
                         os.fsync(stream.fileno())
-                cs.write_target(folder, 'host.md', result, mode)
+                if update is None:
+                    cs.write_target(folder, 'host.md', result, mode)
+            if update:
+                writer.publish(folder, update)
         os.unlink('preview.json', dir_fd=state)
         os.fsync(state)
     print('Assignment matrix saved; no command was run.' if plan['kind'] != 'route' else
@@ -358,25 +411,11 @@ def unfenced(body):
 
 
 def allowed_models(text):
-    """Model patterns recorded in `## Agents on this machine`; the fourth table column, comma separated."""
-    allowed = []
-    for start, end in sections(text, '## Agents on this machine')[:1]:
-        for line in unfenced(text[start:end]):
-            cells = [cell.strip() for cell in line.strip().strip('|').split('|')]
-            if len(cells) >= 5 and not set(cells[3]) <= set('- '):
-                allowed.extend(item.strip() for item in cells[3].split(','))
-    return allowed
+    return settings.matrix_allowed_models(settings.snapshot_for(text))
 
 
 def posting_summary(text):
-    """Family and state words from `## Review posting`; nothing else from that section is printed."""
-    words = []
-    for start, end in sections(text, '## Review posting')[:1]:
-        for line in unfenced(text[start:end]):
-            match = re.match(r'- (claude|codex|antigravity): (yes|no|unverified)\b', line)
-            if match:
-                words.append(f'{match[1]} {match[2]}')
-    return ', '.join(words) or 'not recorded'
+    return settings.matrix_posting_summary(settings.snapshot_for(text))
 
 
 def table(matrix):
@@ -413,7 +452,10 @@ def json_source(text):
 def show():
     try:
         try:
-            text = dr.read_data('host.md', CAP).decode('utf-8')
+            snap = settings.load(canonical_only=True)
+            if snap.error is not None and snap.source is None:
+                raise snap.error
+            text = settings.RoutingText(snap)
         except FileNotFoundError:
             text = ''
     except (OSError, ValueError, UnicodeError):
@@ -502,34 +544,18 @@ SCAN_ADVICE = 'Run /setup scan to refresh the list of AI helpers before choosing
 
 
 def inventory_rows(text):
-    """Coordinator family and {family: (present, checked)} from the canonical inventory; ValueError when ambiguous."""
-    spans = sections(text, '## Agents on this machine')
-    if len(spans) > 1:
-        raise ValueError('duplicate inventory')
-    if not spans:
-        return None, None
-    coordinator, rows, seen = None, {}, set()
-    for line in unfenced(text[spans[0][0]:spans[0][1]]):
-        match = re.fullmatch(r'Coordinator: (.+)', line.strip())
-        if match:
-            coordinator = FAMILIES.get(match[1].strip())
-            continue
-        cells = [cell.strip() for cell in line.strip().strip('|').split('|')]
-        if len(cells) != 5 or cells[0] not in FAMILIES:
-            continue
-        family = FAMILIES[cells[0]]
-        present = {'yes': True, 'no': False}.get(cells[1], 'unverified')
-        rows[family] = ('unverified', None) if family in seen else (present, cells[4])
-        seen.add(family)
-    return coordinator, rows
+    return settings.matrix_inventory(settings.snapshot_for(text))
 
 
-def choices():
+def choices(snap=None):
     """Every helper name the matrix accepts, with family, presence and the coordinator mark; reads only host.md."""
     state, coordinator, rows = 'current', None, {}
     try:
         try:
-            text = dr.read_data('host.md', CAP).decode('utf-8')
+            snap = settings.load(canonical_only=True) if snap is None else snap
+            if snap.error is not None and snap.source is None:
+                raise snap.error
+            text = settings.RoutingText(snap)
         except FileNotFoundError:
             text = ''
         coordinator, rows = inventory_rows(text)
@@ -666,8 +692,29 @@ def today_date():
     return datetime.date.fromisoformat(today())
 
 
-def token_of(new, host_raw):
-    return hashlib.sha256(new + b'\n' + (cs.content_hash(host_raw) or 'absent').encode()).hexdigest()
+def discovery_digest(snap):
+    """Bind only machine answers used by discovery and resolution, including unconfirmed quota installs."""
+    try:
+        inventory = settings.matrix_inventory(snap)
+        rows = settings.agents(snap, inventory=True)
+    except ValueError:
+        inventory, rows = "ambiguous", {}
+    answers = {
+        "inventory": inventory, "rows": rows,
+        "families": [sorted(names) for names in settings.agents(snap)],
+        "coordinator": settings.coordinator(snap),
+        "reach": {family: sorted(settings.reach(snap, family)[1]) for family in settings.FAMILIES},
+        "quota_inventory": settings.quota_probe(snap, inventory=True),
+        "quota_programs": settings.quota_probe(snap),
+        "weekly_floors": settings.weekly_floors(snap, environment=False),
+    }
+    return hashlib.sha256(json.dumps(answers, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def token_of(new, host_raw, text):
+    answers = discovery_digest(settings.snapshot_for(text))
+    return hashlib.sha256(new + b'\n' + (cs.content_hash(host_raw) or 'absent').encode()
+                          + b'\n' + answers.encode()).hexdigest()
 
 
 def encode(data):
@@ -690,7 +737,10 @@ def read_private(folder, name):
 def state_of(folder):
     """(host bytes, host text, current matrix bytes or None, Source) under one snapshot of the data root."""
     host_raw, _ = read_host(folder)
-    text = host_raw.decode('utf-8') if host_raw is not None else ''
+    snap = settings.load(canonical_only=True)
+    if snap.host().encode('utf-8') != (host_raw or b''):
+        raise Refusal('preview stale: host changed during read')
+    text = settings.RoutingText(snap)
     current, refused = dm.read_snapshot(folder)
     return host_raw, text, current, dm.source_state(text, current, today_date(), refused=refused)
 
@@ -706,11 +756,17 @@ def checked(raw, text):
     return data, thin
 
 
-def lock(folder):
+def lock(folder, root):
     try:
         fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         raise Refusal('setup busy: another setup step holds the lock; try again') from None
+    if root is None:
+        raise Refusal('data root moved; run again')
+    try:
+        writer.check_root(folder, root)
+    except (OSError, ValueError):
+        raise Refusal('data root moved; run again') from None
 
 
 def publish(folder, name, raw, text=None):
@@ -861,16 +917,19 @@ def guard(source, text):
         raise Refusal('convert first: the assignment matrix is still the routing source (matrix_setup.py convert)')
 
 
-def plan_apply(folder, cells):
+def plan_apply(folder, cells, token=None):
     host_raw, text, current, source = state_of(folder)
     guard(source, text)
     data, changed = compose(cells, source, text)
+    raw = encode(data)
+    # A changed allowlist can now reject a previously valid candidate. Check the preview first.
+    if token is not None and token != token_of(raw, host_raw, text):
+        raise Refusal('preview stale: preview again')
     for row in changed:
         if row in data['rows']:
             refused, _ = product_rules(data, row, data['rows'][row])
             if refused:
                 raise Refusal(f'refused by product rule: {refused} ({row})')
-    raw = encode(data)
     data, thin = checked(raw, text)
     over = sorted({item for row in changed if row in data['rows']
                    for item in product_rules(data, row, data['rows'][row])[1]})
@@ -916,16 +975,15 @@ def preview_cells(path):
         print('Warning: these confirmed cells bypass the default first-dispatch effort ceiling and run at their '
               'stated effort, with reason-required: ' + ', '.join(over))
     print('Backup: the current file is kept as a backup (at most 5).' if current is not None else 'Backup: none (no file yet).')
-    print('Token: ' + token_of(raw, host_raw))
+    print('Token: ' + token_of(raw, host_raw, text))
     print('Nothing written; apply --cells <file> --yes <token> after the user says yes.')
 
 
 def apply_cells(path, value):
+    root = dr.consent_root()
     with dr.root_folder() as folder:
-        lock(folder)
-        host_raw, text, current, _, _, raw, _, _, _ = plan_apply(folder, load_cells(path))
-        if value != token_of(raw, host_raw):
-            raise Refusal('preview stale: preview again')
+        lock(folder, root)
+        _, text, current, _, _, raw, _, _, _ = plan_apply(folder, load_cells(path), token=value)
         write_matrix(folder, raw, text, current)
     print('decision-matrix.json saved; host.md unchanged; no command was run.')
 
@@ -958,9 +1016,10 @@ def plan_convert(folder):
 
 
 def convert(value=None):
+    root = dr.consent_root()
     with dr.root_folder() as folder:
         if value is not None:
-            lock(folder)
+            lock(folder, root)
         host_raw, text, current, data, raw, problems = plan_convert(folder)
         if problems:
             for problem in problems:
@@ -969,7 +1028,7 @@ def convert(value=None):
             return 3
         _, thin = checked(raw, text)
         if value is not None:
-            if value != token_of(raw, host_raw):
+            if value != token_of(raw, host_raw, text):
                 raise Refusal('preview stale: preview again')
             write_matrix(folder, raw, text, current)
             print('decision-matrix.json saved from the assignment matrix; host.md unchanged; no command was run.')
@@ -993,7 +1052,7 @@ def convert(value=None):
         added = fill_hint(text, data, row, key)
         print(f'thin row {item}: conversion adds no candidate' + (f'; propose would add {added}' if added else ''))
     print('Backup: the current file is kept as a backup (at most 5).' if current is not None else 'Backup: none (no file yet).')
-    print('Token: ' + token_of(raw, host_raw))
+    print('Token: ' + token_of(raw, host_raw, text))
     print('Nothing written; convert --yes <token> after the user says yes.')
     return 0
 
@@ -1017,17 +1076,18 @@ def plan_rollback(folder, target, none):
     if none:
         if not dm.config.usable(am.parse(text)):
             raise Refusal('no rollback target: no usable assignment matrix; run /setup delegation')
-        return host_raw, text, current, None, token_of(b'remove ' + hashlib.sha256(current).hexdigest().encode(), host_raw)
+        return host_raw, text, current, None, token_of(b'remove ' + hashlib.sha256(current).hexdigest().encode(), host_raw, text)
     if not BACKUP.fullmatch(target or ''):
         raise Refusal('no rollback target: name one backup that rollback lists')
     raw = read_private(folder, target)
     if raw is None:
         raise Refusal('no rollback target: backup missing')
     checked(raw, text)
-    return host_raw, text, current, raw, token_of(raw, host_raw)
+    return host_raw, text, current, raw, token_of(raw, host_raw, text)
 
 
 def rollback(target=None, none=False, value=None):
+    root = dr.consent_root()
     with dr.root_folder() as folder:
         if target is None and not none:
             _, text, current, source = state_of(folder)
@@ -1042,7 +1102,7 @@ def rollback(target=None, none=False, value=None):
                 return 3
             return 0
         if value is not None:
-            lock(folder)
+            lock(folder, root)
         host_raw, text, current, raw, token = plan_rollback(folder, target, none)
         if value is None:
             if raw is not None:
@@ -1495,9 +1555,14 @@ def propose(path):
 
 def discover():
     """Installs from host.md with their allowed models, gateway ids, quota state and the current source state."""
-    picked = choices()
     with dr.root_folder() as folder:
+        fcntl.flock(folder, fcntl.LOCK_SH | fcntl.LOCK_NB)
         _, text, _, source = state_of(folder)
+        snap = settings.snapshot_for(text)
+        quota = dm.quota_probe.status_lines(snap=snap, environment=False)
+        if quota == ["Quota: unverified (no reading)."]:
+            quota = []
+    picked = choices(snap)
     allowed = dm.host_allowed(text)
     filed = (source.data or {}).get('installs', {}) if source.state == 'matrix' else {}
     installs = []
@@ -1508,7 +1573,10 @@ def discover():
             entry['gateway'] = filed[helper['name']]['gateway']
         installs.append(entry)
     result = {'inventory': picked['inventory'], 'coordinator': picked['coordinator'], 'source': source.state,
-              'installs': installs, 'quota': dm.quota_lines(text)}
+               'installs': installs, 'quota': quota,
+              'reach': {family: sorted(settings.reach(snap, family)[1]) for family in settings.FAMILIES},
+              'quota_installs': {agent: sorted(entry['configs']) for agent, entry in
+                               settings.quota_probe(snap, inventory=True).items()}}
     if source.note:
         result['note'] = source.note
     if 'advice' in picked:
@@ -1636,7 +1704,7 @@ def run(argv=None):
         sub.add_argument('--yes', metavar='TOKEN')
         sub = commands.add_parser('drift')
         sub.add_argument('--ledger', action='store_true')
-        commands.add_parser('migrate')
+        commands.add_parser('migrate').add_argument('--approve-instruction-check', action='store_true')
         commands.add_parser('show')
         commands.add_parser('candidates')
         commands.add_parser('choices')
@@ -1689,18 +1757,20 @@ def run(argv=None):
             if sections(text, am.HEADING) or not (sections(text, ROLES_HEADING) or sections(text, LEVELS_HEADING)):
                 if route is None:
                     raise ValueError('nothing to migrate')
-                preview('route', None, extra, more, instruction, True)
+                preview('route', None, extra, more, instruction, True, args.approve_instruction_check, raw or b'')
             else:
                 values, dropped, notes = build_migration(text)
-                preview('migrate', values, dropped + extra, notes + more, instruction, route is not None)
+                preview('migrate', values, dropped + extra, notes + more, instruction, route is not None,
+                        args.approve_instruction_check, raw or b'')
         else:
             apply(args.digest, args.consent, args.ack_dropped)
         return 0
     except Dropped:
         print('Assignment matrix setup refused: unmapped legacy lines need --ack-dropped.', file=sys.stderr)
         return 3
-    except (OSError, ValueError, TypeError, KeyError, UnicodeError, OverflowError, RecursionError):
-        print('Assignment matrix setup refused: invalid arguments, unsafe or changed file, or stale preview; preview again.', file=sys.stderr)
+    except (OSError, ValueError, TypeError, KeyError, UnicodeError, OverflowError, RecursionError) as error:
+        message = writer.diagnostic(error) or 'invalid arguments, unsafe or changed file, or stale preview; preview again.'
+        print('Assignment matrix setup refused: ' + message, file=sys.stderr)
         return 1
 
 

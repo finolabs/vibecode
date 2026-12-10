@@ -1,9 +1,6 @@
 """The one reader of the optional load guard settings in the canonical host config."""
-import math
 import os
 import re
-
-import data_root as dr
 
 SECTION = '## Heavy jobs'
 ON = '- Load guard: on'
@@ -44,38 +41,13 @@ def switched_off():
     return os.environ.get('FNL_LOAD_GUARD', '').lower() == 'off'
 
 
-def reading(text):
-    """(Load limit or None for the core-based default, seconds) when on, else None, and the 1-based line of the
-    `- Load guard:` entry that decided it (None for the built-in default or a setting that cannot take effect)."""
-    if switched_off():
-        return None, None
-    try:
-        _, entries = heavy_jobs(text)
-        settings, where = {}, {}
-        for index, line in entries.items():
-            key, _, value = line.removeprefix('- ').partition(':')
-            if not line.startswith('- ') or key not in KEYS:
-                continue
-            if key in settings:
-                raise ValueError('duplicate load guard setting')
-            settings[key], where[key] = value.strip(), index + 1
-        if ON not in entries.values() or settings.get('Load guard') != 'on':
-            return None, where.get('Load guard') if settings.get('Load guard') == 'off' else None
-        limit = float(settings['Load guard limit']) if 'Load guard limit' in settings else None
-        seconds = 60 * float(settings.get('Load guard minutes', 3))
-        if any(not math.isfinite(value) or value <= 0 for value in (limit, seconds) if value is not None):
-            return None, None
-        return (limit, seconds), where['Load guard']
-    except ValueError:
-        return None, None
+def reading(text=None):
+    """The effective load guard and, in the legacy view, the 1-based line that decided it."""
+    from settings import Snapshot, load_guard_reading
+    return load_guard_reading(Snapshot(text) if text is not None else None)
 
 
 def configuration():
     """(Load limit or None for the core-based default, seconds) when on, else None."""
-    if switched_off():
-        return None
-    try:
-        text = dr.read_data('host.md', LIMIT).decode()
-    except (OSError, ValueError):
-        return None
-    return reading(text)[0]
+    from settings import load_guard
+    return load_guard()

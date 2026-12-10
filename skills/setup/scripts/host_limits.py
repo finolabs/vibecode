@@ -1,46 +1,9 @@
 """Canonical heavy-job limits shared by the launchers and setup doctor.
 
 `review_limits.py` is the one reader of the Reviews limits and `load_guard_config.py` of the load guard."""
-import re
-
-HEAVY_DEFAULTS = {'load': 25.0, 'memory_gb': 4.0, 'unit_test_memory_gb': 0.5, 'unit_test_ceiling_gb': 2.0,
-                  'wait_minutes': 40.0, 'max_minutes': 90.0,
-                  'memory_window_seconds': 60.0, 'swapout_mb_per_second': 5.0, 'light_slots': 3, 'light_load': 15.0}
-BOUNDS = {'load': (1.0, 256.0), 'memory_gb': (0.0, 64.0), 'unit_test_memory_gb': (0.125, 4.0), 'unit_test_ceiling_gb': (0.125, 4.0),
-          'wait_minutes': (1.0, 720.0), 'max_minutes': (1.0, 720.0), 'memory_window_seconds': (1.0, 900.0),
-          'swapout_mb_per_second': (0.0, 10000.0), 'light_slots': (1, 6)}
-HEAVY_KEYS = {'Load limit': 'load', 'Memory minimum GB': 'memory_gb', 'Unit test memory minimum GB': 'unit_test_memory_gb',
-              'Unit test memory ceiling GB': 'unit_test_ceiling_gb', 'Wait cap minutes': 'wait_minutes', 'Max job minutes': 'max_minutes',
-              'Memory window seconds': 'memory_window_seconds', 'Swap-out limit MB per second': 'swapout_mb_per_second',
-              'Light slots': 'light_slots', 'Light load': 'light_load'}
-KEY_LINE = re.compile(r'(?:- )?(%s): (\d{1,15}(?:\.\d{1,15})?)' % '|'.join(re.escape(key) for key in HEAVY_KEYS))
-# Every key but `Light load` keeps the short grammar; `Light load` takes any positive number (docs/specs/heavy-jobs.md).
-SHORT_VALUE = re.compile(r'\d{1,6}(?:\.\d{1,3})?')
+from settings import HEAVY_DEFAULTS, Snapshot, heavy_limits as _heavy_limits
 
 
-def heavy_limits(text):
-    """Effective values and line numbers in the canonical Heavy jobs section."""
-    values, lines = dict(HEAVY_DEFAULTS), {}
-    in_section = False
-    for number, line in enumerate(text.splitlines(), 1):
-        if line.startswith('## '):
-            in_section = line.strip() == '## Heavy jobs'
-            continue
-        if not in_section:
-            continue
-        match = KEY_LINE.fullmatch(line.strip())
-        if match:
-            key, value = HEAVY_KEYS[match[1]], float(match[2])
-            if key == 'light_load':
-                if value > 0:
-                    values[key], lines[key] = value, number
-                continue
-            if not SHORT_VALUE.fullmatch(match[2]):
-                continue
-            if key == 'light_slots':
-                if value != int(value):
-                    continue
-                value = int(value)
-            if BOUNDS[key][0] <= value <= BOUNDS[key][1]:
-                values[key], lines[key] = value, number
-    return values, lines
+def heavy_limits(text=None):
+    """Effective values and line numbers, or the legacy view of explicitly supplied host text."""
+    return _heavy_limits(Snapshot(text) if text is not None else None)

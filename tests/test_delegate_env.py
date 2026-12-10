@@ -74,6 +74,23 @@ class EndedLineTest(unittest.TestCase):
             f'## Quota probe\n- Quota probe: on\n- Date: 2026-12-08\n- Agents: codex\n'
             f'- Executable codex: {path}\n- Resolved codex: {target}\n- Resolved digest codex: {digest}\n')
 
+    def test_dispatch_environment_preserves_approved_names_in_settings_state(self):
+        import settings
+
+        host = self.ledger.parent / 'host.md'
+        host.write_text('## Delegate environment\n- codex: SYNTHETIC_FLAG\n')
+        source = {**self.source, 'SYNTHETIC_FLAG': '1', 'UNLISTED_FLAG': '2'}
+        legacy = delegate_env.environment('codex', source=source)
+        self.assertEqual(legacy['SYNTHETIC_FLAG'], '1')
+        self.assertNotIn('UNLISTED_FLAG', legacy)
+        stored, text = settings.build_conversion(host.read_bytes(), settings.datetime.date(2026, 12, 8))
+        host.write_bytes(text)
+        path = self.ledger.parent / 'settings.json'
+        path.write_bytes(stored)
+        path.chmod(0o600)
+        with mock.patch.object(settings, '_TEST_JSON_PATH', True):
+            self.assertEqual(delegate_env.environment('codex', source=source), legacy)
+
     def test_argument_id_reaches_child_and_ended_record(self):
         self.record_program()
         for inherited in (None, DISPATCH):

@@ -101,24 +101,9 @@ AWAY_DEFAULTS = {'Third-party instructions': 'guard', 'Default branch': 'guard'}
 
 
 def user_away():
-    """The user-scope values of the away keys in host.md `## afk`, for the setup preview only.
-
-    A missing section, an unreadable host file or an unknown value reads as not set; `afk.py` stays the reader
-    that enforces them.
-    """
-    try:
-        text = dr.read_data('host.md', 262144).decode('utf-8')
-        start, body, end = host_section(text, 'afk')
-    except (OSError, ValueError, UnicodeError):
-        return {}
-    if start == body == end:
-        return {}
-    found = dict(AWAY_DEFAULTS)
-    for line in text[body:end].splitlines():
-        match = re.fullmatch(r'- ([A-Za-z -]+): (.+)', line)
-        if match and match[1] in AWAY_USER:
-            found[match[1]] = match[2] if match[2] in AWAY_USER[match[1]] else 'not set'
-    return found
+    """The user-scope away choices for the setup preview, never for lease enforcement."""
+    import settings as machine_settings
+    return machine_settings.afk_preview(machine_settings.load(canonical_only=True))
 
 
 def autopilot_preview(cwd, value):
@@ -302,44 +287,23 @@ def priorities(text):
 
 
 def config():
-    if os.environ.get('FNL_PROGRESS', '').lower() == 'off':
-        return None
-    try:
-        text = dr.read_data('host.md', 262144).decode('utf-8')
-        _, body, end = host_section(text)
-        values = {}
-        for line in text[body:end].splitlines():
-            if not line.strip():
-                continue
-            match = re.fullmatch(r'(?:- )?(Project progress|Task file|Ledger project): (.+)', line)
-            if not match or match[1] in values:
-                return None
-            values[match[1]] = match[2]
-        if values.get('Project progress', 'on') != 'on':
-            return None
-        # Global Task file / Ledger project lines left from before 0.2.5 keep the section valid but are never read.
-        return {key: value for key, value in values.items() if key == 'Project progress'}
-    except (OSError, ValueError, UnicodeError):
-        return None
+    from settings import project_progress
+    return project_progress()
 
 
 def enabled():
     return config() is not None
 
 
-def configure(choice, yes=False, dry_run=False):
+def configure(choice, yes=False, dry_run=False, token=None):
     """Write only the preference in our canonical host section, with the snapshot writer's lock."""
     if choice not in ('on', 'off') or (not yes and not dry_run):
         raise ValueError('confirmation required')
     section = '## Project progress\n\n- Project progress: ' + choice + '\n\n'
-    if dry_run:
-        return section
-    with dr.root_folder(create=True) as folder:
-        fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        try:
-            text = dr.read_file(folder, 'host.md', 262144).decode('utf-8')
-        except FileNotFoundError:
-            text = ''
+    from settings_writer import simple_feature
+
+    def legacy(raw):
+        text = raw.decode()
         start, body, end = host_section(text)
         newline = '\r\n' if '\r\n' in text else '\n'
         content = text[body:end]
@@ -356,11 +320,10 @@ def configure(choice, yes=False, dry_run=False):
             else:
                 content = newline + replacement + newline + content
             text = text[:body] + content + text[end:]
-        raw = text.encode('utf-8')
-        if len(raw) > 262144:
-            raise ValueError('host cap')
-        dr.atomic_write(folder, 'host.md', raw)
-    return section
+        return text.encode(), section
+
+    return simple_feature("project_progress", lambda old: {**old, "enabled": choice == "on"}, legacy,
+                          dry_run=dry_run, token=token, approvals=["project_progress.enabled"])
 
 
 class ProgressTimeout(Exception):
@@ -1211,6 +1174,7 @@ def main(argv=None):
                                                   'decision-matrix'))
     parser.add_argument('--reset', action='store_true')
     parser.add_argument('--yes', action='store_true')
+    parser.add_argument('--token')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--expect')
     args = parser.parse_args(argv)
@@ -1250,17 +1214,18 @@ def main(argv=None):
             print('Project label saved.')
             exclude_note()
             return 0
-        result = configure(args.choice, args.yes, args.dry_run)
+        result = configure(args.choice, args.yes, args.dry_run, args.token)
         print(result if args.dry_run else 'Project progress preference saved.')
         return 0
     except store.SettingsNeedSetup:
         print('Project settings need setup again; no setting changed. Run project_progress.py settings --reset to '
               'discard every project setting, then set them again.', file=sys.stderr)
         return 1
-    except (OSError, ValueError, UnicodeError):
+    except (OSError, ValueError, UnicodeError) as error:
+        from settings_writer import diagnostic
         message = ('Project settings refused; no setting changed.' if args.choice == 'settings'
                    else 'Project progress setup refused; no preference saved.')
-        print(message, file=sys.stderr)
+        print((diagnostic(error) if args.choice in ("on", "off") else None) or message, file=sys.stderr)
         return 1
 
 

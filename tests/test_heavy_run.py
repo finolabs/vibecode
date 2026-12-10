@@ -52,6 +52,14 @@ class HeavyRunBase(unittest.TestCase):
         classify.start()
         self.addCleanup(classify.stop)
 
+    def test_limits_from_settings_keep_legacy_unit_test_defaults(self):
+        from tests.settings_e2a_fixture import stored_settings
+        (self.root / "host.md").write_text("## Heavy jobs\n- Load limit: 20\n- Unit test memory minimum GB: 1\n")
+        with stored_settings(self.root, heavy_jobs={"limits": {"load": 31.5, "wait_minutes": 12}}):
+            actual = heavy.limits()
+            self.assertEqual((actual["load"], actual["wait_minutes"]), (31.5, 12.0))
+            self.assertEqual(actual["unit_test_memory_gb"], 0.5)
+
     def run_cli(self, *argv, poll='0.02'):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):

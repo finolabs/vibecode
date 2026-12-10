@@ -72,6 +72,24 @@ class UpgradeStateTest(unittest.TestCase):
         self.assertEqual(self.state('afk', '## Autopilot\n- Merge: no\n'), us.OPEN)
         self.assertEqual(self.state('afk-decisions', '## Autopilot\n- Excerpts leave the machine: no\n'), us.OPEN)
 
+    def test_settings_file_step_tracks_conversion_even_when_one_file_is_lost(self):
+        from settings_writer import transact
+
+        self.assertEqual(self.state('settings-file'), us.NOT_APPLICABLE)
+        self.assertEqual(self.state('settings-file', '# Personal instructions\n'), us.NOT_APPLICABLE)
+        self.host.write_bytes(b'\xff')
+        self.assertEqual(self.state('settings-file'), us.UNKNOWN)
+        self.assertEqual(self.state('settings-file', '## Routing\non\n'), us.OPEN)
+        preview = transact('convert')
+        transact('convert', token=preview.token)
+        self.assertEqual(self.state('settings-file'), us.DONE)
+        marker = self.host.read_bytes()
+        self.host.unlink()
+        self.assertEqual(self.state('settings-file'), us.DONE)
+        self.host.write_bytes(marker)
+        (self.host.parent / 'settings.json').unlink()
+        self.assertEqual(self.state('settings-file'), us.DONE)
+
     def test_roles_retired_is_done_without_agent_roles_or_with_a_valid_matrix(self):
         matrix = '## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: host\n- codex: levels 1-5; roles code-review\n'
         self.assertEqual(self.state('roles-retired'), us.DONE)
@@ -100,6 +118,21 @@ class UpgradeStateTest(unittest.TestCase):
         # Never set up: nothing to move. A fenced example is not a section.
         self.assertEqual(self.state('afk-section', '## Routing\non\n'), us.NOT_APPLICABLE)
         self.assertEqual(self.state('afk-section', '## afk\n- Merge: no\n```\n## Autopilot\n```\n'), us.DONE)
+
+    def test_afk_upgrade_steps_keep_their_answers_in_settings_state(self):
+        import settings
+
+        self.host.write_text('## afk\n- Excerpts leave the machine: no\n')
+        steps = ('afk', 'afk-decisions', 'afk-section')
+        legacy = tuple(self.state(step) for step in steps)
+        self.assertEqual(legacy, (us.DONE,) * 3)
+        stored, text = settings.build_conversion(self.host.read_bytes(), settings.datetime.date(2026, 12, 8))
+        self.host.write_bytes(text)
+        path = self.host.parent / 'settings.json'
+        path.write_bytes(stored)
+        path.chmod(0o600)
+        with mock.patch.object(settings, '_TEST_JSON_PATH', True):
+            self.assertEqual(tuple(self.state(step) for step in steps), legacy)
 
     def test_several_states_combine(self):
         self.host.write_text('## Project settings\n')

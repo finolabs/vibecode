@@ -57,6 +57,16 @@ class SandboxSetupTest(SandboxFixture):
 
     # Preview, apply, remove
 
+    def test_converted_removal_preview_omits_other_machine_settings(self):
+        machine = self.root / 'settings.json'
+        machine.write_text('{"schema":1,"converted":"2026-11-01","reach":{"codex":{"claude":"private-content"}}}')
+        machine.chmod(0o600)
+        old = machine.read_bytes()
+        shown, _ = self.preview('--remove')
+        self.assertNotIn('private-content', shown)
+        self.assertNotIn('"reach"', shown)
+        self.assertEqual(machine.read_bytes(), old)
+
     def test_a_preview_shows_the_section_and_the_policy_and_writes_neither(self):
         desktop, hidden = self.agybird / 'desktop.mjs', self.base / 'private'
         out, _ = self.preview('--on', '--network', 'pypi.org', '--extra-writable', str(self.base / 'build'),

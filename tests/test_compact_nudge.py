@@ -43,6 +43,12 @@ class ConfiguredBands:
                           "```\nNudge bands: 60 77\n```\nNudge bands: 70 88\n")
         self.check_bands(70, 88)
 
+    def test_custom_bands_from_settings(self):
+        from tests.settings_e2a_fixture import stored_settings
+        root = self.home / ".finolabs/vibecode"
+        with stored_settings(root, compaction_stop={"enabled": False, "nudge_bands": [70, 88]}):
+            self.check_bands(70, 88)
+
     def test_an_override_or_a_symlink_cannot_supply_the_bands(self):
         config = self.home / ".finolabs/vibecode/host.md"
         config.parent.mkdir(parents=True)

@@ -238,6 +238,22 @@ class SharedSandboxTest(SandboxFixture):
 
     # 2. On
 
+    def test_sandbox_settings_state_preserves_the_parsed_policy(self):
+        import settings
+
+        self.config('- Network: api.github.com, example.com\n')
+        host = self.root / 'host.md'
+        legacy = sp.configuration()
+        self.assertEqual(legacy['srt'], self.srt)
+        self.assertEqual(legacy['hosts'], ['api.github.com', 'example.com'])
+        stored, text = settings.build_conversion(host.read_bytes(), settings.datetime.date(2026, 12, 8))
+        host.write_bytes(text)
+        path = self.root / 'settings.json'
+        path.write_bytes(stored)
+        path.chmod(0o600)
+        with mock.patch.object(settings, '_TEST_JSON_PATH', True):
+            self.assertEqual(sp.configuration(), legacy)
+
     def test_on_wraps_the_original_argv_and_removes_the_policy(self):
         self.config()
         self.assertEqual(self.run_wrapper(*self.codex()), (3, ''))

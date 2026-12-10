@@ -145,7 +145,8 @@ class SnapshotConsentTest(unittest.TestCase):
         self.assertEqual(self.host.read_bytes(), before)
         self.assertEqual(ap.main(['on', '--dry-run']), 0)
         self.assertEqual(self.host.read_bytes(), before)
-        self.assertEqual(ap.main(['on', '--yes']), 0)
+        token = ap.configure('on', dry_run=True).split('Token: ')[1]
+        self.assertEqual(ap.main(['on', '--yes', '--token', token]), 0)
         self.assertTrue(ap.enabled())
         self.assertTrue(self.host.read_bytes().startswith(before))
         self.assertEqual(self.host.stat().st_mode & 0o777, 0o600)
@@ -160,10 +161,19 @@ class SnapshotConsentTest(unittest.TestCase):
                 self.assertFalse(ap.enabled())
                 ap.main([])
             probe.assert_called_once()
-        self.assertEqual(ap.main(['off', '--yes']), 0)
+        token = ap.configure('off', dry_run=True).split('Token: ')[1]
+        self.assertEqual(ap.main(['off', '--yes', '--token', token]), 0)
         self.assertFalse(ap.enabled())
         self.assertEqual(self.host.read_text().count('## Agent snapshot'), 1)
         self.assertIn('- Snapshot: off', self.host.read_text())
+
+    def test_snapshot_opt_in_from_settings(self):
+        from tests.settings_e2a_fixture import stored_settings
+        self.host.write_text("## Agent snapshot\n- Snapshot: off\n")
+        with stored_settings(self.root, agent_snapshot={"enabled": True}):
+            self.assertTrue(ap.enabled())
+            with mock.patch.dict(os.environ, {"FNL_AGENT_SNAPSHOT": "off"}):
+                self.assertFalse(ap.enabled())
 
     def test_unsafe_ambiguous_redirected_or_unresolved_consent_is_off(self):
         for body in ('```md\n## Agent snapshot\n- Snapshot: on\n```\n',
