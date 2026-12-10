@@ -411,8 +411,8 @@ def main(argv=None):
         return 0
     except Refusal as error:
         print('Shared sandbox setup refused: ' + str(error), file=sys.stderr)
-    except (OSError, ValueError, TypeError, KeyError, RecursionError):
-        print('Shared sandbox setup refused: unsafe, unreadable or invalid file or plan', file=sys.stderr)
+    except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
+        print(writer.diagnostic(error) or 'Shared sandbox setup refused: unsafe, unreadable or invalid file or plan', file=sys.stderr)
     return 1
 
 

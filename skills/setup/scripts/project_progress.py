@@ -1210,10 +1210,11 @@ def main(argv=None):
         print('Project settings need setup again; no setting changed. Run project_progress.py settings --reset to '
               'discard every project setting, then set them again.', file=sys.stderr)
         return 1
-    except (OSError, ValueError, UnicodeError):
+    except (OSError, ValueError, UnicodeError) as error:
+        from settings_writer import diagnostic
         message = ('Project settings refused; no setting changed.' if args.choice == 'settings'
                    else 'Project progress setup refused; no preference saved.')
-        print(message, file=sys.stderr)
+        print((diagnostic(error) if args.choice in ("on", "off") else None) or message, file=sys.stderr)
         return 1
 
 

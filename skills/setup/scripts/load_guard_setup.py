@@ -91,8 +91,9 @@ def main():
         if args.yes:
             print('Load guard on.' if args.on else 'Load guard preference removed.')
         return 0
-    except (OSError, ValueError, common.Refusal):
-        print('Load guard setup refused.', file=sys.stderr)
+    except (OSError, ValueError, common.Refusal) as error:
+        from settings_writer import diagnostic
+        print(diagnostic(error) or 'Load guard setup refused.', file=sys.stderr)
         return 1
 
 

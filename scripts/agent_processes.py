@@ -251,8 +251,9 @@ def main(argv=None):
             result = configure(args.choice, args.yes, args.dry_run, args.token)
             print(result if args.dry_run else 'Agent snapshot preference saved; no command was run.')
             return 0
-        except (OSError, ValueError, UnicodeError):
-            print('Agent snapshot setup refused; no preference saved.', file=sys.stderr)
+        except (OSError, ValueError, UnicodeError) as error:
+            from settings_writer import diagnostic
+            print(diagnostic(error) or 'Agent snapshot setup refused; no preference saved.', file=sys.stderr)
             return 1
     result = snapshot() if metrics_enabled() and enabled() else empty('snapshot off')
     print(json.dumps(result, separators=(',', ':')))

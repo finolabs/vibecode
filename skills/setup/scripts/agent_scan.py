@@ -303,8 +303,9 @@ def main():
                 print("Preview only; confirm models and a clear yes before writing.")
     except SystemExit:
         pass
-    except (OSError, UnicodeError, ValueError):
-        print("Scan unavailable or unsafe path; nothing written.")
+    except (OSError, UnicodeError, ValueError) as error:
+        from settings_writer import diagnostic
+        print(diagnostic(error) or "Scan unavailable or unsafe path; nothing written.")
     return 0
 
 

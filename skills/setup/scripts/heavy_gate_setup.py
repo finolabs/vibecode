@@ -355,8 +355,8 @@ def main():
         return 0
     except Refusal as error:
         print('Heavy-job gate setup refused: ' + str(error), file=sys.stderr)
-    except (OSError, ValueError, TypeError, KeyError, UnicodeError, OverflowError, RecursionError):
-        print('Heavy-job gate setup refused: unsafe, unreadable or invalid file or plan', file=sys.stderr)
+    except (OSError, ValueError, TypeError, KeyError, UnicodeError, OverflowError, RecursionError) as error:
+        print(writer.diagnostic(error) or 'Heavy-job gate setup refused: unsafe, unreadable or invalid file or plan', file=sys.stderr)
     return 1
 
 

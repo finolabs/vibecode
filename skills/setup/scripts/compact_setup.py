@@ -732,8 +732,8 @@ def main():
         return 0
     except Refusal as error:
         print("Compaction setup refused: " + str(error), file=sys.stderr)
-    except (OSError, ValueError, TypeError, KeyError, UnicodeError, OverflowError, RecursionError):
-        print("Compaction setup refused: unsafe, unreadable or invalid file or plan", file=sys.stderr)
+    except (OSError, ValueError, TypeError, KeyError, UnicodeError, OverflowError, RecursionError) as error:
+        print(writer.diagnostic(error) or "Compaction setup refused: unsafe, unreadable or invalid file or plan", file=sys.stderr)
     return 1
 
 
