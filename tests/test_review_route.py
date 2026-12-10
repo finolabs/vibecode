@@ -1456,13 +1456,21 @@ class RoundCapTest(unittest.TestCase):
                 with self.subTest(configured=configured, scope=scope), contextlib.redirect_stdout(io.StringIO()) as out:
                     dr.write_data("host.md", (host() + configured).encode())
                     self.assertEqual(route.main(self.args + scope), code)
-                    self.assertEqual(out.getvalue().splitlines(), [line])
+                    # The round cap adds one advisory line naming the proportion check; a route is unchanged.
+                    self.assertEqual(out.getvalue().splitlines(), [line] + ([route.PROPORTION_LINE] if code == 1 else []))
             # The cap answers before the base is looked at.
             dr.write_data("host.md", (host() + CAP_2).encode())
             bare = [word for index, word in enumerate(self.args) if "--base" not in self.args[max(index - 1, 0):index + 1]]
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(route.main(bare), 1)
-            self.assertEqual(out.getvalue(), "round cap: 2/2 checkpoint=docs:3\n")
+            self.assertEqual(out.getvalue(), "round cap: 2/2 checkpoint=docs:3\n" + route.PROPORTION_LINE + "\n")
+
+    def test_proportion_line_names_the_goal_check_and_prints_only_on_the_two_refusals(self):
+        self.assertIn("/advisor goal", route.PROPORTION_LINE)
+        self.assertIn("proportion", route.PROPORTION_LINE)
+        self.assertEqual(len(route.PROPORTION_LINE.splitlines()), 1)
+        source = (ROOT / "scripts/review_route.py").read_text()
+        self.assertEqual(source.count("print(PROPORTION_LINE)"), 1)
 
     def test_round_cap_refuses_to_route_with_a_full_comment_page(self):
         dr.write_data("host.md", host().encode())
@@ -1761,7 +1769,14 @@ class RoutingStopTest(unittest.TestCase):
                 mock.patch.object(route.review_pr, "writer_check", return_value=lambda who: True), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             code = route.main(["--base", HEAD, "--kind", kinds, "--pr", "7", "--repo", "owner/demo", *extra])
-        return code, out.getvalue().splitlines()
+        lines = out.getvalue().splitlines()
+        # A stop or the round cap ends with exactly one advisory line naming the proportion check (advisor-goal-and-verify
+        # I.5); a route prints none. The callers compare the rest unchanged.
+        if code == 1:
+            self.assertEqual(lines[-1], route.PROPORTION_LINE)
+            lines = lines[:-1]
+        self.assertNotIn(route.PROPORTION_LINE, lines)
+        return code, lines
 
     STALLED = [marker(101, HEAD, count=2), marker(102, HEAD, count=2),
                marker(201, HEAD, kind="security", count=1), marker(202, HEAD, kind="security", count=1)]
