@@ -914,6 +914,13 @@ class ProgressTest(unittest.TestCase):
         self.assertEqual(self.pp.label_ids('003 T1-T99')[1], set())
         self.assertEqual(self.pp.label_ids('003 T1 T12')[1], {1, 12})
 
+    def test_project_progress_opt_in_from_settings(self):
+        from tests.settings_e2a_fixture import stored_settings
+        with stored_settings(self.data, project_progress={"enabled": False}):
+            self.assertIsNone(self.pp.config())  # The stale legacy opt-in is ignored.
+        with stored_settings(self.data, project_progress={"enabled": True}):
+            self.assertEqual(self.pp.config(), {})
+
     def test_configured_feature_and_project_alias(self):
         path = self.repo / 'custom/007-private/tasks.md'
         path.parent.mkdir(parents=True)

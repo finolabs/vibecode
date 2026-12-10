@@ -74,11 +74,9 @@ def read_host():
 
 
 def declined():
-    """Declined features from the canonical host config; an unreadable section means none."""
-    try:
-        return parse(read_host()) or []
-    except (OSError, ValueError, UnicodeError):
-        return []
+    """Declined features from the machine settings; an unreadable section means none."""
+    from settings import setup_features
+    return setup_features()
 
 
 def render(features):

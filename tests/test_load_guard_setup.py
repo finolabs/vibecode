@@ -51,6 +51,15 @@ class LoadGuardSetupTest(unittest.TestCase):
         self.assertEqual([backup.read_bytes() for backup in backups], [before, enabled])
         self.assertTrue(all(backup.stat().st_mode & 0o777 == 0o600 for backup in backups))
 
+    def test_load_guard_configuration_from_settings(self):
+        from tests.settings_e2a_fixture import stored_settings
+        from load_guard_config import configuration, reading
+        from unittest import mock
+        with mock.patch.dict(os.environ, {}, clear=True), stored_settings(
+                self.host.parent, heavy_jobs={"load_guard": {"enabled": True, "limit": 33.5, "minutes": 2.5}}):
+            self.assertEqual(configuration(), (33.5, 150.0))
+            self.assertEqual(reading(), ((33.5, 150.0), None))
+
     def test_adds_missing_section_only_on_confirmed_enable(self):
         self.assertEqual(self.setup('--on', '--dry-run').returncode, 0)
         self.assertEqual(self.setup('--remove', '--yes').returncode, 0)

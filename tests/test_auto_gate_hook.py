@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 HOOK = ROOT / "scripts/auto_gate_hook.py"
 # Run the shipped script under -I, replacing only the account lookup. No production
-# state-path override exists; settings are resolved by the shipped mode.py.
+# state-path override exists; settings are resolved by the shipped settings.py.
 BOOT = '''import pwd, runpy, sys
 from types import SimpleNamespace
 account_home = sys.argv.pop(1)
@@ -172,6 +172,36 @@ class AutoGateHookTest(unittest.TestCase):
                 self.env.update(env)
                 self.assertEqual(self.run_hook(), "")
                 self.assertFalse(self.folder.exists())
+
+    def test_auto_gate_uses_one_legacy_snapshot_during_an_interleaved_write(self):
+        before = "## Delegation mode\nmanual\n## Auto gate\non\n"
+        after = "## Delegation mode\nauto\n## Auto gate\noff\n"
+        self.config.write_text(before)
+        setup = self.setup + f"""
+import settings
+from pathlib import Path
+real_load = settings.load
+real_delegation = settings.delegation
+reads = []
+
+def load(*args, **kwargs):
+    reads.append(None)
+    if len(reads) != 1:
+        print("auto gate loaded a second snapshot", file=sys.stderr)
+    return real_load(*args, **kwargs)
+
+def delegation(*args, **kwargs):
+    answer = real_delegation(*args, **kwargs)
+    if kwargs.get("keys") == ("auto_gate",):
+        Path({str(self.config)!r}).write_text({after!r})
+    return answer
+
+settings.load = load
+settings.delegation = delegation
+"""
+        self.assertEqual(self.run_hook(setup=setup), "")
+        self.assertEqual(self.config.read_text(), after)
+        self.assertFalse(self.folder.exists())
 
     def test_unsafe_canonical_config_allows_without_state(self):
         # Give the dispatch a readable, matrix-free routing input. The hook and
