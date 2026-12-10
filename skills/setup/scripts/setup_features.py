@@ -52,7 +52,7 @@ def parse(text):
     end = headings[index + 1][0] if index + 1 < len(headings) else len(text)
     body = text[headings[index][0]:end].splitlines()[1:]
     lines = [line.rstrip() for line in body if line.strip()]
-    if len(lines) > 10:
+    if len(lines) > len(FEATURES):
         return None
     found = []
     for line in lines:

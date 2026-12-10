@@ -7,7 +7,8 @@ Every question follows [interview.md](../interview.md): native question tool, ne
 What it does, said first in plain words: it saves and reports two settings of this repository, `deferred-tests` and `hosted-ci`, that deferred testing reads (design in the plugin's `docs/specs/review-scope.md` part I). Deferred testing moves tests from each task to test points: before a unit's pull request is marked ready, and once over the whole suite on a release branch.
 Until those test points ship (`heavy_run.py batch` and the merge check's receipt at the head), saving a value changes no verification step: tasks and stories keep the checkpoint tests that `verify` requires, whatever the value (advisory, agent judgment). Say this before each question.
 
-Before asking, run `python3 -I <this skill folder>/scripts/project_progress.py settings --show release` from inside the repository and say the current values and their sources (`repository`, `default`, `unapproved` or `unreadable`). Unapproved or unreadable settings read as off for both keys; a broken file is fixed through the reset in [project-settings.md](../project-settings.md) first.
+Before asking, run `python3 -I <this skill folder>/scripts/project_progress.py settings --show release` from inside the repository and say the current values and their sources (`repository`, `default`, `unapproved` or `unreadable`). Unapproved or unreadable settings read as off for both keys.
+With either source `unapproved` or `unreadable`, ask neither question below: resolve that state first through the reset in [project-settings.md](../project-settings.md), then run `--show release` again. Any first write starts a new approved file, in which an absent `deferred-tests` reads on: so ask the deferred-tests question first, and name the resulting deferred-tests value in the hosted CI preview.
 
 ## Deferred tests
 

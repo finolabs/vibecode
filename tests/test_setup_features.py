@@ -87,6 +87,21 @@ class SetupFeaturesTest(unittest.TestCase):
         self.assertNotIn("Setup features", self.host.read_text())
         self.assertEqual(self.run_cli("show")[1].strip(), "declined: none")
 
+    def test_every_feature_can_be_declined_read_and_cleared(self):
+        # PR 553 code round 1, B1: `release` is the eleventh feature; both legacy readers must accept every one.
+        for name in sf.FEATURES:
+            self.assertEqual(self.save("decline", name)[0], 0, name)
+        self.assertEqual(sf.declined(), list(sf.FEATURES))
+        self.assertEqual(self.run_cli("show")[1].strip(), "declined: " + ", ".join(sf.FEATURES))
+        settings_spec = importlib.util.spec_from_file_location("settings_for_declines", ROOT / "scripts/settings.py")
+        settings = importlib.util.module_from_spec(settings_spec)
+        settings_spec.loader.exec_module(settings)
+        self.assertEqual(settings._legacy_setup_features(self.host.read_text()), list(sf.FEATURES))
+        self.assertEqual(self.save("clear", "release")[0], 0)
+        self.assertEqual(sf.declined(), [name for name in sf.FEATURES if name != "release"])
+        self.assertEqual(self.save("decline", "release")[0], 0)
+        self.assertIn("- release: declined", self.host.read_text())
+
     def test_companions_decline_is_distinct_and_closed(self):
         self.assertEqual(set(sf.FEATURES),
                          {"delegation", "roles", "quota", "afk", "metrics", "compaction", "companions", "project",

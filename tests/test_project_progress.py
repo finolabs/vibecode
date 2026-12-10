@@ -204,6 +204,18 @@ class ProgressTest(unittest.TestCase):
         self.assertEqual(self.pp.store.release_settings(None),
                          {'deferred-tests': ('off', 'unreadable'), 'hosted-ci': ('off', 'unreadable')})
 
+    def test_first_write_over_an_unapproved_file_reads_deferred_tests_on(self):
+        # PR 553 code round 1, B3: an unapproved file is never carried forward, so a first write (here hosted CI)
+        # starts a new approved file in which the absent `deferred-tests` reads on. Setup resolves the unapproved
+        # state and asks the deferred-tests question first; this pins the transition it previews.
+        self.settings_file().parent.mkdir(parents=True, mode=0o700)
+        self.settings_file().write_text(json.dumps({'version': 1, 'deferred-tests': 'off'}))
+        os.chmod(self.settings_file(), 0o600)
+        self.assertEqual(self.show_release(), 'deferred-tests: off (unapproved)\nhosted-ci: off (unapproved)\n')
+        self.assertTrue(self.pp.set_setting(self.repo, 'hosted-ci', 'on'))
+        self.assertEqual(self.stored(), {'version': 1, 'hosted-ci': 'on'})
+        self.assertEqual(self.show_release(), 'deferred-tests: on (default)\nhosted-ci: on (repository)\n')
+
     def test_show_release_takes_no_other_option(self):
         import io
         for extra in (['--yes'], ['--dry-run'], ['--set', 'hosted-ci=on'], ['--clear', 'hosted-ci'],
