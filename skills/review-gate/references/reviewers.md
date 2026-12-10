@@ -41,7 +41,7 @@ Build the packet with `review_route.build_packet(checkout, base, head, criteria,
 - the exact binding: base and head SHAs or the commit range, and a fixed worktree when other writers are active;
 - known consumers of the changed code, as a starting list the reviewer extends;
 - tests and configuration run, with their results and limits;
-- the requested coverage (correctness, security, performance) and the report format: each finding with file, line, severity and a concrete failure scenario.
+- the requested coverage (correctness, security, performance) and the report format: each finding with file, line, severity and a concrete failure scenario, plus the round structure `post_review.py` checks ([routing-and-posting.md](routing-and-posting.md) "Post").
 
 ## Criteria trace
 

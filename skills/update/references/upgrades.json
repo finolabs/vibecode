@@ -853,6 +853,16 @@
           "id": "0.4.0/review-kind-required",
           "kind": "info",
           "text": "ledger.py start --kind review now needs --review-kind (code, security, docs, ui or both); it defaulted to code. Update your scripts or briefs that start a review without it; they exit non-zero."
+        },
+        {
+          "id": "0.4.0/review-reconcile",
+          "kind": "info",
+          "text": "Open pull requests with an older REWORK (no blocking count line) need an owner comment <!-- fnl-review-reconcile source=<id> blocking=<n> --> listing B1..Bn before a later review posts or counts."
+        },
+        {
+          "id": "0.4.0/rework-limit-default",
+          "kind": "info",
+          "text": "Rework limit now defaults to 4 (was 2); a recorded value is unchanged. A stalled review now stops with a checkpoint: continue with --owner-scope and --checkpoint <kind>:<id>."
         }
       ]
     }

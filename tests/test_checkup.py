@@ -325,7 +325,7 @@ class CheckupTest(unittest.TestCase):
             "Unit test memory minimum GB": {"value": 0.5, "source": "built-in default"},
             "Unit test memory ceiling GB": {"value": 2, "source": "built-in default"},
             "Wait cap minutes": {"value": 40, "source": "built-in default"},
-            "Rework limit": {"value": 2, "source": "built-in default"},
+            "Rework limit": {"value": 4, "source": "built-in default"},
             "Fix-now cap": {"value": 5, "source": "built-in default"},
             "Parallel limit": {"value": 3, "source": "built-in default"},
             "Load guard": {"value": "off", "source": "built-in default"},
