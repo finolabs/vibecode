@@ -6,7 +6,7 @@ Typed by the user only.
 
 **When to use it.** The first time on a machine or in a repository, to turn on one feature, to check what is set up, or to change Delegation mode.
 
-**Type:** Claude Code `/finolabs-vibecode:setup` or `/setup`; Codex `$setup`; Antigravity `/setup`. Arguments: `[afk | auto-merge | companions | compaction | delegation | metrics | project | quota | roles | verify | instructions | doctor | scan | mode [args]]`.
+**Type:** Claude Code `/finolabs-vibecode:setup` or `/setup`; Codex `$setup`; Antigravity `/setup`. Arguments: `[afk | auto-merge | companions | compaction | delegation | metrics | project | quota | release | roles | verify | instructions | doctor | scan | mode [args]]`.
 
 ## Tips
 
@@ -16,6 +16,7 @@ Typed by the user only.
 - Configuration is local by default. Plugin and agent settings go in the data root or untracked local files. Use a tracked file only when you name it.
 - `/setup <feature>` opens one feature, for example `afk`, `verify` or `metrics`. The older `/setup add <feature>` and `/setup check` were removed in 0.3.5 with no alias: `/setup add <x>` answers in one line that the syntax is now `/setup <x>`, and the read-only check is `/setup doctor`.
 - `/setup auto-merge` lets pull requests merge without asking you once `merge_check.py --auto-merge` passes with independent reviews and passing hosted checks, for your account or one repository (the repository's answer wins there). Both start off.
+- `/setup release` sets how a repository tests: by default tasks run only lints and a diff read, and tests run once at a unit's ready point and once on a release branch, each in one `heavy_run.py batch`; it can switch back to per-task tests, and turn on hosted CI as the runner where a workflow exists (off by default).
 - With the auto gate on (Claude Code), the hook can also deny the first Bash call in a repository that starts a branch or worktree, read lexically, once its Bash matcher ships; until a shared fix of how hooks are launched lands, it reads only the file tools.
 - A plain sentence such as "install everything" never answers a consent question; each grant keeps its own question.
 - `/setup delegation` asks which helpers to use as one multiple-choice question built from the scan, then one picker per role. With no matrix set, `/setup roles` and `/setup delegation` first offer a recommended assignment: reviews on the strongest family other than the coordinator's, planning on the strongest planning model, levels 1-5 for each present family. Yes shows the preview and the usual save question, whose own yes writes it; no asks each role. It needs a current scan (`/setup scan` when the list is stale). Both ask which types of work (frontend, design, video, three-d, image-generation, transcription) go to which helper first, Quick mode included; an extra install such as `claudealt` may take them.
