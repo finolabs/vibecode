@@ -264,13 +264,11 @@ def review_pick(args, family, runner, text, source, repo=None):
     """Resolve the requested review first, then rank the install for its effective kind, every step on the one
     resolver source the standalone router reads (`text`, `source`)."""
     import decision_matrix as dm
-    import quota_probe
     import review_route
     import route_pick
     requested = args.review_kind
     kinds = ("code", "security") if requested == "both" else (requested,)
-    lines = route_pick.quota_lines()
-    configured = quota_probe.configured_labels()
+    lines, configured = route_pick.routing_evidence(text)
     authors = args.author
     # --author-model ranks the author family whose model id it is; another author family's rank stays unknown.
     ranks = {author: (rank, True) for author in authors
@@ -344,8 +342,9 @@ def pick_fields(args):
             query.update(kind=result.kind, review_kind=args.review_kind)
         else:
             authors = author if len(args.author) == 1 else args.author or None
+            lines, configured = route_pick.routing_evidence(text)
             result = route_pick.pick(text, args.work_type, args.level, author=authors,
-                                     quota_lines=route_pick.quota_lines(), dispatcher=args.coordinator, kind=kind,
+                                     quota_lines=lines, configured=configured, dispatcher=args.coordinator, kind=kind,
                                      retry=bool(args.retry), author_model=args.author_model,
                                      shape=args.shape if kind == "implement" else None, source=source,
                                      open_runs=dm.ledger_counts, repo=repo)
