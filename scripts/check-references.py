@@ -227,7 +227,7 @@ def check_flag(options, sub, flag, value, where, problems, extra=()):
         problems.append(f"{where}: ledger.py {sub} takes no option --{flag}")
         return
     choices = options[sub][flag] if sub else merged[flag]
-    if value and choices and value not in choices:
+    if value and choices and value not in {str(c) for c in choices}:
         problems.append(f"{where}: --{flag} {value} is not one of {sorted(choices)}")
 
 
