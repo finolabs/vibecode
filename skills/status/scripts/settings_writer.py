@@ -397,6 +397,34 @@ def transact(operation, *, token=None, approvals=(), root=None, **kwargs):
     return plan
 
 
+def rollback_answers(document):
+    """Render the machine's effective answers, including defaults for absent areas."""
+    snap = stored(document)
+    policy = settings.sandbox(snap, environment=False)
+    if policy:
+        policy = {**policy, "srt": str(policy["srt"])}
+    away = settings.afk(snap) if snap.state("afk") == "settings" else "afk setup is missing"
+    return {
+        "delegation": settings.delegation_canonical(snap),
+        "agents": {"coordinator": settings.coordinator(snap), "inventory": settings.agents(snap, inventory=True)},
+        "reach": {family: sorted(settings.reach(snap, family)[1]) for family in settings.FAMILIES},
+        "delegate_environment": {family: settings.delegate_environment(family, snap) for family in settings.FAMILIES},
+        "review_posting": settings.review_posting(snap),
+        "reviews": {"rework_limit": settings.rework_limit(snap), "fix_now_cap": settings.fix_now_cap(snap),
+                    "auto_merge": settings.auto_merge(snap), "same_family_security_fallback": settings.security_fallback(snap)},
+        "quota_probe": {"inventory": settings.quota_probe(snap, inventory=True), "executable": settings.quota_probe(snap),
+                        "weekly_floors": settings.weekly_floors(snap, environment=False)},
+        "heavy_jobs": {"limits": settings.heavy_limits(snap)[0], "gate": settings.heavy_gate(snap),
+                       "load_guard": settings.load_guard(snap)},
+        "sandbox": policy, "afk": away,
+        "agent_snapshot": {view: settings.agent_snapshot(view, snap) for view in ("dashboard", "pause")},
+        "project_progress": settings.project_progress(snap) is not None,
+        "compaction_stop": {"limit_bytes": settings.compaction_stop(snap), "nudge_bands": settings.nudge_bands(snap)},
+        "setup_features": settings.setup_features(snap),
+        "instruction_check": settings.instruction_check(snap),
+    }
+
+
 def display(plan, approvals):
     for key in plan.consent:
         print(f"{key}: off -> on" + (f" from {plan.target}" if plan.target else ""))
@@ -405,7 +433,11 @@ def display(plan, approvals):
                                            (plan.host or b"").decode().splitlines(True),
                                            fromfile="host.md", tofile="proposed host.md")), end="")
     if plan.operation == "rollback":
-        print("Current settings:", encode(plan.before).decode(), sep="\n")
+        current, restored = rollback_answers(plan.before), rollback_answers(plan.after)
+        print("Effective machine settings by area:")
+        for area in settings.AREAS:
+            print(area + ": " + json.dumps(current[area], ensure_ascii=False)
+                  + " -> " + json.dumps(restored[area], ensure_ascii=False))
     shown = copy.deepcopy(plan.after)
     if plan.refresh and "quota_probe" in shown and plan.file is not None:
         shown["quota_probe"]["changed"] = "set at apply"

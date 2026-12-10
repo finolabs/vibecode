@@ -125,6 +125,26 @@ class SettingsTransactions(E2aRoot):
         for path in self.backups('settings.json') + self.backups('host.md'):
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
+    def test_rollback_preview_starts_with_revived_consents_and_shows_defaults_for_every_area(self):
+        self.save('convert')
+        self.save('set', area='reviews', value={})
+        for target in (self.backups('settings.json')[-1].name, 'host'):
+            with self.subTest(target=target):
+                preview = self.plan('rollback', target=target)
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    writer.display(preview, [])
+                lines = output.getvalue().splitlines()
+                self.assertTrue(lines[0].startswith('reviews.auto_merge: off -> on from '))
+                self.assertNotIn('Token: ', output.getvalue())
+                for area in writer.settings.AREAS:
+                    self.assertTrue(any(line.startswith(area + ': ') and ' -> ' in line for line in lines), area)
+                reviews = next(line for line in lines if line.startswith('reviews: '))
+                old, new = map(json.loads, reviews.removeprefix('reviews: ').split(' -> '))
+                self.assertEqual(old['fix_now_cap'], 5)
+                self.assertFalse(old['auto_merge'])
+                self.assertTrue(new['auto_merge'])
+
     def test_generic_yes_cannot_enable_revoked_instruction_check(self):
         self.save('convert')
         args = dict(area='instruction_check', value={'enabled': True})
