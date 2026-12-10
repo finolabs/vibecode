@@ -60,13 +60,14 @@ A constraint the gate cannot prove is reported as **unverified**, never as kept.
 
 ## Measurements
 
-`scripts/` holds four read-only JavaScript snippets. Each file is one expression: pass its whole text to the host's page-evaluation tool and read the JSON it returns. They read the page only: no network call, no storage write, no navigation, no change to the DOM.
+`scripts/` holds five read-only JavaScript snippets. Each file is one expression: pass its whole text to the host's page-evaluation tool and read the JSON it returns. They read the page only: no network call, no storage write, no navigation, no change to the DOM.
 
 | Snippet | Returns |
 | --- | --- |
 | `scripts/contrast.js` | Text and UI-component contrast against the computed background, with the threshold that applies (4.5:1 normal text, 3:1 large text and UI components) and a pass or fail |
 | `scripts/targets.js` | Interactive elements with their size and class: `blocking` below 24 by 24 CSS px (2.5.8) unless the spacing or inline exception applies (an inline exception is a heuristic reading, marked uncertain to confirm by eye), `low` from 24 to 43 px, else `ok` |
 | `scripts/overflow.js` | Whether the document's `scrollWidth` exceeds its `clientWidth`, and the elements that reach past the viewport |
+| `scripts/clearance.js` | Each emphasis fill (a highlight, tile, badge or emphasised row whose own background differs from what is behind it) whose facing edge is closer than 8 CSS px to a rule or divider (a visible border side, `<hr>`, a thin filled bar) or to a neighbouring fill; a gap of 0 means it touches or crosses |
 | `scripts/fields.js` | The ordered form fields with name, type, `inputmode`, `autocomplete`, label and required state |
 
 The snippets return evidence, not verdicts on their own: a background image, a gradient, a transparent layer or a transform makes a contrast or size reading uncertain, and the snippet marks it `"uncertain": true`. Check every uncertain reading by eye and say so.

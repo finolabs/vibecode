@@ -13,7 +13,10 @@ const viewport = Number(viewportArg);
 const INHERITED = ["color", "fontSize", "fontWeight", "visibility"];
 const DEFAULTS = { color: "rgb(0, 0, 0)", fontSize: "16px", fontWeight: "400", visibility: "visible",
   backgroundColor: "rgba(0, 0, 0, 0)", backgroundImage: "none", opacity: "1", overflow: "visible",
-  overflowX: "visible", borderTopWidth: "0px", borderTopColor: "rgb(0, 0, 0)", position: "static" };
+  overflowX: "visible", borderTopWidth: "0px", borderTopColor: "rgb(0, 0, 0)", position: "static",
+  transform: "none", borderRadius: "0px",
+  ...Object.fromEntries(["Top", "Bottom", "Left", "Right"].flatMap((side) => [[`border${side}Width`, "0px"],
+    [`border${side}Style`, "none"], [`border${side}Color`, "rgb(0, 0, 0)"]])) };
 const INLINE = new Set(["a", "span", "label", "strong", "em", "b", "i"]);
 const camel = (k) => k.trim().replace(/-([a-z])/g, (_, c) => c.toUpperCase());
 
@@ -47,6 +50,8 @@ class Element_ {
   }
   descendants() { return this.children.flatMap((c) => [c, ...c.descendants()]); }
   get clientWidth() { return this.tagName === "HTML" ? viewport : this.box().width; }
+  get clientHeight() { return this.tagName === "HTML" ? 800 : this.box().height; }
+  contains(other) { for (let n = other; n; n = n.parentElement) if (n === this) return true; return false; }
   get scrollWidth() {
     if (this.tagName === "HTML") {
       const outside = this.descendants().filter((e) => !e.inRegion());

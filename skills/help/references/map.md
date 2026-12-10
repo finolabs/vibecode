@@ -218,6 +218,7 @@ Paths below are relative to the full plugin root. There are two agent definition
 | `skills/ui-review-gate/scripts/contrast.js` | Read-only page snippet: text and UI-component contrast against the computed background, with the WCAG 2.2 threshold that applies; uncertain readings marked for a check by eye. Returns JSON; no network, storage or navigation. |
 | `skills/ui-review-gate/scripts/targets.js` | Read-only page snippet: interactive elements below 24 by 24 CSS px (blocking unless the 2.5.8 spacing or inline exception applies) and from 24 to 43 px (low). Returns JSON. |
 | `skills/ui-review-gate/scripts/overflow.js` | Read-only page snippet: whether the page scrolls sideways at the current width, the elements that cause it, and the regions that scroll inside themselves. Returns JSON. |
+| `skills/ui-review-gate/scripts/clearance.js` | Read-only page snippet: emphasis fills (highlights, tiles, emphasised rows) whose edge comes within 8 CSS px of a rule, divider or neighbouring fill, with the gap; `ui-review-gate` responsive mode runs it at each width |
 | `skills/ui-review-gate/scripts/fields.js` | Read-only page snippet: the ordered form fields with name, type, `inputmode`, `autocomplete`, label and required state, never their values. Returns JSON. |
 
 ## Rules
