@@ -1,6 +1,7 @@
 """Rule and line diagnostics never echo a brief match."""
 import contextlib
 import io
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -10,6 +11,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import brief_check
+from tests.data_root_fixture import account
 
 
 class BriefCheckTest(unittest.TestCase):
@@ -63,6 +65,7 @@ class BriefCheckTest(unittest.TestCase):
             path.write_text(text)
             output = io.StringIO()
             with mock.patch('data_root.consent_root', return_value=Path(folder)), \
+                 mock.patch('data_root.data_root', return_value=(Path(folder), 'default')), \
                  mock.patch('data_root.read_data', return_value=host.encode()), \
                  mock.patch.object(sys, 'argv', ['brief_check.py', str(path)]), contextlib.redirect_stdout(output):
                 code = brief_check.main()
@@ -127,6 +130,29 @@ class BriefCheckTest(unittest.TestCase):
                         + ''.join(f'{i}. Finding\n   - Evidence\n' for i in range(1, count + 1))
                         + '### Defer\n- Follow-up\n### Reject\n- Reason\n## Proportion\n')
                 self.assertEqual(self.check_file('rework.md', text, host), (int(bool(rules)), rules))
+
+    def test_settings_fix_now_cap_rules_and_wrapper(self):
+        import review_limits
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = account(self, Path(tmp.name)) / ".finolabs/vibecode"
+        root.mkdir(parents=True)
+        (root / "host.md").write_text("## Reviews\n- Fix-now cap: 5\n")
+        path = root / "settings.json"
+        text = ("# Rework brief\n" + self.brief() + "\n## Proportion\nnone\n"
+                "## Dispositions\n### Fix now\n- First\n- Second\n")
+        with mock.patch.object(review_limits.settings, "_TEST_JSON_PATH", True):
+            for cap in (1, 2):
+                with self.subTest(cap=cap):
+                    path.write_text(json.dumps({"schema": 1, "converted": "2026-12-01",
+                                                "reviews": {"rework_limit": 3, "fix_now_cap": cap}}))
+                    path.chmod(0o600)
+                    self.assertEqual(review_limits.review_settings(), ({"Rework limit": 3, "Fix-now cap": cap}, {}))
+                    self.assertEqual(review_limits.rework_limit(), 3)
+                    self.assertEqual(review_limits.fix_now_cap(), cap)
+                    self.assertEqual([rule for rule, _ in brief_check.lint(text)],
+                                     ["rule_5_dispositions"] if cap == 1 else [])
 
     def test_one_reader_keeps_the_review_limit_bounds(self):
         import review_limits

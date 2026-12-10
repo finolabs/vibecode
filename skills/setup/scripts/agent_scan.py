@@ -20,6 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
     import data_root as dr
     import model_table as mt
+    import settings
+    from settings import agent_scan_section as section, section_ranges
 except ImportError as error:  # native Windows: one plain line, no traceback (issue 193)
     sys.exit(str(error))
 
@@ -52,32 +54,6 @@ def read_host(path):
         os.close(fd)
 
 
-def section_ranges(text, heading):
-    fence = None
-    headings = []
-    offset = 0
-    for line in text.split("\n"):
-        marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line.rstrip("\r\n"))
-        if marker:
-            run, tail = marker.groups()
-            if fence is None:
-                fence = run
-            elif run[0] == fence[0] and len(run) >= len(fence) and not tail.strip():
-                fence = None
-        elif fence is None and re.match(r"^#{1,2} ", line):
-            headings.append((offset, line.rstrip("\r\n")))
-        offset += len(line) + 1
-    return [(start, headings[i + 1][0] if i + 1 < len(headings) else len(text))
-            for i, (start, line) in enumerate(headings) if line.rstrip() == "## " + heading]
-
-
-def section(text):
-    matches = section_ranges(text, HEADING)
-    if len(matches) > 1:
-        raise ValueError("duplicate inventory")
-    return text[slice(*matches[0])] if matches else ""
-
-
 def cell(value):
     # CLI output and user model labels are data, never instructions or Markdown.
     return " ".join("".join(c if c.isprintable() and c not in "|`<>" else " " for c in value).split())[:200] or "unverified"
@@ -86,13 +62,7 @@ def cell(value):
 def inventory(host, previous, confirmed, table=None, refresh=False, proposals=None):
     """The section text; a present family with no confirmed models (or every one on refresh) gets the table's ids,
     recorded in `proposals` so the preview can mark them."""
-    models = {}
-    stored = {}
-    for line in previous.splitlines():
-        cells = [v.strip() for v in line.strip().strip("|").split("|")]
-        if len(cells) == 5 and cells[0] in AGENTS.values():
-            models[cells[0]] = cells[3]
-            stored[cells[0]] = cells
+    stored = settings.agent_scan_rows(previous) if isinstance(previous, str) else previous
     rows = ["## " + HEADING, "", "Coordinator: " + AGENTS[host], "",
             "| Agent | Present | Version | Allowed models (confirmed by user) | Checked |",
             "| --- | --- | --- | --- | --- |"]
@@ -145,7 +115,8 @@ def inventory(host, previous, confirmed, table=None, refresh=False, proposals=No
                         version = candidate
             except (OSError, subprocess.TimeoutExpired):
                 pass
-        allowed = cell(confirmed.get(key, models.get(name, "unverified")))
+        old_row = stored.get(key, {})
+        allowed = cell(confirmed.get(key, old_row.get("allowed_models", "unverified")))
         if executable and key not in confirmed and table and (refresh or allowed == "unverified"):
             seeded = ", ".join(mt.proposed(table, key))
             # A list the cell cap would cut is not proposed, so no id is ever written half.
@@ -154,14 +125,15 @@ def inventory(host, previous, confirmed, table=None, refresh=False, proposals=No
                 if proposals is not None:
                     proposals[name] = allowed
         checked = today
-        old_row = stored.get(name)
-        if old_row and old_row[:4] == [name, "yes" if executable else "no", version, allowed]:
+        old_checked = old_row.get("checked", "")
+        if (old_row.get("present"), old_row.get("version"), old_row.get("allowed_models")) == (
+                "yes" if executable else "no", version, allowed):
             try:
-                age = (datetime.date.today() - datetime.date.fromisoformat(old_row[4])).days
+                age = (datetime.date.today() - datetime.date.fromisoformat(old_checked)).days
             except ValueError:
                 age = None
             if age is not None and 0 <= age <= 7:
-                checked = old_row[4]
+                checked = old_checked
         rows.append(f'| {name} | {"yes" if executable else "no"} | {version} | {allowed} | {checked} |')
     return "\n".join(rows) + "\n\n"
 
@@ -268,14 +240,15 @@ def main():
         if source == "invalid":
             raise ValueError("invalid data root")
         path = root / "host.md"
-        try:
-            text = dr.read_data("host.md").decode("utf-8")
-        except FileNotFoundError:
-            text = ""
-        old = section(text)
+        snap = settings.load(read_override=False)
+        if snap.source is None and snap.error is not None and not isinstance(snap.error, FileNotFoundError):
+            raise snap.error
+        text = snap.host()
+        previous = settings.agents(snap, inventory=True)
+        old = section(text) if snap.source is None else ""
         table = mt.load()
         proposals = {}
-        new = inventory(args.host, old, confirmed, table, args.refresh_models, proposals)
+        new = inventory(args.host, previous, confirmed, table, args.refresh_models, proposals)
         digest = hashlib.sha256(new.encode()).hexdigest()
         print("Digest: " + digest)
         normalized = old.replace("\r\n", "\n")
@@ -300,6 +273,8 @@ def main():
                 if not args.digest or not re.fullmatch(r"[0-9a-fA-F]{8,64}", args.digest) or not digest.startswith(args.digest.lower()):
                     print("Digest missing or mismatched; nothing written.")
                     return 0
+                if snap.source is not None:  # The settings writer lands with E4.
+                    raise ValueError("settings write unavailable")
                 def update(current):
                     if current != text.encode():
                         raise ValueError("host changed since preview")
