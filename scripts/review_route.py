@@ -1228,14 +1228,17 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
               and not assignments[kind].reason.startswith("owner-exception")]
     for family in dict.fromkeys(a.family for a in shared):
         members = {a.kind: a for a in shared if a.family == family}
-        lead = members[lead_kind(members)]
-        group = [a for a in members.values() if a is lead or joins(lead, a)]
-        if len(group) > 1:
-            names = tuple(kind for kind in SHARED_KINDS if kind in {a.kind for a in group})
+        while members:  # kinds the lead's run cannot carry may still share a run of their own
+            lead = members[lead_kind(members)]
+            group = [a for a in members.values() if a is lead or joins(lead, a)]
             for member in group:
-                member.group = names
-                # A higher-model review counts only for the model it names; the lead's choice runs every review.
-                member.run = lead.run
+                del members[member.kind]
+            if len(group) > 1:
+                names = tuple(kind for kind in SHARED_KINDS if kind in {a.kind for a in group})
+                for member in group:
+                    member.group = names
+                    # A higher-model review counts only for the model it names; the lead's choice runs every review.
+                    member.run = lead.run
     return [assignments[kind] for kind in kinds]
 
 

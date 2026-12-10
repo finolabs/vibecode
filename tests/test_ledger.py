@@ -1031,6 +1031,19 @@ else:
         self.assertIn("code and security and docs need separate review dispatches", refused.stderr)
         self.assertEqual(len(self.records()), 1)
 
+    def test_the_code_and_docs_group_left_beside_a_separate_security_run_starts(self):
+        # Code review B4 of PR 552: the group `review_route.py` emits is one the ledger accepts.
+        from tests.test_route_pick import host
+        matrix = ("## Assignment matrix\n- Consent: yes (2026-11-09)\n- Judge: host\n- claude: levels 1-5\n"
+                  "- codex: levels 1-5; model gpt-6.2-astra; roles security-review\n"
+                  "- codexalt: levels 1-5; model gpt-6.2-sol; roles code-review, docs-review\n")
+        (self.path.parent / "host.md").write_text(host(matrix))
+        args = [*START, "--kind", "review", "--author", "claude", "--install", "codexalt", "--model", "gpt-6.2-sol"]
+        self.run_ledger(*args, "--review-kind", "code,docs")
+        self.assertEqual(self.records()[-1]["review_kinds"], ["code", "docs"])
+        refused = self.run_ledger(*args, "--review-kind", "code,security,docs", check=False)
+        self.assertIn("need separate review dispatches", refused.stderr)
+
     def test_named_install_cannot_stand_in_for_a_different_agent_family(self):
         self.write_matrix_host()
         result = self.run_ledger(*START, "--level", "3", "--agent", "codex",

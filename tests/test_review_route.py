@@ -288,6 +288,19 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertNotIn("security", found[0])
 
+    def test_kinds_the_lead_run_cannot_carry_still_share_their_own_dispatch(self):
+        # Code review B4 of PR 552: security on another install of the family leaves code and docs one dispatch.
+        text = host() + ("## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: host\n- claude: levels 1-5\n"
+                         "- codex: levels 1-5; model gpt-6.2-astra; roles security-review\n"
+                         "- codexalt: levels 1-5; model gpt-6.2-sol; roles code-review, docs-review\n")
+        for level in (None, 3):
+            with self.subTest(level=level):
+                found = []
+                rows = route.route("claude", text, [], kinds=("code", "security", "docs"), dispatches=found, level=level)
+                self.assertEqual(found, ["dispatch codex review-kind=code,docs"])
+                self.assertEqual([row[2] for row in rows],
+                                 ["assigned-one-run-two-comments", "assigned", "assigned-one-run-two-comments"])
+
     def test_model_ranks_and_floors(self):
         order = {"claude": ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"),
                  "codex": ("gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"),
@@ -1196,7 +1209,8 @@ class LocalEvidenceTest(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 pr_.review_kinds(value)
         self.assertTrue(pr_.routed_for(None, "security"))
-        self.assertTrue(pr_.routed_for(frozenset({"code"}), "docs"))
+        self.assertFalse(pr_.routed_for(frozenset({"code"}), "docs"))  # code review B1 of PR 552: the literal kind
+        self.assertEqual(pr_.routed_kinds({"review_kinds": None, "pick_query": {"review_kind": "code"}}), frozenset())
         self.assertFalse(pr_.routed_for(frozenset({"docs"}), "code"))
         self.assertFalse(pr_.routed_for(frozenset(), "code"))
 
