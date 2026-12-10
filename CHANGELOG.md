@@ -43,6 +43,7 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 
 ### Added
 
+- `parallel_slots.py check` takes `--kind`, `--waited` and `--waiting` so a ready review gets the next free slot before new implementation, reviews first in, first out, and an implementation that waited 30 minutes goes before newer reviews; it then answers `Parallel slots: wait` with the item that goes first. Caps are unchanged: no extra seat, lane, batching or preemption ([spec](docs/specs/review-merge-throughput.md) part E).
 - With the shared sandbox on, `/setup delegation` can preview and add Claude Code permissions for wrapped Codex and headless Antigravity dispatches. Each family is optional. Removal covers current and stale rules for both families in the chosen install, even with the sandbox off. `/setup doctor` reports stale rules and names the removal command.
 - `delegate_env.py` takes the literal `--family <family>` first when passing the ledger id and optional 1–1440 minute cap. It checks the recorded executable for the argument-id form, sets the child’s dispatch marker, and records `hard_cap` when it stops the process group. Existing id-prefix commands remain supported.
 
