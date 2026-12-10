@@ -437,6 +437,22 @@ def legacy_token(root, host, new_host):
 def simple_feature(area, edit, legacy, *, dry_run, token, approvals=(), save_legacy=None):
     """A single-file setup step, including its independent preview after a declined conversion."""
     root = dr.consent_root()
+    if root is None:
+        raise ValueError("invalid data root")
+    try:
+        root.lstat()
+    except FileNotFoundError:
+        changed, summary = legacy(b"")
+        expected = legacy_token(root, None, changed)
+        if len(changed) > settings.MAX_BYTES:
+            raise ValueError("host too large")
+        if dry_run:
+            return summary.rstrip() + "\nToken: " + expected
+        if token != expected:
+            raise ValueError("preview stale")
+        if not changed:
+            return ""
+        # A confirmed write creates the root, then rebuilds the plan under its lock.
     with locked_root(root) as folder:
         plan = feature_plan(folder, root, area, edit)
         if plan is not None:
