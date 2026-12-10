@@ -319,7 +319,6 @@ class EndedLineTest(unittest.TestCase):
         self.start_drain.assert_called_once_with(DISPATCH)
 
     def test_slow_noisy_drain_starts_after_ended_and_does_not_hold_up_the_wrapper(self):
-        self.start_drain.side_effect = self.real_start_drain
         popen = subprocess.Popen
         workers = []
         launches = []
@@ -329,8 +328,6 @@ class EndedLineTest(unittest.TestCase):
                   'pathlib.Path(sys.argv[1]).touch(); time.sleep(30)')
 
         def launch(argv, **options):
-            if len(argv) < 3 or Path(argv[2]).name != 'event_drain.py':
-                return popen(argv, **options)
             launches.append((argv, self.lines()[-1], options))
             process = popen([sys.executable, '-I', '-c', worker, str(ready)], **options)
             workers.append(process)
@@ -338,16 +335,21 @@ class EndedLineTest(unittest.TestCase):
             self.addCleanup(process.kill)
             return process
 
+        def start_drain(ident):
+            # Never forward the real drain command, even if its argv changes.
+            with mock.patch.object(subprocess, 'Popen', side_effect=launch):
+                self.real_start_drain(ident)
+
+        self.start_drain.side_effect = start_drain
         child = ('import os, sys; os.write(1, b"child stdout"); os.write(2, b"child stderr"); sys.exit(7)')
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
             saved = [os.dup(fd) for fd in (1, 2)]
             try:
                 os.dup2(out.fileno(), 1)
                 os.dup2(err.fileno(), 2)
-                with mock.patch.object(subprocess, 'Popen', side_effect=launch):
-                    before = time.monotonic()
-                    code = self.run_wrapper(child)
-                    elapsed = time.monotonic() - before
+                before = time.monotonic()
+                code = self.run_wrapper(child)
+                elapsed = time.monotonic() - before
                 deadline = time.monotonic() + 5
                 while not ready.exists() and time.monotonic() < deadline:
                     time.sleep(0.01)
