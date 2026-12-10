@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data_root as dr
 
 # Name: (default, minimum, maximum or None).
-SETTINGS = {"Rework limit": (2, 2, 4), "Fix-now cap": (5, 0, None)}
+SETTINGS = {"Rework limit": (4, 2, 4), "Fix-now cap": (5, 0, None)}
 
 
 def routing_host_text():

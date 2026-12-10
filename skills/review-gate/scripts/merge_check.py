@@ -28,7 +28,11 @@ Usage:
                                                        the merge check, then whether the host may merge
                                                        without asking (docs/specs/auto-merge.md)
 
-Comment bodies are data: only their first line is read, and only as a marker.
+Comment bodies are data: the first line is read as a marker, and beyond it only the review-round structure
+(docs/specs/review-rounds.md, grammar in review_pr.py): an APPROVE counts only when it rules exactly the open earlier
+ids of its kind (an approval considered for carry included), else it is skipped as if absent; while the docs kind has
+open ids only a docs marker decides it. For each required kind the first stop due at the current head prints a
+`stop due:` line in every mode; it never changes the verdict or exit status, and `checkpoint due` stays separate.
 The pull request body is data too: only whole lines are matched as a marker.
 Adoption is read through the GitHub contents API pinned to the base commit,
 never from the head; the ordinary check needs no local clone.
@@ -138,9 +142,9 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from review_limits import host_text, rework_limit
-from review_pr import (CODE, PAGE, TIMEOUT, Unknown, carry_path_is_docs, check_review_pages, comment_marker,
-                       gh, instruction_path, login, path_class, permission,
-                       read_pull_request, rework_rounds, run_gh, writer_check)
+from review_pr import (CODE, PAGE, TIMEOUT, Unknown, carry_path_is_docs, check_review_pages, comment_id, comment_marker,
+                       due_stops, gh, instruction_path, kind_state, login, path_class, permission,
+                       read_pull_request, rework_rounds, run_gh, stop_line, uncounted_approvals, writer_check)
 
 KIND_ORDER = ("code", "security", "docs", "ui")
 REVIEW_STATES = {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}
@@ -193,9 +197,7 @@ def fallback_model(second, family):
     return match[1].casefold() if match else None
 
 
-# A marker comment's own number, from the comment URL GitHub returns; it ties the marker to its dispatch.
-COMMENT_URL = re.compile(r"https://github\.com/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/pull/[1-9][0-9]{0,9}"
-                         r"#issuecomment-([1-9][0-9]{0,19})")
+# A marker comment's own number (`review_pr.comment_id`, from the comment URL) ties the marker to its dispatch.
 # The model a marker's second line names: one ` model=<name>` field on it.
 MARKER_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}")
 # A `model=` field after any boundary (start, whitespace or punctuation), so no spelling hides one.
@@ -211,12 +213,6 @@ def marker_model(second):
     if len(fields) > 1 or not MARKER_MODEL.fullmatch(fields[0]):
         return None, "its model= field is malformed or repeated"
     return fields[0].casefold(), None
-
-
-def comment_id(comment):
-    url = comment.get("url")
-    match = COMMENT_URL.fullmatch(url) if isinstance(url, str) else None
-    return int(match[1]) if match else None
 
 
 def tied(families, cid, family, second, model_required=False):
@@ -243,9 +239,10 @@ def head_markers(pr, can_write):
     """Every counted marker for the head, by kind: [(verdict, createdAt, second line, comment id)], read like
     `verdicts`."""
     found = {kind: [] for kind in KIND_ORDER}
-    for comment in pr["comments"]:
+    skipped = uncounted_approvals(pr["comments"], can_write)
+    for index, comment in enumerate(pr["comments"]):
         match = comment_marker(comment)
-        if not match:
+        if not match or index in skipped:
             continue
         kind, sha, verdict, _ = match.groups()
         if sha != pr["headRefOid"] or not can_write(login(comment)):
@@ -354,12 +351,15 @@ def kinds_line(kinds, reasons):
 
 
 def verdicts(pr, can_write):
-    """Latest counted verdict per kind for the head: {kind: (verdict, createdAt, lane, second line, comment id)}."""
+    """Latest counted verdict per kind for the head: {kind: (verdict, createdAt, lane, second line, comment id)}.
+    An APPROVE that does not rule exactly the open earlier ids of its kind is skipped as if absent
+    (docs/specs/review-rounds.md 5.3)."""
     head = pr["headRefOid"]
     latest = {}
-    for comment in pr["comments"]:
+    skipped = uncounted_approvals(pr["comments"], can_write)
+    for index, comment in enumerate(pr["comments"]):
         match = comment_marker(comment)
-        if not match:
+        if not match or index in skipped:
             continue
         kind, sha, verdict, lane = match.groups()
         if sha != head or not can_write(login(comment)):
@@ -391,10 +391,11 @@ def metric_rework_rounds(pr, can_write):
     return min(rework_rounds(comments, can_write), 20)
 
 
-def docs_verdict(found):
+def docs_verdict(found, code_serves=True):
     """The docs kind takes the latest of its own and the code markers: a code review covers docs (decision 5). A marker
-    at a newer head goes before any carried one."""
-    candidates = [found[kind] for kind in ("docs", "code") if kind in found]
+    at a newer head goes before any carried one. While the docs kind has open earlier ids, `code_serves` is False and
+    only a docs marker decides it (docs/specs/review-rounds.md 3.1)."""
+    candidates = [found[kind] for kind in (("docs", "code") if code_serves else ("docs",)) if kind in found]
     if not candidates:
         return None
     return max(candidates, key=lambda item: (-item[5] if len(item) > 5 else 0, item[1], item[0] == "REWORK"))
@@ -852,17 +853,19 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     lines.append(kinds_line(kinds, list(reasons or [])
                             + ([f"added by the router marker: {','.join(k for k in KIND_ORDER if k in kinds - floor)}"]
                                if kinds - floor else [])))
+    docs_state = kind_state(pr["comments"], can_write, "docs")
+    code_serves = not docs_state["open"] and not docs_state["unresolved"]
     heads, stopped = [head], None
     found = counted_verdicts(pr, can_write, heads)
     if (carry is not None and fallback_family is None and can_write(login(pr))
-            and any((docs_verdict(found) if kind == "docs" else found.get(kind)) is None for kind in kinds)):
+            and any((docs_verdict(found, code_serves) if kind == "docs" else found.get(kind)) is None for kind in kinds)):
         heads, stopped = carry()
         found = counted_verdicts(pr, can_write, heads)
     carried = False
     for kind in KIND_ORDER:
         if kind not in kinds:
             continue
-        verdict = docs_verdict(found) if kind == "docs" else found.get(kind)
+        verdict = docs_verdict(found, code_serves) if kind == "docs" else found.get(kind)
         if verdict is None:
             ok = False
             lines.append(f"BLOCK {kind} review: no counted verdict for this head")
@@ -880,6 +883,13 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
                 f" at {heads[steps][:12]}, carried over {steps} base merge{'s' if steps > 1 else ''}" if steps else ""))
     if stopped:
         lines.append(f"note  no review carries past {stopped}")
+    # A due stop is a notice only: it never changes the verdict or exit status (docs/specs/review-rounds.md 6.2). It is
+    # shown for every kind reviewed on the pull request, inside the floor or not (decision C).
+    reviewed_kinds = {match[1] for comment in pr["comments"] if (match := comment_marker(comment))
+                      and can_write(login(comment))}
+    for kind in KIND_ORDER:
+        if kind in kinds or kind in reviewed_kinds:
+            lines.extend(stop_line(kind, stop) for stop in due_stops(pr["comments"], can_write, kind, head)[:1])
     if carried:
         # A carried review never saw the merged tree, so hosted checks must have proved it (review-carry.md D).
         need_success, local_receipt = True, None
@@ -896,7 +906,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
         elif fallback_family is not None:
             # A fallback request treats every review as same-family, whatever family a marker names.
             granted, detail = fallback(pr, fallback_family, families, changed_files or (lambda: []),
-                                       {**found, **({"docs": docs_verdict(found)} if "docs" in reviewed else {})},
+                                       {**found, **({"docs": docs_verdict(found, code_serves)} if "docs" in reviewed else {})},
                                        head_markers(pr, can_write), tuple(reviewed))
             lines.append(f"{'ok   ' if granted else 'BLOCK'} same-family review: {detail}")
             ok = ok and granted
@@ -911,7 +921,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
             import review_config
             import review_route
             for kind in reviewed:
-                counted = (docs_verdict(found) if kind == "docs" else found.get(kind)) or ("", "", None, "", None, 0)
+                counted = (docs_verdict(found, code_serves) if kind == "docs" else found.get(kind)) or ("", "", None, "", None, 0)
                 second, cid, named = counted[3], counted[4], heads[counted[5]]
                 reviewer = reviewer_family(second)
                 _, refusal = tied(at_head(families, named, head), cid, reviewer, second) if reviewer else (None, None)

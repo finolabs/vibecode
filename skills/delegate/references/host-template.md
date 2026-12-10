@@ -51,7 +51,7 @@ Private HOME is an open owner decision and is not offered or created in this pac
 
 ## Reviews
 
-- Rework limit: 2
+- Rework limit: 4
 - Fix-now cap: 5
 - Review test modules: 4
 - PR size limit: 1500
