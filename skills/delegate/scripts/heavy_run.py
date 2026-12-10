@@ -1192,15 +1192,41 @@ def slots_usable(count):
 
 
 REGISTER_PAUSE = 0.01
+# How long a heavy waiter's mark in the intent file keeps light admissions out after its last try to register.
+PENDING_NS = 5 * 10 ** 9
+PENDING_WIDTH = 20
+
+
+def mark_pending(intent):
+    """Write, before each try to register, the system-wide monotonic time until which light admissions must refuse.
+    Writing needs no lock, so the mark is in place even while a light admission holds the intent lock exclusively."""
+    try:
+        os.pwrite(intent, b'%0*d\n' % (PENDING_WIDTH, time.monotonic_ns() + PENDING_NS), 0)
+    except OSError:
+        pass  # without the mark the shared intent lock alone still announces this waiter once it holds
+
+
+def heavy_pending(intent):
+    """True when a heavy waiter's mark is still current. A mark further ahead than a waiter writes is not one."""
+    try:
+        raw = os.pread(intent, PENDING_WIDTH + 1, 0)
+    except OSError:
+        return False
+    if len(raw) != PENDING_WIDTH + 1 or not raw.endswith(b'\n') or not raw[:-1].isdigit():
+        return False
+    now = time.monotonic_ns()
+    return now < int(raw[:-1]) <= now + PENDING_NS
 
 
 def announce_waiting(intent, until=None):
     """Hold the intent lock shared while a heavy run waits, so no new light run is admitted; every heavy waiter holds it
     at once. A light admission holds it exclusively for a moment, so a try that collides with one is retried at once,
-    until it holds or `until` (a monotonic time) passes, never after a whole poll in which more light runs could pass."""
+    until it holds or `until` (a monotonic time) passes. Each try is preceded by the pending mark, which every light
+    admission reads under the exclusive lock, so no light run passes during the pause between tries."""
     if intent is None:
         return
     while True:
+        mark_pending(intent)
         try:
             fcntl.flock(intent, fcntl.LOCK_SH | fcntl.LOCK_NB)
             return
@@ -1260,12 +1286,15 @@ def take_slot(fd, intent, count):
     """(None, None, slot) with the lock shared and one light slot held, else (reason, wait kind, None); the slot is
     (writable descriptor, read-only descriptor that holds the slot's kernel lock).
 
-    The intent lock is held exclusively across the whole admission, so no heavy waiter can register unseen in between."""
+    The intent lock is held exclusively across the whole admission, so no heavy waiter can register unseen in between,
+    and a heavy waiter whose try collided with an earlier admission has left its pending mark."""
     try:
         fcntl.flock(intent, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         return 'a heavy job is waiting for the lock', 'lock', None
     try:
+        if heavy_pending(intent):
+            return 'a heavy job is waiting for the lock', 'lock', None
         return admit_light(fd, count)
     finally:
         fcntl.flock(intent, fcntl.LOCK_UN)

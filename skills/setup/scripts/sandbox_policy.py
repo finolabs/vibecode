@@ -505,13 +505,18 @@ def policy(family, config, settings, home, root, found, temporary):
         # A writable folder replaced by a link in an earlier run would move the write access somewhere else.
         if os.path.realpath(literal(path)) != str(path):
             raise ValueError('refused writable path')
+    try:
+        with dr.anchor_folder(create=True) as folder:
+            for name in LOCK_FILES:
+                # A missing name is created now as a private regular file, so the grant below is never a folder's.
+                with contextlib.suppress(FileExistsError):
+                    os.close(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder))
+    except (OSError, ValueError) as error:
+        raise ValueError('refused writable path') from error
     for path in locks:
         # A lock file hard-linked to another name would grant write access to that other file, and the runtime turns
         # each path into a subtree grant, so a folder at a lock name would make everything below it writable.
-        try:
-            info = os.lstat(path)
-        except FileNotFoundError:
-            continue
+        info = os.lstat(path)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
             raise ValueError('refused writable path')
     own = {root / 'logs', root / 'state/review-posting', *locks}
@@ -528,6 +533,9 @@ def policy(family, config, settings, home, root, found, temporary):
     if git != common:
         deny.append(worktree / '.git')
     deny += [worktree / prefix / name for name in PROJECT_DENIED for prefix in ('', '**')]
+    # The subtree grant of a lock file still allows writing and truncating it; this denies removing or replacing it
+    # and anything below its name (`<name>/**` would deny the file itself).
+    deny += [path / '*' for path in locks]
     deny += [config / name for name in WRITE_DENIED[family]]
     agy = family == 'antigravity'
     if family in KEPT_FILE:

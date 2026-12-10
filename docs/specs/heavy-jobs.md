@@ -100,11 +100,16 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   every light slot is taken; at the cap it exits 75 the same way, naming the gate that held it.
 - Light slots (mechanism, 2026-12-09; kernel locks only, so a killed process leaves nothing to clean up): a heavy run
   holds a shared `flock` on a separate intent file from its first poll until it starts or gives up (a try that
-  collides with a light admission is retried at once, in short pauses, until held or the wait cap ends), so every waiting heavy run is represented at once, then takes the main lock exclusively, so it waits
+  collides with a light admission is retried at once, in short pauses, until held or the wait cap ends; before each
+  try it writes into the intent file a mark, the system-wide monotonic time five seconds ahead, which needs no lock),
+  so every waiting heavy run is represented at once, then takes the main lock exclusively, so it waits
   for every shared holder. A light run takes the intent file exclusively without blocking and holds it across its
   whole admission (a shared `flock` on the main lock, then an exclusive one on one of `Light slots` slot files, all
   non-blocking; a slot above a lowered `Light slots` that is still in use counts against the new limit), then
-  releases it: no light run is admitted while any heavy run waits, and a heavy run that arrives
+  releases it; holding the intent file, it refuses while a current mark is there, so no light run passes a heavy
+  run during the pause between its tries (a mark further ahead than a waiter writes counts for nothing, and a
+  heavy run that gave up holds light runs back for at most five seconds): no light run is admitted while any heavy
+  run waits, and a heavy run that arrives
   during a light admission registers right after it. Each lock and slot file is opened twice (owner decision,
   2026-12-10): a writable descriptor that writes the holder record and never takes a lock, and a separate read-only
   open file description (`O_RDONLY | O_NOFOLLOW`, the same safety checks, the same file) on which the wrapper takes

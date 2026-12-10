@@ -877,6 +877,24 @@ class SharedSandboxTest(SandboxFixture):
         lock.rmdir()
         sp.policy('codex', self.home / '.codex', sp.configuration(), self.home, self.root, found, self.base / 'temporary')
 
+    def test_a_missing_lock_name_is_created_as_a_file_and_nothing_below_a_lock_name_is_writable(self):
+        # Security B4 (round 3): the runtime's subtree grant must never become a folder's, so a missing name is
+        # created as a private regular file, and `<name>/*` keeps the file writable but denies replacing it.
+        self.config()
+        names = ('heavy.lock', 'heavy-intent.lock', *('light-%d.lock' % index for index in range(1, 7)))
+        for name in names:
+            with contextlib.suppress(FileNotFoundError):
+                (self.root / name).unlink()
+        policy = sp.policy('codex', self.home / '.codex', sp.configuration(), self.home, self.root, sp.checkout([]),
+                           self.base / 'temporary')
+        for name in names:
+            info = os.lstat(self.root / name)
+            self.assertTrue(stat.S_ISREG(info.st_mode), name)
+            self.assertEqual((info.st_nlink, stat.S_IMODE(info.st_mode), info.st_uid), (1, 0o600, os.getuid()), name)
+            self.assertIn(str(self.root / name), policy['filesystem']['allowWrite'])
+            self.assertIn(str(self.root / name / '*'), policy['filesystem']['denyWrite'])
+            self.assertNotIn(str(self.root / name / '**'), policy['filesystem']['denyWrite'])
+
     def test_a_checkout_that_names_another_repositorys_git_folder_is_refused(self):
         self.config()
         self.git('init', '-q', str(self.base / 'other'))

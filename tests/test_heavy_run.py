@@ -994,7 +994,11 @@ class LightSlotTest(HeavyRunBase):
         self.assertTrue(err.startswith('no test ran: a heavy job is waiting for the lock'), err)
         self.assertIn('heavy job waiting: yes', self.run_cli('status')[1])
         os.close(waiters[1])
-        self.assertEqual(self.light()[0], 0)
+        code, _, err = self.light()
+        self.assertTrue(err.startswith('no test ran: a heavy job is waiting for the lock'), err)  # their mark is current
+        later = time.monotonic_ns() + heavy.PENDING_NS
+        with mock.patch.object(heavy.time, 'monotonic_ns', lambda: later):
+            self.assertEqual(self.light()[0], 0)
 
     def test_a_heavy_waiter_whose_registration_collides_retries_before_another_light_passes(self):
         # Code B1 (round 2): the waiter tries while a light admission holds the intent lock exclusively; the next
@@ -1014,6 +1018,26 @@ class LightSlotTest(HeavyRunBase):
             heavy.announce_waiting(waiter, until=time.monotonic() + 60)
         self.assertEqual(pauses, [heavy.REGISTER_PAUSE])  # retried at once, not after a poll
         code, _, err = self.light()
+        self.assertEqual(code, 75)
+        self.assertTrue(err.startswith('no test ran: a heavy job is waiting for the lock'), err)
+
+    def test_a_light_admission_during_a_heavy_waiters_retry_pause_does_not_start(self):
+        # Code B1 (round 3): the first light admission ends during the waiter's pause and a second light admission
+        # takes the intent lock before the waiter's next try; the waiter's pending mark must keep it out.
+        import fcntl
+        admitting = self.take('heavy-intent.lock', fcntl.LOCK_EX)
+        waiter = os.open(self.root / 'heavy-intent.lock', os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, waiter)
+        competitor = []
+
+        def pause(_seconds):
+            if admitting in self.held:
+                self.drop(admitting)  # the first light admission ends
+                competitor.append(self.light(wait='0.01'))  # a second one contends before the waiter retries
+
+        with mock.patch.object(heavy.time, 'sleep', pause):
+            heavy.announce_waiting(waiter, until=time.monotonic() + 60)
+        code, _, err = competitor[0]
         self.assertEqual(code, 75)
         self.assertTrue(err.startswith('no test ran: a heavy job is waiting for the lock'), err)
 
