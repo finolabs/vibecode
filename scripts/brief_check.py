@@ -13,9 +13,18 @@ HEADINGS = ('Task', 'Checkout', 'Context', 'Relevant files', 'Current state', 'W
             'Acceptance criteria', 'Tests to run', 'Constraints', 'Budget', 'Report')
 ENV_RULE = ('never print, dump, log or assert on the process environment or any credential; '
             'tests build a synthetic environment and compare only variable names')
+# The worker rule (docs/specs/worker-mode.md A3), matched with case and backticks ignored; the template's
+# "unless the brief says otherwise" lets a review brief keep the line and say otherwise in its task.
+WORKER_RULE = ('a delegated run does not run merge_check.py, gh pr or post reviews; '
+               'pushing and gates stay with the coordinator')
+# The foreground rule (docs/specs/worker-mode.md A3), matched the same way: a headless run that ends its turn with a
+# background command running exits, and the command and the uncommitted work die with it.
+FOREGROUND_RULE = ('in a delegated run, run every command in the foreground. never start a background command or '
+                   'end your turn while one runs. commit before you report.')
 HEADING = re.compile(r'^#{1,6}[ \t]+')
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
 REVIEW = re.compile(r'(?<![a-z0-9])review(?![a-z0-9])', re.I)
+ADVICE = re.compile(r'(?<![a-z0-9])advi(?:ce|sor)(?![a-z0-9])', re.I)
 DISPOSITION = re.compile(r'^(?:#{3,6}[ \t]+)?(?:\*\*)?(fix[ -]now|defer|reject):?(?:\*\*)?:?$', re.I)
 # Reported, never refused: a brief written before 0.4.0 has no level line (docs/specs/review-convergence.md), and one
 # from an older coordinator has no round line (docs/specs/review-rounds.md 5.4); a review brief without the generated
@@ -59,16 +68,50 @@ def fix_now_count(lines):
 
 def test_level_ok(lines):
     """One `Level: 0` to `Level: 4` line in "Tests to run"; levels 3 and 4 also say why, at what cost and until when."""
-    section = []
-    for line in lines[lines.index('## Tests to run') + 1:]:
-        if re.match(r'#{1,2}[ \t]', line):
-            break
-        section.append(line)
+    section = tests_section(lines)
     levels = [line[len('Level:'):].strip() for line in section if line.startswith('Level:')]
     if len(levels) != 1 or levels[0] not in ('0', '1', '2', '3', '4'):
         return False
     return levels[0] < '3' or all(any(re.match(name + r':[ \t]*\S', line) for line in section)
                                   for name in ('Question', 'Cost', 'Stop'))
+
+
+def tests_section(lines):
+    section = []
+    for line in lines[lines.index('## Tests to run') + 1:]:
+        if re.match(r'#{1,2}[ \t]', line):
+            break
+        section.append(line)
+    return section
+
+
+# The final step (docs/specs/worker-mode.md A3): a clause that runs verify_claim.py, with no negation before the mention.
+RUN_WORD = re.compile(r'\b(?:run|runs|python3?(?:\.[0-9]+)?)\b', re.I)
+NEGATION = re.compile(r"\b(?:not|never|no|don't|without|skip|instead)\b", re.I)
+CLAUSE = re.compile(r'[.;:,!?](?:\s|$)')
+
+
+def runs_verify(line, fenced):
+    """A line that runs verify_claim.py: a command in a fenced block, or a clause outside one that says to run it."""
+    text = line.replace('`', '')
+    at = text.find('verify_claim.py')
+    if at < 0:
+        return False
+    if fenced:
+        return not text.lstrip().startswith('#')
+    clause = CLAUSE.split(text[:at])[-1]
+    return RUN_WORD.search(clause) is not None and NEGATION.search(clause) is None
+
+
+def final_verify_ok(lines, raw):
+    """The worker's last step runs verify_claim.py (docs/specs/worker-mode.md A3); level 0 and a section that starts
+    with `None.` need none. `lines` are the visible lines, `raw` the same lines with fenced blocks kept."""
+    start = lines.index('## Tests to run') + 1
+    end = start + len(tests_section(lines))
+    first = next((line.strip() for line in raw[start:end] if line.strip()), '')
+    if first.startswith('None.') or any(line.strip() == 'Level: 0' for line in lines[start:end]):
+        return True
+    return any(runs_verify(raw[i], lines[i] != raw[i]) for i in range(start, end))
 
 
 KIND_HEADING = re.compile(r'###[ \t]+(code|security|docs|ui)[ \t]*')
@@ -172,7 +215,11 @@ def lint(text, filename=''):
     if ENV_RULE not in ' '.join(constraints.split()):
         errors.append(('rule_1_environment', next((i for i, line in enumerate(lines, 1)
                                                   if line == '## Constraints'), 1)))
-    lines = list(visible_lines(lines))
+    flat = ' '.join(constraints.replace('`', '').lower().split())
+    at = next((i for i, line in enumerate(lines, 1) if line == '## Constraints'), 1)
+    errors.extend((rule, at) for rule, text in (('rule_1_worker', WORKER_RULE), ('rule_1_foreground', FOREGROUND_RULE))
+                  if text not in flat)
+    raw, lines = lines, list(visible_lines(lines))
     title = next((line for line in lines if HEADING.match(line)), '')
     rework = 'rework' in title.lower() or 'rework' in filename.lower()
     if rework:
@@ -189,6 +236,9 @@ def lint(text, filename=''):
         errors.extend(review_brief_warnings(lines))
     if '## Tests to run' in lines and not test_level_ok(lines):
         errors.append(('rule_7_test_level', lines.index('## Tests to run') + 1))
+    advice_or_review = not rework and any(p.search(t) for p in (REVIEW, ADVICE) for t in (title, filename))
+    if '## Tests to run' in lines and not advice_or_review and not final_verify_ok(lines, raw):
+        errors.append(('rule_8_final_verify', lines.index('## Tests to run') + 1))
     batch_line = next((i for i, line in enumerate(lines, 1) if line.rstrip() == 'Batch: mechanical'), None)
     if batch_line is not None:
         for label, rule in (('Plan acknowledgment:', 'rule_b3_plan_acknowledgment'),

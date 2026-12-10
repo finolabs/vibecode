@@ -214,11 +214,14 @@ SHA = re.compile(r"[0-9a-f]{40}")
 ENFORCERS = {'afk.py', 'data_root.py', 'parallel_slots.py', 'secret_patterns.py', 'merge_check.py',
              'review_carry.py', 'review_config.py', 'review_limits.py', 'review_pr.py', 'review_route.py', 'run_choice.py',
              'post_review.py',
-             'heavy_gate.py', 'run_env.py', 'ledger.py',
+             'heavy_gate.py', 'run_env.py', 'ledger.py', 'route_pick.py',
              'record.py', 'verify_claim.py', 'git_metadata.py', 'quota_probe.py', 'heavy_run.py', 'delegate_env.py',
              'auto_gate.py', 'mode.py', 'judge.py', 'log_scan.py', 'route_task.py', 'brief_check.py', 'assignments.py',
              'away_lease.py', 'away_gate_hook.py', 'afk_stop_hook.py', 'afk_permit_hook.py',
-             'project_store.py', 'project_progress.py', 'afk_overlay.py'}
+             'project_store.py', 'project_progress.py', 'afk_overlay.py',
+             # The resolver and the trusted defaults it reads decide role pins, evidence family and model rank, and
+             # the reachability candidates this gate examines (docs/specs/decision-matrix.md E8).
+             'decision_matrix.py', 'matrix_defaults.json'}
 
 
 def fallback_line(family):
@@ -636,34 +639,17 @@ def independent_families(pr, kinds=("code", "security"), carry=None):
         carried = carry()[0] if carry is not None else ()
         authors, ranks = review_route.author_evidence(Path.cwd(), ledger_text, base=pr.get("baseRefOid"),
                                                       head=pr["headRefOid"], carried=carried)
-        records = review_route.ledger_records(ledger_text)
-        reviews = evidence_reviews(review_route.posted_reviews(pr["headRefOid"], ledger_text), records)
+        # Keyed by each dispatch's evidence family and model (`review_route.dispatch_evidence`, part E8), the same
+        # reading the round baseline uses: a review whose evidence family is `unknown` matches no marker.
+        reviews = review_route.posted_reviews(pr["headRefOid"], ledger_text)
         posted = {family for _, family in reviews if family != "unknown"}
         if not authors or any(f not in review_config.FAMILIES for f in (*authors, *posted)):
             raise ValueError("unknown family")
         return {"authors": tuple(authors), "ranks": ranks, "posted": posted, "reviews": reviews,
-                "reviews_at": lambda head: evidence_reviews(review_route.posted_reviews(head, ledger_text), records),
+                "reviews_at": lambda head: review_route.posted_reviews(head, ledger_text),
                 "exception_of": lambda dispatch: review_route.dispatch_exception(dispatch, ledger_text)}
     except (ImportError, OSError, ValueError, KeyError, TypeError, IndexError, struct.error, zlib.error):
         return None
-
-
-def evidence_reviews(reviews, records):
-    """`review_route.posted_reviews`, keyed by each dispatch's evidence family and carrying its evidence model instead
-    of the requested one (part E8, `review_route.dispatch_evidence`: derived from the observed model and the start,
-    never from the stored evidence fields alone): a review whose evidence family is `unknown` never matches a
-    `Reviewer: <family>` marker, so it never counts as independent or as a higher model."""
-    import review_route
-    starts = {r.get("id"): r for r in records if r.get("event") == "start"}
-    finishes = {r.get("id"): r for r in records if r.get("event") == "finish"}
-    keyed = {}
-    for (comment, _), (_, dispatch) in reviews.items():
-        start, finish = starts.get(dispatch), finishes.get(dispatch)
-        if start is None or finish is None:
-            raise ValueError("corrupt ledger")
-        family, model = review_route.dispatch_evidence(start, finish)
-        keyed[(comment, family)] = (model, dispatch)
-    return keyed
 
 
 # The reviewing family a counted marker names on its second line: the first word after `Reviewer: `, exactly one of
@@ -1315,6 +1301,8 @@ def adoption_at(repo, base):
 
 
 def main(argv=None):
+    from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
+    refuse_in_worker_mode()
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("number")
     parser.add_argument("--repo", required=True, help="owner/name of the repository the pull request belongs to")

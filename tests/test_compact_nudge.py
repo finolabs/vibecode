@@ -160,6 +160,13 @@ class CompactNudgeTest(ConfiguredBands, unittest.TestCase):
         self.assertEqual(self.run_hook(env={"FNL_COMPACT_NUDGE": "off"}), "")
         self.assertFalse(self.mark().exists())
 
+    def test_worker_mode_prints_nothing(self):
+        # docs/specs/worker-mode.md A2: a delegated run gets no nudge and no mark; a partial signal changes nothing.
+        self.turn(950000)
+        self.assertEqual(self.run_hook(env={"FNL_DISPATCH_ID": "d20261209-101500-a1b2", "FNL_RUN_ROLE": "worker"}), "")
+        self.assertFalse(self.mark().exists())
+        self.assertEqual(self.run_hook(env={"FNL_RUN_ROLE": "worker"}), message(95))
+
     # Transcript reading
 
     def test_symlinked_transcript_prints_nothing(self):
@@ -698,6 +705,10 @@ class CodexNudgeTest(ConfiguredBands, unittest.TestCase):
                 mock.patch.object(os, "write", side_effect=write):
             self.assertEqual(cn.main(argv), 0)
         return b"".join(out).decode()
+
+    def test_worker_mode_prints_nothing(self):
+        self.turn(900000)
+        self.assertEqual(self.run_hook(env={"FNL_DISPATCH_ID": "d20261209-101500-a1b2", "FNL_RUN_ROLE": "worker"}), "")
 
     def test_default_threshold_is_nine_tenths_of_the_window(self):
         # threshold 900000: 85% = 765000, 95% = 855000

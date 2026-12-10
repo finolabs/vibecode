@@ -397,6 +397,17 @@ def autopilot_value(text):
     return {key: value[key] for key in AUTOPILOT_KEYS if key in value}
 
 
+def decision_matrix_value(text):
+    """The `decision-matrix` override object of a JSON string to write; ValueError when it is not one JSON object.
+    Its rows are checked by the resolver against each user's own matrix (docs/specs/decision-matrix.md part E2a)."""
+    if not isinstance(text, str) or len(text) > SETTINGS_LIMIT // 2:
+        raise ValueError('invalid project setting')
+    value = json.loads(text, object_pairs_hook=_object, parse_constant=_constant)
+    if not isinstance(value, dict):
+        raise ValueError('invalid project setting')
+    return value
+
+
 def valid_setting(key, value):
     if key == 'autopilot':
         return valid_autopilot(value)

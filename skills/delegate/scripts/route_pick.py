@@ -56,11 +56,14 @@ MAX_LINES = dm.PICK_LINES
 # The resolver's row keys a pick can name (proposal P7); the older kind words stay as aliases.
 ROW_KINDS = tuple(row for row in dm.ROWS if row not in ("advisor.choose", "committee", "image", "judge"))
 KIND_WORDS = am.KINDS + EXTRA_KINDS + tuple(row for row in ROW_KINDS if row not in am.KINDS + EXTRA_KINDS)
+# Rows `ledger.py start` validates a seat of through `pick` (code review B8 of PR 529); not `--kind` choices here, and
+# the legacy reader answers them as `advisor`, as today.
+SEAT_KINDS = ("advisor.choose", "committee")
 
 
 def legacy_kind(kind, shape=None):
     """The kind word the legacy reader routes on, from an old word or a row key."""
-    if kind not in KIND_WORDS:
+    if kind not in KIND_WORDS + SEAT_KINDS:
         raise ValueError("kind")
     if shape is not None and (shape not in dm.SHAPES or kind not in ("implement", f"implement.{shape}")):
         raise ValueError("shape")
@@ -79,6 +82,7 @@ class Pick:
         self.retry = False
         self.emitted = {}  # agent -> (model, effort, why, reason required), the line each survivor prints
         self.rows = []  # a confirmed matrix's printed lines in order: (agent, model, effort, why, reason, fallback)
+        self.entries = []  # a confirmed matrix's one routing answer (`decision_matrix.answer`): every Entry, in order
         self.note = None  # the resolver source's note (part E7): a set-aside or rejected file
 
 
@@ -97,39 +101,44 @@ def row_of(kind, shape=None):
 
 
 def matrix_pick(source, text, work_type, level, authors, quota_lines, dispatcher, kind, retry, shape, ui, open_runs,
-                repo=None):
-    """A confirmed matrix (source state `matrix`): the resolver's first answer for the row (`resolve`), every rule of
-    part D6 applied, in the `Pick` shape; a level-5 `implement.*` row lists its plan lines first. In state `matrix` the
-    approved project override of `repo` applies, as `decision_matrix.py resolve --repo` applies it (part E7, B24)."""
+                repo=None, retry_from=None, lease_hosts=None, named=None, third=False):
+    """A confirmed matrix (source state `matrix`): the resolver's one answer for the row (`decision_matrix.answer`,
+    what `resolve` prints), every rule of part D6 applied, in the `Pick` shape; a level-5 `implement.*` row lists its
+    plan lines first, and `retry_from` gives the next step of `resolve --retry-from`. `result.entries` keeps every
+    entry with its phase, step and seat. In state `matrix` the approved project override of `repo` applies, as
+    `decision_matrix.py resolve --repo` applies it (part E7, B24)."""
     result = Pick("valid", work_type, level, legacy_kind(kind, shape))
     result.coordinator = dispatcher or coordinator(text)
-    if retry:
+    if retry and not retry_from:
         result.state, result.note = "noroute", RETRY_FROM
         return result
-    ctx = dm.Context(text, source.data, source.state, dispatcher, quota_lines, open_runs, authors=authors or None)
+    ctx = dm.Context(text, source.data, source.state, dispatcher, quota_lines, open_runs, lease_hosts,
+                     authors=authors or None, named=named, third=third)
     note = source.note
     if repo is not None and source.state == "matrix":
         ctx.override, found = dm.read_override(repo, source.data, text)
         note = "; ".join(n for n in (note, found) if n) or None
-    phases, drops = dm.matrix_answer(ctx, row_of(kind, shape), level, work_type, ui)
-    for _, entries, _ in phases:
-        for entry in entries:
-            result.rows.append((entry.install, entry.model, entry.effort, entry.why, entry.reason, entry.fell_back))
-            if entry.install not in result.emitted:
-                result.survivors.append((entry.install, None))
-                result.emitted[entry.install] = (entry.model, entry.effort, entry.why, entry.reason)
+    result.entries, drops = dm.answer(ctx, source, row_of(kind, shape), level, work_type, ui, retry_from)
+    for entry in result.entries:
+        result.rows.append((entry.install, entry.model, entry.effort, entry.why, entry.reason, entry.fell_back))
+        if entry.install not in result.emitted:
+            result.survivors.append((entry.install, None))
+            result.emitted[entry.install] = (entry.model, entry.effort, entry.why, entry.reason)
     result.drops = list(drops)
     result.note = note
     return result
 
 
 def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, kind="implement", retry=False,
-         author_model=None, configured=None, shape=None, ui=False, source=None, open_runs=dict, repo=None):
+         author_model=None, configured=None, shape=None, ui=False, source=None, open_runs=dict, repo=None,
+         retry_from=None, lease_hosts=None, named=None, third=False):
     """The resolver's answer in today's `Pick` shape, in every source state of part E7. `source` is the resolver's
     source (`decision_matrix.load_source`); without it the host text alone decides (no file is read). `repo` is the
     repository the work is in, whose approved project override a confirmed matrix applies. A confirmed
     matrix answers through `resolve`; a rejected file without a usable legacy section is an explicit no-route; else
-    the legacy reader (`decision_matrix.legacy_pick`), with the source's note when the file was set aside."""
+    the legacy reader (`decision_matrix.legacy_pick`), with the source's note when the file was set aside.
+    `retry_from`, `lease_hosts`, `named` and `third` are `resolve`'s options of the same names; the legacy reader
+    takes none of them (`--retry-from` there is no route)."""
     row_kind = kind
     kind = legacy_kind(kind, shape)
     if kind == "base-merge" and author not in config.FAMILIES:
@@ -142,11 +151,11 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
         source = dm.Source("none", dm.default_data(text))  # part E7: the default rows
     if source.state in ("matrix", "none") and kind != "base-merge":
         return matrix_pick(source, text, work_type, level, authors, quota_lines, dispatcher, row_kind, retry, shape,
-                           ui, open_runs, repo)
-    if source.state in ("invalid", "unsupported") and not source.legacy:
+                           ui, open_runs, repo, retry_from, lease_hosts, named, third)
+    if source.state in ("invalid", "unsupported") and not source.legacy or retry_from:
         result = Pick("noroute", work_type, level, kind)
         result.coordinator = dispatcher or coordinator(text)
-        result.note = source.note
+        result.note = source.note or "no route: --retry-from needs a confirmed matrix; use --retry"
         return result
     state, entries, drops = dm.legacy_pick(text, kind, level, work_type, authors, quota_lines, dispatcher, retry,
                                            author=author if kind == "base-merge" else None, configured=configured)
@@ -191,7 +200,9 @@ def rank(result, name, model):
         if agent == name:
             emitted = result.emitted.get(agent) or choice(agent, listed, result.kind, result.level, result.work_type,
                                                           result.retry)
-            if model == emitted[0]:
+            # A confirmed matrix may list one install more than once (a plan and a run, a later model): any of its
+            # entries is listed (`ledger.py start` then binds the exact entry, its phase and step).
+            if model == emitted[0] or any(e.install == name and e.model == model for e in result.entries):
                 return position, None
             return 0, f"model not listed for {name}"
     for agent, reason in result.drops:
@@ -249,6 +260,8 @@ def build_parser():
 
 
 def main(argv=None):
+    from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
+    refuse_in_worker_mode()
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.kind == "base-merge" and not args.author:

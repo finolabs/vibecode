@@ -5,6 +5,7 @@ The child's stdin is closed (`/dev/null`): briefs travel in argv. Only an Antigr
 only when it is a regular file, because the `agybird` runner reads its brief there.
 
 The dispatch id (argument or inherited FNL_DISPATCH_ID) must name an unused start for the launched agent, install and applicable model.
+Every child gets that id in FNL_DISPATCH_ID and FNL_RUN_ROLE=worker, the worker-mode signal (docs/specs/worker-mode.md).
 After the child exits, when FNL_DISPATCH_ID holds a valid dispatch id, it appends one `ended` line (id, time, exit
 code, `hard_cap` or `load_guard`) to the dispatch ledger, then starts the detached shadow drain from a private copy
 of its worker taken before the child started. Failures are silent.
@@ -352,6 +353,8 @@ def stdin_is_file():
 
 
 def main():
+    from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
+    refuse_in_worker_mode()
     parser = Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--dispatch-id')
     parser.add_argument('--hard-cap-minutes')
@@ -398,8 +401,9 @@ def main():
         folder = explicit.get('CODEX_HOME', explicit.get('CLAUDE_CONFIG_DIR'))
         release = validate_dispatch(args.family, argv, folder, launch, ident or '')
         env = run_env.environment(names=names, explicit=explicit)
-        if args.dispatch_id is not None:
-            env['FNL_DISPATCH_ID'] = ident
+        # Worker mode (docs/specs/worker-mode.md): every child carries its validated id and the fixed role marker.
+        env['FNL_DISPATCH_ID'] = ident
+        env['FNL_RUN_ROLE'] = 'worker'
         prepare_logs()
         sandbox = sandbox_policy.prepare(args.family, argv, env)
         if sandbox is not None:

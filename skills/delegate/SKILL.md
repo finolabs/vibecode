@@ -5,7 +5,7 @@ description: Route and run work across coding agents (Claude Code, Codex, Antigr
 
 # Delegate
 
-Read [references/entry.md](references/entry.md) before dispatch: canonical host config, dependencies and references; project rules win.
+Read [references/entry.md](references/entry.md) before dispatch: canonical host config, dependencies and references; project rules win. In a delegated run, do not run this skill; the coordinator does (enforcer: `ledger.py` start, finish and bind-head, `route_pick.py`, `delegate_env.py` and `afk.py` refuse in worker mode). A coordinator session is never launched through `delegate_env.py` (advisory, agent judgment).
 
 ## Delegation mode
 

@@ -103,6 +103,97 @@ class VerificationTest(unittest.TestCase):
         self.run_verify(answers={'C1': answer})
         self.assertEqual(self.receipt()['criteria'][0]['answer'], 'yes')
 
+    def heavy_receipt(self, *runs, dispatch=None, writer=None):
+        """A test receipt as heavy_run.py writes it, through the shared writer, plus an open ledger start."""
+        import record
+        dispatch = dispatch or self.dispatch
+        for run in runs:
+            record.append_test_run(dispatch, {'head': self.head, 'checkout_id': record.checkout_identity(self.checkout),
+                                              'at_top': True, 'extra_env': False,
+                                              'clean_before': True, 'clean_after': True,
+                                              'modules': ['tests.test_a'], 'exit': 0, 'passed': 3, 'failed': 0,
+                                              'skipped': 0, 'time': 1765274100, **run})
+        if writer:
+            path = self.home / '.finolabs/vibecode/state/test-receipts' / (dispatch + '.json')
+            path.write_text(path.read_text().replace('"heavy_run"', json.dumps(writer)))
+        self.ledger({'event': 'start', 'id': self.dispatch, 'agent': 'codex'})
+
+    def ledger(self, *records):
+        path = self.home / '.finolabs/vibecode/ledger.jsonl'
+        path.write_text(''.join(json.dumps(r) + '\n' for r in records))
+        path.chmod(0o600)
+
+    def verify_with_receipt(self):
+        with mock.patch.object(verify, 'run_test', return_value=(True, 'ran\n', '0')) as rerun:
+            passed, _ = self.run_verify()
+        return passed, rerun.called
+
+    def test_a_matching_passing_test_receipt_replaces_the_rerun(self):
+        # docs/specs/worker-mode.md A4: nothing reruns, and the normal verification receipt is written.
+        self.brief['tests'] = [['python3', '-m', 'unittest', 'tests.test_a'],
+                               ['python3', '-m', 'unittest', 'tests.test_b']]
+        self.heavy_receipt({}, {'modules': ['tests.test_b', 'tests.test_c']})
+        self.assertEqual(self.verify_with_receipt(), (True, False))
+        self.assertIn('PASS test 2: exit=0 receipt', self.output.getvalue())
+        self.assertEqual((self.receipt()['tests'], self.receipt()['mechanical']), ('passed', 'passed'))
+
+    def test_a_receipt_of_another_dispatch_is_never_carried_forward(self):
+        # A misplaced receipt naming another dispatch starts a fresh one on the next append (worker-mode.md A4).
+        import record
+        other = 'd20261107-000000-ffff'
+        self.heavy_receipt({}, dispatch=other)
+        folder = self.home / '.finolabs/vibecode/state/test-receipts'
+        target = folder / (self.dispatch + '.json')
+        target.write_bytes((folder / (other + '.json')).read_bytes())
+        target.chmod(0o600)
+        self.heavy_receipt({'modules': ['tests.test_b']})
+        runs = record.read_test_receipt(self.dispatch)['runs']
+        self.assertEqual([run['modules'] for run in runs], [['tests.test_b']])
+
+    def test_any_failed_receipt_condition_reruns_the_tests(self):
+        self.brief['tests'] = [['python3', '-m', 'unittest', 'tests.test_a']]
+        other = 'd20261107-000000-ffff'
+        start = {'event': 'start', 'id': self.dispatch, 'agent': 'codex'}
+        for name, prepare in [
+            ('moved head', lambda: self.heavy_receipt({'head': self.base})),
+            ('dirty tree', lambda: (self.heavy_receipt({}), (self.checkout / 'new.txt').write_text('x'))),
+            ('dirty run', lambda: self.heavy_receipt({'clean_after': False})),
+            ('failed run', lambda: self.heavy_receipt({'exit': 1, 'failed': 1})),
+            ('later failed run', lambda: self.heavy_receipt({}, {'exit': 1, 'failed': 1})),
+            ('missing module', lambda: self.heavy_receipt({'modules': ['tests.test_b']})),
+            ('wrong dispatch', lambda: self.heavy_receipt({}, dispatch=other)),
+            ('no open start', lambda: (self.heavy_receipt({}), self.ledger(start, {'event': 'finish', 'id': self.dispatch}))),
+            ('no start', lambda: (self.heavy_receipt({}), self.ledger({'event': 'start', 'id': other}))),
+            ('other writer', lambda: self.heavy_receipt({}, writer='verify_claim')),
+            ('unreadable command', lambda: (self.heavy_receipt({}), self.brief.update(
+                tests=[['python3', '-m', 'unittest', '-v', 'tests.test_a']]))),
+            # Review round 1 of pull request 535: only a full pass of the exact recorded form in this checkout counts.
+            ('all skipped', lambda: self.heavy_receipt({'passed': 0, 'skipped': 3})),
+            ('some skipped', lambda: self.heavy_receipt({'passed': 2, 'skipped': 1})),
+            ('no test ran', lambda: self.heavy_receipt({'passed': 0})),
+            ('later unparsed run', lambda: self.heavy_receipt({}, {'exit': 1, 'passed': 0, 'failed': 1})),
+            ('other checkout', lambda: self.heavy_receipt({'checkout_id': 'f' * 64})),
+            # Review round 2 of pull request 535: only an invocation at the top level with the base environment.
+            ('nested folder', lambda: self.heavy_receipt({'at_top': False})),
+            ('extra environment', lambda: self.heavy_receipt({'extra_env': True})),
+            ('isolated command', lambda: (self.heavy_receipt({}), self.brief.update(
+                tests=[['python3', '-I', '-m', 'unittest', 'tests.test_a']]))),
+            ('other interpreter', lambda: (self.heavy_receipt({}), self.brief.update(
+                tests=[['/opt/synthetic/bin/python3', '-m', 'unittest', 'tests.test_a']]))),
+            ('versioned interpreter', lambda: (self.heavy_receipt({}), self.brief.update(
+                tests=[['python3.12', '-m', 'unittest', 'tests.test_a']]))),
+        ]:
+            with self.subTest(name):
+                for folder in ('state/test-receipts', 'state/verification'):
+                    target = self.home / '.finolabs/vibecode' / folder
+                    for item in target.glob('*.json') if target.exists() else ():
+                        item.unlink()
+                (self.checkout / 'new.txt').unlink(missing_ok=True)
+                self.brief['tests'] = [['python3', '-m', 'unittest', 'tests.test_a']]
+                prepare()
+                self.assertTrue(self.verify_with_receipt()[1])
+                self.assertNotIn('exit=0 receipt', self.output.getvalue())
+
     def test_a_retired_jev_source_is_judged_by_the_host_with_no_fallback(self):
         self.run_verify(source='jev')
         self.assertFalse(self.receipt()['criteria'][0]['fallback'])

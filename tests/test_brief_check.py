@@ -13,10 +13,17 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 import brief_check
 from tests.data_root_fixture import account
 
+WORKER_LINE = ('- A delegated run does not run `merge_check.py`, `gh pr` or post reviews; pushing and gates stay with '
+               'the coordinator unless the brief says otherwise.')
+FOREGROUND_LINE = ('- In a delegated run, run every command in the foreground. Never start a background command '
+                   'or end your turn while one runs. Commit before you report.')
+VERIFY_LINE = 'Last step, once, after your final commit: `python3 -I checks/scripts/verify_claim.py --brief b.json`.'
+
 
 class BriefCheckTest(unittest.TestCase):
     def brief(self):
-        body = {'Constraints': brief_check.ENV_RULE, 'Tests to run': 'Level: 1',
+        body = {'Constraints': brief_check.ENV_RULE + '\n' + WORKER_LINE + '\n' + FOREGROUND_LINE,
+                'Tests to run': 'Level: 1\n' + VERIFY_LINE,
                 'Budget': '- At most 4 test modules, only through heavy_run.py.'}
         return '\n'.join('## ' + name + '\n' + body.get(name, 'none') for name in brief_check.HEADINGS) + '\n## Need\nnone'
 
@@ -252,6 +259,54 @@ class BriefCheckTest(unittest.TestCase):
         text = (ROOT / 'skills/handoff/references/brief-template.md').read_text().split('```\n', 1)[1].split('\n```', 1)[0]
         self.assertEqual(brief_check.lint(text), [])
         self.assertIn('never read env or credential files; ' + brief_check.ENV_RULE, text)
+
+    def test_the_worker_rule_is_required_in_constraints(self):
+        # docs/specs/worker-mode.md A3: the template's line, case, backticks and wrapping aside.
+        text = (ROOT / 'skills/handoff/references/brief-template.md').read_text()
+        self.assertIn(WORKER_LINE, text)
+        missing = self.brief().replace(WORKER_LINE, '')
+        self.assertIn('rule_1_worker', [rule for rule, _ in brief_check.lint(missing)])
+        wrapped = self.brief().replace(WORKER_LINE, WORKER_LINE.replace('`', '').replace('; pushing', ';\n  Pushing'))
+        self.assertEqual(brief_check.lint(wrapped), [])
+        elsewhere = missing.replace('## Task\nnone', '## Task\n' + WORKER_LINE)
+        self.assertIn('rule_1_worker', [rule for rule, _ in brief_check.lint(elsewhere)])
+
+    def test_the_foreground_rule_is_required_in_constraints(self):
+        # docs/specs/worker-mode.md A3: the template's line, wrapping aside; anywhere else it does not count.
+        self.assertIn(FOREGROUND_LINE, (ROOT / 'skills/handoff/references/brief-template.md').read_text())
+        missing = self.brief().replace(FOREGROUND_LINE, '')
+        self.assertEqual([rule for rule, _ in brief_check.lint(missing)], ['rule_1_foreground'])
+        self.assertEqual(brief_check.lint(self.brief().replace('. Never start', '.\n  Never start')), [])
+        elsewhere = missing.replace('## Task\nnone', '## Task\n' + FOREGROUND_LINE)
+        self.assertEqual([rule for rule, _ in brief_check.lint(elsewhere)], ['rule_1_foreground'])
+
+    def test_an_implementation_brief_ends_its_tests_with_verify_claim(self):
+        # docs/specs/worker-mode.md A3: advice, review and level 0 briefs may omit the final step; rework may not.
+        missing = self.brief().replace(VERIFY_LINE, '')
+        self.assertIn('rule_8_final_verify', [rule for rule, _ in brief_check.lint(missing)])
+        self.assertEqual(brief_check.lint(missing.replace('Level: 1', 'Level: 0')), [])
+        for name, title in (('advice.md', ''), ('brief.md', '# Code review of PR 7\n'), ('brief.md', '# Advisor run\n')):
+            with self.subTest(name=name, title=title):
+                self.assertNotIn('rule_8_final_verify', [r for r, _ in brief_check.lint(title + missing, name)])
+        rework = brief_check.lint('# Rework round 1\n' + missing, 'brief.md')
+        self.assertIn('rule_8_final_verify', [rule for rule, _ in rework])
+
+    def test_only_an_instruction_to_run_verify_claim_counts_as_the_final_step(self):
+        # Review round 1 of pull request 535: a negated or passing mention does not count, a fenced command does, and a
+        # section that starts with `None.` needs no final step.
+        missing = self.brief().replace(VERIFY_LINE, '')
+        for line, counts in (
+                ('Do not run `verify_claim.py`; the coordinator runs it.', False),
+                ('Never run verify_claim.py here.', False),
+                ('See verify_claim.py for details.', False),
+                ('```sh\npython3 -I checks/scripts/verify_claim.py --brief b.json\n```', True),
+                ('```sh\n# verify_claim.py comes later\n```', False),
+                ('Finally, run `verify_claim.py` once.', True)):
+            with self.subTest(line=line):
+                rules = [r for r, _ in brief_check.lint(missing.replace('Level: 1\n', 'Level: 1\n' + line + '\n'))]
+                self.assertEqual('rule_8_final_verify' in rules, not counts)
+        none = missing.replace('Level: 1\n', 'None. Do not run any test or verify_claim.py.\nLevel: 1\n')
+        self.assertNotIn('rule_8_final_verify', [r for r, _ in brief_check.lint(none)])
 
     def test_additional_secret_words_are_refused_without_echoing_values(self):
         for word in ('PASSWD', 'PASSPHRASE', 'SESSIONID', 'COOKIES'):

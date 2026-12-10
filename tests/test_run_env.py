@@ -94,14 +94,14 @@ class RunEnvironmentTest(unittest.TestCase):
 
     def test_child_sees_only_allowlisted_names_from_synthetic_source(self):
         source = {'PATH': os.defpath, 'HOME': '/' + 'synthetic', 'LANG': 'C',
-                  'TMPDIR': tempfile.gettempdir(), 'FNL_DISPATCH_ID': 'synthetic',
+                  'TMPDIR': tempfile.gettempdir(), 'FNL_DISPATCH_ID': 'synthetic', 'FNL_RUN_ROLE': 'synthetic',
                   'EXTRA': 'synthetic', 'BUILD_MODE': 'synthetic', 'ACCOUNT_TOKEN': 'synthetic'}
         host = '## Delegate environment\n- codex: BUILD_MODE\n'
         env = delegate_env.environment('codex', source, host)
         self.assertEqual(set(env), {*run_env.BASE_NAMES, 'BUILD_MODE'})
         # Python may add locale/runtime names; no values are emitted or compared.
         code = ('import os,sys; allowed={"PATH","HOME","LANG","TMPDIR","FNL_DISPATCH_ID",'
-                '"BUILD_MODE","LC_CTYPE","__CF_USER_TEXT_ENCODING"}; '
+                '"FNL_RUN_ROLE","BUILD_MODE","LC_CTYPE","__CF_USER_TEXT_ENCODING"}; '
                 'sys.exit(0 if set(os.environ) <= allowed and "BUILD_MODE" in os.environ else 1)')
         child = subprocess.run([sys.executable, '-I', '-c', code], env=env, capture_output=True)
         self.assertEqual(child.returncode, 0)
@@ -127,7 +127,7 @@ class RunEnvironmentTest(unittest.TestCase):
             source = {name: 'synthetic' for name in ('FNL_DISPATCH_ID', 'EXTRA', 'BUILD_MODE', 'ACCOUNT_TOKEN')}
             source.update(PATH=os.defpath, HOME=str(home), LANG='C', TMPDIR=str(root))
             code = ('import os,sys; expected={"PATH","HOME","LANG","TMPDIR","FNL_DISPATCH_ID",'
-                    '"BUILD_MODE","LC_CTYPE","__CF_USER_TEXT_ENCODING"}; '
+                    '"FNL_RUN_ROLE","BUILD_MODE","LC_CTYPE","__CF_USER_TEXT_ENCODING"}; '
                     'sys.exit(0 if set(os.environ) <= expected and "BUILD_MODE" in os.environ else 1)')
             argv = ['delegate_env.py', '--family', 'codex', '--', sys.executable, '-I', '-c', code]
             with mock.patch.object(delegate_env, 'validate_dispatch'), \

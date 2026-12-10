@@ -468,7 +468,29 @@ def positive_pr(value):
     return int(value)
 
 
+def review_dispatch(dispatch):
+    """True when the dispatch has exactly one ledger start record, of kind `review`, and no finish: an open review
+    dispatch (docs/specs/worker-mode.md B1); read only."""
+    kinds, finishes = [], 0
+    for line in dr.read_data("ledger.jsonl", 16 * 1024 * 1024).decode("utf-8").split("\n"):
+        if line.strip():
+            rec = json.loads(line)
+            if isinstance(rec, dict) and rec.get("id") == dispatch:
+                if rec.get("event") == "start":
+                    kinds.append(rec.get("kind"))
+                finishes += rec.get("event") == "finish"
+    return kinds == ["review"] and finishes == 0
+
+
 def main(argv=None):
+    import run_env  # docs/specs/worker-mode.md B1: in worker mode only a review dispatch posts
+    if run_env.worker_mode():
+        try:
+            allowed = review_dispatch(os.environ["FNL_DISPATCH_ID"])
+        except Exception:
+            allowed = False
+        if not allowed:
+            run_env.refuse_in_worker_mode()
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False, add_help=False)
     parser.add_argument("pr", type=positive_pr)
     parser.add_argument("--body-file")

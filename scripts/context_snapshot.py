@@ -388,6 +388,9 @@ class Parser(argparse.ArgumentParser):
 def main():
     recording = sys.argv[1:2] == ["record"]
     probing = sys.argv[1:2] == ["probe"]
+    if probing:
+        from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
+        refuse_in_worker_mode()
     try:
         parser = Parser(description=__doc__)
         commands = parser.add_subparsers(dest="action", required=True)
