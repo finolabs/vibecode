@@ -55,9 +55,12 @@ def marker(cid, head, verdict="REWORK", kind="code", reviewer="claude model=clau
             "createdAt": created or f"2026-12-01T02:{cid % 60:02d}:00Z", "url": url(cid)}
 
 
-def review_dispatch(head, comments, agent="claude", model="claude-opus-5-5", ident="r1", outcome="accepted"):
-    """An accepted review dispatch at `head` that recorded `comments` (`ledger.py finish --review-url`)."""
-    return records({"event": "start", "id": ident, "kind": "review", "agent": agent, "model": model},
+def review_dispatch(head, comments, agent="claude", model="claude-opus-5-5", ident="r1", outcome="accepted",
+                    exception=None):
+    """An accepted review dispatch at `head` that recorded `comments` (`ledger.py finish --review-url`); `exception`
+    is the owner exception its start recorded (`ledger.py start --exception`)."""
+    return records({"event": "start", "id": ident, "kind": "review", "agent": agent, "model": model,
+                    **({"exception": exception} if exception is not None else {})},
                    {"event": "finish", "id": ident, "outcome": outcome, "reviewed_head": head, "review_posted": True,
                     "review_comments": list(comments)})
 
@@ -1608,6 +1611,17 @@ class ReviewRoundsTest(unittest.TestCase):
         self.assertEqual(fetches, [remote, missing, remote])
         self.git("cat-file", "-e", remote)  # fetched into the clone's own objects
 
+    def test_a_read_only_round_never_fetches_and_a_missing_baseline_is_whole(self):
+        # Code B4 of PR 526: the brief generator passes fetch=False, so nothing is written to the clone's objects.
+        h1 = self.amend()
+        missing = "e" * 40
+        self.git("remote", "add", "origin", str(self.checkout))
+        with mock.patch.object(route, "fetch_once") as fetch:
+            view = route.kind_round([marker(101, missing)], lambda who: who == "reviewer", "code", h1, self.m1,
+                                    self.checkout, self.ledger(missing), fetch=False)
+        self.assertEqual(view["scope"], "whole:missing-object")
+        fetch.assert_not_called()
+
     def test_the_comparison_runs_in_review_carrys_isolated_git(self):
         self.git("checkout", "-q", "-B", "renamed", self.h0)
         self.git("mv", "lib.txt", "library.txt")
@@ -1658,6 +1672,11 @@ class ReviewRoundsTest(unittest.TestCase):
             # A same-family fallback by a higher model never qualifies a baseline either.
             ("higher model of the author", [marker(101, self.h0, reviewer="codex model=gpt-6.2-astra")],
              self.ledger(agent="codex", model="gpt-6.2-astra"), "whole:no-baseline"),
+            # A review under an owner exception counts only at its own head (security B3 of PR 526): a valid
+            # exception naming a non-author family is never a baseline, by its marker or by its dispatch alone.
+            ("owner exception on the marker", [marker(101, self.h0, reviewer="claude model=claude-opus-5-5 exception=301")],
+             self.ledger(exception=301), "whole:no-baseline"),
+            ("owner exception recorded by the dispatch only", tie, self.ledger(exception=301), "whole:no-baseline"),
         ):
             with self.subTest(name):
                 self.assertEqual(self.view(comments, h1, ledger=ledger)["scope"], scope)

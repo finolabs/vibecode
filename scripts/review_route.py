@@ -860,7 +860,8 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
             if granted is None:
                 raise
             found = (None, "same-family")
-        if granted is not None and found[1] == "same-family" and granted[0] not in authors:
+        # Q7 (owner decision 10/12/2026): the named family may be an author family.
+        if granted is not None and found[1] == "same-family":
             return granted[0], f"owner-exception-{granted[1]}"
         return found
     # The low-risk lane folded into the docs kind (docs/specs/review-kinds.md decision 6): `lane` is one docs review.
@@ -1080,7 +1081,8 @@ def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True)
     local ledger's text or None. A head already reviewed keeps its round, ordered by its first attempt, and only a
     round before it can be the baseline. The baseline is that earlier head's final counted marker as the merge check
     selects it (`review_pr.final_report`), never an older one; it qualifies only through today's ledger tie by a
-    family that did not write that head."""
+    family that did not write that head, and never when made under an owner exception. `fetch=False` (the read-only
+    brief) never fetches a missing object; the round is then whole."""
     history = review_pr.attempts(comments, can_write, kind)
     rounds = review_pr.review_rounds(comments, can_write, kind)
     earlier = rounds[:rounds.index(h1)] if h1 in rounds else rounds
@@ -1104,6 +1106,14 @@ def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True)
             view["unreadable"] = True
             raise Whole("no-ledger") from None
         if family is None or not marker_tied(reviews, marker["cid"], family, second):
+            raise Whole("no-baseline")
+        # A review under an owner exception counts only at its own head, so it is never a baseline: neither when its
+        # marker names the exception nor when its dispatch recorded one (docs/specs/review-scope.md D1 rule 5).
+        try:
+            excepted = dispatch_exception(reviews[(marker["cid"], family)][1], ledger)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise Whole("no-ledger") from None
+        if review_pr.exception_field(second) != (None, None) or excepted is not None:
             raise Whole("no-baseline")
         base, diff = record_d(checkout, h0, h1, tip, fetch)
         try:

@@ -127,17 +127,23 @@ and exits 1. It implies --independent (--fallback-family still applies), consult
 one check that concluded SUCCESS (skipped or neutral checks alone block), and treats a changed-file list it cannot
 read in full as UNKNOWN, never code + security. A blocked or unknown check keeps its own lines and exit
 code and the setting is not read. The answer is advisory: nothing here runs or blocks a merge.
-Before AUTO-MERGE OK it prints one `note` per other open pull request (at most 20 read) holding a counted approval that
-this merge would cost its carry, because both change the same code or instruction file (docs/specs/review-scope.md
-Q4); a list it cannot read prints one `note` instead. Notes never change the verdict or the exit status.
+Before AUTO-MERGE OK it prints one `note` per other open pull request into the same base branch (at most 20 read)
+holding a counted approval, not under an owner exception, that this merge may cost its carry, because both change the
+same code or instruction file (docs/specs/review-scope.md Q4); the note is advisory, since that approval's own carry
+evidence is not read. A list it cannot read prints one `note` instead. Notes never change the verdict or the exit
+status.
 
 Owner exceptions (docs/specs/review-scope.md part D): a marker whose second line names `exception=<comment id>`
 counts only at the head it names, only when that comment is an unedited exception marker for that kind, head and
 reviewer family written by the login the user's own host CLI reports (`gh api user`, read once, only when some
 comment is an exception marker; unreadable means none counts). It prints `ok    <kind> review: owner exception <id>
-at <head12>`, never counts as independent (with --independent its dispatch must have recorded that exception and
-its family must be none of the author families), never carries to a later head, and under --auto-merge gives
-AUTO-MERGE NO. Every deciding mode and --kinds print a `note` when the pull request changes `docs/diagrams/` and is
+at <head12>`, never counts as independent (with --independent its dispatch must have recorded that exception; the
+family may be an author family, Q7), never carries to a later head, and is manual-only: with --independent or
+--auto-merge it prints `MERGE OWNER ONLY` instead of MERGE OK (exit 1, no away receipt), and --auto-merge adds
+AUTO-MERGE NO.
+With --independent a marker that names no exception, whose dispatch recorded one, counts for nothing. The hosted
+status (--ci-context) cannot read the owner's login, so there no exception counts and a `note` says so. Every
+deciding mode and --kinds print a `note` when the pull request changes `docs/diagrams/` and is
 not the release's diagram pull request (every changed file under `docs/diagrams/`, `assets/*.png`, `README.md` or
 `docs/specs/release-*.md`; Q5).
 """
@@ -945,7 +951,29 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
                 or not isinstance(families.get("reviews"), dict)):
             ok = False
             lines.append("BLOCK independent reviews: the author families or the posting records cannot be determined")
-        elif fallback_family is not None:
+            reviewed, valid = [], False
+        else:
+            valid = True
+        # Exception provenance comes from the ledger as well as the marker: a review whose dispatch recorded an owner
+        # exception counts only as that exception, so a marker that does not name it counts for nothing, ordinary,
+        # higher-model, fallback or carried (docs/specs/review-scope.md D1 rule 5).
+        provenance = set()
+        exception_of = (families.get("exception_of") if isinstance(families, dict) else None) or (lambda dispatch: None)
+        for kind in reviewed:
+            counted = (docs_verdict(found, code_serves) if kind == "docs" else found.get(kind)) or ("", "", None, "", None, 0)
+            if kind in excepted or exception_field(counted[3]) != (None, None):
+                continue
+            reviewer = reviewer_family(counted[3])
+            dispatch = (tied(at_head(families, heads[counted[5]], head), counted[4], reviewer, counted[3])[0]
+                        if reviewer else None)
+            recorded = exception_of(dispatch) if dispatch is not None else None
+            if recorded is not None:
+                ok = False
+                provenance.add(kind)
+                lines.append(f"BLOCK independent {kind} review: its review dispatch recorded owner exception {recorded}, "
+                             "which the marker does not name")
+        reviewed = [kind for kind in reviewed if kind not in provenance]
+        if valid and fallback_family is not None:
             # A fallback request treats every review as same-family, whatever family a marker names.
             granted, detail = fallback(pr, fallback_family, families, changed_files or (lambda: []),
                                        {**found, **({"docs": docs_verdict(found, code_serves)} if "docs" in reviewed else {})},
@@ -957,7 +985,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
                     lines.append(f"ok    independent {kind} review: same family, allowed by the fallback")
                 else:
                     lines.append(f"BLOCK independent {kind} review: same family as the pull request author")
-        else:
+        elif valid:
             from pathlib import Path
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             import review_config
@@ -969,19 +997,14 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
                 dispatch, refusal = (tied(at_head(families, named, head), cid, reviewer, second) if reviewer
                                      else (None, None))
                 if kind in excepted:
-                    exception_of = families.get("exception_of")
                     if refusal:
                         ok = False
                         lines.append(f"BLOCK independent {kind} review: {refusal}")
-                    elif not callable(exception_of) or exception_of(dispatch) != excepted[kind]:
+                    elif exception_of(dispatch) != excepted[kind]:
                         ok = False
                         lines.append(f"BLOCK independent {kind} review: its review dispatch recorded no owner "
                                      f"exception {excepted[kind]}")
-                    elif reviewer in authors:
-                        ok = False
-                        lines.append(f"BLOCK independent {kind} review: owner exception {excepted[kind]} names an "
-                                     "author family")
-                    else:
+                    else:  # an author family included (Q7, owner decision 10/12/2026)
                         lines.append(f"ok    {kind} reviewer: {reviewer} under owner exception {excepted[kind]}, "
                                      "not independent")
                 elif exception_field(second) != (None, None):
@@ -1063,13 +1086,17 @@ def diagram_note(files):
     return None
 
 
-def merge_order_notes(repo, number, files, can_write):
-    """`note` lines for the other open pull requests (at most MERGE_ORDER_CAP read) whose counted approval would no
-    longer carry over a base merge after this merge, because both change the same code or instruction file (review
-    carry). Never blocking; a list that cannot be read gives one note."""
+def merge_order_notes(repo, number, files, can_write, base):
+    """`note` lines for the other open pull requests into the same base branch `base` (at most MERGE_ORDER_CAP read)
+    holding a counted approval that may carry over a base merge, when both change the same code or instruction file,
+    so that after this merge that approval may no longer carry (review carry). An approval under an owner exception
+    never carries and is left out; whether the rest would carry (ledger ties, the carry walk) is not read here, so each
+    note is advisory. Never blocking; a list that cannot be read gives one note."""
     failed = ["note  merge order: the other open pull requests could not be read; the merge-order check did not run"]
     try:
-        listed = json.loads(gh("pr", "list", "--repo", repo, "--state", "open", "--json", "number",
+        if not isinstance(base, str) or not base:
+            return failed
+        listed = json.loads(gh("pr", "list", "--repo", repo, "--state", "open", "--base", base, "--json", "number",
                                "--limit", str(MERGE_ORDER_CAP + 2)))
         others = [item["number"] for item in listed if item["number"] != int(number)]
         if any(type(other) is not int or other < 1 for other in others):
@@ -1077,9 +1104,13 @@ def merge_order_notes(repo, number, files, can_write):
         mine = {name for entry in files for name in entry_names(entry) if not carry_path_is_docs(name)}
         notes = []
         for other in others[:MERGE_ORDER_CAP]:
-            data = json.loads(gh("pr", "view", str(other), "--repo", repo, "--json", "headRefOid,comments,files"))
+            data = json.loads(gh("pr", "view", str(other), "--repo", repo, "--json",
+                                 "headRefOid,baseRefName,comments,files"))
             check_review_pages(data.get("comments"))
-            if not any(found[0] == "APPROVE" for found in verdicts(data, can_write).values()):
+            if data.get("baseRefName") != base:
+                continue
+            if not any(found[0] == "APPROVE" and exception_field(found[3]) == (None, None)
+                       for found in verdicts(data, can_write).values()):
                 continue
             theirs = data.get("files")
             if not isinstance(theirs, list) or len(theirs) >= PR_FILES_CAP:
@@ -1088,7 +1119,8 @@ def merge_order_notes(repo, number, files, can_write):
                 continue
             shared = sorted(mine & {item.get("path") for item in theirs if isinstance(item, dict)})
             if shared:
-                notes.append(f"note  merge order: merging this first costs #{other} its carried approval; both change "
+                notes.append(f"note  merge order: merging this first may cost #{other} the carry of its approval "
+                             f"(advisory: its carry evidence is not read); both change "
                              f"{shared[0]}" + (f" and {len(shared) - 1} more" if len(shared) > 1 else ""))
         if len(others) > MERGE_ORDER_CAP:
             notes.append(f"note  merge order: read only {MERGE_ORDER_CAP} of the other open pull requests")
@@ -1215,7 +1247,7 @@ def main(argv=None):
     pr = None
     can_write = None
     try:
-        pr = read_pull_request(args.number, args.repo, FIELDS + ",baseRefOid", gh)
+        pr = read_pull_request(args.number, args.repo, FIELDS + ",baseRefOid,baseRefName", gh)
         if args.ci_context is not None and isinstance(pr.get("statusCheckRollup"), list):
             pr["statusCheckRollup"] = [check for check in pr["statusCheckRollup"] if not isinstance(check, dict)
                                        or (check.get("name") or check.get("context")) != args.ci_context]
@@ -1282,6 +1314,12 @@ def main(argv=None):
         note = diagram_note(files_cache[0][0]) if files_cache else None
         if note:
             lines.append(note)
+        if args.ci_context is not None and any(line.startswith("BLOCK ") and " owner exception " in line
+                                               for line in lines):
+            # The hosted status runs under the workflow's token, which names no owner, so it never counts an owner
+            # exception; such a pull request is merged by the owner by hand (docs/specs/review-scope.md D2).
+            lines.append("note  the hosted status cannot read the owner's login, so it counts no owner exception; "
+                         "the owner merges by hand after the local merge check")
         pending = not ok and args.ci_context is not None and checks_pending(pr)
         if not ok and not pending:
             count = rework_rounds(pr["comments"], can_write)
@@ -1297,27 +1335,34 @@ def main(argv=None):
     if pending:
         print("MERGE PENDING: hosted checks are still running")
         return 3
-    if ok and args.preflight:
+    # A review that counts only as an owner exception is manual-only evidence: under --independent (the away merge
+    # gate) and --auto-merge it is never MERGE OK and records no away receipt (docs/specs/review-scope.md D1 rule 4).
+    owner_only = ok and args.independent and any(line.startswith("ok    ") and " review: owner exception " in line
+                                                 for line in lines)
+    if ok and args.preflight and not owner_only:
         print("PREFLIGHT OK: run the merge gate again before merging")
         return 0
-    print("MERGE OK: merge pinned to the head above" if ok else "MERGE BLOCKED")
+    if owner_only:
+        print("MERGE OWNER ONLY: a review counts only as an owner exception; the owner merges by hand")
+    else:
+        print("MERGE OK: merge pinned to the head above" if ok else "MERGE BLOCKED")
     if args.ci_context is None and not args.preflight:
         record_gate(args.repo, args.number, ok, [] if ok else gate_reasons(lines) or ["unknown"],
                     [kind for kind in KIND_ORDER if kind in kinds and not (kind == "docs" and "code" in kinds)],
                     gate_mode, pr, can_write)
+    if owner_only:
+        if args.auto_merge:
+            print("AUTO-MERGE NO: a review counts only as an owner exception; the owner merges by hand")
+        return 1
     if ok and explicit_independent and away_receipt(args.repo, args.number, pr["headRefOid"]):
         print("receipt: recorded for the away lease (afk.py allows this merge for 15 minutes)")
-    if ok and args.auto_merge and any(line.startswith("ok    ") and " review: owner exception " in line
-                                      for line in lines):
-        print("AUTO-MERGE NO: a review counts only as an owner exception; the owner merges by hand")
-        return 1
     if ok and args.auto_merge:
         value, source = auto_merge_setting(args.repo)
         print(f"auto-merge: {value} ({source})")
         if value != "on":
             print("AUTO-MERGE NO: ask the owner")
             return 1
-        for note in merge_order_notes(args.repo, args.number, changed_files(), can_write):
+        for note in merge_order_notes(args.repo, args.number, changed_files(), can_write, pr.get("baseRefName")):
             print(note)
         print("AUTO-MERGE OK: merge pinned to the head above without asking")
     return 0 if ok else 1
