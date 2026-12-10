@@ -693,6 +693,23 @@ class MetricsTest(unittest.TestCase):
             self.assertEqual(m.purge_tickets(), (0, False))
         self.assertTrue((folder / "77").exists())
 
+    def test_purge_test_runs_removes_batches_and_baselines_and_never_follows_a_link(self):
+        self.assertEqual(m.purge_test_runs(), (0, True))
+        state = self.home / ".finolabs/vibecode/state"
+        outside = Path(self.tmp.name) / "outside"
+        outside.mkdir()
+        (outside / "keep").write_text("x")
+        batch = state / "test-batches" / "abcd1234" / "20261211T000000Z-000000"
+        batch.mkdir(parents=True, mode=0o700)
+        (batch / "0.out").write_text("x")
+        (batch / "link").symlink_to(outside)
+        self.assertEqual(m.purge_test_runs(), (2, True))
+        self.assertFalse((state / "test-batches").exists())
+        self.assertTrue((outside / "keep").exists())
+        (state / "test-baselines").symlink_to(outside)
+        self.assertEqual(m.purge_test_runs(), (0, False))
+        self.assertTrue((outside / "keep").exists())
+
     def test_purge_store_still_deletes_events_when_the_ticket_folder_is_refused(self):
         self.consent()
         self.record()

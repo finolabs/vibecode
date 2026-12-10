@@ -1289,6 +1289,21 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual(result.stdout, "purge: removed 2 files\n")
         self.assertFalse(folder.exists())
 
+    def test_purge_removes_kept_test_batches_and_baselines(self):
+        self.consent()
+        batch = self.dir / "test-batches" / "abcd1234" / "20261211T000000Z-000000"
+        baseline = self.dir / "test-baselines" / "abcd1234"
+        for folder in (batch, baseline / "work-000000000000"):
+            folder.mkdir(parents=True, mode=0o700)
+        for path in (batch / "batch.json", batch / "0.out", baseline / ("a" * 40 + ".json"),
+                     baseline / "work-000000000000" / "m.py"):
+            path.write_text("x")
+        result = self.refresh("purge", "--yes")
+        self.assertEqual(result.stdout, "purge: removed 4 files\n")
+        self.assertFalse((self.dir / "test-batches").exists())
+        self.assertFalse((self.dir / "test-baselines").exists())
+        self.assertTrue((self.dir / "consent.json").exists())
+
     def test_an_incomplete_ticket_purge_says_so_and_still_purges_the_rest(self):
         self.consent()
         self.fixture_store()

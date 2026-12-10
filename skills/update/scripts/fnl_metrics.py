@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import stat
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -811,6 +812,56 @@ def purge_canonical():
         return counter[0], complete
     except Exception:
         return counter[0], False
+
+
+TEST_RUN_FOLDERS = ("test-batches", "test-baselines")
+
+
+def _count_entries(folder):
+    """Files and links under an opened folder, descending no-follow."""
+    count = 0
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            if entry.is_dir(follow_symlinks=False):
+                child = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+                try:
+                    count += _count_entries(child)
+                finally:
+                    os.close(child)
+            else:
+                count += 1
+    return count
+
+
+def purge_test_runs():
+    """Remove the kept test batches and cached test baselines under <data root>/state (docs/specs/review-scope.md
+    I4). Returns (files removed, complete). A linked, foreign or unsafe folder is refused, never followed."""
+    removed, complete = 0, True
+    try:
+        with dr.data_folder("state") as state:
+            for name in TEST_RUN_FOLDERS:
+                try:
+                    info = os.stat(name, dir_fd=state, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+                    complete = False
+                    continue
+                try:
+                    folder = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=state)
+                    try:
+                        count = _count_entries(folder)
+                    finally:
+                        os.close(folder)
+                    shutil.rmtree(name, dir_fd=state)
+                    removed += count
+                except OSError:
+                    complete = False
+    except FileNotFoundError:
+        return removed, complete
+    except (OSError, ValueError):
+        return removed, False
+    return removed, complete
 
 
 def _ticket_name(name):
