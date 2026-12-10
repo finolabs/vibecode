@@ -891,6 +891,12 @@ def carry_heads(pr):
         return [pr["headRefOid"]], f"{pr['headRefOid'][:12]}: the local clone or review_carry.py could not be read"
 
 
+def behind_observation(pr):
+    """The reported merge state alone says nothing about branch protection."""
+    state = pr.get("mergeStateStatus")
+    return None if not state or state == "UNKNOWN" else state == "BEHIND"
+
+
 def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, families=None, local_receipt=None,
              repo=None, fallback_family=None, changed_files=None, blocked_ok=False, ui_adopted=False,
              required=None, reasons=None, need_success=False, carry=None):
@@ -1043,7 +1049,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
             raise Unknown(f"merge state is {state}; GitHub has not computed it yet")
         ok = False
         lines.append(f"BLOCK merge state: {state}")
-        if state == "BEHIND":
+        if behind_observation(pr):
             lines.append("note  BEHIND: the base moved since this head; it alone does not prove a strict up-to-date "
                          "rule; the setup skill's uptodate_doctor.py reads the branch's rules on request")
     return ok, lines
