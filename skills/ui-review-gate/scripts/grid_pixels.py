@@ -12,7 +12,7 @@ as a slide deck exported to PNG), a JSON object gives the profile itself: base, 
 canvasWidth (or dpr), origin and scale.
 
 Python standard library only: a PNG decoder over zlib and projection profiles over the decoded rows. Reads its inputs
-only: no network, no write, no subprocess. Bounded: a regular file of at most 32 MiB, at most 16,384 px a side and
+only: no network, no write, no child process. Bounded: a regular file of at most 32 MiB, at most 16,384 px a side and
 25 million pixels, inflated data exactly the size the header implies, JSON inputs at most 4 MiB. Prints one JSON
 object and exits 0, or prints {"ok": false, "reason": ...} and exits 2. It never prints pixel values.
 """
