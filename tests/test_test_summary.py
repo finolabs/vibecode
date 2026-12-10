@@ -195,6 +195,27 @@ class StoreTest(StoreBase):
         self.assertEqual(len(list((self.data / 'state' / 'test-batches' / 'abcd1234').iterdir())), 20)
 
 
+class BatchAtHeadTest(StoreBase):
+    """The merge check reads the newest kept batch whose head is the pull request head (review-scope.md I4.4)."""
+
+    def test_the_newest_batch_at_the_head_is_returned_and_other_heads_are_ignored(self):
+        head, other = 'a' * 40, 'b' * 40
+        now = time.time()
+        for index, at in enumerate((head, head, other)):
+            batch = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(now - 60 + index)) + '-%06x' % index
+            ts.store_batch('abcd1234', batch, dict(self.receipt(batch), head=at), {}, now=now)
+        found = ts.batch_at('abcd1234', head)
+        self.assertEqual(found['head'], head)
+        self.assertTrue(found['id'].endswith('-000001'))
+        self.assertIsNone(ts.batch_at('abcd1234', 'c' * 40))
+        self.assertIsNone(ts.batch_at('ffff0000', head))
+
+    def test_a_bad_code_or_head_is_refused(self):
+        for code, head in (('../x', 'a' * 40), ('abcd1234', 'HEAD')):
+            with self.assertRaises(ValueError):
+                ts.batch_at(code, head)
+
+
 class BaselineCacheTest(StoreBase):
     commit = 'a' * 40
 

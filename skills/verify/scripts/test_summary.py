@@ -286,6 +286,27 @@ def load_batch(code, batch):
         return receipt, outputs
 
 
+def batch_at(code, head):
+    """The receipt of the newest kept batch of this repository whose head is `head`, else None (the merge check's
+    test evidence, docs/specs/review-scope.md I4.4). A batch that cannot be read is skipped."""
+    _check(CODE, code, 'repository code')
+    _check(COMMIT, head, 'head')
+    try:
+        with data_root.data_folder('%s/%s' % (BATCHES, code), private=True) as folder:
+            names = sorted((name for name in os.listdir(folder) if BATCH_ID.fullmatch(name)), reverse=True)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    for name in names[:KEEP_COUNT]:
+        try:
+            with data_root.data_folder('%s/%s/%s' % (BATCHES, code, name), private=True) as folder:
+                receipt = json.loads(data_root.read_file(folder, 'batch.json', RECEIPT_LIMIT))
+        except (OSError, ValueError, UnicodeError):
+            continue
+        if isinstance(receipt, dict) and receipt.get('head') == head and receipt.get('id') == name:
+            return receipt
+    return None
+
+
 def load_baseline(code, commit):
     """{module: [failing test ids]} cached for the commit; {} when none is cached or it cannot be read."""
     try:

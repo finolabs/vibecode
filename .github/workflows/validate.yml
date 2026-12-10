@@ -84,7 +84,7 @@ jobs:
           groups = ['scripts/run_env.py', 'skills/delegate/scripts/run_env.py', 'skills/verify/scripts/run_env.py', 'skills/setup/scripts/run_env.py', 'skills/update/scripts/run_env.py', 'skills/handoff/scripts/run_env.py', 'skills/review-gate/scripts/run_env.py', 'skills/status/scripts/run_env.py', 'skills/tidy/scripts/run_env.py', 'skills/coding-router/scripts/run_env.py'],
                     ['scripts/checks_list.py', 'skills/setup/scripts/checks_list.py', 'skills/verify/scripts/checks_list.py', 'skills/review-gate/scripts/checks_list.py'],
                     ['skills/delegate/scripts/heavy_run.py', 'skills/verify/scripts/heavy_run.py'],
-                    ['skills/delegate/scripts/test_summary.py', 'skills/verify/scripts/test_summary.py'],
+                    ['skills/delegate/scripts/test_summary.py', 'skills/review-gate/scripts/test_summary.py', 'skills/verify/scripts/test_summary.py'],
                     ['scripts/heavy_gate_hook.py', 'skills/delegate/scripts/heavy_gate_hook.py', 'skills/verify/scripts/heavy_gate_hook.py'],
                     ['scripts/artificial_load.py', 'skills/delegate/scripts/artificial_load.py', 'skills/verify/scripts/artificial_load.py'],
                     ['skills/delegate/scripts/host_limits.py', 'skills/verify/scripts/host_limits.py', 'skills/setup/scripts/host_limits.py'],
