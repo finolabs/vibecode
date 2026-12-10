@@ -644,3 +644,77 @@ class ActivationDiagnostics(E2aRoot):
         fnl_metrics.purge_store()
         fnl_metrics.purge_canonical()
         self.assertEqual(kept, {p.name: p.read_bytes() for p in backups.iterdir()})
+
+
+class ConvertedConsentStates(E2aRoot):
+    def consent_answers(self):
+        snap = settings.load(canonical_only=True)
+        try:
+            excerpts = settings.afk(snap)[0]["Excerpts leave the machine"] == "yes"
+        except ValueError as error:
+            self.assertEqual(str(error), "afk setup is missing")
+            excerpts = False
+        return {
+            "delegation.auto_gate": settings.delegation(snap)["auto_gate"] == "on",
+            "heavy_jobs.gate.enabled": settings.heavy_gate(snap)[0],
+            "heavy_jobs.load_guard.enabled": settings.load_guard(snap) is not None,
+            "project_progress.enabled": settings.project_progress(snap) is not None,
+            "agent_snapshot.enabled": settings.agent_snapshot("dashboard", snap),
+            "instruction_check.enabled": settings.instruction_check(snap),
+            "compaction_stop.enabled": settings.compaction_stop(snap) is not None,
+            "quota_probe.enabled": bool(settings.quota_probe(snap, inventory=True)),
+            "sandbox.enabled": settings.sandbox(snap) is not None,
+            "reviews.auto_merge": settings.auto_merge(snap),
+            "reviews.same_family_security_fallback": settings.security_fallback(snap),
+            "review_posting.claude": settings.review_posting(snap).get("claude") == "yes",
+            "afk.excerpts_leave_the_machine": excerpts,
+            "delegate_environment.claude.EXAMPLE_OPTION": "EXAMPLE_OPTION" in settings.delegate_environment("claude", snap)[0],
+            "delegate_environment.codex.EXAMPLE_API_TOKEN": "EXAMPLE_API_TOKEN" in settings.delegate_environment("codex", snap)[0],
+        }
+
+    def test_writer_revocations_survive_every_source_state_until_confirmed_rollback(self):
+        from settings_writer import transact
+
+        template = (REPO / "tests/fixtures/settings/legacy/template.md").read_text()
+        original = template.replace("- Project progress: off", "- Project progress: on") + "\n" + HOST_ON
+        self.host(original)
+        preview = transact("convert")
+        transact("convert", token=preview.token)
+        marker = self.host_path.read_text()
+        on = self.consent_answers()
+        self.assertTrue(all(on.values()), on)
+        for area in {key.split(".")[0] for key in on}:
+            value = {"enabled": False} if area == "project_progress" else {}
+            update = transact("set", area=area, value=value)
+            transact("set", area=area, value=value, token=update.token)
+
+        off = dict.fromkeys(on, False)
+        revoked = self.path.read_bytes()
+        for host in (marker + original, original, None):
+            with self.subTest(host="absent" if host is None else "stale"):
+                if host is None:
+                    self.host_path.unlink()
+                else:
+                    self.host(host)
+                self.assertEqual(self.consent_answers(), off)
+        self.host(marker + original)
+        self.path.unlink()
+        self.assertEqual(self.consent_answers(), off)
+        for word, raw in BAD_DOCUMENTS.items():
+            with self.subTest(refused=word):
+                self.install(raw, mode=0o644 if word == "file" else 0o600)
+                self.assertEqual(settings.load(canonical_only=True).word, word)
+                self.assertEqual(self.consent_answers(), off)
+        for raw in (document(), {**document(), "schema": 2}):
+            self.install(raw)
+            self.assertEqual(self.consent_answers(), off)
+
+        self.host(marker)
+        self.install(revoked)
+        restore = transact("rollback", target="host")
+        self.assertEqual(set(restore.consent), set(on))
+        with self.assertRaisesRegex(ValueError, "separate consent required"):
+            transact("rollback", target="host", token=restore.token)
+        self.assertEqual(self.consent_answers(), off)
+        transact("rollback", target="host", token=restore.token, approvals=restore.consent)
+        self.assertEqual(self.consent_answers(), on)
