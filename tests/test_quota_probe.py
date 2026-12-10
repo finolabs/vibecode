@@ -932,6 +932,47 @@ class QuotaTest(unittest.TestCase):
             data = json.loads(qp.command("claude", entry, "personal"))
             self.assertNotIn("CLAUDE_CONFIG_DIR", data)
 
+    def test_route_pick_resumes_after_quota_setup_rebinds_the_captured_install(self):
+        from tests.test_route_pick import host, load
+        from settings_writer import transact
+
+        setup, picker = self.setup_module(), load()
+        old, new = self.home / "old-config", self.home / "new-config"
+        for folder in (old, new):
+            folder.mkdir(mode=0o700)
+        entry = self.fake("claude")
+        entry["configs"]["claudealt"] = str(old)
+        self.configure({"claude": entry})
+        matrix = "## Assignment matrix\n- Consent: yes (2026-11-09)\n- Judge: host\n- claudealt: levels 1-5\n"
+        dr.write_data("host.md", host(matrix).encode() + dr.read_data("host.md"))
+        transact("convert", token=transact("convert").token)
+        current = qp.now()
+        cache = {"claude": {"claudealt": {"measured": qp.stamp(current), "source": "claude-usage",
+                 "groups": [qp.group("week-all", "weekly", .01, qp.stamp(current + qp.timedelta(days=1)))]}}}
+        with qp.state_folder(create=True, writer=True) as state:
+            qp.write_json(state, "quota.json", cache)
+            qp.write_json(state, "backoff.json", {"claude": {"claudealt": {
+                "error": "", "retry_after": qp.stamp(current + qp.timedelta(minutes=30))}}})
+
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}, clear=True), \
+                mock.patch.object(setup, "excluded"), mock.patch.object(picker, "repository", return_value=None):
+            plan, token = setup.preview(["claude"], {"claudealt": str(new)})
+            self.assertIn(("claudealt", "out of quota"), picker.answer(None, 3).drops)
+            read = qp.read_cache
+
+            def publish_after_read(*args, **kwargs):
+                captured = read(*args, **kwargs)
+                setup.apply(plan, token, True)
+                return captured
+
+            with mock.patch.object(qp, "read_cache", side_effect=publish_after_read):
+                result = picker.answer(None, 3)
+            self.assertIn("claudealt", [install for install, _ in result.survivors])
+            self.assertEqual(qp.config()["claude"]["configs"]["claudealt"], str(new))
+        with qp.state_folder(read_only=True) as state:
+            for name in ("quota.json", "backoff.json"):
+                self.assertNotIn("claudealt", qp.read_json(state, name).get("claude", {}))
+
     def test_converted_quota_setup_ignores_stale_executable_lines(self):
         from settings_writer import transact
 
