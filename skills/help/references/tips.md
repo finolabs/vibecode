@@ -4,6 +4,7 @@ Read the shared rules in [map.md](map.md#rules). Give the tips that fit the user
 
 - **Open a new session after installing or updating.** Plugins load when a session starts.
 - **Check before you change.** `/setup doctor` changes no setting and shows what is set up and what happens automatically on this host.
+- **Convert machine settings once.** `/setup` offers to move the settings that scripts read from `host.md` into `settings.json` in the data folder, after a preview and with backups; update the plugin on every host first. Afterwards change them through `/setup`, and keep only prose in `host.md`.
 - **See how reviews and heavy jobs are going.** Opt in with `/setup metrics`, then open the plugin's `status` for merge outcomes, dispatch effort, quota spent and heavy-job waits.
 - **Type the full name when a host command shares it.** On Claude Code, `/finolabs-vibecode:help` and `/finolabs-vibecode:status` reach this plugin; on Codex type `$` instead of `/`.
 - **Keep the main checkout on the default branch.** Every branch gets its own worktree; after a merge, `worktree_sweep.py list` shows which ones can go (`commit-messages`), and `delegate` removes its finished runs' worktrees on its own once merged.
