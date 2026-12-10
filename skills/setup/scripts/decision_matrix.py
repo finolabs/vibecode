@@ -2455,6 +2455,25 @@ def independent_review(ctx, source, row, level, *, configured=None, retry=False)
     return None
 
 
+def review_gaps(text, source, lines, configured=None, open_runs=dict):
+    """Preview independent routes for each possible single author; the doctor has no diff or author-model evidence."""
+    gaps = []
+    for author in sorted(config.review_families(text, source)):
+        ctx = Context(text, source.data, source.state, lines=lines, open_runs=open_runs, authors={author: None})
+        for level in range(1, 6):
+            kinds = {}
+            for kind in ("code", "security", "docs", "ui"):
+                effective = effective_kind(text, lines, kind, {author}, level, configured=configured, source=source)
+                kinds.setdefault(effective, []).append(kind)
+            for effective, requested in kinds.items():
+                cell = independent_review(ctx, source, "review." + effective, level, configured=configured)
+                if cell is None or cell.borrowed:
+                    route = "no independent cell" if cell is None else (
+                        f"L{cell.selected} {cell.entry.install} {cell.entry.model} effort={cell.entry.effort}")
+                    gaps.append(f"author={author} {'/'.join(requested)} L{level} -> {route}")
+    return gaps
+
+
 def review_alternatives_out(ctx, source, row, families, configured=None):
     """Positive cached depletion for each alternative family. An empty row or a reach drop is no quota reading."""
     if not families:
