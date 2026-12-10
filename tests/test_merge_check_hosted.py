@@ -205,8 +205,10 @@ class LocalReceiptTest(unittest.TestCase):
         self.receipt()  # mode on, list and receipt for repository A (acme/demo) only
         ok, lines = self.evaluate(pr(checks=[]), repo="acme/other")  # run from A against B
         self.assertFalse(ok)
-        self.assertEqual(self.checks_line(lines),
-                         "BLOCK checks: none reported; local receipt: checkout is not acme/other")
+        self.assertEqual(self.checks_line(lines), "BLOCK checks: none reported")
+        # A's mode is not B's: a green pull request of B is not blocked for want of A's receipt.
+        ok, lines = self.evaluate(pr(), repo="acme/other")
+        self.assertEqual(self.checks_line(lines), "ok    checks: all passed")
 
     def test_a_linked_worktree_of_the_same_repository_matches(self):
         linked = self.base / "linked"
@@ -269,14 +271,17 @@ class LocalReceiptTest(unittest.TestCase):
             "second url from an include": lambda: self.git(self.repo, "config", "include.path", str(included)),
             "worktree-specific url": worktree_url,
         }
+        # A fork that both the fetch and push URLs resolve to is another repository: the receipt is not consulted and
+        # hosted checks decide; a split or doubled origin is ambiguous and blocks naming it.
+        expected = {"insteadOf to a fork": "BLOCK checks: none reported"}
         for name, change in cases.items():
             with self.subTest(name):
                 try:
                     change()
                     ok, lines = self.evaluate(pr(checks=[]))
                     self.assertFalse(ok)
-                    self.assertEqual(self.checks_line(lines),
-                                     "BLOCK checks: none reported; local receipt: checkout is not acme/demo")
+                    self.assertEqual(self.checks_line(lines), expected.get(
+                        name, "BLOCK checks: none reported; local receipt: checkout is not acme/demo"))
                 finally:
                     os.chdir(self.repo)
                     for key in ("url." + fork + ".insteadOf", "remote.origin.pushurl", "include.path",

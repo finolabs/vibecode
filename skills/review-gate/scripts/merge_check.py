@@ -48,7 +48,9 @@ passing, except while they are still running, with --auto-merge (which also
 needs a hosted SUCCESS) and for a carried review; the line then reads
 `checks: local receipt (<head>)`. The receipt is consulted only when the
 checkout's `origin` remote (read with git; a github.com https or ssh URL) names
-the `--repo` repository; otherwise the line says `local receipt: checkout is not
+the `--repo` repository; when it names another github.com repository the mode
+does not apply to `--repo` and hosted checks decide, and when it is missing,
+ambiguous or unreadable the line says `local receipt: checkout is not
 <owner/name>`. The receipt is self-reported. With the mode off nothing changes.
 
 Merge-tree gate (review-merge-throughput part D): when the approved check list
@@ -799,9 +801,11 @@ def checkout_origin(root):
 
 
 def local_receipt(head, repo):
-    """None when the current checkout's repository has the local-receipt mode off (or it cannot be read);
+    """None when the current checkout's repository has the local-receipt mode off (or it cannot be read), or when
+    its effective `origin` names another github.com repository (the mode is that repository's, not `repo`'s);
     else (matched, reason). The receipt is consulted only when the checkout's `origin` is `repo` (owner/name,
-    case-insensitive); otherwise (False, 'checkout is not <repo>'). Any error is a non-match, never a pass."""
+    case-insensitive); a missing, ambiguous or unreadable origin is (False, 'checkout is not <repo>'). Any error is a
+    non-match, never a pass."""
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     try:
@@ -815,7 +819,9 @@ def local_receipt(head, repo):
             return None
         target = tuple(repo.lower().split("/")) if isinstance(repo, str) and re.fullmatch(r"[\w.-]+/[\w.-]+", repo) else None
         origin = checkout_origin(root)
-        if target is None or origin is None or origin != target:
+        if target is not None and origin is not None and origin != target:
+            return None  # another repository's checkout: its mode does not apply to `repo`; hosted checks decide
+        if target is None or origin is None:
             return False, f"checkout is not {repo}"
         return checks_list.receipt_status(code, head, root=root)
     except (ImportError, OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError):
