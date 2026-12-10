@@ -21,8 +21,9 @@ TODAY = date(2026, 12, 8)
 BARE = machine() + reach()  # a host config with no `## Assignment matrix`
 EXAMPLE = ROOT / "tests/fixtures/decision-matrix-example.json"
 KIND_ROW = {"implement": "implement.feature", "code-review": "review.code", "security-review": "review.security",
-            "docs-review": "review.docs", "ui-review": "review.ui", "plan": "plan", "advisor": "advisor.goal",
-            "mechanical": "mechanical"}
+            "docs-review": "review.docs", "ui-review": "review.ui", "plan": "plan", "mechanical": "mechanical"}
+# `advisor.goal` routes as `advisor` (part C.3 of docs/specs/advisor-goal-and-verify.md), never as a plain `pick`;
+# `AdvisorParity.test_goal_row_selects_as_advisor` covers it.
 
 
 def C(install, model, effort, **extra):
@@ -1468,6 +1469,23 @@ class AdvisorParity(unittest.TestCase):
             self.assertEqual(tuple(base["entries"][0][:3]), expected)
         return base
 
+    def test_goal_row_selects_as_advisor(self):
+        # The holder first, the coordinator's family dropped, a named install first, in both the legacy and the
+        # confirmed-matrix paths; only the origin line names the row.
+        own = host(["claude: levels 1-5; roles advisor", "antigravity: levels 1-5", "codex: levels 1-5"])
+        for text in (ADVICE_HOST, own):
+            for data in (None, self.converted(text)):
+                for named in (None, "antigravity"):
+                    kwargs = dict(data=data, today=TODAY if data else None, named=named)
+                    advisor = resolver_advice(text, "advisor", 3, **kwargs)
+                    goal = resolver_advice(text, "advisor.goal", 3, **kwargs)
+                    with self.subTest(holder=text is ADVICE_HOST, matrix=data is not None, named=named):
+                        self.assertEqual(goal[:2], advisor[:2])
+                        self.assertEqual(goal[2][1:], advisor[2][1:])
+                        self.assertIn("origin=advisor.goal:", goal[2][0])
+        self.assertEqual(resolver_advice(ADVICE_HOST, "advisor.goal", 3)[0][0][0], "codex")
+        self.assertIn(["claude", "coordinator family"], resolver_advice(own, "advisor.goal", 3)[1])
+
     def test_holder_not_first_line(self):
         for row in ("advisor", "advisor.choose"):
             self.three(ADVICE_HOST, row, 3, ("codex", "gpt-6.2-sol", "medium"))
@@ -1631,7 +1649,7 @@ class AdvisorParity(unittest.TestCase):
 # strength table` after a valid section with no survivor is `no eligible candidate` in state `matrix`.
 
 CONVERT_ROWS = ("implement.feature", "implement.fix", "implement.migrate", "implement.mechanical", "implement.design",
-                "plan", "review.code", "review.security", "review.docs", "review.ui", "advisor.goal", "mechanical")
+                "plan", "review.code", "review.security", "review.docs", "review.ui", "mechanical")
 # Part J2 "What cannot convert" names each class; `mechanical level 5` is answer 34's (owner decision 08/12/2026).
 REFUSALS = {"not converted: pool order", "not converted: pool holder", "not converted: suffix pin",
             "not converted: mechanical level 5"}

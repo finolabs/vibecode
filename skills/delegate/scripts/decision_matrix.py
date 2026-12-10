@@ -2074,6 +2074,12 @@ def matrix_committee(ctx, level):
     return entries, dedupe_drops(drops)
 
 
+def selection_row(row):
+    """`advisor.goal` is an advisor run (`docs/specs/advisor-goal-and-verify.md` C.3): it selects exactly as `advisor`
+    does (named install, the advisor holder, the legacy path and the coordinator-family filter)."""
+    return "advisor" if row == "advisor.goal" else row
+
+
 def resolve_lines(ctx, source, row, level, work_type=None, ui=False, retry_from=None):
     """The printed answer of `resolve` (part G1)."""
     if row == "judge":
@@ -2085,6 +2091,7 @@ def resolve_lines(ctx, source, row, level, work_type=None, ui=False, retry_from=
         return [f"runnable source={source.state}", source.note]
     origin = origin_of(row, level, ui, work_type, ctx, source, D["version"])
     head = [f"runnable source={source.state} origin={origin}"]
+    row = selection_row(row)
     if source.note:
         head.append(source.note)
     if source.state != "matrix":
@@ -2159,6 +2166,7 @@ def matrix_answer(ctx, row, level, work_type=None, ui=False):
 
 def configured_entries(ctx, source, row, level, work_type=None, ui=False):
     """`configured`: (entries, drops) before the dispatch filters."""
+    row = selection_row(row)
     if source.state == "matrix":
         configured_row = row
         if row == "committee":
