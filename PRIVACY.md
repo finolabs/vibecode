@@ -54,7 +54,7 @@ checkout (a linked worktree shares it only in the canonical, reciprocal, owner-c
 `<main>/.git/worktrees/<name>`). The file never leaves
 the machine; the setter adds `.finolabs/` to the repository's `.git/info/exclude`, never to a tracked
 `.gitignore`. Neither `host.md` nor the data root's `settings.json` is read or written for these settings, so neither lists one entry
-per repository for every agent to read. One case is an exception: when the account home is itself a repository's main checkout and the data root is the default one, `<account home>/.finolabs/vibecode/settings.json` is both paths. That file is then the repository's project settings file, its approved writer may update it, and it is never read as machine settings.
+per repository for every agent to read. One case is an exception: when the account home is itself a repository's main checkout and the data root is the default one, `<account home>/.finolabs/vibecode/settings.json` is both paths. That file is then the repository's project settings file: at that path the file belongs to the project, not to the machine, and project approval still governs its use, so its approved writer may update it and it is never read as machine settings. Converting the machine settings refuses there (`not converted: data root inside a repository`), and a data-root relocation leaves the file in place, neither checking, copying nor removing it.
 
 `project_progress.py settings --set <key>=<value>`, `settings --clear <key>` and `label --set <label>`,
 run inside a repository, write that file (folders 0700, file 0600, atomic, under a file lock) and record
