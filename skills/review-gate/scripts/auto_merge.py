@@ -48,7 +48,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data_root as dr  # noqa: E402
 import project_store as store  # noqa: E402
-import review_config  # noqa: E402
+import settings  # noqa: E402
 
 KINDS = ("code", "security", "docs", "ui")
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -109,7 +109,8 @@ def effective(repo, cwd=None):
         project = project_value(github, cwd if cwd is not None else os.getcwd())
         if project is not None:
             return project
-        return ("on" if review_config.auto_merge(review_config.host_text()) else "off"), "user"
+        snap = settings.load(read_override=False)
+        return ("on" if settings.auto_merge(snap) else "off"), "user"
     except Exception:  # noqa: BLE001 - every failure is off, never on
         return "off", "unknown"
 
