@@ -23,6 +23,25 @@ class IndependentMergeTest(unittest.TestCase):
                 self.assertTrue(ok, lines)
                 self.assertIn(f"ok    independent code review: different family ({reviewer})", lines)
 
+    def test_a_marker_counts_only_for_a_kind_its_dispatch_was_routed_for(self):
+        # docs/specs/review-scope.md I6: one dispatch may post several kinds, each marker only for its own kind.
+        data = pr(comments=reviewed("codex"))
+        for routed, ok in ((frozenset({"code", "security"}), True), (None, True), (frozenset({"code"}), False),
+                           (frozenset(), False)):
+            with self.subTest(routed=routed):
+                families = {**fam("claude", posted={"codex"}), "kinds_of": lambda dispatch: routed}
+                passed, lines = self.evaluate(families, data)
+                self.assertEqual(passed, ok, lines)
+                if not ok:
+                    self.assertIn("BLOCK independent security review: the codex dispatch that recorded it was not "
+                                  "routed for security", lines)
+        # A docs verdict a code marker serves counts from a dispatch routed for code.
+        self.assertEqual(mc.tied({**fam(posted={"codex"}), "kinds_of": lambda d: frozenset({"code"})}, 5, "codex",
+                                 "Reviewer: codex", kind="docs"), ("d-codex-5", None))
+        self.assertEqual(mc.tied({**fam(posted={"codex"}), "kinds_of": lambda d: frozenset({"docs"})}, 5, "codex",
+                                 "Reviewer: codex", kind="code")[1],
+                         "the codex dispatch that recorded it was not routed for code")
+
     def test_either_same_family_marker_refuses(self):
         for code, security in (("codex", "codex"), ("codex", "claude"), ("claude", "codex")):
             ok, lines = self.evaluate(fam("codex", posted={code, security}), pr(comments=reviewed(code, security)))
@@ -268,6 +287,7 @@ class IndependentMergeTest(unittest.TestCase):
              patch.object(review_route, "review_states", side_effect=AssertionError("quota is not evidence")):
             answer = mc.independent_families(data)
             reviews_at = answer.pop("reviews_at")
+            self.assertTrue(callable(answer.pop("kinds_of")))  # routed kinds, read from the same snapshot
             self.assertEqual(answer, {"authors": ("codex",), "ranks": {"codex": (3, True)}, "posted": {"claude"},
                                       "reviews": {(5, "claude"): (None, "r1")}})
             self.assertEqual(authors.call_args.kwargs, dict(base=BASE, head=HEAD, carried=()))

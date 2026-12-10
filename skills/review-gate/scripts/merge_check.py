@@ -184,7 +184,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from review_limits import host_text, rework_limit
 from review_pr import (CODE, PAGE, TIMEOUT, Unknown, carry_path_is_docs, check_review_pages, comment_id, comment_marker,
                        counted_exceptions, due_stops, exception_field, gh, instruction_path, kind_state, login,
-                       path_class, permission, read_pull_request, rework_rounds, run_gh, stop_line,
+                       path_class, permission, read_pull_request, rework_rounds, routed_for, run_gh, stop_line,
                        uncounted_approvals, writer_check)
 
 KIND_ORDER = ("code", "security", "docs", "ui")
@@ -259,11 +259,12 @@ def marker_model(second):
     return fields[0].casefold(), None
 
 
-def tied(families, cid, family, second, model_required=False):
+def tied(families, cid, family, second, model_required=False, kind=None):
     """(dispatch id, None) when the counted marker's own comment `cid` was recorded by an accepted, posted review
     dispatch of `family` at the head (`review_route.posted_reviews`) whose model, when the marker names one and the
     dispatch recorded one, is the marker's; with `model_required` (the two-model rule) both must name the same model.
-    Else (None, the refusal) (routing-resolver.md decision 9)."""
+    With `kind`, the dispatch must also have been routed for that kind (`review_route.dispatch_kinds`, read through
+    `families["kinds_of"]`; docs/specs/review-scope.md I6). Else (None, the refusal) (routing-resolver.md decision 9)."""
     reviews = families.get("reviews") if isinstance(families, dict) else None
     record = reviews.get((cid, family)) if reviews is not None and cid is not None else None
     if record is None:
@@ -279,6 +280,9 @@ def tied(families, cid, family, second, model_required=False):
     if named and recorded != named:
         return None, (f"the {family} dispatch that recorded it ran another model" if recorded else
                       f"the {family} dispatch that recorded it reported no model")
+    kinds_of = families.get("kinds_of") if kind is not None else None
+    if callable(kinds_of) and not routed_for(kinds_of(record[1]), kind):
+        return None, f"the {family} dispatch that recorded it was not routed for {kind}"
     return record[1], None
 
 
@@ -318,7 +322,7 @@ def two_models(markers, family, kinds=("code", "security"), families=None):
             return False, f"an enforcer script or instruction file changed; {kind} needs approvals from two models"
         dispatches = set()
         for verdict, created, second, cid in latest.values():
-            dispatch, refusal = tied(families, cid, family, second, model_required=True)
+            dispatch, refusal = tied(families, cid, family, second, model_required=True, kind=kind)
             if refusal:
                 return False, f"a {kind} model's marker: {refusal}"
             dispatches.add(dispatch)
@@ -647,7 +651,8 @@ def independent_families(pr, kinds=("code", "security"), carry=None):
             raise ValueError("unknown family")
         return {"authors": tuple(authors), "ranks": ranks, "posted": posted, "reviews": reviews,
                 "reviews_at": lambda head: review_route.posted_reviews(head, ledger_text),
-                "exception_of": lambda dispatch: review_route.dispatch_exception(dispatch, ledger_text)}
+                "exception_of": lambda dispatch: review_route.dispatch_exception(dispatch, ledger_text),
+                "kinds_of": lambda dispatch: review_route.dispatch_kinds(dispatch, ledger_text)}
     except (ImportError, OSError, ValueError, KeyError, TypeError, IndexError, struct.error, zlib.error):
         return None
 
@@ -771,7 +776,7 @@ def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("
         # Every counted fallback marker needs its own posting record at the head (routing-resolver.md 9-10).
         for kind in kinds:
             found = verdicts_found.get(kind)
-            _, refusal = tied(families, found[4] if len(found) > 4 else None, family, found[3])
+            _, refusal = tied(families, found[4] if len(found) > 4 else None, family, found[3], kind=kind)
             if refusal:
                 return False, f"{kind} marker has {refusal}" if refusal.startswith("no ") else f"{kind} marker: {refusal}"
         reachable = ("outside a lease, by the recorded same-family security fallback: "
@@ -805,7 +810,7 @@ def open_fallback(family, verdicts_found, kinds=("code", "security"), families=N
             return False, f"{kind} marker cannot be read"
         cid = found[4] if found and len(found) > 4 else None
         if second == expected or second.startswith(expected + " "):
-            _, refusal = tied(families, cid, family, second)
+            _, refusal = tied(families, cid, family, second, kind=kind)
             if refusal:
                 return False, f"{kind} marker has {refusal}" if refusal.startswith("no ") else f"{kind} marker: {refusal}"
             parts.append(f"{kind} same family")
@@ -817,7 +822,7 @@ def open_fallback(family, verdicts_found, kinds=("code", "security"), families=N
             return False, f"{kind} marker names no reviewing family"
         if reviewer in authors:
             return False, f"{kind} marker names an author family without the fallback reviewer line"
-        _, refusal = tied(families, cid, reviewer, second)
+        _, refusal = tied(families, cid, reviewer, second, kind=kind)
         if refusal:
             return False, f"{kind} marker has {refusal}" if refusal.startswith("no ") else f"{kind} marker: {refusal}"
         parts.append(f"{kind} by {reviewer}")
@@ -1058,7 +1063,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
             if kind in excepted or exception_field(counted[3]) != (None, None):
                 continue
             reviewer = reviewer_family(counted[3])
-            dispatch = (tied(at_head(families, heads[counted[5]], head), counted[4], reviewer, counted[3])[0]
+            dispatch = (tied(at_head(families, heads[counted[5]], head), counted[4], reviewer, counted[3], kind=kind)[0]
                         if reviewer else None)
             recorded = exception_of(dispatch) if dispatch is not None else None
             if recorded is not None:
@@ -1088,7 +1093,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
                 counted = (docs_verdict(found, code_serves) if kind == "docs" else found.get(kind)) or ("", "", None, "", None, 0)
                 second, cid, named = counted[3], counted[4], heads[counted[5]]
                 reviewer = reviewer_family(second)
-                dispatch, refusal = (tied(at_head(families, named, head), cid, reviewer, second) if reviewer
+                dispatch, refusal = (tied(at_head(families, named, head), cid, reviewer, second, kind=kind) if reviewer
                                      else (None, None))
                 if kind in excepted:
                     if refusal:
@@ -1117,7 +1122,8 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
                                  + (" in the local ledger for this marker" if refusal.startswith("no ") else ""))
                 elif (reviewer in authors and review_route.higher_model(reviewer, marker_model(second)[0],
                                                                              families.get("ranks"))
-                      and tied(at_head(families, named, head), cid, reviewer, second, model_required=True)[1] is None):
+                      and tied(at_head(families, named, head), cid, reviewer, second, model_required=True,
+                               kind=kind)[1] is None):
                     lines.append(f"ok    independent {kind} review: higher model of the author's family ({marker_model(second)[0]})")
                 elif reviewer in authors:
                     ok = False
