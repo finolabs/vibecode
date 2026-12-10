@@ -190,6 +190,8 @@ class Conversion(legacy.TemporaryRoot):
         return outcome
 
     def test_every_convertible_fixture_keeps_its_answers(self):
+        from settings_writer import transact
+
         converted = set()
         # A readable host with no moved sections is the older reader's reference, not a missing file.
         self.host("# Host\n")
@@ -210,7 +212,7 @@ class Conversion(legacy.TemporaryRoot):
                 before = self.reader_answers()
                 original_provenance = legacy.LegacyParity.provenance(self, raw.decode())
                 try:
-                    stored, host = self.convert(raw)
+                    preview = transact("convert", day=TODAY)
                 except ValueError as error:
                     for line in str(error).splitlines():
                         self.assertRegex(line, r"^not converted: [a-z_]+ (rejected|ambiguous|views|size)$")
@@ -219,7 +221,10 @@ class Conversion(legacy.TemporaryRoot):
                     self.assertEqual(self.reader_answers(), before)
                     continue
                 converted.add(name)
-                path = self.install(stored, host)
+                transact("convert", day=TODAY, token=preview.token)
+                path = self.root / "settings.json"
+                host = (self.root / "host.md").read_bytes()
+                self.assertEqual(host, preview.host)
                 try:
                     self.assertTrue(settings.has_marker(host.decode()))
                     headings = {line.rstrip() for line in host.decode().splitlines()}
