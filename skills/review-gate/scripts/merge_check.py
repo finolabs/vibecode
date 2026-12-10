@@ -181,7 +181,10 @@ ENFORCERS = {'afk.py', 'data_root.py', 'parallel_slots.py', 'secret_patterns.py'
              'record.py', 'verify_claim.py', 'git_metadata.py', 'quota_probe.py', 'heavy_run.py', 'delegate_env.py',
              'auto_gate.py', 'mode.py', 'judge.py', 'log_scan.py', 'route_task.py', 'brief_check.py', 'assignments.py',
              'away_lease.py', 'away_gate_hook.py', 'afk_stop_hook.py', 'afk_permit_hook.py',
-             'project_store.py', 'project_progress.py', 'afk_overlay.py'}
+             'project_store.py', 'project_progress.py', 'afk_overlay.py',
+             # The resolver and the trusted defaults it reads decide role pins, evidence family and model rank, and
+             # the reachability candidates this gate examines (docs/specs/decision-matrix.md E8).
+             'decision_matrix.py', 'matrix_defaults.json'}
 
 
 def fallback_line(family):
