@@ -32,9 +32,9 @@ Only after the yes run `python3 -I <status folder>/scripts/refresh.py antigravit
 After metrics consent ask: "Show progress from task lists and work records on your private dashboard?"
 Yes: Write on in Project progress in local host.md; read identifiers and counts from local task files and work-run records. Nothing leaves this computer.
 No: Record off as requested; leave task files and work-run records unchanged. Ask later.
-Undo: Use project_progress.py off --yes or FNL_PROGRESS=off.
+Undo: Use project_progress.py off --yes --token <preview token> or FNL_PROGRESS=off.
 Choices: "Yes, show progress counts" / "No, keep progress hidden".
-The default is on; record it with `python3 -I <this skill folder>/scripts/project_progress.py on --yes`, or the requested choice with `... off --yes`; `on --dry-run` shows the section first. The script changes only `## Project progress` in canonical `<data root>/host.md`; if the root cannot be resolved it is off. An existing readable host config defaults to on, a missing, unsafe or ambiguous one to off; neither a repository file nor an environment setting grants metrics consent.
+The default is on; record it with `python3 -I <this skill folder>/scripts/project_progress.py on --yes --token <preview token>`, or the requested choice with `... off --yes --token <preview token>`; `on --dry-run` shows the section first. The script changes only `## Project progress` in canonical `<data root>/host.md`; if the root cannot be resolved it is off. An existing readable host config defaults to on, a missing, unsafe or ambiguous one to off; neither a repository file nor an environment setting grants metrics consent.
 `Project progress: off` or `FNL_PROGRESS=off` disables the panel. The reader accepts local regular files only, refuses symlinks and traversal, and shares a one-second budget across reads, parsing and joins.
 
 ## Process snapshot
@@ -43,8 +43,8 @@ Ask:
 "Show how many Claude, Codex and Antigravity programs are running under your account?"
 Yes: Save the local host.md opt-in; dashboard refreshes count processes on this computer and replace the local data.js snapshot. Nothing is sent.
 No: Leave process counting off; ask later.
-Undo: Use agent_processes.py off --yes; purge deletes the saved snapshot.
+Undo: Use agent_processes.py off --yes --token <preview token>; purge deletes the saved snapshot.
 Choices: "Yes, show running counts" / "No, leave counting off".
 Explain that a dashboard refresh runs the system `ps` with fixed arguments, no shell, a two-second limit and a 256 KiB cap; keeps only fixed family names, counts, elapsed seconds and the snapshot time in local `data.js`, overwritten on refresh and deleted by purge, never in usage events; keeps no arguments, paths, environment values or user-chosen names; sends nothing; and cannot identify sub-agents, attribute repositories or list app sessions.
-A No or skipped step leaves it off. After a yes run `python3 -I <this skill folder>/scripts/agent_processes.py on --dry-run`, show its host-config section, then record it with `agent_processes.py on --yes`; withdraw with `agent_processes.py off --yes`. Enforcer: the script writes only its section in canonical `<data root>/host.md`, preserving others; unresolved means off. Recorded metrics consent is also required and environment settings cannot opt in.
+A No or skipped step leaves it off. After a yes run `python3 -I <this skill folder>/scripts/agent_processes.py on --dry-run`, show its host-config section, then record it with `agent_processes.py on --yes --token <preview token>`; withdraw with `agent_processes.py off --yes --token <preview token>`. Enforcer: the script writes only its section in canonical `<data root>/host.md`, preserving others; unresolved means off. Recorded metrics consent is also required and environment settings cannot opt in.
 `FNL_AGENT_SNAPSHOT=off` disables collection; the refresh script alone collects it, at most once per ten seconds.

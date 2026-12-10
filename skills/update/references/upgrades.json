@@ -828,6 +828,13 @@
           "text": "The older names were removed with no alias: type help instead of ask, afk instead of brb, and tidy instead of session-hygiene. /setup doctor lists instruction files that still name them."
         },
         {
+          "id": "0.4.0/settings-file",
+          "kind": "setup",
+          "text": "Machine settings can now live in settings.json in the plugin's data folder. A repository's .finolabs/vibecode/settings.json holds project settings. Update the plugin on every host on this machine before converting. Conversion backs up host.md and moves its machine sections. Older versions then turn every opt-in off and read project progress as on, even if you turned it off. Run /setup to convert. Until conversion the plugin reads host.md as before. After conversion use /setup to change these settings. Edits to their old host.md sections have no effect.",
+          "setup": "/setup",
+          "check": ["skills/setup/scripts/upgrade_state.py", "settings-file"]
+        },
+        {
           "id": "0.4.0/decision-matrix",
           "kind": "setup",
           "text": "Routing can now read decision-matrix.json. Run /setup delegation to convert your assignment matrix; until then routing reads it as before.",

@@ -1426,6 +1426,30 @@ def heading_check(status, text, snap):
                 "host config absent or unreadable")
 
 
+def settings_evidence(snap):
+    import settings
+    lines = settings.show(snap)
+    states = {snap.state(area) for area in settings.AREAS}
+    if snap.coinciding:
+        lines.append("repository settings at the data root; move the data root through /setup")
+    elif snap.source == "missing":
+        # Only the fixed backup filename is evidence here. Doctor never loads a backup's values.
+        from settings_writer import BACKUPS, backup_names
+        try:
+            with dr.data_folder(BACKUPS, private=True) as folder:
+                names = backup_names(folder, "host.md")
+        except (OSError, ValueError):
+            names = []
+        if names:
+            lines.append("host backup: " + names[-1] + "; preview rollback through /setup")
+    if states & {"missing", "invalid"}:
+        lines.append("recover through /setup rollback or /setup <feature>")
+    elif "legacy" in states:
+        lines.append("conversion available through /setup")
+    status = "unverified" if states & {"invalid", "unsupported"} else "missing" if "missing" in states else "ok"
+    return item("machine settings", status, " | ".join(lines))
+
+
 def collect(payload=False):
     # A local copy keeps this skill usable when installed alone, including under -I.
     sys.dont_write_bytecode = True
@@ -1516,7 +1540,7 @@ def collect(payload=False):
     sandbox, sandbox_rows = sandbox_evidence()
     return {"principle": PRINCIPLE, "hosts": hosts, "instructions": instruction_block,
             "limits": effective_limits(root, snap), "setup": [
-            item("data root", data_source, str(data_path)), host_config, inventory, quota,
+            item("data root", data_source, str(data_path)), host_config, settings_evidence(snap), inventory, quota,
             *legacy_evidence(config_status, config_text),
             *[row for row in [decision_matrix_evidence(matrix_status, matrix_text, repository_of(root))] if row],
             *sandbox_rows, *compaction_evidence(claude_home, root),

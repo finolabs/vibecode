@@ -608,3 +608,36 @@ class E2cRoutingReaders(E2aRoot):
                 self.assertEqual(views(captured), expected)
                 self.assertEqual(views(review_config.host_text()),
                                  ((set(), set()), (None, set()), {}, False, 4, (None, None)))
+
+class ActivationDiagnostics(E2aRoot):
+    def test_doctor_reports_source_classes_and_only_visible_stale_sections(self):
+        import checkup
+        import upgrade_state
+        self.host("## Reviews\n- Rework limit: 4\n")
+        self.assertEqual(upgrade_state.state("settings-file"), upgrade_state.OPEN)
+        self.install(document(reviews={"rework_limit": 2}))
+        self.host("## Notes\n```md\n## Instruction check\n```\n## Reviews\nprivate-decoy\n")
+        item = checkup.settings_evidence(settings.load(canonical_only=True))
+        self.assertIn("reviews source=settings", item["reason"])
+        self.assertIn("stale section: reviews", item["reason"])
+        self.assertNotIn("stale section: instruction_check", item["reason"])
+        self.assertNotIn("private-decoy", item["reason"])
+        self.assertEqual(upgrade_state.state("settings-file"), upgrade_state.DONE)
+        self.install(document(extra="private-decoy"))
+        item = checkup.settings_evidence(settings.load(canonical_only=True))
+        self.assertIn("settings invalid: unknown-key", item["reason"])
+        self.assertNotIn("private-decoy", item["reason"])
+
+    def test_metrics_purge_preserves_both_settings_backups(self):
+        import fnl_metrics
+        from settings_writer import BACKUPS, transact
+        self.host("## Reviews\n- Rework limit: 4\n")
+        transact("convert", token=transact("convert").token)
+        args = dict(area="reviews", value={"rework_limit": 2})
+        transact("set", token=transact("set", **args).token, **args)
+        backups = self.root / BACKUPS
+        kept = {p.name: p.read_bytes() for p in backups.iterdir()}
+        self.assertEqual(len(kept), 2)
+        fnl_metrics.purge_store()
+        fnl_metrics.purge_canonical()
+        self.assertEqual(kept, {p.name: p.read_bytes() for p in backups.iterdir()})

@@ -22,4 +22,4 @@ No: Keep that setting; ask later.
 Undo: /setup mode auto-gate off.
 Choices: "Yes, require a decision" / "No, keep the setting".
 Routing off removes the supported session-start reminder; stronger/named instructions remain.
-4. After yes repeat with `--yes`, then `show`; exit 0 alone proves nothing. Routing/Auto gate: canonical host.md; Delegation mode: `ORCHESTRATION_HOST_CONFIG` or canonical. No legacy reads. Confirm split targets separately; report refusals/pending/overrides, never bypass. Only requested sections change.
+4. After yes repeat with `--yes --token <full token>` for a canonical write, or `--yes` for a separate mode override, then `show`; exit 0 alone proves nothing. Routing/Auto gate: canonical host.md; Delegation mode: `ORCHESTRATION_HOST_CONFIG` or canonical. No legacy reads. Confirm split targets separately; report refusals/pending/overrides, never bypass. Only requested sections change.

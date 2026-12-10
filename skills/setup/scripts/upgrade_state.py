@@ -79,6 +79,12 @@ def state(name):
         return repo_checks()
     if dr.consent_root() is None:
         return UNKNOWN
+    if name == "settings-file":
+        import settings
+        snap = settings.load(canonical_only=True)
+        if snap.converted:
+            return DONE
+        return OPEN if any(snap.state(area) == "legacy" for area in settings.AREAS) else NOT_APPLICABLE
     if name in {"afk", "afk-decisions", "afk-section"}:
         import settings as machine_settings
         snap = machine_settings.load(canonical_only=True)

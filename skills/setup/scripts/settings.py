@@ -700,6 +700,9 @@ def show(snap=None):
         lines.append("settings written by a newer version; update the plugin")
     elif snap.source in ("settings", "missing"):
         lines += [f"settings missing: {area}" for area in AREAS if snap.state(area) == "missing"]
+    if snap.converted and snap.source is not None:
+        stale = {area for _, _, _, _, area in _conversion_spans(snap.host(), {})}
+        lines.extend(f"stale section: {area}" for area in sorted(stale))
     return lines
 
 
