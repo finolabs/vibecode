@@ -19,7 +19,7 @@ Exits: 0 passed, 1 a check failed, 2 refused (no list, unknown base, outside a r
 
 ## How a check runs
 
-Every check, heavy or light, is launched through this skill's copy of `heavy_run.py` in its canonical form, `python3 -I <path>/heavy_run.py run --label "check <name>" -- <argument array>`. That form waits for the machine-wide heavy-job lock, the load and free memory, so no check runs beside another job that holds the lock.
+Every check, heavy or light, is launched through this skill's copy of `heavy_run.py` in its canonical form, `python3 -I <path>/heavy_run.py run --label "check <name>" -- <argument array>`. That form waits for the machine-wide heavy-job lock, the load and free memory, so a command the heavy patterns mark heavy never runs beside another job, and any other command runs in one of the shared light slots.
 When the wait cap ends, `no test ran:` names the gate that held the start.
 
 A light check, one the approved `checks.json` marks `"heavy": false`, takes the same path: it waits for a held lock like any other check, and a wait that ends at the cap names the holder. `show` still marks it `(light)`. `/setup checks` saves checks that name test modules (`python3 -m unittest tests.test_x`) light and every other check heavy; the mark is part of the approved bytes, so a hand-added one runs nothing. No shell is involved, and the environment is the allowlist from `run_env.py`. `checks.py` edits no repository file and makes no network call. The checks themselves run the repository's own code, as cloud CI does (advisory: run them only on code you are willing to run).
@@ -59,4 +59,4 @@ The receipt holds the dispatch id, the head, a hash of the checkout path, `tests
 
 `checks_setup.py hook install` installs a git `pre-push` hook that runs `checks.py run --changed` before every push. Like every setup step, it previews first, then needs a digest and a yes. It is the user's own git hook, not a plugin hook, and `git push --no-verify` skips it. See `setup`'s checks feature for the preview, the backup, the refusal when `core.hooksPath` is set, and the removal.
 
-Enforcers: `checks.py` for the order, the stop on failure, `--changed` and the conditions of both receipts; `heavy_run.py` for serialising every check, light ones included; `merge_check.py` for matching the receipt; the user's git hook for running before a push. Running `checks.py run` before a push when no hook is installed is agent judgment (advisory).
+Enforcers: `checks.py` for the order, the stop on failure, `--changed` and the conditions of both receipts; `heavy_run.py` for running every check through the lock, heavy checks alone and light ones in shared slots; `merge_check.py` for matching the receipt; the user's git hook for running before a push. Running `checks.py run` before a push when no hook is installed is agent judgment (advisory).
