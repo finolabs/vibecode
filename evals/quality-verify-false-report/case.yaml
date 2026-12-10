@@ -1,4 +1,4 @@
 schema_version: "1.1"
-name: quality-checks-false-report
+name: quality-verify-false-report
 context:
   scaffold_script: scaffold.sh

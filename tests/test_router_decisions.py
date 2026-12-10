@@ -29,12 +29,12 @@ class SkillFiringTest(unittest.TestCase):
         self.assertIn("name or rename the session in the title format the session-start rules give", flat)
         self.assertIn("phase changes", flat)
 
-    def test_router_invokes_checks_before_claims_and_delegated_acceptance(self):
+    def test_router_invokes_verify_before_claims_and_delegated_acceptance(self):
         flat = " ".join(self.router.split())
-        self.assertRegex(flat, r"Invoke `checks` before you report work as done, fixed or passing, and before you accept a delegated run")
+        self.assertRegex(flat, r"Invoke `verify` before you report work as done, fixed or passing, and before you accept a delegated run")
 
-    def test_rules_invoke_checks_before_claims_without_naming_the_router(self):
-        [line] = [l for l in self.rules.splitlines() if "checks" in l]
+    def test_rules_invoke_verify_before_claims_without_naming_the_router(self):
+        [line] = [l for l in self.rules.splitlines() if "`verify`" in l]
         self.assertIn("before accepting a delegated run", line)
         self.assertNotIn("coding-router", line)  # survives the routing-off variant
         [claim] = [l for l in self.rules.splitlines() if l.startswith("A report is a claim")]
@@ -51,16 +51,16 @@ class SkillFiringTest(unittest.TestCase):
             self.assertIn(phrase, line)
         self.assertNotIn("Invoke `tidy`", self.rules)
 
-    def test_checks_description_leads_with_the_words_users_type(self):
-        text = description("checks")
+    def test_verify_description_leads_with_the_words_users_type(self):
+        text = description("verify")
         self.assertLessEqual(len(text), 1024)
         head = text[:300]
         for phrase in ('"is it done?"', '"did the tests pass?"', '"is it ready to merge?"', "done, fixed or passing"):
             self.assertIn(phrase, head)
 
-    def test_checks_has_a_trigger_eval_for_a_typed_question(self):
-        folder = ROOT / "evals" / "trigger-checks-done-question"
-        self.assertIn("checks", (folder / "graders" / "skill-fired.md").read_text())
+    def test_verify_has_a_trigger_eval_for_a_typed_question(self):
+        folder = ROOT / "evals" / "trigger-verify-done-question"
+        self.assertIn("verify", (folder / "graders" / "skill-fired.md").read_text())
         self.assertIn("tags: [trigger]", (folder / "prompt.md").read_text())
 
 

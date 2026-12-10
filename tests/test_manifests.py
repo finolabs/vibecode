@@ -185,16 +185,23 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(aliases, [])
         for gone in ("ask", "brb", "gtg", "session-hygiene", "pause", "restore-point"):
             self.assertFalse((ROOT / "skills" / gone).exists(), gone)
+        # `checks` was renamed `verify` in 0.4.0, with no alias either.
+        self.assertFalse((ROOT / "skills/checks").exists())
+        self.assertIn("name: verify\n", (ROOT / "skills/verify/SKILL.md").read_text())
 
     def test_agents_match_the_folders(self):
         agents = {p.stem for p in (ROOT / "agents").glob("*.md")}
-        self.assertEqual(agents, {"reviewer", "security-reviewer", "navigator"})
+        # The navigator agent was retired in 0.4.0 (folded into `/advisor goal`).
+        self.assertEqual(agents, {"reviewer", "security-reviewer"})
         readme = (ROOT / "README.md").read_text()
         ask = (ROOT / "skills/help/references/map.md").read_text()
         display = (ROOT / "agents/openai.yaml").read_text()
         for agent in agents:
             for public_text in (readme, ask, display):
                 self.assertIn(agent, public_text)
+        self.assertNotIn("navigator", display)
+        for manifest in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".antigravity-plugin/plugin.json"):
+            self.assertNotIn("navigator", (ROOT / manifest).read_text())
 
     def test_afk_is_the_user_only_away_skill_and_autopilot_is_gone(self):
         path = ROOT / "skills/afk/SKILL.md"
@@ -214,11 +221,11 @@ class ManifestTest(unittest.TestCase):
         for spelled in ("`ask`", "/ask", "$ask"):
             self.assertNotIn(spelled, intro)
 
-    def test_verification_alias_is_gone_and_checks_is_model_invoked(self):
+    def test_verification_alias_is_gone_and_verify_is_model_invoked(self):
         self.assertFalse((ROOT / "skills/verification").exists())
         self.assertFalse((ROOT / "skills/fnl-verification").exists())
-        main = (ROOT / "skills/checks/SKILL.md").read_text().split("---", 2)[1]
-        self.assertIn("name: checks", main)
+        main = (ROOT / "skills/verify/SKILL.md").read_text().split("---", 2)[1]
+        self.assertIn("name: verify", main)
         self.assertNotIn("disable-model-invocation", main)
 
     def test_afk_and_help_descriptions_are_valid_yaml_scalars(self):

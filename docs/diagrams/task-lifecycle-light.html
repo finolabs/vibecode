@@ -14,10 +14,10 @@ svg{width:100%;min-width:900px;display:block}
 </style></head><body><div class="frame">
 <p class="eyebrow">State machine · finolabs-vibecode</p>
 <h1>Life of a change under the coding router</h1>
-<p class="sub">From a coding request to a published release. Depth sets ceremony and writes the PR body marker; the gates hold at every depth. Tasks fan out to parallel pools within user limits; context snapshots feed the compaction steward. A stalled review kind stops routing until the owner continues or a new head clears it; the Rework limit caps reworked heads; two failed fixes stop product edits at Checkpoint.</p>
-<svg viewBox="0 0 1280 610" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="task-lifecycle-light-title task-lifecycle-light-desc">
+<p class="sub">From a coding request to a published release. Depth sets ceremony and writes the PR body marker; the gates hold at every depth. Tasks fan out to parallel pools within user limits; context snapshots feed the compaction steward. A stalled review kind stops routing until the owner continues or a new head clears it; the Rework limit caps reworked heads; at a review stop or the round cap, routing names the /advisor goal proportion check (continue, narrow or stop) before another round; two failed fixes stop product edits at Checkpoint.</p>
+<svg viewBox="0 0 1280 628" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="task-lifecycle-light-title task-lifecycle-light-desc">
 <title id="task-lifecycle-light-title">Life of a change under the coding router</title>
-<desc id="task-lifecycle-light-desc">State machine: Inspect (quota on demand), Path (pool fan-out), Depth (PR marker), Red, Change (context snapshot), Proof (verify_claim and judge), Review (review_route and post_review), Merged (navigator check, merge_check), Released. Review sends a blocking finding back to Change for a new head. A review kind whose last two attempts are both REWORK and either blocking count is unknown or the later one is not lower, or whose third attempt at one head is still REWORK (so REWORK, APPROVE, REWORK at one head also stops), moves to Review stop: routing of that kind stops. An owner continuation naming the checkpoint resumes routing for that run and leaves the stop due notice visible; a new head clears the checkpoint and the notice without a continuation. The notice never blocks merge. Separately, the Rework limit ceiling (4 by default, 2 to 4) counts distinct heads with REWORK across kinds and reports checkpoint due. Two failed fixes of one invariant move Change to the product-edit Checkpoint, returning to Red with a design and a new failing test. Delegation runs with parallel pools (limits/caps), delegate_env allowlist and log_scan.</desc>
+<desc id="task-lifecycle-light-desc">State machine: Inspect (quota on demand), Path (pool fan-out), Depth (PR marker), Red, Change (context snapshot), Proof (verify_claim and judge), Review (review_route and post_review), Merged (advisor goal check, merge_check), Released. Review sends a blocking finding back to Change for a new head. A review kind whose last two attempts are both REWORK and either blocking count is unknown or the later one is not lower, or whose third attempt at one head is still REWORK (so REWORK, APPROVE, REWORK at one head also stops), moves to Review stop: routing of that kind stops and names the /advisor goal proportion check. An owner continuation naming the checkpoint resumes routing for that run and leaves the stop due notice visible; a new head clears the checkpoint and the notice without a continuation. The notice never blocks merge. Separately, the Rework limit ceiling (4 by default, 2 to 4) counts distinct heads with REWORK across kinds, names the same proportion check when routing stops at it, and reports checkpoint due. An over signal (thinking, engineering or testing beyond what the criteria need) sends the host to the /advisor goal proportion check, whose answer is continue, narrow or stop. Two failed fixes of one invariant move Change to the product-edit Checkpoint, returning to Red with a design and a new failing test. Delegation runs with parallel pools (limits/caps), delegate_env allowlist and log_scan.</desc>
 <defs>
 <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#5B5B79"/></marker>
 <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4B1E73"/></marker>
@@ -114,7 +114,7 @@ svg{width:100%;min-width:900px;display:block}
 <rect x="40" y="320" width="160" height="64" rx="8" fill="#FFFFFF" stroke="rgba(11,11,23,0.7)" stroke-width="1"/>
 <text x="120.0" y="340" fill="#0B0B17" font-size="13" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Merged</text>
 <text x="120.0" y="356" fill="#5B5B79" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">pinned to reviewed head</text>
-<text x="120.0" y="369" fill="#5B5B79" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">navigator check</text>
+<text x="120.0" y="369" fill="#5B5B79" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">advisor goal check</text>
 <rect x="40" y="500" width="160" height="64" rx="8" fill="#F7F7FB"/>
 <rect x="40" y="500" width="160" height="64" rx="8" fill="#FFFFFF" stroke="rgba(11,11,23,0.7)" stroke-width="1"/>
 <text x="120.0" y="526" fill="#0B0B17" font-size="13" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Released</text>
@@ -124,24 +124,27 @@ svg{width:100%;min-width:900px;display:block}
 <text x="1165.0" y="236" fill="#0B0B17" font-size="13" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Checkpoint</text>
 <text x="1165.0" y="253" fill="#5B5B79" font-size="9" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">stop product edits</text>
 <text x="1165.0" y="265" fill="#5B5B79" font-size="9" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">read-only design check</text>
-<rect x="40" y="190" width="200" height="104" rx="8" fill="#F7F7FB"/>
-<rect x="40" y="190" width="200" height="104" rx="8" fill="#EDDFF7" stroke="#4B1E73" stroke-width="1.2"/>
+<rect x="40" y="190" width="200" height="116" rx="8" fill="#F7F7FB"/>
+<rect x="40" y="190" width="200" height="116" rx="8" fill="#EDDFF7" stroke="#4B1E73" stroke-width="1.2"/>
 <text x="140.0" y="212" fill="#0B0B17" font-size="13" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Review stop (per kind)</text>
 <text x="140.0" y="229" fill="#5B5B79" font-size="9" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">last 2 attempts both REWORK,</text>
 <text x="140.0" y="242" fill="#5B5B79" font-size="9" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">count unknown or not lower;</text>
 <text x="140.0" y="255" fill="#5B5B79" font-size="9" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">or 3rd attempt at one head REWORK</text>
 <text x="140.0" y="268" fill="#5B5B79" font-size="9" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">new head clears stop + notice</text>
 <text x="140.0" y="281" fill="#5B5B79" font-size="9" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">stop due: never blocks merge</text>
+<text x="140.0" y="294" fill="#5B5B79" font-size="9" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">names /advisor goal check</text>
 <rect x="600" y="198" width="240" height="74" rx="8" fill="#F7F7FB"/>
 <rect x="600" y="198" width="240" height="74" rx="8" fill="#FFFFFF" stroke="rgba(11,11,23,0.7)" stroke-width="1"/>
 <text x="720.0" y="220" fill="#0B0B17" font-size="13" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Rework limit (ceiling)</text>
 <text x="720.0" y="237" fill="#5B5B79" font-size="9" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">heads with REWORK, all kinds</text>
 <text x="720.0" y="250" fill="#5B5B79" font-size="9" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">default 4 · checkpoint due</text>
+<text x="720.0" y="263" fill="#5B5B79" font-size="9" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">names /advisor goal check</text>
 <circle cx="120" cy="52" r="6" fill="#0B0B17"/>
 <circle cx="330" cy="532" r="8" fill="none" stroke="#0B0B17" stroke-width="1.2"/><circle cx="330" cy="532" r="5" fill="#0B0B17"/>
-<rect x="480" y="486" width="760" height="92" rx="8" fill="none" stroke="rgba(11,11,23,0.7)" stroke-opacity="0.5" stroke-width="1" stroke-dasharray="4,3"/>
+<rect x="480" y="486" width="760" height="110" rx="8" fill="none" stroke="rgba(11,11,23,0.7)" stroke-opacity="0.5" stroke-width="1" stroke-dasharray="4,3"/>
 <text x="500" y="508" fill="#5B5B79" font-size="8" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.18em">FROM ANY STATE</text>
 <text x="500" y="528" fill="#0B0B17" font-size="12" font-family="'Space Grotesk', system-ui, sans-serif">Tasks fan out to parallel pool runs within user limit &amp; caps (delegate).</text>
 <text x="500" y="546" fill="#0B0B17" font-size="12" font-family="'Space Grotesk', system-ui, sans-serif">Context snapshots (status line: Claude/Agy) feed compaction check; steward checks counts.</text>
 <text x="500" y="564" fill="#5B5B79" font-size="9" font-family="'JetBrains Mono', ui-monospace, monospace">Run hygiene: allowlist, log scan; receipts gate ledger. Judge (small host model). Merges, pushes, releases: owner's.</text>
+<text x="500" y="584" fill="#0B0B17" font-size="12" font-family="'Space Grotesk', system-ui, sans-serif">At a review stop or the Rework limit: /advisor goal proportion check (continue, narrow or stop) before another round.</text>
 </svg></div></body></html>

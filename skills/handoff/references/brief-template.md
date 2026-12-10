@@ -35,7 +35,7 @@ Use every heading that applies and write "none" where one is empty. Use `## Disp
 
 ## Tests to run
 Level: 1
-[Level 0 to 4 from `checks` `references/proportion.md`, the lowest that fits. Then the exact targeted commands, and only those. From level 3 up, also one line each for `Question:` (what existing evidence does not answer), `Cost:` and `Stop:`.]
+[Level 0 to 4 from `verify` `references/proportion.md`, the lowest that fits. Then the exact targeted commands, and only those. From level 3 up, also one line each for `Question:` (what existing evidence does not answer), `Cost:` and `Stop:`.]
 
 ## Proportion
 [Review and rework only. Spell out the blocking rule, including security exceptions and the Deferrable verdict, the no-new-layer rule, and the test limits from checks. Carry these rules in the brief itself so the receiving run has them.]

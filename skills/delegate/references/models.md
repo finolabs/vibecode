@@ -121,7 +121,7 @@ Graphics, frontend, design, video and 3D work on Claude Code takes Opus 5.5 / me
 | 3 | Opus / medium | `gpt-6.1-terra` / medium | Neon / medium |
 | 4-5 | Opus / high | `gpt-6.2-sol` / high | Carbon / high |
 
-**navigator and advisor**
+**advisor (including `/advisor goal`)**
 
 | Level | C | X | A |
 | --- | --- | --- | --- |

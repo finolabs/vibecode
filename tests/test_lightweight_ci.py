@@ -19,7 +19,7 @@ from tests.merge_check_fixture import WRITERS, comment, marker, mc
 from tests.scratch_fixture import scratch
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / 'skills/checks/scripts'
+SCRIPTS = ROOT / 'skills/verify/scripts'
 
 FAKE_HEAVY = """import json, os, subprocess, sys
 args = sys.argv[1:]

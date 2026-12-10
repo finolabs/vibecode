@@ -249,7 +249,7 @@ def run(changed, base, dispatch=None):
               file=sys.stderr)
         return 3
     if reason:
-        print(f'Repository {code}: no checks ({reason}); nothing was run. Set them with /setup checks.',
+        print(f'Repository {code}: no checks ({reason}); nothing was run. Set them with /setup verify.',
               file=sys.stderr)
         return 3 if reason in ('invalid', 'unreadable') else 2
     mode = cl.receipt_mode(code, root=root)
@@ -366,7 +366,7 @@ def merge_tree_run(base, head):
     checks, reason = cl.merge_tree_for(code, root)
     if reason or not checks:
         print(f'Repository {code}: no merge-tree check ({reason or "none is marked in the approved list"}); nothing was '
-              'run. Set it with /setup checks.', file=sys.stderr)
+              'run. Set it with /setup verify.', file=sys.stderr)
         return 3 if reason in ('invalid', 'unreadable', cl.CHANGED) else 2
     try:
         cl.remove_merge_receipt(code, head)

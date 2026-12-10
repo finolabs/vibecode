@@ -46,7 +46,7 @@ EXCLUDE_LINE = b'.finolabs/\n'
 EXCLUDE_FORMS = {'.finolabs/', '.finolabs', '/.finolabs/', '/.finolabs', '.finolabs/*', '/.finolabs/*'}
 APPROVAL_NOTICE = ("Apply records the SHA-256 of these exact bytes as approved in your private state folder. A file "
                    "that differs from it (edited by hand, committed or checked out on a branch) or has no approval "
-                   "reads as unset: nothing runs and the local receipt is off until you run /setup checks "
+                   "reads as unset: nothing runs and the local receipt is off until you run /setup verify "
                    "again.")
 HOOK_KEYS = {'action', 'repo', 'hooks', 'content', 'existing', 'ours', 'backup', 'root', 'created'}
 HOOK_MARK = '# fnl-checks pre-push hook'  # kept: hooks installed before 0.2.5 carry it
@@ -566,7 +566,7 @@ def hook_apply(value, yes, replace):
 
             def still_previewed():
                 # Re-read right before the replace or removal; a writer that ignores this between the re-read and
-                # the change remains a residual race (references/features/checks.md). Any failure of the re-read
+                # the change remains a residual race (references/features/verify.md). Any failure of the re-read
                 # refuses: no content stands in for an error.
                 try:
                     current = read_hook(fd)

@@ -478,7 +478,7 @@ class ModelsTest(unittest.TestCase):
 
     def test_kindless_rules_never_pick_for_another_kind(self):
         self.assertIn("antigravity default", self.lines("advisor", level=3))
-        self.assertIn("antigravity default", self.lines("navigator", level=4))
+        self.assertIn("antigravity default", self.lines("advisor", level=4))
         with_model = OWNER.replace("transcription; models", "transcription; model gemini-base; models")
         self.assertIn("antigravity gemini-base", self.lines("advisor", level=3, matrix=with_model))
 
@@ -553,7 +553,9 @@ class ModelsTest(unittest.TestCase):
                          ("gemini-4-hydrogen-medium", "medium", "matrix-model,model-suffix", False))
         self.assertEqual(c("antigravity", "app", "implement", 3), ("app", "app", "matrix-model,app-effort", False))
         self.assertEqual(c("zcode", None, "implement", 3), ("default", "none", "no-effort-flag", False))
-        self.assertEqual(c("claude", None, "navigator", 2)[:2], ("claude-sonnet-5-5", "low"))
+        self.assertEqual(c("claude", None, "advisor", 2)[:2], ("claude-sonnet-5-5", "low"))
+        # The navigator kind was retired in 0.4.0; its alias row is gone.
+        self.assertNotIn("navigator", self.rp.MATRIX)
 
     def test_first_dispatch_effort_ceiling_and_retry(self):
         # Owner direction, 01/12/2026: medium up to level 3, high at 4-5, xhigh only on a retry after high.

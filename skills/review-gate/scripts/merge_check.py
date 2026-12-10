@@ -39,7 +39,7 @@ never from the head; the ordinary check needs no local clone.
 
 When the current checkout's repository has the local-receipt mode on (in its
 approved check file, set only by setup), Lightweight CI's receipt written by
-checks' `checks.py run` is required (review-merge-throughput part C3): it
+verify's `checks.py run` is required (review-merge-throughput part C3): it
 matches only when its repository code, head and check-list digest all match
 this checkout's repository, the pull request head and the current list. A
 missing or mismatched receipt blocks even when hosted checks passed (the line
