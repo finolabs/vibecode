@@ -233,14 +233,57 @@ class VerificationTest(unittest.TestCase):
             result = verify.run_test([sys.executable, '-c', code], self.checkout, 5)
         return result, time.monotonic() - start
 
-    def test_a_test_ignoring_term_past_the_output_cap_is_stopped_within_the_grace(self):
-        # The orphan keeps the pipe open well past the grace; the verifier must not wait for it.
+    def test_a_test_ignoring_term_past_the_output_cap_ends_under_its_wrapper(self):
+        # heavy_run.py forwards the TERM and stays the test's supervisor: the verifier waits for it, not past it.
         code = ('import signal, sys, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
-                'sys.stdout.write("a" * 70000)\nsys.stdout.flush()\ntime.sleep(3)\n')
+                'sys.stdout.write("a" * 70000)\nsys.stdout.flush()\ntime.sleep(1)\n')
         (passed, _, reason), elapsed = self.timed_run(code)
         self.assertFalse(passed)
         self.assertEqual(reason, 'limit')
-        self.assertLess(elapsed, 2.5)
+        self.assertLess(elapsed, 5)
+
+    def fake_wrapper(self, body):
+        """A stand-in for heavy_run.py: `body` runs with `command` (the test argv) and `deadline` (its seconds)."""
+        wrapper = self.root / 'fake_heavy_run.py'
+        wrapper.write_text('import os, signal, subprocess, sys, time\n'
+                           'command = sys.argv[sys.argv.index("--") + 1:]\n'
+                           'deadline = float(sys.argv[sys.argv.index("--max-minutes") + 1]) * 60\n' + body)
+        return mock.patch.object(verify, 'HEAVY', wrapper)
+
+    def test_past_the_output_cap_the_verifier_leaves_the_wrapper_its_deadline(self):
+        # The test ignores TERM; only its supervisor's deadline stops it. Killing the supervisor first would orphan it.
+        done = self.root / 'supervised'
+        body = ('child = subprocess.Popen(command, start_new_session=True)\n'
+                'signal.signal(signal.SIGTERM, lambda number, _: os.killpg(child.pid, number))\n'
+                'limit = time.monotonic() + deadline\n'
+                'while child.poll() is None and time.monotonic() < limit:\n    time.sleep(0.02)\n'
+                'if child.poll() is None:\n    os.killpg(child.pid, signal.SIGKILL)\n    child.wait()\n'
+                'open(%r, "w").write(str(child.pid))\nsys.exit(124)\n' % str(done))
+        test = ('import signal, sys, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
+                'sys.stdout.write("a" * 70000)\nsys.stdout.flush()\ntime.sleep(30)\n')
+        start = time.monotonic()
+        with self.fake_wrapper(body), mock.patch.object(verify, 'GRACE', .3), \
+                mock.patch.object(verify, 'HEAVY_GRACE', 1):
+            passed, _, reason = verify.run_test([sys.executable, '-c', test], self.checkout, 1.5)
+        elapsed = time.monotonic() - start
+        self.assertEqual((passed, reason), (False, 'limit'))
+        self.assertTrue(done.exists(), 'the verifier returned before the wrapper ended the test')
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(done.read_text()), 0)
+        self.assertGreaterEqual(elapsed, 1.2)  # it waited for the wrapper's deadline
+        self.assertLess(elapsed, 1.5 + 1 + .3 + 2)
+
+    def test_a_wrapper_outliving_its_own_deadline_handling_is_killed_within_the_bound(self):
+        body = ('signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
+                'sys.stdout.write("a" * 70000)\nsys.stdout.flush()\ntime.sleep(60)\n')
+        start = time.monotonic()
+        with self.fake_wrapper(body), mock.patch.object(verify, 'GRACE', .3), \
+                mock.patch.object(verify, 'HEAVY_GRACE', .5):
+            passed, _, reason = verify.run_test([sys.executable, '-c', 'pass'], self.checkout, .5)
+        elapsed = time.monotonic() - start
+        self.assertEqual((passed, reason), (False, 'limit'))
+        self.assertGreaterEqual(elapsed, .5 + .5 + .3)
+        self.assertLess(elapsed, 4)
 
     def test_a_descendant_holding_the_pipe_does_not_hang_the_verifier(self):
         code = ('import subprocess, sys\nsubprocess.Popen([sys.executable, "-c", "import time; time.sleep(3)"],'
@@ -549,6 +592,34 @@ class VerificationTest(unittest.TestCase):
         path.chmod(0o644)
         with self.assertRaises(ValueError):
             write(self.dispatch)  # not owner-only
+
+    def test_retire_empties_the_own_receipt_where_unlink_is_denied_and_an_empty_one_is_no_receipt(self):
+        self.dispatch = self.start()
+        passed, _ = self.run_verify()
+        self.assertTrue(passed, self.output.getvalue())
+        stored = self.home / '.finolabs/vibecode/state/verification'
+        path = stored / (self.dispatch + '.json')
+        stored.chmod(0o500)  # the shared sandbox leaves the folder read-only: the receipt cannot be unlinked
+        self.addCleanup(stored.chmod, 0o700)
+        verify.retire(self.dispatch)
+        self.assertEqual(path.read_bytes(), b'')
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        with self.assertRaises(FileNotFoundError):
+            verify.record.read_verification(self.dispatch)
+        done = self.accept(self.dispatch)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('acceptance refused: current checkout head needs a passing verify receipt', done.stderr)
+        self.assertNotIn('Traceback', done.stderr)
+        # The same checks as the in-place writer: a link at the name is refused and its target left alone.
+        stored.chmod(0o700)
+        target = self.root / 'elsewhere'
+        target.write_text('kept')
+        path.unlink()
+        path.symlink_to(target)
+        stored.chmod(0o500)
+        with self.assertRaises(OSError):
+            verify.retire(self.dispatch)
+        self.assertEqual(target.read_text(), 'kept')
 
     def test_complete_host_uses_exact_saved_run(self):
         passed, requests = self.run_verify()

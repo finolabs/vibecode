@@ -30,7 +30,8 @@ LIMIT = 65536
 HEAVY = Path(__file__).resolve().parent / "heavy_run.py"  # the heavy-job lock checks.py also launches through
 TRUSTED = HEAVY  # the wrapper a brief may name: this one, or the checkout's own scripts/heavy_run.py
 LABEL = re.compile(r"[A-Za-z0-9 ._-]{1,40}")  # heavy_run.py's label rule
-GRACE = 10  # seconds between TERM and KILL past the output cap, and of reading after the wrapper exits
+GRACE = 10  # seconds of reading after the wrapper exits, and of margin past its own deadline handling
+HEAVY_GRACE = 20  # heavy_run.py's own wait after its deadline: TERM to KILL, then KILL to giving up
 NO_TEST_RAN = re.compile(r"(?:\A|\n)no test ran: [^\n]*\n?\Z")  # heavy_run.py's last line when its wait cap ends
 PYTHON = re.compile(r"python(?:[0-9]+(?:\.[0-9]+)*)?t?")
 
@@ -171,13 +172,15 @@ def signal_group(pid, number):
 def run_test(argv, checkout, timeout, label="verify test"):
     """Launch one test through heavy_run.py's machine-wide lock, in the form checks.py uses, with `timeout` seconds as
     its maximum run time. No shell. Past the combined output cap the wrapper's process group gets TERM, which the
-    wrapper forwards to the test's group, then KILL after GRACE seconds. Reading never blocks: it stops at end of
-    output, or GRACE seconds after the wrapper exited even when a stray descendant still holds the pipe."""
+    wrapper forwards to the test's own group while it stays the test's deadline supervisor; reading goes on and
+    discards the output until the wrapper exits, and the wrapper gets KILL only when it outlives `timeout` plus its own
+    deadline handling (HEAVY_GRACE) plus GRACE after the cap. Reading never blocks: at end of output it waits for the
+    wrapper, and it stops GRACE seconds after the wrapper exited even when a stray descendant still holds the pipe."""
     launch = [sys.executable, "-I", str(HEAVY), "run", "--label", label, "--max-minutes", repr(timeout / 60),
               "--", *argv]
     process = subprocess.Popen(launch, cwd=checkout, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                start_new_session=True, env=run_env.environment())
-    chunks, total, over, kill_at, exited_at = [], 0, False, None, None
+    chunks, total, over, kill_at, exited_at, ended = [], 0, False, None, None, False
     selector = selectors.DefaultSelector()
     try:
         selector.register(process.stdout, selectors.EVENT_READ)
@@ -186,22 +189,26 @@ def run_test(argv, checkout, timeout, label="verify test"):
             now = time.monotonic()
             if exited_at is None and process.poll() is not None:
                 exited_at = now
-            if exited_at is not None and now >= exited_at + GRACE:
-                break  # the wrapper is gone; a descendant outside its group keeps the pipe open
+            if exited_at is not None and (ended or now >= exited_at + GRACE):
+                break  # the wrapper is gone; a descendant outside its group may keep the pipe open
             if over and exited_at is None and now >= kill_at:
-                signal_group(process.pid, signal.SIGKILL)
+                signal_group(process.pid, signal.SIGKILL)  # the wrapper outlived its own deadline handling
+            if ended:
+                time.sleep(0.05)  # end of output: a child can close stdout and keep running under the wrapper
+                continue
             if not selector.select(timeout=0.05):
                 continue
             chunk = os.read(process.stdout.fileno(), 4096)
             if not chunk:
-                break
+                ended = True
+                selector.unregister(process.stdout)
+                continue
             total += len(chunk)
             if total > LIMIT and not over:
-                over, kill_at = True, now + GRACE
+                over, kill_at = True, now + timeout + HEAVY_GRACE + GRACE
                 signal_group(process.pid, signal.SIGTERM)
             if not over:
                 chunks.append(chunk)
-        # A child can close stdout and keep running: the wrapper's maximum run time still applies.
         process.wait()
     finally:
         if process.poll() is None:
@@ -367,13 +374,17 @@ def complete_host(requests, answers, dispatch, head, checkout):
     return receipt["mechanical"] == "passed"
 
 def retire(dispatch):
-    """Remove the dispatch's earlier receipt in one unlink, as checks.py run --dispatch does; a missing one is fine."""
+    """Retire the dispatch's earlier receipt as checks.py run --dispatch does: one unlink, or, where the folder is
+    read-only (inside the shared sandbox), the run's own receipt emptied in place, which reads as no receipt. A missing
+    one is fine."""
     record.dispatch_id(dispatch)
     with data_root.data_folder("state/verification", create=True, private=True) as folder:
         try:
             os.unlink(dispatch + ".json", dir_fd=folder)
         except FileNotFoundError:
             pass
+        except PermissionError:
+            record.write_own_file(folder, dispatch + ".json", b"")
 
 
 def main():

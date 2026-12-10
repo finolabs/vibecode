@@ -48,6 +48,10 @@ if os.path.exists(here + '/refuse'):
 with open(args[1]) as stream:
     policy = json.load(stream)
 row = dict(args=args, policy=policy, names=sorted(os.environ), mode=stat.S_IMODE(os.stat(args[1]).st_mode))
+# What is at each granted receipt name when `srt` starts: kind, mode, size and links.
+row['receipts'] = {{path: [stat.S_ISREG(info.st_mode), stat.S_IMODE(info.st_mode), info.st_size, info.st_nlink]
+                   for path in policy['filesystem']['allowWrite'] if '/state/verification/' in path
+                   for info in [os.lstat(path)]}}
 with open(here + '/srt.jsonl', 'a') as stream:
     stream.write(json.dumps(row) + '\\n')
 os.execv(args[3], args[3:])
@@ -340,7 +344,46 @@ class SharedSandboxTest(SandboxFixture):
         folder = self.root / 'state/verification'
         folder.mkdir(parents=True, mode=0o700)
         (folder / (DISPATCH + '.json')).symlink_to(self.root / 'host.md')
-        self.assert_refused()
+        self.assert_refused(cause='policy refused')
+
+    def test_the_receipt_name_is_one_empty_owner_only_regular_file_when_the_run_starts(self):
+        # `srt` grants a path as a subtree: the name must already be one regular file the run cannot replace.
+        self.config()
+        path = self.root / 'state/verification' / (DISPATCH + '.json')
+        self.policy()
+        receipts = self.rows('srt')[-1]['receipts']
+        self.assertEqual(receipts, {str(path): [True, 0o600, 0, 1]})
+        self.assertFalse(path.exists())  # the run left it empty, so the wrapper removed the file it made
+        # A receipt the run wrote stays; so does one that was there before, which the wrapper did not make.
+        path.write_text('{"kept": true}')
+        path.chmod(0o600)
+        self.policy()
+        self.assertEqual(self.rows('srt')[-1]['receipts'][str(path)][:2], [True, 0o600])
+        self.assertEqual(path.read_text(), '{"kept": true}')
+        path.write_text('')
+        self.policy()
+        self.assertTrue(path.exists())
+
+    def test_anything_but_an_owner_only_regular_file_at_the_receipt_name_refuses_the_run(self):
+        self.config()
+        folder = self.root / 'state/verification'
+        folder.mkdir(parents=True, mode=0o700)
+        path = folder / (DISPATCH + '.json')
+        other = self.base / 'other'
+        other.write_text('x')
+        for make in (lambda: path.mkdir(mode=0o700), lambda: os.mkfifo(path, 0o600),
+                     lambda: path.symlink_to(other), lambda: (path.write_text(''), path.chmod(0o644)),
+                     lambda: (path.write_text(''), path.chmod(0o600), os.link(path, self.base / 'alias'))):
+            with self.subTest():
+                make()
+                self.assert_refused(cause='policy refused')
+                self.assertTrue(os.path.lexists(path))  # left as it was
+                if path.is_dir() and not path.is_symlink():
+                    path.rmdir()
+                else:
+                    path.unlink()
+                if (self.base / 'alias').exists():
+                    (self.base / 'alias').unlink()
 
     def test_the_main_checkout_keeps_its_hooks_and_config_denied(self):
         self.config()

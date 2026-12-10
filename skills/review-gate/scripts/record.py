@@ -154,8 +154,12 @@ def read_verification(dispatch):
     import data_root as dr
     dispatch_id(dispatch)
     with dr.data_folder("state/verification", private=True) as folder:
-        rec = json.loads(dr.read_file(folder, dispatch + ".json", 65536))
-    rec = validate_verification(rec)
+        raw = dr.read_file(folder, dispatch + ".json", 65536)
+    if not raw:
+        # The shared sandbox's wrapper makes the run's receipt empty before launch, and a retired one is emptied
+        # where it cannot be unlinked: an empty file is no receipt.
+        raise FileNotFoundError("no verification receipt")
+    rec = validate_verification(json.loads(raw))
     if rec["id"] != dispatch:
         raise ValueError("receipt belongs to another dispatch")
     return rec
