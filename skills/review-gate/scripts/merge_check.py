@@ -978,6 +978,9 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
             raise Unknown(f"merge state is {state}; GitHub has not computed it yet")
         ok = False
         lines.append(f"BLOCK merge state: {state}")
+        if state == "BEHIND":
+            lines.append("note  BEHIND: the base moved since this head; it alone does not prove a strict up-to-date "
+                         "rule; the setup skill's uptodate_doctor.py reads the branch's rules on request")
     return ok, lines
 
 
