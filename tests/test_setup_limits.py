@@ -446,6 +446,9 @@ class EntryAndVocabularyTests(unittest.TestCase):
         self.assertIn("ask only the opt-out below, whether or not a workflow is still there", text)
         stop = text.split("Stop using this repository's hosted CI", 1)[1]
         self.assertIn("settings --clear hosted-ci", stop)
+        # PR 553 code round 2 B1: undoing the opt-out goes back through the workflow check and consent.
+        self.assertNotIn("--set hosted-ci=on", stop)
+        self.assertIn("Undo: run `/setup release` again", stop)
         for path in (ROOT / "README.md", ROOT / "skills/help/references/skills/setup.md"):
             self.assertIn("checkpoint tests still apply", path.read_text(), path.name)
 

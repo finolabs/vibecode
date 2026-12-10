@@ -31,7 +31,7 @@ On a yes run `python3 -I <this skill folder>/scripts/project_progress.py setting
 To turn it off, show the exact change: `"hosted-ci": "on"` removed from the same file, so the absent key means off. Ask: "Stop using this repository's hosted CI as a runner at its test points?"
 Yes: Remove the key; the local runner is the only one again. Nothing is sent.
 No: Leave `on` unchanged; ask later with /setup release.
-Undo: `python3 -I <this skill folder>/scripts/project_progress.py settings --set hosted-ci=on`.
+Undo: run `/setup release` again, which checks for a CI workflow and asks the turn-on question with its preview.
 Choices: "Yes, stop using hosted CI" / "No, keep hosted CI on".
 On a yes run `python3 -I <this skill folder>/scripts/project_progress.py settings --clear hosted-ci` from inside the repository.
 
