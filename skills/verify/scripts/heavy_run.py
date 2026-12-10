@@ -1387,11 +1387,12 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
             return 'the batch reached its maximum run time'
         return None
 
-    commit, code = getattr(args, 'baseline_commit', None), getattr(args, 'repo_code', None)
+    commit = getattr(args, 'baseline_commit', None)
+    code = getattr(args, 'repo_code', None) or test_summary.checkout_code(os.getcwd())
     known = test_summary.load_baseline(code, commit) if commit else {}
     missing = [module for module in dict.fromkeys(modules) if commit and module not in known]
     plan = [('baseline', module) for module in missing] + [('head', module) for module in modules]
-    root = batch_root()
+    root = batch_root() if code is not None else os.getcwd()  # outside a repository no Git command runs
     previous = {}
     results, stop_reason, out = [], None, None
     built, worktree, before, outputs, reports, baseline_note = {}, None, None, {}, [], None
@@ -1400,7 +1401,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
             previous[number] = signal.signal(number, forward)
         out = BatchOutput()
         try:
-            before = worktree_state()
+            before = worktree_state() if code is not None else None
         except Exception:
             before = None
         if missing:
@@ -1546,8 +1547,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     counts = [(result[6], result[4], result[5]) for result in results] + [(0, 0, 0)] * len(not_run)
     metadata = [test_summary.receipt_module(report, *numbers) for report, numbers in zip(reports, counts)]
     try:
-        batch = keep_batch(code if code is not None else test_summary.checkout_code(os.getcwd()), before, metadata,
-                           outputs, commit)
+        batch = keep_batch(code, before, metadata, outputs, commit)
         out.put('=== kept as batch %s; test_summary.py %s prints this again' % (batch, batch))
     except Exception:
         out.put('heavy_run: output not kept, so test_summary.py cannot print it again; the summary below is all there '
