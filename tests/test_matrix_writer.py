@@ -674,7 +674,7 @@ class DoctorAndUpgrade(Base):
         self.set_host(BARE)
         _, token = self.preview(cells)
         self.assertEqual(self.cli('apply', '--cells', self.cells(cells), '--yes', token)[0], 0)
-        repo = Path(self.temp.name) / 'repo'
+        repo = Path(os.path.realpath(self.temp.name)) / 'repo'
         repo.mkdir()
         subprocess.run(['git', 'init', '-q', str(repo)], check=True, capture_output=True, stdin=subprocess.DEVNULL)
         store.write_setting(repo, 'decision-matrix', {'rows': {'implement.fix': {'1-4': list(reversed(fix))}}})
