@@ -113,13 +113,16 @@ class Defaults(unittest.TestCase):
         cls.base = baseline_constants()
 
     def test_rows_equal_the_baseline_matrix(self):
+        # The pinned baseline still carries `MATRIX["navigator"] = MATRIX["advisor"]`; 0.4.0 retired the navigator
+        # role and reads it as `advisor` (advisor-goal-and-verify.md AC3), so the defaults hold no navigator kind.
+        alias = {**dm.D["kind_alias"], "navigator": "advisor"}
         for kind, families in self.base["matrix"].items():
-            table = dm.D["kinds"][dm.D["kind_alias"].get(kind, kind)]
+            table = dm.D["kinds"][alias.get(kind, kind)]
             for family, rows in families.items():
                 for level in range(1, 6):
                     with self.subTest(kind=kind, family=family, level=level):
                         self.assertEqual(list(table[family][level - 1]), rows[str(level)])
-        self.assertEqual({dm.D["kind_alias"].get(k, k) for k in self.base["matrix"]}, set(dm.D["kinds"]))
+        self.assertEqual({alias.get(k, k) for k in self.base["matrix"]}, set(dm.D["kinds"]))
 
     def test_constants_equal_the_baseline(self):
         self.assertEqual(dm.UNAVAILABLE.pattern, self.base["excluded"])
@@ -1149,20 +1152,38 @@ class QuotaSnapshot(unittest.TestCase):
         measured = stamp(datetime.now(timezone.utc) - timedelta(minutes=5))
         cache = {"codex": {"default": {"measured": measured, "groups": [
             {"name": "weekly", "window": "weekly", "remaining_fraction": 0.15, "reset_time": later}]}}}
-        text = BARE + "## Quota probe\n\n- Weekly floor: codex/default=20\n"
+        settings = dm.config.settings
+        # Routing passes the snapshot it resolved with (`RoutingText`); `routing_evidence` reloads the machine snapshot
+        # to bind the reading, so the fixture stands in for that load too. The floor view itself (valid only for an
+        # install in the executable view) is the settings reader's, tested with it (settings-file.md); here it must be
+        # asked for its canonical view and its floor must reach the status line.
+        snap = settings.snapshot_for(BARE + "## Quota probe\n\n- Weekly floor: codex/default=20\n")
+        text = settings.RoutingText(snap)
 
         @contextlib.contextmanager
         def folder(**_):
             yield None
 
         refuse = mock.Mock(side_effect=AssertionError("reads the environment switch"))
-        with mock.patch.object(q, "config", refuse), mock.patch.object(q, "weekly_floors", refuse), \
-                mock.patch.object(q, "status_lines", refuse), mock.patch.object(q, "state_folder", folder), \
+
+        def canonical_only(real):
+            # Since the settings file (settings-file.md), routing reads these only in their canonical view.
+            def call(*args, environment=True, **kwargs):
+                if environment is not False:
+                    raise AssertionError("reads the environment switch")
+                return real(*args, environment=False, **kwargs)
+            return call
+
+        with mock.patch.object(q, "config", refuse), \
+                mock.patch.object(q, "weekly_floors", canonical_only(lambda *_, **__: {"codex/default": 20})), \
+                mock.patch.object(q, "status_lines", canonical_only(q.status_lines)), \
+                mock.patch.object(q, "state_folder", folder), \
                 mock.patch.object(q, "read_cache", return_value=cache), \
                 mock.patch.object(q, "limit_markers", return_value={}), \
                 mock.patch.object(q, "no_limits", return_value=set()), \
                 mock.patch.object(q, "reset_within_window", return_value=True), \
-                mock.patch.object(q, "canonical_config", return_value={"codex": {}}):
+                mock.patch.object(q.machine_settings, "load", return_value=snap), \
+                mock.patch.object(q, "canonical_config", return_value={"codex": {"configs": ["default"]}}):
             lines = dm.quota_lines(text)
         self.assertEqual(len(lines), 1)
         self.assertTrue(lines[0].endswith("; weekly floor 20%"), lines)
@@ -1170,8 +1191,14 @@ class QuotaSnapshot(unittest.TestCase):
 
     def test_the_resolver_names_no_environment_reader(self):
         source = (ROOT / "scripts/decision_matrix.py").read_text()
-        for word in ("os.environ", "getenv", "status_lines", "weekly_floors", "quota_probe.config", "q.config"):
+        for word in ("os.environ", "getenv", "status_lines", "quota_probe.config", "q.config"):
             self.assertNotIn(word, source)
+        # The settings file moved the floors and the evidence behind shared readers; each call takes the canonical
+        # view only (settings-file.md).
+        calls = [line for line in source.splitlines() if re.search(r"\b(?:weekly_floors|routing_evidence)\(", line)]
+        self.assertTrue(calls)
+        for call in calls:
+            self.assertIn("environment=False", call)
 
 
 class RetryFirstPin(unittest.TestCase):
@@ -1651,7 +1678,8 @@ class AdvisorParity(unittest.TestCase):
         goal = resolver_advice(ADVICE_HOST, "advisor.goal", 3, **kwargs)
         self.assertEqual(advisor[0][0][0], "codex")
         self.assertTrue(goal[2][0].startswith("runnable source=matrix origin=advisor.goal:"), goal[2])
-        self.assertEqual(tuple(goal[0][0][:3]), ("antigravity", "gemini-4-neon", "medium"))
+        # The resolver prints an Antigravity model with its effort suffix (`printed`), as every other answer does.
+        self.assertEqual(tuple(goal[0][0][:3]), ("antigravity", "gemini-4-neon-medium", "medium"))
         self.assertIn(["claude", "coordinator family"], goal[1])
         named = resolver_advice(ADVICE_HOST, "advisor.goal", 3, named="codex", **kwargs)
         self.assertEqual(named[0][0][0], "codex")
