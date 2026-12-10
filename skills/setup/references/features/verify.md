@@ -36,6 +36,15 @@ Undo: Run `checks_setup.py receipt off` and approve its preview. Removing the li
 Choices: "Yes, turn on the local receipt" / "No, keep it off".
 On yes run `checks_setup.py apply --yes --digest <Digest>`. The mode is `local_receipt` in the check file, written only by this script.
 
+## Merge-tree budget check (optional, its own question)
+
+Offer this only after a list is saved, and only when the user names a check that guards an additive budget (a token ceiling, a size or count limit) that two pull requests can break together though each passes alone. Off by default. Run `checks_setup.py merge-tree on --check <name>` (one `--check` per stored check to mark), show the printed preview (which check runs, its command, the rerun cost, that missing proof blocks the merge), then ask: "Run this check on the merged result of the base and each pull request?"
+Yes: The check is also run on the clean merge of the current base and a pull request head, with `checks.py merge-tree --base <sha> --head <sha>`. What could go wrong: it reruns that check for every head and every base change, and `merge_check.py` blocks the merge until its receipt matches, whatever hosted checks or the local receipt say. It needs git 2.38 or later; with older git it can never pass.
+No: Mark no check; the merge check ignores the merge-tree.
+Undo: Run `checks_setup.py merge-tree off` and approve its preview. Saving a new list keeps the marks of checks that stay in it; removing the list drops them.
+Choices: "Yes, check the merged result" / "No, leave it off".
+On yes run `checks_setup.py apply --yes --digest <Digest>`. The mark is `"merge_tree": true` on the check in the check file, written only by this script; it names no new command.
+
 ## Pre-push hook (optional, its own question)
 
 Run `checks_setup.py hook install --checks-script <verify skill folder>/scripts/checks.py [--base <ref>]` from inside the repository. It asks git where hooks are read (`git rev-parse --git-path hooks`), so a linked worktree gets the main repository's folder, and refuses when `core.hooksPath` is set, never changing it. Show the preview (the hooks folder, that it applies to every worktree, any existing `pre-push` hook, the script), then ask: "Install this pre-push hook?"
@@ -56,4 +65,4 @@ Undo: Delete the file, or restore the backup shown.
 Choices: "Yes, write the workflow" / "No, leave CI unchanged".
 On yes run `checks_setup.py ci apply --yes --digest <Digest>`; an existing file needs a second yes ("Replace the existing workflow file? A backup is kept.") and `--replace-existing`. Limits and `checks.py usage`: `verify`'s `references/ci.md`.
 
-Enforcers: `checks_setup.py` for the argument form, the limits, the preview and digest before any write, the approved digest, the mode, the hook folder resolution, `core.hooksPath` refusal, and backup and no silent overwrite for the hook and the workflow. Detection, the list, the mode and the workflow writer run no command; the hook commands run only fixed git queries. Nothing makes a network call. Choosing what goes into the list is agent judgment (advisory).
+Enforcers: `checks_setup.py` for the argument form, the limits, the preview and digest before any write, the approved digest, the mode, the merge-tree marks, the hook folder resolution, `core.hooksPath` refusal, and backup and no silent overwrite for the hook and the workflow. Detection, the list, the mode, the marks and the workflow writer run no command; the hook commands run only fixed git queries. Nothing makes a network call. Choosing what goes into the list is agent judgment (advisory).
