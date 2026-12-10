@@ -804,7 +804,7 @@ class ProjectFileTest(unittest.TestCase):
         self.assertFalse(self.reader().receipt_mode(self.code(), root=self.repo))
         self.assertEqual(self.host.read_bytes(), host)
 
-    # Light checks: outside the heavy-job lock, only through the approved file
+    # Light checks: a mark in the approved file only; every check takes the heavy-job lock
 
     def light(self):
         return self.reader().light_for(self.code(), root=self.repo)[1]
@@ -822,10 +822,12 @@ class ProjectFileTest(unittest.TestCase):
                                   '--check', 'unit=["python3","-m","unittest","tests.test_a"]',
                                   '--check', 'e2e=["make","e2e"]')
         self.assertEqual(code, 0, err)
-        self.assertIn('Light (outside the heavy-job lock): unit\n', out)
+        self.assertIn('Light (every check still takes the heavy-job lock): unit\n', out)
         self.assertIn('Heavy (queue for the heavy-job lock): e2e\n', out)
         self.assertIn('"heavy": false', out)
-        self.assertLess(out.index('Light (outside'), out.index('Digest: '))
+        self.assertLess(out.index('Light (every check'), out.index('Digest: '))
+        # The whole preview agrees with itself: no check is said to skip the lock or its gates.
+        self.assertNotRegex((out + err).lower(), r'outside the [a-z -]*lock|bypass|skips? the [a-z -]*(?:lock|gate)')
 
     def test_light_and_heavy_flags_override_the_default(self):
         self.save('unit=["python3","-m","unittest","tests.test_a"]', 'lint=["make","lint"]')

@@ -200,6 +200,63 @@ def comment_marker(comment):
     return MARKER.fullmatch(first) if comment.get("includesCreatedEdit") is False else None
 
 
+# Owner exceptions (docs/specs/review-scope.md part D): an unedited comment by the account the user's own host CLI is
+# logged into, whose first line is exactly this, lets that family review that kind at that head, never independently.
+EXCEPTION = re.compile(r"<!-- fnl-exception kind=(code|security|docs|ui) head=([0-9a-f]{40}) "
+                       r"reviewer=(claude|codex|antigravity|zcode) -->")
+# The `exception=<comment id>` field a review marker's second line names; any spelling of the field is read.
+EXCEPTION_FIELD = re.compile(r"(?<![A-Za-z0-9_.:-])exception=([^\s;,()]*)")
+LOGIN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
+
+
+def host_login(run=None):
+    """The login the user's own host CLI reports (`gh api user`, the login field only), or None when it cannot be read.
+    No token or other field is read, printed or kept."""
+    try:
+        result = (run or run_gh)("api", "user", "--jq", ".login")
+    except Unknown:
+        return None
+    name = result.stdout.strip() if result.returncode == 0 and isinstance(result.stdout, str) else ""
+    return name if LOGIN_NAME.fullmatch(name) else None
+
+
+def exception_comments(comments):
+    """[(comment, match)]: unedited comments whose first line is an exception marker, whoever wrote them."""
+    found = []
+    for comment in comments if isinstance(comments, list) else []:
+        if isinstance(comment, dict) and comment.get("includesCreatedEdit") is False:
+            match = EXCEPTION.fullmatch((comment.get("body") or "").split("\n", 1)[0].strip())
+            if match:
+                found.append((comment, match))
+    return found
+
+
+def owner_exceptions(comments, owner):
+    """{comment id: (kind, head, family)} of the counted exceptions: unedited comments by `owner` whose first line is
+    an exception marker. With no owner login, none counts."""
+    if not isinstance(owner, str) or not owner:
+        return {}
+    return {cid: match.groups() for comment, match in exception_comments(comments)
+            if login(comment) == owner and (cid := comment_id(comment)) is not None}
+
+
+def counted_exceptions(comments, read_login=None):
+    """`owner_exceptions` with the host CLI's login, read only when some comment is an exception marker."""
+    if not exception_comments(comments):
+        return {}
+    return owner_exceptions(comments, (read_login or host_login)())
+
+
+def exception_field(second):
+    """(comment id or None, problem or None) of the `exception=` field on a marker's second line."""
+    fields = EXCEPTION_FIELD.findall(second) if isinstance(second, str) else []
+    if not fields:
+        return None, None
+    if len(fields) > 1 or not re.fullmatch(r"[1-9][0-9]{0,19}", fields[0]):
+        return None, "its exception= field is malformed or repeated"
+    return int(fields[0]), None
+
+
 COUNT_LINE = re.compile(r"<!-- fnl-review-blocking ([1-9][0-9]?) -->")
 COUNT_ANY = re.compile(r"<!--\s*fnl-review-blocking\b")
 BLOCKER_ITEM = re.compile(r"- B([1-9][0-9]?): \S.*")

@@ -2,9 +2,11 @@
 """Route code then security reviews. With --pr, read the pull request's review rounds through gh.
 
 Output is exactly '<family> <form> <reason>' per requested kind, followed by '<install> <model> effort=<effort>' for a
-review that stays with a higher model of the author's family. Exit 0 means
-routed, 1 needs a user decision (a review stop, the round cap or security-trigger same-family), 2 is unavailable
-or invalid input. With --pr, a due stop at the current head (`stop: ...`) or the round cap (`round cap: ...`) routes
+review that stays with a higher model of the author's family. Exit 0 means routed, 1 needs a user decision (a draft
+pull request, a review stop, the round cap or security-trigger same-family), 2 is unavailable or invalid input. With
+--pr, a draft routes nothing (`draft: ...`), and a counted owner exception at the head (docs/specs/review-scope.md D)
+takes its kind to the family it names where no independent reviewer with quota exists (reason
+`owner-exception-<comment id>`), an author family included (Q7, owner decision 10/12/2026). With --pr, a due stop at the current head (`stop: ...`) or the round cap (`round cap: ...`) routes
 nothing until an --owner-scope continuation names its checkpoint; --rounds only reads (docs/specs/review-rounds.md). Quota uses quota_probe's status implementation only, in process.
 The coordinator starts any due quota reading before invoking this script.
 
@@ -725,6 +727,15 @@ def posted_reviews(head, ledger_text=None):
     return reviews
 
 
+def dispatch_exception(dispatch, ledger_text=None):
+    """The owner exception comment id a review dispatch's start recorded (`ledger.py start --exception`), or None."""
+    for record in ledger_records(ledger_text):
+        if record.get("event") == "start" and record.get("id") == dispatch:
+            value = record.get("exception")
+            return value if type(value) is int and value > 0 else None
+    return None
+
+
 def posted_reviewers(head, ledger_text=None):
     """Families with a posted, accepted review dispatch at `head`: the posting record `merge_check.py --independent`
     pairs with a marker's `Reviewer: <family>` line (routing-resolver.md decision 9).
@@ -950,7 +961,8 @@ def one_run(code, security):
 
 
 def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), level=None, configured=None, ranks=None,
-          dispatcher=None, source=None, open_runs=dict, answer=None):
+          dispatcher=None, source=None, open_runs=dict, answer=None,
+          exceptions=None):
     """Rows for each kind. `author` is one family or every author family (`author_families`). None of them reviews
     independently, except through the install that holds that review's own role with a pinned model ranking above the
     family's authors (`ranks` from `author_evidence`; docs/specs/higher-model-reviews.md part F): its row also names the
@@ -969,7 +981,10 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
     while it selects among that family's entries (code review B3 of PR 529).
 
     `answer`, a dict when given, receives what `ledger.py start` checks the dispatch against, so no caller derives it
-    again: `effective` ({kind: the kind whose route it took, for the same dispatcher})."""
+    again: `effective` ({kind: the kind whose route it took, for the same dispatcher}).
+
+    `exceptions` ({kind: (family, comment id)}, counted owner exceptions at the head, an author family included) takes a
+    kind to its named family only where no independent reviewer with quota exists (docs/specs/review-scope.md D1)."""
     authors = {author} if isinstance(author, str) else set(author)
     if not authors or authors - set(ORDER):
         raise ValueError("unverified author")
@@ -1074,10 +1089,23 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
         if same:
             return same[0], "same-family"
         raise NoFallbackFamily(kind)
+    def excepted(kind):
+        """The owner exception's family where the route would stay with the authors or find no family at all."""
+        granted = (exceptions or {}).get(kind)
+        try:
+            found = choose(kind)
+        except NoFallbackFamily:
+            if granted is None:
+                raise
+            found = (None, "same-family")
+        # Q7 (owner decision 10/12/2026): the named family may be an author family.
+        if granted is not None and found[1] == "same-family":
+            return granted[0], f"owner-exception-{granted[1]}"
+        return found
     # The low-risk lane folded into the docs kind (docs/specs/review-kinds.md decision 6): `lane` is one docs review.
     kinds = ("docs",) if lane else kinds
     own = {kind: run for kind in kinds if (run := higher(kind))}
-    picks = {kind: (own[kind].family, "assigned-higher-model") if kind in own else choose(kind) for kind in kinds}
+    picks = {kind: (own[kind].family, "assigned-higher-model") if kind in own else excepted(kind) for kind in kinds}
     if any(reason == "same-family" for _, reason in picks.values()):
         # The merge check accepts one fallback family for the whole pull request and no higher-model review beside it, so
         # every kind that stays with an author family becomes the fallback of one family that can run them all.
@@ -1097,7 +1125,8 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
             raise NoFallbackFamily(", ".join(staying))
         own = {}
         picks.update({kind: (usable[0], "same-family") for kind in staying})
-    combined = {"code", "security"} <= set(picks) and picks["code"][0] == picks["security"][0]
+    combined = ({"code", "security"} <= set(picks) and picks["code"][0] == picks["security"][0]
+                and not any(picks[k][1].startswith("owner-exception") for k in ("code", "security")))
     if combined:
         # Without a level one run must do at every level, because a pin may hold at some of them only.
         family = picks["code"][0]
@@ -1298,7 +1327,8 @@ def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True)
     local ledger's text or None. A head already reviewed keeps its round, ordered by its first attempt, and only a
     round before it can be the baseline. The baseline is that earlier head's final counted marker as the merge check
     selects it (`review_pr.final_report`), never an older one; it qualifies only through today's ledger tie by a
-    family that did not write that head."""
+    family that did not write that head, and never when made under an owner exception. `fetch=False` (the read-only
+    brief) never fetches a missing object; the round is then whole."""
     history = review_pr.attempts(comments, can_write, kind)
     rounds = review_pr.review_rounds(comments, can_write, kind)
     earlier = rounds[:rounds.index(h1)] if h1 in rounds else rounds
@@ -1322,6 +1352,14 @@ def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True)
             view["unreadable"] = True
             raise Whole("no-ledger") from None
         if family is None or not marker_tied(reviews, marker["cid"], family, second):
+            raise Whole("no-baseline")
+        # A review under an owner exception counts only at its own head, so it is never a baseline: neither when its
+        # marker names the exception nor when its dispatch recorded one (docs/specs/review-scope.md D1 rule 5).
+        try:
+            excepted = dispatch_exception(reviews[(marker["cid"], family)][1], ledger)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise Whole("no-ledger") from None
+        if review_pr.exception_field(second) != (None, None) or excepted is not None:
             raise Whole("no-baseline")
         base, diff = record_d(checkout, h0, h1, tip, fetch)
         try:
@@ -1366,7 +1404,7 @@ def pull_request(args, fields):
     pr = review_pr.read_pull_request(args.pr, args.repo, fields, review_pr.gh)
     comments = pr.get("comments")
     review_pr.check_review_pages(comments)
-    for field in fields.split(",")[1:]:
+    for field in set(fields.split(",")) & {"headRefOid", "baseRefOid"}:
         if not isinstance(pr.get(field), str) or not OID.fullmatch(pr[field]):
             raise review_pr.Unknown("the pull request's head or base is unknown")
     return pr, comments
@@ -1403,10 +1441,9 @@ def show_rounds(args, kinds):
     return 0 if complete else 2
 
 
-def held_lines(args, kinds, text):
+def held_lines(args, kinds, text, pr, comments):
     """(held, lifted): the routing stops (6.1, 6.2) and the round cap (6.3) that no `--checkpoint` of this continuation
     names, and the kinds a named checkpoint actually lifted a current stop of (every kind when it lifted the cap)."""
-    pr, comments = pull_request(args, "comments,headRefOid")
     can_write, named, held, lifted = review_pr.writer_check(args.repo), set(args.checkpoint), [], set()
     for kind in kinds:
         for stop in review_pr.due_stops(comments, can_write, kind, pr["headRefOid"]):
@@ -1422,6 +1459,19 @@ def held_lines(args, kinds, text):
         else:
             lifted.update(kinds)
     return held, lifted
+
+
+DRAFT_LINE = "draft: the pull request is a draft; mark it ready before any review (review-scope.md C1 rule 3)"
+
+
+def head_exceptions(comments, head, kinds):
+    """{kind: (family, comment id)}: the latest counted owner exception for each kind at `head`, read once per run with
+    the login the user's own host CLI reports; none when that login cannot be read (docs/specs/review-scope.md D)."""
+    found = {}
+    for cid, (kind, at, family) in review_pr.counted_exceptions(comments).items():
+        if at == head and kind in kinds:
+            found[kind] = (family, cid)
+    return found
 
 
 def kind_list(value):
@@ -1478,19 +1528,26 @@ def main(argv=None):
         if source.state in ("invalid", "unsupported") and not source.legacy:
             print(source.note)
             return 2
-        lifted = set()
+        lifted, exceptions = set(), {}
         if args.pr is not None:
-            held, lifted = held_lines(args, kinds, text)
+            pr, comments = pull_request(args, "comments,headRefOid,isDraft")
+            # Reviews run on ready pull requests only (docs/specs/review-scope.md C1 rule 3).
+            if pr.get("isDraft") is True:
+                print(DRAFT_LINE)
+                return 1
+            held, lifted = held_lines(args, kinds, text, pr, comments)
             if held:
                 print("\n".join(held))
                 return 1
+            exceptions = head_exceptions(comments, pr["headRefOid"], kinds)
         if args.base is None or not (OID.fullmatch(args.base) or re.fullmatch(r"refs/[A-Za-z0-9_/.-]+", args.base)):
             print("--base needs a full commit SHA or a full ref name", file=sys.stderr)
             return 2
         authors, ranks = author_evidence(Path.cwd(), base=args.base)
         rows = route(authors, text, quota_probe.status_lines(), lane=args.lane, kinds=args.kind, level=args.level,
                      configured=quota_probe.configured_labels(), ranks=ranks, dispatcher=args.coordinator,
-                     source=source, open_runs=dm.ledger_counts)
+                     source=source, open_runs=dm.ledger_counts,
+                     exceptions=exceptions)
         # The continuation's scope applies only where a named checkpoint lifted a current stop or the cap (6.2).
         for kind, row in zip(kinds, rows):
             scope = f"-scope={args.owner_scope}" if args.owner_scope and kind in lifted else ""

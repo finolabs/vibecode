@@ -68,6 +68,11 @@ elif args[0] == "api" and len(args) == 4 and args[2:] == ["--jq", ".permission"]
         print("gh: Not Found (HTTP 404)", file=sys.stderr)
         sys.exit(1)
     print("admin" if parts[4] in admins else "write")
+elif args == ["api", "user", "--jq", ".login"] and (root / "login").exists():
+    print((root / "login").read_text())
+elif args == ["api", "user", "--jq", ".login"]:
+    print("gh: not logged in", file=sys.stderr)
+    sys.exit(1)
 else:
     raise AssertionError("forbidden gh argv")
 ''')
@@ -453,6 +458,26 @@ else:
             with self.subTest(verdict=verdict):
                 error = self.refused(BODY + f"### Earlier findings\n- 900#B1: {verdict}; High; blocking; seen\n")
                 self.assertIn("leaves an earlier finding", error)
+
+    def test_an_exception_marker_posts_only_under_a_counted_owner_exception(self):
+        # docs/specs/review-scope.md D1 rule 4: `exception=<id>` names a comment by the host CLI's login.
+        body = MARKER + "\nReviewer: codex model=gpt-6.2-sol exception=950\n"
+        grant = f"<!-- fnl-exception kind=code head={HEAD} reviewer=codex -->"
+        self.earlier(grant, who="sample-owner", cid=950)
+        for login, reason in ((None, "no owner exception"), ("sample-other", "no owner exception")):
+            with self.subTest(login=login):
+                if login:
+                    (self.base / "login").write_text(login)
+                self.assertIn(reason, self.refused(body))
+        (self.base / "login").write_text("sample-owner")
+        for wrong in (body.replace("codex model", "claude model"), body.replace("950", "951"),
+                      body.replace("exception=950", "exception=950 exception=950"),
+                      MARKER.replace("kind=code", "kind=security") + "\nReviewer: codex exception=950\n"):
+            with self.subTest(body=wrong.splitlines()[1]):
+                self.refused(wrong)
+        self.body.write_text(body)
+        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
+        self.assertIn(["api", "user", "--jq", ".login"], self.calls())
 
     def test_same_login_relay_and_missing_edit_evidence_do_not_verify(self):
         for body, edited in ((MARKER + "\nRelayed by coordinator; reviewer: codex; approval: record\n", False), (BODY, None)):

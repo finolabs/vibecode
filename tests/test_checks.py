@@ -27,6 +27,16 @@ command = args[args.index('--') + 1:]
 sys.exit(subprocess.call(command))
 """
 
+# heavy_run.py with the load and memory gates read as healthy, so only the machine-wide lock decides a start.
+GATES_OPEN = ('import sys\nsys.path.insert(0, %r)\nimport heavy_run as h\n'
+              'h.memory_gates_available = lambda: False\nh.read_load = lambda: 1.0\nh.read_free_gb = lambda: 8.0\n'
+              'sys.exit(h.main())\n')
+# A check that logs its label and whether the heavy-job lock was held for it while it ran.
+HELD = ('import os, sys\nsys.path.insert(0, %r)\nimport heavy_run\nfd = heavy_run.open_lock()\n'
+        'who = heavy_run.read_record(fd)\nos.close(fd)\n'
+        'held = heavy_run.lock_state() == "held" and bool(who) and who["label"] == sys.argv[2]\n'
+        'open(sys.argv[1], "a").write("%%s %%s\\n" %% (sys.argv[2], held))\n')
+
 MARK = """import sys
 with open(sys.argv[1], 'a') as log:
     log.write(sys.argv[2] + '\\n')
@@ -694,6 +704,85 @@ class ChecksRunTest(unittest.TestCase):
         done = self.accept(ident, self.repo)
         self.assertEqual(done.returncode, 0, done.stderr)
 
+    def read_only(self, folder):
+        """A private folder this run cannot write, as the shared sandbox leaves every folder but its own grants."""
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        folder.chmod(0o500)
+        self.addCleanup(folder.chmod, 0o700)
+
+    def sandboxed(self, *folders, granted):
+        """Inside the shared sandbox these private folders stay 0700 but take no new entry, no removal and no rename;
+        only `granted`, a file already there, may be written. Patched in process: no real sandbox is needed."""
+        real_open, real_unlink = os.open, os.unlink
+        stats = [folder.stat() for folder in folders]
+
+        def denied(dir_fd):
+            return dir_fd is not None and any(os.path.samestat(os.fstat(dir_fd), item) for item in stats)
+
+        def sandbox_open(path, flags, mode=0o777, *, dir_fd=None):
+            if denied(dir_fd) and path != granted and flags & (os.O_CREAT | os.O_WRONLY | os.O_RDWR):
+                raise PermissionError(1, 'Operation not permitted', path)
+            return real_open(path, flags, mode, dir_fd=dir_fd)
+
+        def sandbox_unlink(path, *, dir_fd=None):
+            if denied(dir_fd):
+                raise PermissionError(1, 'Operation not permitted', path)
+            return real_unlink(path, dir_fd=dir_fd)
+
+        stack = contextlib.ExitStack()
+        stack.enter_context(mock.patch('os.open', sandbox_open))
+        stack.enter_context(mock.patch('os.unlink', sandbox_unlink))
+        stack.enter_context(mock.patch('os.replace', side_effect=PermissionError(1, 'Operation not permitted')))
+        return stack
+
+    def test_a_sandboxed_dispatch_run_with_the_mode_off_reaches_its_checks_and_writes_its_own_receipt(self):
+        # Inside the shared sandbox only the dispatch's own receipt file is writable: neither the local receipts
+        # folder (the full-run lock) nor the verification folder, where the wrapper made that file before launch.
+        self.store(('a', self.mark('a')), ('b', self.mark('b')))
+        ident = self.dispatch(self.repo)
+        self.lock_path().parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        own = self.verification(ident)
+        own.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(own, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.write(fd, b'{"stale": true}')
+        os.close(fd)
+        with self.sandboxed(self.lock_path().parent, own.parent, granted=own.name):
+            code, out, err = self.run_cli(self.module(), 'run', '--dispatch', ident)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.marked(), ['a', 'b'])
+        self.assertIn('verification receipt written for ' + ident, out)
+        self.assertEqual(json.loads(own.read_text())['tests'], 'passed')
+        self.assertEqual(sorted(item.name for item in own.parent.iterdir()), [own.name])
+        self.assertFalse(self.lock_path().exists())
+        done = self.accept(ident, self.repo)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        # A failed run there empties the receipt in place, which reads as none.
+        self.store(('a', self.mark('a', 1)))
+        with self.sandboxed(self.lock_path().parent, own.parent, granted=own.name):
+            code, out, _ = self.run_cli(self.module(), 'run', '--dispatch', ident)
+        self.assertEqual(code, 1)
+        self.assertEqual(own.read_bytes(), b'')
+        self.assertIn('no verification receipt: a check failed', out)
+
+    def test_with_the_mode_on_a_sandboxed_dispatch_run_skips_the_lock_and_the_local_receipt(self):
+        # A dispatch run writes only its own verification receipt, so the mode does not put it behind the full-run
+        # lock or the local receipts folder, which the shared sandbox leaves read-only.
+        self.store(('a', self.mark('a')), receipt=True)
+        ident = self.dispatch(self.repo)
+        self.lock_path().parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        own = self.verification(ident)
+        own.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.close(os.open(own, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        with self.sandboxed(self.lock_path().parent, own.parent, granted=own.name):
+            code, out, err = self.run_cli(self.module(), 'run', '--dispatch', ident)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.marked(), ['a'])
+        self.assertIn('verification receipt written for ' + ident, out)
+        self.assertFalse(self.lock_path().exists())
+        self.assertFalse(self.receipt().exists())
+        done = self.accept(ident, self.repo)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
     def test_a_dispatch_run_in_a_linked_worktree_binds_that_checkout(self):
         self.store(('a', self.mark('a')))
         tree = self.repo.parent / 'task-tree'
@@ -788,13 +877,15 @@ class ChecksRunTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertFalse(self.verification(ident).exists())
 
-    # Light checks: outside the heavy-job lock
+    # Light checks: through the heavy-job lock like every other check (docs/specs/release-0.4.0.md, F2)
 
-    def hold_lock(self, hr):
-        """Take the machine-wide heavy-job lock in this test's synthetic account; returns a release function."""
+    def hold_lock(self, hr, label='other job'):
+        """Take the machine-wide heavy-job lock in this test's synthetic account and record this process as its
+        holder; returns a release function."""
         import fcntl
         fd = hr.open_lock()
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        hr.record(fd, hr.source(label, [sys.executable], 600))
         state = {'fd': fd}
 
         def release():
@@ -804,11 +895,11 @@ class ChecksRunTest(unittest.TestCase):
         self.addCleanup(release)
         return release
 
-    def test_a_light_check_runs_at_once_while_the_lock_is_held_and_a_heavy_check_queues(self):
-        self.store(('unit', self.mark('unit')), ('e2e', self.mark('e2e')), light=['unit'])
+    def test_a_light_check_waits_for_a_held_lock_and_reports_the_holder(self):
+        self.store(('unit', self.mark('unit')), light=['unit'])
         module = self.module()
         module.HEAVY = SCRIPTS / 'heavy_run.py'  # the real wrapper, run in this process so it sees the test account
-        hr = module.hr
+        hr = load('heavy_run_for_checks_test', SCRIPTS / 'heavy_run.py')
         release = self.hold_lock(hr)
         self.assertEqual(hr.lock_state(), 'held')
         real, waited = subprocess.run, []
@@ -823,9 +914,9 @@ class ChecksRunTest(unittest.TestCase):
             return real(argv, **kwargs)
 
         def attempt():
-            # Load and memory gates pass, so only the lock decides; the light path never reads them.
+            # Load and memory gates pass, so only the lock decides; a fixed process age stands in for `ps`.
             with mock.patch.object(hr, 'resource_wait_kind', return_value=(None, None)), \
-                    mock.patch.object(hr, 'read_pressure', return_value='normal'), \
+                    mock.patch.object(hr, 'process_age', return_value=1), \
                     mock.patch.object(hr, 'pause_active', return_value=False), \
                     mock.patch.object(hr.signal, 'signal'), \
                     mock.patch.object(module.subprocess, 'run', side_effect=launch):
@@ -833,123 +924,54 @@ class ChecksRunTest(unittest.TestCase):
 
         code, out, err = attempt()
         self.assertEqual(code, 1, err)
-        self.assertEqual(self.marked(), ['unit'])  # the light check ran; the heavy one never started
-        self.assertIn('check unit (light, outside the heavy-job lock):', out)
-        self.assertIn('another heavy job holds the lock', waited[0])
-        self.assertIn('check e2e failed with exit code 75', out)
+        self.assertEqual(self.marked(), [])  # the light check waited for the lock and never started
+        self.assertNotIn('outside the heavy-job lock', out)
+        self.assertIn('another heavy job holds the lock (holder: other job', waited[0])
+        self.assertIn('check unit failed with exit code 75', out)
         release()
         code, out, err = attempt()
         self.assertEqual(code, 0, err)
-        self.assertEqual(self.marked(), ['unit', 'unit', 'e2e'])
+        self.assertEqual(self.marked(), ['unit'])
+        self.assertEqual(len(waited), 2)
 
-    def test_only_heavy_checks_go_through_heavy_run(self):
+    def test_every_check_goes_through_heavy_run_light_ones_included(self):
         self.store(('unit', self.mark('unit')), ('e2e', self.mark('e2e')), ('more', self.mark('more')),
                    light=['unit', 'more'])
         module = self.module()
-        with mock.patch.object(module.hr, 'memory_gates_available', return_value=False):
-            code, out, err = self.run_cli(module, 'run')
+        code, out, err = self.run_cli(module, 'run')
         self.assertEqual(code, 0, err)
         self.assertEqual(self.marked(), ['unit', 'e2e', 'more'])
-        self.assertEqual([args[:4] for args in self.launched()], [['run', '--label', 'check e2e', '--']])
+        self.assertEqual([args[:4] for args in self.launched()],
+                         [['run', '--label', 'check ' + name, '--'] for name in ('unit', 'e2e', 'more')])
         _, shown, _ = self.run_cli(module, 'show')
-        self.assertIn('unit = ', shown)
         self.assertIn('(light)', shown.split('unit = ')[1].splitlines()[0])
         self.assertNotIn('(light)', shown.split('e2e = ')[1].splitlines()[0])
 
-    def test_a_light_check_waits_only_while_memory_pressure_is_critical(self):
-        self.store(('unit', self.mark('unit')), light=['unit'])
+    def test_one_dispatch_run_launches_each_check_once_under_the_lock_and_acceptance_launches_none(self):
+        held = Path(self.temp.name) / 'held.py'
+        held.write_text(HELD % str(SCRIPTS))
+        log = Path(self.temp.name) / 'launches.log'
+        self.store(*[(name, [sys.executable, '-I', str(held), str(log), 'check ' + name]) for name in ('a', 'b')],
+                   light=['a'])
+        wrapper = Path(self.temp.name) / 'gates_open_heavy_run.py'
+        wrapper.write_text(GATES_OPEN % str(SCRIPTS))
+        launches = lambda: log.read_text().splitlines() if log.exists() else []
         module = self.module()
-        module.LIGHT_POLL = 0
-        readings = iter(['critical', 'critical', 'warning'])
-        with mock.patch.object(module.hr, 'memory_gates_available', return_value=True), \
-                mock.patch.object(module.hr, 'read_pressure', side_effect=lambda: next(readings)):
-            code, out, err = self.run_cli(module, 'run')
-        self.assertEqual(code, 0, err)
-        self.assertEqual(self.marked(), ['unit'])
-        self.assertEqual(list(readings), [])  # it polled until the reading left critical; warning does not wait
+        module.HEAVY = wrapper
+        first, second = self.dispatch(self.repo), self.dispatch(self.repo)
+        for ident in (first, second):
+            code, out, err = self.run_cli(module, 'run', '--dispatch', ident)
+            self.assertEqual(code, 0, out + err)
+        self.assertEqual(launches(), ['check a True', 'check b True'] * 2)  # one launch per check, lock held
+        done = self.accept(first, self.repo)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.commit_empty('Move after the run')
+        self.assertNotEqual(self.accept(second, self.repo).returncode, 0)  # the receipt names an older head
+        self.assertEqual(len(launches()), 4)  # acceptance launched no check
 
-    def test_a_light_check_gives_up_at_the_wait_cap_or_during_a_pause_and_runs_nothing(self):
-        self.store(('unit', self.mark('unit')), ('later', self.mark('later')), light=['unit', 'later'])
-        module = self.module()
-        module.LIGHT_POLL = 0
-        limits = dict(module.hr.DEFAULTS, wait_minutes=0)
-        with mock.patch.object(module.hr, 'memory_gates_available', return_value=True), \
-                mock.patch.object(module.hr, 'read_pressure', return_value='critical'), \
-                mock.patch.object(module.hr, 'limits', return_value=limits):
-            code, out, err = self.run_cli(module, 'run')
-        self.assertEqual(code, 1)
-        self.assertIn('memory pressure stayed critical', err)
-        self.assertIn('check unit failed with exit code 75', out)
-        with mock.patch.object(module.hr, 'pause_active', return_value=True):
-            code, out, err = self.run_cli(module, 'run')
-        self.assertEqual(code, 1)
-        self.assertIn('a pause is active', err)
-        self.assertIn('exit code 77', out)
-        self.assertEqual(self.marked(), [])
-
-    def test_a_pause_that_starts_during_the_pressure_wait_stops_the_light_check(self):
-        self.store(('unit', self.mark('unit')), light=['unit'])
-        module = self.module()
-        module.LIGHT_POLL = 0
-        readings = iter(['critical', 'normal'])
-        with mock.patch.object(module.hr, 'memory_gates_available', return_value=True), \
-                mock.patch.object(module.hr, 'read_pressure', side_effect=lambda: next(readings)), \
-                mock.patch.object(module.hr, 'pause_active', side_effect=[False, True]):
-            code, out, err = self.run_cli(module, 'run')
-        self.assertEqual(code, 1)
-        self.assertIn('a pause is active', err)
-        self.assertIn('exit code 77', out)
-        self.assertEqual(self.marked(), [])
-
-    def worker_check(self, parent_seconds, worker_seconds):
-        """A light check whose program starts a worker in its own process group and exits after `parent_seconds`;
-        the worker records its pid, then its mark after `worker_seconds`."""
-        (self.repo / 'spawn.py').write_text(
-            "import subprocess, sys, time\n"
-            "subprocess.Popen([sys.executable, 'worker.py', *sys.argv[1:]])\n"
-            "time.sleep(float(sys.argv[3]))\n")
-        (self.repo / 'worker.py').write_text(
-            "import os, sys, time\n"
-            "open(sys.argv[2], 'w').write(str(os.getpid()))\n"
-            "time.sleep(float(sys.argv[4]))\n"
-            "open(sys.argv[1], 'a').write('worker\\n')\n")
-        self.git('add', 'spawn.py', 'worker.py')
-        self.commit('Add worker fixture')
-        pid_file = self.marks.parent / 'worker.pid'
-        self.store(('spawn', [sys.executable, 'spawn.py', str(self.marks), str(pid_file), str(parent_seconds),
-                              str(worker_seconds)]), light=['spawn'])
-        return pid_file
-
-    def test_a_light_run_waits_for_a_worker_its_check_left_behind(self):
-        self.worker_check(0, 0.5)
-        module = self.module()
-        with mock.patch.object(module.hr, 'memory_gates_available', return_value=False):
-            code, out, err = self.run_cli(module, 'run')
-        self.assertEqual(code, 0, err)
-        self.assertEqual(self.marked(), ['worker'])  # the run did not return before the worker finished
-
-    def test_the_maximum_run_time_stops_the_whole_light_process_group(self):
-        pid_file = self.worker_check(30, 30)
-        module = self.module()
-        module.LIGHT_GRACE = 0.2
-        limits = dict(module.hr.DEFAULTS, max_minutes=0.02)
-        with mock.patch.object(module.hr, 'memory_gates_available', return_value=False), \
-                mock.patch.object(module.hr, 'limits', return_value=limits):
-            code, out, err = self.run_cli(module, 'run')
-        self.assertEqual(code, 1)
-        self.assertIn('stopped after the maximum run time', err)
-        self.assertIn('exit code 124', out)
-        worker = int(pid_file.read_text())
-        import time
-        for _ in range(100):
-            try:
-                os.kill(worker, 0)
-            except ProcessLookupError:
-                break
-            time.sleep(0.05)
-        else:
-            self.fail('the worker outlived the light check')
-        self.assertEqual(self.marked(), [])
+    def commit_empty(self, message):
+        self.git('-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.com', 'commit', '-q',
+                 '--allow-empty', '-m', message)
 
     def test_every_launch_uses_the_allowlisted_environment(self):
         self.store(('a', self.mark('a')), ('b', self.mark('b')), light=['b'])

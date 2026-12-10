@@ -14,8 +14,9 @@ import brief_check
 
 class BriefCheckTest(unittest.TestCase):
     def brief(self):
-        body = {'Constraints': brief_check.ENV_RULE, 'Tests to run': 'Level: 1'}
-        return '\n'.join('## ' + name + '\n' + body.get(name, 'none') for name in brief_check.HEADINGS)
+        body = {'Constraints': brief_check.ENV_RULE, 'Tests to run': 'Level: 1',
+                'Budget': '- At most 4 test modules, only through heavy_run.py.'}
+        return '\n'.join('## ' + name + '\n' + body.get(name, 'none') for name in brief_check.HEADINGS) + '\n## Need\nnone'
 
     def test_missing_heading_and_rule_refuse(self):
         self.assertEqual(brief_check.lint(self.brief()), [])
@@ -107,6 +108,46 @@ class BriefCheckTest(unittest.TestCase):
         rework = '# Rework brief\n' + self.brief() + '\n## Dispositions\n' + threshold
         self.assertEqual(self.check_file('brief.md', rework, ''), (0, []))
 
+    def test_a_brief_for_several_kinds_keeps_one_round_record_per_kind(self):
+        # Code B2 of PR 526: the generated brief has one record per kind, each under its `### <kind>` heading.
+        head, base = 'a' * 40, 'b' * 40
+        start = '# Code review\n' + self.brief() + '\n## Proportion\nnone\n'
+        earlier = '## Earlier findings\nnone\n'
+
+        def brief(code_scope, security_scope, delta=''):
+            return (start + '## Scope\n### code\n- `"x.py"`\n' + code_scope + '### security\n- `"x.py"`\n'
+                    + security_scope + '### Commits, in order\n- none\n' + delta
+                    + '## Depth\n### code\nRound: {}\n### security\nRound: 1\n' + earlier)
+        whole = 'Scope: whole (round 1)\n'
+        narrowed = f'Reviewed head: {head}\nShared base: {base}\n'
+        code_delta = '## Delta\n### code\n```diff\n+one\n```\n'
+        for text, rules in (
+            (brief(whole, whole).format(1), []),
+            (brief(narrowed, whole, code_delta).format(2), []),
+            (brief(narrowed, whole).format(2), ['rule_8_scope']),  # the narrowed kind has no delta of its own
+            (brief(whole, whole, code_delta).format(1), ['rule_8_scope']),  # a whole kind with a delta
+            (brief(whole, whole).format(1) + 'Round: 1\n', ['rule_8_scope']),  # a record outside every kind
+            (brief(whole, whole + whole).format(1), ['rule_8_scope']),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.check_file('brief.md', text, ''), (int(bool(rules)), rules))
+
+    def test_a_review_brief_without_need_or_a_test_module_budget_warns(self):
+        # docs/specs/review-scope.md E2: warnings only, never a failure.
+        fields = '## Proportion\nnone\nRound: 1\nScope: whole (first-round)\n## Earlier findings\nnone\n'
+        review = '# Code review\n' + self.brief() + '\n' + fields
+        self.assertEqual(self.check_file('brief.md', review, ''), (0, []))
+        no_need = review.replace('\n## Need\nnone', '')
+        self.assertEqual(self.check_file('brief.md', no_need, ''), (0, ['warning']))
+        self.assertIn(('rule_9_need', 1), brief_check.lint(no_need))
+        no_count = review.replace('At most 4 test modules', 'Keep it short')
+        self.assertEqual(self.check_file('brief.md', no_count, ''), (0, ['warning']))
+        self.assertIn('rule_9_budget', [rule for rule, _ in brief_check.lint(no_count)])
+        self.assertEqual(self.check_file('brief.md', no_need.replace('At most 4 test modules', 'Short'), ''),
+                         (0, ['warning', 'warning']))
+        implement = '# Add the parser\n' + self.brief().replace('\n## Need\nnone', '')
+        self.assertEqual(self.check_file('brief.md', implement, ''), (0, []))
+
     def test_missing_round_warns_and_reads_as_round_one(self):
         start = '# Code review\n' + self.brief() + '\n## Proportion\nnone\n## Earlier findings\nnone\n'
         self.assertEqual(self.check_file('brief.md', start + 'Scope: whole (first-round)\n', ''), (0, ['warning']))
@@ -143,8 +184,22 @@ class BriefCheckTest(unittest.TestCase):
         ):
             with self.subTest(host=host[:60]):
                 self.assertEqual(review_limits.review_settings(host),
-                                 ({'Rework limit': rework, 'Fix-now cap': cap}, lines))
+                                 ({'Rework limit': rework, 'Fix-now cap': cap, 'Review test modules': 4,
+                                   'PR size limit': 1500}, lines))
                 self.assertEqual((review_limits.rework_limit(host), review_limits.fix_now_cap(host)), (rework, cap))
+
+    def test_review_brief_settings_default_and_bounds(self):
+        import review_limits
+        for host, modules, size in (
+            ('', 4, 1500),
+            ('## Reviews\n- Review test modules: 6\n- PR size limit: 2000\n', 6, 2000),
+            ('## Reviews\n- Review test modules: 0\n- PR size limit: 100\n', 0, 100),
+            ('## Reviews\n- Review test modules: 21\n- PR size limit: 99\n', 4, 1500),
+            ('## Reviews\n- Review test modules: many\n- PR size limit: -5\n', 4, 1500),
+        ):
+            with self.subTest(host=host[:60]):
+                self.assertEqual((review_limits.review_test_modules(host), review_limits.pr_size_limit(host)),
+                                 (modules, size))
 
     def test_repeated_private_markers_lint_in_bounded_time(self):
         from tests.scan_timing import timed_scan

@@ -266,6 +266,18 @@ def resolver_fields(args, pick_kind, runner, text, source, repo=None):
     return fields, opaque_model(runner, model) if gateway else model
 
 
+def comment_number(value):
+    if not re.fullmatch(r"[1-9][0-9]{0,19}", value):
+        raise argparse.ArgumentTypeError("a positive number")
+    return int(value)
+
+
+def repository_name(value):
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", value):
+        raise argparse.ArgumentTypeError("owner/name")
+    return value
+
+
 def review_pick(args, family, runner, text, source, repo=None):
     """Resolve the requested review first, then rank the install for its effective kind, every step on the one
     resolver source the standalone router reads (`text`, `source`)."""
@@ -284,6 +296,15 @@ def review_pick(args, family, runner, text, source, repo=None):
     # The router's one answer for this dispatcher: the family and the kind whose route it took (code review B1 of
     # PR 529); nothing below derives them again, and the pick below resolves that kind for the same dispatcher.
     answer = {}
+    excluded = [author for author in authors if author != family]
+    if len(authors) == 1:
+        excluded = excluded[0] if excluded else None
+    if args.exception is not None:
+        # An owner exception replaces the route for its kind, head and family only (docs/specs/review-scope.md D1).
+        exception_check(args, family, requested)
+        return route_pick.pick(text, None, args.level, author=excluded, quota_lines=lines, dispatcher=args.coordinator,
+                               kind=requested + "-review", retry=args.retry, author_model=args.author_model,
+                               configured=configured, source=source, open_runs=dm.ledger_counts, repo=repo)
     rows = review_route.route(authors, text, lines, kinds=kinds, level=args.level, ranks=ranks,
                               dispatcher=args.coordinator, configured=configured, source=source,
                               open_runs=dm.ledger_counts, answer=answer)
@@ -298,9 +319,6 @@ def review_pick(args, family, runner, text, source, repo=None):
     if args.pick_kind and args.pick_kind != kind:
         sys.exit(f"ledger: refused: the routed pick kind is {kind}")
     # The review router alone can authorize an author's own family.
-    excluded = [author for author in authors if author != family]
-    if len(authors) == 1:
-        excluded = excluded[0] if excluded else None
     return route_pick.pick(text, None, args.level, author=excluded, quota_lines=lines, dispatcher=args.coordinator,
                            kind=kind, retry=args.retry, author_model=args.author_model, configured=configured,
                            source=source, open_runs=dm.ledger_counts, repo=repo, retry_from=args.retry_from)
@@ -327,6 +345,25 @@ def answer_entry(args, result, runner):
     return found[0], None
 
 
+def exception_check(args, family, requested):
+    """Refuse unless comment `args.exception` is a counted owner exception on the pull request (written by the login the
+    user's own host CLI reports) for this review kind, the pull request's current head and this family,
+    an author family included (Q7, owner decision 10/12/2026; docs/specs/review-scope.md D1 rules 2 and 3)."""
+    import review_pr
+    try:
+        pr = review_pr.read_pull_request(str(args.pr), args.repo, "comments,headRefOid", review_pr.gh)
+        review_pr.check_review_pages(pr.get("comments"))
+        granted = review_pr.counted_exceptions(pr.get("comments")).get(args.exception)
+        head = pr.get("headRefOid")
+    except (review_pr.Unknown, ValueError, TypeError, AttributeError):
+        sys.exit("ledger: refused: the pull request or the host CLI's login could not be read")
+    if granted is None:
+        sys.exit(f"ledger: refused: comment {args.exception} is no owner exception by the host CLI's login")
+    kind, at, named = granted
+    if kind != requested or at != head or named != family:
+        sys.exit(f"ledger: refused: exception {args.exception} names kind {kind}, head {at[:12]} and family {named}")
+
+
 def pick_fields(args):
     """Enforce the routing answer before writing a start (routing-resolver.md decision 11)."""
     fields = {"level": args.level}
@@ -341,6 +378,11 @@ def pick_fields(args):
             sys.exit("ledger: refused: base-merge requires --author")
         if len(args.author) != 1:
             sys.exit("ledger: refused: base-merge requires a single author family")
+    if args.exception is not None and (args.kind != "review" or args.review_kind in (None, "both")
+                                       or args.pr is None or args.repo is None):
+        sys.exit("ledger: refused: --exception needs --kind review, one --review-kind, --pr and --repo")
+    if (args.pr is not None or args.repo is not None) and args.exception is None:
+        sys.exit("ledger: refused: --pr and --repo go with --exception")
     if args.kind == "review":
         if not args.author:
             sys.exit("ledger: refused: a review requires --author")
@@ -394,7 +436,8 @@ def pick_fields(args):
         first = route_pick.lines(result)[0]
         if result.survivors:
             first = " ".join(first.split()[:2])
-        ranked = None if unenforced else route_pick.rank(result, runner, args.model)
+        # Under an owner exception the named family reviews whatever its quota reading says.
+        ranked = None if unenforced or args.exception is not None else route_pick.rank(result, runner, args.model)
         fields["pick_result"] = [agent for agent, _ in result.survivors][:route_pick.MAX_LINES]
         same_family = route_pick.family(runner) == family
     except Exception:
@@ -410,6 +453,8 @@ def pick_fields(args):
         sys.exit(f"ledger: refused: decision matrix query failed; route: {first}")
     fields.update(found)
     args.model = stored
+    if args.exception is not None:
+        fields["exception"] = args.exception
     if ranked is None:
         return fields, None
     rank, reason = ranked
@@ -2356,6 +2401,11 @@ def build_parser():
     s.add_argument("--lease-hosts", help="the resolve --lease-hosts value advice in choose mode was routed with")
     s.add_argument("--named", type=install_name, help="the resolve --named install advice was routed with")
     s.add_argument("--third", action="store_true", help="the committee was resolved with --third")
+    s.add_argument("--exception", type=comment_number,
+                   help="the comment id of the owner exception this review runs under (docs/specs/review-scope.md D); "
+                        "only the number is stored")
+    s.add_argument("--pr", type=comment_number, help="with --exception: the pull request number")
+    s.add_argument("--repo", type=repository_name, help="with --exception: owner/name of the pull request's repository")
     s.set_defaults(func=cmd_start)
 
     b = sub.add_parser("bind-head", help="bind the checkout's current head to the agent that committed it")

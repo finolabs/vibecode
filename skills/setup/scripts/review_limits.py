@@ -1,4 +1,4 @@
-"""The one reader of `Rework limit` and `Fix-now cap` under `## Reviews` in the canonical host config."""
+"""The one reader of the `## Reviews` limits (`Rework limit`, `Fix-now cap`, `Review test modules`, `PR size limit`) in the canonical host config."""
 import re
 import sys
 from pathlib import Path
@@ -73,3 +73,15 @@ def rework_limit(text):
 
 def fix_now_cap(text):
     return review_settings(text)[0]["Fix-now cap"]
+
+
+# The review brief's settings (docs/specs/review-scope.md C1 rule 7 and E1 item 6).
+SETTINGS.update({"Review test modules": (4, 0, 20), "PR size limit": (1500, 100, None)})
+
+
+def review_test_modules(text):
+    return review_settings(text)[0]["Review test modules"]
+
+
+def pr_size_limit(text):
+    return review_settings(text)[0]["PR size limit"]
