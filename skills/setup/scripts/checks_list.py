@@ -5,8 +5,10 @@ The list lives in the main checkout's project data folder (`PROJECT_FOLDERS`), i
 the digest approved in the private state folder; nothing else is read, and the host config is never consulted.
 Shared, read-mostly: `checks_setup.py` writes the file and its approval, `checks.py` writes a receipt,
 `merge_check.py` reads both. A check is a short name and a JSON argument array, never a shell string, and may carry
-`"heavy": false` to run outside the machine-wide heavy-job lock (no key means heavy). An invalid file counts as unset
-and is never repaired here. Runs no command and makes no network call.
+`"heavy": false` to run outside the machine-wide heavy-job lock (no key means heavy), and `"merge_tree": true` to also
+run as the budget check on the merge-tree of the current base and a pull request head (review-merge-throughput part D).
+An invalid file counts as unset and is never repaired here. Its only commands are the local git queries of
+`merged_tree`, and it makes no network call.
 """
 import hashlib
 import json
@@ -14,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import sys
 import time
 
@@ -45,6 +48,8 @@ PROJECT_LIMIT = 65536
 PROJECT_KEYS = {'version', 'checks', 'local_receipt'}
 CHECK_KEYS = {'name', 'argv'}
 LIGHT_KEYS = CHECK_KEYS | {'heavy'}  # only ever `"heavy": false`; no key means heavy
+MERGE_TREE = 'merge_tree'  # only ever `"merge_tree": true`, on either form above
+MERGE_KEYS = {'kind', 'code', 'base', 'head', 'tree', 'digest', 'result', 'failed', 'created'}
 MODULE_NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]{0,99}(?:\.[A-Za-z_][A-Za-z0-9_]{0,99}){0,9}')
 APPROVED = 'state/checks-approved'
 APPROVED_KEYS = {'sha256', 'approved'}  # plus 'identity', the full digest of the main checkout, since 0.3.1
@@ -192,15 +197,18 @@ def _constant(value):
 def parse_project_full(raw):
     """(checks as [[name, argv], ...], local receipt, light names) of the closed schema; anything else raises.
 
-    A check is `{"name", "argv"}` (heavy) or `{"name", "argv", "heavy": false}` (light); `"heavy": true` or any other
-    value is refused, so each list has one canonical form."""
+    A check is `{"name", "argv"}` (heavy) or `{"name", "argv", "heavy": false}` (light), either with an optional
+    `"merge_tree": true`; `"heavy": true`, `"merge_tree": false` or any other value is refused, so each list has one
+    canonical form."""
     data = json.loads(raw.decode('utf-8'), object_pairs_hook=_object, parse_constant=_constant)
     if (not isinstance(data, dict) or set(data) != PROJECT_KEYS or type(data['version']) is not int
             or data['version'] != 1 or type(data['local_receipt']) is not bool or not isinstance(data['checks'], list)):
         raise ValueError('project file')
     checks, light = [], set()
     for item in data['checks']:
-        if not isinstance(item, dict) or set(item) not in (CHECK_KEYS, LIGHT_KEYS):
+        if not isinstance(item, dict) or set(item) - {MERGE_TREE} not in (CHECK_KEYS, LIGHT_KEYS):
+            raise ValueError('check')
+        if MERGE_TREE in item and item[MERGE_TREE] is not True:
             raise ValueError('check')
         if 'heavy' in item:
             if item['heavy'] is not False:
@@ -217,17 +225,20 @@ def parse_project(raw):
     return checks, receipt
 
 
-def render_project(checks, receipt, light=frozenset()):
-    """The exact bytes a writer stores for this list, mode and light names, in stored order."""
+def render_project(checks, receipt, light=frozenset(), merge_tree=frozenset()):
+    """The exact bytes a writer stores for this list, mode, light names and merge-tree names, in stored order."""
     check_list(checks)
     if type(receipt) is not bool:
         raise ValueError('mode')
     light = check_light(light, checks)
+    merge_tree = check_light(merge_tree, checks)
     items = []
     for name, argv in checks:
         item = {'name': name, 'argv': list(argv)}
         if name in light:
             item['heavy'] = False
+        if name in merge_tree:
+            item[MERGE_TREE] = True
         items.append(item)
     data = {'version': 1, 'checks': items, 'local_receipt': receipt}
     return (json.dumps(data, indent=2, ensure_ascii=True) + '\n').encode()
@@ -290,26 +301,50 @@ def read_project_full(code, root):
     A file whose bytes do not match the approved digest, or with none, reads as unset with CHANGED: this is what stops
     a committed or branch-supplied file from choosing commands. Never repaired here.
     """
-    main, _ = layout(root)
-    if code_of(main) != code:
-        return [], False, frozenset(), 'invalid code'
-    try:
-        raw = read_project_bytes(main)
-    except FileNotFoundError:
-        return [], False, frozenset(), 'no entry'
-    except (OSError, ValueError):
-        return [], False, frozenset(), 'unreadable'
-    try:
-        approved = read_approved(code, store.identity_digest(main))
-    except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
-        approved = None
-    if approved is None or approved != hashlib.sha256(raw).hexdigest():
-        return [], False, frozenset(), CHANGED
+    raw, reason = approved_bytes(code, root)
+    if reason:
+        return [], False, frozenset(), reason
     try:
         checks, receipt, light = parse_project_full(raw)
     except (ValueError, TypeError, UnicodeError, RecursionError):
         return [], False, frozenset(), 'invalid'
     return checks, receipt, light, None
+
+
+def approved_bytes(code, root):
+    """(the project file's bytes, None) when they match the approved digest, else (None, reason)."""
+    main, _ = layout(root)
+    if code_of(main) != code:
+        return None, 'invalid code'
+    try:
+        raw = read_project_bytes(main)
+    except FileNotFoundError:
+        return None, 'no entry'
+    except (OSError, ValueError):
+        return None, 'unreadable'
+    try:
+        approved = read_approved(code, store.identity_digest(main))
+    except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
+        approved = None
+    if approved is None or approved != hashlib.sha256(raw).hexdigest():
+        return None, CHANGED
+    return raw, None
+
+
+def merge_tree_for(repository_code, root):
+    """(ordered (name, argv) pairs marked `"merge_tree": true`, None) from the approved file, or ([], reason) as
+    `checks_for`; an approved list with no marked check is ([], None): the merge-tree gate is not configured."""
+    if not isinstance(repository_code, str) or not CODE.fullmatch(repository_code):
+        return [], 'invalid code'
+    raw, reason = approved_bytes(repository_code, root)
+    if reason:
+        return [], reason
+    try:
+        checks, _, _ = parse_project_full(raw)
+        names = {item['name'] for item in json.loads(raw.decode('utf-8'))['checks'] if item.get(MERGE_TREE) is True}
+    except (ValueError, TypeError, UnicodeError, RecursionError):
+        return [], 'invalid'
+    return [(name, argv) for name, argv in checks if name in names], None
 
 
 def checks_for(repository_code, root):
@@ -447,3 +482,126 @@ def receipt_status(code, head, root):
     if record['digest'] != list_digest(checks):
         return False, 'local receipt is for another check list'
     return True, 'matches'
+
+
+# The merge-tree receipt (review-merge-throughput part D)
+
+def git_query(root, *args):
+    """(exit code, stdout bytes) of a fixed-prefix local git command; (None, b'') when git cannot be run."""
+    env = {name: os.environ[name] for name in ('PATH', 'HOME') if name in os.environ}
+    try:
+        done = subprocess.run(['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-C', str(root),
+                               *args], capture_output=True, timeout=60, check=False, env=env, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None, b''
+    return done.returncode, done.stdout
+
+
+def merged_tree(root, base, head):
+    """(tree, None) for the clean merge git computes of `base` and `head` from this clone's objects, else (None, reason)
+    naming the unavailable input or the conflict. It writes only the merged objects git stores, never a ref,
+    the index or a working tree."""
+    if not all(isinstance(sha, str) and HEAD.fullmatch(sha) for sha in (base, head)):
+        return None, 'base or head unknown'
+    for side, sha in (('base', base), ('head', head)):
+        if git_query(root, 'cat-file', '-e', sha + '^{commit}')[0] != 0:
+            return None, '%s %s is not available in this clone' % (side, sha[:12])
+    code, out = git_query(root, 'merge-tree', '--write-tree', '--no-messages', base, head)
+    tree = out.split(b'\n', 1)[0].decode('ascii', 'replace')
+    if code == 1:
+        return None, 'base %s and head %s conflict' % (base[:12], head[:12])
+    if code != 0 or not HEAD.fullmatch(tree):
+        return None, 'git gave no merged tree'
+    return tree, None
+
+
+def validate_merge_receipt(record):
+    if (not isinstance(record, dict) or set(record) != MERGE_KEYS or record['kind'] != 'merge-tree'
+            or not isinstance(record['code'], str) or not CODE.fullmatch(record['code'])
+            or not all(isinstance(record[key], str) and HEAD.fullmatch(record[key]) for key in ('base', 'head', 'tree'))
+            or not isinstance(record['digest'], str) or not DIGEST.fullmatch(record['digest'])
+            or record['result'] not in ('passed', 'failed')
+            or (record['result'] == 'passed') != (record['failed'] is None)
+            or record['failed'] is not None and not (isinstance(record['failed'], str) and NAME.fullmatch(record['failed']))
+            or type(record['created']) is not int or record['created'] < 0):
+        raise ValueError('invalid merge-tree receipt')
+    return record
+
+
+def merge_receipt_name(head):
+    if not isinstance(head, str) or not HEAD.fullmatch(head):
+        raise ValueError('invalid head')
+    return 'merge-' + head + '.json'
+
+
+def write_merge_receipt(code, base, head, tree, digest, failed=None):
+    """Keep one merge-tree receipt per head: a later run for another base replaces it."""
+    record = validate_merge_receipt({'kind': 'merge-tree', 'code': code, 'base': base, 'head': head, 'tree': tree,
+                                     'digest': digest, 'result': 'failed' if failed else 'passed', 'failed': failed,
+                                     'created': int(time.time())})
+    with dr.data_folder(RECEIPTS, create=True, private=True) as parent:
+        with dr.descend(parent, code, create=True, private=True) as folder:
+            name = merge_receipt_name(head)
+            dr.atomic_write(folder, name, json.dumps(record, sort_keys=True).encode())
+            older = []
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if entry.name != name and entry.name.startswith('merge-') and entry.name.endswith('.json'):
+                        info = entry.stat(follow_symlinks=False)
+                        if stat.S_ISREG(info.st_mode):
+                            older.append((info.st_mtime_ns, entry.name))
+            for _, oldest in sorted(older)[:max(0, len(older) + 1 - MAX_RECEIPTS)]:
+                os.unlink(oldest, dir_fd=folder)
+            os.fsync(folder)
+    return record
+
+
+def remove_merge_receipt(code, head):
+    if not isinstance(code, str) or not CODE.fullmatch(code):
+        raise ValueError('invalid code')
+    try:
+        with dr.data_folder(RECEIPTS, private=True) as parent:
+            with dr.descend(parent, code, private=True) as folder:
+                os.unlink(merge_receipt_name(head), dir_fd=folder)
+                os.fsync(folder)
+    except FileNotFoundError:
+        return
+
+
+def read_merge_receipt(code, head):
+    if not isinstance(code, str) or not CODE.fullmatch(code):
+        raise ValueError('invalid code')
+    with dr.data_folder(RECEIPTS, private=True) as parent:
+        with dr.descend(parent, code, private=True) as folder:
+            record = json.loads(dr.read_file(folder, merge_receipt_name(head), RECEIPT_LIMIT))
+    return validate_merge_receipt(record)
+
+
+def merge_tree_status(code, base, head, root):
+    """None when the approved list marks no merge-tree check (or cannot be read, as for the local-receipt mode); else
+    (matched, reason) for the current base and head. Only a receipt of this repository for this exact base, head,
+    merged tree and marked-check digest whose checks passed matches; a head receipt never stands in."""
+    checks, reason = merge_tree_for(code, root)
+    if reason or not checks:
+        return None
+    tree, why = merged_tree(root, base, head)
+    if why:
+        return False, why
+    try:
+        record = read_merge_receipt(code, head)
+    except FileNotFoundError:
+        return False, 'no merge-tree receipt for head %s' % head[:12]
+    except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
+        return False, 'merge-tree receipt unreadable or invalid'
+    if record['code'] != code or record['head'] != head:
+        return False, 'merge-tree receipt is for another repository or head'
+    if record['base'] != base:
+        return False, 'merge-tree receipt is stale: made on base %s, the base is now %s' % (record['base'][:12], base[:12])
+    if record['tree'] != tree:
+        return False, 'merge-tree receipt is for another merged tree'
+    if record['digest'] != list_digest(checks):
+        return False, 'merge-tree receipt is for another check policy'
+    if record['result'] != 'passed':
+        return False, 'check %s failed on the merged tree %s' % (record['failed'], tree[:12])
+    return True, '%s passed on the merged tree %s (base %s, head %s)' % (
+        ', '.join(name for name, _ in checks), tree[:12], base[:12], head[:12])

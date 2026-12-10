@@ -163,12 +163,19 @@ class LocalReceiptTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(self.checks_line(lines), "BLOCK checks: none reported")
 
-    def test_passing_hosted_checks_ignore_the_receipt(self):
-        def never(head, repo):
-            raise AssertionError("receipt read while hosted checks pass")
-        ok, lines = mc.evaluate(pr(), lambda who: who in WRITERS, adopted=False, local_receipt=never, repo="acme/demo")
+    def test_passing_hosted_checks_never_replace_a_required_receipt(self):
+        """Throughput C3: with the mode on, a green hosted rollup cannot make absent or mismatched proof pass."""
+        ok, lines = self.evaluate(pr())
+        self.assertFalse(ok, lines)
+        self.assertEqual(self.checks_line(lines), "BLOCK checks: all passed; local receipt: no local receipt")
+        self.receipt(checks=[("lint", ["make", "lint"])])
+        ok, lines = self.evaluate(pr())
+        self.assertFalse(ok, lines)
+        self.assertIn("local receipt is for another check list", self.checks_line(lines))
+        self.receipt()
+        ok, lines = self.evaluate(pr())
         self.assertTrue(ok, lines)
-        self.assertEqual(self.checks_line(lines), "ok    checks: all passed")
+        self.assertEqual(self.checks_line(lines), f"ok    checks: all passed; local receipt ({HEAD[:12]})")
 
     def test_running_hosted_checks_are_never_replaced_by_the_receipt(self):
         self.receipt()
