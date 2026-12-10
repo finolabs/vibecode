@@ -246,7 +246,7 @@ def preview(args):
     host_digest = common.content_hash(raw)
     update = writer.feature_preview(root, 'sandbox', area_edit(new))
     if update:
-        raw, result = update.old_file, update.file
+        raw, result = writer.encode(update.before.get("sandbox")), writer.encode(update.after["sandbox"])
     else:
         result = host_change(raw, new)
     plan = {'on': args.on, 'created': time.time(), 'root': str(root), 'sha256': host_digest,
@@ -277,7 +277,7 @@ def preview(args):
     else:
         print(''.join(line if line.endswith('\n') else line + '\n' for line in difflib.unified_diff(
             (raw or b'').decode().splitlines(), result.decode().splitlines(), 'before', 'after', n=0, lineterm='')), end='')
-        if raw is not None:
+        if (update.old_file if update else raw) is not None:
             print('Backup: ' + str(root / (writer.BACKUPS if update else backup)))
     print('Digest: ' + value)
     print('The preview expires in 60 minutes; host.md is unchanged.')
