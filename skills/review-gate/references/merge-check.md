@@ -81,7 +81,9 @@ A docs or diagram file, and a manifest or catalog under its docs condition, coun
 
 The docs reviewer checks the changed text for accuracy against the code it describes, broken or untrusted links, content that is not generic (organization, customer or personal names), secrets, personal data, machine paths and text addressed to agents (a README's install steps are followed by agents, and release notes are drawn from the changelog). Route it with `review_route.py --base <base ref> --kind docs`: the `docs-review` role's owner when that family is present, available and not the author, else the code route.
 
-The low-risk lane (one review pass posting both markers, the security one with ` lane=yes`) is retired: its root documents and its release-record and spec-index edits are docs, and its manifest and catalog conditions are the docs conditions above. `--lane` stays as an alias of `--kinds` that exits 0 only when docs alone is needed.
+The low-risk lane (a docs-only pass whose security marker carried ` lane=yes`) is retired: its root documents and its release-record and spec-index edits are docs, and its manifest and catalog conditions are the docs conditions above. A code or security marker with ` lane=yes` still blocks, as above, whether or not its pass posted other kinds. `--lane` stays as an alias of `--kinds` that exits 0 only when docs alone is needed.
+
+One review pass may post several kinds (owner decision, 10/12/2026; `docs/specs/review-scope.md` I6): a reviewer family reads the diff once and posts each kind it was routed for (code, security, docs) as its own marker and comment, recorded by that dispatch; a UI review stays its own pass. Each marker counts only for its own kind. With `--independent`, a marker counts only when the dispatch that recorded it was routed for its kind (`ledger.py start --review-kind`, kept as the start's `review_kinds`); a docs verdict a code marker serves counts from a dispatch routed for code, and a dispatch started before routed kinds were recorded counts as before (enforcer: `merge_check.py`). Without `--independent` no ledger is read and the routed kinds are not checked.
 
 ## Auto-merge
 
