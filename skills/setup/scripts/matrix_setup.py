@@ -397,6 +397,13 @@ def rules(matrix):
     return lines
 
 
+def json_source(text):
+    """The resolver's source when `decision-matrix.json` is in force (state `matrix`), else None."""
+    raw, refused = dm.read_file()
+    source = dm.source_state(text, raw, today_date(), refused=refused)
+    return source if source.state == 'matrix' else None
+
+
 def show():
     try:
         try:
@@ -406,6 +413,11 @@ def show():
     except (OSError, ValueError, UnicodeError):
         print('unreadable')
         return 3
+    source = json_source(text)
+    if source is not None:
+        # Part E7: the resolver routes from `decision-matrix.json`; the assignment matrix and its roles are not read.
+        print('\n'.join(dm.show_lines(dm.Context(text, source.data, source.state), source)))
+        return 0
     matrix = am.parse(text)
     if matrix.state == 'absent':
         print('The assignment matrix is not set: no review roles, judge host; Agent roles is no longer read, and migrate converts it.')
@@ -566,7 +578,14 @@ def recommend(table=None, works_entries=()):
         result['advice'] = picked['advice']
     ranked = sorted((mt.rank(table, f), f) for f in present if mt.rank(table, f) is not None)
     reviewers = [f for _, f in ranked if f != coordinator]
-    if picked['inventory'] != 'current':
+    try:
+        text = dr.read_data('host.md', CAP).decode('utf-8')
+    except (OSError, ValueError, UnicodeError):
+        text = ''
+    if json_source(text) is not None:
+        result['reason'] = ('decision-matrix.json is in force, so assignment matrix lines and roles would not be read; '
+                            '/setup delegation proposes its cells (matrix_setup.py propose).')
+    elif picked['inventory'] != 'current':
         result['reason'] = 'The list of AI helpers is missing, stale or unreadable; run /setup scan before a recommendation.'
     elif not table:
         result['reason'] = 'The plugin tier table is not available; ask one question per role.'

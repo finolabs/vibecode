@@ -351,6 +351,8 @@ def assignments_evidence(status, matrix, text):
     from assignments import ROLES
     if status != "ok":
         return None
+    if json_matrix_in_force(text):
+        return "ok", "decision-matrix.json in force; the assignment matrix and its roles are not read"
     # A leftover Agent roles or Agent levels section beside a matrix is named in the legacy host settings row instead.
     unset = "roles and judge unset, reviews not routed, judge falls to the host model"
     if matrix.state == "absent":
@@ -371,6 +373,16 @@ def assignments_evidence(status, matrix, text):
     judge = "host (jev retired)" if matrix.judge == "jev" else matrix.judge
     return "ok", (f"matrix valid; {len(matrix.agents)} agents; judge {judge}; roles assigned: "
                   + (", ".join(roles) or "none"))
+
+
+def json_matrix_in_force(text):
+    """True when the resolver routes from `decision-matrix.json` (source state `matrix`, part E7)."""
+    import decision_matrix as dm
+    try:
+        raw, refused = dm.read_file()
+        return dm.source_state(text, raw, refused=refused).state == "matrix"
+    except (OSError, ValueError):
+        return False
 
 
 def decision_matrix_evidence(status, text, root=None):
