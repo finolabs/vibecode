@@ -41,6 +41,12 @@ Last step, once, after your final commit: `python3 -I <checks folder>/scripts/ve
 ## Proportion
 [Review and rework only. Spell out the blocking rule, including security exceptions and the Deferrable verdict, the no-new-layer rule, and the test limits from checks. Carry these rules in the brief itself so the receiving run has them.]
 
+## Delta
+[Narrowed review only. The `review_route.py --rounds --diff` comparison between the reviewed head and the new head.]
+
+## Earlier findings
+[Review only. Each open id `<comment id>#B<k>` from `review_route.py --rounds`, with its link and finding, or "none".]
+
 ## Out of scope
 [Review and rework only. Name the production hardening and deferred items outside this run.]
 
@@ -73,6 +79,8 @@ Pilot result and scale decision: [Observed pilot result and whether to proceed o
 The pre-dispatch `brief_check.py` refuses a marked brief if either field has no text on its line (`rule_b3_plan_acknowledgment` or `rule_b3_pilot_and_scale`). The plan review, timing, pilot quality and scale decision are advisory (agent judgment). Fill the fields with actual evidence before using the batch brief to fan out.
 
 **Review and rework briefs.** Mark the brief with `review` or `rework` in its first heading or file name and add `## Proportion` to avoid `rule_6_proportion`. For rework, add `## Dispositions` and list each immediate fix under `### Fix now` as a top-level list item. A missing section or more items than `Fix-now cap` under `## Reviews` in the host config (default 5) produces `rule_5_dispositions`.
+
+**Review rounds.** A review brief (not rework) also has standalone lines, outside code fences, from `review_route.py --rounds`: `Round: <n>`, then either `Scope: whole (<reason>)` or, for a narrowed round from 2 on, `Reviewed head: <40-hex SHA>` and `Shared base: <40-hex SHA>` with `## Delta`; and `## Earlier findings` in both shapes. Name the round's threshold in `## Proportion`. A missing or invalid `Round:` prints `warning rule_8_round` and reads as round 1; a missing, mixed or incomplete scope prints `rule_8_scope` and a missing `## Earlier findings` `rule_8_earlier_findings`, both refused.
 
 **Test level.** `## Tests to run` has exactly one line `Level: <0 to 4>`, outside code fences; levels 3 and 4 also need a filled `Question:`, `Cost:` and `Stop:` line there. Otherwise the lint prints `warning rule_7_test_level` and still accepts the brief; fix the line before dispatch (advisory). Whether the level fits the change is agent judgment (advisory).
 

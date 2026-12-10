@@ -26,8 +26,9 @@ FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
 REVIEW = re.compile(r'(?<![a-z0-9])review(?![a-z0-9])', re.I)
 ADVICE = re.compile(r'(?<![a-z0-9])advi(?:ce|sor)(?![a-z0-9])', re.I)
 DISPOSITION = re.compile(r'^(?:#{3,6}[ \t]+)?(?:\*\*)?(fix[ -]now|defer|reject):?(?:\*\*)?:?$', re.I)
-# Reported, never refused: a brief written before 0.4.0 has no level line (docs/specs/review-convergence.md).
-WARNINGS = {'rule_7_test_level'}
+# Reported, never refused: a brief written before 0.4.0 has no level line (docs/specs/review-convergence.md), and one
+# from an older coordinator has no round line (docs/specs/review-rounds.md 5.4).
+WARNINGS = {'rule_7_test_level', 'rule_8_round'}
 LIST_ITEM = re.compile(r'^( {0,3})(?:[-+*]|[0-9]+[.)])[ \t]+\S')
 
 
@@ -88,6 +89,41 @@ def final_verify_ok(lines):
     return any(line.strip() == 'Level: 0' for line in section) or any('verify_claim.py' in line for line in section)
 
 
+def review_round_errors(lines):
+    """Rule 8 for a review brief (docs/specs/review-rounds.md 5.4): one `Round: <n>` line (missing or invalid warns and
+    reads as round 1); either one `Scope: whole (<reason>)` line, or, from round 2, `Reviewed head:` and `Shared base:`
+    with 40-hex SHAs and a `## Delta` section; and `## Earlier findings` in both shapes (it may say none)."""
+    errors = []
+
+    def fields(label):
+        return [(i, line[len(label):].strip()) for i, line in enumerate(lines, 1) if line.startswith(label)]
+
+    rounds = fields('Round:')
+    if len(rounds) != 1 or not re.fullmatch(r'[1-9][0-9]{0,3}', rounds[0][1]):
+        errors.append(('rule_8_round', rounds[-1][0] if rounds else 1))
+        number = 1
+    else:
+        number = int(rounds[0][1])
+    scopes = fields('Scope:')
+    narrowed = fields('Reviewed head:') + fields('Shared base:')
+    delta = '## Delta' in lines
+    if scopes:
+        reason = re.fullmatch(r'whole \((.+)\)', scopes[0][1])
+        whole = len(scopes) == 1 and reason and reason[1].strip()
+        if not whole or narrowed or delta:
+            errors.append(('rule_8_scope', scopes[-1][0]))
+    elif narrowed or delta:
+        complete = (delta and all(len(fields(label)) == 1 for label in ('Reviewed head:', 'Shared base:'))
+                    and all(re.fullmatch(r'[0-9a-f]{40}', value) for _, value in narrowed))
+        if not complete or number < 2:
+            errors.append(('rule_8_scope', narrowed[0][0] if narrowed else lines.index('## Delta') + 1))
+    else:
+        errors.append(('rule_8_scope', 1))
+    if '## Earlier findings' not in lines:
+        errors.append(('rule_8_earlier_findings', 1))
+    return errors
+
+
 def lint(text, filename=''):
     hits = sp.findings(text)
     text = text.removeprefix('\ufeff')
@@ -113,6 +149,8 @@ def lint(text, filename=''):
                 errors.append(('rule_5_dispositions', index))
     if (rework or REVIEW.search(title) or REVIEW.search(filename)) and '## Proportion' not in lines:
         errors.append(('rule_6_proportion', 1))
+    if not rework and (REVIEW.search(title) or REVIEW.search(filename)):
+        errors.extend(review_round_errors(lines))
     if '## Tests to run' in lines and not test_level_ok(lines):
         errors.append(('rule_7_test_level', lines.index('## Tests to run') + 1))
     advice_or_review = not rework and any(p.search(t) for p in (REVIEW, ADVICE) for t in (title, filename))
