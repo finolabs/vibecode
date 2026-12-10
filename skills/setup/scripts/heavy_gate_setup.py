@@ -205,7 +205,7 @@ def area_edit(on):
 def preview(on, folders=None):
     root = checked_root()
     command = hook_command() if on else None  # removal needs no script, so a missing copy cannot block it
-    targets, displays, identities = [], [], set()
+    targets, displays, identities, output_hashes = [], [], set(), []
     for path in settings_paths(folders):
         with dr.relocated_folder(path.parent) as target:
             info = os.fstat(target)
@@ -214,17 +214,20 @@ def preview(on, folders=None):
             identities.add((info.st_dev, info.st_ino))
             raw, mode = common.read_target(target, path.name)
             backup = common.backup_name(target, path.name)
-        changed = settings_change(raw, command) != raw
+        result = settings_change(raw, command)
+        changed = result != raw
+        output_hashes.append(common.content_hash(result))
         targets.append({'path': str(path), 'sha256': common.content_hash(raw), 'mode': mode, 'backup': backup})
         displays.append((path, raw, changed, backup))
     old_host, host_mode = read_host()
     update = writer.feature_preview(root, "heavy_jobs", area_edit(on))
-    new_host = update.file if update else host_change(old_host, on)
+    new_host = writer.encode(update.after["heavy_jobs"]) if update else host_change(old_host, on)
     plan = {'on': on, 'created': time.time(), 'root': str(root), 'targets': targets,
             'host_sha256': common.content_hash(old_host), 'host_mode': host_mode, 'command': command}
     plan['settings_token'] = update.token if update else None
     if update:
-        old_host = update.old_file
+        plan["output_hashes"] = output_hashes
+        old_host = writer.encode(update.before.get("heavy_jobs"))
     value = common.digest(plan)
     with dr.data_folder(STATE, create=True, private=True) as state:
         dr.atomic_write(state, plan_name(on), json.dumps({'plan': plan, 'digest': value}).encode())
@@ -273,7 +276,7 @@ def apply(value, yes):
         state = stack.enter_context(dr.data_folder(STATE, private=True))
         fcntl.flock(state, fcntl.LOCK_EX | fcntl.LOCK_NB)
         name, plan = read_plan(state, value)
-        if (not isinstance(plan, dict) or set(plan) - {'settings_token'} != {'on', 'created', 'root', 'targets', 'host_sha256', 'host_mode',
+        if (not isinstance(plan, dict) or set(plan) - {'settings_token', 'output_hashes'} != {'on', 'created', 'root', 'targets', 'host_sha256', 'host_mode',
                                                          'command'}
                 or type(plan['on']) is not bool or name != plan_name(plan['on'])):
             raise Refusal('invalid plan')
@@ -284,6 +287,8 @@ def apply(value, yes):
         targets = plan['targets']
         if not isinstance(targets, list) or not 1 <= len(targets) <= 4:
             raise Refusal('invalid targets')
+        host_folder = stack.enter_context(dr.root_folder(create=True))
+        fcntl.flock(host_folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
         ready, identities = [], set()
         for target in targets:
             if not isinstance(target, dict) or set(target) != {'path', 'sha256', 'mode', 'backup'}:
@@ -301,13 +306,13 @@ def apply(value, yes):
             if common.content_hash(raw) != target['sha256'] or mode != target['mode']:
                 raise Refusal('target changed; preview again')
             ready.append((folder, path, target['backup'], raw, mode, settings_change(raw, plan['command'])))
-        host_folder = stack.enter_context(dr.root_folder(create=True))
-        fcntl.flock(host_folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
         old_host, host_mode = common.read_target(host_folder, 'host.md')
         if common.content_hash(old_host) != plan['host_sha256'] or host_mode != plan['host_mode']:
             raise Refusal('target changed; preview again')
         update = writer.feature_apply(host_folder, Path(plan['root']), "heavy_jobs", area_edit(plan['on']),
                                       plan.get("settings_token"), ["heavy_jobs.gate.enabled"])
+        if update and plan.get("output_hashes") != [common.content_hash(result) for *_, result in ready]:
+            raise writer.SettingsWriteError("stale")
         new_host = None if update else host_change(old_host, plan['on'])
         for folder, path, backup, raw, mode, result in ready:
             if raw is not None and result != raw:
