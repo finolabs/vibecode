@@ -55,6 +55,46 @@ class SettingsTransactions(E2aRoot):
             self.assertFalse(enabled(lambda **options: writer.settings.delegation(snap, **options)))
             self.assertEqual(session_start.delegation_word(), 'manual')
 
+    def test_confirmed_mode_follows_canonical_and_separate_paths_across_conversion(self):
+        import mode
+        from auto_gate import enabled
+
+        def set_mode(value, separate=False):
+            args = ['mode.py', 'set', '--delegation-mode', value]
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), mock.patch.object(sys, 'argv', args):
+                mode.main()
+            apply = args + ['--yes']
+            if not separate:
+                apply += ['--token', out.getvalue().split('Token: ')[1].splitlines()[0]]
+            with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(sys, 'argv', apply):
+                mode.main()
+
+        self.host('## Delegation mode\nmanual\n## Auto gate\non\n')
+        external = self.home / 'external.md'
+        external.write_text('## Delegation mode\nsuggest\n')
+        for converted in (False, True):
+            if converted:
+                self.save('convert')
+                self.host_path.write_bytes(self.host_path.read_bytes() + b'## Delegation mode\nmanual\n')
+            for override in ({}, {'ORCHESTRATION_HOST_CONFIG': str(self.host_path)}):
+                with self.subTest(converted=converted, override=bool(override)), mock.patch.dict(os.environ, override):
+                    before_host = self.host_path.read_bytes()
+                    set_mode('auto')
+                    self.assertEqual(mode.effective()['delegation_mode'], 'auto')
+                    self.assertTrue(enabled(mode.effective))
+                    if converted:
+                        self.assertEqual(json.loads(self.path.read_bytes())['delegation']['mode'], 'auto')
+                        self.assertEqual(self.host_path.read_bytes(), before_host)
+                    set_mode('manual')
+                    self.assertFalse(enabled(mode.effective))
+            canonical = self.host_path.read_bytes(), self.path.read_bytes() if converted else None
+            with mock.patch.dict(os.environ, {'ORCHESTRATION_HOST_CONFIG': str(external)}):
+                set_mode('auto', separate=True)
+                self.assertEqual(mode.effective()['delegation_mode'], 'auto')
+                self.assertFalse(enabled(mode.effective))
+                self.assertEqual((self.host_path.read_bytes(), self.path.read_bytes() if converted else None), canonical)
+
     def test_conversion_update_and_rollback_bind_both_files_and_repair_marker(self):
         start = self.host_path.read_bytes()
         preview = self.plan('convert')
