@@ -109,7 +109,7 @@ def effective(repo, cwd=None):
         project = project_value(github, cwd if cwd is not None else os.getcwd())
         if project is not None:
             return project
-        snap = settings.load(read_override=False)
+        snap = settings.load(canonical_only=True)
         return ("on" if settings.auto_merge(snap) else "off"), "user"
     except Exception:  # noqa: BLE001 - every failure is off, never on
         return "off", "unknown"

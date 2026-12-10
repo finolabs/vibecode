@@ -31,31 +31,9 @@ LIMIT = 256 * 1024
 SECONDS = 2
 
 
-def section(text):
-    """Only one real heading is authoritative; fenced examples never opt in."""
-    lines, fence = [], None
-    for line in text.splitlines():
-        match = re.match(r"^\s*(`{3,}|~{3,})", line)
-        if match:
-            token = match[1]
-            if fence is None:
-                fence = token
-            elif token[0] == fence[0] and len(token) >= len(fence):
-                fence = None
-        elif fence is None:
-            lines.append(line)
-    parts = re.split(r"^#{1,2} (.+?)\s*$", "\n".join(lines), flags=re.M)
-    found = [parts[i+1].strip() for i in range(1, len(parts), 2) if parts[i] == 'Agent snapshot']
-    return found[0] if len(found) == 1 else ''
-
-
 def enabled():
-    if os.environ.get('FNL_AGENT_SNAPSHOT', '').lower() == 'off':
-        return False
-    try:
-        return section(dr.read_data('host.md').decode()) == '- Snapshot: on'
-    except (OSError, ValueError, UnicodeError):
-        return False
+    from settings import agent_snapshot
+    return agent_snapshot("dashboard")
 
 
 def empty(reason='', at=None):

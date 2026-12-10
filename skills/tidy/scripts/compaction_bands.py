@@ -1,9 +1,4 @@
 """The two reminder bands shared by both hosts and the context steward."""
-import re
-
-import data_root as dr
-from load_guard_config import heavy_jobs
-
 SECTION = "## Compaction stop"
 KEY = "Nudge bands:"
 DEFAULTS = (85, 95)
@@ -17,13 +12,5 @@ def validate(bands):
 
 
 def configured():
-    try:
-        _, entries = heavy_jobs(dr.read_data("host.md").decode(), SECTION)
-        values = [line for line in entries.values() if line.startswith(KEY)]
-        if len(values) == 1:
-            match = re.fullmatch(r"Nudge bands:[ \t]+([0-9]{2})[ \t]+([0-9]{2})", values[0])
-            if match:
-                return validate([int(value) for value in match.groups()])
-    except (OSError, ValueError, RecursionError):
-        pass
-    return DEFAULTS
+    from settings import nudge_bands
+    return nudge_bands()

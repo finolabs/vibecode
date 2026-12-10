@@ -443,20 +443,9 @@ def unfenced(text):
             yield number, line
 
 
-def instruction_consent(text):
-    sections, active = [], None
-    text = re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S)
-    for _, line in unfenced(text):
-        if re.match(r"^#{1,2} ", line):
-            active = [] if line.strip() == "## Instruction check" else None
-            if active is not None:
-                sections.append(active)
-        elif active is not None:
-            active.append(line)
-    if len(sections) != 1:
-        return False
-    values = [line.strip() for line in sections[0] if re.match(r"^- Instruction check:", line)]
-    return len(values) == 1 and bool(re.fullmatch(r"- Instruction check: on(?:[ .].*)?", values[0]))
+def instruction_consent(text=None):
+    from settings import Snapshot, instruction_check
+    return instruction_check(Snapshot(text) if text is not None else None)
 
 
 def instruction_scan(home, codex, root, cwd, git, common_git=None, claude=None):
@@ -1036,7 +1025,7 @@ def effective_limits(root, snap=None):
     import settings
 
     if snap is None:
-        snap = settings.load(read_override=False)
+        snap = settings.load(canonical_only=True)
     heavy, _ = settings.heavy_limits(snap)
     reviews, _ = settings.review_settings(snap)
     guard, _ = settings.load_guard_reading(snap)
@@ -1078,10 +1067,10 @@ def limit_lines(block):
 def project_tracking(text, root):
     """Diagnose the ledger join from the repository's approved settings file without exporting values."""
     import project_progress as pp
+    from settings import project_progress_ambiguous
+
     rows = []
-    try:
-        pp.host_section(text)
-    except ValueError:
+    if project_progress_ambiguous(legacy_text=text):
         rows.append(item('project progress', 'unverified', 'invalid Project progress section'))
     state, stored = pp.store.settings_state(root)
     if state != 'unset' and state != 'approved':
@@ -1139,7 +1128,7 @@ def quota_config():
     import quota_probe as qp
     import settings as machine_settings
     try:
-        snap = machine_settings.load(canonical=True)
+        snap = machine_settings.load(canonical_only=True)
         agents = machine_settings.quota_doctor(snap)
     except (OSError, ValueError, UnicodeError):
         return "config: unreadable; run /setup quota again", True
@@ -1176,7 +1165,7 @@ def sandbox_evidence():
     """(on or off, its row) for the shared sandbox; path checks only, so `srt` does not run here."""
     import sandbox_policy as sp
     import settings as machine_settings
-    snap = machine_settings.load(canonical=True)
+    snap = machine_settings.load(canonical_only=True)
     settings = machine_settings.sandbox(snap)
     if settings is None:
         if not sp.switched_off() and machine_settings.sandbox_malformed(snap):
@@ -1382,13 +1371,8 @@ def collect(payload=False):
     selected = os.environ.get("CLAUDE_CONFIG_DIR", "")
     claude_home = Path(os.path.abspath(selected)) if os.path.isabs(selected) else home / ".claude"
     config_status, config_text = host_config_text(home)
-    if payload:
-        try:
-            consent_text = dr.read_data("host.md").decode("utf-8")
-        except (OSError, ValueError, UnicodeError):
-            return ""
-        if not instruction_consent(consent_text):
-            return ""
+    if payload and not instruction_consent():
+        return ""
     cwd = Path.cwd()
     root = next((p for p in (cwd, *cwd.parents) if os.path.lexists(p / ".git")), cwd)
     git = root / ".git"
@@ -1427,7 +1411,7 @@ def collect(payload=False):
         hosts[host].append(item("mode enforcement", "unverified", enforcement + "; auto is never 100%"))
     status, text = config_status, config_text
     import settings as machine_settings
-    snap = machine_settings.load(read_override=False)
+    snap = machine_settings.load(canonical_only=True)
     host_config = heading_check(status, text, snap)
     # Folded into this row so the report stays within forty lines.
     found = assignments_evidence(*canonical_matrix())

@@ -65,11 +65,7 @@ class Refused(Exception):
 
 def limits():
     """Defaults, overridden by valid entries under `## Heavy jobs` in the canonical host config."""
-    try:
-        text = data_root.read_data('host.md').decode('utf-8')
-    except (OSError, ValueError, UnicodeError):
-        text = ''
-    values, _ = heavy_limits(text)
+    values, _ = heavy_limits()
     return {key: values[key] for key in DEFAULTS}
 
 

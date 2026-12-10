@@ -125,6 +125,14 @@ class GateTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(self.bash(command), b'')
 
+    def test_gate_patterns_from_settings(self):
+        from tests.settings_e2a_fixture import stored_settings
+        self.host("## Heavy jobs\n- Heavy-job gate: off\n")
+        gate = {"enabled": True, "commands": [["synthetic", "work"]]}
+        with stored_settings(self.root, heavy_jobs={"gate": gate}):
+            self.assertEqual(self.bash("synthetic work"), hook.MESSAGE)
+            self.assertEqual(self.bash("docker compose up"), b"")
+
     def test_configured_patterns_replace_the_default_list(self):
         self.host('## Heavy jobs\n- Heavy-job gate: on\n- Heavy command: pnpm test:e2e\n')
         self.assertEqual(self.bash('pnpm test:e2e --project web'), hook.MESSAGE)

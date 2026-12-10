@@ -103,7 +103,7 @@ AWAY_DEFAULTS = {'Third-party instructions': 'guard', 'Default branch': 'guard'}
 def user_away():
     """The user-scope away choices for the setup preview, never for lease enforcement."""
     import settings as machine_settings
-    return machine_settings.afk_preview(machine_settings.load(canonical=True))
+    return machine_settings.afk_preview(machine_settings.load(canonical_only=True))
 
 
 def autopilot_preview(cwd, value):
@@ -277,25 +277,8 @@ def priorities(text):
 
 
 def config():
-    if os.environ.get('FNL_PROGRESS', '').lower() == 'off':
-        return None
-    try:
-        text = dr.read_data('host.md', 262144).decode('utf-8')
-        _, body, end = host_section(text)
-        values = {}
-        for line in text[body:end].splitlines():
-            if not line.strip():
-                continue
-            match = re.fullmatch(r'(?:- )?(Project progress|Task file|Ledger project): (.+)', line)
-            if not match or match[1] in values:
-                return None
-            values[match[1]] = match[2]
-        if values.get('Project progress', 'on') != 'on':
-            return None
-        # Global Task file / Ledger project lines left from before 0.2.5 keep the section valid but are never read.
-        return {key: value for key, value in values.items() if key == 'Project progress'}
-    except (OSError, ValueError, UnicodeError):
-        return None
+    from settings import project_progress
+    return project_progress()
 
 
 def enabled():

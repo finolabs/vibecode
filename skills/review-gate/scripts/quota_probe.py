@@ -1266,9 +1266,9 @@ def routing_evidence(*, environment=True):
     state read with settings loads: a rebind can publish while a consumer already holds old cache bytes.
     Matrix routing uses environment=False, keeping its canonical floor view.
     """
-    before = machine_settings.load(canonical=True)
+    before = machine_settings.load(canonical_only=True)
     lines = status_lines(snap=before, environment=environment)
-    after = machine_settings.load(canonical=True)
+    after = machine_settings.load(canonical_only=True)
 
     def binding(snap):
         executable = config(snap) if environment else canonical_config(snap=snap)

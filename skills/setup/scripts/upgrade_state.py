@@ -81,7 +81,7 @@ def state(name):
         return UNKNOWN
     if name in {"afk", "afk-decisions", "afk-section"}:
         import settings as machine_settings
-        snap = machine_settings.load(canonical=True)
+        snap = machine_settings.load(canonical_only=True)
         present, excerpts = machine_settings.afk_upgrade(snap)
         if name == "afk":
             return DONE if present else OPEN
