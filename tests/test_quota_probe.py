@@ -932,6 +932,20 @@ class QuotaTest(unittest.TestCase):
             data = json.loads(qp.command("claude", entry, "personal"))
             self.assertNotIn("CLAUDE_CONFIG_DIR", data)
 
+    def test_converted_quota_setup_ignores_stale_executable_lines(self):
+        from settings_writer import transact
+
+        setup = self.setup_module()
+        self.configure({"agy": self.fake("agy")})
+        transact("convert", token=transact("convert").token)
+        prose = dr.read_data("host.md") + b"\n## Quota probe\n- Executable agy: /synthetic/stale\n"
+        dr.write_data("host.md", prose)
+        with mock.patch.object(qp, "section", side_effect=AssertionError("parsed stale section")):
+            plan, token = setup.preview([], off=True)
+            setup.apply(plan, token, True)
+        self.assertEqual(qp.config(), {})
+        self.assertEqual(dr.read_data("host.md"), prose)
+
     def test_legacy_record_requires_repreview(self):
         setup = self.setup_module()
         entry = self.fake("agy")

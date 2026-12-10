@@ -223,8 +223,11 @@ def preview(agents, configs=None, off=False, floors=None, homes=None):
         raise ValueError("Codex not selected")
     if codex:
         codex = listed(codex, str(dr.account_home() / ".codex"), "Codex")
-    text = read_host()
-    old = qp.section(text).splitlines()
+    snap = qp.machine_settings.load(canonical_only=True)
+    if snap.error is not None and not isinstance(snap.error, FileNotFoundError):
+        raise snap.error
+    text = snap.host()
+    old = qp.section(text).splitlines() if not snap.converted else []
     for agent in agents:
         if any(line.startswith(f"- Executable {agent}: ") for line in old):
             if not any(line.startswith(f"- Resolved {agent}: ") for line in old):
@@ -236,9 +239,9 @@ def preview(agents, configs=None, off=False, floors=None, homes=None):
             "agents": {a: resolve_executable(a) for a in agents} if not off else {}, "configs": folders,
             "homes": codex, "floors": {} if off else dict(floors or {})}
     validate_plan(plan)
-    if qp.machine_settings.load(canonical_only=True).source is not None:
+    if snap.converted:
         import settings_writer
-        update = settings_writer.transact("set", area="quota_probe", value=settings_value(plan))
+        update = settings_writer.transact("set", area="quota_probe", value=settings_value(plan), root=root)
         plan["settings_token"] = update.token
     else:
         replace_section(text, render(plan))
