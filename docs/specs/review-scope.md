@@ -1,6 +1,6 @@
-# Review scope: one pull request per spec, diagrams per release, owner exceptions, and a generated review brief
+# Review scope: one pull request per spec, diagrams per release, owner exceptions, a generated review brief and a release integration branch
 
-Status: in progress for 0.4.0; the spec and its code land in one pull request (part C0). Owner decision 09/12/2026 settles part B; owner decisions 09/12/2026 also settle parts C and D; owner decisions 09/12/2026 settle Q3 to Q6 in section G as recommended; owner decision 10/12/2026 settles Q7 as recommended: an exception may name the author's own family. The `CLAUDE.md` text of section F was approved on 09/12/2026 by a Codex advisor under the owner's delegation, with the changes recorded in `CLAUDE.md`, which governs where the two differ.
+Status: in progress for 0.4.0; the spec and its code land in one pull request (part C0). Owner decision 09/12/2026 settles part B; owner decisions 09/12/2026 also settle parts C and D; owner decisions 09/12/2026 settle Q3 to Q6 in section G as recommended; owner decision 10/12/2026 settles Q7 as recommended: an exception may name the author's own family. The `CLAUDE.md` text of section F was approved on 09/12/2026 by a Codex advisor under the owner's delegation, with the changes recorded in `CLAUDE.md`, which governs where the two differ. Part I (release integration branch, owner decision 10/12/2026 to design around the 0.4.0 flow) is a draft with four decisions open.
 
 ## A. Why
 
@@ -203,5 +203,140 @@ In "Reviews", after "Independence":
 - Changing what counts as an independent review, or who routes it.
 - Changing review rounds' delta, threshold or stop rule.
 - Carrying any review kind per kind.
-- Full git flow (`develop`, `release/*` and `hotfix/*` branches): tags and `release/X.Y` maintenance branches already cover releases.
+- Full git flow (`develop`, `release/*` and `hotfix/*` branches): tags and `release/X.Y` maintenance branches already cover releases. Part I's release branch is one branch per release, deleted after it merges, not a long-lived `develop`.
 - Changing which base merges count toward no author family.
+
+## I. Release integration branch
+
+Status: draft, four owner decisions open (I8). Owner decision, 10/12/2026: design the plugin around the flow 0.4.0 ran, which adds one layer above part C. Line numbers below are those of `dev/v0.4.0` at `2f28f1c9`.
+
+### I1. What the layer adds
+
+Part C lands each spec as one unit: an integration branch, tasks on sub-branches merged locally, one draft pull request, one review when ready. Worker mode (`docs/specs/worker-mode.md`) makes the delegate's single `verify_claim.py` run and its receipt the task layer's test evidence. 0.4.0 added a **release branch** above the units:
+
+1. The coordinator cuts `dev/vX.Y.Z` from `main` for a release that carries two or more units (specs or pillars).
+2. Each unit's integration branch is cut from the release branch, and its pull request (a **unit PR**) targets the release branch. Part C applies to it unchanged except for the deltas in I3.
+3. Tests run once, in a **test phase** on the release branch after the unit PRs merge (I4).
+4. One **release PR** takes the release branch into `main` and passes every gate in full (I5).
+
+A single unit, a hotfix, an external contributor's pull request and a security fix to released code keep part C with `main` (or `release/X.Y`) as base. The release branch is one branch per release, cut from `main` and deleted after the release PR merges; it is not the long-lived `develop` branch that part H leaves out of scope.
+
+### I2. Terms
+
+- **Release branch**: `dev/v<MAJOR>.<MINOR>.<PATCH>`, a SemVer core with no suffix. The pattern is fixed, so a repository cannot widen the relaxed set by naming.
+- **Unit PR**: a part C pull request whose base is a release branch in a repository with the layer on (I7).
+- **Test phase**: the one run of the suite on the release branch, its failure clusters and the one test-fix unit (I4).
+- **Release PR**: the pull request from the release branch into `main`.
+
+### I3. Deltas while the layer is on
+
+Each row changes a rule only for a unit PR and the tasks and stories inside it. The release PR, the test-fix unit's own tasks (I4) and every pull request with another base keep the rule as written.
+
+**Versus part C.**
+
+| Rule | Part C today | With the release layer |
+| --- | --- | --- |
+| C1 rule 1 | The integration branch is cut from `main`; its draft opens at once so CI runs | Cut from the release branch; the draft targets it. CI still runs on the draft, but its result never blocks the unit PR (I3 `merge_check.py` row) |
+| C1 rule 2 | A task merges into the integration branch "when it passes its own tests and `checks`" | A task merges when it passes `checks`' diff read and the lints (`claude plugin validate .`, `check-references.py`). Its tests are written and committed, not run; running them moves to the test phase. Decision I8-R3 keeps the run for some units |
+| C1 rule 3 | Inside a draft, each story passes its own `checks` and tests before the next | Each story passes its `checks` and lints; story tests move to the test phase |
+| C1 rule 5 | Base merges take `main` | Base merges take the release branch; the carry walk and binding rules are unchanged |
+| C1 rule 7 | A pull request past `PR size limit` is split by pillar | Unchanged for unit PRs. The release PR is the exception: it is never split; its reviews follow I5 |
+| Part E, brief budget | `Review test modules` (default 4) per review | 0 for a unit PR: reviewers read tests as code and run none. The brief names every test module the diff adds or changes as "run in the test phase" |
+
+Unchanged from part C, and so not restated: one draft per unit before the first task, sub-branches and local merges by the writing family, `ledger.py bind-head`, one writing family per branch (a reviewer that commits a fix becomes a second writing family, and C1 rule 4 then routes the review to a third family or a higher model), review only when ready, follow-ups join the open unit, rule and code together.
+
+**Versus worker mode.**
+
+| Rule | Worker mode today | With the release layer |
+| --- | --- | --- |
+| A3, final step | An implementation brief's "Tests to run" ends with one `verify_claim.py` run; `brief_check.py` refuses its absence (`rule_8_final_verify`) except at `Level: 0` or a section starting `None.` | A unit PR's task brief uses the existing exemption: `Level: 0` and a "Tests to run" section starting `None. Deferred to the release test phase (vX.Y.Z).`, followed by the test modules the task writes or changes. No `brief_check.py` change |
+| A3a, A4, accept | `ledger.py finish --outcome accepted` refuses without a passing receipt for the checkout's head (`ledger.py:694-712`, `skills/delegate/references/accept.md:3,8`) | A new outcome path, `--verification deferred --release vX.Y.Z`, accepts the dispatch with verification owed to that release. `--accept-unverified` (`ledger.py:732-740`) stays for work with nothing to check. The test phase closes deferred dispatches (I4.6) |
+| A4, test receipts | `heavy_run.py` writes per-dispatch test receipts in worker mode; `verify_claim.py` reuses them | Unchanged; the test-fix unit's fixers use them as today |
+| A5, tiers | Whoever accepts a dispatch owns its verification | Unchanged; for a deferred dispatch the release coordinator owns it |
+
+**Rules outside part C and worker mode.**
+
+| Where | Rule today | With the release layer |
+| --- | --- | --- |
+| [CLAUDE.md](../../CLAUDE.md) "Checks before committing" | Run the modules `select_tests.py` lists before committing; the full suite runs in CI and before a release tag | On a unit PR, run the lints only; the module runs move to the test phase. Unchanged elsewhere |
+| `skills/verify/SKILL.md:17-19` | Targeted tests at checkpoints; a full suite only when the owner asks | A checkpoint on a unit PR is the diff read and the lints. Turning the layer on is the owner's standing ask for one full suite per release, in the test phase |
+| `skills/review-gate/SKILL.md:48-49` | Each runtime fix gets a regression test that fails without it; verify the fix | The regression test is written and reviewed on the unit PR; it runs, and must fail at the merge base, in the test phase (I4.3) |
+| `merge_check.py:475` `checks()`, its call at `:1138-1155`; `skills/review-gate/references/merge-check.md:23,35` | Every hosted check on the head must pass; a failed or pending check blocks | For a unit PR the line reads `ok    checks: deferred to the test phase (base dev/vX.Y.Z); hosted: <state>` and never blocks. The merge-state (conflict) check stays |
+| `merge_check.py:864` `local_receipt()`; `merge-check.md:11` | Lightweight CI's local-receipt mode requires a matching head receipt | Not required for a unit PR |
+| `merge_check.py:892` `merge_tree_receipt()` | The merge-tree gate needs a receipt for the current base and head | Not required for a unit PR; the test phase tests the merged tree itself |
+| [CLAUDE.md](../../CLAUDE.md) "Reviews", review carry paragraph; `merge_check.py:126-150` | Carry needs hosted checks passed on the final head | For a unit PR, carry needs no hosted checks; every other carry condition stays |
+| `scripts/proof_nudge.py:1-20`; `.claude-plugin/hooks.json:135-157` | One line at the end of a turn that committed a head with no receipt | Silent when the layer is on and the checkout's branch is neither a release branch nor `main`; one more local read (the project settings key), recorded in `docs/specs/proof-nudge.md` |
+
+Unchanged everywhere: review kinds (`merge_check.py --kinds`), independence, the same-family fallback, owner exceptions (part D), review rounds and their stop rule (`review_route.py`), auto-merge's own check, `heavy_run.py` limits (`docs/specs/heavy-jobs.md:83`, default 90 minutes per job) and the `versioning` release gate (`skills/versioning/SKILL.md:45`). A security review runs on every unit PR whose kinds include it and is never moved to the release PR.
+
+### I4. The test phase
+
+1. **Owner of the phase.** The release coordinator, the session that cut the release branch. It runs the suite, clusters failures and dispatches fixers under `delegate` "Keep or hand off".
+2. **Start.** When every unit PR of the release has merged, or earlier when the owner says so; a unit PR that merges after the start gets a second pass over the modules it touches.
+3. **Run.** Open the release PR as a draft at once: `validate.yml` runs the full suite in four shards on its head (`.github/workflows/validate.yml:155-164`, `scripts/ci_shard.py`), outside the local lock and the 90-minute cap, and its result decides green. Locally, run modules only to reproduce and cluster, through `heavy_run.py`, at most two per command; a run that hits the cap (exit 124) is split further. In 0.4.0 the whole suite in one local command hit the cap; running by module removes that failure. Without hosted CI, the four shards run locally one at a time (`heavy_run.py run -- python3 scripts/ci_shard.py <n> 4`); four passing shards at one head count as one full run.
+4. **New or pre-existing.** Run each failing test's module at the release branch's merge base with `main`, in a clean worktree. Failing there too: **pre-existing**, recorded in the release record (decision I8-R4). Passing there: **new**. The release branch's first-parent history has one merge per unit PR, so bisecting over those merges finds the unit in about log2(N) runs of one module (four for ten units). A regression test that passes at the merge base while claiming a fix is reported as not red.
+5. **Clusters and the test-fix unit.** Group new failures by module and failing assertion or exception class at the same top repository frame; merge clusters that bisect to the same unit with overlapping modules, or whose fixes touch the same files. The test-fix work is one part C unit, `test-fix/vX.Y.Z`, cut from the release branch: one task per cluster on its own sub-branch, run in parallel up to the repository's limit, each a normal worker brief whose failing tests are its acceptance criteria. Fixers keep worker mode in full: the final `verify_claim.py` run, the receipt and the accept gate. The unit's one pull request into the release branch gets the review kinds its files need, and its checks line is the normal one.
+6. **Closing deferred dispatches.** The green full run at the release head closes every dispatch of the release accepted with `--verification deferred`: one `ledger.py` command records that head and run as their verification.
+7. **Diagrams after fixes.** The release's diagram pull request (part B) opens after the test-fix unit merges, so a fix that changes what a diagram shows is drawn once.
+
+### I5. The release PR
+
+Its base is `main`, so every gate applies unchanged: hosted checks green on its head, the local-receipt and merge-tree gates where on, carry only under its own rules, and the owner's go to merge. It leaves draft when, at one release branch head:
+
+1. the hosted full suite passed, or four local shard runs did;
+2. `claude plugin validate .` and `check-references.py .` pass;
+3. every new failure is fixed and every pre-existing failure has the owner's disposition;
+4. every deferred dispatch of the release is closed;
+5. the `versioning` drift review is done and part B's diagram pull request has merged.
+
+Its diff is the whole release, far past `PR size limit`, and reviewing it whole repeats every unit review. Decision I8-R2 settles how it is reviewed.
+
+### I6. What the owner approves
+
+1. Turning the layer on for a repository (I7).
+2. Each release branch and the units it carries, recorded in the release record before the first unit PR.
+3. Starting the test phase while a unit PR is still open.
+4. The disposition of each pre-existing failure.
+5. The release PR merge and the tag, as today.
+
+### I7. Switch and surfaces
+
+- **Setting**: one key in the repository's approved project settings file, `.finolabs/vibecode/settings.json` (the file auto-merge's project scope uses, `docs/specs/auto-merge.md:32`): `"release_layer": "on"` or `"off"`; absent means off. Every script that reads it (`merge_check.py`, `ledger.py`, `proof_nudge.py`) reads it through `settings.py`, never `host.md` (owner rule, 10/12/2026: every script-read setting lives in settings.json). An unreadable or unapproved file reads as off, so a failure lands on part C as written.
+- **`setup`**: one question in `/setup reviews`, with a preview of the I3 deltas and of what stays (I3 "Unchanged everywhere", I5). The `setup` check (`skills/setup/references/check.md`) reports the value and any open release branch.
+- **`help`**: a page for the release layer, a line in `map.md`, and pointers from the `verify`, `review-gate`, `delegate` and `versioning` skill pages.
+- **`update`**: an `upgrades.json` note for the release that ships it: "may act: turn on the release layer with `/setup reviews`".
+- **Rule text**: one paragraph after "One pull request per spec" in [CLAUDE.md](../../CLAUDE.md) "Reviews" and one clause in "Checks before committing", approved before the code's pull request leaves draft (C1 rule 8). Draft:
+
+> Release integration branch (owner decision, 10/12/2026; design in `docs/specs/review-scope.md` part I): when the repository's approved project settings record `"release_layer": "on"`, a release that carries two or more units collects them on one release branch `dev/vX.Y.Z` cut from `main`. Each unit follows "One pull request per spec" with the release branch as its base, except that its tasks and stories run no tests: the tests they write run once in the release's test phase, and `merge_check.py` reports a unit pull request's hosted checks as deferred and requires no local or merge-tree receipt for it. Review kinds, independence, rounds and exceptions are unchanged. The release pull request into `main` passes every gate in full, after a full suite green at its head and every deferred dispatch closed (enforcer: `merge_check.py`, `ledger.py`; the test phase is agent judgment, advisory).
+
+### I8. Decisions
+
+Open, each with a recommended answer:
+
+| # | Decision | Recommended answer |
+| --- | --- | --- |
+| R1 | Where the switch lives: the project settings file only, or also a user-scope default in `<data root>/settings.json` | Project settings only: the layer is a property of how a repository releases, and one place keeps one source of truth |
+| R2 | How the release PR is reviewed: a coverage check, or a whole re-review split by seam | Coverage: `merge_check.py` gains a release mode for base `main` and head `dev/vX.Y.Z` that requires every non-merge commit in `main..head` to sit in the reviewed range of a merged unit PR with counted reviews of every kind its files need, blocks on an open deferred dispatch, and leaves one `docs` review of the release record and changelog plus code and security reviews of any uncovered range |
+| R3 | Which units keep the task layer's test run (C1 rule 2 and worker mode A3 as written) | Units at depth DEEP or with a `security-review-gate` trigger keep it: an early red there costs less than a cluster in the test phase. Every other unit defers, as 0.4.0 did |
+| R4 | Pre-existing failures: block the release PR, or record them with a disposition | Record each with the owner's disposition; a failure in a module the release touched blocks |
+
+Settled elsewhere, dropped from the first draft of this part:
+
+- **Hosted CI on unit PRs** is settled by C1 rule 1: the draft opens so CI runs. The only delta is that its result does not block (I3).
+- **Reviewers who fix their own blockers** are settled by C1 rule 4 and the "Independence" rule: the fixing family becomes a writing family, and a third family or a higher model reviews.
+- **How a brief says tests are deferred** is settled by worker mode A3's existing exemption (`Level: 0` and a section starting `None.`), so no new `Level` token and no `brief_check.py` change.
+
+### I9. Measure
+
+The claim to confirm next release: less wall time and fewer tokens per merged unit PR than part C alone, with no more defects reaching `main`.
+
+| Measure | Source today | Gap |
+| --- | --- | --- |
+| Review rounds per pull request | `merge_gate.rounds`, `merge.review_attempts` (`skills/delegate/scripts/fnl_metrics.py:166-176`) | none |
+| Review tokens per pull request | `review.review_tokens` by `review.pr` (`fnl_metrics.py:162-165`) | implementation tokens per dispatch are not events; read them from the ledger's dispatch records where present |
+| Wall time per pull request | the first event of the unit's task ids (`task`, `router`) to its `merge` event | none beyond joining by task id |
+| Test time | `heavy_job.run_s`, `wait_s`, `pr` (`fnl_metrics.py:177-180`) | which layer a run belongs to |
+| Merge blocks | `merge_gate.reasons`, `passed` | none |
+| Release wall time and test-phase size | git (release branch cut to tag); the release record (cluster count, test-fix PR size) | not events |
+
+One optional field closes the gap: `layer` (`"release"` or absent) on `merge_gate`, `merge` and `heavy_job`, plus `phase` (`"test"`) on `heavy_job`: fixed words, metadata only, added through `SCHEMA`, `docs/specs/usage-metrics.md` and `PRIVACY.md`. Baseline: the 0.3.x event files where metrics consent was on. Compare per merged unit PR the median wall time, median review rounds, total review and implementation tokens and total `heavy_job.run_s`, then the release's wall time, cluster count and test-fix size, and record the comparison in the next release record.
