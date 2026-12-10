@@ -1,6 +1,6 @@
 # UI review grid: an 8 px grid for design and review
 
-Status: draft; spec only (no code); owner direction 09/12/2026; Q1 to Q8 settled by the owner on 09/12/2026.
+Status: implemented for 0.4.0 (owner direction 09/12/2026, Q1 to Q8 settled by the owner on 09/12/2026; owner direction 10/12/2026 on code, pixels and the reviewer together, Proposal part 5).
 
 ## Why
 
@@ -35,6 +35,20 @@ Relayed by the coordinating session from the owner's chat, 09/12/2026.
 | Q6 | Grid mode runs automatically on slides, artifacts and charts with a fixed canvas; on web, only when the tokens declare a base or the user asks. | 09/12/2026 |
 | Q7 | During design the owner sees one component at a time with the grid on; the finished set goes once with the grid off. | 09/12/2026 |
 | Q8 | All six lessons go into `ui-review-gate` as advisory rules; only the text-edge check is measured by a script. | 09/12/2026 |
+
+## Owner direction (10/12/2026): code, pixels and the reviewer together
+
+Relayed by the coordinating session from the owner's chat, 10/12/2026. The owner's words: grid alignment "is key to cutting AI slop and balancing designs", the grid ships in 0.4.0, and "the grid must not be a guess by the agent". The review must:
+
+| Direction | Source |
+| --- | --- |
+| Put the grid overlay on the real rendered page. | Owner, 10/12/2026 |
+| Analyse the frontend code: the computed boxes that `grid.js` measures. | Owner, 10/12/2026 |
+| Analyse the real screenshots with computer vision. | Owner, 10/12/2026 |
+| Combine the reviewer's (the model's) reading with the computer-vision measurements to reach the alignment verdict. | Owner, 10/12/2026 |
+| The clearance check (an emphasis fill keeps at least 8 px from rules, dividers and neighbouring fills) is one grid-mode rule. | Owner, 10/12/2026 |
+
+How this spec carries it: Proposal part 5 adds a local screenshot analyser, `scripts/grid_pixels.py`, that ships in the skill and uses the Python standard library only; part 6 sets how the three readings combine into one verdict; part 3 gains the pixel evidence, the `pixels-only` grid pass and the clearance rule. No dependency was needed: a PNG decoder over `zlib` and projection profiles over the decoded rows find the painted edges (see "Open questions", Q9).
 
 
 ## Research: what the published systems say
@@ -73,7 +87,7 @@ One expression, like the other snippets, passed to the host's page-evaluation to
 
 - fine lines every `base` px on both axes, and a major line at each position in `majors` (none when the grid profile has no majors), in two muted colours at low opacity, plus a stronger line on each content margin;
 - origin, size and scale from the grid root of the current grid profile (see "Grid profile"), so a slide scaled to fit the window still shows its own grid;
-- `pointer-events: none`, fixed above the page, so clicks and keyboard passes behave as without it;
+- `pointer-events: none`, placed above the page over the grid root in page coordinates (so it scrolls with the root), so clicks and keyboard passes behave as without it;
 - a second run removes it (toggle). It reports `{"snippet":"grid-overlay","on":true|false,"root":...,"majors":<count>}`, or `{"on":false,"reason":...}` when it cannot draw (no grid root found, a root with no box, a page that is not HTML).
 
 It changes the review tab's rendered DOM only: one element with a fixed `data-fnl-grid` attribute, which it removes on the next run. It writes no source file, storage or network. This is a narrow exception to the current snippet rule ("no change to the DOM"), so it is listed apart from the measurement snippets and owner question Q3 settles it.
@@ -97,11 +111,13 @@ It measures, in canvas pixels relative to the grid root (dividing by the root's 
 
 Each result carries `severity` (see "Grid mode") and a `rule` name, so the report can cite it. Sub-pixel values within 0.5 px of the grid are reported as `subpixel`, low, because they come from rounding, not from a design value.
 
+Its output also carries what the screenshot analyser needs to cross-check (part 5): the resolved profile with the majors as a list, the root's viewport box and scale, the viewport, the scroll offset and the device pixel ratio, and `edges`: the root-relative boxes of up to 300 painted elements (an own background, a visible border or a shadow) the first-line left edges of up to 300 start-aligned text blocks, each with its element's tag, id and class, and the areas of up to 300 text elements (exempt text included), so the analyser can tell a glyph's edge from a box edge.
+
 **Grid profile.** The overlay and the measurement share one grid profile per captured width, so what the reviewer sees is what the snippet measures. Snippets take no arguments today; both read one optional global, `globalThis.__fnlGrid = { root, base, majors, margin, lineStep }`, which the reviewer sets with a one-line evaluation before running them at each width. Reading it changes nothing, and it holds a selector and numbers only.
 
 - `root`: a selector for the grid root (the slide element, or the page's layout container).
 - `base`: the fine unit, 8 by default, 4 when the repository's tokens declare 4 (Q4).
-- `majors`: a list of x positions, in root pixels, where text may start, or `null` for no majors.
+- `majors`: a list of x positions, in root pixels, where text may start, or `null` for no majors, or the word `"columns"`: both snippets then resolve the column starts from the root's computed `grid-template-columns`, `column-gap`, left padding and border, and `justify-content` offset (a `space-*` distribution is read as start and marked uncertain), so the reviewer does not compute them by hand.
 - `margin`: the content margin, drawn as a stronger line.
 
 - `lineStep`: the line-height step, 8 on a fixed canvas and 4 on web (Q1).
@@ -119,16 +135,17 @@ Without the global, both snippets use the document root, base 8, no majors, marg
 A new mode file, `references/grid.md`, beside audit, forms, responsive and accessibility.
 
 - **When it runs:** every slide, artifact or chart with a fixed canvas; a web change when the repository's design tokens declare an 8 px base (or a 4 px base, read as such, Q4) or when the user names it. It runs with **audit** and **responsive** where those run: audit reads the existing spacing scale, and responsive runs the grid check at each width it captures. Enforcer for mode selection: agent judgment, advisory.
-- **Evidence:** the delivery images that [visual evidence](../../skills/ui-review-gate/references/visual-evidence.md) requires stay required, captured as it says (native export for slides, native rendering for non-HTML artifacts), and a missing one still leaves the visual verdict **BLOCKED** (step 4). Grid evidence is extra: where the surface renders in the review browser, one capture with the grid on beside the delivery capture, labelled as such (step 3), and the `grid.js` result. Grid evidence is never required for the merge verdict. The grid pass is reported as one of:
-  - `n/a`, with the reason, when neither grid operation applies to the surface: the surface exists only as a native export (a slide deck exported from its authoring tool, a PDF) or a non-HTML artifact, with no HTML render to overlay or measure;
-  - `unverified`, with the reason, when a grid check applies but could not run, or when only one of the overlay and the measurement worked;
-  - `on`, when both ran on the resolved profile.
+- **Evidence:** the delivery images that [visual evidence](../../skills/ui-review-gate/references/visual-evidence.md) requires stay required, captured as it says (native export for slides, native rendering for non-HTML artifacts), and a missing one still leaves the visual verdict **BLOCKED** (step 4). Grid evidence is extra: where the surface renders in the review browser, one capture with the grid on beside the delivery capture, labelled as such (step 3), the `grid.js` result, and the `grid_pixels.py` result over the grid-off capture of the same viewport (part 5). Grid evidence is never required for the merge verdict. The grid pass is reported as one of:
+  - `n/a`, with the reason, when no grid operation applies to the surface: no capture exists at all, or the surface has no fixed canvas and no declared grid (part 3, "When it runs");
+  - `pixels-only`, when the surface exists only as a native export (a slide deck exported from its authoring tool, a PDF page rendered to PNG) or a non-HTML artifact: there is no HTML render to overlay or measure, so only the screenshot analyser runs, on the export at its canvas size with the fixed-canvas profile;
+  - `unverified`, with the reason, when a grid check applies but could not run, or when only some of the overlay, the measurement and the analyser worked (the report names which ran);
+  - `on`, when the overlay, `grid.js` and the analyser all ran on the resolved profile.
 
   Neither `n/a` nor `unverified` blocks. Grid mode waives no other check: on web, no browser still leaves the run **BLOCKED** under `SKILL.md` step 4 for the non-grid web checks. Enforcer for evidence: agent judgment, advisory.
-- **Rules:** the off-grid checks above, the lessons below that a grid shows, and the owner's airy web defaults from Q1 as design guidance (advisory).
-- **Severity:** off-grid positions, sizes and gaps are `medium`; a text left edge off a major position is `medium`; `subpixel` is `low`. Nothing in grid mode is `blocking` (Q5, settled).
+- **Rules:** the off-grid checks above, the pixel checks of part 5, clearance (`scripts/clearance.js`: an emphasis fill keeps at least 8 px from every rule, divider and neighbouring fill; owner direction 10/12/2026), the lessons below that a grid shows, and the owner's airy web defaults from Q1 as design guidance (advisory).
+- **Severity:** off-grid positions, sizes and gaps are `medium`; a text left edge off a major position is `medium`; `subpixel` is `low`; a clearance gap above 0 is `medium`. Nothing in grid mode is `blocking` (Q5, settled). A clearance gap of 0 (a fill touching or crossing a rule) is an overlap, a defect that blocks on its own terms, and keeps the `high` that responsive mode gives it.
 - **Disposition:** `review-gate` applies its blocking rule at every severity, so grid findings go under `### Deferrable` with that reason (Q5): a grid finding alone never makes the verdict `REWORK`. This waives nothing else: a finding from another mode, or a defect a grid capture happens to show that blocks on its own terms (clipped text, overlap, broken layout), keeps its own disposition.
-- **Receipt:** the receipt line gains `grid=<on|n/a|unverified>`, and the counts include grid findings.
+- **Receipt:** the receipt line gains `grid=<on|pixels-only|n/a|unverified>`, and the counts include grid findings.
 
 ### 4. The grid on, then off
 
@@ -139,6 +156,32 @@ Rule: design and review with the grid on; the owner's final look is with it off.
 - When work goes to the owner for a decision on a component, it goes one component at a time with the grid on (lesson 5). The owner's final look at the finished set is with the grid off; the gate never ships a deliverable with the overlay on.
 
 Enforcer: agent judgment, advisory. The receipt's `grid=` field records whether grid evidence was taken.
+
+### 5. Screenshot analyser: `scripts/grid_pixels.py`
+
+Owner direction, 10/12/2026: computer vision on the real screenshots, so the verdict does not rest on the code reading or on the reviewer's eye alone. A Python script that ships in the skill, run as `python3 -I scripts/grid_pixels.py --png <capture> [--grid <grid.js output>] [--profile <profile>]`, prints one JSON object and exits 0, or prints `{"ok": false, "reason": ...}` and exits 2.
+
+- **Input.** A PNG capture of the viewport, taken with the overlay off at the same scroll position and width as the `grid.js` run (the overlay's own lines would read as edges). With `--grid`, the saved `grid.js` output gives the profile, the root's box and scale, and the device pixel ratio (checked against the capture's width; a mismatch is an error, not a guess). Without it, `--profile` gives the same object as `__fnlGrid` plus `origin`, `scale` and `canvasWidth` (or `dpr`): the case of a native slide export, read at its canvas size.
+- **Decoder.** Standard library only: a PNG reader over `zlib` for 8-bit greyscale, RGB, palette, greyscale with alpha and RGBA, non-interlaced, every row filter, with each chunk's CRC checked; anything else is refused with the reason. Alpha is composed on white.
+- **Bounds.** The file is a regular file of at most 32 MiB, the image at most 16,384 px on a side and 25 million pixels, the inflated data exactly the size the header implies (inflation stops one byte past it, so a compression bomb fails fast), JSON inputs at most 4 MiB. It reads its inputs only: no network, no write, no subprocess.
+- **What it finds.** Inside the root's box, it compares each pixel with its neighbour (largest channel difference at least 24 of 255, adjustable) and builds projection profiles per column and per row:
+  - **edges**: a run of differing rows at one column (or columns at one row) at least 16 root px long is a box or fill edge; two such runs within 1.5 root px are a `line` (a rule, a divider or a border), graded at the edge the matched code edge names. An edge whose two sides are not each one colour along it (an image, a run of letter bottoms) is marked `uncertain`, and an edge inside a text area that `grid.js` reports (`edges.ink`) is a glyph's edge and is dropped;
+  - **text edges**: a line start is ink with nothing painted for 8 root px to its left across its whole line band (4 root px above and below), so a raised letter or an ascender over lower letters does not count; a column where ink starts in at least two separate lines, not part of an edge, is a text-block left edge. Single-line text is left to `grid.js`, which reads it from a text range.
+- **Offsets.** Each edge is placed in root pixels (capture pixels divided by the device pixel ratio and the root's scale, from the root's origin), with its offset from the nearest grid line and, for text edges when the profile has majors, from the nearest major. A text edge may sit up to 2 px right of its line (a glyph's side bearing). Within the capture's precision (half a device pixel) it is on the grid; within 1 px it is `subpixel`, `low`; beyond, `medium` (Q5).
+- **Cross-check.** With `--grid`, each pixel edge is matched to the nearest code edge from `grid.js` (`edges`) on the same axis within 4 root px whose span overlaps it: `agree` when code and pixels give the same grid result (both on, or both off), `disagree` when one is on the grid and the other is not (a transform, a sub-pixel layout, an inset paint or a shadow), `pixels-only` when no code edge matches (an image, a canvas, a pseudo-element), and a painted code box with no pixel edge is counted as `code-only` (its paint matches what is behind it, or it is covered or clipped).
+- **Output.** The profile and scale it used, counts per axis and kind, `findings` (off-grid pixel edges with axis, kind, position, nearest grid value, offset, severity, rule `pixel-edge` or `pixel-text-edge`, span and cross-check status, capped at 300) and `crossCheck` (the counts and every `disagree` and `pixels-only` item, capped at 300). It never holds pixel values or image content.
+
+The pixels are evidence, not a verdict: anti-aliasing, shadows and gradients make edges soft, and the threshold decides what counts as painted. A finding the analyser marks `uncertain` (a soft or short edge, a text edge no code edge confirms) is checked by eye at 2 to 4x zoom (lesson 3).
+
+### 6. One verdict from code, pixels and the reviewer
+
+Each grid finding in the report names its evidence: `code+pixels` (both agree it is off), `code` (`grid.js` only: the pixels cannot see it, such as single-line text, or the analyser did not run), `pixels` (the analyser only: a painted edge the code does not explain) or `eye` (a lesson the reviewer judges). The reviewer reads the grid-on capture and both outputs, then:
+
+- reports `code+pixels` findings as found;
+- opens every `disagree` and `pixels-only` item in the grid-on capture, zoomed, and decides which reading the render supports, saying why (for a `disagree` on a transformed or scaled element, the pixels win, since they are what the user sees);
+- checks a `code` finding the pixels did not confirm, and a `pixels` finding the code did not explain, by eye before reporting it, or reports it as unverified.
+
+The reviewer decides; the scripts measure. Enforcer: agent judgment, advisory. The receipt's `grid=` field records which readings ran.
 
 ## Review lessons (owner, 09/12/2026)
 
@@ -166,9 +209,9 @@ Six more lessons from the same pilot's review (09/12/2026), relayed as lessons r
 
 ## Plan
 
-One pull request for code, after this spec merges.
+One pull request into the 0.4.0 integration branch carries this spec's update and the code together (owner direction, 10/12/2026: the grid ships in 0.4.0), with the clearance check merged in.
 
-1. `skills/ui-review-gate/scripts/grid.js` and `scripts/grid-overlay.js`.
+1. `skills/ui-review-gate/scripts/grid.js`, `scripts/grid-overlay.js` and `scripts/grid_pixels.py` (part 5).
 2. `skills/ui-review-gate/references/grid.md` (the mode); lessons 1, 4 and 7 to 10 in `grid.md`; additions to `anti-slop.md` (lessons 2, 6, 11, 12) and `visual-evidence.md` (lessons 3, 5 and the grid-on, grid-off captures).
 3. `skills/ui-review-gate/SKILL.md`: the mode list in "Steps"; the snippet table in "Measurements", with the overlay listed apart and the "read the page only, no change to the DOM" wording narrowed to the measurement snippets; the receipt line; the rule in section 4. Step 4's rule that a web run with no browser is BLOCKED stays unchanged.
 4. Tests in `tests/test_ui_review_gate.py`, with `tests/ui_snippet_runner.js` extended: today it evaluates a snippet once against a read-only fake DOM without text ranges or mutation methods, so it gains first-line text rectangles, a root scale, and the append and remove calls the overlay needs, with two evaluations in one page. Cases:
@@ -179,15 +222,25 @@ One pull request for code, after this spec merges.
    - icons: an icon frame on and off the grid;
    - overlay: one `data-fnl-grid` element added, removed on the second run, nothing else changed; `on: false` with a reason when no root is found; a product overlay that does not match the profile is not used.
 
+   - analyser: PNGs generated by the test for every supported colour type and row filter; refusals (not a PNG, a bad CRC, 16-bit, interlaced, data past the header's size, an image over the size limit, a file over its limit, a non-regular file); off-grid edges, a rule and text blocks at 1x and 2x; the cross-check's `agree`, `disagree`, `pixels-only` and `code-only`; a capture that does not match the measured viewport; and a static check that it imports only the standard library and writes nothing.
+
    `grid.js` joins the read-only snippet test. The fake DOM cannot prove real rendering, so the live run in step 6 stays required.
 5. Docs that describe the product: `README.md` (skill table), `skills/help/references/skills/ui-review-gate.md`, `skills/help/references/map.md`, `CHANGELOG.md` under `Unreleased`, and [ui-review-gate.md](ui-review-gate.md) "Measurements".
-6. A live run in the shared Chromium (attach over CDP, never launch) on a synthetic slide and a synthetic web page, with grid-on and grid-off captures, one native-only surface (grid pass `n/a`), and one web page where the overlay is made to fail while `grid.js` runs (grid pass `unverified`), neither blocking.
+6. A live run in the shared Chromium (attach over CDP, never launch) on a synthetic slide and a synthetic web page, with grid-on and grid-off captures, one native-only surface (grid pass `pixels-only`), and one web page where the overlay is made to fail while `grid.js` runs (grid pass `unverified`), neither blocking.
+
+   Live run, 10/12/2026 (shared headless Chromium 156 over CDP, a new tab opened and closed by the run, viewport 1440 by 900):
+   - Slide (1280 by 720 at 1x and 2x): the overlay drew 19 majors, the margins and the 8 px lines over the slide and its second run removed it (`data-fnl-grid` count 0). `grid.js` reported the off-grid box, the 1 px rule at 452 and the text starting 12 px past a major; the analyser found the same three, at the same positions at 1x and 2x (15 agree, 0 disagree, 0 pixels-only; the 2 code-only edges are the rule's 1 px ends). `clearance.js` reported the fill 3 px below the rule. Grid pass `on`.
+   - The slide's native-size capture read with `--profile` alone found the same findings plus one text baseline, marked `uncertain` and `low`. Grid pass `pixels-only`.
+   - Web page (`majors: "columns"`, fluid 4-column CSS grid): the columns resolved to 40, 346, 652 and 958; code and pixels agreed on all 20 matched edges (card borders off the base, text starts off the majors, the 22 px line-height from the code only). Grid pass `on`.
+   - The same page with the overlay's root made to miss: `on: false` with the reason, while `grid.js` and the analyser ran. Grid pass `unverified`.
+
+   The first live pass showed three misreadings the fake fixtures had not: ascenders aligned across lines read as text starts, a run of letter bottoms read as an edge, and a fill edge 3 px from a rule merged into it. The line-band test, the text-area mask from `grid.js` and the 1.5 px line reach fix them, each with a test.
 
 Review kinds for that pull request: code and security, from its changed files (`scripts/`, instruction Markdown and test fixtures classify as code before UI files), plus ui. Its router marker carries `add=ui` unless the changed-file floor `merge_check.py --kinds` prints already includes ui.
 
 ## Open questions for the owner
 
-All eight are settled (see "Settled decisions"); the rows stay here for the record.
+Q1 to Q8 are settled (see "Settled decisions"); the rows stay here for the record. Q9 records the dependency check the owner direction of 10/12/2026 asked for.
 
 | # | Question | Recommended |
 | --- | --- | --- |
@@ -199,6 +252,7 @@ All eight are settled (see "Settled decisions"); the rows stay here for the reco
 | Q6 (settled 09/12/2026) | When grid mode runs: automatically on slides, artifacts and charts with a fixed canvas, and on web only when tokens declare a base or the user asks? | Yes. |
 | Q7 (settled 09/12/2026) | Lesson 5 and section 4 together: one component at a time with the grid on during design, and the finished set once with the grid off. Is that the order you meant? | Yes. |
 | Q8 (settled 09/12/2026) | The six lessons: land them as advisory rules in `ui-review-gate` (all agent judgment except the text-edge measurement), or keep lessons 2 and 6 out of the gate, as design guidance only? | In the gate, advisory. |
+| Q9 (open, nothing waits on it) | The analyser uses the standard library only; a library such as OpenCV or Pillow would add Hough lines, JPEG input and faster decoding, but the plugin installs nothing. Add one later, as an optional companion the user installs, if the standard-library reading proves too weak on real products? | Not now: on the synthetic fixtures and the live run (10/12/2026: a slide at 1x and 2x, its native-size export, and a web page with fluid CSS grid columns), every off-grid edge, rule and multi-line text edge the code reported was found at the same position in the pixels, with no disagreement, and a 2880 by 1800 capture decodes and measures in a few seconds. Revisit after grid mode has run on a few products (with Q5). |
 
 ## Out of scope
 
