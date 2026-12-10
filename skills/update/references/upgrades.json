@@ -838,6 +838,11 @@
           "text": "restore-point was removed. Earlier points stay under refs/finolabs/restore/ (git for-each-ref lists them); clones, mirrors and bundles can carry them. Never push refs/finolabs/*."
         },
         {
+          "id": "0.4.0/removed-navigator",
+          "kind": "removed",
+          "text": "The navigator agent and role were removed: use /advisor goal. A matrix line naming navigator reads as advisor until you save /setup roles again; /setup doctor lists files that name it."
+        },
+        {
           "id": "0.4.0/restore-point-cleanup",
           "kind": "info",
           "text": "Plain git update-ref -d runs configured hooks; where policy allows, git -c core.hooksPath=/dev/null update-ref -d <ref> skips them. It deletes the ref only: objects and copies already made stay."

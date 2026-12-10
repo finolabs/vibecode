@@ -13,6 +13,8 @@ Loaded by the agent when coding work starts; you can also type it.
 - Depth sets the ceremony: MIN for a bounded, reversible seam; DEEP for sensitive boundaries, unknown consumers or irreversible effects.
 - A pull request body carries one marker line with the depth and trigger and, when an extra review is needed, `add=<kind>`; a repository that adopted `review-gate` blocks the merge without it.
 - After two failed corrections of the same invariant it stops before a third and runs a read-only architecture checkpoint.
+- On an over signal (planning with no new evidence, hunks or follow-ups no criterion needs, redundant tests) the agent stops adding work and asks `/advisor goal` whether the next step is needed for a criterion; the answer is `continue`, `narrow` or `stop`, and you choose. When a story closes or before a release, it runs the same course check.
+- A coordinator action matrix says what the agent does without asking, what it proposes and waits on, what it hands off and what it does not do; all advisory.
 - A spike proves feasibility. Hardening gets its own task unless an acceptance criterion calls for it.
 - Before changing what a view shows, map the data to the existing model and renderer in five lines. Reuse the renderer. For a requested effect, ask what it should express before building.
 - Use the smallest workflow that handles the observed failures. Keep deterministic validation in code.
