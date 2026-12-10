@@ -11,13 +11,19 @@ import data_root as dr
 SETTINGS = {"Rework limit": (2, 2, 4), "Fix-now cap": (5, 0, None)}
 
 
-def host_text():
-    """Never honor a repository or environment host-config override."""
+def routing_host_text():
+    """A missing canonical host file means no matrix. Read errors must stop routing."""
     try:
-        if dr.consent_root() is None:
-            return ""
-        return dr.read_data("host.md", 262144).decode("utf-8")
-    except (OSError, UnicodeError, ValueError):
+        return dr.read_data("host.md").decode("utf-8")
+    except FileNotFoundError:
+        return ""
+
+
+def host_text():
+    """Display and advisory limits use their defaults on an unreadable host file."""
+    try:
+        return routing_host_text()
+    except (OSError, ValueError):
         return ""
 
 

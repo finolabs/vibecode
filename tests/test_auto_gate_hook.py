@@ -771,7 +771,7 @@ auto_gate.fcntl.flock = contend
         if kind == "review":
             from tests.test_route_pick import MACHINE
             self.config.write_text(self.config.read_text() + "\n" + MACHINE)
-            args += ["--author", "codex"]
+            args += ["--author", "codex", "--review-kind", "code"]
         setup = 'sys.path.insert(0, ' + repr(str(folder)) + ')\n' + setup
         result = subprocess.run([sys.executable, "-I", "-c", BOOT.format(setup=setup),
                                  str(self.home), str(script), *args], cwd=self.repo,

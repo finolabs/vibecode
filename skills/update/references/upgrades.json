@@ -828,6 +828,13 @@
           "text": "The older names were removed with no alias: type help instead of ask, afk instead of brb, and tidy instead of session-hygiene. /setup doctor lists instruction files that still name them."
         },
         {
+          "id": "0.4.0/decision-matrix",
+          "kind": "setup",
+          "text": "Routing can now read decision-matrix.json. Run /setup delegation to convert your assignment matrix; until then routing reads it as before.",
+          "setup": "/setup delegation",
+          "check": ["skills/setup/scripts/upgrade_state.py", "decision-matrix"]
+        },
+        {
           "id": "0.4.0/renamed-checks",
           "kind": "rename",
           "text": "checks was renamed verify, with no alias; /setup checks is now /setup verify. A path saved outside the repository naming skills/checks/scripts/ breaks: update it. /setup doctor lists them."
@@ -851,6 +858,11 @@
           "id": "0.4.0/restore-point-cleanup",
           "kind": "info",
           "text": "Plain git update-ref -d runs configured hooks; where policy allows, git -c core.hooksPath=/dev/null update-ref -d <ref> skips them. It deletes the ref only: objects and copies already made stay."
+        },
+        {
+          "id": "0.4.0/review-kind-required",
+          "kind": "info",
+          "text": "ledger.py start --kind review now needs --review-kind (code, security, docs, ui or both); it defaulted to code. Update your scripts or briefs that start a review without it; they exit non-zero."
         },
         {
           "id": "0.4.0/review-reconcile",

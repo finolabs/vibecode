@@ -101,7 +101,7 @@ The lock itself needs no setting: `heavy_run.py` keeps it in the fixed anchor fo
 
 ## Effort preference
 
-Optional. The plugin chooses the model and effort per dispatch from the work, with `medium` effort by default for every agent, reviews included; `high` only for very hard and ultra hard work (very complex work, complex UI), and `xhigh` or `max` only after a `high` run fell short (`grade.md`, `models.md` "Tiers"). Write a different default here, for example "<effort level> for <which agents or kinds of work>", and it overrides that default for this machine.
+Optional. The model and the effort of each dispatch are what `decision_matrix.py resolve` prints for its row and level (`grade.md`); to change them on this machine, confirm other cells through `/setup delegation`. A note written here, for example "<effort> for <which agents or kinds of work>", is the user's preference that setup reads when it proposes cells; it changes no route by itself (advisory, agent judgment).
 
 ## Briefs folder
 

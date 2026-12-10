@@ -67,21 +67,20 @@ def delegation_word():
 
 
 def present_families():
-    """The families a usable assignment matrix or `## Agents on this machine` lists as present, in fixed order.
+    """The families the resolver's source lines (`decision_matrix.py summary`) or `## Agents on this machine` lists as
+    present, in fixed order.
 
     All four when neither lists one, or on any error, so a missing or broken config hides nothing.
     """
     try:
-        import assignments
+        import decision_matrix
         import review_config as config
         text = config.host_text()
         if not isinstance(text, str):
             raise ValueError("host")
         found = set(config.present_families(text))
-        matrix = assignments.parse(text)
-        if config.usable(matrix):
-            for name in matrix.agents:
-                found.add("claude" if name.startswith("claude") else "zcode" if name.startswith("zcode") else name)
+        facts, _ = config.facts(text, decision_matrix.load_source(text))
+        found |= facts["lined"]
         return tuple(family for family in ALL_FAMILIES if family in found) or ALL_FAMILIES
     except Exception:
         return ALL_FAMILIES
@@ -95,7 +94,8 @@ def roles_words(families=ALL_FAMILIES):
         text = config.host_text()
         if not isinstance(text, str):
             raise ValueError("host")
-        roles, posting = config.read_roles(text), config.read_posting(text)
+        import decision_matrix
+        roles, posting = config.read_roles(text, decision_matrix.load_source(text)), config.read_posting(text)
         parts = []
         for key in keys:
             allowed = ("host", "jev") if key == "judge" else ALL_FAMILIES
@@ -125,11 +125,12 @@ def roles_words(families=ALL_FAMILIES):
 
 
 def assignments_line():
-    """One fixed line with a count only, and only when the assignment matrix is valid with its own yes consent."""
+    """One fixed line with a count only, and only while the resolver's source routes (`decision_matrix.py summary`)."""
     try:
         import review_config as config
         text = config.host_text()
-        count = config.matrix_agents(text) if isinstance(text, str) else None
+        import decision_matrix
+        count = config.matrix_agents(text, decision_matrix.load_source(text)) if isinstance(text, str) else None
         if type(count) is int and 0 <= count <= 8:
             return f"Assignments: {count} agents set; dispatch with route_pick.py's model and effort\n"
     except Exception:

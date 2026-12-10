@@ -52,7 +52,8 @@
     },
     "claude-fable-5-2": {
      "tier": "frontier",
-     "top": "xhigh"
+     "top": "xhigh",
+     "default_effort": "medium"
     },
     "claude-mythos-5-2": {
      "tier": "frontier",
@@ -111,7 +112,8 @@
     },
     "gpt-6.2-astra": {
      "tier": "frontier",
-     "top": "xhigh"
+     "top": "xhigh",
+     "default_effort": "medium"
     }
    },
    "ladder": [
@@ -300,7 +302,7 @@
     ],
     [
      "gpt-6.2-astra",
-     "high"
+     "medium"
     ]
    ],
    "antigravity": [
@@ -341,12 +343,12 @@
      "medium"
     ],
     [
-     "claude-opus-5-5",
+     "claude-fable-5-2",
      "medium"
     ],
     [
-     "claude-opus-5-5",
-     "high"
+     "claude-fable-5-2",
+     "medium"
     ]
    ],
    "codex": [
@@ -368,7 +370,7 @@
     ],
     [
      "gpt-6.2-astra",
-     "high"
+     "medium"
     ]
    ],
    "antigravity": [
@@ -409,12 +411,12 @@
      "medium"
     ],
     [
-     "claude-opus-5-5",
+     "claude-fable-5-2",
      "medium"
     ],
     [
-     "claude-opus-5-5",
-     "high"
+     "claude-fable-5-2",
+     "medium"
     ]
    ],
    "codex": [
@@ -436,7 +438,7 @@
     ],
     [
      "gpt-6.2-astra",
-     "high"
+     "medium"
     ]
    ],
    "antigravity": [
@@ -555,15 +557,15 @@
    ],
    "codex": [
     [
-     "gpt-6.1-terra",
+     "gpt-6.2-sol",
      "medium"
     ],
     [
-     "gpt-6.1-terra",
+     "gpt-6.2-sol",
      "medium"
     ],
     [
-     "gpt-6.1-terra",
+     "gpt-6.2-sol",
      "medium"
     ],
     [
@@ -571,17 +573,13 @@
      "high"
     ],
     [
-     "gpt-6.2-sol",
-     "high"
+     "gpt-6.2-astra",
+     "medium"
     ]
    ],
    "antigravity": [
     [
-     "gemini-4-hydrogen",
-     "medium"
-    ],
-    [
-     "gemini-4-hydrogen",
+     "gemini-4-neon",
      "medium"
     ],
     [
@@ -589,11 +587,15 @@
      "medium"
     ],
     [
-     "gemini-4-carbon",
+     "gemini-4-neon",
+     "medium"
+    ],
+    [
+     "gemini-4-neon",
      "high"
     ],
     [
-     "gemini-4-carbon",
+     "gemini-4-neon",
      "high"
     ]
    ]
@@ -640,7 +642,7 @@
     ],
     [
      "gpt-6.2-astra",
-     "high"
+     "medium"
     ]
    ],
    "antigravity": [
@@ -708,7 +710,7 @@
     ],
     [
      "gpt-6.2-astra",
-     "high"
+     "medium"
     ]
    ],
    "antigravity": [
@@ -804,6 +806,18 @@
   }
  },
  "kind_alias": {},
+ "review_pins": {
+  "code-review": {
+   "codex": {
+    "5": "gpt-6.2-astra"
+   }
+  },
+  "security-review": {
+   "codex": {
+    "5": "gpt-6.2-astra"
+   }
+  }
+ },
  "image": {
   "codex": [
    "default",
@@ -818,5 +832,83 @@
   "codex",
   "antigravity",
   "zcode"
- ]
+ ],
+ "evidence": {
+  "note": "Dated, partial public evidence for matrix_setup.py propose only (docs/specs/decision-matrix.md parts D2 and K1); the resolver never reads it. A model key scores every effort; a 'model effort' key scores that effort only.",
+  "classes": [
+   "standardized-harness",
+   "independent-measurement",
+   "vendor-reported"
+  ],
+  "tie_margin": 2,
+  "ledger": {
+   "min_runs": 20,
+   "days": 90,
+   "margin": 15
+  },
+  "benchmarks": [
+   {
+    "name": "BenchLM coding score",
+    "class": "independent-measurement",
+    "source": "BenchLM",
+    "read": "2026-12-06",
+    "rows": [
+     "implement.mechanical",
+     "implement.feature",
+     "implement.fix",
+     "implement.migrate",
+     "implement.design"
+    ],
+    "scores": {
+     "gpt-6.2-astra": 88.3,
+     "claude-opus-5-5": 88.1,
+     "claude-sonnet-5-5": 86.3,
+     "gpt-6.2-sol": 80.9,
+     "gpt-6.1-terra": 80.1
+    }
+   },
+   {
+    "name": "Terminal-Bench 4.0",
+    "class": "vendor-reported",
+    "source": "Anthropic launch charts as cited by Apidog",
+    "read": "2026-12-07",
+    "rows": [
+     "implement.fix",
+     "implement.migrate"
+    ],
+    "scores": {
+     "claude-opus-5-5 medium": 57.6,
+     "claude-opus-5-5 high": 64.2
+    }
+   },
+   {
+    "name": "FrontierCode 1.1",
+    "class": "vendor-reported",
+    "source": "Anthropic launch charts as cited by Apidog",
+    "read": "2026-12-07",
+    "rows": [
+     "implement.feature",
+     "implement.design"
+    ],
+    "scores": {
+     "claude-opus-5-5 medium": 54.6,
+     "claude-opus-5-5 high": 54.0
+    }
+   },
+   {
+    "name": "CursorBench 4.0",
+    "class": "vendor-reported",
+    "source": "Anthropic launch charts as cited by Apidog",
+    "read": "2026-12-07",
+    "rows": [
+     "implement.feature",
+     "implement.fix"
+    ],
+    "scores": {
+     "claude-opus-5-5 medium": 52.5,
+     "claude-opus-5-5 high": 56.0
+    }
+   }
+  ]
+ }
 }

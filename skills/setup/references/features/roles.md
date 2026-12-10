@@ -6,7 +6,7 @@ Every question follows [interview.md](../interview.md): native question tool, ne
 
 Roles and the judge live only in the assignment matrix ([../matrix.md](../matrix.md), part of `/setup delegation`); `## Agent roles` is never read or written (owner decision, 13/11/2026).
 Setup passes `--judge host`, and the roles answers become each helper's `roles`, written only after the matrix's own save question (enforcer: `matrix_setup.py`).
-Start from the lines `matrix_setup.py show` prints, shown before the helper question (none preselected): a re-picked helper keeps its values, an unpicked one loses its line, and a helper new to the matrix gets `levels 1-5` for the user to edit. With old sections and no matrix, run `matrix_setup.py migrate` first, as matrix.md says.
+Start from the lines `matrix_setup.py show` prints, shown before the helper question (none preselected): a re-picked helper keeps its values, an unpicked one loses its line, and a helper new to the matrix gets `levels 1-5` for the user to edit. With old sections and no matrix, run `matrix_setup.py migrate` first, as matrix.md says. Once `decision-matrix.json` routes (`decision_matrix.py summary` prints `source=matrix`), a role is the candidate list of its row (`review.code`, `review.security`, `review.docs`, `review.ui`, `plan`, `advisor`, `advisor.goal`): change it through matrix.md "Decision matrix", not the assignment matrix line, which routing no longer reads while the file matches it.
 
 ## Judge
 
@@ -49,7 +49,7 @@ A review run posts its own comment when it can; otherwise it returns the comment
   - Offer each item with its own neutral question, "Let Antigravity run `<rule>` without asking?", from the closed list: `posting` (`command(python3 -I <this install's post_review.py>)`, never `gh` itself) and the read-only git prefixes a reviewer needs: `git-show`, `git-diff`, `git-log`, `git-rev-parse`, `git-merge-base`, `git-ls-files`, `git-blame`, `git-grep`.
   - `posting` also removes `post_review.py` rules that point to no script of this install, the case `/setup doctor` reports as `antigravity posting rule: warn`. Say that a prefix rule allows any arguments: `git diff --output=<file>` and `git log --output=<file>` can write a file.
   - Run `agy_rules_setup.py preview --rule <name> ...` with the items the user said yes to and show its output (only those rules and a count of the others). Ask "Save these Antigravity allow-rules?"; on a yes run `apply --digest <digest> --yes`, which keeps a backup and refuses a changed file or a preview older than an hour. Record the posting state as `unverified` like every family.
-  - On the `agybird` desktop transport the app's `Turbo` or `Auto` preset (the user's) runs the same `posting` command; the coordinator relays only when posting fails.
+  - Reviews never run on the `agybird` desktop transport (owner decision 09/12/2026); the coordinator relays only when posting fails.
 
 Record `- <family>: unverified` in `## Review posting`; `yes` is written only after the coordinator sees that family's own marker on a pull request from the expected identity, and enabling a setting does not count. Before `yes`, no family's posting is promised.
 

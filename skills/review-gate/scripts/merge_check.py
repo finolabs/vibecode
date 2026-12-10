@@ -79,9 +79,13 @@ counted marker's second line must name its reviewing family (`Reviewer: <family>
 the local ledger must hold an accepted review dispatch of that family whose
 `reviewed_head` is the head and whose finish recorded `review_posted`, on every
 required kind (ui included), and that family must be none of the author families.
+The family and model a dispatch counts for are its evidence family and model
+(docs/specs/decision-matrix.md part E8): the model the host reported at finish, else
+model unknown and family the transport's own only on a single-family program; an
+`unknown` family never counts, and a marker's model= must equal the observed model.
 One exception (docs/specs/higher-model-reviews.md): a review of any kind by a model that ranks
-above every model of its family that wrote the change (review_route.MODEL_RANKS) counts when the
-marker and its dispatch both name that full model id and each binding of that family in the range
+above every model of its family that wrote the change (the catalog ladder, decision_matrix.model_rank)
+counts when the marker and its dispatch both name that full model id and each binding of that family in the range
 names its model. Claude Fable and Mythos need no such record, unless one of them is known to have
 written part of the change.
 No family is inferred from a GitHub login (agents may share a login), a PR body, a
@@ -210,11 +214,14 @@ SHA = re.compile(r"[0-9a-f]{40}")
 ENFORCERS = {'afk.py', 'data_root.py', 'parallel_slots.py', 'secret_patterns.py', 'merge_check.py',
              'review_carry.py', 'review_config.py', 'review_limits.py', 'review_pr.py', 'review_route.py', 'run_choice.py',
              'post_review.py',
-             'heavy_gate.py', 'run_env.py', 'ledger.py',
+             'heavy_gate.py', 'run_env.py', 'ledger.py', 'route_pick.py',
              'record.py', 'verify_claim.py', 'git_metadata.py', 'quota_probe.py', 'heavy_run.py', 'delegate_env.py',
              'auto_gate.py', 'mode.py', 'judge.py', 'log_scan.py', 'route_task.py', 'brief_check.py', 'assignments.py',
              'away_lease.py', 'away_gate_hook.py', 'afk_stop_hook.py', 'afk_permit_hook.py',
-             'project_store.py', 'project_progress.py', 'afk_overlay.py'}
+             'project_store.py', 'project_progress.py', 'afk_overlay.py',
+             # The resolver and the trusted defaults it reads decide role pins, evidence family and model rank, and
+             # the reachability candidates this gate examines (docs/specs/decision-matrix.md E8).
+             'decision_matrix.py', 'matrix_defaults.json'}
 
 
 def fallback_line(family):
@@ -267,8 +274,11 @@ def tied(families, cid, family, second, model_required=False):
     recorded = record[0].casefold() if isinstance(record[0], str) and record[0] else None
     if model_required and (named is None or recorded is None):
         return None, f"the {family} dispatch or its marker names no model"
-    if named and recorded and recorded != named:
-        return None, f"the {family} dispatch that recorded it ran another model"
+    # The dispatch's evidence model (decision-matrix.md part E8): a marker that names a model the dispatch did not
+    # observe is refused, a requested model never stands in for the one that answered.
+    if named and recorded != named:
+        return None, (f"the {family} dispatch that recorded it ran another model" if recorded else
+                      f"the {family} dispatch that recorded it reported no model")
     return record[1], None
 
 
@@ -629,8 +639,10 @@ def independent_families(pr, kinds=("code", "security"), carry=None):
         carried = carry()[0] if carry is not None else ()
         authors, ranks = review_route.author_evidence(Path.cwd(), ledger_text, base=pr.get("baseRefOid"),
                                                       head=pr["headRefOid"], carried=carried)
+        # Keyed by each dispatch's evidence family and model (`review_route.dispatch_evidence`, part E8), the same
+        # reading the round baseline uses: a review whose evidence family is `unknown` matches no marker.
         reviews = review_route.posted_reviews(pr["headRefOid"], ledger_text)
-        posted = {family for _, family in reviews}
+        posted = {family for _, family in reviews if family != "unknown"}
         if not authors or any(f not in review_config.FAMILIES for f in (*authors, *posted)):
             raise ValueError("unknown family")
         return {"authors": tuple(authors), "ranks": ranks, "posted": posted, "reviews": reviews,
@@ -653,34 +665,54 @@ def reviewer_family(second):
     return match[1] if match else None
 
 
-def out_families(evidence, text=None, kinds=("code", "security")):
+def out_families(evidence, text=None, kinds=("code", "security"), source=None):
     """Families shown out for every review kind in `kinds` at every level by live evidence (`quota_probe.live_out`
     over a `quota_probe.live_evidence` snapshot; routing-resolver.md decision 12): a live rate-limit marker, or a
     successful reading of every install the config records, taken within 15 minutes, with a pool the review would
     spend below 10%. The merge check does not know the reviewed work's level, so a family counts as out only when it
-    is out at every level and with no level, for every model the matrix could run (`review_route.review_pools`). A
+    is out at every level, for every install and model the row could run (`decision_matrix.py potential`). A
     docs or ui review can route as a code review, so it needs the family out on both routes. Anything else is not
     out; this never infers a state from cache leftovers."""
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import decision_matrix as dm
     import quota_probe
-    import review_config
     import review_route
-    # Every install the matrix can route to must itself be shown out: a depleted default never stands in for an
-    # extra install (`codex<suffix>`, `claude<suffix>`) that has no live reading.
-    matrix = review_config.am.parse(text or "")
-    agents = matrix.agents if review_config.usable(matrix) else {}
-    installs = {family: [labels for agent in agents if review_config.family_of(agent) == family
-                         for labels in [review_route.install_labels(agent)] if labels]
-                for family in review_route.ORDER}
+    # `decision_matrix.py potential` (part E8): every (install, pool, model) the review row could route at any level,
+    # before quota, author and reachability filters, docs and ui with their code route. Every such install must itself
+    # be shown out, on every pool its models spend: a depleted default never stands in for an extra install
+    # (`codex<suffix>`, `claude<suffix>`) that has no live reading. A family with no potential candidate is judged as
+    # a whole.
+    source = source or dm.load_source(text or "")  # the caller's snapshot, so the family set and quota agree
+    if source.state in ("invalid", "unsupported") and "## Assignment matrix" not in (text or ""):
+        return set()  # no route: nothing is shown out
+    ctx = dm.Context(text or "", source.data, source.state)
     out = None
     for kind in kinds:
-        routes = (kind, "code") if kind in ("ui", "docs") else (kind,)
-        for level in (None, 1, 2, 3, 4, 5):
-            found = {family for family in review_route.ORDER
-                     if all(quota_probe.live_out(evidence, family, pool, installs[family]) for route in routes
-                            for pool in review_route.review_pools(text or "", family, route, level))}
-            out = found if out is None else out & found
+        installs = {family: [] for family in review_route.ORDER}
+        pools = {family: set() for family in review_route.ORDER}
+        for install, _, model in dm.potential(ctx, source, f"review.{kind}"):
+            family = dm.family_of(install)
+            if family not in installs:
+                continue
+            labels = dm.install_labels(install)
+            if labels and labels not in installs[family]:
+                installs[family].append(labels)
+            pools[family].add(dm.quota_pool(family, model))
+        # The legacy reader routes a review to every line of a family that fits the level, not only the role holder
+        # (`review_route.review_states`), so each such install must be shown out too.
+        if source.state != "matrix":
+            for route in ((kind, "code") if kind in ("ui", "docs") else (kind,)):
+                for level in (None, 1, 2, 3, 4, 5):
+                    for family, lined in dm.legacy_review_installs(text or "", f"{route}-review", level).items():
+                        for install, _ in lined:
+                            labels = dm.install_labels(install)
+                            if family in installs and labels and labels not in installs[family]:
+                                installs[family].append(labels)
+        found = {family for family in review_route.ORDER
+                 if all(quota_probe.live_out(evidence, family, pool, installs[family])
+                        for pool in (pools[family] or {None}))}
+        out = found if out is None else out & found
     return out or set()
 
 
@@ -703,12 +735,18 @@ def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("
             return False, f"{family} is not one of the pull request author's families"
         if leased:
             return open_fallback(family, verdicts_found, kinds, families)
-        # Only a family routing could pick for review counts (`review_config.review_families`, as `review_route` uses).
-        present = set(review_config.review_families(review_config.host_text()))
+        # Only a family routing could pick for review counts (`review_config.review_families`, as `review_route` uses),
+        # read from the one resolver source the quota evidence below reads too (part E7); no route grants nothing.
+        import decision_matrix as dm
+        text = review_config.host_text()
+        source = dm.load_source(text)
+        if source.state in ("invalid", "unsupported") and not source.legacy:
+            return False, "the decision matrix gives no route"
+        present = set(review_config.review_families(text, source))
         if family not in present:
             return False, f"{family} is not a present family"
         others = present - set(families["authors"])
-        out = out_families(quota_probe.live_evidence(), text=review_config.host_text(), kinds=tuple(kinds))
+        out = out_families(quota_probe.live_evidence(), text=text, kinds=tuple(kinds), source=source)
         reachable = sorted(others - out)
         if reachable:
             return False, f"no evidence that {', '.join(reachable)} is out"

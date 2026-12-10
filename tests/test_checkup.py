@@ -849,6 +849,21 @@ class CheckupTest(unittest.TestCase):
         self.assertEqual(row["status"], "missing")
         self.assertIn("assignments: matrix without consent; roles and judge unset", row["reason"])
 
+    def test_a_decision_matrix_in_force_replaces_the_legacy_roles(self):
+        """Part E7: with `decision-matrix.json` in force, doctor never reports the legacy roles as effective."""
+        from tests.decision_matrix_fixture import machine, reach
+        config = self.home / ".finolabs/vibecode/host.md"
+        legacy = "\n".join("## " + h for h in sorted(checkup.HEADINGS - {"Agents on this machine",
+                                                                         "Coordinators and reach"})) + "\n"
+        self.write(config, legacy + machine() + reach())
+        matrix = self.home / ".finolabs/vibecode/decision-matrix.json"
+        self.write(matrix, (ROOT / "tests/fixtures/decision-matrix-example.json").read_text())
+        matrix.chmod(0o600)
+        reason = self.setup_item("host config")["reason"]
+        self.assertIn("assignments: decision-matrix.json in force; the assignment matrix and its roles are not read",
+                      reason)
+        self.assertNotIn("roles unset", reason)
+
     def test_template_structure_and_instruction_consent(self):
         template = (ROOT / "skills/delegate/references/host-template.md").read_text()
         headings = re.findall(r"^## (.+)$", template, re.M)

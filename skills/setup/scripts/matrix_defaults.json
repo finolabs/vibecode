@@ -1,0 +1,914 @@
+{
+ "version": 1,
+ "source": "generated once from run_choice.MATRIX and its constants at 41e46dee (docs/specs/decision-matrix.md part E6)",
+ "scale": [
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max"
+ ],
+ "ceiling": {
+  "1": "medium",
+  "2": "medium",
+  "3": "medium",
+  "4": "high",
+  "5": "high"
+ },
+ "families": {
+  "claude": {
+   "words": {
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "xhigh",
+    "max": "max"
+   },
+   "never": [
+    "ultracode"
+   ],
+   "encoding": "flag",
+   "single_family": true,
+   "id": "claude-([a-z]+)-[0-9]+(?:-[0-9]+)*",
+   "ranks": {
+    "haiku": 1,
+    "sonnet": 2,
+    "opus": 3,
+    "fable": 4,
+    "mythos": 4
+   },
+   "models": {
+    "claude-haiku-5-5": {
+     "tier": "fast",
+     "top": "xhigh"
+    },
+    "claude-sonnet-5-5": {
+     "tier": "strong",
+     "top": "xhigh"
+    },
+    "claude-opus-5-5": {
+     "tier": "frontier",
+     "top": "xhigh"
+    },
+    "claude-fable-5-2": {
+     "tier": "frontier",
+     "top": "xhigh",
+     "default_effort": "medium"
+    },
+    "claude-mythos-5-2": {
+     "tier": "frontier",
+     "top": "xhigh"
+    }
+   },
+   "ladder": [
+    "claude-haiku-5-5",
+    "claude-sonnet-5-5",
+    "claude-opus-5-5",
+    "claude-fable-5-2",
+    "claude-mythos-5-2"
+   ],
+   "special": [],
+   "strong": "claude-sonnet-5-5",
+   "frontier": "claude-opus-5-5"
+  },
+  "codex": {
+   "words": {
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "xhigh",
+    "max": "max",
+    "ultra": null
+   },
+   "never": [
+    "ultra"
+   ],
+   "encoding": "config",
+   "single_family": true,
+   "id": "gpt-[0-9]+(?:\\.[0-9]+)?-([a-z]+)",
+   "ranks": {
+    "luna": 1,
+    "terra": 2,
+    "sol": 3,
+    "astra": 4
+   },
+   "models": {
+    "gpt-6-luna": {
+     "tier": "fast",
+     "top": "xhigh",
+     "mechanical_only": true
+    },
+    "gpt-6.1-terra": {
+     "tier": "fast",
+     "top": "xhigh"
+    },
+    "gpt-6.1-sol": {
+     "tier": "strong",
+     "top": "xhigh"
+    },
+    "gpt-6.2-sol": {
+     "tier": "strong",
+     "top": "xhigh"
+    },
+    "gpt-6.2-astra": {
+     "tier": "frontier",
+     "top": "xhigh",
+     "default_effort": "medium"
+    }
+   },
+   "ladder": [
+    "gpt-6-luna",
+    "gpt-6.1-terra",
+    "gpt-6.2-sol",
+    "gpt-6.2-astra"
+   ],
+   "special": [
+    "default"
+   ],
+   "strong": "gpt-6.2-sol",
+   "frontier": "gpt-6.2-astra"
+  },
+  "antigravity": {
+   "words": {
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "xhigh"
+   },
+   "never": [],
+   "encoding": "suffix",
+   "single_family": false,
+   "id": "gemini-[0-9]+-([a-z]+)(?:-(?:low|medium|high|xhigh))?",
+   "ranks": {
+    "hydrogen": 1,
+    "neon": 2,
+    "carbon": 3
+   },
+   "models": {
+    "gemini-4-hydrogen": {
+     "tier": "strong",
+     "top": "xhigh"
+    },
+    "gemini-4-neon": {
+     "tier": "frontier",
+     "top": "xhigh"
+    },
+    "gemini-4-carbon": {
+     "tier": "frontier",
+     "top": "high"
+    },
+    "gemini-pro-orchestrator-neon": {
+     "tier": "frontier",
+     "orchestrator": true
+    },
+    "gemini-pro-orchestrator": {
+     "tier": "frontier",
+     "orchestrator": true
+    },
+    "claude-opus-5-5": {
+     "tier": "frontier",
+     "top": "high",
+     "family": "claude"
+    },
+    "claude-sonnet-5-5": {
+     "tier": "strong",
+     "top": "high",
+     "family": "claude"
+    }
+   },
+   "ladder": [
+    "gemini-4-hydrogen",
+    "gemini-4-neon",
+    "gemini-4-carbon"
+   ],
+   "special": [
+    "app",
+    "default"
+   ],
+   "strong": "gemini-4-hydrogen",
+   "frontier": "gemini-4-neon"
+  },
+  "zcode": {
+   "words": {
+    "none": null
+   },
+   "never": [],
+   "encoding": "none",
+   "single_family": false,
+   "models": {},
+   "ladder": [],
+   "special": [
+    "default"
+   ],
+   "strong": null,
+   "frontier": null
+  }
+ },
+ "unavailable": "^(?:gemini-4-argon(?:-|$)|gemini-3\\.8-flash(?:-|$)|gpt-oss(?:-|$)|gemini-pro-orchestrator-argon$|codex-auto-review$|gpt-reserve$|gpt-6-sol$|gpt-5\\.|gpt-6-astra$)",
+ "frontier_pattern": "(?:^|[-_.])(?:opus|fable|mythos|astra|neon|carbon|orchestrator)(?:$|[-_.])",
+ "suffix_pattern": "-(low|medium|high|xhigh|max)$",
+ "level_floor": {
+  "fable": 4,
+  "mythos": 5
+ },
+ "top": {
+  "claude": "xhigh",
+  "codex": "xhigh",
+  "antigravity": "xhigh"
+ },
+ "visual": {
+  "types": [
+   "frontend",
+   "design",
+   "video",
+   "three-d"
+  ],
+  "family": "claude",
+  "kind": "implement",
+  "levels": [
+   3
+  ],
+  "model": "claude-opus-5-5",
+  "effort": "medium"
+ },
+ "transcription": {
+  "family": "codex",
+  "kind": "implement",
+  "type": "transcription",
+  "cells": [
+   [
+    1,
+    3,
+    "gpt-6.1-terra",
+    "low"
+   ],
+   [
+    4,
+    5,
+    "gpt-6.2-sol",
+    "medium"
+   ]
+  ]
+ },
+ "modifiers": {
+  "ui": {
+   "claude": {
+    "from": "claude-sonnet-5-5",
+    "to": "claude-opus-5-5"
+   },
+   "levels": "3"
+  }
+ },
+ "kinds": {
+  "implement": {
+   "claude": [
+    [
+     "claude-haiku-5-5",
+     "low"
+    ],
+    [
+     "claude-sonnet-5-5",
+     "medium"
+    ],
+    [
+     "claude-sonnet-5-5",
+     "medium"
+    ],
+    [
+     "claude-opus-5-5",
+     "medium"
+    ],
+    [
+     "claude-opus-5-5",
+     "high"
+    ]
+   ],
+   "codex": [
+    [
+     "gpt-6.1-terra",
+     "low"
+    ],
+    [
+     "gpt-6.2-sol",
+     "low"
+    ],
+    [
+     "gpt-6.2-sol",
+     "medium"
+    ],
+    [
+     "gpt-6.2-sol",
+     "high"
+    ],
+    [
+     "gpt-6.2-astra",
+     "medium"
+    ]
+   ],
+   "antigravity": [
+    [
+     "gemini-4-hydrogen",
+     "low"
+    ],
+    [
+     "gemini-4-hydrogen",
+     "medium"
+    ],
+    [
+     "gemini-4-hydrogen",
+     "medium"
+    ],
+    [
+     "gemini-pro-orchestrator-neon",
+     null
+    ],
+    [
+     "gemini-pro-orchestrator",
+     null
+    ]
+   ]
+  },
+  "code-review": {
+   "claude": [
+    [
+     "claude-sonnet-5-5",
+     "low"
+    ],
+    [
+     "claude-sonnet-5-5",
+     "low"
+    ],
+    [
+     "claude-sonnet-5-5",
+     "medium"
+    ],
+    [
+     "claude-fable-5-2",
+     "medium"
+    ],
+    [
+     "claude-fable-5-2",
+     "medium"
+    ]
+   ],
+   "codex": [
+    [
+     "gpt-6.1-terra",
+     "medium"
+    ],
+    [
+     "gpt-6.1-terra",
+     "medium"
+    ],
+    [
+     "gpt-6.2-sol",
+     "medium"
+    ],
+    [
+     "gpt-6.2-sol",
+     "high"
+    ],
+    [
+     "gpt-6.2-astra",
+     "medium"
+    ]
+   ],
+   "antigravity": [
+    [
+     "gemini-4-hydrogen",
+     "medium"
+    ],
+    [
+     "gemini-4-hydrogen",
+     "medium"
+    ],
+    [
+     "gemini-4-neon",
+     "medium"
+    ],
+    [
+     "gemini-4-neon",
+     "high"
+    ],
+    [
+     "gemini-4-carbon",
+     "high"
+    ]
+   ]
+  },
+  "security-review": {
+   "claude": [
+    [
+     "claude-sonnet-5-5",
+     "medium"
+    ],
+    [
+     "claude-sonnet-5-5",
+     "medium"
+    ],
+    [
+     "claude-sonnet-5-5",
+     "medium"
+    ],
+    [
+     "claude-fable-5-2",
+     "medium"
+    ],
+    [
+     "claude-fable-5-2",
+     "medium"
+    ]
+   ],
+   "codex": [
+    [
+     "gpt-6.2-sol",
+     "medium"
+    ],
+    [
+     "gpt-6.2-sol",
+     "medium"
+    ],
+    [
+     "gpt-6.2-sol",
+     "medium"
+    ],
+    [
+     "gpt-6.2-sol",
+     "high"
+    ],
+    [
+     "gpt-6.2-astra",
+     "medium"
+    ]
+   ],
+   "antigravity": [
+    [
+     "gemini-4-neon",
+     "medium"
+    ],
+    [
+     "gemini-4-neon",
+     "medium"
+    ],
+    [
+     "gemini-4-neon",
+     "medium"
+    ],
+    [
+     "gemini-4-carbon",
+     "medium"
+    ],
+    [
+     "gemini-4-carbon",
+     "high"
+    ]
+   ]
+  },
+  "docs-review": {
+   "claude": [
+    [
+     "claude-haiku-5-5",
+     "low"
+    ],
+    [
+     "claude-haiku-5-5",
+     "low"
+    ],
+    [
+     "claude-sonnet-5-5",
+     "medium"
+    ],
+    [
+     "claude-sonnet-5-5",
+     "medium"
+    ],
+    [
+     "claude-sonnet-5-5",
+     "high"
+    ]
+   ],
+   "codex": [
+    [
+     "gpt-6.1-terra",
+     "low"
+    ],
+    [
+     "gpt-6.1-terra",
+     "low"
+    ],
+    [
+     "gpt-6.2-sol",
+     "medium"
+    ],
+    [
+     "gpt-6.2-sol",
+     "medium"
+    ],
+    [
+     "gpt-6.2-sol",
+     "high"
+    ]
+   ],
+   "antigravity": [
+    [
+     "gemini-4-hydrogen",
+     "low"
+    ],
+    [
+     "gemini-4-hydrogen",
+     "low"
+    ],
+    [
+     "gemini-4-hydrogen",
+     "medium"
+    ],
+    [
+     "gemini-4-hydrogen",
+     "high"
+    ],
+    [
+     "gemini-4-neon",
+     "high"
+    ]
+   ]
+  },
+  "ui-review": {
+   "claude": [
+    [
+     "claude-sonnet-5-5",
+     "medium"
+    ],
+    [
+     "claude-sonnet-5-5",
+     "medium"
+    ],
+    [
+     "claude-opus-5-5",
+     "medium"
+    ],
+    [
+     "claude-opus-5-5",
+     "high"
+    ],
+    [
+     "claude-opus-5-5",
+     "high"
+    ]
+   ],
+   "codex": [
+    [
+     "gpt-6.2-sol",
+     "medium"
+    ],
+    [
+     "gpt-6.2-sol",
+     "medium"
+    ],
+    [
+     "gpt-6.2-sol",
+     "medium"
+    ],
+    [
+     "gpt-6.2-sol",
+     "high"
+    ],
+    [
+     "gpt-6.2-astra",
+     "medium"
+    ]
+   ],
+   "antigravity": [
+    [
+     "gemini-4-neon",
+     "medium"
+    ],
+    [
+     "gemini-4-neon",
+     "medium"
+    ],
+    [
+     "gemini-4-neon",
+     "medium"
+    ],
+    [
+     "gemini-4-neon",
+     "high"
+    ],
+    [
+     "gemini-4-neon",
+     "high"
+    ]
+   ]
+  },
+  "advisor": {
+   "claude": [
+    [
+     "claude-sonnet-5-5",
+     "low"
+    ],
+    [
+     "claude-sonnet-5-5",
+     "low"
+    ],
+    [
+     "claude-sonnet-5-5",
+     "medium"
+    ],
+    [
+     "claude-sonnet-5-5",
+     "medium"
+    ],
+    [
+     "claude-opus-5-5",
+     "high"
+    ]
+   ],
+   "codex": [
+    [
+     "gpt-6.1-terra",
+     "medium"
+    ],
+    [
+     "gpt-6.1-terra",
+     "medium"
+    ],
+    [
+     "gpt-6.2-sol",
+     "medium"
+    ],
+    [
+     "gpt-6.2-sol",
+     "medium"
+    ],
+    [
+     "gpt-6.2-astra",
+     "medium"
+    ]
+   ],
+   "antigravity": [
+    [
+     "gemini-4-hydrogen",
+     "medium"
+    ],
+    [
+     "gemini-4-hydrogen",
+     "medium"
+    ],
+    [
+     "gemini-4-neon",
+     "medium"
+    ],
+    [
+     "gemini-4-neon",
+     "high"
+    ],
+    [
+     "gemini-4-carbon",
+     "high"
+    ]
+   ]
+  },
+  "plan": {
+   "claude": [
+    [
+     "claude-sonnet-5-5",
+     "medium"
+    ],
+    [
+     "claude-sonnet-5-5",
+     "medium"
+    ],
+    [
+     "claude-opus-5-5",
+     "medium"
+    ],
+    [
+     "claude-opus-5-5",
+     "medium"
+    ],
+    [
+     "claude-opus-5-5",
+     "high"
+    ]
+   ],
+   "codex": [
+    [
+     "gpt-6.2-sol",
+     "low"
+    ],
+    [
+     "gpt-6.2-sol",
+     "low"
+    ],
+    [
+     "gpt-6.2-sol",
+     "medium"
+    ],
+    [
+     "gpt-6.2-sol",
+     "high"
+    ],
+    [
+     "gpt-6.2-astra",
+     "medium"
+    ]
+   ],
+   "antigravity": [
+    [
+     "gemini-4-hydrogen",
+     "medium"
+    ],
+    [
+     "gemini-4-hydrogen",
+     "medium"
+    ],
+    [
+     "gemini-4-neon",
+     "medium"
+    ],
+    [
+     "gemini-4-neon",
+     "high"
+    ],
+    [
+     "gemini-4-carbon",
+     "high"
+    ]
+   ]
+  },
+  "mechanical": {
+   "claude": [
+    [
+     "claude-haiku-5-5",
+     "low"
+    ],
+    [
+     "claude-haiku-5-5",
+     "low"
+    ],
+    [
+     "claude-sonnet-5-5",
+     "low"
+    ],
+    [
+     "claude-sonnet-5-5",
+     "low"
+    ],
+    [
+     "claude-sonnet-5-5",
+     "low"
+    ]
+   ],
+   "codex": [
+    [
+     "gpt-6-luna",
+     "low"
+    ],
+    [
+     "gpt-6-luna",
+     "low"
+    ],
+    [
+     "gpt-6.1-terra",
+     "low"
+    ],
+    [
+     "gpt-6.1-terra",
+     "low"
+    ],
+    [
+     "gpt-6.1-terra",
+     "low"
+    ]
+   ],
+   "antigravity": [
+    [
+     "gemini-4-hydrogen",
+     "low"
+    ],
+    [
+     "gemini-4-hydrogen",
+     "low"
+    ],
+    [
+     "gemini-4-hydrogen",
+     "medium"
+    ],
+    [
+     "gemini-4-hydrogen",
+     "medium"
+    ],
+    [
+     "gemini-4-hydrogen",
+     "medium"
+    ]
+   ]
+  }
+ },
+ "kind_alias": {},
+ "review_pins": {
+  "code-review": {
+   "codex": {
+    "5": "gpt-6.2-astra"
+   }
+  },
+  "security-review": {
+   "codex": {
+    "5": "gpt-6.2-astra"
+   }
+  }
+ },
+ "image": {
+  "codex": [
+   "default",
+   "medium"
+  ]
+ },
+ "committee": {
+  "frontier_from": 4
+ },
+ "contrast_order": [
+  "claude",
+  "codex",
+  "antigravity",
+  "zcode"
+ ],
+ "evidence": {
+  "note": "Dated, partial public evidence for matrix_setup.py propose only (docs/specs/decision-matrix.md parts D2 and K1); the resolver never reads it. A model key scores every effort; a 'model effort' key scores that effort only.",
+  "classes": [
+   "standardized-harness",
+   "independent-measurement",
+   "vendor-reported"
+  ],
+  "tie_margin": 2,
+  "ledger": {
+   "min_runs": 20,
+   "days": 90,
+   "margin": 15
+  },
+  "benchmarks": [
+   {
+    "name": "BenchLM coding score",
+    "class": "independent-measurement",
+    "source": "BenchLM",
+    "read": "2026-12-06",
+    "rows": [
+     "implement.mechanical",
+     "implement.feature",
+     "implement.fix",
+     "implement.migrate",
+     "implement.design"
+    ],
+    "scores": {
+     "gpt-6.2-astra": 88.3,
+     "claude-opus-5-5": 88.1,
+     "claude-sonnet-5-5": 86.3,
+     "gpt-6.2-sol": 80.9,
+     "gpt-6.1-terra": 80.1
+    }
+   },
+   {
+    "name": "Terminal-Bench 4.0",
+    "class": "vendor-reported",
+    "source": "Anthropic launch charts as cited by Apidog",
+    "read": "2026-12-07",
+    "rows": [
+     "implement.fix",
+     "implement.migrate"
+    ],
+    "scores": {
+     "claude-opus-5-5 medium": 57.6,
+     "claude-opus-5-5 high": 64.2
+    }
+   },
+   {
+    "name": "FrontierCode 1.1",
+    "class": "vendor-reported",
+    "source": "Anthropic launch charts as cited by Apidog",
+    "read": "2026-12-07",
+    "rows": [
+     "implement.feature",
+     "implement.design"
+    ],
+    "scores": {
+     "claude-opus-5-5 medium": 54.6,
+     "claude-opus-5-5 high": 54.0
+    }
+   },
+   {
+    "name": "CursorBench 4.0",
+    "class": "vendor-reported",
+    "source": "Anthropic launch charts as cited by Apidog",
+    "read": "2026-12-07",
+    "rows": [
+     "implement.feature",
+     "implement.fix"
+    ],
+    "scores": {
+     "claude-opus-5-5 medium": 52.5,
+     "claude-opus-5-5 high": 56.0
+    }
+   }
+  ]
+ }
+}
