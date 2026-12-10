@@ -134,6 +134,23 @@ class CompactSetupTest(unittest.TestCase):
         self.assertTrue(host.read_text().startswith(example + "## Other\nKeep this edit.\n"))
         self.assertIn("## Compaction stop\n\nNudge bands: 50 99", host.read_text())
 
+    def test_converted_band_preview_binds_the_rebuilt_native_window_output(self):
+        machine = self.home / ".finolabs/vibecode/settings.json"
+        machine.parent.mkdir(parents=True, exist_ok=True)
+        machine.write_text('{"schema":1,"converted":"2026-11-01"}')
+        machine.chmod(0o600)
+        token = self.preview("claude", "--tokens", "150000", "--bands", "70", "88")
+        before = self.snapshot()
+        original = cs.transform
+
+        def drift(*args):
+            raw, change = original(*args)
+            return raw + b" ", change
+
+        with mock.patch.object(cs, "transform", side_effect=drift):
+            self.assertIn("preview stale", self.refuse("apply", "--digest", token, "--yes"))
+        self.assertEqual(self.snapshot(), before)
+
     def test_refuse_invalid_bands_before_saving_preview(self):
         for pair in (("70", "70"), ("88", "70"), ("49", "88"), ("70", "100"), ("70.5", "88")):
             with self.subTest(pair=pair):
