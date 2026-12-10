@@ -237,8 +237,8 @@ def preview(agents, configs=None, off=False, floors=None, homes=None):
             "homes": codex, "floors": {} if off else dict(floors or {})}
     validate_plan(plan)
     if qp.machine_settings.load(canonical_only=True).source is not None:
-        import settings_setup
-        update = settings_setup.transact("set", area="quota_probe", value=settings_value(plan))
+        import settings_writer
+        update = settings_writer.transact("set", area="quota_probe", value=settings_value(plan))
         plan["settings_token"] = update.token
     else:
         replace_section(text, render(plan))
@@ -321,15 +321,15 @@ def apply(plan, supplied_digest, yes=False):
             raise ValueError("digest mismatch; preview again")
         plan = saved["plan"]
         validate_plan(plan)
-        import settings_setup
-        with settings_setup.locked_root(Path(plan["root"])) as folder:
+        import settings_writer
+        with settings_writer.locked_root(Path(plan["root"])) as folder:
             if "settings_token" in plan:
-                update = settings_setup.prepare(folder, Path(plan["root"]), "set", area="quota_probe",
+                update = settings_writer.prepare(folder, Path(plan["root"]), "set", area="quota_probe",
                                                 value=settings_value(plan))
-                settings_setup.authorize(update, plan["settings_token"], ["quota_probe.enabled"])
+                settings_writer.authorize(update, plan["settings_token"], ["quota_probe.enabled"])
                 if update.old_bindings != update.new_bindings:
-                    settings_setup.invalidate(state, update.old_bindings, update.new_bindings)
-                settings_setup.publish(folder, update)
+                    settings_writer.invalidate(state, update.old_bindings, update.new_bindings)
+                settings_writer.publish(folder, update)
             else:
                 if qp.machine_settings.load(canonical_only=True).source is not None:
                     raise ValueError("preview stale")

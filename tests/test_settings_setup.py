@@ -9,7 +9,7 @@ from unittest import mock
 from tests.settings_e2a_fixture import E2aRoot, REPO
 
 sys.path.insert(0, str(REPO / 'skills/setup/scripts'))
-import settings_setup as writer
+import settings_writer as writer
 
 
 class SettingsTransactions(E2aRoot):
@@ -219,3 +219,30 @@ class SettingsTransactions(E2aRoot):
                 evidence = qp.live_evidence(current)
                 self.assertEqual(evidence['config_changed'], applied)
                 self.assertEqual(qp.live_out(evidence, 'claude'), expected)
+
+    def test_declined_mode_write_refuses_concurrent_edit_conversion_and_busy_root(self):
+        import contextlib
+        import fcntl
+        import io
+        import mode
+
+        changes = {'delegation_mode': 'manual'}
+        def preview():
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                mode.canonical_change(self.root, changes, False, None)
+            return output.getvalue().split('Token: ')[1].splitlines()[0]
+
+        token = preview()
+        self.host_path.write_bytes(self.host_path.read_bytes() + b'Additional prose.\n')
+        with self.assertRaisesRegex(ValueError, 'preview stale'):
+            mode.canonical_change(self.root, changes, True, token)
+        token = preview()
+        with writer.dr.root_folder() as folder:
+            fcntl.flock(folder, fcntl.LOCK_EX)
+            with self.assertRaises(BlockingIOError):
+                mode.canonical_change(self.root, changes, True, token)
+        self.save('convert')
+        with self.assertRaisesRegex(ValueError, 'preview stale'):
+            mode.canonical_change(self.root, changes, True, token)
+        self.assertTrue(writer.settings.has_marker(self.host_path.read_text()))

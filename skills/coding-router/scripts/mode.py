@@ -107,12 +107,50 @@ def atomic_write(path, transform):
         os.close(fd)
 
 
+def canonical_change(root, changes, yes, token):
+    import settings_writer as writer
+
+    patch = {"mode" if key == "delegation_mode" else key: value for key, value in changes.items()}
+    with writer.locked_root(root) as folder:
+        plan = writer.feature_plan(folder, root, "delegation", lambda area: {**area, **patch})
+        if plan is not None:
+            approvals = ["delegation.auto_gate"] if changes.get("auto_gate") == "on" else []
+            if not yes:
+                writer.display(plan, approvals)
+                return
+            writer.authorize(plan, token, approvals)
+            writer.publish(folder, plan)
+            print("Updated machine settings.")
+            return
+        try:
+            old = dr.read_file(folder, "host.md", MAX_BYTES)
+        except FileNotFoundError:
+            old = None
+        new = old or b""
+        for key, value in changes.items():
+            new = replace_section(new, SETTINGS[key][0], value)
+        if len(new) > MAX_BYTES:
+            raise ValueError("host too large")
+        digest = writer.legacy_token(root, old, new)
+        if not yes:
+            print("Target: host.md (legacy)")
+            print("Token: " + digest)
+        elif token != digest:
+            raise ValueError("preview stale")
+        elif new != old:
+            dr.atomic_write(folder, "host.md", new)
+            print("Updated host settings.")
+        else:
+            print("No difference.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("show", "set"), nargs="?")
     parser.add_argument("--delegation-mode", choices=sorted(SETTINGS["delegation_mode"][2]))
     parser.add_argument("--routing", choices=("on", "off"))
     parser.add_argument("--auto-gate", choices=("on", "off"))
+    parser.add_argument("--token", help="token from the canonical settings or host preview")
     parser.add_argument("--yes", action="store_true", help="write only after the user confirmed the shown change")
     try:
         args = parser.parse_args()
@@ -130,35 +168,26 @@ def main():
                 changes = {k: getattr(args, k) for k in SETTINGS if getattr(args, k)}
                 if not changes:
                     print("No change requested.")
-                elif not args.yes:
-                    print("Preview only; a clear yes is required before writing.")
                 else:
                     path = config_path()
-                    if (os.environ.get("ORCHESTRATION_HOST_CONFIG") and "delegation_mode" in changes
-                            and set(changes) & {"auto_gate", "routing"}
-                            and path != dr.data_root()[0] / "host.md"):
-                        print("Settings use different files; set Delegation mode separately; nothing written.")
-                        return 0
-                    def update(text):
-                        for key, value in changes.items():
-                            text = replace_section(text, SETTINGS[key][0], value)
-                        return text
-                    if set(changes) & {"auto_gate", "routing"} or not os.environ.get("ORCHESTRATION_HOST_CONFIG"):
-                        with dr.data_folder(create=True) as folder:
-                            try:
-                                old = dr.read_file(folder, "host.md", MAX_BYTES)
-                            except FileNotFoundError:
-                                old = b""
-                            new = update(old)
-                            if new != old:
-                                dr.atomic_write(folder, "host.md", new)
-                            changed = new != old
+                    root = dr.consent_root()
+                    separate = bool(os.environ.get("ORCHESTRATION_HOST_CONFIG")) and path != dr.data_root()[0] / "host.md"
+                    if separate and "delegation_mode" in changes:
+                        if len(changes) != 1:
+                            print("Settings use different files; set Delegation mode separately; nothing written.")
+                        elif not args.yes:
+                            print("Preview only; a clear yes is required before writing.")
+                        else:
+                            changed = atomic_write(path, lambda raw: replace_section(raw, "Delegation mode",
+                                                                                    changes["delegation_mode"]))
+                            print("Updated host settings." if changed else "No difference.")
                     else:
-                        changed = atomic_write(path, update)
-                    print("Updated host settings." if changed else "No difference.")
+                        canonical_change(root, changes, args.yes, args.token)
     except SystemExit:
         pass
-    except (OSError, UnicodeError, ValueError):
+    except ValueError as error:
+        print("Preview stale; preview again." if str(error) == "preview stale" else "Settings unavailable or unsafe path; nothing written.")
+    except OSError:
         print("Settings unavailable or unsafe path; nothing written.")
     return 0
 
