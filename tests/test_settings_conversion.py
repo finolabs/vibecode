@@ -19,6 +19,9 @@ REFUSALS = [
     ("conversion", "heavy_fenced", "heavy_jobs ambiguous"),
     ("conversion", "heavy_span", "heavy_jobs ambiguous"),
     ("conversion", "heavy_prose", "heavy_jobs ambiguous"),
+    ("legacy", "heavy_unit_test_memory", "heavy_jobs ambiguous"),
+    ("legacy", "nudge_bands_reversed", "compaction_stop rejected"),
+    ("legacy", "nudge_bands_duplicate", "compaction_stop rejected"),
     ("conversion", "posting_views", "review_posting views"),
     ("conversion", "quota_views", "quota_probe views"),
     ("conversion", "quota_relative", "quota_probe views"),
@@ -100,6 +103,45 @@ class Conversion(legacy.TemporaryRoot):
         with self.assertRaisesRegex(ValueError, "^not converted: data root inside a repository$"):
             self.convert(b"# Host", coinciding_root=True)
 
+    def test_nudge_bands_survive_conversion_without_enabling_stop(self):
+        raw = self.fixture("nudge_bands", "conversion")
+        self.host(raw.decode())
+        before = legacy.BASE["compaction_bands"].configured()
+        self.assertEqual(before, (50, 99))
+        stored, host = self.convert(raw)
+        self.assertEqual(json.loads(stored)["compaction_stop"], {"nudge_bands": [50, 99]})
+        self.assertEqual(host, b"# Host\n\n" + MARKER)
+        self.install(stored, host)
+        with mock.patch.object(settings, "_TEST_JSON_PATH", True):
+            snap = settings.load(TODAY)
+        self.assertEqual(snap.state("compaction_stop"), "settings")
+        self.assertEqual(settings.nudge_bands(snap), before)
+        self.assertIsNone(settings.compaction_stop(snap))
+        self.assertEqual(legacy.BASE["compaction_bands"].configured(), (85, 95))
+
+    def test_converted_nudge_bands_default_on_absent_or_refused_settings(self):
+        host = MARKER + b"\n## Compaction stop\nNudge bands: 60 90\n"
+        self.host(host.decode())
+        cases = (
+            ("missing file", None, "missing"),
+            ("unreadable", None, "invalid"),
+            ("missing area", {}, "missing"),
+            ("missing key", {"compaction_stop": {}}, "settings"),
+            ("invalid value", {"compaction_stop": {"nudge_bands": [99, 50]}}, "invalid"),
+            ("unsupported", {"schema": 2}, "unsupported"),
+        )
+        for label, extra, expected in cases:
+            with self.subTest(case=label), mock.patch.object(settings, "_TEST_JSON_PATH", True):
+                if extra is not None:
+                    data = {"schema": 1, "converted": TODAY.isoformat(), **extra}
+                    self.install(json.dumps(data).encode(), host)
+                failure = (mock.patch.object(settings.dr, "read_settings_file", side_effect=PermissionError)
+                           if label == "unreadable" else nullcontext())
+                with failure:
+                    snap = settings.load(TODAY)
+                self.assertEqual(snap.state("compaction_stop"), expected)
+                self.assertEqual(settings.nudge_bands(snap), (85, 95))
+
     def test_project_progress_consumer_parity(self):
         for name in ("progress_on", "progress_absent_line", "prose_only"):
             with self.subTest(fixture=name):
@@ -141,7 +183,7 @@ class Conversion(legacy.TemporaryRoot):
         kind, value = outcome
         if kind != "value":
             return outcome
-        if name in ("review settings", "heavy limits", "load guard reading"):
+        if name in ("review settings", "routing review settings", "heavy limits", "load guard reading"):
             return kind, value[0]  # provenance is asserted separately
         if name == "project progress":
             return kind, value is not None  # enabled() and collect() do not consume the "Project progress" entry
@@ -155,6 +197,7 @@ class Conversion(legacy.TemporaryRoot):
         for word, value in {"fallback": False, "auto-merge": False, "posting": {}, "quota executable": {},
                             "sandbox": None, "heavy gate": (False, []), "load guard": None,
                             "snapshot dashboard": False, "snapshot pause": False, "compaction stop": None,
+                            "nudge bands": (85, 95),
                             "instruction check": False, "project progress": {},
                             "delegation gate": {"auto_gate": "off", "delegation_mode": "suggest"}}.items():
             self.assertEqual(old_defaults[word], ("value", value))
@@ -198,7 +241,7 @@ class Conversion(legacy.TemporaryRoot):
                     path.unlink()
         expected = {"template", "progress_on", "progress_absent_line", "prose_only", "fix_now_1001",
                     "heavy_commands_65", "afk_retired", "afk_defaults", "quota_inventory", "sandbox",
-                    "delegate_valid", "delegate_legacy_state"}
+                    "delegate_valid", "delegate_legacy_state", "nudge_bands"}
         self.assertEqual(expected - converted, set())
 
     def assert_matrix_views(self, original, converted, snap):

@@ -442,13 +442,24 @@ def _check_enabled(area, today):
 
 
 def _check_compaction_stop(area, today):
-    _obj(area, ("enabled", "limit_bytes"))
+    _obj(area, ("enabled", "limit_bytes", "nudge_bands"))
     if "enabled" in area:
         _bool(area["enabled"])
     if "limit_bytes" in area:
         _int(area["limit_bytes"], 50000, 20000000)
     elif area.get("enabled"):
         raise Refused("required")
+    if "nudge_bands" in area:
+        _checked_nudge_bands(area["nudge_bands"])
+
+
+def _checked_nudge_bands(value):
+    if len(_list(value)) != 2:
+        raise Refused("bound")
+    first, second = (_int(band, 50, 99) for band in value)
+    if first >= second:
+        raise Refused("bound")
+    return first, second
 
 
 def _check_setup_features(area, today):
@@ -711,7 +722,7 @@ def _legacy_review_section(text, heading, maximum=10):
     return lines if len(lines) <= maximum else None
 
 
-REVIEW_LIMITS = {"Rework limit": (2, 2, 4), "Fix-now cap": (5, 0, None)}
+REVIEW_LIMITS = {"Rework limit": (4, 2, 4), "Fix-now cap": (5, 0, None)}
 
 
 def _legacy_review_settings(text):
@@ -851,11 +862,16 @@ def _legacy_unreachable(text, own=None):
 
 
 HEAVY_DEFAULTS = {"load": 25.0, "memory_gb": 4.0, "wait_minutes": 40.0, "max_minutes": 90.0,
-                  "memory_window_seconds": 60.0, "swapout_mb_per_second": 5.0}
+                  "memory_window_seconds": 60.0, "swapout_mb_per_second": 5.0,
+                  "unit_test_memory_gb": 0.5, "unit_test_ceiling_gb": 2.0}
+UNIT_TEST_LIMITS = {"Unit test memory minimum GB": "unit_test_memory_gb",
+                    "Unit test memory ceiling GB": "unit_test_ceiling_gb"}
+LEGACY_HEAVY_BOUNDS = {**HEAVY_BOUNDS, **dict.fromkeys(UNIT_TEST_LIMITS.values(), (0.125, 4.0))}
 HEAVY_KEYS = {"Load limit": "load", "Memory minimum GB": "memory_gb", "Wait cap minutes": "wait_minutes",
               "Max job minutes": "max_minutes", "Memory window seconds": "memory_window_seconds",
               "Swap-out limit MB per second": "swapout_mb_per_second"}
-KEY_LINE = re.compile(r"(?:- )?(%s): (\d{1,6}(?:\.\d{1,3})?)" % "|".join(re.escape(key) for key in HEAVY_KEYS))
+LEGACY_HEAVY_KEYS = {**HEAVY_KEYS, **UNIT_TEST_LIMITS}
+KEY_LINE = re.compile(r"(?:- )?(%s): (\d{1,6}(?:\.\d{1,3})?)" % "|".join(map(re.escape, LEGACY_HEAVY_KEYS)))
 
 
 def _legacy_heavy_limits(text):
@@ -870,8 +886,8 @@ def _legacy_heavy_limits(text):
             continue
         match = KEY_LINE.fullmatch(line.strip())
         if match:
-            key, value = HEAVY_KEYS[match[1]], float(match[2])
-            low, high = HEAVY_BOUNDS[key]
+            key, value = LEGACY_HEAVY_KEYS[match[1]], float(match[2])
+            low, high = LEGACY_HEAVY_BOUNDS[key]
             if low <= value <= high:
                 values[key], lines[key] = value, number
     return values, lines
@@ -1061,6 +1077,23 @@ def _legacy_compaction_stop(text):
     if match and 50000 <= int(match[1]) <= 20000000:
         return int(match[1])
     return None
+
+
+NUDGE_BANDS_DEFAULTS = (85, 95)
+NUDGE_BANDS_KEY = "Nudge bands:"
+NUDGE_BANDS_LINE = re.compile(r"Nudge bands:[ \t]+([0-9]{2})[ \t]+([0-9]{2})")
+
+
+def _legacy_nudge_bands(text):
+    """Present bands from compaction_bands.configured's grammar, before its fallback."""
+    _, entries = _legacy_heavy_jobs_section(text, "## Compaction stop")
+    rows = [line for line in entries.values() if line.startswith(NUDGE_BANDS_KEY)]
+    if not rows:
+        return None
+    match = NUDGE_BANDS_LINE.fullmatch(rows[0]) if len(rows) == 1 else None
+    if not match:
+        raise ValueError("invalid nudge bands")
+    return _checked_nudge_bands([int(value) for value in match.groups()])
 
 
 FEATURE_ALIASES = {"review-tools": "companions", "autopilot": "afk"}
@@ -1373,7 +1406,7 @@ def delegation_canonical(snap=None):
     return values
 
 
-def delegation(snap=None, details=False, keys=None, gate_opt_in=False):
+def delegation(snap=None, details=False, keys=None, gate_opt_in=False, environment=True):
     """mode.py `effective`: the effective values (with the separate-file override for the mode and the
     environment), from one snapshot, so the auto gate decides opt-in and mode together."""
     snap = _snap(snap)
@@ -1393,7 +1426,7 @@ def delegation(snap=None, details=False, keys=None, gate_opt_in=False):
             selected = canonical if (gate_opt_in or key in {"auto_gate", "routing"}) else \
                 (snap.override_text if os.environ.get("ORCHESTRATION_HOST_CONFIG") else snap.host())
             file_raw = _delegation_raw(selected, heading)
-        override = variable in os.environ
+        override = environment and variable in os.environ
         env_value = os.environ.get(variable, "")
         if key == "auto_gate":
             override = env_value.lower() in {"off", "0", "false", "no"}
@@ -1416,11 +1449,10 @@ def review_settings(snap=None):
     """review_limits.py `review_settings` over the host text: (values, line numbers)."""
     snap = _snap(snap)
     current, area = _area(snap, "reviews")
-    if current == "settings":
-        values = {"Rework limit": area.get("rework_limit", 2), "Fix-now cap": area.get("fix_now_cap", 5)}
-        return values, {}
-    if current in ("missing", "invalid", "unsupported"):
-        return {"Rework limit": 2, "Fix-now cap": 5}, {}
+    if current not in ("legacy", "none"):
+        area = area or {}
+        return {label: area.get(key, REVIEW_LIMITS[label][0])
+                for label, key in (("Rework limit", "rework_limit"), ("Fix-now cap", "fix_now_cap"))}, {}
     return _legacy_review_settings(snap.host())
 
 
@@ -1603,6 +1635,20 @@ def compaction_stop(snap=None):
     if current in ("missing", "invalid", "unsupported") or snap.error is not None:
         return None
     return _legacy_compaction_stop(snap.host())
+
+
+def nudge_bands(snap=None):
+    """The two reminder thresholds, independent of the Antigravity stop opt-in."""
+    snap = _snap(snap)
+    current, area = _area(snap, "compaction_stop")
+    if current == "settings":
+        return tuple(area.get("nudge_bands", NUDGE_BANDS_DEFAULTS))
+    if current in ("legacy", "none") and snap.error is None:
+        try:
+            return _legacy_nudge_bands(snap.host()) or NUDGE_BANDS_DEFAULTS
+        except (ValueError, RecursionError):
+            pass
+    return NUDGE_BANDS_DEFAULTS
 
 
 def setup_features(snap=None):
@@ -2045,6 +2091,8 @@ def _convert_reviews(text, lines, today):
 
 
 def _convert_heavy(text, lines):
+    # The unit-test limits shipped after part 4.2 was written. Until they have schema keys,
+    # treat those rows as outside the conversion grammar and leave the entire host file intact.
     prefixes = "|".join((*HEAVY_KEYS, *LOAD_GUARD_KEYS, "Heavy-job gate", "Heavy command"))
     _known_rows([line.strip() for line in lines], re.compile(r"(?:- )?(?:" + prefixes + r"):"))
     values, locations = _legacy_heavy_limits(text)
@@ -2053,6 +2101,8 @@ def _convert_heavy(text, lines):
         raise _CannotConvert("rejected")
     found = {}
     if locations:
+        if any(key not in HEAVY_BOUNDS for key in locations):
+            raise _CannotConvert("views")
         found["limits"] = {key: values[key] for key in locations}
     if commands or any(line.strip().removeprefix("- ").startswith("Heavy-job gate:") for line in lines):
         found["gate"] = {"enabled": gate, **({"commands": commands} if commands else {})}
@@ -2159,11 +2209,19 @@ def _convert_area(area, heading, text, body, today):
                     re.compile(r"(?:- )?Project progress:"))
         return {"enabled": _legacy_progress(text) is not None}
     if area == "compaction_stop":
-        _known_rows([line.strip() for line in lines], re.compile(r"(?:- )?(?:Enabled|Limit bytes):"))
+        for row in lines:
+            if not row.startswith(NUDGE_BANDS_KEY):
+                _known_rows([row.strip()], re.compile(r"(?:- )?(?:Enabled|Limit bytes):"))
         limit = _legacy_compaction_stop(text)
-        if limit is not None:
-            return {"enabled": True, "limit_bytes": limit}
-        return {"enabled": False} if lines else {}
+        rows = [row for row in lines if row.startswith(NUDGE_BANDS_KEY)]
+        bands = _legacy_nudge_bands("## Compaction stop\n" + body) if rows else None
+        if bands != _legacy_nudge_bands(text):
+            raise _CannotConvert("ambiguous")
+        result = {"enabled": True, "limit_bytes": limit} if limit is not None else (
+            {"enabled": False} if len(rows) < len(lines) else {})
+        if bands is not None:
+            result["nudge_bands"] = list(bands)
+        return result
     if area == "setup_features":
         _known_rows(lines, re.compile(r"- (?:" + "|".join((*SETUP_FEATURES, *FEATURE_ALIASES)) + r"):"))
         declined = _legacy_setup_features(text)

@@ -88,6 +88,17 @@ class Schema(unittest.TestCase):
         self.assertEqual(self.check(self.data)["reviews"]["fix_now_cap"], 1001)
         self.check({"schema": 1, "converted": "2026-12-01"})
 
+    def test_nudge_bands_type_and_bounds(self):
+        self.data["compaction_stop"]["nudge_bands"] = [50, 99]
+        self.assertEqual(self.check(self.data)["compaction_stop"]["nudge_bands"], [50, 99])
+        for word, values in (
+            ("bound", [49, 99]), ("bound", [50, 100]), ("bound", [50, 50]), ("bound", [99, 50]),
+            ("bound", [50]), ("bound", [50, 85, 99]),
+            ("type", "50 99"), ("type", [True, 99]), ("type", [50, 99.0]), ("type", [50, "99"]),
+        ):
+            with self.subTest(word=word, bands=values):
+                self.refused(word, lambda data: data["compaction_stop"].update(nudge_bands=values))
+
     def test_json(self):
         for raw in (b"{", b"\xff", b'{"schema": NaN}', b"[1,"):
             with self.assertRaises(settings.Refused) as caught:

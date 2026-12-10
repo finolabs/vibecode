@@ -30,7 +30,8 @@ class SharedCopiesTest(unittest.TestCase):
 
     def test_dark_settings_copy_group_stays_self_contained(self):
         primary = "scripts/settings.py"
-        skill_folders = [f"skills/{skill}/scripts" for skill in ("checks", "delegate", "setup")]
+        skill_folders = [f"skills/{skill}/scripts" for skill in
+                         ("checks", "delegate", "handoff", "review-gate", "setup", "status", "tidy", "update")]
         expected = [primary, *(f"{folder}/settings.py" for folder in skill_folders)]
         self.assertEqual([group for group in ci_copy_groups() if primary in group], [expected])
         for folder in skill_folders:

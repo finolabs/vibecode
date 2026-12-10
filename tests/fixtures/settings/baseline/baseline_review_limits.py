@@ -1,4 +1,4 @@
-# Frozen copy of the reader functions of scripts/review_limits.py at commit e5cec10ec54d2daccfdc0655384c5fe80c1fb515.
+# Frozen copy of the reader functions of scripts/review_limits.py at dev/v0.4.0 (858eea53).
 # Test fixture for tests/test_settings_parity.py (docs/specs/settings-file.md part 8.3); not imported by product code.
 import datetime
 import math
@@ -13,16 +13,22 @@ import data_root
 import data_root as dr
 
 
-SETTINGS = {"Rework limit": (2, 2, 4), "Fix-now cap": (5, 0, None)}
+SETTINGS = {"Rework limit": (4, 2, 4), "Fix-now cap": (5, 0, None)}
+
+
+def routing_host_text():
+    """A missing canonical host file means no matrix. Read errors must stop routing."""
+    try:
+        return dr.read_data("host.md").decode("utf-8")
+    except FileNotFoundError:
+        return ""
 
 
 def host_text():
-    """Never honor a repository or environment host-config override."""
+    """Display and advisory limits use their defaults on an unreadable host file."""
     try:
-        if dr.consent_root() is None:
-            return ""
-        return dr.read_data("host.md", 262144).decode("utf-8")
-    except (OSError, UnicodeError, ValueError):
+        return routing_host_text()
+    except (OSError, ValueError):
         return ""
 
 

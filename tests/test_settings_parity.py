@@ -73,9 +73,13 @@ class LegacyParity(TemporaryRoot):
             ("delegation", lambda: b["mode"].effective(), lambda: settings.delegation(snap)),
             ("delegation details", lambda: b["mode"].effective(details=True),
              lambda: settings.delegation(snap, details=True)),
+            ("delegation without environment", lambda: b["mode"].effective(details=True, environment=False),
+             lambda: settings.delegation(snap, details=True, environment=False)),
             ("delegation gate", lambda: b["mode"].effective(keys=["auto_gate", "delegation_mode"], gate_opt_in=True),
              lambda: settings.delegation(snap, keys=["auto_gate", "delegation_mode"], gate_opt_in=True)),
             ("review settings", lambda: b["review_limits"].review_settings(text), lambda: settings.review_settings(snap)),
+            ("routing review settings", lambda: b["review_limits"].review_settings(b["review_limits"].routing_host_text()),
+             lambda: settings.routing_review_settings(snap)),
             ("rework limit", lambda: b["review_limits"].rework_limit(text), lambda: settings.rework_limit(snap)),
             ("fix-now cap", lambda: b["review_limits"].fix_now_cap(text), lambda: settings.fix_now_cap(snap)),
             ("fallback", lambda: b["review_config"].security_fallback(text, today),
@@ -94,6 +98,7 @@ class LegacyParity(TemporaryRoot):
             ("snapshot pause", lambda: b["pause"].host_section_on(), lambda: settings.agent_snapshot("pause", snap)),
             ("project progress", lambda: b["project_progress"].config(), lambda: settings.project_progress(snap)),
             ("compaction stop", lambda: b["compact_stop_hook"].limit_bytes(text), lambda: settings.compaction_stop(snap)),
+            ("nudge bands", b["compaction_bands"].configured, lambda: settings.nudge_bands(snap)),
             ("setup features", lambda: b["setup_features"].declined(), lambda: settings.setup_features(snap)),
             ("instruction check", lambda: b["checkup"].instruction_consent(text), lambda: settings.instruction_check(snap)),
             ("quota inventory", lambda: b["quota_probe"].canonical_config(inventory=True),
@@ -139,6 +144,17 @@ class LegacyParity(TemporaryRoot):
 
     def test_missing_host_file(self):
         self.compare("no host.md")
+
+    def test_routing_propagates_a_host_read_error_but_advice_uses_defaults(self):
+        self.host("")
+        (self.root / "host.md").write_bytes(b"\xff")
+        b = BASE["review_limits"]
+        snap = settings.load()
+        with self.assertRaises(UnicodeDecodeError):
+            b.routing_host_text()
+        with self.assertRaises(UnicodeDecodeError):
+            settings.routing_review_settings(snap)
+        self.assertEqual(settings.review_settings(snap), b.review_settings(b.host_text()))
 
     def test_environment_overrides(self):
         self.host((FIXTURES / "legacy" / "template.md").read_text())

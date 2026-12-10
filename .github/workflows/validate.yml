@@ -81,7 +81,7 @@ jobs:
           launcher = Path("scripts/heavy_run.py")
           if not launcher.is_symlink() or launcher.resolve(strict=True) != Path("skills/delegate/scripts/heavy_run.py").resolve(strict=True):
               sys.exit("scripts/heavy_run.py must link to the delegate launcher")
-          groups = [['scripts/run_env.py', 'skills/delegate/scripts/run_env.py', 'skills/checks/scripts/run_env.py', 'skills/setup/scripts/run_env.py', 'skills/update/scripts/run_env.py'],
+          groups = [['scripts/run_env.py', 'skills/delegate/scripts/run_env.py', 'skills/checks/scripts/run_env.py', 'skills/setup/scripts/run_env.py', 'skills/update/scripts/run_env.py', 'skills/handoff/scripts/run_env.py', 'skills/review-gate/scripts/run_env.py', 'skills/status/scripts/run_env.py', 'skills/tidy/scripts/run_env.py'],
                     ['scripts/checks_list.py', 'skills/setup/scripts/checks_list.py', 'skills/checks/scripts/checks_list.py', 'skills/review-gate/scripts/checks_list.py'],
                     ['skills/delegate/scripts/heavy_run.py', 'skills/checks/scripts/heavy_run.py'],
                     ['scripts/artificial_load.py', 'skills/delegate/scripts/artificial_load.py', 'skills/checks/scripts/artificial_load.py'],
@@ -96,7 +96,7 @@ jobs:
                     ['scripts/brief_check.py', 'skills/handoff/scripts/brief_check.py'],
                     ["scripts/instructions_write.py", "skills/setup/scripts/instructions_write.py"],
                     ["scripts/data_root.py", "skills/coding-router/scripts/data_root.py", "skills/delegate/scripts/data_root.py", "skills/handoff/scripts/data_root.py", "skills/review-gate/scripts/data_root.py", "skills/setup/scripts/data_root.py", "skills/status/scripts/data_root.py", "skills/tidy/scripts/data_root.py", "skills/checks/scripts/data_root.py", "skills/update/scripts/data_root.py"],
-                    ["scripts/settings.py", "skills/checks/scripts/settings.py", "skills/delegate/scripts/settings.py", "skills/setup/scripts/settings.py"],
+                    ["scripts/settings.py", "skills/checks/scripts/settings.py", "skills/delegate/scripts/settings.py", "skills/handoff/scripts/settings.py", "skills/review-gate/scripts/settings.py", "skills/setup/scripts/settings.py", "skills/status/scripts/settings.py", "skills/tidy/scripts/settings.py", "skills/update/scripts/settings.py"],
                     ["skills/commit-messages/scripts/worktree_sweep.py", "skills/review-gate/scripts/worktree_sweep.py", "skills/delegate/scripts/worktree_sweep.py"],
                     ["scripts/fnl_metrics.py", "skills/coding-router/scripts/fnl_metrics.py", "skills/status/scripts/fnl_metrics.py", "skills/update/scripts/fnl_metrics.py", "skills/review-gate/scripts/fnl_metrics.py", "skills/checks/scripts/fnl_metrics.py", "skills/delegate/scripts/fnl_metrics.py"],
                     ["skills/help/references/plain-language.md", "skills/setup/references/plain-language.md"],
@@ -110,7 +110,7 @@ jobs:
                     ["scripts/review_config.py", "skills/delegate/scripts/review_config.py", "skills/review-gate/scripts/review_config.py"],
                     ["scripts/review_limits.py", "skills/delegate/scripts/review_limits.py", "skills/handoff/scripts/review_limits.py", "skills/review-gate/scripts/review_limits.py", "skills/setup/scripts/review_limits.py"],
                     ["scripts/review_pr.py", "skills/delegate/scripts/review_pr.py", "skills/review-gate/scripts/review_pr.py"],
-                    ["scripts/git_metadata.py", "skills/delegate/scripts/git_metadata.py", "skills/review-gate/scripts/git_metadata.py", "skills/checks/scripts/git_metadata.py", "skills/setup/scripts/git_metadata.py", "skills/status/scripts/git_metadata.py"],
+                    ["scripts/git_metadata.py", "skills/delegate/scripts/git_metadata.py", "skills/review-gate/scripts/git_metadata.py", "skills/checks/scripts/git_metadata.py", "skills/setup/scripts/git_metadata.py", "skills/status/scripts/git_metadata.py", "skills/handoff/scripts/git_metadata.py", "skills/tidy/scripts/git_metadata.py", "skills/update/scripts/git_metadata.py"],
                     ["scripts/post_review.py", "skills/review-gate/scripts/post_review.py"],
                     ["scripts/project_progress.py", "skills/status/scripts/project_progress.py", "skills/setup/scripts/project_progress.py", "skills/checks/scripts/project_progress.py", "skills/review-gate/scripts/project_progress.py"],
                     ["scripts/agent_processes.py", "skills/delegate/scripts/agent_processes.py", "skills/status/scripts/agent_processes.py", "skills/setup/scripts/agent_processes.py"],
