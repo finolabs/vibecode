@@ -858,6 +858,12 @@ def effective_kind(text, lines, kind, authors, level=None, current=None, configu
         return "code"
     if review_states(text, lines, kind + "-review", level, current, configured, source).get(owner) in ("out", "reserve"):
         return "code"
+    if source.state == "matrix" and level is not None:
+        # The owner reviews only through a runnable seat of its row whose model family is neither an author's nor
+        # unknown (part E8), and not one held back by its weekly floor.
+        run = family_run(matrix_runs(text, source, lines, kind, level), owner)
+        if run is None or run.drop is not None or run.evidence in set(authors) | {"unknown"}:
+            return "code"
     return kind
 
 
@@ -971,17 +977,27 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
             return role_family(text, source, kind, level), "assigned"
         states = review_states(text, quota_lines, kind + "-review", level, configured=configured, source=source)
         other = [f for f in ORDER if f in present and f not in authors and states[f] != "out"]
-        if confirmed and level is not None:
-            # A review counts for the model family that runs it (part E8): an install whose run at this level is of an
-            # author family, or of no known family, is no independent reviewer.
-            other = [f for f in other if (run := family_run(runs(kind, level), f)) is None
-                     or run.evidence not in authors | {"unknown"}]
         # Posting is only a tie-break between otherwise valid independent fallbacks.
         other.sort(key=lambda f: posting.get(f) != "yes")
         assigned = role_family(text, source, kind, level)
         if matrix == "valid" and assigned is None:
             raise ValueError("review role unassigned")
-        first = [f for f in other if states[f] != "reserve"]
+        if confirmed and level is not None:
+            # A confirmed row is its own fallback order (decision B22): a family reviews only through a runnable seat
+            # of the row, whose model family is neither an author's nor unknown (part E8), in the row's order, and a
+            # seat held back by its weekly floor comes after every ordinary one.
+            found = runs(kind, level)
+            seats = {f: run for f in other if (run := family_run(found, f)) is not None
+                     and run.evidence not in authors | {"unknown"}}
+            other = sorted(seats, key=lambda f: found.index(seats[f]))
+            first = [f for f in other if seats[f].drop is None]
+            if first:
+                return first[0], "assigned" if first[0] == assigned else "capability"
+            if other:
+                return other[0], "weekly-reserve"
+            first = []
+        else:
+            first = [f for f in other if states[f] != "reserve"]
         if assigned in first:
             return assigned, "assigned"
         if first:
