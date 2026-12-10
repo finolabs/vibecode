@@ -147,6 +147,12 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   scope of the eight named lock files. Accepted limit (owner decision, 2026-12-10): when a command starts a worker that
   does not keep the inherited lock descriptors and the wrapper is killed before it writes the holder record, nothing
   holds the lock or records that worker, so a later run can start beside it.
+- Known limitation in 0.4.0 (owner decision, 2026-12-10, "Theo đề xuất"): heavy-waiter priority is not guaranteed.
+  The pending marks in `heavy-intent.lock` are written without a lock, so two heavy waiters can pick the same record
+  and one can overwrite the other's mark and then leave; a failed first write leaves a short unreserved gap too. In
+  either case a new light run can start while a heavy job still waits for the lock (code round 4 of the pull request,
+  blockers B1 to B3, Acceptance 12 and 13). The heavy job still starts once the light runs drain. The redesign, one
+  `fcntl` byte-range lock per waiter record in place of the marks, follows 0.4.0.
 - Detached work: `run` refuses a command that asks for detached work: `-d` or `--detach` as an option of `up` or `run`
   in any Compose spelling (`docker compose`, `docker-compose`) or of `docker run` and `docker container run`; exit 64
   with a fixed message that tells the caller to wrap a foreground script that starts, tests and tears down.
