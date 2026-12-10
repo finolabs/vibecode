@@ -544,7 +544,8 @@ class ModelsTest(unittest.TestCase):
         self.assertEqual(c("claude", None, "implement", 5)[:2], ("claude-opus-5-5", "high"))
         self.assertEqual(c("codex", None, "implement", 2), ("gpt-6.2-sol", "low", "matrix-implement-2,level-2", False))
         self.assertEqual(c("codex", None, "code-review", 4)[:2], ("gpt-6.2-sol", "high"))
-        self.assertEqual(c("codex", None, "implement", 5)[:2], ("gpt-6.2-astra", "high"))
+        # Astra runs at medium wherever the defaults pick it (spec decision 41, owner decision 09/12/2026).
+        self.assertEqual(c("codex", None, "implement", 5)[:2], ("gpt-6.2-astra", "medium"))
         self.assertEqual(c("codex", None, "implement", 2, "transcription")[:2], ("gpt-6.1-terra", "low"))
         self.assertEqual(c("codex", "gpt-6-luna", "code-review", 2)[:3],
                          ("gpt-6.1-terra", "medium", "excluded-pin,matrix-code-review-2,level-2"))
@@ -611,8 +612,9 @@ class ModelsTest(unittest.TestCase):
     def test_mythos_pinned_for_security_review_needs_a_reason(self):
         text = ("## Assignment matrix\n\n- Consent: yes (2026-12-03)\n- Judge: host\n"
                 "- claude: levels 1-5; models claude-mythos-5-2 for security-review\n\n")
+        # A pin takes its cell's effort; the Claude level-5 security cell is Fable at medium (spec decisions 38, 41).
         lines = self.rp.lines(self.rp.pick(host(text), None, 5, kind="security-review"))
-        self.assertEqual(lines, ["claude claude-mythos-5-2 effort=high why=matrix-model,level-5 reason-required"])
+        self.assertEqual(lines, ["claude claude-mythos-5-2 effort=medium why=matrix-model,level-5 reason-required"])
         lines = self.rp.lines(self.rp.pick(host(text), None, 3, kind="code-review"))
         self.assertEqual(lines, ["claude claude-sonnet-5-5 effort=medium why=matrix-code-review-3,level-3"])
 
@@ -623,7 +625,8 @@ class ModelsTest(unittest.TestCase):
                 "claude-fable-5-2 for security-review, code-review, levels 4-5\n\n")
         def lines(kind, level, author_model="claude-opus-5-5"):
             return self.rp.lines(self.rp.pick(host(text), None, level, author="claude", kind=kind, author_model=author_model))
-        for kind, level, model, effort in (("security-review", 5, "mythos", "high"), ("code-review", 5, "fable", "high"),
+        # Each pin takes its cell's effort, medium at levels 4-5 since spec decisions 38 and 41.
+        for kind, level, model, effort in (("security-review", 5, "mythos", "medium"), ("code-review", 5, "fable", "medium"),
                                            ("security-review", 4, "fable", "medium"), ("code-review", 4, "fable", "medium")):
             self.assertEqual(lines(kind, level), [f"claude claude-{model}-5-2 effort={effort} why=matrix-model,"
                                                   f"level-{level} reason-required"])

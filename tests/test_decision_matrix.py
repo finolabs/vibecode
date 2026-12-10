@@ -223,6 +223,17 @@ class SchemaRefusals(unittest.TestCase):
         self.assertEqual((unsafe.state, unsafe.cls), ("invalid", "unsafe file"))
         self.assertEqual(set(cases) | {"unsafe file"}, set(dm.CLASSES))
 
+    def test_a_user_file_cannot_set_the_owner_review_pin(self):
+        # Spec decision 37: the mark is a key of the defaults file only.
+        data = base()
+        data["review_pins"] = {"code-review": {"codex": {"5": "gpt-6.2-astra"}}}
+        self.assertEqual(self.refused(data), "unknown key")
+        for pin in ("explicit", "review"):
+            data = base()
+            data["rows"]["review.code"] = {"1-5": [C("codex", "gpt-6.2-astra", "medium", pin=pin),
+                                                   C("claude", "claude-opus-5-5", "medium")]}
+            self.assertEqual(self.refused(data), "bad candidate")
+
     def test_when_across_installs_is_misplaced(self):
         data = base()
         data["rows"]["implement.fix"]["1-4"][1]["when"] = "then"
@@ -814,6 +825,29 @@ class Families(unittest.TestCase):
         self.assertEqual([i for i, _, _ in runnable(lines)], ["codex", "antigravity", "claude"])
         unknown = answer(data, "review.code", 4, authors={"codex": None})
         self.assertIn("drop codex: author family", unknown)
+
+    def test_an_owner_marked_default_is_the_only_default_pin(self):
+        # Spec decision 37 (owner decision 10/12/2026): only the marked level-5 Codex default of `review.code` and
+        # `review.security` prints `pin=explicit`; every other default cell stays `pin=default`.
+        self.assertEqual(dm.D["review_pins"], {"code-review": {"codex": {"5": "gpt-6.2-astra"}},
+                                               "security-review": {"codex": {"5": "gpt-6.2-astra"}}})
+        for kind, families in dm.D["review_pins"].items():
+            for family, levels in families.items():
+                for level, model in levels.items():
+                    self.assertEqual(dm.D["kinds"][kind][family][int(level) - 1][0], model)
+        data = base()
+        for row in ("review.code", "review.security", "review.ui", "review.docs"):
+            for level in (4, 5):
+                with self.subTest(row=row, level=level):
+                    pins = {i: f["pin"] for i, _, f in runnable(answer(data, row, level))}
+                    marked = level == 5 and row in ("review.code", "review.security")
+                    self.assertEqual(pins.get("codex", pins.get("codex-accounts")), "explicit" if marked else "default")
+                    self.assertEqual({i: p for i, p in pins.items() if not i.startswith("codex")},
+                                     {"claude": "default", "antigravity": "default"})
+        kept = answer(data, "review.code", 5, authors={"codex": "gpt-6.2-sol"})
+        self.assertNotIn("drop codex: author family", kept)
+        dropped = answer(data, "review.code", 4, authors={"codex": "gpt-6.1-terra"})
+        self.assertIn("drop codex: author family", dropped)
 
     def test_gateway_review_never_counts(self):
         data = base()

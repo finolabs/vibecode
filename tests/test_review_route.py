@@ -514,6 +514,25 @@ class HigherModelRouteTest(unittest.TestCase):
         # Fable counts without complete evidence of the author's model, unless it wrote part of the change.
         self.assertEqual(self.pick(self.work(), ranks={"claude": (0, False)}), [row, row])
 
+    def test_an_owner_marked_default_is_the_codex_review_pin(self):
+        # Spec decision 37 (owner decision 10/12/2026): the level-5 Codex default of the code and security rows counts
+        # as `pin=explicit`; an unmarked default (level 4, Sol over a Terra author) still supplies no pin.
+        from datetime import date
+        data = {"schema": 1, "consent": "2026-12-07", "source": {"legacy_digest": None, "converted": None},
+                "installs": {name: {"levels": [1, 5]} for name in ("claude", "codex", "antigravity")}, "rows": {}}
+        text = host()
+        confirmed = route.dm.source_state(text, json.dumps(data).encode(), date(2026, 12, 9))
+        self.assertEqual(confirmed.state, "matrix")
+        sol = {"codex": (route.model_rank("codex", "gpt-6.2-sol"), True)}
+        row = ("codex", "headless", "assigned-higher-model", "codex", "gpt-6.2-astra", "effort=medium")
+        for kind in ("code", "security"):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.pick(text, author="codex", ranks=sol, level=5, kinds=(kind,), source=confirmed),
+                                 [row])
+        terra = {"codex": (route.model_rank("codex", "gpt-6.1-terra"), True)}
+        rows = self.pick(text, author="codex", ranks=terra, level=4, kinds=("code",), source=confirmed)
+        self.assertEqual(rows[0][:3], ("claude", "agent", "assigned"))
+
     def test_every_missing_condition_goes_to_another_family(self):
         reach = ("\n## Coordinators and reach\n\n| Coordinator | Claude Code | Codex | Antigravity |\n| --- | --- | --- | --- |\n"
                  "| Codex | no | — | yes |\n\n")
