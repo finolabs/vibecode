@@ -2,8 +2,8 @@
 """Read-only upgrade-note checks and the legacy host settings Check reports.
 
 `upgrade_state.py <state>` exits 0 when done, 1 when open, 3 when not applicable and 2 when unknown.
-It reads the canonical host config (and, for `repo-checks`, the current repository's approved check
-list), prints nothing, writes nothing, runs nothing and makes no network call.
+It reads the canonical host config, `decision-matrix.json` beside it (and, for `repo-checks`, the current
+repository's approved check list), prints nothing, writes nothing, runs nothing and makes no network call.
 """
 
 import os
@@ -81,6 +81,14 @@ def state(name):
         return UNKNOWN
     text = host_text()
     titles = headings(text)
+    if name == "decision-matrix":
+        # 0.4.0: open while the assignment matrix still routes (or changed after conversion), done once the file
+        # routes or a newer version wrote it, not applicable with neither.
+        found = matrix_state(text)
+        return {"matrix": DONE, "unsupported": DONE, "none": NOT_APPLICABLE}.get(found, OPEN)
+    if name in ("matrix", "roles-retired", "levels-retired", "levels") and matrix_state(text) == "matrix":
+        # A converted machine has completed these migrations, also once the old section is removed.
+        return DONE
     absent = dict(zip(("no-checks-section", "no-project-settings", "no-project-labels",
                        "no-global-lines", "no-parallel-lines"), (key for key, _, _ in LEGACY)))
     if name in absent:
@@ -120,6 +128,13 @@ def state(name):
             return OPEN
         return DONE if "afk" in titles else NOT_APPLICABLE
     return UNKNOWN
+
+
+def matrix_state(text):
+    """The resolver's source state (part E7) of `decision-matrix.json` against this host config."""
+    import decision_matrix as dm
+    raw, refused = dm.read_file()
+    return dm.source_state(text, raw, refused=refused).state
 
 
 def section(text, title):

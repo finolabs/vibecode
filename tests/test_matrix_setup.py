@@ -655,6 +655,26 @@ class MatrixSetupTest(unittest.TestCase):
         code, out, err = self.cli('preview', '--judge', 'host', '--consent', 'yes', *args)
         self.assertEqual(code, 0, err)
 
+    def test_show_and_recommend_follow_a_decision_matrix_in_force(self):
+        """Part E7: with `decision-matrix.json` in force, show renders the resolver's grid and recommend proposes no
+        assignment matrix lines, so setup never reports the legacy roles as effective."""
+        self.inventory([('Claude Code', 'yes'), ('Codex', 'yes'), ('Antigravity', 'yes')])
+        data = json.loads((ROOT / 'tests/fixtures/decision-matrix-example.json').read_text())
+        data['consent'] = '2026-11-01'
+        matrix = self.host.parent / 'decision-matrix.json'
+        matrix.write_text(json.dumps(data))
+        matrix.chmod(0o600)
+        code, out, _ = self.cli('show')
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines()[0], 'source=matrix')
+        self.assertIn('| implement.fix | 3 | claude claude-opus-5-5 medium > codex gpt-6.2-sol medium |',
+                      out.splitlines())
+        self.assertNotIn('Judge:', out)
+        result = self.recommend()
+        self.assertFalse(result['recommend'])
+        self.assertNotIn('lines', result)
+        self.assertIn('decision-matrix.json', result['reason'])
+
     def test_recommend_adds_named_work_types_and_an_extra_install(self):
         self.inventory([('Claude Code', 'yes'), ('Codex', 'yes'), ('Antigravity', 'no')])
         (self.home / '.claude-alt').mkdir()
