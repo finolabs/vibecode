@@ -808,6 +808,18 @@
  "kind_alias": {
   "navigator": "advisor"
  },
+ "review_pins": {
+  "code-review": {
+   "codex": {
+    "5": "gpt-6.2-astra"
+   }
+  },
+  "security-review": {
+   "codex": {
+    "5": "gpt-6.2-astra"
+   }
+  }
+ },
  "image": {
   "codex": [
    "default",

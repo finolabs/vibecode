@@ -1219,6 +1219,11 @@ def default_cands(ctx, row, level, work_type):
             model, effort = cell if cell else ("default", "none")
             if effort is None:
                 effort = "planner"
+        # A default cell the owner marked as a review pin counts as `pin=explicit` for the role-pin rule (owner
+        # decision 10/12/2026, spec decision 37, part E8). The mark lives only in the defaults file, never in `check`'s
+        # schema, so a user's own file cannot forge it.
+        marked = D["review_pins"].get(kind, {}).get(family, {}).get(str(level)) == model
+        pin = "explicit" if marked else "default"
         pool = pool_of(data, install)
         if pool:
             if pool in pools_seen:
@@ -1226,9 +1231,9 @@ def default_cands(ctx, row, level, work_type):
             pools_seen.add(pool)
             members = [m for m in data["pools"][pool] if installs[m]["levels"][0] <= level <= installs[m]["levels"][1]
                        and (work_type is None or not implement or work_type in installs[m].get("works_on", []))]
-            found.append(Cand(pool=pool, model=model, effort=effort, pin="default", members=members))
+            found.append(Cand(pool=pool, model=model, effort=effort, pin=pin, members=members))
         else:
-            found.append(Cand(install, model=model, effort=effort, pin="default"))
+            found.append(Cand(install, model=model, effort=effort, pin=pin))
     return found, drops
 
 
