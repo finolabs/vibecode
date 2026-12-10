@@ -775,7 +775,8 @@ def command(agent, entry, label, admit=None):
 
 def read_family(family, max_age_minutes=15):
     """Synchronous, opt-in reading; all reservations are local and locked."""
-    configs = config()
+    initial = machine_settings.load(canonical_only=True)
+    configs = config(initial)
     entry = configs.get(family)
     if entry is None:
         recorded = canonical_config().get(family, {})
@@ -786,6 +787,10 @@ def read_family(family, max_age_minutes=15):
         except (OSError, ValueError, TypeError, KeyError):
             cache = {}
         return read_lines(family, labels, {label: "off" for label in labels}, cache)
+    def same_binding():
+        current = machine_settings.load(canonical_only=True)
+        return config(current).get(family) == entry and machine_settings.quota_revision(current) == machine_settings.quota_revision(initial)
+
     change = program_change(entry)
     if change:
         return ["Quota " + changed_line(family, change)]  # never run the changed program
@@ -794,6 +799,8 @@ def read_family(family, max_age_minutes=15):
     labels = entry["configs"]
     try:
         with state_folder(create=True) as folder:
+            if not same_binding():
+                return read_lines(family, labels, {label: "off" for label in labels}, {})
             current = now()
             cache = prune(read_cache(folder, repair=True), family, labels)
             if marker(folder, current):
@@ -816,7 +823,7 @@ def read_family(family, max_age_minutes=15):
             for agent, label in jobs:
                 # Recheck consent and the reservation before every invocation, and again under the state lock at the
                 # launch itself (`admit`), so a setup change applied before then starts no process for this install.
-                if config().get(agent) != entry:
+                if not same_binding():
                     states[label] = "off"
                     continue
 
@@ -826,7 +833,7 @@ def read_family(family, max_age_minutes=15):
                         saved = marker(folder, now())
                         if not saved or saved["token"] != token:
                             raise Refused("busy")
-                        if config().get(agent) != entry:
+                        if not same_binding():
                             raise Refused("off")
                         yield
 
@@ -863,7 +870,7 @@ def read_family(family, max_age_minutes=15):
                     if not saved or saved["token"] != token:
                         states[label] = "busy"
                         continue
-                    if config().get(agent) != entry:
+                    if not same_binding():
                         states[label] = "off"  # setup changed the installs during the reading: discard it
                         continue
                     delays = prune(backoff(folder, configs, now()), family, labels)
@@ -984,13 +991,13 @@ def fresh(entry, current):
                     and reset_within_window(g, timestamp(entry["measured"])) for g in entry["groups"]))
 
 
-def no_limits(folder):
+def no_limits(folder, snap=None):
     """Claude installs whose last reply proved API billing, from existing backoff metadata."""
     try:
         entries = read_json(folder, "backoff.json").get("claude", {})
         if not isinstance(entries, dict) or len(entries) > MAX_INSTALLS:
             return set()
-        configured = canonical_config().get("claude", {}).get("configs", {})
+        configured = canonical_config(snap=snap).get("claude", {}).get("configs", {})
         current = now()
         labels = set()
         for label, record in entries.items():
@@ -1115,16 +1122,17 @@ def live_evidence(current=None):
     backoff records, the rate-limit markers and the time `host.md` last changed. An unreadable or malformed file
     raises ValueError or OSError; a missing state folder raises FileNotFoundError (no evidence)."""
     current = current or now()
-    configs = canonical_config(inventory=True, strict=True)
-    # Agents whose live read this request would refuse: the probe is off, the install's executable is not
-    # confirmed, or the program changed since setup. Their cached readings are never evidence.
-    confirmed = config()
-    refused = set()
-    for agent in configs:
-        entry = confirmed.get(agent)
-        if entry is None or program_change(entry) is not None:
-            refused.add(agent)
-    with state_folder(read_only=True) as folder:
+    with state_folder(shared=True) as folder:
+        snap = machine_settings.load(canonical_only=True)
+        configs = canonical_config(inventory=True, strict=True, snap=snap)
+        # Agents whose live read this request would refuse: the probe is off, the install's executable is not
+        # confirmed, or the program changed since setup. Their cached readings are never evidence.
+        confirmed = config(snap)
+        refused = set()
+        for agent in configs:
+            entry = confirmed.get(agent)
+            if entry is None or program_change(entry) is not None:
+                refused.add(agent)
         cache = read_cache(folder, strict=True)
         try:
             backoffs = read_json(folder, "backoff.json")
@@ -1138,12 +1146,16 @@ def live_evidence(current=None):
             for label, entry in labels.items():
                 backoff_record(label, entry)
         markers = limit_markers(folder)
-    try:
-        with dr.data_folder(".") as root:
-            changed = datetime.fromtimestamp(os.stat("host.md", dir_fd=root, follow_symlinks=False).st_mtime,
-                                             timezone.utc)
-    except FileNotFoundError:
-        changed = None
+        if snap.source is not None:
+            revision = machine_settings.quota_revision(snap)
+            changed = timestamp(revision) if revision else None
+        else:
+            try:
+                with dr.data_folder(".") as root:
+                    changed = datetime.fromtimestamp(os.stat("host.md", dir_fd=root, follow_symlinks=False).st_mtime,
+                                                     timezone.utc)
+            except FileNotFoundError:
+                changed = None
     return {"current": current, "configs": configs, "cache": cache, "backoffs": backoffs, "markers": markers,
             "config_changed": changed, "refused": refused}
 
@@ -1224,7 +1236,7 @@ def status_lines(strict=False, *, snap=None, environment=True):
         with state_folder(read_only=True) as folder:
             cache = read_cache(folder, strict=strict)
             limits = limit_markers(folder)
-            unlimited = no_limits(folder)
+            unlimited = no_limits(folder, snap)
             try:
                 backoffs = read_json(folder, "backoff.json") if limits else {}
             except FileNotFoundError:
@@ -1259,14 +1271,14 @@ def status_lines(strict=False, *, snap=None, environment=True):
         return ["Quota: unverified (no reading)."]
 
 
-def routing_evidence(*, environment=True):
+def routing_evidence(*, environment=True, snap=None):
     """Return (status lines, configured labels) from one quota binding, or discard the lines.
 
     E4 can pass the pair to routing instead of loading status and labels independently. Bracket the
     state read with settings loads: a rebind can publish while a consumer already holds old cache bytes.
     Matrix routing uses environment=False, keeping its canonical floor view.
     """
-    before = machine_settings.load(canonical_only=True)
+    before = snap if snap is not None else machine_settings.load(canonical_only=True)
     lines = status_lines(snap=before, environment=environment)
     after = machine_settings.load(canonical_only=True)
 

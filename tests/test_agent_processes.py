@@ -145,7 +145,8 @@ class SnapshotConsentTest(unittest.TestCase):
         self.assertEqual(self.host.read_bytes(), before)
         self.assertEqual(ap.main(['on', '--dry-run']), 0)
         self.assertEqual(self.host.read_bytes(), before)
-        self.assertEqual(ap.main(['on', '--yes']), 0)
+        token = ap.configure('on', dry_run=True).split('Token: ')[1]
+        self.assertEqual(ap.main(['on', '--yes', '--token', token]), 0)
         self.assertTrue(ap.enabled())
         self.assertTrue(self.host.read_bytes().startswith(before))
         self.assertEqual(self.host.stat().st_mode & 0o777, 0o600)
@@ -160,7 +161,8 @@ class SnapshotConsentTest(unittest.TestCase):
                 self.assertFalse(ap.enabled())
                 ap.main([])
             probe.assert_called_once()
-        self.assertEqual(ap.main(['off', '--yes']), 0)
+        token = ap.configure('off', dry_run=True).split('Token: ')[1]
+        self.assertEqual(ap.main(['off', '--yes', '--token', token]), 0)
         self.assertFalse(ap.enabled())
         self.assertEqual(self.host.read_text().count('## Agent snapshot'), 1)
         self.assertIn('- Snapshot: off', self.host.read_text())

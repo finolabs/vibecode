@@ -20,9 +20,10 @@ PLUGIN = "finolabs-vibecode"
 PRINCIPLE = "A file that says something is on is not proof that it runs."
 # Required sections; Effort preference, Delegation mode, Routing and ZCode are optional, and the `## Limits` section
 # retired in 0.2.5 (nothing reads it) is optional too, so a host config that dropped it stays complete.
-HEADINGS = {"Briefs folder", "Coordinators and reach", "Instruction check",
-            "Dispatch marker", "Claude Code", "Codex", "Antigravity",
-            "Review posting", "Delegate environment"}
+# Machine sections are not required (settings-file spec parts 5 and 8.2): absent, their areas read as defaults, so a
+# prose-only host config is complete; the machine settings row reports each area's state.
+HEADINGS = {"Briefs folder", "Dispatch marker", "Claude Code", "Codex", "Antigravity"}
+MACHINE_HEADINGS = {"Coordinators and reach", "Instruction check", "Review posting", "Delegate environment"}
 MAX_BYTES = 262144
 # Skills that lost the fnl- prefix in 0.2.5; the old names were removed in 0.3.2 and no longer load at all.
 # Each maps to the name files must use.
@@ -293,24 +294,18 @@ def text_check(name, paths, predicate, present, absent, reader=read):
     return item(name, status, "file unreadable or symlink refused" if status == "unverified" else absent)
 
 
-def agents_evidence(status, text):
-    if status == "unverified":
+def agents_evidence(status, text, snap=None):
+    import settings
+    if snap is None:
+        snap = settings.snapshot_for(text)
+    if snap.source is None and status == "unverified":
         return item("agents inventory", "unverified", "host config unreadable or symlink refused")
-    sections = re.findall(r"^## Agents on this machine[ \t]*\r?$.*?(?=^#{1,2} |\Z)", text, re.M | re.S)
-    if not sections:
-        return item("agents inventory", "missing", "section absent; run /setup scan")
-    if len(sections) != 1:
-        return item("agents inventory", "unverified", "duplicate section; run /setup scan")
-    rows = {}
-    for line in sections[0].splitlines():
-        cells = [v.strip() for v in line.strip().strip("|").split("|")]
-        if len(cells) == 5 and cells[0] in {"Claude Code", "Codex", "Antigravity", "ZCode"}:
-            if cells[0] in rows:
-                return item("agents inventory", "unverified", "duplicate agent row")
-            rows[cells[0]] = cells[-1]
+    rows, problem = settings.doctor_agent_dates(text, snap)
+    if problem:
+        return item("agents inventory", "missing" if problem.startswith("section absent") else "unverified", problem)
     try:
         # The three original rows are required; a ZCode row is optional, so older inventories stay valid.
-        if not {"Claude Code", "Codex", "Antigravity"} <= set(rows):
+        if not {"claude", "codex", "antigravity"} <= set(rows):
             raise ValueError("incomplete rows")
         dates = [datetime.date.fromisoformat(value) for value in rows.values()]
         today = datetime.date.today()
@@ -323,13 +318,15 @@ def agents_evidence(status, text):
     return item("agents inventory", "ok", "recent file inventory only; live access unverified")
 
 
-def canonical_matrix():
-    """The readers take roles and judge from the canonical host config only, never from an override."""
+def canonical_matrix(snap=None):
+    """Use the canonical machine inventory and the assignment matrix text from the same read."""
     import assignments
-    try:
-        text = dr.read_data("host.md", MAX_BYTES).decode("utf-8")
-    except (OSError, ValueError, UnicodeError):
-        return "unverified", assignments.parse(""), ""
+    import settings
+    if snap is None:
+        snap = settings.load(canonical_only=True)
+    text = settings.RoutingText(snap)
+    if snap.error is not None and not (snap.converted and isinstance(snap.error, FileNotFoundError)):
+        return "unverified", assignments.parse(""), text
     return "ok", assignments.parse(text), text
 
 
@@ -351,6 +348,8 @@ def assignments_evidence(status, matrix, text):
     from assignments import ROLES
     if status != "ok":
         return None
+    if json_matrix_in_force(text):
+        return "ok", "decision-matrix.json in force; the assignment matrix and its roles are not read"
     # A leftover Agent roles or Agent levels section beside a matrix is named in the legacy host settings row instead.
     unset = "roles and judge unset, reviews not routed, judge falls to the host model"
     if matrix.state == "absent":
@@ -371,6 +370,77 @@ def assignments_evidence(status, matrix, text):
     judge = "host (jev retired)" if matrix.judge == "jev" else matrix.judge
     return "ok", (f"matrix valid; {len(matrix.agents)} agents; judge {judge}; roles assigned: "
                   + (", ".join(roles) or "none"))
+
+
+def json_matrix_in_force(text):
+    """True when the resolver routes from `decision-matrix.json` (source state `matrix`, part E7)."""
+    import decision_matrix as dm
+    try:
+        raw, refused = dm.read_file()
+        return dm.source_state(text, raw, refused=refused).state == "matrix"
+    except (OSError, ValueError):
+        return False
+
+
+def decision_matrix_evidence(status, text, root=None):
+    """The `decision-matrix.json` row (part E7): source state, refusal class, thin rows, a leftover assignment matrix
+    and the repository's project override, in fixed words only; never a value from either file. None when the
+    canonical host config cannot be read."""
+    if status != "ok":
+        return None
+    import decision_matrix as dm
+    raw, refused = dm.read_file()
+    source = dm.source_state(text, raw, refused=refused)
+    fix = "fix: /setup delegation"
+    if source.state == "none":
+        return item("decision matrix", "ok", "source=none; no matrix file and no assignment matrix; defaults route")
+    if source.state == "legacy":
+        return item("decision matrix", "ok", "source=legacy; routing reads the assignment matrix as before; "
+                                              "/setup delegation converts it (matrix_setup.py convert)")
+    if source.state == "legacy-newer":
+        return item("decision matrix", "missing", "source=legacy-newer; " + source.note +
+                    "; routing reads the assignment matrix; /setup delegation converts again")
+    if source.state == "unsupported":
+        return item("decision matrix", "missing", "source=unsupported; matrix written by a newer version; "
+                    + ("routing reads the assignment matrix; " if source.legacy else "no route; ") + "update the plugin")
+    if source.state == "invalid":
+        return item("decision matrix", "missing", f"source=invalid; refusal class {source.cls}; "
+                    + ("routing reads the assignment matrix; " if source.legacy else "no route; ")
+                    + fix + " or matrix_setup.py rollback")
+    reason = f"source=matrix; thin rows {len(source.thin)}" + (f" ({fix})" if source.thin else "")
+    if dm.legacy_digest(text) is not None:
+        reason += ("; leftover ## Assignment matrix beside the matrix, not read while it matches "
+                   "(information; cleanup is offered in a later release)")
+    status = "ok"
+    if root is not None:
+        override, note = dm.read_override(str(root), source.data, text)
+        if note:
+            status, reason = "missing", reason + "; this repository: " + note + " (ignored; fix its project settings)"
+        elif override:
+            reason += "; this repository: project override in force"
+    return item("decision matrix", status, reason + "; grid: checkup.py --grid")
+
+
+def repository_of(root):
+    """The repository root that holds the working folder, or None outside a repository."""
+    return root if os.path.lexists(root / ".git") else None
+
+
+def decision_matrix_grid(root=None):
+    """The effective grid for this repository (decision B24), rendered by the resolver's `show`."""
+    import decision_matrix as dm
+    text = canonical_matrix()[2]
+    raw, refused = dm.read_file()
+    source = dm.source_state(text, raw, refused=refused)
+    ctx = dm.Context(text, source.data, source.state)
+    lines = []
+    if root is not None and source.state == "matrix":
+        ctx.override, note = dm.read_override(str(root), source.data, text)
+        if note:
+            lines.append(note)
+    if source.note:
+        lines.append(source.note)
+    return lines + dm.show_lines(ctx, source)
 
 
 def retired_evidence(paths, reader=read):
@@ -1064,13 +1134,13 @@ def limit_lines(block):
     return lines
 
 
-def project_tracking(text, root):
+def project_tracking(text, root, snap=None):
     """Diagnose the ledger join from the repository's approved settings file without exporting values."""
     import project_progress as pp
     from settings import project_progress_ambiguous
 
     rows = []
-    if project_progress_ambiguous(legacy_text=text):
+    if project_progress_ambiguous(snap, legacy_text=text):
         rows.append(item('project progress', 'unverified', 'invalid Project progress section'))
     state, stored = pp.store.settings_state(root)
     if state != 'unset' and state != 'approved':
@@ -1351,12 +1421,38 @@ def heading_check(status, text, snap):
     present = settings.doctor_headings(text, snap)
     missing = sorted(HEADINGS - present)
     # Posting has its own setup step, so only the delegation template's sections show it ran.
-    never = not (HEADINGS - {"Review posting"}) & present
+    never = not ((HEADINGS | MACHINE_HEADINGS) - {"Review posting"}) & present
     return item("host config", status if status != "ok" else ("missing" if missing and not never else "ok"),
                 ("delegation not set up; /setup delegation sets it up" if never else
                  "required headings present; values not validated" if not missing else
                  "required headings absent: " + ", ".join(missing)) if status == "ok" else
                 "host config absent or unreadable")
+
+
+def settings_evidence(snap):
+    import settings
+    lines = settings.show(snap)
+    states = {snap.state(area) for area in settings.AREAS}
+    if snap.coinciding:
+        lines.append("repository settings at the data root; move the data root through /setup")
+    elif snap.collision == settings.INDETERMINATE:
+        lines.append("data root repository identity unknown; repair the git metadata around the data root")
+    elif snap.source == "missing":
+        # Only the fixed backup filename is evidence here. Doctor never loads a backup's values.
+        from settings_writer import BACKUPS, conversion_backup_name
+        try:
+            with dr.data_folder(BACKUPS, private=True) as folder:
+                name = conversion_backup_name(folder)
+        except (OSError, ValueError):
+            name = None
+        if name:
+            lines.append("host backup: " + name + "; preview rollback through /setup")
+    if states & {"missing", "invalid"}:
+        lines.append("recover through /setup rollback or /setup <feature>")
+    elif "legacy" in states:
+        lines.append("conversion available through /setup")
+    status = "unverified" if states & {"invalid", "unsupported"} else "missing" if "missing" in states else "ok"
+    return item("machine settings", status, " | ".join(lines))
 
 
 def collect(payload=False):
@@ -1414,12 +1510,13 @@ def collect(payload=False):
     snap = machine_settings.load(canonical_only=True)
     host_config = heading_check(status, text, snap)
     # Folded into this row so the report stays within forty lines.
-    found = assignments_evidence(*canonical_matrix())
+    matrix_status, _, matrix_text = canonical = canonical_matrix(snap)
+    found = assignments_evidence(*canonical)
     if found:
         if found[0] == "missing" and host_config["status"] == "ok":
             host_config["status"] = "missing"
         host_config["reason"] += "; assignments: " + found[1]
-    inventory = agents_evidence(status, text)
+    inventory = agents_evidence(status, text, snap)
     context = [root / "CLAUDE.md", root / "CLAUDE.local.md", root / "AGENTS.override.md",
                root / "AGENTS.md", root / "GEMINI.md"]
     repository = [
@@ -1433,7 +1530,7 @@ def collect(payload=False):
                    "review-gate adoption line present", "review-gate adoption line absent", reader=context_read),
         item("workflow", "unverified", "files cannot prove agents follow routing or review gates"),
     ]
-    repository.extend(project_tracking(config_text, root))
+    repository.extend(project_tracking(config_text, root, snap))
     data_path, data_source = dr.data_root()
     from quota_probe import status_lines
     quota = item("quota", "unverified", "advisory cache; " + " | ".join(status_lines()))
@@ -1448,8 +1545,9 @@ def collect(payload=False):
     sandbox, sandbox_rows = sandbox_evidence()
     return {"principle": PRINCIPLE, "hosts": hosts, "instructions": instruction_block,
             "limits": effective_limits(root, snap), "setup": [
-            item("data root", data_source, str(data_path)), host_config, inventory, quota,
+            item("data root", data_source, str(data_path)), host_config, settings_evidence(snap), inventory, quota,
             *legacy_evidence(config_status, config_text),
+            *[row for row in [decision_matrix_evidence(matrix_status, matrix_text, repository_of(root))] if row],
             *sandbox_rows, *compaction_evidence(claude_home, root),
             *other_claude_homes(home, claude_home),
             *claude_plugin_enablement(home, claude_home),
@@ -1464,9 +1562,14 @@ def collect(payload=False):
 
 def main():
     try:
-        if any(arg not in {"--json", "--judge-payload"} for arg in sys.argv[1:]) or len(sys.argv[1:]) > 1:
+        if any(arg not in {"--json", "--judge-payload", "--grid"} for arg in sys.argv[1:]) or len(sys.argv[1:]) > 1:
             result = {"principle": PRINCIPLE, "hosts": {},
-                      "setup": [item("arguments", "unverified", "usage: checkup.py [--json | --judge-payload]")]}
+                      "setup": [item("arguments", "unverified", "usage: checkup.py [--json | --judge-payload | --grid]")]}
+        elif "--grid" in sys.argv[1:]:
+            cwd = Path.cwd()
+            root = next((p for p in (cwd, *cwd.parents) if os.path.lexists(p / ".git")), None)
+            print("\n".join(decision_matrix_grid(root)))
+            return 0
         else:
             result = collect(payload=True) if "--judge-payload" in sys.argv[1:] else collect()
     except Exception:

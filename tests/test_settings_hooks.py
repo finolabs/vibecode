@@ -29,7 +29,8 @@ root = home / ".finolabs/vibecode"
 root_info = root.stat()
 import settings
 
-settings._TEST_JSON_PATH = case != "legacy"
+if case == "legacy":
+    settings.LEGACY_ONLY = True
 original_open = os.open
 
 def checked_open(name, flags, *args, **kwargs):
@@ -182,7 +183,7 @@ class SettingsHooksE2a(E2aRoot):
                     self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o640)
                     self.assertFalse((self.root / "replacement.json").exists())
 
-    def test_e2a_hooks_use_valid_settings_only_through_test_injection(self):
+    def test_activated_hooks_use_valid_settings_within_bounds(self):
         self.host(E2A_MARKER)
         self.place("valid")
         before = self.path.read_bytes()
@@ -199,6 +200,7 @@ class SettingsHooksE2a(E2aRoot):
         self.assertEqual(self.host_path.read_text(), E2A_MARKER + LEGACY_ON)
 
 
+"""E2b hook answers, marks and alarm bounds (settings-file.md parts 6.3 and 8.3 item 6)."""
 import hashlib
 import json
 import os
@@ -227,7 +229,8 @@ sys.path.insert(0, str(Path(repo) / 'scripts'))
 from tests.data_root_fixture import account
 account(unittest.TestCase(), home)
 import settings
-settings._TEST_JSON_PATH = case != 'legacy'
+if case == "legacy":
+    settings.LEGACY_ONLY = True
 root = Path(home) / '.finolabs/vibecode'
 mark = root / 'state/afk-stop' / MARK
 limit = root / 'state/quota/limits.json'
@@ -397,7 +400,6 @@ class E2c1AutoMergeRead(unittest.TestCase):
     def read(self, expected):
         stdout, stderr = io.StringIO(), io.StringIO()
         with mock.patch.object(self.am, "project_value", return_value=None), \
-                mock.patch.object(self.am.settings, "_TEST_JSON_PATH", True), \
                 mock.patch.object(self.am.dr, "read_settings_file", wraps=self.am.dr.read_settings_file) as read, \
                 redirect_stdout(stdout), redirect_stderr(stderr):
             start = time.monotonic()
@@ -470,3 +472,19 @@ class E2c1AutoMergeRead(unittest.TestCase):
             self.read("off")
         self.assertEqual(swaps, ["settings.json"])
         self.assertEqual(self.file.read_bytes(), self.valid)
+
+
+class E2cSessionViews(E2aRoot):
+    def test_session_posting_and_families_ignore_stale_headings_within_bound(self):
+        import session_start
+        import settings
+
+        self.host(E2A_MARKER + "## Review posting\n- codex: yes (checked 2026-11-30)\n")
+        for raw, mode in ((b"{", 0o600), (document(), 0o644), (b" " * (settings.MAX_BYTES + 1), 0o600)):
+            self.install(raw, mode)
+            before = self.path.stat()
+            start = time.monotonic()
+            self.assertEqual(session_start.present_families(), session_start.ALL_FAMILIES)
+            self.assertIn("codex unverified", session_start.roles_words())
+            self.assertLess(time.monotonic() - start, BOUNDS["session_start"])
+            self.assertEqual(self.path.stat().st_mtime_ns, before.st_mtime_ns)

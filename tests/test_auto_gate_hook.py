@@ -203,6 +203,29 @@ settings.delegation = delegation
         self.assertEqual(self.config.read_text(), after)
         self.assertFalse(self.folder.exists())
 
+    def test_auto_gate_uses_one_converted_snapshot_during_an_interleaved_write(self):
+        path = self.config.with_name("settings.json")
+        doc = {"schema": 1, "converted": "2026-11-01", "delegation": {"auto_gate": "on", "mode": "manual"}}
+        self.config.write_text("## Machine settings\n")
+        path.write_text(json.dumps(doc))
+        path.chmod(0o600)
+        doc["delegation"] = {"auto_gate": "off", "mode": "auto"}
+        setup = self.setup + f"""
+import settings
+from pathlib import Path
+settings._TEST_JSON_PATH = True
+real_delegation = settings.delegation
+def interleave(snap, **options):
+    result = real_delegation(snap, **options)
+    if options.get("keys") == ("auto_gate",):
+        Path({str(path)!r}).write_text({json.dumps(doc)!r})
+    return result
+settings.delegation = interleave
+"""
+        self.assertEqual(self.run_hook(setup=setup), "")
+        self.assertEqual(json.loads(path.read_text()), doc)
+        self.assertFalse(self.folder.exists())
+
     def test_unsafe_canonical_config_allows_without_state(self):
         # Give the dispatch a readable, matrix-free routing input. The hook and
         # both writers still read the real fixture when deciding auto-gate state.
@@ -801,7 +824,7 @@ auto_gate.fcntl.flock = contend
         if kind == "review":
             from tests.test_route_pick import MACHINE
             self.config.write_text(self.config.read_text() + "\n" + MACHINE)
-            args += ["--author", "codex"]
+            args += ["--author", "codex", "--review-kind", "code"]
         setup = 'sys.path.insert(0, ' + repr(str(folder)) + ')\n' + setup
         result = subprocess.run([sys.executable, "-I", "-c", BOOT.format(setup=setup),
                                  str(self.home), str(script), *args], cwd=self.repo,

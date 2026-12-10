@@ -775,22 +775,41 @@ class CheckupTest(unittest.TestCase):
         self.assertEqual(row["status"], "missing")
         self.assertIn("Briefs folder", row["reason"])
         self.assertNotIn("Agent roles", row["reason"])
-        self.assertIn("Review posting", row["reason"])
-        self.assertIn("Delegate environment", row["reason"])
+        for heading in checkup.MACHINE_HEADINGS:
+            self.assertNotIn(heading, row["reason"])
         config.write_text("\n".join("## " + h for h in sorted(checkup.HEADINGS)))
         self.assertEqual(self.setup_item("host config")["status"], "ok")
         template = (ROOT / "skills/delegate/references/host-template.md").read_text()
-        self.assertEqual(checkup.HEADINGS, set(re.findall(r"^## (.+)$", template, re.M)) - {"Effort preference", "Delegation mode", "Routing", "Agents on this machine", "Quota probe", "Heavy jobs", "ZCode", "Machine rules", "Reviews"})
+        self.assertEqual(checkup.HEADINGS, set(re.findall(r"^## (.+)$", template, re.M)) - {"Effort preference", "ZCode", "Machine rules"})
         self.assertNotIn("ZCode", checkup.HEADINGS)  # host configs written before ZCode stay complete
         self.assertNotIn("Limits", checkup.HEADINGS)  # retired in 0.2.5: a host config without it is complete
         config.write_text("\n".join("## " + h for h in sorted(checkup.HEADINGS)) + "\n## Machine rules\n")
         self.assertEqual(self.setup_item("host config")["status"], "ok")
-        for heading in ("Review posting", "Delegate environment"):
+        for heading in ("Briefs folder", "Dispatch marker"):
             with self.subTest(heading=heading):
                 config.write_text("\n".join("## " + h for h in sorted(checkup.HEADINGS - {heading})))
                 row = self.setup_item("host config")
                 self.assertEqual(row["status"], "missing")
                 self.assertEqual(row["reason"], "required headings absent: " + heading)
+
+    def test_prose_only_host_config_is_complete(self):
+        """Settings-file parts 5 and 8.2: a new install with no machine sections reads as defaults."""
+        config = self.home / ".finolabs/vibecode/host.md"
+        prose = "# Host\n\nKeep this.\n\n" + "\n".join("## " + h for h in sorted(checkup.HEADINGS)) + "\n"
+        self.write(config, prose)
+        row = self.setup_item("host config")
+        self.assertEqual(row["status"], "ok")
+        self.assertTrue(row["reason"].startswith("required headings present; values not validated"))
+        self.assertFalse(checkup.HEADINGS & checkup.MACHINE_HEADINGS)
+        for heading in sorted(checkup.MACHINE_HEADINGS):
+            with self.subTest(heading=heading):
+                self.write(config, prose + "## " + heading + "\n")
+                self.assertEqual(self.setup_item("host config")["status"], "ok")
+        # Machine sections alone still show that delegation was set up, so the prose sections are reported.
+        self.write(config, "## Coordinators and reach\n")
+        row = self.setup_item("host config")
+        self.assertEqual(row["status"], "missing")
+        self.assertEqual(row["reason"], "required headings absent: " + ", ".join(sorted(checkup.HEADINGS)))
 
     def test_settings_heading_check_uses_areas_not_stale_markdown_or_override(self):
         import settings
@@ -810,9 +829,9 @@ class CheckupTest(unittest.TestCase):
                 self.write(path, json.dumps(document)).chmod(0o600)
                 snap = settings.load(canonical_only=True)
                 row = checkup.heading_check("ok", "## Unrelated override\n", snap)
-                self.assertEqual(row["status"], "ok" if present else "missing")
-                if not present:
-                    self.assertEqual(row["reason"], "required headings absent: Review posting")
+                # An absent area is the machine settings row's finding, never a missing host heading.
+                self.assertEqual(row, {"check": "host config", "status": "ok",
+                                       "reason": "required headings present; values not validated"})
 
     def test_assignment_matrix_states_and_fixed_reasons(self):
         config = self.home / ".finolabs/vibecode/host.md"
@@ -873,23 +892,33 @@ class CheckupTest(unittest.TestCase):
                 self.assertEqual(values["Load limit"], {"value": 33.0, "source": "machine settings"})
                 self.assertEqual(values["Load guard"], {"value": "on", "source": "machine settings"})
 
-    def test_template_structure_and_instruction_consent(self):
+    def test_a_decision_matrix_in_force_replaces_the_legacy_roles(self):
+        """Part E7: with `decision-matrix.json` in force, doctor never reports the legacy roles as effective."""
+        from tests.decision_matrix_fixture import machine, reach
+        config = self.home / ".finolabs/vibecode/host.md"
+        legacy = "\n".join("## " + h for h in sorted(checkup.HEADINGS - {"Agents on this machine",
+                                                                         "Coordinators and reach"})) + "\n"
+        self.write(config, legacy + machine() + reach())
+        matrix = self.home / ".finolabs/vibecode/decision-matrix.json"
+        self.write(matrix, (ROOT / "tests/fixtures/decision-matrix-example.json").read_text())
+        matrix.chmod(0o600)
+        reason = self.setup_item("host config")["reason"]
+        self.assertIn("assignments: decision-matrix.json in force; the assignment matrix and its roles are not read",
+                      reason)
+        self.assertNotIn("roles unset", reason)
+
+    def test_template_keeps_prose_sections_and_points_to_the_settings_file(self):
         template = (ROOT / "skills/delegate/references/host-template.md").read_text()
         headings = re.findall(r"^## (.+)$", template, re.M)
-        expected = ['Delegation mode', 'Routing', 'Agents on this machine', 'Delegate environment',
-                    'Review posting', 'Reviews', 'Quota probe', 'Machine rules', 'Heavy jobs',
-                    'Effort preference', 'Briefs folder', 'Coordinators and reach', 'Instruction check',
-                    'Dispatch marker', 'Claude Code', 'Codex', 'Antigravity', 'ZCode']
+        expected = ['Machine rules', 'Effort preference', 'Briefs folder', 'Dispatch marker',
+                    'Claude Code', 'Codex', 'Antigravity', 'ZCode']
         self.assertEqual(headings, expected)
         self.assertTrue(all('`' not in heading and len(heading) <= 60 for heading in headings))
-        config = template.replace('Instruction check: <on | off>', 'Instruction check: on')
-        self.assertTrue(checkup.instruction_consent(config))
-        route = template.split('## Instruction check\n', 1)[1].split('\n## ', 1)[0]
-        self.assertIn('only in canonical `## Assignment matrix`', route)
-        self.assertIn('This section replaces `## Route judgment` (0.3.2), which nothing reads', route)
-        self.assertFalse(checkup.instruction_consent(config.replace('## Instruction check\n', '## Route judgment\n')))
-        environment = template.split('## Delegate environment\n', 1)[1].split('\n## ', 1)[0]
-        self.assertIn('The `Delegate environment` section accepts only', environment)
+        self.assertIn('`settings.json` beside this file', template)
+        self.assertIn('A new install starts with this prose and no machine sections', template)
+        self.assertIn('keeps those sections in its own `host.md`', template)
+        self.assertNotIn('## Assignment matrix', template)
+        self.assertFalse(checkup.instruction_consent(template))
 
     def test_effective_settings_and_enforcement_limits(self):
         self.env.update(FNL_DELEGATION_MODE="auto", FNL_ROUTING="off")

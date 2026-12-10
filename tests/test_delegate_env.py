@@ -234,6 +234,24 @@ class EndedLineTest(unittest.TestCase):
                         mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs):
                     self.assertEqual(delegate_env.main(), want)
 
+    def test_a_gateway_launch_matches_its_raw_id_to_the_opaque_key(self):
+        import hashlib
+        raw = 'vendor/synthetic-model'
+        key = f'gw-claudegw-{hashlib.sha256(raw.encode()).hexdigest()[:12]}'
+        executable = self.home / 'claudegw'
+        executable.write_text('#!/bin/sh\nexit 3\n')
+        executable.chmod(0o700)
+        record = {'event': 'start', 'id': DISPATCH, 'agent': 'claude', 'install': 'claudegw', 'model': key,
+                  'gateway': True}
+        for model, want in [(raw, 3), ('vendor/other-model', 125), (key, 125)]:
+            with self.subTest(model=model):
+                self.ledger.write_text(json.dumps(record) + '\n')
+                argv = ['delegate_env.py', '--family', 'claude', '--', str(executable), '--model', model]
+                with mock.patch.dict(os.environ, {**self.source, 'FNL_DISPATCH_ID': DISPATCH}, clear=True), \
+                        mock.patch.object(sys, 'argv', argv), \
+                        mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs):
+                    self.assertEqual(delegate_env.main(), want)
+
     def test_zcode_requires_its_own_open_start(self):
         command = ['delegate_env.py', '--family', 'zcode', '--', 'zcode']
         for dispatch in (None, DISPATCH):

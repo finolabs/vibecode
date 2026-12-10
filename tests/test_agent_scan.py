@@ -3,6 +3,7 @@
 import contextlib
 import datetime
 import io
+import json
 import importlib.util
 import os
 import re
@@ -254,6 +255,18 @@ class AgentScanTest(unittest.TestCase):
         self.assertNotIn("Proposed from the plugin tier table for Codex", output.getvalue())
         self.assertEqual(self.config.read_bytes(), before)
         self.assertEqual(settings_path.read_bytes(), stored)
+        token = re.search(r"Digest: ([0-9a-f]{64})", output.getvalue())[1]
+        output = io.StringIO()
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(sys, "argv", [str(SCRIPT), "--host", "codex", "--yes", "--digest", token]), \
+                mock.patch.object(scan.settings, "_TEST_JSON_PATH", True), \
+                mock.patch("quota_probe.status_lines", return_value=[]), contextlib.redirect_stdout(output):
+            scan.main()
+        self.assertIn("Updated Agents", output.getvalue())
+        row = json.loads(settings_path.read_bytes())["agents"]["inventory"]["codex"]
+        self.assertEqual((row["allowed_models"], row["checked"]), ("custom-one, custom-two", recent))
+        self.assertEqual(self.config.read_bytes(), before)
+
 
     def write_table(self, text, base=None):
         base = base or self.home / "skills"

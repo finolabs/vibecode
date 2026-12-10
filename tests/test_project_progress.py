@@ -953,11 +953,13 @@ class ProgressTest(unittest.TestCase):
             self.assertFalse(self.pp.enabled())
         self.host.write_text('# host\n## Agent snapshot\n- Snapshot: on\n\n## Project progress\n- Task file: custom.md\n- Ledger project: alias\n')
         before = self.host.read_text().split('## Project progress')[0]
-        self.pp.configure('off', yes=True)
+        token = self.pp.configure('off', dry_run=True).split('Token: ')[1]
+        self.pp.configure('off', yes=True, token=token)
         self.assertFalse(self.pp.enabled())
         self.assertTrue(self.host.read_text().startswith(before))
         self.assertIn('Task file: custom.md', self.host.read_text())
-        self.pp.configure('on', yes=True)
+        token = self.pp.configure('on', dry_run=True).split('Token: ')[1]
+        self.pp.configure('on', yes=True, token=token)
         self.assertTrue(self.pp.enabled())
         with mock.patch.dict(os.environ, {'FNL_PROGRESS': 'off'}):
             self.assertFalse(self.pp.enabled())

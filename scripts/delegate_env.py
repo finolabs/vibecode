@@ -13,6 +13,7 @@ argument that turns a host's own sandbox off is refused for every run outside it
 """
 import argparse
 from contextlib import ExitStack, suppress
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -254,6 +255,9 @@ def validate_dispatch(family, argv, folder, launch, ident):
     model = starts[0].get('model')
     flags = ('--model',) if family == 'antigravity' else ('-m', '--model')
     models = sandbox_policy.values(command, *flags)
+    if starts[0].get('gateway') is True and len(models) == 1:
+        # A gateway start records its opaque key (decision-matrix spec part E9), never the raw argv id.
+        models = [f"gw-{install}-{hashlib.sha256(models[0].encode()).hexdigest()[:12]}"]
     desktop = family == 'antigravity' and (runner == 'desktop.mjs' or (
         runner == 'agybird.mjs' and sandbox_policy.values(command, '--via') == ['desktop']))
     if desktop:

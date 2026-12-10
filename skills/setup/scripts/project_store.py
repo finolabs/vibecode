@@ -40,7 +40,8 @@ PROJECT_FOLDERS = ('.finolabs', 'vibecode')
 SETTINGS_FILE = 'settings.json'
 SETTINGS_LIMIT = 16384
 SETTINGS_APPROVED = 'state/settings-approved'
-SETTING_KEYS = ('ledger', 'tasks', 'parallel', 'parallel-caps', 'label', 'autopilot', 'auto-merge')
+SETTING_KEYS = ('ledger', 'tasks', 'parallel', 'parallel-caps', 'label', 'autopilot', 'auto-merge',
+                'decision-matrix')
 # The project-scoped away keys (docs/specs/autopilot.md "Project scope"), in stored order; every other autopilot
 # key is user scope only, so a project file cannot carry it. Since 0.3.3 (docs/specs/afk-one-mode.md) only
 # LIVE_AUTOPILOT_KEYS are written or read; the others stay valid in an approved file written before, so that file keeps
@@ -399,6 +400,10 @@ def autopilot_value(text):
 def valid_setting(key, value):
     if key == 'autopilot':
         return valid_autopilot(value)
+    if key == 'decision-matrix':
+        # Any object: the resolver checks it against each user's own matrix and ignores a refused one, so a
+        # bad override never makes the other settings unknown (docs/specs/decision-matrix.md part E2a).
+        return isinstance(value, dict)
     if not isinstance(value, str):
         return False
     if key == 'parallel':
@@ -435,8 +440,8 @@ def _constant(value):
 
 
 def parse_settings(raw):
-    """The settings of the closed schema `{"version": 1, <key>: "<value>", ..., "autopilot": {...}}`; anything else
-    raises."""
+    """The settings of the closed schema `{"version": 1, <key>: "<value>", ..., "autopilot": {...},
+    "decision-matrix": {...}}`; anything else raises."""
     data = json.loads(raw.decode('utf-8'), object_pairs_hook=_object, parse_constant=_constant)
     if (not isinstance(data, dict) or type(data.get('version')) is not int or data['version'] != 1
             or not set(data) - {'version'} <= set(SETTING_KEYS)):

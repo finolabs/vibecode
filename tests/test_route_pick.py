@@ -73,10 +73,10 @@ BASE_MERGE_MATRIX = """## Assignment matrix
 
 def picked(result):
     """The pick itself (agent, the matrix's model or default, fallback) without the printed model and effort."""
-    answer = [f"{agent} {model or 'default'}" + (" quota-fallback" if agent in result.fallbacks else "")
-              for agent, model in result.survivors] or ["no eligible runner" if result.state == "valid" else "no preference: use the strength table"]
     if result.state == "invalid":
-        answer.append("matrix invalid")
+        return ["matrix invalid; no route, run /setup delegation"]
+    answer = [f"{agent} {model or 'default'}" + (" quota-fallback" if agent in result.fallbacks else "")
+              for agent, model in result.survivors] or ["no eligible runner"]
     return (answer + [f"drop {agent}: {reason}" for agent, reason in result.drops])[:5]
 
 
@@ -214,7 +214,7 @@ class PickTest(unittest.TestCase):
             output = io.StringIO()
             with self.subTest(quota=quota, want=want), contextlib.redirect_stdout(output), \
                     mock.patch.object(self.rp, "host_text", return_value=host(matrix)), \
-                    mock.patch.object(self.rp, "quota_lines", return_value=quota):
+                    mock.patch.object(self.rp, "routing_evidence", return_value=(quota, {})):
                 self.assertEqual(self.rp.main(argv), 0)
                 offered = [line.split()[0] for line in output.getvalue().splitlines()
                            if line.startswith(("codex ", "codexalt "))]
@@ -264,25 +264,28 @@ class PickTest(unittest.TestCase):
         result = self.pick(work_type="video")
         self.assertEqual(self.rp.lines(result), ["no eligible runner"])
 
-    def test_missing_matrix_means_no_preference(self):
+    def test_missing_matrix_answers_from_the_default_rows(self):
+        # Part E7 state `none`: the default rows, here filtered by the machine's allowed models.
         result = self.pick(text=MACHINE)
-        self.assertEqual(result.state, "absent")
-        self.assertEqual(self.rp.lines(result), ["no preference: use the strength table"])
+        self.assertEqual(result.state, "valid")
+        self.assertEqual(self.rp.lines(result), ["no eligible runner", "drop claude: model not served",
+                                                  "drop codex: model not served", "drop antigravity: model not served"])
 
-    def test_legacy_agent_levels_without_matrix_means_no_preference(self):
+    def test_legacy_agent_levels_without_matrix_answers_from_the_default_rows(self):
         # Retired in 0.3.1: `## Agent levels` sets no levels for routing; only `matrix_setup.py migrate` reads it.
         legacy = "## Agent levels\n\n- Consent: yes (2026-10-01)\n- claudealt: levels 3-5\n- codex: levels 1-4\n"
         result = self.pick(text=MACHINE + REACH.format(agy="yes") + legacy)
-        self.assertEqual(result.state, "absent")
+        self.assertEqual(result.state, "valid")
         self.assertEqual(result.survivors, [])
-        self.assertEqual(self.rp.lines(result), ["no preference: use the strength table"])
+        self.assertEqual(self.rp.lines(result), ["no eligible runner", "drop claude: model not served",
+                                                  "drop codex: model not served", "drop antigravity: model not served"])
 
-    def test_invalid_matrix_means_no_preference(self):
+    def test_invalid_matrix_means_no_route(self):
         broken = MATRIX.replace("works on frontend, design", "works on frontend, cooking")
         result = self.pick(text=host(matrix=broken))
         self.assertEqual(result.state, "invalid")
         self.assertEqual(result.survivors, [])
-        self.assertEqual(self.rp.lines(result), ["no preference: use the strength table", "matrix invalid"])
+        self.assertEqual(self.rp.lines(result), ["matrix invalid; no route, run /setup delegation"])
         unconsented = MATRIX.replace("yes (2026-11-09)", "no").replace("- claude", "- x-claude")
         self.assertEqual(self.pick(text=host(matrix=unconsented)).state, "invalid")
 
@@ -303,14 +306,14 @@ class PickTest(unittest.TestCase):
         self.assertEqual(self.rp.rank(result, "antigravity", "m"), (0, "antigravity not listed for frontend"))
         dropped = self.pick(level=5)
         self.assertEqual(self.rp.rank(dropped, "codex", "m"), (0, "codex: level 5 outside 1-4"))
-        self.assertIsNone(self.rp.rank(self.pick(text=MACHINE), "claude", "m"))
+        self.assertEqual(self.rp.rank(self.pick(text=MACHINE), "claude", "m"), (0, "claude: model not served"))
 
     def test_runs_no_program_and_opens_no_socket(self):
         guard = mock.Mock(side_effect=AssertionError("forbidden"))
         with mock.patch.object(subprocess, "run", guard), mock.patch.object(subprocess, "Popen", guard), \
                 mock.patch.object(os, "system", guard), mock.patch.object(socket, "socket", guard), \
                 mock.patch.object(self.rp, "host_text", return_value=host()), \
-                mock.patch.object(self.rp, "quota_lines", return_value=[]):
+                mock.patch.object(self.rp, "routing_evidence", return_value=([], {})):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--type", "frontend", "--level", "3"])
@@ -373,10 +376,11 @@ class CommandTest(unittest.TestCase):
                          "drop codex: level 5 outside 1-4\n")
         self.assertNotIn(self.dir.name, result.stdout + result.stderr)
 
-    def test_without_host_config_no_preference(self):
+    def test_without_host_config_no_eligible_runner(self):
+        # Part E7 state `none` with no present family: the default rows have no install.
         result = self.run_pick("--type", "frontend", "--level", "3")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "no preference: use the strength table\n")
+        self.assertEqual(result.stdout, "no eligible runner\n")
 
     def test_only_the_exact_coordinator_install_is_marked(self):
         (self.root / "host.md").write_text(host(PLAN))
@@ -489,7 +493,7 @@ class ModelsTest(unittest.TestCase):
 
     def test_pick_without_type_runs_from_the_command_line(self):
         with mock.patch.object(self.rp, "host_text", return_value=host(OWNER)), \
-                mock.patch.object(self.rp, "quota_lines", return_value=agy(claude_gpt=3, gemini=60)):
+                mock.patch.object(self.rp, "routing_evidence", return_value=(agy(claude_gpt=3, gemini=60), {})):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--kind", "security-review", "--level", "3"])
@@ -540,7 +544,8 @@ class ModelsTest(unittest.TestCase):
         self.assertEqual(c("claude", None, "implement", 5)[:2], ("claude-opus-5-5", "high"))
         self.assertEqual(c("codex", None, "implement", 2), ("gpt-6.2-sol", "low", "matrix-implement-2,level-2", False))
         self.assertEqual(c("codex", None, "code-review", 4)[:2], ("gpt-6.2-sol", "high"))
-        self.assertEqual(c("codex", None, "implement", 5)[:2], ("gpt-6.2-astra", "high"))
+        # Astra runs at medium wherever the defaults pick it (spec decision 41, owner decision 09/12/2026).
+        self.assertEqual(c("codex", None, "implement", 5)[:2], ("gpt-6.2-astra", "medium"))
         self.assertEqual(c("codex", None, "implement", 2, "transcription")[:2], ("gpt-6.1-terra", "low"))
         self.assertEqual(c("codex", "gpt-6-luna", "code-review", 2)[:3],
                          ("gpt-6.1-terra", "medium", "excluded-pin,matrix-code-review-2,level-2"))
@@ -607,8 +612,9 @@ class ModelsTest(unittest.TestCase):
     def test_mythos_pinned_for_security_review_needs_a_reason(self):
         text = ("## Assignment matrix\n\n- Consent: yes (2026-12-03)\n- Judge: host\n"
                 "- claude: levels 1-5; models claude-mythos-5-2 for security-review\n\n")
+        # A pin takes its cell's effort; the Claude level-5 security cell is Fable at medium (spec decisions 38, 41).
         lines = self.rp.lines(self.rp.pick(host(text), None, 5, kind="security-review"))
-        self.assertEqual(lines, ["claude claude-mythos-5-2 effort=high why=matrix-model,level-5 reason-required"])
+        self.assertEqual(lines, ["claude claude-mythos-5-2 effort=medium why=matrix-model,level-5 reason-required"])
         lines = self.rp.lines(self.rp.pick(host(text), None, 3, kind="code-review"))
         self.assertEqual(lines, ["claude claude-sonnet-5-5 effort=medium why=matrix-code-review-3,level-3"])
 
@@ -619,7 +625,8 @@ class ModelsTest(unittest.TestCase):
                 "claude-fable-5-2 for security-review, code-review, levels 4-5\n\n")
         def lines(kind, level, author_model="claude-opus-5-5"):
             return self.rp.lines(self.rp.pick(host(text), None, level, author="claude", kind=kind, author_model=author_model))
-        for kind, level, model, effort in (("security-review", 5, "mythos", "high"), ("code-review", 5, "fable", "high"),
+        # Each pin takes its cell's effort, medium at levels 4-5 since spec decisions 38 and 41.
+        for kind, level, model, effort in (("security-review", 5, "mythos", "medium"), ("code-review", 5, "fable", "medium"),
                                            ("security-review", 4, "fable", "medium"), ("code-review", 4, "fable", "medium")):
             self.assertEqual(lines(kind, level), [f"claude claude-{model}-5-2 effort={effort} why=matrix-model,"
                                                   f"level-{level} reason-required"])
@@ -674,7 +681,7 @@ class ModelsTest(unittest.TestCase):
 
     def test_mechanical_kind_runs_from_the_command_line(self):
         with mock.patch.object(self.rp, "host_text", return_value=host(OWNER)), \
-                mock.patch.object(self.rp, "quota_lines", return_value=[]):
+                mock.patch.object(self.rp, "routing_evidence", return_value=([], {})):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--kind", "mechanical", "--level", "1"])
@@ -684,7 +691,7 @@ class ModelsTest(unittest.TestCase):
 
     def test_invalid_rule_means_no_route(self):
         broken = OWNER.replace("for code-review", "for reviewing")
-        self.assertEqual(self.lines("code-review", matrix=broken), ["no preference: use the strength table", "matrix invalid"])
+        self.assertEqual(self.lines("code-review", matrix=broken), ["matrix invalid; no route, run /setup delegation"])
 
 
 PLAN = ("## Assignment matrix\n\n- Consent: yes (2026-11-30)\n- Judge: host\n"
@@ -727,7 +734,7 @@ class PlanKindTest(unittest.TestCase):
 
     def test_command_line_accepts_plan(self):
         with mock.patch.object(self.rp, "host_text", return_value=host(PLAN)), \
-                mock.patch.object(self.rp, "quota_lines", return_value=[]):
+                mock.patch.object(self.rp, "routing_evidence", return_value=([], {})):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--kind", "plan", "--level", "4"])

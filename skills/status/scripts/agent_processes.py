@@ -188,21 +188,17 @@ def snapshot():
         return empty('ps failed')
 
 
-def configure(choice, yes=False, dry_run=False):
+def configure(choice, yes=False, dry_run=False, token=None):
     """Replace only our section in canonical host.md, preserving all other bytes."""
     if choice not in ('on', 'off') or (not yes and not dry_run):
         raise ValueError('confirmation required')
     if dr.consent_root() is None:
         raise ValueError('root')
     section_text = '## Agent snapshot\n\n- Snapshot: ' + choice + '\n\n'
-    if dry_run:
-        return section_text
-    with dr.root_folder(create=True) as folder:
-        fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        try:
-            text = dr.read_file(folder, 'host.md', 262144).decode()
-        except FileNotFoundError:
-            text = ''
+    from settings_writer import simple_feature
+
+    def legacy(raw):
+        text = raw.decode()
         headings, fence, offset = [], None, 0
         for line in text.splitlines(keepends=True):
             match = re.match(r'^\s*(`{3,}|~{3,})', line)
@@ -219,18 +215,17 @@ def configure(choice, yes=False, dry_run=False):
         if len(indexes) > 1 or fence is not None:
             raise ValueError('ambiguous host')
         newline = '\r\n' if '\r\n' in text else '\n'
-        section_text = section_text.replace('\n', newline)
+        replacement = section_text.replace('\n', newline)
         if indexes:
             index = indexes[0]
             end = headings[index+1][0] if index+1 < len(headings) else len(text)
-            text = text[:headings[index][0]] + section_text + text[end:]
+            text = text[:headings[index][0]] + replacement + text[end:]
         else:
-            text += (newline * 2 if text and not text.endswith(newline) else newline if text and not text.endswith(newline * 2) else '') + section_text
-        raw = text.encode()
-        if len(raw) > 262144:
-            raise ValueError('host cap')
-        dr.atomic_write(folder, 'host.md', raw)
-    return section_text
+            text += (newline * 2 if text and not text.endswith(newline) else newline if text and not text.endswith(newline * 2) else '') + replacement
+        return text.encode(), section_text
+
+    return simple_feature("agent_snapshot", lambda old: {**old, "enabled": choice == "on"}, legacy,
+                          dry_run=dry_run, token=token, approvals=["agent_snapshot.enabled"])
 
 
 def metrics_enabled():
@@ -248,15 +243,17 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('choice', nargs='?', choices=('on', 'off'))
     parser.add_argument('--yes', action='store_true')
+    parser.add_argument('--token')
     parser.add_argument('--dry-run', action='store_true')
     args = parser.parse_args(argv)
     if args.choice:
         try:
-            result = configure(args.choice, args.yes, args.dry_run)
+            result = configure(args.choice, args.yes, args.dry_run, args.token)
             print(result if args.dry_run else 'Agent snapshot preference saved; no command was run.')
             return 0
-        except (OSError, ValueError, UnicodeError):
-            print('Agent snapshot setup refused; no preference saved.', file=sys.stderr)
+        except (OSError, ValueError, UnicodeError) as error:
+            from settings_writer import diagnostic
+            print(diagnostic(error) or 'Agent snapshot setup refused; no preference saved.', file=sys.stderr)
             return 1
     result = snapshot() if metrics_enabled() and enabled() else empty('snapshot off')
     print(json.dumps(result, separators=(',', ':')))
