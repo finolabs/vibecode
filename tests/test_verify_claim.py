@@ -317,6 +317,41 @@ class VerificationTest(unittest.TestCase):
                 self.assertFalse(passed)
                 self.assertIn('Test is not a heavy_run.py launch form; refused', self.output.getvalue())
 
+    def test_another_interpreter_or_a_changed_checkout_wrapper_is_refused(self):
+        tail = ['--', sys.executable, '-c', 'pass']
+        other = self.root / 'python3'
+        other.write_text('#!/bin/sh\nexit 0\n')
+        other.chmod(0o700)
+        self.assertIsNone(verify.unwrap([str(other), '-I', str(SCRIPTS / 'heavy_run.py'), 'run'] + tail, self.checkout))
+        self.assertEqual(verify.unwrap(['python3', '-I', str(SCRIPTS / 'heavy_run.py'), 'run'] + tail, self.checkout),
+                         tail[1:])
+        copy = Path(self.checkout) / 'scripts' / 'heavy_run.py'
+        copy.parent.mkdir(exist_ok=True)
+        copy.write_bytes((SCRIPTS / 'heavy_run.py').read_bytes())
+        local = [sys.executable, '-I', 'scripts/heavy_run.py', 'run'] + tail
+        self.assertEqual(verify.unwrap(local, self.checkout), tail[1:])
+        copy.write_bytes(copy.read_bytes() + b'\n# changed\n')
+        self.assertIsNone(verify.unwrap(local, self.checkout))
+
+    def test_the_wrapper_options_of_a_brief_test_reach_the_launch(self):
+        argv = [sys.executable, '-I', str(SCRIPTS / 'heavy_run.py'), 'run', '--label', 'mine', '--max-minutes', '2.5',
+                '--pass-env', 'TARGET_URL', '--', sys.executable, '-c', 'pass']
+        command, options = verify.wrapped(argv, self.checkout)
+        self.assertEqual(command, argv[-3:])
+        with mock.patch.object(verify.subprocess, 'Popen', side_effect=OSError('stop')) as popen, \
+                self.assertRaises(OSError):
+            verify.run_test(command, self.checkout, 300, 'verify test 1', options)
+        launch = popen.call_args[0][0]
+        self.assertEqual(launch[launch.index('--label') + 1], 'mine')
+        self.assertEqual(float(launch[launch.index('--max-minutes') + 1]), 2.5)
+        self.assertEqual(launch[launch.index('--pass-env'):launch.index('--')], ['--pass-env', 'TARGET_URL'])
+        self.assertEqual(launch[launch.index('--') + 1:], command)
+        with mock.patch.object(verify.subprocess, 'Popen', side_effect=OSError('stop')) as popen, \
+                self.assertRaises(OSError):
+            verify.run_test(command, self.checkout, 60, 'verify test 1', ['--max-minutes', '30'])
+        launch = popen.call_args[0][0]
+        self.assertEqual(float(launch[launch.index('--max-minutes') + 1]), 1.0)  # never longer than the verifier's own
+
     def test_a_refused_replacement_brief_leaves_no_earlier_receipt(self):
         self.dispatch = self.start()
         passed, _ = self.run_verify()
@@ -619,6 +654,18 @@ class VerificationTest(unittest.TestCase):
         with unlink_denied, self.assertRaises(OSError):
             verify.retire(self.dispatch)
         self.assertEqual(target.read_text(), 'kept')
+
+    def test_a_parser_refusal_still_retires_the_earlier_receipt(self):
+        self.dispatch = self.start()
+        passed, _ = self.run_verify()
+        self.assertTrue(passed, self.output.getvalue())
+        path = self.home / '.finolabs/vibecode/state/verification' / (self.dispatch + '.json')
+        self.assertTrue(path.exists())
+        with mock.patch.object(sys, 'argv', ['verify_claim.py', '--ledger-id', self.dispatch, '--no-such-option']), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as refused:
+            verify.main()
+        self.assertEqual(refused.exception.code, 2)
+        self.assertFalse(path.exists())
 
     def test_complete_host_uses_exact_saved_run(self):
         passed, requests = self.run_verify()
