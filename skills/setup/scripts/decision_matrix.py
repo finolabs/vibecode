@@ -290,31 +290,11 @@ DISPLAY = {"Claude Code": "claude", "Codex": "codex", "Antigravity": "antigravit
 
 
 def host_coordinator(text):
-    for line in config.section(text, "Agents on this machine", 30) or []:
-        match = re.fullmatch(r"Coordinator: (.+?)\s*", line)
-        if match:
-            name = match[1]
-            return DISPLAY.get(name, name if name in config.FAMILIES else None)
-    return None
+    return config.settings.coordinator(config.settings.snapshot_for(text))
 
 
 def unreachable(text, own=None):
-    own = own or host_coordinator(text)
-    lines = config.section(text, "Coordinators and reach", 30)
-    if own is None or lines is None:
-        return own, set()
-    rows = [[c.strip() for c in line.strip().strip("|").split("|")] for line in lines if line.strip().startswith("|")]
-    if not rows or rows[0][:1] != ["Coordinator"]:
-        return own, set()
-    columns = [DISPLAY.get(c) for c in rows[0]]
-    blocked = set()
-    for cells in rows[1:]:
-        if DISPLAY.get(cells[0]) != own or len(cells) != len(columns):
-            continue
-        for name, cell in zip(columns[1:], cells[1:]):
-            if name and re.match(r"no\b", cell.lower()):
-                blocked.add(name)
-    return own, blocked
+    return config.settings.reach(config.settings.snapshot_for(text), own)
 
 
 def line_of(entry):
@@ -1164,7 +1144,7 @@ class Context:
 
     def __init__(self, text, data, state, coordinator=None, lines=(), open_runs=dict, lease_hosts=None, authors=None,
                  named=None, third=False, outs=(), override=None):
-        self.text, self.data, self.state = text or "", data, state
+        self.text, self.data, self.state = text if text is not None else "", data, state
         self.own, self.unreached = unreachable(self.text, coordinator)
         self.coordinator = coordinator or self.own
         self.lines, self.open_runs = list(lines), open_runs

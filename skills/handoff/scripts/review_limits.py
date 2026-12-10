@@ -9,28 +9,19 @@ import settings
 
 def routing_host_text():
     """A missing canonical host file means no matrix. Read errors must stop routing."""
-    try:
-        return dr.read_data("host.md").decode("utf-8")
-    except FileNotFoundError:
-        return ""
+    snap = settings.load(canonical_only=True)
+    if snap.error is not None and not isinstance(snap.error, FileNotFoundError):
+        raise snap.error
+    return settings.RoutingText(snap)
 
 
 def host_text():
-    """Display and advisory limits use their defaults on an unreadable host file."""
-    try:
-        return routing_host_text()
-    except (OSError, ValueError):
-        return ""
+    """Display readers use the available machine settings even if host prose was lost."""
+    return settings.RoutingText(settings.load(canonical_only=True))
 
 
 def _snapshot(text):
-    # Existing routing callers pass the host text they already read. Keep that
-    # explicit input authoritative until those callers move to a snapshot.
-    if text is None:
-        return settings.load(canonical_only=True)
-    snap = settings.Snapshot()
-    snap.text = text
-    return snap
+    return settings.load(canonical_only=True) if text is None else settings.snapshot_for(text)
 
 
 def review_settings(text=None):

@@ -21,6 +21,7 @@ import data_root as dr
 import compact_setup as cs
 import model_table as mt
 import setup_features as sf
+import settings
 
 CAP = sf.CAP
 STATE = 'state/matrix-setup'
@@ -357,25 +358,11 @@ def unfenced(body):
 
 
 def allowed_models(text):
-    """Model patterns recorded in `## Agents on this machine`; the fourth table column, comma separated."""
-    allowed = []
-    for start, end in sections(text, '## Agents on this machine')[:1]:
-        for line in unfenced(text[start:end]):
-            cells = [cell.strip() for cell in line.strip().strip('|').split('|')]
-            if len(cells) >= 5 and not set(cells[3]) <= set('- '):
-                allowed.extend(item.strip() for item in cells[3].split(','))
-    return allowed
+    return settings.matrix_allowed_models(settings.snapshot_for(text))
 
 
 def posting_summary(text):
-    """Family and state words from `## Review posting`; nothing else from that section is printed."""
-    words = []
-    for start, end in sections(text, '## Review posting')[:1]:
-        for line in unfenced(text[start:end]):
-            match = re.match(r'- (claude|codex|antigravity): (yes|no|unverified)\b', line)
-            if match:
-                words.append(f'{match[1]} {match[2]}')
-    return ', '.join(words) or 'not recorded'
+    return settings.matrix_posting_summary(settings.snapshot_for(text))
 
 
 def table(matrix):
@@ -407,7 +394,10 @@ def json_source(text):
 def show():
     try:
         try:
-            text = dr.read_data('host.md', CAP).decode('utf-8')
+            snap = settings.load(canonical_only=True)
+            if snap.error is not None and snap.source is None:
+                raise snap.error
+            text = settings.RoutingText(snap)
         except FileNotFoundError:
             text = ''
     except (OSError, ValueError, UnicodeError):
@@ -486,26 +476,7 @@ SCAN_ADVICE = 'Run /setup scan to refresh the list of AI helpers before choosing
 
 
 def inventory_rows(text):
-    """Coordinator family and {family: (present, checked)} from the canonical inventory; ValueError when ambiguous."""
-    spans = sections(text, '## Agents on this machine')
-    if len(spans) > 1:
-        raise ValueError('duplicate inventory')
-    if not spans:
-        return None, None
-    coordinator, rows, seen = None, {}, set()
-    for line in unfenced(text[spans[0][0]:spans[0][1]]):
-        match = re.fullmatch(r'Coordinator: (.+)', line.strip())
-        if match:
-            coordinator = FAMILIES.get(match[1].strip())
-            continue
-        cells = [cell.strip() for cell in line.strip().strip('|').split('|')]
-        if len(cells) != 5 or cells[0] not in FAMILIES:
-            continue
-        family = FAMILIES[cells[0]]
-        present = {'yes': True, 'no': False}.get(cells[1], 'unverified')
-        rows[family] = ('unverified', None) if family in seen else (present, cells[4])
-        seen.add(family)
-    return coordinator, rows
+    return settings.matrix_inventory(settings.snapshot_for(text))
 
 
 def choices():
@@ -513,7 +484,10 @@ def choices():
     state, coordinator, rows = 'current', None, {}
     try:
         try:
-            text = dr.read_data('host.md', CAP).decode('utf-8')
+            snap = settings.load(canonical_only=True)
+            if snap.error is not None and snap.source is None:
+                raise snap.error
+            text = settings.RoutingText(snap)
         except FileNotFoundError:
             text = ''
         coordinator, rows = inventory_rows(text)
@@ -579,7 +553,10 @@ def recommend(table=None, works_entries=()):
     ranked = sorted((mt.rank(table, f), f) for f in present if mt.rank(table, f) is not None)
     reviewers = [f for _, f in ranked if f != coordinator]
     try:
-        text = dr.read_data('host.md', CAP).decode('utf-8')
+        snap = settings.load(canonical_only=True)
+            if snap.error is not None and snap.source is None:
+                raise snap.error
+            text = settings.RoutingText(snap)
     except (OSError, ValueError, UnicodeError):
         text = ''
     if json_source(text) is not None:

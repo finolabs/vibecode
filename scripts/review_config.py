@@ -4,7 +4,6 @@
 Setup alone writes these sections after confirmation. Invalid sections grant no
 roles or posting capability. Dates describe checks, not permission or access.
 """
-import datetime
 import re
 import sys
 from pathlib import Path
@@ -12,6 +11,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import assignments as am
+import settings
 from review_limits import host_text
 
 FAMILIES = ("claude", "codex", "antigravity", "zcode")
@@ -44,21 +44,7 @@ def section(text, heading, maximum=10):
 
 
 def machine_families(text):
-    lines = section(text, "Agents on this machine", 30)
-    if lines is None:
-        return set(), set()
-    seen, present = set(), set()
-    for line in lines:
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if cells[0] not in AGENTS:
-            continue
-        family = AGENTS[cells[0]]
-        if family in seen or len(cells) != 5 or cells[1] not in {"yes", "no", "unverified"}:
-            return set(), set()
-        seen.add(family)
-        if cells[1] == "yes":
-            present.add(family)
-    return seen, present
+    return settings.agents(settings.snapshot_for(text))
 
 
 def present_families(text):
@@ -121,70 +107,12 @@ def read_roles(text, source=None):
 
 
 def read_posting(text, today=None):
-    """Grammar: '- <family>: <state> (checked YYYY-MM-DD)'; whole-section fallback."""
-    today = today or datetime.date.today()
-    lines = section(text, "Review posting")
-    result = {}
-    if lines is None:
-        return result
-    for line in lines:
-        match = re.fullmatch(r"- (claude|codex|antigravity|zcode): (yes|no|unverified) \(checked (\d{4}-\d{2}-\d{2})\)", line)
-        if not match or match[1] in result:
-            return {}
-        family, value, checked = match.groups()
-        try:
-            date = datetime.date.fromisoformat(checked)
-        except ValueError:
-            return {}
-        if date > today:
-            return {}
-        result[family] = value
-    return result
-
-
-SECURITY_FALLBACK = re.compile(r"- Same-family security fallback: (yes|no) \((\d{4}-\d{2}-\d{2})\)")
+    return settings.review_posting(settings.snapshot_for(text), today)
 
 
 def security_fallback(text, today=None):
-    """True only when `## Reviews` holds exactly one `- Same-family security fallback: yes (YYYY-MM-DD)` line with a
-    real date not in the future (owner decision 17/11/2026). `no`, a malformed or duplicate line, or no section is False.
-    The choice lets merge_check.py's same-family fallback run outside an away lease; it grants nothing by itself."""
-    today = today or datetime.date.today()
-    lines = section(text, "Reviews", 30)
-    if lines is None:
-        return False
-    found = [line for line in lines if line.startswith("- Same-family security fallback:")]
-    if len(found) != 1:
-        return False
-    match = SECURITY_FALLBACK.fullmatch(found[0].rstrip())
-    if not match:
-        return False
-    try:
-        date = datetime.date.fromisoformat(match[2])
-    except ValueError:
-        return False
-    return match[1] == "yes" and date <= today
-
-
-AUTO_MERGE = re.compile(r"- Auto-merge: (on|off) \((\d{4}-\d{2}-\d{2})\)")
+    return settings.security_fallback(settings.snapshot_for(text), today)
 
 
 def auto_merge(text, today=None):
-    """True only when `## Reviews` holds exactly one `- Auto-merge: on (YYYY-MM-DD)` line with a real date not in the
-    future (owner decisions 30/11/2026, docs/specs/auto-merge.md). `off`, a malformed or duplicate line, or no section
-    is False. The user-scope value only; `auto_merge.py` lets an approved project value override it."""
-    today = today or datetime.date.today()
-    lines = section(text, "Reviews", 30)
-    if lines is None:
-        return False
-    found = [line for line in lines if line.startswith("- Auto-merge:")]
-    if len(found) != 1:
-        return False
-    match = AUTO_MERGE.fullmatch(found[0].rstrip())
-    if not match:
-        return False
-    try:
-        date = datetime.date.fromisoformat(match[2])
-    except ValueError:
-        return False
-    return match[1] == "on" and date <= today
+    return settings.auto_merge(settings.snapshot_for(text), today)

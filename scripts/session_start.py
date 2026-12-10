@@ -65,7 +65,7 @@ def delegation_word():
         return "unknown"
 
 
-def present_families():
+def present_families(text=None):
     """The families the resolver's source lines (`decision_matrix.py summary`) or `## Agents on this machine` lists as
     present, in fixed order.
 
@@ -74,7 +74,8 @@ def present_families():
     try:
         import decision_matrix
         import review_config as config
-        text = config.host_text()
+        if text is None:
+            text = config.host_text()
         if not isinstance(text, str):
             raise ValueError("host")
         found = set(config.present_families(text))
@@ -85,12 +86,13 @@ def present_families():
         return ALL_FAMILIES
 
 
-def roles_words(families=ALL_FAMILIES):
+def roles_words(families=ALL_FAMILIES, text=None):
     """Read canonical roles once; render only closed enumerations, never config text."""
     keys = ("code review", "security review", "navigator", "judge")
     try:
         import review_config as config
-        text = config.host_text()
+        if text is None:
+            text = config.host_text()
         if not isinstance(text, str):
             raise ValueError("host")
         import decision_matrix
@@ -119,11 +121,12 @@ def roles_words(families=ALL_FAMILIES):
                 "posting claude unknown, codex unknown, antigravity unknown, zcode unknown")
 
 
-def assignments_line():
+def assignments_line(text=None):
     """One fixed line with a count only, and only while the resolver's source routes (`decision_matrix.py summary`)."""
     try:
         import review_config as config
-        text = config.host_text()
+        if text is None:
+            text = config.host_text()
         import decision_matrix
         count = config.matrix_agents(text, decision_matrix.load_source(text)) if isinstance(text, str) else None
         if type(count) is int and 0 <= count <= 8:
@@ -279,11 +282,13 @@ def checkout_line():
 
 
 def state_block():
-    families = present_families()
+    import review_config
+    text = review_config.host_text()
+    families = present_families(text)
     return ("\nPlugin state (local files; fixed words and counts only)\n"
             f"Delegation mode: {delegation_word()}\n"
-            f"Roles: {roles_words(families)}\n"
-            f"{assignments_line()}"
+            f"Roles: {roles_words(families, text)}\n"
+            f"{assignments_line(text)}"
             f"Quota (cached): {quota_words(families)}\n"
             f"Open ledger dispatches: {open_dispatches()}\n"
             f"Parallel slots: {parallel_words(families)}\n"

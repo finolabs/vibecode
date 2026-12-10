@@ -571,3 +571,40 @@ class E2c1States(unittest.TestCase):
                 mock.patch.object(settings.dr, "read_settings_file", side_effect=AssertionError("settings opened")):
             self.assertTrue(settings.LEGACY_ONLY)
             self.assert_readings("legacy", enabled=True, limits=(3, 2), model="custom-model")
+
+
+class E2cRoutingReaders(E2aRoot):
+    def test_review_and_reach_consumers_keep_one_snapshot(self):
+        import review_config
+        import run_choice
+        import matrix_setup
+
+        day = '2026-11-30'
+        legacy = ('## Agents on this machine\nCoordinator: Codex\n'
+                  '| Codex | yes | 1 | custom-model | 2026-11-30 |\n'
+                  '## Coordinators and reach\n| Coordinator | Claude Code |\n| Codex | No (blocked) |\n'
+                  '## Review posting\n- codex: yes (checked 2026-11-30)\n'
+                  '## Reviews\n- Same-family security fallback: yes (2026-11-30)\n- Rework limit: 2\n')
+        self.host(legacy)
+        raw, prose = settings.build_conversion(legacy.encode(), datetime.date.fromisoformat(day))
+
+        def views(text):
+            return (review_config.machine_families(text), run_choice.unreachable(text),
+                    review_config.read_posting(text), review_config.security_fallback(text),
+                    review_limits.rework_limit(text), matrix_setup.inventory_rows(text))
+
+        expected = (({'codex'}, {'codex'}), ('codex', {'claude'}), {'codex': 'yes'}, True, 2,
+                    ('codex', {'codex': (True, day)}))
+        self.assertEqual(views(review_config.host_text()), expected)
+        self.host(prose.decode() + legacy)
+        with mock.patch.object(settings, '_TEST_JSON_PATH', True):
+            self.install(raw)
+            captured = review_config.host_text()
+            for replacement in (None, document(), b'{', {**document(), 'schema': 2}):
+                if replacement is None:
+                    self.path.unlink()
+                else:
+                    self.install(replacement)
+                self.assertEqual(views(captured), expected)
+                self.assertEqual(views(review_config.host_text()),
+                                 ((set(), set()), (None, set()), {}, False, 4, (None, None)))

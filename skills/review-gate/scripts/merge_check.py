@@ -724,18 +724,19 @@ def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("
         import review_config
         leased = away_lease.live_lease(time.time()) is not None
         # Outside a lease only the recorded `## Reviews` choice opens the fallback (owner decision 17/11/2026).
-        if not leased and not review_config.security_fallback(review_config.host_text()):
+        machine = review_config.host_text()
+        if not leased and not review_config.security_fallback(machine):
             return False, "no live away lease"
         if not isinstance(families, dict) or family not in (families.get("authors") or ()):
             return False, f"{family} is not one of the pull request author's families"
         if leased:
             return open_fallback(family, verdicts_found, kinds, families)
         # Only a family routing could pick for review counts (`review_config.review_families`, as `review_route` uses).
-        present = set(review_config.review_families(review_config.host_text()))
+        present = set(review_config.review_families(machine))
         if family not in present:
             return False, f"{family} is not a present family"
         others = present - set(families["authors"])
-        out = out_families(quota_probe.live_evidence(), text=review_config.host_text(), kinds=tuple(kinds))
+        out = out_families(quota_probe.live_evidence(), text=machine, kinds=tuple(kinds))
         reachable = sorted(others - out)
         if reachable:
             return False, f"no evidence that {', '.join(reachable)} is out"

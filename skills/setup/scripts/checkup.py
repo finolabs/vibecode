@@ -293,24 +293,18 @@ def text_check(name, paths, predicate, present, absent, reader=read):
     return item(name, status, "file unreadable or symlink refused" if status == "unverified" else absent)
 
 
-def agents_evidence(status, text):
-    if status == "unverified":
+def agents_evidence(status, text, snap=None):
+    import settings
+    if snap is None:
+        snap = settings.snapshot_for(text)
+    if snap.source is None and status == "unverified":
         return item("agents inventory", "unverified", "host config unreadable or symlink refused")
-    sections = re.findall(r"^## Agents on this machine[ \t]*\r?$.*?(?=^#{1,2} |\Z)", text, re.M | re.S)
-    if not sections:
-        return item("agents inventory", "missing", "section absent; run /setup scan")
-    if len(sections) != 1:
-        return item("agents inventory", "unverified", "duplicate section; run /setup scan")
-    rows = {}
-    for line in sections[0].splitlines():
-        cells = [v.strip() for v in line.strip().strip("|").split("|")]
-        if len(cells) == 5 and cells[0] in {"Claude Code", "Codex", "Antigravity", "ZCode"}:
-            if cells[0] in rows:
-                return item("agents inventory", "unverified", "duplicate agent row")
-            rows[cells[0]] = cells[-1]
+    rows, problem = settings.doctor_agent_dates(text, snap)
+    if problem:
+        return item("agents inventory", "missing" if problem.startswith("section absent") else "unverified", problem)
     try:
         # The three original rows are required; a ZCode row is optional, so older inventories stay valid.
-        if not {"Claude Code", "Codex", "Antigravity"} <= set(rows):
+        if not {"claude", "codex", "antigravity"} <= set(rows):
             raise ValueError("incomplete rows")
         dates = [datetime.date.fromisoformat(value) for value in rows.values()]
         today = datetime.date.today()
@@ -1493,7 +1487,7 @@ def collect(payload=False):
         if found[0] == "missing" and host_config["status"] == "ok":
             host_config["status"] = "missing"
         host_config["reason"] += "; assignments: " + found[1]
-    inventory = agents_evidence(status, text)
+    inventory = agents_evidence(status, text, snap)
     context = [root / "CLAUDE.md", root / "CLAUDE.local.md", root / "AGENTS.override.md",
                root / "AGENTS.md", root / "GEMINI.md"]
     repository = [

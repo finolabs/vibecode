@@ -471,3 +471,20 @@ class E2c1AutoMergeRead(unittest.TestCase):
             self.read("off")
         self.assertEqual(swaps, ["settings.json"])
         self.assertEqual(self.file.read_bytes(), self.valid)
+
+
+class E2cSessionViews(E2aRoot):
+    def test_session_posting_and_families_ignore_stale_headings_within_bound(self):
+        import session_start
+        import settings
+
+        self.host(E2A_MARKER + "## Review posting\n- codex: yes (checked 2026-11-30)\n")
+        with mock.patch.object(settings, "_TEST_JSON_PATH", True):
+            for raw, mode in ((b"{", 0o600), (document(), 0o644), (b" " * (settings.MAX_BYTES + 1), 0o600)):
+                self.install(raw, mode)
+                before = self.path.stat()
+                start = time.monotonic()
+                self.assertEqual(session_start.present_families(), session_start.ALL_FAMILIES)
+                self.assertIn("codex unverified", session_start.roles_words())
+                self.assertLess(time.monotonic() - start, BOUNDS["session_start"])
+                self.assertEqual(self.path.stat().st_mtime_ns, before.st_mtime_ns)

@@ -553,6 +553,22 @@ class Snapshot:
         return self.text or ""
 
 
+class RoutingText(str):
+    """Carry the machine snapshot through routing APIs that also parse the assignment matrix as Markdown."""
+
+    def __new__(cls, snap):
+        value = super().__new__(cls, snap.host())
+        value.snapshot = snap
+        return value
+
+
+def snapshot_for(text):
+    """Explicit text stays a pure legacy input. Canonical routing text keeps its original settings snapshot."""
+    if isinstance(text, RoutingText):
+        return text.snapshot
+    return Snapshot(text)
+
+
 def _mode_path_allowed(path):
     return path.suffix.lower() == ".md" and not any(
         p.lower().startswith((".env", "credentials", "secrets")) or
@@ -1577,6 +1593,102 @@ def agents(snap=None, *, inventory=False):
     return _legacy_machine_families(snap.host())
 
 
+def _matrix_sections(text, title):
+    # The setup tables refuse an open fence anywhere in the host file.
+    found, fence, offset = [], None, 0
+    for line in text.splitlines(keepends=True):
+        match = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if match:
+            run = match[1]
+            if fence is None:
+                fence = run
+            elif run[0] == fence[0] and len(run) >= len(fence) and line.strip() == run:
+                fence = None
+        elif fence is None and re.match(r"^#{1,2} ", line):
+            found.append((offset, line.strip()))
+        offset += len(line)
+    if fence:
+        raise ValueError("ambiguous host section")
+    return [(start, found[i + 1][0] if i + 1 < len(found) else len(text))
+            for i, (start, name) in enumerate(found) if name == title]
+
+
+def _matrix_unfenced(body):
+    """Lines of a section body outside code fences; only a bare closing fence closes one, as in `assignments.py`."""
+    fence = None
+    for line in body.splitlines():
+        match = re.match(r'^\s*(`{3,}|~{3,})', line)
+        if match:
+            token = match[1]
+            if fence is None:
+                fence = token
+            elif token[0] == fence[0] and len(token) >= len(fence) and line.strip() == token:
+                fence = None
+        elif fence is None:
+            yield line
+
+
+def matrix_allowed_models(snap):
+    """Model patterns recorded in `## Agents on this machine`; the fourth table column, comma separated."""
+    if snap.source is not None:
+        return [model.strip() for row in agents(snap, inventory=True).values()
+                for model in row.get("allowed_models", "").split(",") if model.strip()]
+    text = snap.host()
+    allowed = []
+    for start, end in _matrix_sections(text, '## Agents on this machine')[:1]:
+        for line in _matrix_unfenced(text[start:end]):
+            cells = [cell.strip() for cell in line.strip().strip('|').split('|')]
+            if len(cells) >= 5 and not set(cells[3]) <= set('- '):
+                allowed.extend(item.strip() for item in cells[3].split(','))
+    return allowed
+
+
+def matrix_posting_summary(snap):
+    """Family and state words from `## Review posting`; nothing else from that section is printed."""
+    if snap.source is not None:
+        return ", ".join(f"{family} {state}" for family, state in review_posting(snap).items()
+                         if family != "zcode") or "not recorded"
+    text = snap.host()
+    words = []
+    for start, end in _matrix_sections(text, '## Review posting')[:1]:
+        for line in _matrix_unfenced(text[start:end]):
+            match = re.match(r'- (claude|codex|antigravity): (yes|no|unverified)\b', line)
+            if match:
+                words.append(f'{match[1]} {match[2]}')
+    return ', '.join(words) or 'not recorded'
+
+
+def matrix_inventory(snap):
+    """Coordinator family and {family: (present, checked)} from the canonical inventory; ValueError when ambiguous."""
+    if snap.source is not None:
+        if snap.state("agents") != "settings":
+            return None, None
+        return coordinator(snap), {
+            family: ({"yes": True, "no": False}.get(row.get("present"), "unverified"), row.get("checked"))
+            for family, row in agents(snap, inventory=True).items()
+        }
+    text = snap.host()
+    spans = _matrix_sections(text, '## Agents on this machine')
+    if len(spans) > 1:
+        raise ValueError('duplicate inventory')
+    if not spans:
+        return None, None
+    coordinator, rows, seen = None, {}, set()
+    for line in _matrix_unfenced(text[spans[0][0]:spans[0][1]]):
+        match = re.fullmatch(r'Coordinator: (.+)', line.strip())
+        if match:
+            coordinator = AGENT_NAMES.get(match[1].strip())
+            continue
+        cells = [cell.strip() for cell in line.strip().strip('|').split('|')]
+        if len(cells) != 5 or cells[0] not in AGENT_NAMES:
+            continue
+        family = AGENT_NAMES[cells[0]]
+        present = {'yes': True, 'no': False}.get(cells[1], 'unverified')
+        rows[family] = ('unverified', None) if family in seen else (present, cells[4])
+        seen.add(family)
+    return coordinator, rows
+
+
 def coordinator(snap=None):
     """run_choice.py `coordinator`."""
     snap = _snap(snap)
@@ -1745,6 +1857,27 @@ def instruction_check(snap=None):
     if current in ("missing", "invalid", "unsupported"):
         return False
     return _legacy_instruction_check(snap.host())
+
+
+def doctor_agent_dates(text, snap):
+    """Doctor's legacy display can use an override. Converted inventory comes from the canonical snapshot."""
+    if snap.source is not None:
+        if snap.state("agents") != "settings":
+            return None, "section absent; run /setup scan"
+        return {family: row.get("checked", "") for family, row in agents(snap, inventory=True).items()}, None
+    sections = re.findall(r"^## Agents on this machine[ \t]*\r?$.*?(?=^#{1,2} |\Z)", text, re.M | re.S)
+    if not sections:
+        return None, "section absent; run /setup scan"
+    if len(sections) != 1:
+        return None, "duplicate section; run /setup scan"
+    rows = {}
+    for line in sections[0].splitlines():
+        cells = [v.strip() for v in line.strip().strip("|").split("|")]
+        if len(cells) == 5 and cells[0] in AGENT_NAMES:
+            if AGENT_NAMES[cells[0]] in rows:
+                return None, "duplicate agent row"
+            rows[AGENT_NAMES[cells[0]]] = cells[-1]
+    return rows, None
 
 
 def doctor_headings(text, snap):
