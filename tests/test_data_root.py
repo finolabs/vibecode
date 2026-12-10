@@ -21,9 +21,12 @@ import fnl_metrics as fm
 
 class DataRootTest(unittest.TestCase):
     def setUp(self):
-        base = Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library/Caches"
-        if not base.is_dir():
-            base = ROOT.parent
+        base = Path(tempfile.gettempdir()).resolve()
+        # Relocation itself must still enforce real ancestors, including on hosts whose temp dir is shared.
+        if any(p.stat().st_mode & 0o022 or (p / ".git").exists() for p in (base, *base.parents)):
+            base = Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library/Caches"
+            if not base.is_dir():
+                base = ROOT.parent
         self.tmp = tempfile.TemporaryDirectory(dir=base)
         self.addCleanup(self.tmp.cleanup)
         self.home = Path(self.tmp.name).resolve()
@@ -430,6 +433,13 @@ class DataRootCopiesTest(unittest.TestCase):
                 for node in ast.parse(source).body:
                     if isinstance(node, ast.FunctionDef) and node.name == "parse_section":
                         allowed.update(range(node.lineno, node.end_lineno + 1))
+            if path.name == "settings.py":
+                # The dark reader moved the same skip. Permit only its legacy compatibility check.
+                lines = source.splitlines()
+                for node in ast.parse(source).body:
+                    if isinstance(node, ast.FunctionDef) and node.name == "_legacy_delegate_environment":
+                        allowed.update(n for n in range(node.lineno, node.end_lineno + 1)
+                                       if lines[n - 1].strip() == "if name == 'FNL_STATE_DIR':")
             if path.name == "review_carry.py":
                 # An empty git repository that lasts one check and holds no plugin data (review-carry.md E).
                 for node in ast.parse(source).body:
