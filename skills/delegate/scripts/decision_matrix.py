@@ -11,6 +11,7 @@ status, the ledger's open dispatches and, with `--repo`, the repository's approv
 program, makes no network call, writes nothing and never prints a path or the text of a rejected file.
 """
 import argparse
+import copy
 import fnmatch
 import hashlib
 import json
@@ -2074,10 +2075,22 @@ def matrix_committee(ctx, level):
     return entries, dedupe_drops(drops)
 
 
-def selection_row(row):
-    """`advisor.goal` is an advisor run (`docs/specs/advisor-goal-and-verify.md` C.3): it selects exactly as `advisor`
-    does (named install, the advisor holder, the legacy path and the coordinator-family filter)."""
-    return "advisor" if row == "advisor.goal" else row
+def selection_row(ctx, source, row, level):
+    """(context, row) to select with. `advisor.goal` is an advisor run (`docs/specs/advisor-goal-and-verify.md` C.3):
+    it selects exactly as `advisor` does (named install, the advisor holder, the legacy path and the coordinator-family
+    filter). A confirmed matrix that states its own non-default `advisor.goal` cell at the level keeps that cell
+    (`docs/specs/decision-matrix.md` B3, B10): the row's cells stand in for the advisor row's, with no holder, so the
+    named install and the coordinator-family filter still apply."""
+    if row != "advisor.goal":
+        return ctx, row
+    cell = None
+    if source.state == "matrix" and level is not None:
+        _, cell = row_cell(ctx.data, row, level)
+    if cell is not None and cell != {"default": True}:
+        stated = {key: value for key, value in ctx.data["rows"][row].items() if key != "holder"}
+        ctx = copy.copy(ctx)
+        ctx.data = dict(ctx.data, rows=dict(ctx.data["rows"], advisor=stated))
+    return ctx, "advisor"
 
 
 def resolve_lines(ctx, source, row, level, work_type=None, ui=False, retry_from=None):
@@ -2091,7 +2104,7 @@ def resolve_lines(ctx, source, row, level, work_type=None, ui=False, retry_from=
         return [f"runnable source={source.state}", source.note]
     origin = origin_of(row, level, ui, work_type, ctx, source, D["version"])
     head = [f"runnable source={source.state} origin={origin}"]
-    row = selection_row(row)
+    ctx, row = selection_row(ctx, source, row, level)
     if source.note:
         head.append(source.note)
     if source.state != "matrix":
@@ -2166,7 +2179,7 @@ def matrix_answer(ctx, row, level, work_type=None, ui=False):
 
 def configured_entries(ctx, source, row, level, work_type=None, ui=False):
     """`configured`: (entries, drops) before the dispatch filters."""
-    row = selection_row(row)
+    ctx, row = selection_row(ctx, source, row, level)
     if source.state == "matrix":
         configured_row = row
         if row == "committee":
@@ -2412,7 +2425,9 @@ def convert_legacy(text, today=None):
 
     rows = {}
     for row, axis in ROWS.items():
-        if axis is None or row == "advisor.choose":
+        # `advisor.goal` selects as `advisor` (part C.3 of docs/specs/advisor-goal-and-verify.md), so conversion
+        # states no cell of its own for it: only a user's own `advisor.goal` cell differs from the advisor row.
+        if axis is None or row in ("advisor.choose", "advisor.goal"):
             continue
         kind = LEGACY_KIND[row]
         holder = roles.get(kind) if kind == "plan" or kind.endswith("-review") else None

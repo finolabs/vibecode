@@ -1486,6 +1486,28 @@ class AdvisorParity(unittest.TestCase):
         self.assertEqual(resolver_advice(ADVICE_HOST, "advisor.goal", 3)[0][0][0], "codex")
         self.assertIn(["claude", "coordinator family"], resolver_advice(own, "advisor.goal", 3)[1])
 
+    def test_explicit_goal_cell_is_honored(self):
+        # A confirmed matrix that states its own `advisor.goal` cell routes the goal from that cell, not the advisor
+        # holder's, still under the advisor rules (the coordinator's family dropped, a named install first); levels
+        # the goal row leaves at the default still select as `advisor`.
+        data = self.converted(ADVICE_HOST)
+        self.assertNotIn("advisor.goal", data["rows"])
+        data["rows"]["advisor.goal"] = {"1-2": {"default": True},
+                                        "3-5": [C("claude", "claude-opus-5-5", "high"),
+                                                C("antigravity", "gemini-4-neon", "medium")]}
+        kwargs = dict(data=data, today=TODAY)
+        advisor = resolver_advice(ADVICE_HOST, "advisor", 3, **kwargs)
+        goal = resolver_advice(ADVICE_HOST, "advisor.goal", 3, **kwargs)
+        self.assertEqual(advisor[0][0][0], "codex")
+        self.assertTrue(goal[2][0].startswith("runnable source=matrix origin=advisor.goal:"), goal[2])
+        self.assertEqual(tuple(goal[0][0][:3]), ("antigravity", "gemini-4-neon", "medium"))
+        self.assertIn(["claude", "coordinator family"], goal[1])
+        named = resolver_advice(ADVICE_HOST, "advisor.goal", 3, named="codex", **kwargs)
+        self.assertEqual(named[0][0][0], "codex")
+        low_goal = resolver_advice(ADVICE_HOST, "advisor.goal", 2, **kwargs)
+        low_advisor = resolver_advice(ADVICE_HOST, "advisor", 2, **kwargs)
+        self.assertEqual(low_goal[:2], low_advisor[:2])
+
     def test_holder_not_first_line(self):
         for row in ("advisor", "advisor.choose"):
             self.three(ADVICE_HOST, row, 3, ("codex", "gpt-6.2-sol", "medium"))
