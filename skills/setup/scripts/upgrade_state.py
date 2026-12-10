@@ -106,7 +106,7 @@ def state(name):
         return OPEN if absent[name] in legacy(text) else DONE
     if name == "matrix":
         old = {"Agent roles", "Agent levels"} & titles
-        if "Autopilot" in headings(snap.host()):
+        if old:
             return OPEN
         return DONE if "Assignment matrix" in titles else NOT_APPLICABLE
     if name == "roles-retired":
