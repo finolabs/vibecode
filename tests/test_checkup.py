@@ -1087,7 +1087,8 @@ class CheckupTest(unittest.TestCase):
                             if host == "setup" or r["check"] not in {"runtime", "compaction"})
         limits = checkup.limit_lines(data["limits"])
         expected.extend(limits)
-        expected.extend(checkup.instruction_lines(data["instructions"], 12 - len(limits)))
+        # The instruction block gets what is left of forty lines, at most twelve findings.
+        expected.extend(checkup.instruction_lines(data["instructions"], max(1, min(12, 40 - len(expected) - 1))))
         self.assertEqual(text.splitlines(), expected)
         for rows in [*data["hosts"].values(), data["setup"]]:
             self.assertTrue(all(r["status"] in {"ok", "missing", "unverified", "default", "relocated", "invalid"} for r in rows))

@@ -287,8 +287,12 @@ def checkout_line():
 
 
 def state_block():
-    import review_config
-    text = review_config.host_text()
+    # Read the host text once; when the reader is unavailable each line falls back to its own fixed words.
+    try:
+        import review_config
+        text = review_config.host_text()
+    except Exception:
+        text = None
     families = present_families(text)
     return ("\nPlugin state (local files; fixed words and counts only)\n"
             f"Delegation mode: {delegation_word()}\n"
