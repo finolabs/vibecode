@@ -5,7 +5,6 @@ repository file), checks the recorded `srt`, and returns the launch prefix. Whil
 it or not at all. Importing this module does nothing.
 """
 import contextlib
-import datetime
 try:
     import fcntl
 except ImportError:
@@ -24,7 +23,7 @@ import time
 
 import data_root as dr
 import git_metadata
-import load_guard_config
+import settings as machine_settings
 import run_env
 
 SECTION = '## Sandbox'
@@ -35,6 +34,8 @@ CAUSES = ('another checkout', 'another install', 'unknown install', 'srt changed
           'unsupported', 'unsupported platform, data root or HOME', 'refused settings', 'not executable')
 FIX = {'another checkout': 'start the run from inside the checkout it works on'}
 REPORT = 'do not turn the sandbox off: report this line to the user, who can run /setup doctor'
+# The heavy-job lock files `heavy_run.py` opens in the plugin's fixed folder: each one writable, never the folder.
+LOCK_FILES = ('heavy.lock', 'heavy-intent.lock', *(f'light-{index}.lock' for index in range(1, 7)))
 # Linux joins when a recorded run proves the policy there: `srt` expands a `**` deny once, at launch, so a project
 # settings folder created later in a nested folder would stay writable.
 PLATFORMS = ('darwin',)
@@ -188,61 +189,21 @@ def literal(path):
     return path
 
 
-ROW = re.compile(r'- (Shared sandbox|srt|Network|Extra writable|Extra read-denied|Antigravity desktop): (.+)')
-
-
 def reading(text):
-    """The `## Sandbox` settings as a dict when on, else None; a malformed section is off."""
-    try:
-        _, entries = load_guard_config.heavy_jobs(text, SECTION)
-        values = {}
-        for line in entries.values():
-            if not line.strip():
-                continue
-            match = ROW.fullmatch(line)
-            if not match or match[1] in values:
-                raise ValueError('invalid sandbox section')
-            values[match[1]] = match[2]
-        state = re.fullmatch(r'on(?: \((\d{4}-\d{2}-\d{2})\))?', values.get('Shared sandbox', ''))
-        program = re.fullmatch(r'(/.+), version (\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?)', values.get('srt', ''))
-        if not state or not program:
-            return None
-        if state[1]:
-            datetime.date.fromisoformat(state[1])
-        hosts = values.get('Network', API_HOST).split(', ')
-        if not all(HOST.fullmatch(host) for host in hosts):
-            raise ValueError('refused host')
-        [srt] = folders(program[1])
-        desktop = folders(values['Antigravity desktop']) if 'Antigravity desktop' in values else []
-        if desktop and [Path(item).name for item in desktop] != ['node', 'desktop.mjs']:
-            raise ValueError('refused desktop command')
-        return {'srt': Path(srt), 'version': program[2], 'hosts': hosts, 'desktop': desktop,
-                'writable': folders(values['Extra writable']) if 'Extra writable' in values else [],
-                'read_denied': folders(values['Extra read-denied']) if 'Extra read-denied' in values else []}
-    except ValueError:
-        return None
+    """Read supplied legacy Markdown without the runtime switch (also used by setup)."""
+    snap = machine_settings.Snapshot()
+    snap.text = text
+    return machine_settings.sandbox(snap, environment=False)
 
 
 def malformed(text):
-    """Whether host.md has a Sandbox section that neither `reading` can use nor says off, so that runs start without
-    it."""
-    try:
-        heading, entries = load_guard_config.heavy_jobs(text, SECTION)
-        states = [line for line in entries.values() if line.startswith('- Shared sandbox:')]
-        off = states == ['- Shared sandbox: off'] and all(map(ROW.fullmatch, filter(str.strip, entries.values())))
-        present = heading is not None
-    except ValueError:
-        present, off = re.search(r'^## Sandbox\s*$', text, re.M) is not None, False
-    return present and not off and reading(text) is None
+    snap = machine_settings.Snapshot()
+    snap.text = text
+    return machine_settings.sandbox_malformed(snap)
 
 
 def configuration():
-    if switched_off():
-        return None
-    try:
-        return reading(dr.read_data('host.md', load_guard_config.LIMIT).decode())
-    except (OSError, ValueError):
-        return None
+    return machine_settings.sandbox()
 
 
 def agent_command(argv):
@@ -508,15 +469,29 @@ def receipt_file(root, dispatch):
 def policy(family, config, settings, home, root, found, temporary, dispatch=None):
     """The `srt` settings for one run: paths and host names only."""
     worktree, git, common = found
+    locks = [dr.default_root() / name for name in LOCK_FILES]
     receipt = receipt_file(root, dispatch)
-    write = [worktree, common, root / 'logs', root / 'state/review-posting', dr.default_root() / 'heavy.lock',
-             *([receipt] if receipt else []),
+    write = [worktree, common, root / 'logs', root / 'state/review-posting', *locks, *([receipt] if receipt else []),
              temporary, *host_folders(family, config, home), *map(Path, settings['writable'])]
     for path in write:
         # A writable folder replaced by a link in an earlier run would move the write access somewhere else.
         if os.path.realpath(literal(path)) != str(path):
             raise ValueError('refused writable path')
-    own = {root / 'logs', root / 'state/review-posting', dr.default_root() / 'heavy.lock', receipt}
+    try:
+        with dr.anchor_folder(create=True) as folder:
+            for name in LOCK_FILES:
+                # A missing name is created now as a private regular file, so the grant below is never a folder's.
+                with contextlib.suppress(FileExistsError):
+                    os.close(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder))
+    except (OSError, ValueError) as error:
+        raise ValueError('refused writable path') from error
+    for path in locks:
+        # A lock file hard-linked to another name would grant write access to that other file, and the runtime turns
+        # each path into a subtree grant, so a folder at a lock name would make everything below it writable.
+        info = os.lstat(path)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
+            raise ValueError('refused writable path')
+    own = {root / 'logs', root / 'state/review-posting', *locks, receipt}
     for path in write:
         # The default folder holds the pointer to a moved data root, so it is protected beside the root in use.
         if inside(home, path) or path not in own and any(inside(folder, path) or inside(path, folder)
@@ -530,6 +505,9 @@ def policy(family, config, settings, home, root, found, temporary, dispatch=None
     if git != common:
         deny.append(worktree / '.git')
     deny += [worktree / prefix / name for name in PROJECT_DENIED for prefix in ('', '**')]
+    # The subtree grant of a lock file still allows writing and truncating it; this denies removing or replacing it
+    # and anything below its name (`<name>/**` would deny the file itself).
+    deny += [path / '*' for path in locks]
     deny += [config / name for name in WRITE_DENIED[family]]
     if receipt:
         # `srt` grants a path as a subtree; with nothing allowed below the pinned file the run can rewrite it but not

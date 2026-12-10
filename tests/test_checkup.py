@@ -357,6 +357,24 @@ class CheckupTest(unittest.TestCase):
             rendered = format(value, "g") if isinstance(value, (int, float)) else value
             self.assertIn(f"{name}={rendered} ({reading['source']})", text)
 
+    def test_settings_limits_report_machine_provenance_and_defaults(self):
+        import settings
+
+        data_root = self.home / ".finolabs/vibecode"
+        self.write(data_root / "host.md", "## Reviews\n- Rework limit: 4\n- Fix-now cap: 7\n"
+                   "## Heavy jobs\n- Load limit: 12\n")
+        path = self.write(data_root / "settings.json", json.dumps({
+            "schema": 1, "converted": "2026-12-01", "reviews": {"rework_limit": 3},
+            "heavy_jobs": {"limits": {"load": 18}, "load_guard": {"enabled": True}},
+        }))
+        path.chmod(0o600)
+        with mock.patch.object(settings, "_TEST_JSON_PATH", True), mock.patch.dict(os.environ, self.env, clear=True):
+            values = checkup.effective_limits(self.repo)["values"]
+        self.assertEqual(values["Rework limit"], {"value": 3, "source": "machine settings"})
+        self.assertEqual(values["Fix-now cap"], {"value": 5, "source": "built-in default"})
+        self.assertEqual(values["Load limit"], {"value": 18, "source": "machine settings"})
+        self.assertEqual(values["Load guard"], {"value": "on", "source": "machine settings"})
+
     def test_duplicate_heavy_sections_keep_last_valid_floor_and_disable_load_guard(self):
         self.write(self.home / ".finolabs/vibecode/host.md",
                    "## Heavy jobs\n- Load guard: on\n- Unit test memory minimum GB: 1\n"
@@ -529,7 +547,7 @@ class CheckupTest(unittest.TestCase):
     def test_renamed_names_cover_every_removed_alias(self):
         # The fnl- aliases were removed in 0.3.2; every older name still maps to the skill files must use.
         self.assertEqual(list((ROOT / "skills").glob("fnl-*")), [])
-        self.assertEqual(len(checkup.RENAMED), 31)
+        self.assertEqual(len(checkup.RENAMED), 32)
         self.assertTrue({"fnl-setup", "fnl-ask", "fnl-gtg", "session-hygiene", "autopilot", "brb"} <= set(checkup.RENAMED))
         # Skills removed in 0.4.0 have no successor; plain ask and pause stay out as everyday words.
         for gone in ("gtg", "restore-point", "fnl-gtg", "fnl-pause", "fnl-restore-point"):
@@ -537,6 +555,9 @@ class CheckupTest(unittest.TestCase):
         self.assertNotIn("ask", checkup.RENAMED)
         self.assertNotIn("pause", checkup.RENAMED)
         self.assertEqual(checkup.RENAMED["fnl-security-reviewer"], "security-reviewer")
+        # The navigator agent and role were retired in 0.4.0; both names point at the advisor's goal mode.
+        self.assertEqual((checkup.RENAMED["navigator"], checkup.RENAMED["fnl-navigator"]), ("advisor", "advisor"))
+        self.assertFalse((ROOT / "agents/navigator.md").exists())
         self.assertTrue((ROOT / "agents/security-reviewer.md").is_file())
         self.assertEqual((checkup.RENAMED["session-hygiene"], checkup.RENAMED["fnl-session-hygiene"]), ("tidy", "tidy"))
         self.assertEqual((checkup.RENAMED["autopilot"], checkup.RENAMED["fnl-autopilot"]), ("afk", "afk"))
@@ -560,6 +581,34 @@ class CheckupTest(unittest.TestCase):
         self.assertEqual(rows, {"gtg: removed in 0.4.0", "restore-point: removed in 0.4.0"})
         # tidy and afk themselves are not old names.
         self.write(self.repo / "AGENTS.md", "Invoke tidy; type /afk start.\n")
+        self.assertFalse([r for r in self.data()["setup"] if r["check"] == "old skill names"])
+
+    def test_the_checks_skill_is_listed_as_verify_in_its_explicit_forms(self):
+        # `checks` was renamed `verify` in 0.4.0; a command, the backticked name or a script path names it.
+        self.write(self.repo / "AGENTS.md", "Invoke `checks` before done.\nRun /checks.\n"
+                   "Run python3 plugin/skills/checks/scripts/checks.py run.\n")
+        row = self.setup_item("old skill names")
+        self.assertEqual(row["status"], "missing")
+        self.assertIn("checks -> verify", row["reason"])
+        rows = [r for r in self.instruction_rows("I14") if r["pattern"] == "old-skill-name"]
+        self.assertEqual(sorted(r["line"] for r in rows), [1, 2, 3])
+        self.assertEqual({r["reason"] for r in rows}, {"checks: use verify"})
+        self.assertEqual(checkup.RENAMED["fnl-checks"], "verify")
+        # The plain word, the stored data names and the new name are not old names.
+        self.write(self.repo / "AGENTS.md", "Run the checks; keep .finolabs/vibecode/checks.json and "
+                   "state/checks-receipts.\nInvoke `verify`; run /setup verify.\n")
+        self.assertFalse([r for r in self.data()["setup"] if r["check"] == "old skill names"])
+
+    def test_the_old_setup_checks_step_points_to_setup_verify_in_both_views(self):
+        self.write(self.repo / "AGENTS.md", "Run /setup checks.\nThen $finolabs-vibecode:setup checks.\n")
+        row = self.setup_item("old skill names")
+        self.assertEqual(row["status"], "missing")
+        self.assertIn("setup checks -> /setup verify", row["reason"])
+        rows = [r for r in self.instruction_rows("I14") if r["pattern"] == "old-skill-name"]
+        self.assertEqual(sorted(r["line"] for r in rows), [1, 2])
+        self.assertEqual({r["reason"] for r in rows}, {"setup checks: use /setup verify"})
+        # The new step and the setup command alone are not old names.
+        self.write(self.repo / "AGENTS.md", "Run /setup verify, or /setup.\n")
         self.assertFalse([r for r in self.data()["setup"] if r["check"] == "old skill names"])
 
     def test_an_explicit_retired_ask_or_pause_command_is_listed_in_both_views(self):
@@ -604,7 +653,7 @@ class CheckupTest(unittest.TestCase):
         row = self.setup_item("legacy host settings")
         self.assertEqual(row["status"], "missing")
         self.assertEqual(row["reason"], "no longer read: ## Checks, Ledger project:/Task file: lines; set again per "
-                         "repository (/setup project, /setup checks), then delete by hand")
+                         "repository (/setup project, /setup verify), then delete by hand")
         self.assertNotIn("zq-", json.dumps(self.data()))
         self.write(config, "## Routing\n- on\n")
         self.assertFalse([r for r in self.data()["setup"] if r["check"] == "legacy host settings"])
@@ -620,7 +669,7 @@ class CheckupTest(unittest.TestCase):
         self.write(config, "## Checks\n- repo: zq-check\n\n## Agent roles\n- judge: jev\n\n" + matrix)
         self.assertEqual(self.setup_item("legacy host settings")["reason"],
                          "no longer read: ## Checks, ## Agent roles beside the matrix; set again per repository "
-                         "(/setup project, /setup checks), then delete by hand; the matrix holds roles and "
+                         "(/setup project, /setup verify), then delete by hand; the matrix holds roles and "
                          "the judge, so delete Agent roles by hand")
         self.assertNotIn("zq-", json.dumps(self.data()))
         # Without a matrix the host config row reports it with the conversion, not this row.
@@ -757,22 +806,63 @@ class CheckupTest(unittest.TestCase):
         self.assertEqual(row["status"], "missing")
         self.assertIn("Briefs folder", row["reason"])
         self.assertNotIn("Agent roles", row["reason"])
-        self.assertIn("Review posting", row["reason"])
-        self.assertIn("Delegate environment", row["reason"])
+        for heading in checkup.MACHINE_HEADINGS:
+            self.assertNotIn(heading, row["reason"])
         config.write_text("\n".join("## " + h for h in sorted(checkup.HEADINGS)))
         self.assertEqual(self.setup_item("host config")["status"], "ok")
         template = (ROOT / "skills/delegate/references/host-template.md").read_text()
-        self.assertEqual(checkup.HEADINGS, set(re.findall(r"^## (.+)$", template, re.M)) - {"Effort preference", "Delegation mode", "Routing", "Agents on this machine", "Quota probe", "Heavy jobs", "ZCode", "Machine rules", "Reviews"})
+        self.assertEqual(checkup.HEADINGS, set(re.findall(r"^## (.+)$", template, re.M)) - {"Effort preference", "ZCode", "Machine rules"})
         self.assertNotIn("ZCode", checkup.HEADINGS)  # host configs written before ZCode stay complete
         self.assertNotIn("Limits", checkup.HEADINGS)  # retired in 0.2.5: a host config without it is complete
         config.write_text("\n".join("## " + h for h in sorted(checkup.HEADINGS)) + "\n## Machine rules\n")
         self.assertEqual(self.setup_item("host config")["status"], "ok")
-        for heading in ("Review posting", "Delegate environment"):
+        for heading in ("Briefs folder", "Dispatch marker"):
             with self.subTest(heading=heading):
                 config.write_text("\n".join("## " + h for h in sorted(checkup.HEADINGS - {heading})))
                 row = self.setup_item("host config")
                 self.assertEqual(row["status"], "missing")
                 self.assertEqual(row["reason"], "required headings absent: " + heading)
+
+    def test_prose_only_host_config_is_complete(self):
+        """Settings-file parts 5 and 8.2: a new install with no machine sections reads as defaults."""
+        config = self.home / ".finolabs/vibecode/host.md"
+        prose = "# Host\n\nKeep this.\n\n" + "\n".join("## " + h for h in sorted(checkup.HEADINGS)) + "\n"
+        self.write(config, prose)
+        row = self.setup_item("host config")
+        self.assertEqual(row["status"], "ok")
+        self.assertTrue(row["reason"].startswith("required headings present; values not validated"))
+        self.assertFalse(checkup.HEADINGS & checkup.MACHINE_HEADINGS)
+        for heading in sorted(checkup.MACHINE_HEADINGS):
+            with self.subTest(heading=heading):
+                self.write(config, prose + "## " + heading + "\n")
+                self.assertEqual(self.setup_item("host config")["status"], "ok")
+        # Machine sections alone still show that delegation was set up, so the prose sections are reported.
+        self.write(config, "## Coordinators and reach\n")
+        row = self.setup_item("host config")
+        self.assertEqual(row["status"], "missing")
+        self.assertEqual(row["reason"], "required headings absent: " + ", ".join(sorted(checkup.HEADINGS)))
+
+    def test_settings_heading_check_uses_areas_not_stale_markdown_or_override(self):
+        import settings
+
+        root = self.home / ".finolabs/vibecode"
+        prose = ("## Briefs folder\n## Dispatch marker\n## Claude Code\n## Codex\n## Antigravity\n")
+        stale = prose + "## Review posting\n"
+        self.write(root / "host.md", stale)
+        document = {"schema": 1, "converted": "2026-12-01", "reach": {}, "instruction_check": {},
+                    "delegate_environment": {}}
+        path = root / "settings.json"
+        with mock.patch.object(settings, "_TEST_JSON_PATH", True):
+            for present in (False, True):
+                if present:
+                    document["review_posting"] = {}
+                    self.write(root / "host.md", prose)
+                self.write(path, json.dumps(document)).chmod(0o600)
+                snap = settings.load(canonical_only=True)
+                row = checkup.heading_check("ok", "## Unrelated override\n", snap)
+                # An absent area is the machine settings row's finding, never a missing host heading.
+                self.assertEqual(row, {"check": "host config", "status": "ok",
+                                       "reason": "required headings present; values not validated"})
 
     def test_assignment_matrix_states_and_fixed_reasons(self):
         config = self.home / ".finolabs/vibecode/host.md"
@@ -791,11 +881,13 @@ class CheckupTest(unittest.TestCase):
                          "judge is host; /setup delegation (migrate) converts it"})
         self.write(config, legacy + matrix)
         self.assertEqual(self.setup_item("host config"), {"check": "host config", "status": "ok", "reason": present +
-                         "matrix valid; 2 agents; judge host (jev retired); roles assigned: code-review, navigator"})
+                         "matrix valid; 2 agents; judge host (jev retired); roles assigned: code-review, advisor; "
+                         "navigator retired, read as advisor"})
         # Retired 15/11/2026 (0.3.1): a legacy levels section sets no levels; beside a matrix the legacy row names it.
         self.write(config, legacy + "## Agent levels\n" + matrix)
         self.assertEqual(self.setup_item("host config")["reason"],
-                         present + "matrix valid; 2 agents; judge host (jev retired); roles assigned: code-review, navigator")
+                         present + "matrix valid; 2 agents; judge host (jev retired); roles assigned: code-review, advisor; "
+                         "navigator retired, read as advisor")
         self.write(config, legacy + "## Agent levels\n- Consent: yes (2026-10-01)\n- codex: levels 1-4\n")
         self.assertEqual(self.setup_item("host config"), {"check": "host config", "status": "missing", "reason": present +
                          "levels: missing; matrix absent and Agent levels no longer read, so levels are unset and the "
@@ -826,6 +918,23 @@ class CheckupTest(unittest.TestCase):
         self.write(config, "## Assignment matrix\n- broken row\n")
         self.assertNotIn("review level gaps", [row["check"] for row in self.data()["setup"]])
 
+    def test_e2a_doctor_reader_views_from_settings(self):
+        from tests.settings_e2a_fixture import stored_settings
+        root = self.home / ".finolabs/vibecode"
+        malformed = "## Project progress\n## Project progress\n"
+        self.write(root / "host.md", malformed + "## Instruction check\n- Instruction check: off\n")
+        warning = checkup.item("project progress", "unverified", "invalid Project progress section")
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertIn(warning, checkup.project_tracking(malformed, self.repo))
+            self.assertFalse(checkup.instruction_consent())
+            with stored_settings(root, project_progress={"enabled": True}, instruction_check={"enabled": True},
+                                 heavy_jobs={"limits": {"load": 33}, "load_guard": {"enabled": True}}):
+                self.assertNotIn(warning, checkup.project_tracking(malformed, self.repo))
+                self.assertTrue(checkup.instruction_consent())
+                values = checkup.effective_limits(self.repo)["values"]
+                self.assertEqual(values["Load limit"], {"value": 33.0, "source": "machine settings"})
+                self.assertEqual(values["Load guard"], {"value": "on", "source": "machine settings"})
+
     def test_a_decision_matrix_in_force_replaces_the_legacy_roles(self):
         """Part E7: with `decision-matrix.json` in force, doctor never reports the legacy roles as effective."""
         from tests.decision_matrix_fixture import machine, reach
@@ -841,23 +950,18 @@ class CheckupTest(unittest.TestCase):
                       reason)
         self.assertNotIn("roles unset", reason)
 
-    def test_template_structure_and_instruction_consent(self):
+    def test_template_keeps_prose_sections_and_points_to_the_settings_file(self):
         template = (ROOT / "skills/delegate/references/host-template.md").read_text()
         headings = re.findall(r"^## (.+)$", template, re.M)
-        expected = ['Delegation mode', 'Routing', 'Agents on this machine', 'Delegate environment',
-                    'Review posting', 'Reviews', 'Quota probe', 'Machine rules', 'Heavy jobs',
-                    'Effort preference', 'Briefs folder', 'Coordinators and reach', 'Instruction check',
-                    'Dispatch marker', 'Claude Code', 'Codex', 'Antigravity', 'ZCode']
+        expected = ['Machine rules', 'Effort preference', 'Briefs folder', 'Dispatch marker',
+                    'Claude Code', 'Codex', 'Antigravity', 'ZCode']
         self.assertEqual(headings, expected)
         self.assertTrue(all('`' not in heading and len(heading) <= 60 for heading in headings))
-        config = template.replace('Instruction check: <on | off>', 'Instruction check: on')
-        self.assertTrue(checkup.instruction_consent(config))
-        route = template.split('## Instruction check\n', 1)[1].split('\n## ', 1)[0]
-        self.assertIn('only in canonical `## Assignment matrix`', route)
-        self.assertIn('This section replaces `## Route judgment` (0.3.2), which nothing reads', route)
-        self.assertFalse(checkup.instruction_consent(config.replace('## Instruction check\n', '## Route judgment\n')))
-        environment = template.split('## Delegate environment\n', 1)[1].split('\n## ', 1)[0]
-        self.assertIn('The `Delegate environment` section accepts only', environment)
+        self.assertIn('`settings.json` beside this file', template)
+        self.assertIn('A new install starts with this prose and no machine sections', template)
+        self.assertIn('keeps those sections in its own `host.md`', template)
+        self.assertNotIn('## Assignment matrix', template)
+        self.assertFalse(checkup.instruction_consent(template))
 
     def test_effective_settings_and_enforcement_limits(self):
         self.env.update(FNL_DELEGATION_MODE="auto", FNL_ROUTING="off")

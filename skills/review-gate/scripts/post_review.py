@@ -16,7 +16,9 @@ The repository comes only from the checkout's origin remote.
 Beyond the first line, only the review-round structure is read (docs/specs/review-rounds.md 4.3, 5.3, grammar in
 review_pr.py): a REWORK's count line and blocker ids, an APPROVE's lack of both, and the rulings under
 `### Earlier findings`, which must be exactly the open earlier ids of the kind on this pull request (read from its
-comments by writers, whose access is looked up with `gh api`). A refusal prints one fixed reason naming the rule and
+comments by writers, whose access is looked up with `gh api`). A second line naming `exception=<comment id>` posts only
+when that comment is a counted owner exception for this kind, head and reviewer family by the login `gh api user`
+reports (docs/specs/review-scope.md part D). A refusal prints one fixed reason naming the rule and
 exits 2. A comment in a public repository
 is public. This wrapper narrows commands, not the credential's underlying powers;
 it never reads, stores or searches for a token. Credential injection belongs to
@@ -310,7 +312,7 @@ def trusted_gh():
 
 
 def gh_call(executable, args, body=None, not_found=None):
-    """Only the three fixed call sites below supply argv; never a shell. With `not_found`, GitHub's 404 returns it."""
+    """Only the four fixed call sites in this file supply argv; never a shell. With `not_found`, a 404 returns it."""
     try:
         result = subprocess.run([executable, *args], input=body, text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -395,6 +397,29 @@ def check_relay(body, relay):
     return fields
 
 
+def check_exception(executable, body, comments):
+    """A second line naming `exception=<comment id>` posts only when that comment is a counted owner exception for this
+    kind, head and reviewer family, written by the login the host CLI reports (docs/specs/review-scope.md D1 rule 4)."""
+    second = (body.split("\n") + ["", ""])[1]
+    cid, problem = review_pr.exception_field(second)
+    if problem:
+        raise Refused(problem)
+    if cid is None:
+        return
+
+    def read_login():
+        try:
+            answer = gh_call(executable, ["api", "user", "--jq", ".login"]).strip()
+        except CannotPost:
+            return None
+        return answer if LOGIN.fullmatch(answer) and not answer.endswith("[bot]") else None
+    marker = MARKER.fullmatch(marker_line(body))
+    reviewer = re.match(r"Reviewer: (claude|codex|antigravity|zcode)(?=$|[ ;,(])", second)
+    granted = review_pr.counted_exceptions(comments, read_login).get(cid)
+    if granted is None or granted != (marker[1], marker[2], reviewer[1] if reviewer else None):
+        raise Refused(f"exception {cid} is no owner exception for this kind, head and reviewer by the host CLI's login")
+
+
 def post(pr, path, checkout, relay=None):
     repo = checkout_remote(checkout)
     body = read_body(path)
@@ -412,6 +437,7 @@ def post(pr, path, checkout, relay=None):
     problem = review_pr.report_problem(body, before["comments"], writer_check(executable, repo))
     if problem:
         raise Refused(problem)
+    check_exception(executable, body, before["comments"])
     # Supply the already verified bytes on stdin, so gh never reopens a swapped
     # body pathname. Beyond the round structure checked above, the body is opaque.
     gh_call(executable, ["pr", "comment", str(pr), "--repo", repo, "--body-file", "-"], body)
@@ -442,7 +468,29 @@ def positive_pr(value):
     return int(value)
 
 
+def review_dispatch(dispatch):
+    """True when the dispatch has exactly one ledger start record, of kind `review`, and no finish: an open review
+    dispatch (docs/specs/worker-mode.md B1); read only."""
+    kinds, finishes = [], 0
+    for line in dr.read_data("ledger.jsonl", 16 * 1024 * 1024).decode("utf-8").split("\n"):
+        if line.strip():
+            rec = json.loads(line)
+            if isinstance(rec, dict) and rec.get("id") == dispatch:
+                if rec.get("event") == "start":
+                    kinds.append(rec.get("kind"))
+                finishes += rec.get("event") == "finish"
+    return kinds == ["review"] and finishes == 0
+
+
 def main(argv=None):
+    import run_env  # docs/specs/worker-mode.md B1: in worker mode only a review dispatch posts
+    if run_env.worker_mode():
+        try:
+            allowed = review_dispatch(os.environ["FNL_DISPATCH_ID"])
+        except Exception:
+            allowed = False
+        if not allowed:
+            run_env.refuse_in_worker_mode()
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False, add_help=False)
     parser.add_argument("pr", type=positive_pr)
     parser.add_argument("--body-file")

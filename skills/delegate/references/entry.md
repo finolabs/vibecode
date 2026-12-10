@@ -6,6 +6,6 @@ Before the first dispatch in a session, read the **host config**: `host.md` unde
 
 References carry the detail. For routing: `decision_matrix.py resolve` (through `route_pick.py pick`) decides the install, model and effort, [references/models.md](models.md) shows the catalog it reads and each agent's strengths, and the Route section below defines the judge fallback. For dispatch: [references/agents.md](agents.md) gives what every dispatch shares and an index of the per-family contracts, of which you read only the routed family's file under `references/agents/` (what it may run, how its run ends, its outcomes); [references/dispatch.md](dispatch.md) gives the procedures only some runs reach (quota fallback, parallel runs, the heavy-job lock, handover, file placement), and [references/ledger.md](ledger.md) the ledger commands.
 
-For a spec run as a coordinator with one app session per task, load [references/coordinator-sessions.md](coordinator-sessions.md). It covers ownership, standby sessions, checkout handovers and the review gate per user story.
+For a spec run as a coordinator, with tasks as background runners and a session only per unit, load [references/coordinator-sessions.md](coordinator-sessions.md). It covers ownership, standby sessions, checkout handovers and the story gate inside a draft pull request.
 
 **Advisory (agent judgment):** When the coordinator starts work on a task in a session the user started by hand, run `python3 -I <this skill folder>/scripts/record.py task --id <id>`; the script validates the task id.

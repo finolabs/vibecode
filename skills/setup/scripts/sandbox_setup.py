@@ -25,6 +25,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compact_setup as common
 import data_root as dr
+import settings_writer as writer
 import load_guard_config
 import quota_probe
 import run_env
@@ -211,6 +212,10 @@ def show_policy(results):
                     print(f'  {item} ({name})')
 
 
+def area_edit(lines):
+    return lambda _: writer.section_value("sandbox", "\n".join(lines)) if lines else {"enabled": False}
+
+
 def preview(args):
     root, env = checked_root(args.on), run_env.environment()
     if args.on:
@@ -238,9 +243,15 @@ def preview(args):
     if args.on and sp.reading('\n'.join(new)) != settings:
         raise Refusal('host.md would not read back as shown')
     raw, mode, backup = read_host()
-    result = host_change(raw, new)
-    plan = {'on': args.on, 'created': time.time(), 'root': str(root), 'sha256': common.content_hash(raw),
+    host_digest = common.content_hash(raw)
+    update = writer.feature_preview(root, 'sandbox', area_edit(new))
+    if update:
+        raw, result = writer.encode(update.before.get("sandbox")), writer.encode(update.after["sandbox"])
+    else:
+        result = host_change(raw, new)
+    plan = {'on': args.on, 'created': time.time(), 'root': str(root), 'sha256': host_digest,
             'mode': mode, 'backup': backup, 'section': new}
+    plan['settings_token'] = update.token if update else None
     value = common.digest(plan)
     with dr.data_folder(STATE, create=True, private=True) as state:
         fcntl.flock(state, fcntl.LOCK_EX | fcntl.LOCK_NB)  # never under an apply that is writing the last preview
@@ -260,14 +271,14 @@ def preview(args):
     else:
         print('Claude Code dispatch permissions remain in each install until removed. '
               'Preview their removal with claude_rules_setup.py remove for each install that has them.')
-    print('\nTarget: ' + str(root / 'host.md'))
+    print('\nTarget: ' + str(root / ('settings.json' if update else 'host.md')))
     if result == raw:
         print('No difference.')
     else:
         print(''.join(line if line.endswith('\n') else line + '\n' for line in difflib.unified_diff(
             (raw or b'').decode().splitlines(), result.decode().splitlines(), 'before', 'after', n=0, lineterm='')), end='')
-        if raw is not None:
-            print('Backup: ' + str(root / backup))
+        if (update.old_file if update else raw) is not None:
+            print('Backup: ' + str(root / (writer.BACKUPS if update else backup)))
     print('Digest: ' + value)
     print('The preview expires in 60 minutes; host.md is unchanged.')
 
@@ -299,7 +310,7 @@ def apply(value, yes):
         fcntl.flock(state, fcntl.LOCK_EX | fcntl.LOCK_NB)
         saved = json.loads(common.read_plan(state))
         plan = saved['plan']
-        if saved['digest'] != value or common.digest(plan) != value or set(plan) != PLAN:
+        if saved['digest'] != value or common.digest(plan) != value or set(plan) - {"settings_token"} != PLAN:
             raise Refusal('digest mismatch; preview again')
         root = checked_root(plan['on'])
         if plan['root'] != str(root):
@@ -321,8 +332,14 @@ def apply(value, yes):
             raw, mode = common.read_target(folder, 'host.md')
             if common.content_hash(raw) != plan['sha256'] or mode != plan['mode']:
                 raise Refusal('host.md changed; preview again')
-            result = host_change(raw, plan['section'])
-            if result != raw:
+            approvals = ["sandbox.enabled"] if plan["on"] else []
+            if plan["on"] and sp.PUSH_HOST in settings["hosts"]:
+                approvals.append("sandbox.network.github.com")
+            update = writer.feature_apply(folder, root, "sandbox", area_edit(plan["section"]),
+                                          plan.get("settings_token"), approvals)
+            if update:
+                writer.publish(folder, update)
+            elif (result := host_change(raw, plan['section'])) != raw:
                 if raw is not None:
                     fd = os.open(plan['backup'], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600,
                                  dir_fd=folder)
@@ -337,18 +354,15 @@ def apply(value, yes):
 
 def check():
     """0 when off, or when every install found passes; 1 when some run would be refused."""
-    try:
-        text = dr.read_data('host.md', load_guard_config.LIMIT).decode()
-    except (OSError, ValueError):
-        text = ''
+    snap = writer.settings.load(canonical_only=True)
     if sp.switched_off():
         print('shared sandbox: off (FNL_SHARED_SANDBOX=off)')
         return 0
-    settings = sp.reading(text)
+    settings = writer.settings.sandbox(snap)
     if settings is None:
-        invalid = sp.malformed(text)
+        invalid = writer.settings.sandbox_malformed(snap) if snap.source is None else snap.source in ("invalid", "unsupported")
         print('shared sandbox: off' + ('; the Sandbox section in host.md is not valid, so runs start without it'
-                                       if invalid else ''))
+                                       if invalid and snap.source is None else '; settings refused' if invalid else ''))
         return int(invalid)
     root, env = checked_root(), run_env.environment()
     print('shared sandbox: on')
@@ -400,8 +414,8 @@ def main(argv=None):
         return 0
     except Refusal as error:
         print('Shared sandbox setup refused: ' + str(error), file=sys.stderr)
-    except (OSError, ValueError, TypeError, KeyError, RecursionError):
-        print('Shared sandbox setup refused: unsafe, unreadable or invalid file or plan', file=sys.stderr)
+    except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
+        print(writer.diagnostic(error) or 'Shared sandbox setup refused: unsafe, unreadable or invalid file or plan', file=sys.stderr)
     return 1
 
 

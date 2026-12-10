@@ -2,12 +2,12 @@
 name: setup
 description: User-run finolabs-vibecode host configuration and instruction files for Claude Code, Codex and Antigravity; a feature by name, instructions, doctor, scan, mode.
 disable-model-invocation: true
-argument-hint: "[afk | auto-merge | checks | companions | compaction | delegation | metrics | project | quota | roles | instructions | doctor | scan | mode [args]]"
+argument-hint: "[afk | auto-merge | companions | compaction | delegation | metrics | project | quota | roles | verify | instructions | doctor | scan | mode [args]]"
 ---
 
 # Set up finolabs-vibecode
 
-Show `host.md` (local settings) and data root (settings/records folder) before approvals. Scopes: user account, project repository.
+Show the data root before approvals. For user setup, including a named feature, follow the conversion offer in `references/core.md` before the first machine settings write. For a rollback request follow the recovery procedure there. Scopes: user account, project repository.
 
 | Command (Codex: `$setup <word>`) | Loads |
 | --- | --- |
@@ -15,6 +15,7 @@ Show `host.md` (local settings) and data root (settings/records folder) before a
 | `<feature>` | `references/features/<feature>.md` (menu below); another word: list these words, stop |
 | `add <x>` / `check` | no alias; say: "The syntax is now `/setup <x>`." (`check`: `/setup doctor`); stop |
 | `instructions` | `references/instructions/procedure.md` |
+| `rollback` | Recovery in `references/core.md` |
 | `doctor` | `references/check.md`, then stop |
 | `scan` / `mode [args]` | `references/scan.md` / `references/mode.md` |
 

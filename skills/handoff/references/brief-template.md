@@ -35,7 +35,8 @@ Use every heading that applies and write "none" where one is empty. Use `## Disp
 
 ## Tests to run
 Level: 1
-[Level 0 to 4 from `checks` `references/proportion.md`, the lowest that fits. Then the exact targeted commands, and only those. From level 3 up, also one line each for `Question:` (what existing evidence does not answer), `Cost:` and `Stop:`.]
+[Level 0 to 4 from `verify` `references/proportion.md`, the lowest that fits. Then the exact targeted commands, and only those. From level 3 up, also one line each for `Question:` (what existing evidence does not answer), `Cost:` and `Stop:`.]
+Last step, once, after your final commit: `python3 -I <checks folder>/scripts/verify_claim.py --brief <JSON brief path> --base <full base SHA> --head <your final full head SHA> --ledger-id <dispatch id> --checkout <checkout>`; report its exit and PASS/FAIL lines. [Omit for an advice or review brief or at level 0.]
 
 ## Proportion
 [Review and rework only. Spell out the blocking rule, including security exceptions and the Deferrable verdict, the no-new-layer rule, and the test limits from checks. Carry these rules in the brief itself so the receiving run has them.]
@@ -54,6 +55,8 @@ Level: 1
 - [Files the agent must leave alone, e.g. the coordinator's task list or plan]
 - The smallest change that meets the acceptance criteria: no extra abstraction, options, tests or scale work, and tests run only as the Tests to run says, at checkpoints (`coding-router` "Proportion").
 - No secrets in code, commands or commits; never read env or credential files; never print, dump, log or assert on the process environment or any credential; tests build a synthetic environment and compare only variable names.
+- A delegated run does not run `merge_check.py`, `gh pr` or post reviews; pushing and gates stay with the coordinator unless the brief says otherwise.
+- In a delegated run, run every command in the foreground. Never start a background command or end your turn while one runs. Commit before you report.
 - [Commit format: atomic commits, subject line, trailers]
 
 ## Budget
@@ -63,7 +66,7 @@ Level: 1
 Base and new commit SHAs, the test output, uncommitted files, open points.
 ```
 
-**Secrets and environments.** Run `python3 -I <this skill folder>/scripts/brief_check.py <brief>` before dispatch. This rule-1 lint requires the headings and environment constraint and refuses rule-4 secret patterns; diagnostics name only the rule and line. It is a lint, not the allowlist control.
+**Secrets and environments.** Run `python3 -I <this skill folder>/scripts/brief_check.py <brief>` before dispatch. This rule-1 lint requires the headings, the environment constraint and the worker constraint (`rule_1_worker`; a review brief keeps the line and says otherwise in its task), the foreground constraint (`rule_1_foreground`), and a final `verify_claim.py` step in an implementation brief's tests (`rule_8_final_verify`; not for advice, review or level 0), and refuses rule-4 secret patterns; diagnostics name only the rule and line. It is a lint, not the allowlist control.
 
 **Multi-unit mechanical batches only.** Add these standalone lines outside code fences to the batch brief. Omit them for ordinary briefs, including individual pilot units.
 
@@ -77,7 +80,7 @@ The pre-dispatch `brief_check.py` refuses a marked brief if either field has no 
 
 **Review and rework briefs.** Mark the brief with `review` or `rework` in its first heading or file name and add `## Proportion` to avoid `rule_6_proportion`. For rework, add `## Dispositions` and list each immediate fix under `### Fix now` as a top-level list item. A missing section or more items than `Fix-now cap` under `## Reviews` in the host config (default 5) produces `rule_5_dispositions`.
 
-**Review rounds.** A review brief (not rework) also has standalone lines, outside code fences, from `review_route.py --rounds`: `Round: <n>`, then either `Scope: whole (<reason>)` or, for a narrowed round from 2 on, `Reviewed head: <40-hex SHA>` and `Shared base: <40-hex SHA>` with `## Delta`; and `## Earlier findings` in both shapes. Name the round's threshold in `## Proportion`. A missing or invalid `Round:` prints `warning rule_8_round` and reads as round 1; a missing, mixed or incomplete scope prints `rule_8_scope` and a missing `## Earlier findings` `rule_8_earlier_findings`, both refused.
+**Review rounds.** A review brief (not rework) also has standalone lines, outside code fences, from `review_route.py --rounds`: `Round: <n>`, then either `Scope: whole (<reason>)` or, for a narrowed round from 2 on, `Reviewed head: <40-hex SHA>` and `Shared base: <40-hex SHA>` with `## Delta`; and `## Earlier findings` in both shapes. A brief for several kinds (as `review_brief.py` prints it) keeps one such record per kind, each under its own `### <kind>` heading (the scope lines under `## Scope`, `Round:` under `## Depth`, the delta under `## Delta`), and each kind's record is checked on its own. Name the round's threshold in `## Proportion`. A missing or invalid `Round:` prints `warning rule_8_round` and reads as round 1; a missing, mixed or incomplete scope prints `rule_8_scope` and a missing `## Earlier findings` `rule_8_earlier_findings`, both refused. A review brief without a `## Need` section prints `warning rule_9_need`, and one whose `## Budget` names no test-module count (such as `At most 4 test modules`) `warning rule_9_budget`; neither refuses it (`review_brief.py` prints both).
 
 **Test level.** `## Tests to run` has exactly one line `Level: <0 to 4>`, outside code fences; levels 3 and 4 also need a filled `Question:`, `Cost:` and `Stop:` line there. Otherwise the lint prints `warning rule_7_test_level` and still accepts the brief; fix the line before dispatch (advisory). Whether the level fits the change is agent judgment (advisory).
 

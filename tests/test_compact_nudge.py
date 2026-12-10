@@ -43,6 +43,12 @@ class ConfiguredBands:
                           "```\nNudge bands: 60 77\n```\nNudge bands: 70 88\n")
         self.check_bands(70, 88)
 
+    def test_custom_bands_from_settings(self):
+        from tests.settings_e2a_fixture import stored_settings
+        root = self.home / ".finolabs/vibecode"
+        with stored_settings(root, compaction_stop={"enabled": False, "nudge_bands": [70, 88]}):
+            self.check_bands(70, 88)
+
     def test_an_override_or_a_symlink_cannot_supply_the_bands(self):
         config = self.home / ".finolabs/vibecode/host.md"
         config.parent.mkdir(parents=True)
@@ -153,6 +159,13 @@ class CompactNudgeTest(ConfiguredBands, unittest.TestCase):
         self.turn(950000)
         self.assertEqual(self.run_hook(env={"FNL_COMPACT_NUDGE": "off"}), "")
         self.assertFalse(self.mark().exists())
+
+    def test_worker_mode_prints_nothing(self):
+        # docs/specs/worker-mode.md A2: a delegated run gets no nudge and no mark; a partial signal changes nothing.
+        self.turn(950000)
+        self.assertEqual(self.run_hook(env={"FNL_DISPATCH_ID": "d20261209-101500-a1b2", "FNL_RUN_ROLE": "worker"}), "")
+        self.assertFalse(self.mark().exists())
+        self.assertEqual(self.run_hook(env={"FNL_RUN_ROLE": "worker"}), message(95))
 
     # Transcript reading
 
@@ -692,6 +705,10 @@ class CodexNudgeTest(ConfiguredBands, unittest.TestCase):
                 mock.patch.object(os, "write", side_effect=write):
             self.assertEqual(cn.main(argv), 0)
         return b"".join(out).decode()
+
+    def test_worker_mode_prints_nothing(self):
+        self.turn(900000)
+        self.assertEqual(self.run_hook(env={"FNL_DISPATCH_ID": "d20261209-101500-a1b2", "FNL_RUN_ROLE": "worker"}), "")
 
     def test_default_threshold_is_nine_tenths_of_the_window(self):
         # threshold 900000: 85% = 765000, 95% = 855000

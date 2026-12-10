@@ -7,7 +7,7 @@ No: Save only <feature>: declined in Setup features in local host.md; leave feat
 Undo: Run /setup <feature> to revisit it.
 Choices: "Yes, explore this option" / "No, skip this option".
 Ask `Needs:` separately, once per run: a need this run already answered (the core scan, say) reuses that answer, yes or no (a reused yes never covers a changed preview); declining it ends the dependent feature and never records consent as given.
-Menu No: `python3 -I <this skill folder>/scripts/setup_features.py decline <feature> --yes`; a bare run does not offer it again (`show` lists them); that record is not a consent; `/setup <feature>` always asks again. Companions: own procedure. Last offer instructions here: "Draft instructions for how AI helpers should work with you?"
+Menu No: `python3 -I <this skill folder>/scripts/setup_features.py decline <feature> --dry-run`, then repeat with `--yes --token <full token>`; a bare run does not offer it again (`show` lists them); that record is not a consent; `/setup <feature>` always asks again. Companions: own procedure. Last offer instructions here: "Draft instructions for how AI helpers should work with you?"
 Yes: Open the instructions interview and draft locally; no instruction file changes before its separate approval. The draft uses your current AI provider.
 No: Leave instruction files unchanged; ask later with /setup instructions.
 Undo: Discard the draft; saved files have their own backup/undo step.
@@ -16,13 +16,13 @@ Choices: "Yes, draft instructions" / "No, leave instructions unchanged".
 | Feature | Scope | Holds |
 | --- | --- | --- |
 | `delegation` | user | helper settings, Antigravity test grants |
-| `roles` | user | reviewers, navigator, posting |
+| `roles` | user | reviewers, advisor, posting |
 | `quota` | user | AI usage checks |
 | `afk` | user | away-session permissions and limits |
 | `metrics` | user | private counts, progress, running programs |
 | `compaction` | user | conversation limits (Claude Code: all repositories or one) |
 | `companions` | user | optional helpers; prints commands only |
 | `project` | project | task counts, display name |
-| `checks` | project | the repository's check list; runs nothing |
+| `verify` | project | the repository's check list; runs nothing |
 
 Install nothing (advisory, agent judgment).

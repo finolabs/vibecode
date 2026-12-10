@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Best-effort release notice. Only the detached --fetch worker uses the network."""
+"""Best-effort release notice. Only the detached --fetch worker uses the network; the notice is silent in worker mode."""
 
 import json
 import math
@@ -405,6 +405,8 @@ def start_fetch():
 
 
 def run(argv):
+    if argv == [] and run_env.worker_mode():
+        return  # the session-start notice: nothing, and no fetch, in a delegated run (docs/specs/worker-mode.md)
     if os.environ.get("FNL_UPDATE_CHECK", "").lower() == "off" or dr.consent_root() is None:
         return
     if argv == ["--fetch"]:

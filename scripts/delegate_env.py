@@ -5,8 +5,10 @@ The child's stdin is closed (`/dev/null`): briefs travel in argv. Only an Antigr
 only when it is a regular file, because the `agybird` runner reads its brief there.
 
 The dispatch id (argument or inherited FNL_DISPATCH_ID) must name an unused start for the launched agent, install and applicable model.
+Every child gets that id in FNL_DISPATCH_ID and FNL_RUN_ROLE=worker, the worker-mode signal (docs/specs/worker-mode.md).
 After the child exits, when FNL_DISPATCH_ID holds a valid dispatch id, it appends one `ended` line (id, time, exit
-code, `hard_cap` or `load_guard`) to the dispatch ledger; any failure there is silent.
+code, `hard_cap` or `load_guard`) to the dispatch ledger, then starts the detached shadow drain from a private copy
+of its worker taken before the child started. Failures are silent.
 
 With the opt-in shared sandbox on (`sandbox_policy.py`), a covered child runs inside `srt` or is refused. An
 argument that turns a host's own sandbox off is refused for every run outside it.
@@ -17,6 +19,8 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import secrets
+import shutil
 import signal
 import stat
 import subprocess
@@ -29,6 +33,7 @@ import data_root as dr
 import load_guard_config
 import run_env
 import sandbox_policy
+import settings as machine_settings
 
 REFUSED = 125
 
@@ -47,84 +52,15 @@ def names_from_host(text, family):
 
 
 def parse_section(text, family):
-    """(approved names for `family`, whether the active section holds the legacy `- codex: CODEX_HOME` row)."""
-    if family not in FAMILIES:
-        raise ValueError('refused family')
-    # Documentation is never an opt-in; unterminated comments fail closed.
-    parts, position = [], 0
-    while True:
-        start = text.find('<!--', position)
-        if start < 0:
-            parts.append(text[position:])
-            break
-        parts.append(text[position:start])
-        end = text.find('-->', start + 4)
-        if end < 0:
-            raise ValueError('invalid environment section')
-        position = end + 3
-    text = ''.join(parts)
-    if '-->' in text:
-        raise ValueError('invalid environment section')
-    # A fenced example is documentation too: its lines are neither headings nor rows (an unclosed fence runs to the
-    # end, so nothing after it is read as a setting).
-    lines, fence = [], None
-    for line in text.splitlines():
-        marker = re.match(r' {0,3}(`{3,}|~{3,})', line)
-        if fence is None and marker:
-            fence = marker[1]
-        elif fence is not None and marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) \
-                and not line.strip()[len(marker[1]):].strip():
-            fence = None
-        elif fence is None:
-            lines.append(line)
-            continue
-        lines.append('')
-    headings = [i for i, line in enumerate(lines) if line.rstrip() == '## Delegate environment']
-    if not headings:
-        return [], False
-    if len(headings) != 1:
-        raise ValueError('duplicate section')
-    begin = headings[0] + 1
-    end = next((i for i in range(begin, len(lines)) if lines[i].startswith('## ')), len(lines))
-    names = {f: [] for f in FAMILIES}
-    empty, legacy = set(), False
-    for line in lines[begin:end]:
-        if not line.strip():
-            continue
-        match = re.fullmatch(r'- (claude|codex|antigravity|zcode): ([A-Z][A-Z0-9_]{0,63}|none)(; approved: yes)?', line)
-        if not match:
-            raise ValueError('invalid environment section')
-        agent, name, approval = match.groups()
-        if agent == 'codex' and name == 'CODEX_HOME':
-            if legacy or 'codex' in empty:
-                raise ValueError('duplicate environment name')
-            legacy = True  # legacy pass-through row: `environment` migrates it to the checked folder form
-            continue
-        if name == 'none':
-            if agent in empty or names[agent] or approval:
-                raise ValueError('duplicate environment name')
-            empty.add(agent)
-            continue
-        if name == 'FNL_STATE_DIR':
-            continue  # legacy row saved before 0.3.5: never forwarded (the child gets FNL_METRICS=off), others still apply
-        run_env.validate_name(name)
-        if agent in empty or name in names[agent] or name in (*run_env.BASE_NAMES, 'CLAUDE_CONFIG_DIR', 'CODEX_HOME'):
-            raise ValueError('duplicate environment name')
-        if run_env.SENSITIVE.search(name) and not approval:
-            raise ValueError('missing individual approval')
-        names[agent].append(name)
-    if legacy and 'codex' in empty:
-        raise ValueError('duplicate environment name')
-    return names[family], legacy
+    """(approved names, legacy Codex home row) for supplied legacy Markdown."""
+    snap = machine_settings.Snapshot()
+    snap.text = text
+    return machine_settings.delegate_environment(family, snap)
 
 
 def environment_options(family, source=None, host_text=None, config_dir=None, codex_home=None):
-    if host_text is None:
-        try:
-            host_text = dr.read_data('host.md').decode('utf-8')
-        except FileNotFoundError:
-            host_text = ''
-    names, legacy = parse_section(host_text, family)
+    names, legacy = (machine_settings.delegate_environment(family) if host_text is None
+                     else parse_section(host_text, family))
     if family == 'codex' and codex_home is None and legacy:
         # Migration (review of PR 420): a `- codex: CODEX_HOME` row once passed the variable through unchecked. It now
         # selects the inherited folder through the checked folder form, as `--codex-home` does; other families ignore it.
@@ -396,6 +332,58 @@ def record_ended(code, ident):
         return False
 
 
+def stage_event_drain(sandbox=None):
+    """Before the child starts: copy the drain worker's folder (the worker, every module beside it that it may import
+    and its data file) into a new owner-only `drain-<random>` folder in the data root's private `state`, which no grant
+    of a run covers. The drain runs only from that copy, so it never executes a file the child could have written
+    (`docs/specs/advisor-goal-and-verify.md` I.8). With the shared sandbox, a copy inside any folder the run's actual
+    policy lets it write (compared by file identity) is dropped. Returns the copy's worker path, or None: no drain."""
+    staged = None
+    try:
+        script = Path(__file__).resolve().with_name('event_drain.py')
+        if not script.is_file():  # The repository's scripts/ copy uses the skill's worker.
+            script = script.parent.parent / 'skills/delegate/scripts/event_drain.py'
+        source = script.resolve().parent
+        root = dr.consent_root()
+        if root is None:
+            return None
+        name = 'drain-' + secrets.token_hex(8)
+        with dr.data_folder('state', create=True, private=True) as state:
+            os.mkdir(name, 0o700, dir_fd=state)
+            staged = root / 'state' / name / 'event_drain.py'
+            with dr.descend(state, name, private=True) as copy:
+                for entry in os.scandir(source):
+                    if entry.is_file(follow_symlinks=False) and entry.name.endswith(('.py', '.json')):
+                        data = Path(entry.path).read_bytes()
+                        fd = os.open(entry.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600,
+                                     dir_fd=copy)
+                        with os.fdopen(fd, 'wb') as out:
+                            out.write(data)
+        if sandbox is not None and any(sandbox_policy.inside(staged.parent, folder)
+                                       for folder in sandbox.policy['filesystem']['allowWrite']):
+            raise ValueError('copy inside a writable grant')
+        return staged
+    except Exception:  # Shadow work must never change the wrapper result.
+        remove_staged_drain(staged)
+        return None
+
+
+def remove_staged_drain(staged):
+    if staged is not None:
+        shutil.rmtree(staged.parent, ignore_errors=True)
+
+
+def start_event_drain(ident, script):
+    """Start the detached drain from the private copy `stage_event_drain` made; True once it started."""
+    with suppress(Exception):  # Shadow work must never change the wrapper result.
+        if script is None:
+            return False
+        subprocess.Popen([sys.executable, '-I', str(script), ident], env={}, start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    return False
+
+
 def stdin_is_file():
     try:
         return stat.S_ISREG(os.fstat(0).st_mode)
@@ -404,6 +392,8 @@ def stdin_is_file():
 
 
 def main():
+    from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
+    refuse_in_worker_mode()
     parser = Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--dispatch-id')
     parser.add_argument('--hard-cap-minutes')
@@ -413,7 +403,7 @@ def main():
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     argv = args.command[1:] if args.command[:1] == ['--'] else args.command
-    sandbox, copies = None, []
+    sandbox, copies, drain = None, [], None
     launch = ExitStack()
     try:
         if not argv:
@@ -450,8 +440,9 @@ def main():
         folder = explicit.get('CODEX_HOME', explicit.get('CLAUDE_CONFIG_DIR'))
         release = validate_dispatch(args.family, argv, folder, launch, ident or '')
         env = run_env.environment(names=names, explicit=explicit)
-        if args.dispatch_id is not None:
-            env['FNL_DISPATCH_ID'] = ident
+        # Worker mode (docs/specs/worker-mode.md): every child carries its validated id and the fixed role marker.
+        env['FNL_DISPATCH_ID'] = ident
+        env['FNL_RUN_ROLE'] = 'worker'
         prepare_logs()
         sandbox = sandbox_policy.prepare(args.family, argv, env)
         if sandbox is not None:
@@ -463,6 +454,8 @@ def main():
                 raise ValueError('bypass outside the shared sandbox')
         # A piped stdin that never closes makes `codex exec` wait for EOF forever; a file always ends.
         stdin = None if args.family == 'antigravity' and stdin_is_file() else subprocess.DEVNULL
+        if ident:
+            drain = stage_event_drain(sandbox)  # before the child starts, so it holds nothing the child wrote
         guard = load_guard_config.configuration()
         stopped = None
         if guard is None and cap is None:
@@ -486,7 +479,10 @@ def main():
                         awake.wait()
         if sandbox is not None and code < 0:
             code = 128 - code  # a signal that ended `srt` itself reads like one that ended the agent
-        if not record_ended(stopped or code, ident or ''):
+        if ident and record_ended(stopped or code, ident):
+            if start_event_drain(ident, drain) is True:
+                drain = None  # the worker removes its own copy when it ends
+        else:
             release.pop_all()  # keep the reservation when the ledger cannot record the exit
         if stopped:
             return 124 if stopped == 'hard_cap' else 1
@@ -507,6 +503,7 @@ def main():
         with suppress(OSError):  # a failed release keeps the id unavailable and preserves the child status
             launch.close()
         sandbox_policy.unpin(copies)
+        remove_staged_drain(drain)
         if sandbox is not None:
             sandbox.close()
 

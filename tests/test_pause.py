@@ -382,6 +382,12 @@ class StatusTest(Base):
         host.write_text('```text\n## Agent snapshot\n- Snapshot: off\n```\n\n## Agent snapshot\n\n- Snapshot: on\n')
         self.assertTrue(pause.host_section_on())
 
+    def test_snapshot_opt_in_from_settings_for_pause(self):
+        from tests.settings_e2a_fixture import stored_settings
+        (self.root / "host.md").write_text("## Agent snapshot\n- Snapshot: off\n")
+        with stored_settings(self.root, agent_snapshot={"enabled": True}):
+            self.assertTrue(pause.host_section_on())
+
     def test_output_has_no_paths_and_pause_runs_no_subprocess_or_network(self):
         out = self.status()
         self.assertNotIn(str(self.home), out)
@@ -512,7 +518,7 @@ class HeavyRunRefusalTest(Base):
 class PackagedCopyRefusalTest(Base):
     """The checks copy of heavy_run, run alone in an isolated interpreter, finds its own pause reader."""
 
-    PACKAGED = ROOT / 'skills' / 'checks' / 'scripts'
+    PACKAGED = ROOT / 'skills' / 'verify' / 'scripts'
     CHILD = '\n'.join((
         'import sys, unittest',
         'from pathlib import Path',

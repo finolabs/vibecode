@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read-only SessionStart reminder for Claude Code and Codex; fail open, exit 0.
 
+In worker mode (a run `delegate_env.py` launched; docs/specs/worker-mode.md) it prints one fixed line and nothing else.
 After the reminder it prints the plugin's state from local files only: the
 delegation mode, roles and posting state, cached quota and this project's open ledger
 dispatches (per-family words only for the families the host config lists as present), a fixed warning when the repository's main checkout is off its default
@@ -65,7 +66,7 @@ def delegation_word():
         return "unknown"
 
 
-def present_families():
+def present_families(text=None):
     """The families the resolver's source lines (`decision_matrix.py summary`) or `## Agents on this machine` lists as
     present, in fixed order.
 
@@ -74,7 +75,8 @@ def present_families():
     try:
         import decision_matrix
         import review_config as config
-        text = config.host_text()
+        if text is None:
+            text = config.host_text()
         if not isinstance(text, str):
             raise ValueError("host")
         found = set(config.present_families(text))
@@ -85,12 +87,13 @@ def present_families():
         return ALL_FAMILIES
 
 
-def roles_words(families=ALL_FAMILIES):
+def roles_words(families=ALL_FAMILIES, text=None):
     """Read canonical roles once; render only closed enumerations, never config text."""
-    keys = ("code review", "security review", "navigator", "judge")
+    keys = ("code review", "security review", "judge")
     try:
         import review_config as config
-        text = config.host_text()
+        if text is None:
+            text = config.host_text()
         if not isinstance(text, str):
             raise ValueError("host")
         import decision_matrix
@@ -113,17 +116,22 @@ def roles_words(families=ALL_FAMILIES):
             value = posting.get(family, "unverified")
             word = value if isinstance(value, str) and value in ("yes", "no", "unverified") else "unknown"
             posts.append(f"{family} {word}")
+        # A matrix line that still names the retired navigator role is read as advisor (0.4.0) and named once here.
+        import assignments
+        if assignments.parse(text).retired:
+            parts.append("navigator retired, read as advisor")
         return "; ".join(parts) + "; posting " + ", ".join(posts)
     except Exception:
-        return ("code review unknown; security review unknown; navigator unknown; judge unknown; "
+        return ("code review unknown; security review unknown; judge unknown; "
                 "posting claude unknown, codex unknown, antigravity unknown, zcode unknown")
 
 
-def assignments_line():
+def assignments_line(text=None):
     """One fixed line with a count only, and only while the resolver's source routes (`decision_matrix.py summary`)."""
     try:
         import review_config as config
-        text = config.host_text()
+        if text is None:
+            text = config.host_text()
         import decision_matrix
         count = config.matrix_agents(text, decision_matrix.load_source(text)) if isinstance(text, str) else None
         if type(count) is int and 0 <= count <= 8:
@@ -279,11 +287,13 @@ def checkout_line():
 
 
 def state_block():
-    families = present_families()
+    import review_config
+    text = review_config.host_text()
+    families = present_families(text)
     return ("\nPlugin state (local files; fixed words and counts only)\n"
             f"Delegation mode: {delegation_word()}\n"
-            f"Roles: {roles_words(families)}\n"
-            f"{assignments_line()}"
+            f"Roles: {roles_words(families, text)}\n"
+            f"{assignments_line(text)}"
             f"Quota (cached): {quota_words(families)}\n"
             f"Open ledger dispatches: {open_dispatches()}\n"
             f"Parallel slots: {parallel_words(families)}\n"
@@ -292,13 +302,37 @@ def state_block():
             f"{checkout_line()}")
 
 
+WORKER_LINE = ("Delegated run: follow the brief; skip coding-router; do not run merge_check.py or gh pr; "
+               "the coordinator owns gates and reviews. In a delegated run, run every command in the foreground. "
+               "Never start a background command or end your turn while one runs. Commit before you report.\n")
+
+
+def worker():
+    """Worker mode (docs/specs/worker-mode.md): a valid FNL_DISPATCH_ID and FNL_RUN_ROLE=worker; any error is not."""
+    try:
+        from run_env import worker_mode
+        return worker_mode() is True
+    except Exception:
+        return False
+
+
 def main():
     routing = "on"
     try:
         sys.dont_write_bytecode = True
         sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
+    except Exception:
+        pass
+    if worker():
+        # A delegated run gets this one line and nothing else: never the id, state, router or handover text.
+        try:
+            print(WORKER_LINE, end="")
+        except (OSError, UnicodeError):
+            pass
+        return 0
+    try:
         from mode import effective
-        routing = effective()["routing"]
+        routing = effective(keys=("routing",))["routing"]
     except Exception:
         pass  # an unavailable reader must keep the default reminder
     try:

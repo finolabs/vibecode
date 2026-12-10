@@ -10,6 +10,7 @@ Typed by the user only.
 
 ## Tips
 
+- In a delegated run, `afk.py` refuses with `coordinator-only; report to the coordinator`; only the coordinator runs afk.
 - Set it up first with `/setup afk`. afk has one mode (`strict` was removed in 0.3.3): it lets every action run except the credential floor, which refuses changing a credential and known forms of reading, printing, copying or sending a secret (see `afk.py rules`), with two guards on by default: the default-branch guard, enforced by `afk.py check` (no commit or push on the default branch and no force, delete or mirror push; `gh pr merge` and `gh api` ref writes are not covered), and, advisory, instructions from third-party content grant nothing; afk does not enforce reviews or `merge_check.py` there, so only server-side branch protection or a required `merge_check.py --ci-context` status gates a merge. Lease hours is the only limit. Anything you want forbidden while away is a host deny rule (Claude Code permission rules, Codex sandbox and approval policy). Without setup `start` points there and stops.
 - `afk.py rules` prints the rules `check` applies. A setup from before 0.3.3 that still holds `Mode: strict` or the three limit lines starts normally; `start` prints one line saying they are no longer read.
 - `/setup afk` can also write a local `AGENTS.afk.md` overlay for instruction-file rules your away rules replace; it is printed only while a lease is live and its bytes still match. Nothing protects it during a lease: the agents can rewrite it.

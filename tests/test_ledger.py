@@ -844,6 +844,62 @@ class LedgerTest(unittest.TestCase):
                 self.assertIn("assigned this review to codex" if authors else "requires --author", result.stderr)
                 self.assertFalse(self.path.exists())
 
+    def exception_gh(self, comments, login="owner", head="a" * 40):
+        """A fake gh on a synthetic PATH: the pull request view and the host CLI's login (docs/specs/review-scope.md D)."""
+        folder = Path(self.dir.name) / "bin"
+        folder.mkdir(exist_ok=True)
+        state = Path(self.dir.name) / "gh.json"
+        state.write_text(json.dumps({"pr": {"headRefOid": head, "comments": comments}, "login": login}))
+        fake = folder / "gh"
+        fake.write_text(f"#!{sys.executable}\n" + f"""import json, sys
+state = json.load(open({str(state)!r}))
+args = sys.argv[1:]
+if args[:2] == ["pr", "view"] and args[2] == "7" and args[3:5] == ["--repo", "owner/demo"]:
+    print(json.dumps(state["pr"]))
+elif args == ["api", "user", "--jq", ".login"] and state["login"]:
+    print(state["login"])
+else:
+    sys.exit(1)
+""")
+        fake.chmod(0o700)
+        self.env["PATH"] = f"{folder}{os.pathsep}{os.defpath}"
+
+    def test_an_owner_exception_lets_its_family_start_that_review(self):
+        # docs/specs/review-scope.md D3: the route assigns codex; the owner's exception names claude for code.
+        self.write_matrix_host()
+        head = "a" * 40
+
+        def note(cid, reviewer="claude", at=head, who="owner", kind="code"):
+            return {"body": f"<!-- fnl-exception kind={kind} head={at} reviewer={reviewer} -->", "author": {"login": who},
+                    "includesCreatedEdit": False, "url": f"https://github.com/owner/demo/pull/7#issuecomment-{cid}"}
+        argv = [*START, "--kind", "review", "--level", "3", "--author", "antigravity", "--agent", "claude",
+                "--model", "claude-sonnet-5-5"]
+        refused = self.run_ledger(*argv, check=False)
+        self.assertIn("assigned this review to codex", refused.stderr)  # no exception: as today
+        exception = ["--review-kind", "code", "--exception", "301", "--pr", "7", "--repo", "owner/demo"]
+        for comments, login, extra, reason in (
+            ([note(301, who="org-admin")], "owner", exception, "no owner exception by the host CLI's login"),
+            ([note(301)], None, exception, "no owner exception by the host CLI's login"),
+            ([note(301, at="b" * 40)], "owner", exception, "names kind code, head bbbbbbbbbbbb and family claude"),
+            ([note(301, kind="security")], "owner", exception, "names kind security"),
+            ([note(301)], "owner", exception[:-4], "needs --kind review, one --review-kind, --pr and --repo"),
+            ([note(301)], "owner", ["--review-kind", "both", *exception[2:]], "one --review-kind"),
+        ):
+            with self.subTest(reason=reason, login=login):
+                self.exception_gh(comments, login)
+                result = self.run_ledger(*argv, *extra, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+                self.assertFalse(self.path.exists())
+        self.exception_gh([note(301, reviewer="antigravity")])
+        result = self.run_ledger(*[a if a != "claude" else "antigravity" for a in argv[:-2]], "--model", "default",
+                                 *exception, check=False)
+        self.assertNotIn("names an author family", result.stderr)  # Q7, owner decision 10/12/2026
+        self.exception_gh([note(301)])
+        self.run_ledger(*argv, *exception)
+        record = self.records()[-1]
+        self.assertEqual((record["exception"], record["pick_query"]["review_kind"]), (301, "code"))
+
     def test_a_review_of_two_author_families_routes_to_a_third(self):
         # A pull request with claude and codex commits: neither author family may review it, a third one does.
         self.write_matrix_host()
@@ -1947,6 +2003,24 @@ class LedgerReviewFixesTest(unittest.TestCase):
                 self.assertIn(f"--rework-rounds above {limit} needs a --reason", over.stderr)
                 self.run_ledger("finish", ident, "--outcome", "rejected", "--rework-rounds", str(limit))
                 self.assertEqual(self.records()[-1]["rework_rounds"], limit)
+
+    def test_settings_rework_limit_controls_finish_validation(self):
+        import settings
+
+        (self.path.parent / "host.md").write_text("## Reviews\n- Rework limit: 4\n")
+        path = self.path.parent / "settings.json"
+        path.write_text(json.dumps({"schema": 1, "converted": "2026-12-01", "reviews": {"rework_limit": 2}}))
+        path.chmod(0o600)
+        with mock.patch.object(settings, "_TEST_JSON_PATH", True):
+            self.assertEqual(self.ledger.rework_limit(), 2)
+            for rounds in (2, 3):
+                args = self.ledger.build_parser().parse_args(
+                    ["finish", "d20261110-010000-0000", "--outcome", "rejected", "--rework-rounds", str(rounds)])
+                if rounds == 2:
+                    self.ledger.validate_finish(args)
+                else:
+                    with self.assertRaisesRegex(SystemExit, "above 2 needs a --reason"):
+                        self.ledger.validate_finish(args)
 
     def test_accepted_with_failed_tests_is_refused(self):
         ident = self.run_ledger(*START).stdout.strip()

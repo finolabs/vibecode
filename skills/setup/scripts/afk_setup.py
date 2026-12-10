@@ -16,6 +16,7 @@ import time
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data_root as dr
+import settings_writer as writer
 import compact_setup as cs
 import setup_features as sf
 
@@ -90,6 +91,10 @@ def read_host(folder):
     return raw, mode
 
 
+def area_edit(values):
+    return lambda _: writer.section_value("afk", render(values))
+
+
 def preview(values):
     validate(values)
     root = dr.consent_root()
@@ -98,9 +103,12 @@ def preview(values):
     with dr.root_folder(create=True) as folder:
         fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
         raw, mode = read_host(folder)
-        transform(raw, values)
+        update = writer.feature_plan(folder, root, "afk", area_edit(values))
+        if update is None:
+            transform(raw, values)
         plan = {'values': values, 'root': str(root), 'created': time.time(),
                 'sha256': cs.content_hash(raw), 'mode': mode, 'backup': cs.backup_name(folder, 'host.md')}
+    plan["settings_token"] = update.token if update else None
     value = cs.digest(plan)
     with dr.data_folder(STATE, create=True, private=True) as state:
         try:
@@ -108,9 +116,9 @@ def preview(values):
         except FileNotFoundError:
             pass
         dr.atomic_write(state, 'preview.json', json.dumps({'plan': plan, 'digest': value}).encode())
-    print('Target: ' + str(root / 'host.md'))
+    print('Target: ' + str(root / ('settings.json' if update else 'host.md')))
     print(render(values), end='')
-    print('Backup: ' + str(root / plan['backup']))
+    print('Backup: ' + str(root / (writer.BACKUPS if update else plan['backup'])))
     print('Digest: ' + value)
     print('Preview expires in 60 minutes; host configuration unchanged.')
 
@@ -127,7 +135,7 @@ def apply(value, yes):
         digest = cs.digest(plan)
         if saved['digest'] != digest or not digest.startswith(value):
             raise ValueError('digest mismatch; preview again')
-        if not isinstance(plan, dict) or set(plan) != {'values', 'root', 'created', 'sha256', 'mode', 'backup'}:
+        if not isinstance(plan, dict) or set(plan) - {'settings_token'} != {'values', 'root', 'created', 'sha256', 'mode', 'backup'}:
             raise ValueError('invalid plan')
         validate(plan['values'])
         if plan['root'] != str(dr.consent_root()):
@@ -141,8 +149,16 @@ def apply(value, yes):
             raw, mode = read_host(folder)
             if cs.content_hash(raw) != plan['sha256'] or mode != plan['mode']:
                 raise ValueError('host changed; preview again')
-            result = transform(raw, plan['values'])
-            if result != raw:
+            values = plan['values']
+            approvals = ["afk.excerpts_leave_the_machine"] if values[CONSENT] == "yes" else []
+            for key, field in (("Default branch", "default_branch"), ("Third-party instructions", "third_party_instructions")):
+                if values[key] == "open":
+                    approvals.append("afk." + field)
+            update = writer.feature_apply(folder, Path(plan['root']), "afk", area_edit(values),
+                                          plan.get("settings_token"), approvals)
+            if update:
+                writer.publish(folder, update)
+            elif (result := transform(raw, plan['values'])) != raw:
                 if raw is not None:
                     fd = os.open(plan['backup'], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
                     with os.fdopen(fd, 'wb') as stream:
@@ -180,8 +196,8 @@ def main(argv=None):
         else:
             apply(args.digest, args.yes)
         return 0
-    except (OSError, ValueError, TypeError, KeyError, UnicodeError, OverflowError, RecursionError):
-        print('afk setup refused: invalid arguments, unsafe or changed file, or stale preview; preview again.', file=sys.stderr)
+    except (OSError, ValueError, TypeError, KeyError, UnicodeError, OverflowError, RecursionError) as error:
+        print(writer.diagnostic(error) or 'afk setup refused: invalid arguments, unsafe or changed file, or stale preview; preview again.', file=sys.stderr)
         return 1
 
 

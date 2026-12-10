@@ -134,44 +134,9 @@ def now():
 
 
 def read_settings():
-    """(settings, notices) of the `## afk` section: the values `check` reads and the fixed lines `start` prints for
-    retired lines it found."""
-    text = dr.read_data('host.md', slots.HOST_LIMIT).decode('utf-8')
-    start, body, end = slots.host_section(text, 'afk')
-    if start == body == end:
-        raise ValueError('afk setup is missing')
-    result, seen, notices = {**DEFAULTS, THIRD_PARTY: 'guard', DEFAULT_BRANCH: 'guard', CONSENT: 'no'}, set(), []
-    for line in text[body:end].splitlines():
-        if not line.strip():
-            continue
-        match = re.fullmatch(r'- ([A-Za-z -]+): (.+)', line)
-        if not match or match[1] not in {*DEFAULTS, *CHOICES, CONSENT, *RETIRED} or match[1] in seen:
-            raise ValueError('afk setup is invalid')
-        key, value = match.groups()
-        seen.add(key)
-        if key in RETIRED:
-            # Not read (decisions 3 and 4 of docs/specs/afk-one-mode.md); only these two get a line at start.
-            if key == MODE and value == 'strict' and STRICT_REMOVED not in notices:
-                notices.append(STRICT_REMOVED)
-            elif key in LIMITS and LIMITS_REMOVED not in notices:
-                notices.append(LIMITS_REMOVED)
-            continue
-        if key in CHOICES:
-            if value not in CHOICES[key]:
-                raise ValueError('afk setup has an invalid choice')
-        elif key == CONSENT:
-            value = 'yes' if value == 'yes' else 'no'
-        elif key in NUMBERS:
-            lower, upper = NUMBERS[key]
-            if not re.fullmatch(r'[0-9]{1,5}', value) or not lower <= int(value) <= upper:
-                raise ValueError('afk setup has an invalid limit')
-            value = int(value)
-        elif key == 'Hosts':
-            hosts = value.split(', ')
-            if len(hosts) != len(set(hosts)) or not set(hosts) <= AFK_HOSTS:
-                raise ValueError('afk setup has invalid hosts')
-        result[key] = value
-    return result, notices
+    """The lease settings and the fixed notices that start prints."""
+    import settings as machine_settings
+    return machine_settings.afk()
 
 
 def settings():
@@ -1852,6 +1817,8 @@ def rules():
     print('\n'.join(out))
 
 def main(argv=None):
+    from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
+    refuse_in_worker_mode()
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0], allow_abbrev=False)
     sub = parser.add_subparsers(dest='command', required=True)
     begin = sub.add_parser('start', allow_abbrev=False)

@@ -259,10 +259,9 @@ class IndependentMergeTest(unittest.TestCase):
         snapshot = patch.object(review_route, "read_ledger", return_value="SNAPSHOT")
         snapshot.start()
         self.addCleanup(snapshot.stop)
-        # The posted review's dispatch, read from the same snapshot for its evidence family (decision-matrix.md E8).
-        records = [{"event": "start", "id": "r1", "kind": "review", "agent": "claude", "model": "claude-opus-5-5"},
-                   {"event": "finish", "id": "r1", "outcome": "accepted"}]
-        with patch.object(review_route, "ledger_records", return_value=records) as read, \
+        # `posted_reviews` keys each review by its dispatch's evidence family itself (decision-matrix.md E8), from
+        # the same snapshot, so the gate reads no ledger record of its own.
+        with patch.object(review_route, "ledger_records", side_effect=AssertionError("re-read the ledger")), \
              patch.object(review_route, "author_evidence", return_value=(("codex",), {"codex": (3, True)})) as authors, \
              patch.object(review_route, "posted_reviews", return_value={(5, "claude"): (None, "r1")}) as posted, \
              patch.object(review_route, "route", side_effect=AssertionError("routing is not evidence")), \
@@ -276,7 +275,6 @@ class IndependentMergeTest(unittest.TestCase):
             posted.assert_called_once_with(HEAD, "SNAPSHOT")
             reviews_at(OLD)  # a carried marker reads the same snapshot at the head it names
             posted.assert_called_with(OLD, "SNAPSHOT")
-            read.assert_called_once_with("SNAPSHOT")
         with patch.object(review_route, "author_evidence", side_effect=ValueError("unverified ledger author")):
             self.assertIsNone(mc.independent_families(data))
         for answer in ((), ("gemini",)):

@@ -19,4 +19,4 @@ At least NORMAL. DEEP when the output drives a money or stock decision, runs on 
 
 ## Gates
 
-Proof follows `checks`: a query that ran, a plan that applied or a chart that rendered is not evidence that the result is right. Reviews follow `review-gate`, and `security-review-gate` triggers apply wherever personal data, permissions or secrets are involved.
+Proof follows `verify`: a query that ran, a plan that applied or a chart that rendered is not evidence that the result is right. Reviews follow `review-gate`, and `security-review-gate` triggers apply wherever personal data, permissions or secrets are involved.

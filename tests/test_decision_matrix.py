@@ -21,8 +21,9 @@ TODAY = date(2026, 12, 8)
 BARE = machine() + reach()  # a host config with no `## Assignment matrix`
 EXAMPLE = ROOT / "tests/fixtures/decision-matrix-example.json"
 KIND_ROW = {"implement": "implement.feature", "code-review": "review.code", "security-review": "review.security",
-            "docs-review": "review.docs", "ui-review": "review.ui", "plan": "plan", "navigator": "advisor.goal",
-            "mechanical": "mechanical"}
+            "docs-review": "review.docs", "ui-review": "review.ui", "plan": "plan", "mechanical": "mechanical"}
+# `advisor.goal` routes as `advisor` (part C.3 of docs/specs/advisor-goal-and-verify.md), never as a plain `pick`;
+# `AdvisorParity.test_goal_row_selects_as_advisor` covers it.
 
 
 def C(install, model, effort, **extra):
@@ -1619,6 +1620,61 @@ class AdvisorParity(unittest.TestCase):
             self.assertEqual(tuple(base["entries"][0][:3]), expected)
         return base
 
+    def test_goal_row_selects_as_advisor(self):
+        # The holder first, the coordinator's family dropped, a named install first, in both the legacy and the
+        # confirmed-matrix paths; only the origin line names the row.
+        own = host(["claude: levels 1-5; roles advisor", "antigravity: levels 1-5", "codex: levels 1-5"])
+        for text in (ADVICE_HOST, own):
+            for data in (None, self.converted(text)):
+                for named in (None, "antigravity"):
+                    kwargs = dict(data=data, today=TODAY if data else None, named=named)
+                    advisor = resolver_advice(text, "advisor", 3, **kwargs)
+                    goal = resolver_advice(text, "advisor.goal", 3, **kwargs)
+                    with self.subTest(holder=text is ADVICE_HOST, matrix=data is not None, named=named):
+                        self.assertEqual(goal[:2], advisor[:2])
+                        self.assertEqual(goal[2][1:], advisor[2][1:])
+                        self.assertIn("origin=advisor.goal:", goal[2][0])
+        self.assertEqual(resolver_advice(ADVICE_HOST, "advisor.goal", 3)[0][0][0], "codex")
+        self.assertIn(["claude", "coordinator family"], resolver_advice(own, "advisor.goal", 3)[1])
+
+    def test_explicit_goal_cell_is_honored(self):
+        # A confirmed matrix that states its own `advisor.goal` cell routes the goal from that cell, not the advisor
+        # holder's, still under the advisor rules (the coordinator's family dropped, a named install first); levels
+        # the goal row leaves at the default still select as `advisor`.
+        data = self.converted(ADVICE_HOST)
+        self.assertNotIn("advisor.goal", data["rows"])
+        data["rows"]["advisor.goal"] = {"1-2": {"default": True},
+                                        "3-5": [C("claude", "claude-opus-5-5", "high"),
+                                                C("antigravity", "gemini-4-neon", "medium")]}
+        kwargs = dict(data=data, today=TODAY)
+        advisor = resolver_advice(ADVICE_HOST, "advisor", 3, **kwargs)
+        goal = resolver_advice(ADVICE_HOST, "advisor.goal", 3, **kwargs)
+        self.assertEqual(advisor[0][0][0], "codex")
+        self.assertTrue(goal[2][0].startswith("runnable source=matrix origin=advisor.goal:"), goal[2])
+        self.assertEqual(tuple(goal[0][0][:3]), ("antigravity", "gemini-4-neon", "medium"))
+        self.assertIn(["claude", "coordinator family"], goal[1])
+        named = resolver_advice(ADVICE_HOST, "advisor.goal", 3, named="codex", **kwargs)
+        self.assertEqual(named[0][0][0], "codex")
+        low_goal = resolver_advice(ADVICE_HOST, "advisor.goal", 2, **kwargs)
+        low_advisor = resolver_advice(ADVICE_HOST, "advisor", 2, **kwargs)
+        self.assertEqual(low_goal[:2], low_advisor[:2])
+
+    def test_goal_cell_aliasing_advisor_selects_as_advisor(self):
+        # A goal cell `{"as": "advisor"}` over an advisor candidate list resolves in one bounded step to the advisor
+        # row (code review B1, round 2): no recursion, and the same answer as `advisor` at that level.
+        data = self.converted(ADVICE_HOST)
+        advisor_row = dict(data["rows"]["advisor"])
+        for key in [key for key in advisor_row if key != "holder"]:
+            del advisor_row[key]
+        advisor_row["1-5"] = [C("codex", "gpt-6.2-sol", "medium"), C("antigravity", "gemini-4-neon", "medium")]
+        data["rows"]["advisor"] = advisor_row
+        data["rows"]["advisor.goal"] = {"1-5": {"as": "advisor"}}
+        kwargs = dict(data=data, today=TODAY)
+        for level in (2, 3):
+            goal = resolver_advice(ADVICE_HOST, "advisor.goal", level, **kwargs)
+            advisor = resolver_advice(ADVICE_HOST, "advisor", level, **kwargs)
+            self.assertEqual(goal[:2], advisor[:2])
+
     def test_holder_not_first_line(self):
         for row in ("advisor", "advisor.choose"):
             self.three(ADVICE_HOST, row, 3, ("codex", "gpt-6.2-sol", "medium"))
@@ -1782,7 +1838,7 @@ class AdvisorParity(unittest.TestCase):
 # use the strength table` after a valid section with no survivor is `no eligible candidate` in state `matrix`.
 
 CONVERT_ROWS = ("implement.feature", "implement.fix", "implement.migrate", "implement.mechanical", "implement.design",
-                "plan", "review.code", "review.security", "review.docs", "review.ui", "advisor.goal", "mechanical")
+                "plan", "review.code", "review.security", "review.docs", "review.ui", "mechanical")
 # Part J2 "What cannot convert" names each class; `mechanical level 5` is answer 34's (owner decision 08/12/2026).
 REFUSALS = {"not converted: pool order", "not converted: pool holder", "not converted: suffix pin",
             "not converted: mechanical level 5"}
@@ -1860,7 +1916,7 @@ class ConversionParity(unittest.TestCase):
             found.append([install, model, effort, reason, fell_back])
         return found
 
-    def e8(self, text, kind, level, holder, entries, drops, authors, quota=()):
+    def e8(self, text, kind, level, holder, entries, drops, authors, quota=(), default_cell=False):
         """Class 2's keep rule, with each candidate's pin read from the original host (never from the converter). It
         also decides the installs `route_pick` dropped as `author family`: its author rule keeps no same-family review
         whose author model it cannot rank, where part E8 (unchanged from `review_route.higher_model`) keeps Claude
@@ -1876,7 +1932,8 @@ class ConversionParity(unittest.TestCase):
                 continue
             run = options[0]
             family, mfamily = dm.family_of(install), model_family_of(install, run.model)
-            if family == mfamily and self.first_explicit(text, kind, level, holder, mfamily, install) and \
+            if family == mfamily and \
+                    self.first_pin(text, kind, level, holder, mfamily, install, run.model, default_cell) and \
                     higher(mfamily, run.model, authors.get(mfamily)) and \
                     dm.quota_of(list(quota), install, run.model) != "reserve":
                 entry = [install, run.model, run.effort, run.reason_required, False]
@@ -1891,7 +1948,7 @@ class ConversionParity(unittest.TestCase):
             if mfamily == "unknown":
                 dropped.append([install, "family unknown"])
             elif {family, mfamily} & set(authors):
-                first = self.first_explicit(text, kind, level, holder, mfamily, install)
+                first = self.first_pin(text, kind, level, holder, mfamily, install, model, default_cell)
                 if family == mfamily and first and higher(mfamily, model, authors.get(mfamily)):
                     kept.append(entry)
                 else:
@@ -1910,7 +1967,8 @@ class ConversionParity(unittest.TestCase):
             if mfamily == "unknown":
                 dropped[position] = [install, "family unknown"]
             elif {family, mfamily} & set(authors) and not (
-                    family == mfamily and self.first_explicit(text, kind, level, holder, mfamily, install)
+                    family == mfamily and self.first_pin(text, kind, level, holder, mfamily, install, run.model,
+                                                         default_cell)
                     and higher(mfamily, run.model, authors.get(mfamily))
                     and dm.quota_of(list(quota), install, run.model) != "reserve"):
                 dropped[position] = [install, "author family"]
@@ -1923,6 +1981,17 @@ class ConversionParity(unittest.TestCase):
                 later = [i for i, e in enumerate(kept) if order.index(e[0]) > order.index(install)]
                 kept = kept[:later[0]] + [entry] + kept[later[0]:] if later else kept + [entry]
         return kept, [drop for drop in dropped if drop]
+
+    def first_pin(self, text, kind, level, holder, mfamily, install, model, default_cell):
+        """`first_explicit`, plus the recorded break of decision 37 (part J2, "Codex L5 default cell: `pin=default` →
+        `pin=explicit`", default cells only): where the converted file leaves the cell to the defaults (state
+        `matrix`), the owner-marked default model is its family's role pin, held by the first install of that family
+        whose levels cover `level`; the legacy reader and the pinned baseline keep `pin=default`."""
+        if default_cell and dm.D["review_pins"].get(kind, {}).get(mfamily, {}).get(str(level)) == model:
+            agents = am.parse(text).agents
+            return install == next((name for name, entry in agents.items() if dm.family_of(name) == mfamily
+                                    and entry["levels"][0] <= level <= entry["levels"][1]), None)
+        return self.first_explicit(text, kind, level, holder, mfamily, install)
 
     @staticmethod
     def first_explicit(text, kind, level, holder, mfamily, install):
@@ -1980,13 +2049,16 @@ class ConversionParity(unittest.TestCase):
             if work_type is not None and typed["state"] == "valid" and not typed["survivors"] and only_levels:
                 expected = untyped
             entries, drops = self.survivors(expected), [list(d) for d in expected["drops"]]
+            # Decision 37's recorded break applies where the converted file states no cell (part J2).
+            default = dm.row_cell(data, row, level)[1] in (None, {"default": True})
             if holder:
                 # Class 2 is computed by `widened`, which moves the holder's line first on the baseline side.
                 classes += [1, 2] if list(am.parse(text).agents).index(holder) else [1]
                 if asked:
-                    entries, drops = self.e8(text, dm.LEGACY_KIND[row], level, holder, entries, drops, asked, quota)
+                    entries, drops = self.e8(text, dm.LEGACY_KIND[row], level, holder, entries, drops, asked, quota,
+                                             default)
             elif asked:
-                entries, drops = self.e8(text, dm.LEGACY_KIND[row], level, None, entries, drops, asked, quota)
+                entries, drops = self.e8(text, dm.LEGACY_KIND[row], level, None, entries, drops, asked, quota, default)
             if row in dm.VOLUME:
                 capped = self.capped(entries, frontier)
                 if capped != entries:

@@ -51,8 +51,8 @@ class InstructionStandardTests(unittest.TestCase):
         self.assertIn("separate question", judge)
         self.assertIn("does not follow from any other answer", judge)
         template = text("delegate", "references", "host-template.md")
-        self.assertIn("Instruction check: <on | off>", template)
-        self.assertIn("Default off", template)
+        self.assertNotIn("Instruction check:", template)
+        self.assertIn("instruction check", template)
 
     def test_route_judgment_exception_is_scoped(self):
         judgment = text("delegate", "references", "route-judgment.md")

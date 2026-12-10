@@ -1,6 +1,7 @@
 """Rule and line diagnostics never echo a brief match."""
 import contextlib
 import io
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -10,12 +11,21 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import brief_check
+from tests.data_root_fixture import account
+
+WORKER_LINE = ('- A delegated run does not run `merge_check.py`, `gh pr` or post reviews; pushing and gates stay with '
+               'the coordinator unless the brief says otherwise.')
+FOREGROUND_LINE = ('- In a delegated run, run every command in the foreground. Never start a background command '
+                   'or end your turn while one runs. Commit before you report.')
+VERIFY_LINE = 'Last step, once, after your final commit: `python3 -I checks/scripts/verify_claim.py --brief b.json`.'
 
 
 class BriefCheckTest(unittest.TestCase):
     def brief(self):
-        body = {'Constraints': brief_check.ENV_RULE, 'Tests to run': 'Level: 1'}
-        return '\n'.join('## ' + name + '\n' + body.get(name, 'none') for name in brief_check.HEADINGS)
+        body = {'Constraints': brief_check.ENV_RULE + '\n' + WORKER_LINE + '\n' + FOREGROUND_LINE,
+                'Tests to run': 'Level: 1\n' + VERIFY_LINE,
+                'Budget': '- At most 4 test modules, only through heavy_run.py.'}
+        return '\n'.join('## ' + name + '\n' + body.get(name, 'none') for name in brief_check.HEADINGS) + '\n## Need\nnone'
 
     def test_missing_heading_and_rule_refuse(self):
         self.assertEqual(brief_check.lint(self.brief()), [])
@@ -63,6 +73,7 @@ class BriefCheckTest(unittest.TestCase):
             path.write_text(text)
             output = io.StringIO()
             with mock.patch('data_root.consent_root', return_value=Path(folder)), \
+                 mock.patch('data_root.data_root', return_value=(Path(folder), 'default')), \
                  mock.patch('data_root.read_data', return_value=host.encode()), \
                  mock.patch.object(sys, 'argv', ['brief_check.py', str(path)]), contextlib.redirect_stdout(output):
                 code = brief_check.main()
@@ -107,6 +118,46 @@ class BriefCheckTest(unittest.TestCase):
         rework = '# Rework brief\n' + self.brief() + '\n## Dispositions\n' + threshold
         self.assertEqual(self.check_file('brief.md', rework, ''), (0, []))
 
+    def test_a_brief_for_several_kinds_keeps_one_round_record_per_kind(self):
+        # Code B2 of PR 526: the generated brief has one record per kind, each under its `### <kind>` heading.
+        head, base = 'a' * 40, 'b' * 40
+        start = '# Code review\n' + self.brief() + '\n## Proportion\nnone\n'
+        earlier = '## Earlier findings\nnone\n'
+
+        def brief(code_scope, security_scope, delta=''):
+            return (start + '## Scope\n### code\n- `"x.py"`\n' + code_scope + '### security\n- `"x.py"`\n'
+                    + security_scope + '### Commits, in order\n- none\n' + delta
+                    + '## Depth\n### code\nRound: {}\n### security\nRound: 1\n' + earlier)
+        whole = 'Scope: whole (round 1)\n'
+        narrowed = f'Reviewed head: {head}\nShared base: {base}\n'
+        code_delta = '## Delta\n### code\n```diff\n+one\n```\n'
+        for text, rules in (
+            (brief(whole, whole).format(1), []),
+            (brief(narrowed, whole, code_delta).format(2), []),
+            (brief(narrowed, whole).format(2), ['rule_8_scope']),  # the narrowed kind has no delta of its own
+            (brief(whole, whole, code_delta).format(1), ['rule_8_scope']),  # a whole kind with a delta
+            (brief(whole, whole).format(1) + 'Round: 1\n', ['rule_8_scope']),  # a record outside every kind
+            (brief(whole, whole + whole).format(1), ['rule_8_scope']),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.check_file('brief.md', text, ''), (int(bool(rules)), rules))
+
+    def test_a_review_brief_without_need_or_a_test_module_budget_warns(self):
+        # docs/specs/review-scope.md E2: warnings only, never a failure.
+        fields = '## Proportion\nnone\nRound: 1\nScope: whole (first-round)\n## Earlier findings\nnone\n'
+        review = '# Code review\n' + self.brief() + '\n' + fields
+        self.assertEqual(self.check_file('brief.md', review, ''), (0, []))
+        no_need = review.replace('\n## Need\nnone', '')
+        self.assertEqual(self.check_file('brief.md', no_need, ''), (0, ['warning']))
+        self.assertIn(('rule_9_need', 1), brief_check.lint(no_need))
+        no_count = review.replace('At most 4 test modules', 'Keep it short')
+        self.assertEqual(self.check_file('brief.md', no_count, ''), (0, ['warning']))
+        self.assertIn('rule_9_budget', [rule for rule, _ in brief_check.lint(no_count)])
+        self.assertEqual(self.check_file('brief.md', no_need.replace('At most 4 test modules', 'Short'), ''),
+                         (0, ['warning', 'warning']))
+        implement = '# Add the parser\n' + self.brief().replace('\n## Need\nnone', '')
+        self.assertEqual(self.check_file('brief.md', implement, ''), (0, []))
+
     def test_missing_round_warns_and_reads_as_round_one(self):
         start = '# Code review\n' + self.brief() + '\n## Proportion\nnone\n## Earlier findings\nnone\n'
         self.assertEqual(self.check_file('brief.md', start + 'Scope: whole (first-round)\n', ''), (0, ['warning']))
@@ -128,6 +179,29 @@ class BriefCheckTest(unittest.TestCase):
                         + '### Defer\n- Follow-up\n### Reject\n- Reason\n## Proportion\n')
                 self.assertEqual(self.check_file('rework.md', text, host), (int(bool(rules)), rules))
 
+    def test_settings_fix_now_cap_rules_and_wrapper(self):
+        import review_limits
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = account(self, Path(tmp.name)) / ".finolabs/vibecode"
+        root.mkdir(parents=True)
+        (root / "host.md").write_text("## Reviews\n- Fix-now cap: 5\n")
+        path = root / "settings.json"
+        text = ("# Rework brief\n" + self.brief() + "\n## Proportion\nnone\n"
+                "## Dispositions\n### Fix now\n- First\n- Second\n")
+        with mock.patch.object(review_limits.settings, "_TEST_JSON_PATH", True):
+            for cap in (1, 2):
+                with self.subTest(cap=cap):
+                    path.write_text(json.dumps({"schema": 1, "converted": "2026-12-01",
+                                                "reviews": {"rework_limit": 3, "fix_now_cap": cap}}))
+                    path.chmod(0o600)
+                    self.assertEqual(review_limits.review_settings(), ({"Rework limit": 3, "Fix-now cap": cap}, {}))
+                    self.assertEqual(review_limits.rework_limit(), 3)
+                    self.assertEqual(review_limits.fix_now_cap(), cap)
+                    self.assertEqual([rule for rule, _ in brief_check.lint(text)],
+                                     ["rule_5_dispositions"] if cap == 1 else [])
+
     def test_one_reader_keeps_the_review_limit_bounds(self):
         import review_limits
         huge = '9' * 5000  # more digits than int() converts
@@ -143,8 +217,22 @@ class BriefCheckTest(unittest.TestCase):
         ):
             with self.subTest(host=host[:60]):
                 self.assertEqual(review_limits.review_settings(host),
-                                 ({'Rework limit': rework, 'Fix-now cap': cap}, lines))
+                                 ({'Rework limit': rework, 'Fix-now cap': cap, 'Review test modules': 4,
+                                   'PR size limit': 1500}, lines))
                 self.assertEqual((review_limits.rework_limit(host), review_limits.fix_now_cap(host)), (rework, cap))
+
+    def test_review_brief_settings_default_and_bounds(self):
+        import review_limits
+        for host, modules, size in (
+            ('', 4, 1500),
+            ('## Reviews\n- Review test modules: 6\n- PR size limit: 2000\n', 6, 2000),
+            ('## Reviews\n- Review test modules: 0\n- PR size limit: 100\n', 0, 100),
+            ('## Reviews\n- Review test modules: 21\n- PR size limit: 99\n', 4, 1500),
+            ('## Reviews\n- Review test modules: many\n- PR size limit: -5\n', 4, 1500),
+        ):
+            with self.subTest(host=host[:60]):
+                self.assertEqual((review_limits.review_test_modules(host), review_limits.pr_size_limit(host)),
+                                 (modules, size))
 
     def test_repeated_private_markers_lint_in_bounded_time(self):
         from tests.scan_timing import timed_scan
@@ -171,6 +259,54 @@ class BriefCheckTest(unittest.TestCase):
         text = (ROOT / 'skills/handoff/references/brief-template.md').read_text().split('```\n', 1)[1].split('\n```', 1)[0]
         self.assertEqual(brief_check.lint(text), [])
         self.assertIn('never read env or credential files; ' + brief_check.ENV_RULE, text)
+
+    def test_the_worker_rule_is_required_in_constraints(self):
+        # docs/specs/worker-mode.md A3: the template's line, case, backticks and wrapping aside.
+        text = (ROOT / 'skills/handoff/references/brief-template.md').read_text()
+        self.assertIn(WORKER_LINE, text)
+        missing = self.brief().replace(WORKER_LINE, '')
+        self.assertIn('rule_1_worker', [rule for rule, _ in brief_check.lint(missing)])
+        wrapped = self.brief().replace(WORKER_LINE, WORKER_LINE.replace('`', '').replace('; pushing', ';\n  Pushing'))
+        self.assertEqual(brief_check.lint(wrapped), [])
+        elsewhere = missing.replace('## Task\nnone', '## Task\n' + WORKER_LINE)
+        self.assertIn('rule_1_worker', [rule for rule, _ in brief_check.lint(elsewhere)])
+
+    def test_the_foreground_rule_is_required_in_constraints(self):
+        # docs/specs/worker-mode.md A3: the template's line, wrapping aside; anywhere else it does not count.
+        self.assertIn(FOREGROUND_LINE, (ROOT / 'skills/handoff/references/brief-template.md').read_text())
+        missing = self.brief().replace(FOREGROUND_LINE, '')
+        self.assertEqual([rule for rule, _ in brief_check.lint(missing)], ['rule_1_foreground'])
+        self.assertEqual(brief_check.lint(self.brief().replace('. Never start', '.\n  Never start')), [])
+        elsewhere = missing.replace('## Task\nnone', '## Task\n' + FOREGROUND_LINE)
+        self.assertEqual([rule for rule, _ in brief_check.lint(elsewhere)], ['rule_1_foreground'])
+
+    def test_an_implementation_brief_ends_its_tests_with_verify_claim(self):
+        # docs/specs/worker-mode.md A3: advice, review and level 0 briefs may omit the final step; rework may not.
+        missing = self.brief().replace(VERIFY_LINE, '')
+        self.assertIn('rule_8_final_verify', [rule for rule, _ in brief_check.lint(missing)])
+        self.assertEqual(brief_check.lint(missing.replace('Level: 1', 'Level: 0')), [])
+        for name, title in (('advice.md', ''), ('brief.md', '# Code review of PR 7\n'), ('brief.md', '# Advisor run\n')):
+            with self.subTest(name=name, title=title):
+                self.assertNotIn('rule_8_final_verify', [r for r, _ in brief_check.lint(title + missing, name)])
+        rework = brief_check.lint('# Rework round 1\n' + missing, 'brief.md')
+        self.assertIn('rule_8_final_verify', [rule for rule, _ in rework])
+
+    def test_only_an_instruction_to_run_verify_claim_counts_as_the_final_step(self):
+        # Review round 1 of pull request 535: a negated or passing mention does not count, a fenced command does, and a
+        # section that starts with `None.` needs no final step.
+        missing = self.brief().replace(VERIFY_LINE, '')
+        for line, counts in (
+                ('Do not run `verify_claim.py`; the coordinator runs it.', False),
+                ('Never run verify_claim.py here.', False),
+                ('See verify_claim.py for details.', False),
+                ('```sh\npython3 -I checks/scripts/verify_claim.py --brief b.json\n```', True),
+                ('```sh\n# verify_claim.py comes later\n```', False),
+                ('Finally, run `verify_claim.py` once.', True)):
+            with self.subTest(line=line):
+                rules = [r for r, _ in brief_check.lint(missing.replace('Level: 1\n', 'Level: 1\n' + line + '\n'))]
+                self.assertEqual('rule_8_final_verify' in rules, not counts)
+        none = missing.replace('Level: 1\n', 'None. Do not run any test or verify_claim.py.\nLevel: 1\n')
+        self.assertNotIn('rule_8_final_verify', [r for r, _ in brief_check.lint(none)])
 
     def test_additional_secret_words_are_refused_without_echoing_values(self):
         for word in ('PASSWD', 'PASSPHRASE', 'SESSIONID', 'COOKIES'):

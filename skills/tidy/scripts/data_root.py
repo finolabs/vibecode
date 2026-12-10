@@ -94,6 +94,35 @@ def read_file(folder, name, limit):
         os.close(fd)
 
 
+def read_file_stat(folder, name, limit):
+    # Open once with no-follow and return the bytes (at most limit + 1, so a
+    # caller sees an oversized file) with the fstat of that same descriptor.
+    # The caller judges file type, owner and mode; a non-regular entry is not read.
+    if len(_parts(name)) != 1:
+        raise ValueError("one filename required")
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return b"", info
+        chunks, size = [], 0
+        while size <= limit:
+            chunk = os.read(fd, min(65536, limit + 1 - size))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+        return b"".join(chunks), info
+    finally:
+        os.close(fd)
+
+
+def read_settings_file(limit=262144):
+    # The data root's settings.json (docs/specs/settings-file.md part 6.1).
+    with root_folder() as folder:
+        return read_file_stat(folder, "settings.json", limit)
+
+
 @contextmanager
 def relocated_folder(path, *, create=False):
     path = Path(path)

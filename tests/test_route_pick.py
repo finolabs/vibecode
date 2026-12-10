@@ -215,7 +215,7 @@ class PickTest(unittest.TestCase):
             output = io.StringIO()
             with self.subTest(quota=quota, want=want), contextlib.redirect_stdout(output), \
                     mock.patch.object(self.rp, "host_text", return_value=host(matrix)), \
-                    mock.patch.object(self.rp, "quota_lines", return_value=quota):
+                    mock.patch.object(self.rp, "routing_evidence", return_value=(quota, {})):
                 self.assertEqual(self.rp.main(argv), 0)
                 offered = [line.split()[0] for line in output.getvalue().splitlines()
                            if line.startswith(("codex ", "codexalt "))]
@@ -314,7 +314,7 @@ class PickTest(unittest.TestCase):
         with mock.patch.object(subprocess, "run", guard), mock.patch.object(subprocess, "Popen", guard), \
                 mock.patch.object(os, "system", guard), mock.patch.object(socket, "socket", guard), \
                 mock.patch.object(self.rp, "host_text", return_value=host()), \
-                mock.patch.object(self.rp, "quota_lines", return_value=[]):
+                mock.patch.object(self.rp, "routing_evidence", return_value=([], {})):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--type", "frontend", "--level", "3"])
@@ -483,7 +483,7 @@ class ModelsTest(unittest.TestCase):
 
     def test_kindless_rules_never_pick_for_another_kind(self):
         self.assertIn("antigravity default", self.lines("advisor", level=3))
-        self.assertIn("antigravity default", self.lines("navigator", level=4))
+        self.assertIn("antigravity default", self.lines("advisor", level=4))
         with_model = OWNER.replace("transcription; models", "transcription; model gemini-base; models")
         self.assertIn("antigravity gemini-base", self.lines("advisor", level=3, matrix=with_model))
 
@@ -494,7 +494,7 @@ class ModelsTest(unittest.TestCase):
 
     def test_pick_without_type_runs_from_the_command_line(self):
         with mock.patch.object(self.rp, "host_text", return_value=host(OWNER)), \
-                mock.patch.object(self.rp, "quota_lines", return_value=agy(claude_gpt=3, gemini=60)):
+                mock.patch.object(self.rp, "routing_evidence", return_value=(agy(claude_gpt=3, gemini=60), {})):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--kind", "security-review", "--level", "3"])
@@ -559,7 +559,9 @@ class ModelsTest(unittest.TestCase):
                          ("gemini-4-hydrogen-medium", "medium", "matrix-model,model-suffix", False))
         self.assertEqual(c("antigravity", "app", "implement", 3), ("app", "app", "matrix-model,app-effort", False))
         self.assertEqual(c("zcode", None, "implement", 3), ("default", "none", "no-effort-flag", False))
-        self.assertEqual(c("claude", None, "navigator", 2)[:2], ("claude-sonnet-5-5", "low"))
+        self.assertEqual(c("claude", None, "advisor", 2)[:2], ("claude-sonnet-5-5", "low"))
+        # The navigator kind was retired in 0.4.0; its alias row is gone.
+        self.assertNotIn("navigator", self.rp.MATRIX)
 
     def test_first_dispatch_effort_ceiling_and_retry(self):
         # Owner direction, 01/12/2026: medium up to level 3, high at 4-5, xhigh only on a retry after high.
@@ -682,7 +684,7 @@ class ModelsTest(unittest.TestCase):
 
     def test_mechanical_kind_runs_from_the_command_line(self):
         with mock.patch.object(self.rp, "host_text", return_value=host(OWNER)), \
-                mock.patch.object(self.rp, "quota_lines", return_value=[]):
+                mock.patch.object(self.rp, "routing_evidence", return_value=([], {})):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--kind", "mechanical", "--level", "1"])
@@ -847,7 +849,7 @@ class PlanKindTest(unittest.TestCase):
 
     def test_command_line_accepts_plan(self):
         with mock.patch.object(self.rp, "host_text", return_value=host(PLAN)), \
-                mock.patch.object(self.rp, "quota_lines", return_value=[]):
+                mock.patch.object(self.rp, "routing_evidence", return_value=([], {})):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--kind", "plan", "--level", "4"])

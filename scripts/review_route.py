@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Route code then security reviews. With --pr, read the pull request's review rounds through gh.
 
-Output starts with '<family> <form> <reason>' per requested kind. A level-bound matrix assignment also names its
-install, model, effort, requested level, selected level and effective pick kind. Exit 0 means
-routed, 1 needs a user decision (a review stop, the round cap or security-trigger same-family), 2 is unavailable
-or invalid input. With --pr, a due stop at the current head (`stop: ...`) or the round cap (`round cap: ...`) routes
+Output starts with '<family> <form> <reason>' per requested kind, followed by '<install> <model> effort=<effort>' for a
+review that stays with a higher model of the author's family; a level-bound matrix assignment also names its install,
+model, effort, requested level, selected level and effective pick kind. Exit 0 means routed, 1 needs a user decision (a draft
+pull request, a review stop, the round cap or security-trigger same-family), 2 is unavailable or invalid input. With
+--pr, a draft routes nothing (`draft: ...`), and a counted owner exception at the head (docs/specs/review-scope.md D)
+takes its kind to the family it names where no independent reviewer with quota exists (reason
+`owner-exception-<comment id>`), an author family included (Q7, owner decision 10/12/2026). With --pr, a due stop at the current head (`stop: ...`) or the round cap (`round cap: ...`) routes
 nothing until an --owner-scope continuation names its checkpoint; --rounds only reads (docs/specs/review-rounds.md). Quota uses quota_probe's status implementation only, in process.
 The coordinator starts any due quota reading before invoking this script.
 
@@ -399,34 +402,63 @@ AGENT_INSTALL = {"claude": "claude", "claude-session": "claude", "subagent": "cl
                  "antigravity": "antigravity", "zcode": "zcode"}
 
 
-def dispatch_evidence(start, finish):
-    """(evidence family, evidence model or None) of one dispatch (docs/specs/decision-matrix.md part E8), derived at
-    read time from the trusted start and the model the finish observed (`actual_model`), never from the requested
-    model and never from the stored evidence fields alone. An observed model is the evidence: its catalog family, or
-    `unknown` for a gateway, an opaque key or an id the catalog does not list. Without one the evidence model is
-    unknown, and the family is the transport's own only on a program the catalog marks single-family (a non-gateway
-    Claude or Codex program, never a host subagent), else `unknown`. A finish whose stored evidence fields disagree
-    with that derivation, or whose observed id is outside the E9 grammar, proves nothing: (`unknown`, None)."""
+# An implementation dispatch whose evidence model is unknown: an author model not recorded that no other binding of
+# the head completes (part E8; security review B1 of PR 529). A `bind` line without a model stays None, which a later
+# `bind-head --model` of the same head completes.
+UNRECORDED = "unknown"
+
+
+def start_install(start):
+    """(install, quota family) of a start whose agent, install and recorded quota family agree as one identity, else
+    (None, None): an inconsistent start establishes no family (security review B2 of PR 529)."""
     agent = start.get("agent")
-    install = start.get("install") or AGENT_INSTALL.get(agent)
-    quota = dm.family_of(install) if isinstance(install, str) else None
+    family = ledger_family(agent)
+    install = start.get("install") if start.get("install") is not None else AGENT_INSTALL.get(agent)
+    if family is None or not isinstance(install, str) or not install.startswith(family):
+        return None, None
+    if start.get("quota") is not None and start.get("quota") != family:
+        return None, None
+    return install, family
+
+
+def derive_evidence(start, actual):
+    """(evidence family, evidence model) of a dispatch as `ledger.py finish` stores them (part E8), from the trusted
+    start and the observed model `actual` (None when the run reported none); None when they prove nothing. An observed
+    model is the evidence: its catalog family (`decision_matrix.catalog_family`), or `unknown` for a gateway, an
+    opaque key or an id the install's catalog does not list, since a grammar match alone is no evidence (security
+    review B2 of PR 529). Without one the model is `unknown`, and the family is the transport's own only on a program
+    the catalog marks single-family (a non-gateway Claude or Codex program, never a host subagent), else `unknown`. A
+    start whose agent, install and quota family do not agree (`start_install`), or an observed id outside the E9
+    grammar, gives None."""
+    install, quota = start_install(start)
     if quota not in dm.FAM:
-        return "unknown", None
+        return None
     gateway = start.get("gateway") is True
-    actual = finish.get("actual_model")
     if actual is not None:
         if not isinstance(actual, str) or not EVIDENCE_ID.fullmatch(actual) or (
                 gateway and not re.fullmatch(rf"gw-{re.escape(install)}-[0-9a-f]{{12}}", actual)):
-            return "unknown", None
-        family, model = dm.model_family(quota, actual, gateway), actual
-    else:
-        single = not gateway and agent != "subagent" and dm.FAM.get(quota, {}).get("single_family") is True
-        family, model = (quota if single else "unknown"), "unknown"
-    stored = (finish.get("evidence_family"), finish.get("evidence_model"))
-    if stored != (None, None) and stored != (family, model):
+            return None
+        return ("unknown" if gateway else dm.catalog_family(quota, actual)), actual
+    single = not gateway and start.get("agent") != "subagent" and dm.FAM.get(quota, {}).get("single_family") is True
+    return (quota if single else "unknown"), "unknown"
+
+
+def dispatch_evidence(start, finish):
+    """(evidence family, evidence model or None) of one dispatch (docs/specs/decision-matrix.md part E8), derived at
+    read time by `derive_evidence` from the trusted start and the model the finish observed (`actual_model`), never
+    from the requested model and never from the stored evidence fields alone. A derivation that proves nothing, a
+    finish whose stored evidence fields disagree with it, or an evidence family outside the catalog gives
+    (`unknown`, None). It is the one reviewer-evidence function: `posted_reviews` (the merge gate and the round
+    baseline) and `binding_entries` (author evidence) read it."""
+    derived = derive_evidence(start, finish.get("actual_model"))
+    if derived is None:
         return "unknown", None
+    stored = (finish.get("evidence_family"), finish.get("evidence_model"))
+    if stored != (None, None) and stored != derived:
+        return "unknown", None
+    family, model = derived
     if family not in dm.FAM:
-        family = "unknown"
+        return "unknown", None
     return family, None if model == "unknown" else model
 
 
@@ -434,8 +466,9 @@ def binding_entries(record, start):
     """[(family, model or None)] one valid binding counts for (part E8): its quota family and, when known and
     different, the evidence family of its dispatch. A `bind` line's own model is the session's statement; an
     implementation finish counts its evidence model only (`dispatch_evidence`), never the model its start requested.
-    A family whose model is not recorded, or a binding whose evidence family is `unknown`, gives None (an author model
-    not recorded)."""
+    A `bind` line with no model gives None (an author model not recorded, which a later bind of the head may complete);
+    an implementation finish with no evidence model, or whose evidence family is `unknown`, gives `UNRECORDED`, which
+    nothing completes (part E8)."""
     if record.get("event") == "bind":
         # The session's own statement (`bind-head --model`) stays its family's author model as given, so an alias or
         # an id no ladder ranks keeps that family's evidence incomplete; a model of another family adds that family.
@@ -446,8 +479,9 @@ def binding_entries(record, start):
     else:
         quota = ledger_family(start.get("agent"))
         family, model = dispatch_evidence(start, record)
+        model = model or UNRECORDED
     if family not in ORDER:
-        return [(quota, None)]
+        return [(quota, UNRECORDED)]
     entries = [(quota, model if quota == family else None)]
     if family != quota:
         entries.append((family, model))
@@ -650,10 +684,13 @@ def author_family(checkout, ledger_text=None, *, base=None, head="HEAD"):
 
 
 def posted_reviews(head, ledger_text=None):
-    """{(comment id, family): (model, dispatch id)} of the posted reviews at `head`: each review comment a posted,
-    accepted review dispatch recorded (`ledger.py finish --review-url`, stored as `review_comments`), the evidence
-    `merge_check.py` ties each counted marker to (routing-resolver.md decision 9). A comment two dispatches claim is
-    corrupt and raises; a finish with no recorded comment backs no marker."""
+    """{(comment id, evidence family): (evidence model, dispatch id)} of the posted reviews at `head`: each review
+    comment a posted, accepted review dispatch recorded (`ledger.py finish --review-url`, stored as
+    `review_comments`), the evidence `merge_check.py` and the round baseline tie each counted marker to
+    (routing-resolver.md decision 9). Family and model are the dispatch's evidence (`dispatch_evidence`, part E8),
+    never the launch agent or the requested model, so a review whose evidence family is `unknown` matches no
+    `Reviewer: <family>` marker. A comment two dispatches claim is corrupt and raises; a finish with no recorded
+    comment backs no marker."""
     records = ledger_records(ledger_text)
     records = ledger_index(records)
     pairs, reviews = ledger_pairs(records), {}
@@ -682,15 +719,23 @@ def posted_reviews(head, ledger_text=None):
         if (not isinstance(comments, list) or len(comments) > 8 or len(set(map(repr, comments))) != len(comments)
                 or any(type(c) is not int or c < 1 for c in comments)):
             raise ValueError("corrupt ledger")
-        model = start.get("model")
-        if not isinstance(model, str):
+        if not isinstance(start.get("model"), str):
             raise ValueError("corrupt ledger")  # `ledger.py start` always writes the model, possibly empty
-        model = model or None
+        evidence, model = dispatch_evidence(start, record)
         for comment in comments:
             if claims.get(comment, set()) != {position}:
                 raise ValueError("corrupt ledger")
-            reviews[(comment, family)] = (model, record["id"])
+            reviews[(comment, evidence)] = (model, record["id"])
     return reviews
+
+
+def dispatch_exception(dispatch, ledger_text=None):
+    """The owner exception comment id a review dispatch's start recorded (`ledger.py start --exception`), or None."""
+    for record in ledger_records(ledger_text):
+        if record.get("event") == "start" and record.get("id") == dispatch:
+            value = record.get("exception")
+            return value if type(value) is int and value > 0 else None
+    return None
 
 
 def posted_reviewers(head, ledger_text=None):
@@ -755,11 +800,24 @@ def source_of(text, source=None):
     return source or dm.source_state(text, None)
 
 
-# Public readers also used by merge_check for its own evidence checks.
-candidates = dm.review_candidates
-role_family = dm.role_family
-effective_kind = dm.effective_kind
-review_states = dm.review_states
+def candidates(text, source, kind, level=None):
+    """A confirmed matrix's configured candidates of `review.<kind>` (`code`, `security`, ...) at `level`, or at every
+    level without one (`decision_matrix.py configured`): the entries, each with its install, model, effort, `quota`,
+    `family` and `pin` (part E8)."""
+    ctx = dm.Context(text, source.data, source.state)
+    found = []
+    for at in [level] if level else dm.all_levels(f"review.{kind}"):
+        found += dm.configured_entries(ctx, source, f"review.{kind}", at)[0]
+    return found
+
+
+def role_family(text, source, kind, level=None):
+    """The family holding a review kind's role: in a confirmed matrix the install family of the row's first candidate
+    at `level` (a review role holder reviews at every level, decision B14), else the legacy role holder's family."""
+    if source.state != "matrix":
+        return config.read_roles(text, source).get(kind + " review")
+    found = candidates(text, source, kind, level or 1)
+    return found[0].quota if found else None
 
 
 class Seat:
@@ -776,18 +834,83 @@ class Seat:
         self.drop = "below weekly floor" if state == "reserve" else None
 
 
-def matrix_runs(text, source, lines, kind, level, dispatcher=None, open_runs=dict, configured=None):
-    """The installs a review of `kind` at `level` would run on in a confirmed matrix: the resolver's first answer for
-    `review.<kind>` (`resolve`, before the author rule, which `route` applies over the E8 fields), each a `Seat`."""
-    ctx = dm.Context(text, source.data, source.state, dispatcher, lines, open_runs, configured=configured)
-    entries, _ = dm.matrix_review_entries(ctx, f"review.{kind}", level)
+def matrix_runs(text, source, lines, kind, level, dispatcher=None, open_runs=dict, authors=None, configured=None):
+    """The installs a review of `kind` at `level` would run on in a confirmed matrix or the default rows (states
+    `matrix` and `none`): the resolver's one answer for `review.<kind>` (`decision_matrix.answer`, what `resolve`
+    prints) for `dispatcher`, each a `Seat`. With `authors` the resolver applies the author rule of part E8 while it
+    selects among each family's runnable entries (so an entry of an author's model family never hides a later entry of
+    the same install or family), as the picker `ledger.py start` checks does; without them the seats are what each
+    family would run after the quota and reach filters, which the role-pin test reads (decision B21)."""
+    ctx = dm.Context(text, source.data, source.state, dispatcher, lines, open_runs,
+                     authors={family: None for family in authors} if authors else None, configured=configured)
+    entries, _ = dm.answer(ctx, source, f"review.{kind}", level)
     firsts = {}
-    for entry in candidates(text, source, kind, level):
-        if entry.pin == "explicit":
-            firsts.setdefault(entry.family, entry.tuple())
+    for _, cands, _ in dm.configured_phases(ctx, f"review.{kind}", level, None, False):
+        for cand in cands:
+            if cand.drop is None and cand.pin == "explicit":
+                for member in cand.members:
+                    entry = dm.entry_of(cand, member, "run", None, data=ctx.data)
+                    firsts.setdefault(entry.family, entry.tuple())
     return [Seat(entry, entry.family == entry.quota and firsts.get(entry.family) == entry.tuple(),
-                 dm.quota_of(lines, entry.install, entry.model, ctx.configured.get(entry.quota)))
-            for entry in entries.values()]
+                 dm.quota_of(lines, entry.install, entry.model, ctx.configured.get(entry.quota))) for entry in entries]
+
+
+def review_states(text, lines, kind, level=None, current=None, configured=None, source=None):
+    """{family: state} for one review kind (`code-review`, `security-review`, ...): routing and the merge check's
+    fallback evidence both read this (routing-resolver.md decisions 5 and 6).
+
+    In a confirmed matrix a family reviews only through its candidates in the resolver's review row at `level` (every
+    level without one): it is the best state of those installs and models, and out without one. In the legacy reader,
+    Antigravity is judged on the model its review would print for that kind at `level` (its line's rule, else `then`,
+    else the matrix cell); every other case is the whole-family reading."""
+    configured = configured or {}
+    source = source_of(text, source)
+    if source.state == "matrix":
+        found = {}
+        for entry in candidates(text, source, dm.ROLE_ROWS[kind].split(".", 1)[1], level):
+            found.setdefault(entry.quota, []).append(
+                model_state(lines, entry.quota, entry.model, current, labels=install_labels(entry.install),
+                            configured=configured.get(entry.quota)))
+        return {family: min(found[family], key=quota_probe.STATES.index) if family in found else "out"
+                for family in ORDER}
+    lined = dm.legacy_review_installs(text, kind, level)
+    states = {}
+    for family in ORDER:
+        if family in lined:
+            # With a matrix in force a family reviews only through its own matrix lines the resolver lists for the
+            # level: none fits, it is out; else it is the best state of those installs (an unassigned default install
+            # never makes the family available). Codex-installs review round 3.
+            found = [model_state(lines, family, model, current, configured=configured.get(family)) if model is not None
+                     or family == "antigravity" else
+                     model_state(lines, family, None, current, labels=install_labels(install),
+                                 configured=configured.get(family)) for install, model in lined[family]]
+            states[family] = min(found, key=quota_probe.STATES.index) if found else "out"
+        else:
+            states[family] = model_state(lines, family, None, current, configured=configured.get(family))
+    return states
+
+
+def effective_kind(text, lines, kind, authors, level=None, current=None, configured=None, source=None,
+                   dispatcher=None, open_runs=dict):
+    """The kind whose route a review of `kind` takes (routing-resolver.md decision 6): a ui or docs review goes to its
+    role's owner when that family is present, none of `authors` and neither out nor reserve for that kind, else it is
+    routed as a code review. Routing and the merge check's fallback evidence both read this; `route` passes its
+    `dispatcher`, so the owner's seat is the one the dispatching coordinator can reach (code review B1 of PR 529)."""
+    if kind not in ("ui", "docs"):
+        return kind
+    source = source_of(text, source)
+    owner = role_family(text, source, kind, level)
+    if owner is None or owner in authors or owner not in config.review_families(text, source):
+        return "code"
+    if review_states(text, lines, kind + "-review", level, current, configured, source).get(owner) in ("out", "reserve"):
+        return "code"
+    if source.state == "matrix" and level is not None:
+        # The owner reviews only through a runnable seat of its row whose model family is neither an author's nor
+        # unknown (part E8), and not one held back by its weekly floor.
+        run = family_run(matrix_runs(text, source, lines, kind, level, dispatcher, open_runs, authors), owner)
+        if run is None or run.drop is not None or run.evidence in set(authors) | {"unknown"}:
+            return "code"
+    return kind
 
 
 def review_pools(text, family, kind, level=None, source=None):
@@ -844,6 +967,9 @@ class UnassignedReview(ValueError):
 
 
 class ReviewAssignment:
+    """One kind's route: the family, its reason, the run it names and, for a level-bound independent review, the
+    resolver cell it took, whose selected level may be a nearest approved level (review-merge-throughput.md B)."""
+
     def __init__(self, kind, effective, level, family, reason, run=None, cell=None):
         self.kind, self.effective, self.level, self.cell = kind, effective, level, cell
         self.family, self.reason, self.run = family, reason, run
@@ -862,9 +988,10 @@ class ReviewAssignment:
         return row
 
 
-def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "security"), level=None,
-                    configured=None, ranks=None, dispatcher=None, source=None, open_runs=dict, retry=False):
-    """Assignments for each kind. `author` is one family or every author family (`author_families`). None of them reviews
+def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "security"), level=None, configured=None,
+                    ranks=None, dispatcher=None, source=None, open_runs=dict, answer=None, exceptions=None,
+                    retry=False):
+    """Assignments for each kind (`ReviewAssignment`). `author` is one family or every author family (`author_families`). None of them reviews
     independently, except through the install that holds that review's own role with a pinned model ranking above the
     family's authors (`ranks` from `author_evidence`; docs/specs/higher-model-reviews.md part F): its row also names the
     install, the model and the effort. A family held back only by its weekly floor (`reserve`) reviews before the
@@ -876,12 +1003,24 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
     (decision B11). In a confirmed matrix a review role is its row: the row's first candidate at the level holds it
     at every level (decision B14), and for each author family only its first `pin=explicit` candidate of the row,
     when it is what that family would run at the level after the quota and reach filters, keeps a same-family review
-    with a higher model (decision B21, `CLAUDE.md` "Reviews")."""
+    with a higher model (decision B21, `CLAUDE.md` "Reviews"). With neither file nor section (state `none`) the
+    owner-marked review pins of the default rows (decision 37) are the role pins, and every other choice keeps the
+    legacy order. A family other than the authors' reviews through the resolver's answer with the author rule applied
+    while it selects among that family's entries (code review B3 of PR 529).
+
+    `answer`, a dict when given, receives what `ledger.py start` checks the dispatch against, so no caller derives it
+    again: `effective` ({kind: the kind whose route it took, for the same dispatcher}).
+
+    `exceptions` ({kind: (family, comment id)}, counted owner exceptions at the head, an author family included) takes a
+    kind to its named family only where no independent reviewer with quota exists (docs/specs/review-scope.md D1)."""
     authors = {author} if isinstance(author, str) else set(author or ())
     if not authors or authors - set(ORDER):
         raise ValueError("unverified author")
     source = source_of(text, source)
     confirmed = source.state == "matrix"
+    # Part E7 state `none`: the default rows hold the owner-marked review pins (decision 37), read for the role-pin
+    # test only, so the deferred family order of the default rows is not activated (code review B7 of PR 529).
+    defaults = dm.Source("none", dm.default_data(text)) if source.state == "none" else None
     matrix = config.matrix_state(text, source)
     if matrix == "unset":
         raise ValueError("assignment matrix unset")
@@ -891,52 +1030,79 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
     posting = config.read_posting(text)
     holders = am.parse(text).roles if matrix == "valid" and not confirmed else {}
     open_runs = cache(open_runs)  # One pool-load snapshot across review kinds and candidate levels.
-    listed = {}
-    cells = {}
+    listed, independent, pinned = {}, {}, {}
+    effective, cells = {}, {}
 
     def runs(kind, at):
         if (kind, at) not in listed:
-            listed[kind, at] = matrix_runs(text, source, quota_lines, kind, at, dispatcher, open_runs, configured) if confirmed \
-                else dm.legacy_runs(text, quota_lines, kind + "-review", at, dispatcher=dispatcher, configured=configured, retry=retry)
+            listed[kind, at] = matrix_runs(text, source, quota_lines, kind, at, dispatcher, open_runs,
+                                           configured=configured) if confirmed \
+                else dm.legacy_runs(text, quota_lines, kind + "-review", at, dispatcher=dispatcher, configured=configured,
+                                    retry=retry)
         return listed[kind, at]
 
+    def chosen(kind, at):
+        """The runs another family reviews through: in a confirmed matrix the resolver's answer with the author rule
+        applied at selection, else `runs`."""
+        if not confirmed:
+            return runs(kind, at)
+        if (kind, at) not in independent:
+            independent[kind, at] = matrix_runs(text, source, quota_lines, kind, at, dispatcher, open_runs, authors,
+                                                configured)
+        return independent[kind, at]
+
+    def seat(kind, at, family):
+        return family_run(runs(kind, at) if family in authors else chosen(kind, at), family)
+
+    def pin_runs(kind, at):
+        """The runs the role-pin test reads: the confirmed matrix's, or in state `none` the default rows'."""
+        if defaults is None:
+            return runs(kind, at)
+        if (kind, at) not in pinned:
+            pinned[kind, at] = matrix_runs(text, defaults, quota_lines, kind, at, dispatcher, open_runs)
+        return pinned[kind, at]
+
     def higher(kind):
-        """The run of this review role's own holder (in a confirmed matrix, of an author family's first explicit pin)
-        when it counts although its family wrote the change, else None."""
+        """The run of this review role's own holder (in a confirmed matrix or the default rows, of an author family's
+        first explicit pin) when it counts although its family wrote the change, else None."""
         if level is None:
             return None
-        if confirmed:
+        if confirmed or defaults is not None:
             # The role pin is tested after selection: the run each author family would get at this level.
-            found = [run for family in authors if (run := family_run(runs(kind, level), family))]
-            found.sort(key=runs(kind, level).index)
+            found = [run for family in authors if (run := family_run(pin_runs(kind, level), family))]
+            found.sort(key=pin_runs(kind, level).index)
             return next((run for run in found if run.drop is None and run.first and run.family in present
                          and higher_model(run.family, run.model, ranks)), None)
         run = next((run for run in runs(kind, level) if run.agent == holders.get(kind + "-review")), None)
         held = run is not None and run.drop is None and run.pinned and run.family in authors and run.family in present
         return run if held and higher_model(run.family, run.model, ranks) else None
 
-    @cache
-    def effective_row(kind):
-        return effective_kind(text, quota_lines, kind, authors, level, configured=configured, source=source,
-                              dispatcher=dispatcher, open_runs=open_runs)
-
     def choose(kind):
-        effective = effective_row(kind)
+        # A ui review (ui-review-gate) goes to its own role's owner when that family is available, else it is
+        # routed as a code review (owner decision, 28/11/2026).
+        # A docs review (docs/specs/review-kinds.md decision 5) works the same way with the docs-review role.
+        if kind in ("ui", "docs"):
+            effective[kind] = effective_kind(text, quota_lines, kind, authors, level, configured=configured,
+                                             source=source, dispatcher=dispatcher, open_runs=open_runs)
+        route_kind = effective.get(kind, kind)
         if level is not None and matrix == "valid":
-            cell = independent_review(text, source, quota_lines, effective, level, authors, dispatcher,
+            # An independent review at the requested level, else at the nearest approved level of the same row
+            # (review-merge-throughput.md B): the resolver applies the author rule while it selects each seat.
+            cell = independent_review(text, source, quota_lines, route_kind, level, authors, dispatcher,
                                       configured, open_runs, retry)
             if cell:
                 cells[kind] = cell
                 return cell.entry.quota, "independence-level-band" if cell.borrowed else cell.reason
             alternatives = config.facts(text, source)[0]["lined"] - authors
             if alternatives:
-                if role_family(text, source, effective, level) is None:
+                if role_family(text, source, route_kind, level) is None:
                     raise UnassignedReview("review role unassigned")
                 ctx = dm.Context(text, source.data, source.state, dispatcher, quota_lines)
-                if not dm.review_alternatives_out(ctx, source, "review." + effective, alternatives, configured):
-                    raise NoFallbackFamily(effective)
-        kind = effective
+                if not dm.review_alternatives_out(ctx, source, "review." + route_kind, alternatives, configured):
+                    raise NoFallbackFamily(route_kind)
         if kind in ("ui", "docs"):
+            if route_kind == "code":
+                return choose("code")
             return role_family(text, source, kind, level), "assigned"
         states = review_states(text, quota_lines, kind + "-review", level, configured=configured, source=source)
         other = [f for f in ORDER if f in present and f not in authors and states[f] != "out"]
@@ -945,8 +1111,9 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
         assigned = role_family(text, source, kind, level)
         if matrix == "valid" and assigned is None:
             raise UnassignedReview("review role unassigned")
-        # The confirmed row was exhausted by independent_review, including its reserves.
         if confirmed and level is not None:
+            # A confirmed row is its own fallback order (decision B22), which `independent_review` has already walked
+            # at every approved level, its weekly reserves included.
             other = []
         first = [f for f in other if states[f] != "reserve"]
         if assigned in first:
@@ -960,10 +1127,23 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
         if same:
             return same[0], "same-family"
         raise NoFallbackFamily(kind)
+    def excepted(kind):
+        """The owner exception's family where the route would stay with the authors or find no family at all."""
+        granted = (exceptions or {}).get(kind)
+        try:
+            found = choose(kind)
+        except NoFallbackFamily:
+            if granted is None:
+                raise
+            found = (None, "same-family")
+        # Q7 (owner decision 10/12/2026): the named family may be an author family.
+        if granted is not None and found[1] == "same-family":
+            return granted[0], f"owner-exception-{granted[1]}"
+        return found
     # The low-risk lane folded into the docs kind (docs/specs/review-kinds.md decision 6): `lane` is one docs review.
     kinds = ("docs",) if lane else kinds
     own = {kind: run for kind in kinds if (run := higher(kind))}
-    picks = {kind: (own[kind].family, "assigned-higher-model") if kind in own else choose(kind) for kind in kinds}
+    picks = {kind: (own[kind].family, "assigned-higher-model") if kind in own else excepted(kind) for kind in kinds}
     if any(reason == "same-family" for _, reason in picks.values()):
         # The merge check accepts one fallback family for the whole pull request and no higher-model review beside it, so
         # every kind that stays with an author family becomes the fallback of one family that can run them all.
@@ -987,7 +1167,9 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
     for kind in kinds:
         family, reason = picks[kind]
         cell = cells.get(kind)
-        effective = kind if kind in own else effective_row(kind)
+        # A ui or docs review that stays with the authors runs as a code review (`effective_kind`).
+        route_kind = kind if kind not in ("ui", "docs") else "code" if reason == "same-family" \
+            else effective.get(kind, kind)
         run = own.get(kind)
         if cell:
             # Keep the actual resolver tuple, including which model came from a pin.
@@ -996,30 +1178,34 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
             run.model, run.effort = entry.model, entry.effort
             run.pinned, run.listed = entry.pin == "explicit", entry.listed or entry.model
         elif level is not None and matrix == "valid" and not run:
-            run = family_run(runs(effective, level), family)
-            if run is None:
+            run = seat(route_kind, level, family)
+            if run is None and not reason.startswith("owner-exception"):
                 raise NoFallbackFamily(kind)
-        assignments[kind] = ReviewAssignment(kind, effective, level, family, reason, run, cell)
+        assignments[kind] = ReviewAssignment(kind, route_kind, level, family, reason, run, cell)
+        if answer is not None:
+            answer.setdefault("effective", {})[kind] = route_kind
 
     if {"code", "security"} <= assignments.keys():
         code, security = assignments["code"], assignments["security"]
-        if code.family == security.family:
+        if code.family == security.family and not any(
+                a.reason.startswith("owner-exception") for a in (code, security)):
             if code.borrowed or security.borrowed:
                 # There is one selected level and one executable tuple on a borrowed dispatch.
                 combined = (code.selected == security.selected and one_run(code.run, security.run)
                             and (code.run.model, code.run.effort) == (security.run.model, security.run.effort))
-            elif level is None:
-                combined = all(one_run(family_run(runs("code", at), code.family),
-                                       family_run(runs("security", at), code.family)) for at in range(1, 6))
             else:
-                combined = one_run(code.run, security.run)
+                # Without a level one run must do at every level, because a pin may hold at some of them only.
+                combined = all(one_run(seat("code", at, code.family), seat("security", at, code.family))
+                               for at in ([level] if level else range(1, 6)))
             if combined:
                 code.combined = security.combined = True
-                code.run = security.run  # Existing in-level table rule: the security choice runs both reviews.
-    return list(assignments.values())
+                # A higher-model review counts only for the model it names; the security choice runs both reviews.
+                code.run = security.run
+    return [assignments[kind] for kind in kinds]
 
 
 def route(author, text, quota_lines, *, details=False, **query):
+    """Rows for each kind (`resolve_reviews`); `details` names every level-bound run's tuple and levels."""
     return [assignment.row(details) for assignment in resolve_reviews(author, text, quota_lines, **query)]
 
 
@@ -1110,8 +1296,10 @@ def marker_family(second):
 
 
 def marker_tied(reviews, cid, family, second):
-    """Whether the marker's comment was recorded by an accepted, posted review dispatch of `family` at its head whose
-    model, when both name one, is the marker's (`merge_check.tied` without the two-model rule)."""
+    """Whether the marker's comment was recorded by an accepted, posted review dispatch whose evidence family is
+    `family` at its head (`posted_reviews`, part E8), and whose evidence model is the marker's when the marker names
+    one: `merge_check.tied` without the two-model rule, so a marker that earns no merge credit never qualifies a
+    baseline (security review B3 of PR 529)."""
     record = reviews.get((cid, family)) if cid is not None else None
     if record is None:
         return False
@@ -1120,7 +1308,7 @@ def marker_tied(reviews, cid, family, second):
         return False
     named = fields[0].casefold() if fields else None
     recorded = record[0].casefold() if isinstance(record[0], str) and record[0] else None
-    return not (named and recorded and named != recorded)
+    return not (named and recorded != named)
 
 
 def local_ledger():
@@ -1199,7 +1387,8 @@ def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True)
     local ledger's text or None. A head already reviewed keeps its round, ordered by its first attempt, and only a
     round before it can be the baseline. The baseline is that earlier head's final counted marker as the merge check
     selects it (`review_pr.final_report`), never an older one; it qualifies only through today's ledger tie by a
-    family that did not write that head."""
+    family that did not write that head, and never when made under an owner exception. `fetch=False` (the read-only
+    brief) never fetches a missing object; the round is then whole."""
     history = review_pr.attempts(comments, can_write, kind)
     rounds = review_pr.review_rounds(comments, can_write, kind)
     earlier = rounds[:rounds.index(h1)] if h1 in rounds else rounds
@@ -1223,6 +1412,14 @@ def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True)
             view["unreadable"] = True
             raise Whole("no-ledger") from None
         if family is None or not marker_tied(reviews, marker["cid"], family, second):
+            raise Whole("no-baseline")
+        # A review under an owner exception counts only at its own head, so it is never a baseline: neither when its
+        # marker names the exception nor when its dispatch recorded one (docs/specs/review-scope.md D1 rule 5).
+        try:
+            excepted = dispatch_exception(reviews[(marker["cid"], family)][1], ledger)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise Whole("no-ledger") from None
+        if review_pr.exception_field(second) != (None, None) or excepted is not None:
             raise Whole("no-baseline")
         base, diff = record_d(checkout, h0, h1, tip, fetch)
         try:
@@ -1267,7 +1464,7 @@ def pull_request(args, fields):
     pr = review_pr.read_pull_request(args.pr, args.repo, fields, review_pr.gh)
     comments = pr.get("comments")
     review_pr.check_review_pages(comments)
-    for field in fields.split(",")[1:]:
+    for field in set(fields.split(",")) & {"headRefOid", "baseRefOid"}:
         if not isinstance(pr.get(field), str) or not OID.fullmatch(pr[field]):
             raise review_pr.Unknown("the pull request's head or base is unknown")
     return pr, comments
@@ -1304,10 +1501,15 @@ def show_rounds(args, kinds):
     return 0 if complete else 2
 
 
-def held_lines(args, kinds, text):
+# One advisory line after a routing stop or the round cap (docs/specs/advisor-goal-and-verify.md I.5): the host runs the
+# proportion check by judgment; nothing else in the output, routing or exit status changes.
+PROPORTION_LINE = ("advisory: before another round, run the /advisor goal proportion check "
+                   "(coding-router \"Over signals\"): continue, narrow or stop")
+
+
+def held_lines(args, kinds, text, pr, comments):
     """(held, lifted): the routing stops (6.1, 6.2) and the round cap (6.3) that no `--checkpoint` of this continuation
     names, and the kinds a named checkpoint actually lifted a current stop of (every kind when it lifted the cap)."""
-    pr, comments = pull_request(args, "comments,headRefOid")
     can_write, named, held, lifted = review_pr.writer_check(args.repo), set(args.checkpoint), [], set()
     for kind in kinds:
         for stop in review_pr.due_stops(comments, can_write, kind, pr["headRefOid"]):
@@ -1325,6 +1527,19 @@ def held_lines(args, kinds, text):
     return held, lifted
 
 
+DRAFT_LINE = "draft: the pull request is a draft; mark it ready before any review (review-scope.md C1 rule 3)"
+
+
+def head_exceptions(comments, head, kinds):
+    """{kind: (family, comment id)}: the latest counted owner exception for each kind at `head`, read once per run with
+    the login the user's own host CLI reports; none when that login cannot be read (docs/specs/review-scope.md D)."""
+    found = {}
+    for cid, (kind, at, family) in review_pr.counted_exceptions(comments).items():
+        if at == head and kind in kinds:
+            found[kind] = (family, cid)
+    return found
+
+
 def kind_list(value):
     """`--kind`: one kind, `both` (code and security) or a comma list of distinct kinds, in the order rows are printed."""
     names = ["code", "security"] if value == "both" else value.split(",")
@@ -1334,6 +1549,8 @@ def kind_list(value):
 
 
 def main(argv=None):
+    from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
+    refuse_in_worker_mode()
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--kind", type=kind_list, default="both",
                         help="every review kind the pull request needs, as a comma list (code,security,ui); both is code and "
@@ -1373,19 +1590,33 @@ def main(argv=None):
         return show_rounds(args, kinds)
     try:
         text = routing_host_text()
-        lifted = set()
+        # One resolver snapshot for the whole command (part E7): a rejected file with no usable legacy section is the
+        # resolver's own refusal line, never a generic error (code review B7 of PR 529).
+        source = dm.load_source(text)
+        if source.state in ("invalid", "unsupported") and not source.legacy:
+            print(source.note)
+            return 2
+        lifted, exceptions = set(), {}
         if args.pr is not None:
-            held, lifted = held_lines(args, kinds, text)
+            pr, comments = pull_request(args, "comments,headRefOid,isDraft")
+            # Reviews run on ready pull requests only (docs/specs/review-scope.md C1 rule 3).
+            if pr.get("isDraft") is True:
+                print(DRAFT_LINE)
+                return 1
+            held, lifted = held_lines(args, kinds, text, pr, comments)
             if held:
                 print("\n".join(held))
+                print(PROPORTION_LINE)
                 return 1
+            exceptions = head_exceptions(comments, pr["headRefOid"], kinds)
         if args.base is None or not (OID.fullmatch(args.base) or re.fullmatch(r"refs/[A-Za-z0-9_/.-]+", args.base)):
             print("--base needs a full commit SHA or a full ref name", file=sys.stderr)
             return 2
         authors, ranks = author_evidence(Path.cwd(), base=args.base)
-        rows = route(authors, text, quota_probe.status_lines(), lane=args.lane, kinds=args.kind, level=args.level,
-                     configured=quota_probe.configured_labels(), ranks=ranks, dispatcher=args.coordinator,
-                     source=dm.load_source(text), open_runs=dm.ledger_counts, details=True)
+        lines, labels = quota_probe.routing_evidence(snap=config.settings.snapshot_for(text))
+        rows = route(authors, text, lines, lane=args.lane, kinds=args.kind, level=args.level,
+                     configured=labels, ranks=ranks, dispatcher=args.coordinator,
+                     source=source, open_runs=dm.ledger_counts, exceptions=exceptions, details=True)
         # The continuation's scope applies only where a named checkpoint lifted a current stop or the cap (6.2).
         for kind, row in zip(kinds, rows):
             scope = f"-scope={args.owner_scope}" if args.owner_scope and kind in lifted else ""

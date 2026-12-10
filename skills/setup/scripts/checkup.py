@@ -20,15 +20,16 @@ PLUGIN = "finolabs-vibecode"
 PRINCIPLE = "A file that says something is on is not proof that it runs."
 # Required sections; Effort preference, Delegation mode, Routing and ZCode are optional, and the `## Limits` section
 # retired in 0.2.5 (nothing reads it) is optional too, so a host config that dropped it stays complete.
-HEADINGS = {"Briefs folder", "Coordinators and reach", "Instruction check",
-            "Dispatch marker", "Claude Code", "Codex", "Antigravity",
-            "Review posting", "Delegate environment"}
+# Machine sections are not required (settings-file spec parts 5 and 8.2): absent, their areas read as defaults, so a
+# prose-only host config is complete; the machine settings row reports each area's state.
+HEADINGS = {"Briefs folder", "Dispatch marker", "Claude Code", "Codex", "Antigravity"}
+MACHINE_HEADINGS = {"Coordinators and reach", "Instruction check", "Review posting", "Delegate environment"}
 MAX_BYTES = 262144
 # Skills that lost the fnl- prefix in 0.2.5; the old names were removed in 0.3.2 and no longer load at all.
 # Each maps to the name files must use.
 RENAMED = {"fnl-" + name: target for name, target in (
     ("advisor", "advisor"), ("afk", "afk"), ("ask", "help"), ("autopilot", "afk"), ("brb", "afk"),
-    ("checks", "checks"), ("coding-router", "coding-router"), ("commit-messages", "commit-messages"),
+    ("checks", "verify"), ("coding-router", "coding-router"), ("commit-messages", "commit-messages"),
     ("delegate", "delegate"), ("gtg", "pause"), ("handoff", "handoff"), ("help", "help"),
     ("open-source-review", "open-source-review"), ("pause", "pause"), ("plugin-packaging", "plugin-packaging"),
     ("restore-point", "restore-point"), ("review-gate", "review-gate"),
@@ -38,7 +39,9 @@ RENAMED = {"fnl-" + name: target for name, target in (
 # so it and its fnl- name no longer load at all.
 RENAMED.update({"autopilot": "afk"})
 # The agents lost the prefix in 0.3.2; a brief or instruction file naming an old one points at nothing.
-RENAMED.update({"fnl-" + name: name for name in ("reviewer", "security-reviewer", "navigator")})
+RENAMED.update({"fnl-" + name: name for name in ("reviewer", "security-reviewer")})
+# The navigator agent and role were retired in 0.4.0; the course check is the advisor's goal mode (`/advisor goal`).
+RENAMED.update({name: "advisor" for name in ("navigator", "fnl-navigator")})
 # The aliases removed in 0.4.0: the plain `ask` stays out (see below); brb and session-hygiene name their skill.
 RENAMED.update({"brb": "afk", "session-hygiene": "tidy"})
 # Skills removed in 0.4.0 with no successor: a file naming one, or its fnl- name, points at nothing. The plain
@@ -50,9 +53,14 @@ RENAMED.update({name: GONE for name, target in RENAMED.items() if target in ("pa
 # flag most instruction files; their fnl- forms above are mapped.
 # `ask` and `pause` count only as an explicit command: `/name`, `$name` or the plugin-qualified form, not inside a
 # path, a URL or a longer word.
-COMMANDS = {"ask": "help", "pause": GONE}
+# `checks`, renamed `verify` in 0.4.0 with no alias, is an ordinary word too: it counts as an explicit command, as
+# the skill name in backticks, or in a path `skills/checks/` (a recorded script path such as
+# `skills/checks/scripts/checks.py` breaks).
+# The setup step `/setup checks` became `/setup verify` with the skill.
+COMMANDS = {"ask": "help", "pause": GONE, "checks": "verify", "setup checks": "/setup verify"}
 COMMAND_USE = re.compile(r"(?:(?<![\w./$:-])[/$](?:finolabs-vibecode:)?|(?<![\w./$:-])finolabs-vibecode:)("
                          + "|".join(COMMANDS) + r")(?![\w-]|\.\w)")
+CHECKS_USE = re.compile(r"`(checks)`|(?<![\w.-])skills/(checks)/")
 
 
 def successor(name):
@@ -61,7 +69,8 @@ def successor(name):
 
 def renamed_in(line):
     found = [name for name in RENAMED if re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", line)]
-    return found + sorted({match.group(1) for match in COMMAND_USE.finditer(line)})
+    return found + sorted({match.group(1) for match in COMMAND_USE.finditer(line)}
+                          | {match.group(1) or match.group(2) for match in CHECKS_USE.finditer(line)})
 
 
 def open_safe(path, directory=False):
@@ -293,24 +302,18 @@ def text_check(name, paths, predicate, present, absent, reader=read):
     return item(name, status, "file unreadable or symlink refused" if status == "unverified" else absent)
 
 
-def agents_evidence(status, text):
-    if status == "unverified":
+def agents_evidence(status, text, snap=None):
+    import settings
+    if snap is None:
+        snap = settings.snapshot_for(text)
+    if snap.source is None and status == "unverified":
         return item("agents inventory", "unverified", "host config unreadable or symlink refused")
-    sections = re.findall(r"^## Agents on this machine[ \t]*\r?$.*?(?=^#{1,2} |\Z)", text, re.M | re.S)
-    if not sections:
-        return item("agents inventory", "missing", "section absent; run /setup scan")
-    if len(sections) != 1:
-        return item("agents inventory", "unverified", "duplicate section; run /setup scan")
-    rows = {}
-    for line in sections[0].splitlines():
-        cells = [v.strip() for v in line.strip().strip("|").split("|")]
-        if len(cells) == 5 and cells[0] in {"Claude Code", "Codex", "Antigravity", "ZCode"}:
-            if cells[0] in rows:
-                return item("agents inventory", "unverified", "duplicate agent row")
-            rows[cells[0]] = cells[-1]
+    rows, problem = settings.doctor_agent_dates(text, snap)
+    if problem:
+        return item("agents inventory", "missing" if problem.startswith("section absent") else "unverified", problem)
     try:
         # The three original rows are required; a ZCode row is optional, so older inventories stay valid.
-        if not {"Claude Code", "Codex", "Antigravity"} <= set(rows):
+        if not {"claude", "codex", "antigravity"} <= set(rows):
             raise ValueError("incomplete rows")
         dates = [datetime.date.fromisoformat(value) for value in rows.values()]
         today = datetime.date.today()
@@ -323,13 +326,15 @@ def agents_evidence(status, text):
     return item("agents inventory", "ok", "recent file inventory only; live access unverified")
 
 
-def canonical_matrix():
-    """The readers take roles and judge from the canonical host config only, never from an override."""
+def canonical_matrix(snap=None):
+    """Use the canonical machine inventory and the assignment matrix text from the same read."""
     import assignments
-    try:
-        text = dr.read_data("host.md", MAX_BYTES).decode("utf-8")
-    except (OSError, ValueError, UnicodeError):
-        return "unverified", assignments.parse(""), ""
+    import settings
+    if snap is None:
+        snap = settings.load(canonical_only=True)
+    text = settings.RoutingText(snap)
+    if snap.error is not None and not (snap.converted and isinstance(snap.error, FileNotFoundError)):
+        return "unverified", assignments.parse(""), text
     return "ok", assignments.parse(text), text
 
 
@@ -371,8 +376,10 @@ def assignments_evidence(status, matrix, text):
     roles = [role for role in ROLES if role in matrix.roles]
     # Jev was retired (owner decision, 26/11/2026): `judge.py` reads `Judge: jev` as host, and so does this row.
     judge = "host (jev retired)" if matrix.judge == "jev" else matrix.judge
+    # The navigator role was retired in 0.4.0: a line naming it is read as advisor, and this row says so once.
+    retired = "; navigator retired, read as advisor" if matrix.retired else ""
     return "ok", (f"matrix valid; {len(matrix.agents)} agents; judge {judge}; roles assigned: "
-                  + (", ".join(roles) or "none"))
+                  + (", ".join(roles) or "none") + retired)
 
 
 def json_matrix_in_force(text):
@@ -433,7 +440,10 @@ def review_gap_rows(status, text):
         return []
     if not dm.config.review_families(text, source):
         return [item("review level gaps", "unverified", "no present review family")]
-    gaps = dm.review_gaps(text, source, dm.quota_lines(text), dm.quota_probe.configured_labels(), dm.ledger_counts)
+    # One quota binding for the lines and the labels, read through the settings snapshot (Pillar E).
+    snap = dm.config.settings.snapshot_for(text) if isinstance(text, dm.config.settings.RoutingText) else None
+    lines, labels = dm.quota_probe.routing_evidence(snap=snap)
+    gaps = dm.review_gaps(text, source, lines, labels, dm.ledger_counts)
     return [item("review level gaps", "ok", "single-author preview: " + (" | ".join(gaps) or "no gaps"))]
 
 
@@ -529,20 +539,9 @@ def unfenced(text):
             yield number, line
 
 
-def instruction_consent(text):
-    sections, active = [], None
-    text = re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S)
-    for _, line in unfenced(text):
-        if re.match(r"^#{1,2} ", line):
-            active = [] if line.strip() == "## Instruction check" else None
-            if active is not None:
-                sections.append(active)
-        elif active is not None:
-            active.append(line)
-    if len(sections) != 1:
-        return False
-    values = [line.strip() for line in sections[0] if re.match(r"^- Instruction check:", line)]
-    return len(values) == 1 and bool(re.fullmatch(r"- Instruction check: on(?:[ .].*)?", values[0]))
+def instruction_consent(text=None):
+    from settings import Snapshot, instruction_check
+    return instruction_check(Snapshot(text) if text is not None else None)
 
 
 def instruction_scan(home, codex, root, cwd, git, common_git=None, claude=None):
@@ -1117,33 +1116,26 @@ def load_wrappers(root):
     return warnings
 
 
-def effective_limits(root):
+def effective_limits(root, snap=None):
     import parallel_slots as slots
-    from host_limits import heavy_limits
-    from load_guard_config import reading as load_guard_reading
-    from review_limits import review_settings
+    import settings
 
-    try:
-        text = dr.read_data("host.md").decode("utf-8")
-    except (OSError, ValueError):
-        text = ""
-    heavy, heavy_lines = heavy_limits(text)
-    reviews, review_lines = review_settings(text)
-    guard, guard_line = load_guard_reading(text)
-    guard_values = {"Load guard": "off" if guard is None else "on"}
-    guard_lines = {} if guard_line is None else {"Load guard": guard_line}
+    if snap is None:
+        snap = settings.load(canonical_only=True)
+    heavy, _ = settings.heavy_limits(snap)
+    reviews, _ = settings.review_settings(snap)
+    guard, _ = settings.load_guard_reading(snap)
     values = {}
-    for label, key, readings, lines in (
-            ("Load limit", "load", heavy, heavy_lines),
-            ("Memory minimum GB", "memory_gb", heavy, heavy_lines),
-            ("Unit test memory minimum GB", "unit_test_memory_gb", heavy, heavy_lines),
-            ("Unit test memory ceiling GB", "unit_test_ceiling_gb", heavy, heavy_lines),
-            ("Wait cap minutes", "wait_minutes", heavy, heavy_lines),
-            ("Rework limit", "Rework limit", reviews, review_lines),
-            ("Fix-now cap", "Fix-now cap", reviews, review_lines),
-            ("Load guard", "Load guard", guard_values, guard_lines)):
-        source = f"host config line {lines[key]}" if key in lines else "built-in default"
-        values[label] = {"value": readings[key], "source": source}
+    for label, key, area, readings in (
+            ("Load limit", "load", "heavy_jobs", heavy),
+            ("Memory minimum GB", "memory_gb", "heavy_jobs", heavy),
+            ("Unit test memory minimum GB", "unit_test_memory_gb", "heavy_jobs", heavy),
+            ("Unit test memory ceiling GB", "unit_test_ceiling_gb", "heavy_jobs", heavy),
+            ("Wait cap minutes", "wait_minutes", "heavy_jobs", heavy),
+            ("Rework limit", "Rework limit", "reviews", reviews),
+            ("Fix-now cap", "Fix-now cap", "reviews", reviews),
+            ("Load guard", "Load guard", "heavy_jobs", {"Load guard": "off" if guard is None else "on"})):
+        values[label] = {"value": readings[key], "source": settings.provenance(area, key, snap)}
     try:
         parallel = slots.config(root)
         project_file = Path(*slots.store.PROJECT_FOLDERS, slots.store.SETTINGS_FILE).as_posix()
@@ -1168,13 +1160,13 @@ def limit_lines(block):
     return lines
 
 
-def project_tracking(text, root):
+def project_tracking(text, root, snap=None):
     """Diagnose the ledger join from the repository's approved settings file without exporting values."""
     import project_progress as pp
+    from settings import project_progress_ambiguous
+
     rows = []
-    try:
-        pp.host_section(text)
-    except ValueError:
+    if project_progress_ambiguous(snap, legacy_text=text):
         rows.append(item('project progress', 'unverified', 'invalid Project progress section'))
     state, stored = pp.store.settings_state(root)
     if state != 'unset' and state != 'approved':
@@ -1210,7 +1202,7 @@ def legacy_evidence(status, text):
     from upgrade_state import headings, legacy
     import assignments
     found = legacy(text) if status == "ok" else []
-    fixes = ["set again per repository (/setup project, /setup checks), then delete by hand"] if found else []
+    fixes = ["set again per repository (/setup project, /setup verify), then delete by hand"] if found else []
     # Without a matrix the host config row reports Agent roles and Agent levels with their conversion instead.
     if status == "ok" and has_agent_roles(text) and assignments.parse(text).state != "absent":
         found.append("## Agent roles beside the matrix")
@@ -1230,19 +1222,17 @@ def legacy_evidence(status, text):
 def quota_config():
     """(reason, broken) for the recorded quota programs, checked without running any; None when not set up."""
     import quota_probe as qp
+    import settings as machine_settings
     try:
-        text = dr.read_data("host.md", MAX_BYTES).decode("utf-8")
-    except FileNotFoundError:
-        return None
+        snap = machine_settings.load(canonical_only=True)
+        agents = machine_settings.quota_doctor(snap)
     except (OSError, ValueError, UnicodeError):
         return "config: unreadable; run /setup quota again", True
-    values = dict(re.findall(r"^- ([A-Za-z ]+): (.+?)\s*$", qp.section(text), re.M))
-    if values.get("Quota probe") != "on":
+    if agents is None:
         return None
-    agents = [name for name in values.get("Agents", "").split(", ") if name in qp.SOURCES]
     if not agents:
         return "config: no recorded program; run /setup quota again", True
-    entries, rows, changed = qp.canonical_config(), [], False
+    entries, rows, changed = qp.canonical_config(snap=snap), [], False
     for agent in agents:
         problem = None
         change = qp.program_change(entries[agent]) if agent in entries else None
@@ -1270,14 +1260,14 @@ def quota_config():
 def sandbox_evidence():
     """(on or off, its row) for the shared sandbox; path checks only, so `srt` does not run here."""
     import sandbox_policy as sp
-    settings = sp.configuration()
+    import settings as machine_settings
+    snap = machine_settings.load(canonical_only=True)
+    settings = machine_settings.sandbox(snap)
     if settings is None:
-        try:
-            text = dr.read_data("host.md", MAX_BYTES).decode("utf-8")
-        except (OSError, ValueError):
-            text = ""
-        return "off", [item("shared sandbox", "missing", "the Sandbox section is not valid, so delegated runs start "
-                            "without it; /setup delegation")] if not sp.switched_off() and sp.malformed(text) else []
+        if not sp.switched_off() and machine_settings.sandbox_malformed(snap):
+            return "off", [item("shared sandbox", "missing", "the Sandbox section is not valid, so delegated runs "
+                                "start without it; /setup delegation")]
+        return "off", []
     if sys.platform not in sp.PLATFORMS:
         return "on", [item("shared sandbox", "missing", "covered delegated runs are refused on this platform; "
                            "/setup delegation removes the section")]
@@ -1448,6 +1438,49 @@ def dispatch_rule_evidence(claude_home, sandbox):
     return [item('claude dispatch rules', 'warn' if stale else 'ok', reason)]
 
 
+def heading_check(status, text, snap):
+    import settings
+
+    if snap.source is not None:
+        status = ("ok" if snap.error is None else
+                  "missing" if isinstance(snap.error, FileNotFoundError) else "unverified")
+    present = settings.doctor_headings(text, snap)
+    missing = sorted(HEADINGS - present)
+    # Posting has its own setup step, so only the delegation template's sections show it ran.
+    never = not ((HEADINGS | MACHINE_HEADINGS) - {"Review posting"}) & present
+    return item("host config", status if status != "ok" else ("missing" if missing and not never else "ok"),
+                ("delegation not set up; /setup delegation sets it up" if never else
+                 "required headings present; values not validated" if not missing else
+                 "required headings absent: " + ", ".join(missing)) if status == "ok" else
+                "host config absent or unreadable")
+
+
+def settings_evidence(snap):
+    import settings
+    lines = settings.show(snap)
+    states = {snap.state(area) for area in settings.AREAS}
+    if snap.coinciding:
+        lines.append("repository settings at the data root; move the data root through /setup")
+    elif snap.collision == settings.INDETERMINATE:
+        lines.append("data root repository identity unknown; repair the git metadata around the data root")
+    elif snap.source == "missing":
+        # Only the fixed backup filename is evidence here. Doctor never loads a backup's values.
+        from settings_writer import BACKUPS, conversion_backup_name
+        try:
+            with dr.data_folder(BACKUPS, private=True) as folder:
+                name = conversion_backup_name(folder)
+        except (OSError, ValueError):
+            name = None
+        if name:
+            lines.append("host backup: " + name + "; preview rollback through /setup")
+    if states & {"missing", "invalid"}:
+        lines.append("recover through /setup rollback or /setup <feature>")
+    elif "legacy" in states:
+        lines.append("conversion available through /setup")
+    status = "unverified" if states & {"invalid", "unsupported"} else "missing" if "missing" in states else "ok"
+    return item("machine settings", status, " | ".join(lines))
+
+
 def collect(payload=False):
     # A local copy keeps this skill usable when installed alone, including under -I.
     sys.dont_write_bytecode = True
@@ -1460,13 +1493,8 @@ def collect(payload=False):
     selected = os.environ.get("CLAUDE_CONFIG_DIR", "")
     claude_home = Path(os.path.abspath(selected)) if os.path.isabs(selected) else home / ".claude"
     config_status, config_text = host_config_text(home)
-    if payload:
-        try:
-            consent_text = dr.read_data("host.md").decode("utf-8")
-        except (OSError, ValueError, UnicodeError):
-            return ""
-        if not instruction_consent(consent_text):
-            return ""
+    if payload and not instruction_consent():
+        return ""
     cwd = Path.cwd()
     root = next((p for p in (cwd, *cwd.parents) if os.path.lexists(p / ".git")), cwd)
     git = root / ".git"
@@ -1504,23 +1532,17 @@ def collect(payload=False):
         }[host]
         hosts[host].append(item("mode enforcement", "unverified", enforcement + "; auto is never 100%"))
     status, text = config_status, config_text
-    present = set(re.findall(r"^## (.+?)\s*$", text, re.M))
-    missing = sorted(HEADINGS - present)
-    # Posting has its own setup step, so only the delegation template's sections show it ran.
-    never = not (HEADINGS - {"Review posting"}) & present
-    host_config = item("host config", status if status != "ok" else ("missing" if missing and not never else "ok"),
-                       ("delegation not set up; /setup delegation sets it up" if never else
-                        "required headings present; values not validated" if not missing else
-                        "required headings absent: " + ", ".join(missing)) if status == "ok" else
-                       "host config absent or unreadable")
+    import settings as machine_settings
+    snap = machine_settings.load(canonical_only=True)
+    host_config = heading_check(status, text, snap)
     # Folded into this row so the report stays within forty lines.
-    matrix_status, _, matrix_text = canonical = canonical_matrix()
+    matrix_status, _, matrix_text = canonical = canonical_matrix(snap)
     found = assignments_evidence(*canonical)
     if found:
         if found[0] == "missing" and host_config["status"] == "ok":
             host_config["status"] = "missing"
         host_config["reason"] += "; assignments: " + found[1]
-    inventory = agents_evidence(status, text)
+    inventory = agents_evidence(status, text, snap)
     context = [root / "CLAUDE.md", root / "CLAUDE.local.md", root / "AGENTS.override.md",
                root / "AGENTS.md", root / "GEMINI.md"]
     repository = [
@@ -1534,7 +1556,7 @@ def collect(payload=False):
                    "review-gate adoption line present", "review-gate adoption line absent", reader=context_read),
         item("workflow", "unverified", "files cannot prove agents follow routing or review gates"),
     ]
-    repository.extend(project_tracking(config_text, root))
+    repository.extend(project_tracking(config_text, root, snap))
     data_path, data_source = dr.data_root()
     from quota_probe import status_lines
     quota = item("quota", "unverified", "advisory cache; " + " | ".join(status_lines()))
@@ -1548,8 +1570,8 @@ def collect(payload=False):
     load_guard = "on" if load_guard_configuration() is not None else "off"
     sandbox, sandbox_rows = sandbox_evidence()
     return {"principle": PRINCIPLE, "hosts": hosts, "instructions": instruction_block,
-            "limits": effective_limits(root), "setup": [
-            item("data root", data_source, str(data_path)), host_config, inventory, quota,
+            "limits": effective_limits(root, snap), "setup": [
+            item("data root", data_source, str(data_path)), host_config, settings_evidence(snap), inventory, quota,
             *legacy_evidence(config_status, config_text),
             *[row for row in [decision_matrix_evidence(matrix_status, matrix_text, repository_of(root))] if row],
             *review_gap_rows(matrix_status, matrix_text),

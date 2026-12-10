@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 HOOK = ROOT / "scripts/auto_gate_hook.py"
 # Run the shipped script under -I, replacing only the account lookup. No production
-# state-path override exists; settings are resolved by the shipped mode.py.
+# state-path override exists; settings are resolved by the shipped settings.py.
 BOOT = '''import pwd, runpy, sys
 from types import SimpleNamespace
 account_home = sys.argv.pop(1)
@@ -172,6 +172,59 @@ class AutoGateHookTest(unittest.TestCase):
                 self.env.update(env)
                 self.assertEqual(self.run_hook(), "")
                 self.assertFalse(self.folder.exists())
+
+    def test_auto_gate_uses_one_legacy_snapshot_during_an_interleaved_write(self):
+        before = "## Delegation mode\nmanual\n## Auto gate\non\n"
+        after = "## Delegation mode\nauto\n## Auto gate\noff\n"
+        self.config.write_text(before)
+        setup = self.setup + f"""
+import settings
+from pathlib import Path
+real_load = settings.load
+real_delegation = settings.delegation
+reads = []
+
+def load(*args, **kwargs):
+    reads.append(None)
+    if len(reads) != 1:
+        print("auto gate loaded a second snapshot", file=sys.stderr)
+    return real_load(*args, **kwargs)
+
+def delegation(*args, **kwargs):
+    answer = real_delegation(*args, **kwargs)
+    if kwargs.get("keys") == ("auto_gate",):
+        Path({str(self.config)!r}).write_text({after!r})
+    return answer
+
+settings.load = load
+settings.delegation = delegation
+"""
+        self.assertEqual(self.run_hook(setup=setup), "")
+        self.assertEqual(self.config.read_text(), after)
+        self.assertFalse(self.folder.exists())
+
+    def test_auto_gate_uses_one_converted_snapshot_during_an_interleaved_write(self):
+        path = self.config.with_name("settings.json")
+        doc = {"schema": 1, "converted": "2026-11-01", "delegation": {"auto_gate": "on", "mode": "manual"}}
+        self.config.write_text("## Machine settings\n")
+        path.write_text(json.dumps(doc))
+        path.chmod(0o600)
+        doc["delegation"] = {"auto_gate": "off", "mode": "auto"}
+        setup = self.setup + f"""
+import settings
+from pathlib import Path
+settings._TEST_JSON_PATH = True
+real_delegation = settings.delegation
+def interleave(snap, **options):
+    result = real_delegation(snap, **options)
+    if options.get("keys") == ("auto_gate",):
+        Path({str(path)!r}).write_text({json.dumps(doc)!r})
+    return result
+settings.delegation = interleave
+"""
+        self.assertEqual(self.run_hook(setup=setup), "")
+        self.assertEqual(json.loads(path.read_text()), doc)
+        self.assertFalse(self.folder.exists())
 
     def test_unsafe_canonical_config_allows_without_state(self):
         # Give the dispatch a readable, matrix-free routing input. The hook and
@@ -729,7 +782,7 @@ auto_gate.fcntl.flock = contend
         sys.path.insert(0, str(ROOT / "skills/delegate/scripts"))
         self.addCleanup(sys.path.remove, str(ROOT / "skills/delegate/scripts"))
         import route_pick
-        for skill in ("delegate", "coding-router", "checks", "review-gate"):
+        for skill in ("delegate", "coding-router", "verify", "review-gate"):
             spec = importlib.util.spec_from_file_location("record_" + skill.replace("-", "_"),
                                                           ROOT / "skills" / skill / "scripts/record.py")
             module = importlib.util.module_from_spec(spec)
@@ -754,7 +807,7 @@ auto_gate.fcntl.flock = contend
         self.config.write_text("## Delegation mode\nsuggest\n")
         self.assertEqual(self.router("coding-router").stdout, receipt)
         self.config.write_text("## Delegation mode\nauto\n")
-        for skill in ("checks", "review-gate"):  # no mode.py in these folders: nothing extra
+        for skill in ("verify", "review-gate"):  # no mode.py in these folders: nothing extra
             with self.subTest(skill=skill):
                 result = self.router(skill)
                 self.assertEqual((result.returncode, result.stdout, result.stderr), (0, receipt, ""))

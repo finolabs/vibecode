@@ -2,8 +2,8 @@
 """Read-only upgrade-note checks and the legacy host settings Check reports.
 
 `upgrade_state.py <state>` exits 0 when done, 1 when open, 3 when not applicable and 2 when unknown.
-It reads the canonical host config, `decision-matrix.json` beside it (and, for `repo-checks`, the current
-repository's approved check list), prints nothing, writes nothing, runs nothing and makes no network call.
+It reads the canonical machine settings, host prose, decision matrix and, for `repo-checks`, the
+current repository's approved check list. It prints nothing, writes nothing and makes no network call.
 """
 
 import os
@@ -79,6 +79,25 @@ def state(name):
         return repo_checks()
     if dr.consent_root() is None:
         return UNKNOWN
+    if name == "settings-file":
+        import settings
+        snap = settings.load(canonical_only=True)
+        if snap.converted:
+            return DONE
+        if snap.error is not None and not isinstance(snap.error, FileNotFoundError):
+            return UNKNOWN
+        return OPEN if any(snap.state(area) == "legacy" for area in settings.AREAS) else NOT_APPLICABLE
+    if name in {"afk", "afk-decisions", "afk-section"}:
+        import settings as machine_settings
+        snap = machine_settings.load(canonical_only=True)
+        present, excerpts = machine_settings.afk_upgrade(snap)
+        if name == "afk":
+            return DONE if present else OPEN
+        if name == "afk-decisions":
+            return DONE if excerpts else OPEN
+        if "Autopilot" in headings(snap.host()):
+            return OPEN
+        return DONE if present else NOT_APPLICABLE
     text = host_text()
     titles = headings(text)
     if name == "decision-matrix":
@@ -115,18 +134,6 @@ def state(name):
     if name == "levels":
         # `## Agent levels` no longer counts (0.3.1): levels are recorded only in the assignment matrix.
         return DONE if "Assignment matrix" in titles else OPEN
-    # Since 0.2.5 the away settings live in `## afk`; an older `## Autopilot` section is no longer read.
-    if name == "afk":
-        return DONE if "afk" in titles else OPEN
-    if name == "afk-decisions":
-        # 0.2.3 added the stop-or-decide questions, recorded with the separate excerpt answer.
-        return DONE if any(line.startswith("- Excerpts leave the machine:") for line in section(text, "afk")) \
-            else OPEN
-    if name == "afk-section":
-        # 0.2.5 renamed the section: open while the old heading remains, done once only `## afk` is there.
-        if "Autopilot" in titles:
-            return OPEN
-        return DONE if "afk" in titles else NOT_APPLICABLE
     return UNKNOWN
 
 
@@ -135,16 +142,6 @@ def matrix_state(text):
     import decision_matrix as dm
     raw, refused = dm.read_file()
     return dm.source_state(text, raw, refused=refused).state
-
-
-def section(text, title):
-    lines, inside = [], False
-    for line in unfenced(text):
-        if re.match(r"^#{1,2} ", line):
-            inside = line.strip() == "## " + title
-        elif inside:
-            lines.append(line)
-    return lines
 
 
 def main(argv=None):

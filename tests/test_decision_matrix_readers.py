@@ -83,13 +83,19 @@ def start_args(**changes):
     return argparse.Namespace(**values)
 
 
+def resolver_fields(args, pick_kind, runner):
+    """`ledger.resolver_fields` on the one snapshot its entry point (`pick_fields`) loads and passes down."""
+    text = dm.host_text()
+    return ledger.resolver_fields(args, pick_kind, runner, text, dm.load_source(text))
+
+
 class StartRank(unittest.TestCase):
     """`ledger.py start` records the row key, shape, resolver rank, quota and requested family (part G2)."""
 
     def fields(self, state, runner="codex", pick_kind="implement", **changes):
         text, data = STATES[state]
         with source(text, data):
-            return ledger.resolver_fields(start_args(**changes), pick_kind, runner)
+            return resolver_fields(start_args(**changes), pick_kind, runner)
 
     def test_each_source_state(self):
         expected = {"none": 0, "legacy": 2, "legacy-newer": 2, "invalid": 2, "unsupported": 2, "matrix": 2}
@@ -100,21 +106,21 @@ class StartRank(unittest.TestCase):
                                           "row": "implement.fix", "row_rank": rank})
                 self.assertEqual(model, "gpt-6.2-sol")
         with source(BARE, dict(matrix(), bogus=1)):  # invalid with no legacy section: no route, so no rank
-            fields, _ = ledger.resolver_fields(start_args(shape="fix"), "implement", "codex")
+            fields, _ = resolver_fields(start_args(shape="fix"), "implement", "codex")
         self.assertEqual(fields["row_rank"], 0)
 
     def test_one_changed_cell_moves_the_recorded_rank(self):
         data = matrix()
         data["rows"]["implement.fix"]["1-4"].reverse()
         with source(BARE, data):
-            fields, _ = ledger.resolver_fields(start_args(shape="fix"), "implement", "codex")
+            fields, _ = resolver_fields(start_args(shape="fix"), "implement", "codex")
         self.assertEqual(fields["row_rank"], 1)
 
     def test_an_ineligible_candidate_ranks_zero(self):
         data = matrix()
         data["rows"]["implement.fix"]["1-4"].insert(0, C("claude", "claude-fable-5-2", "medium"))  # below its floor
         with source(BARE, data):
-            fields, _ = ledger.resolver_fields(start_args(model="claude-fable-5-2", shape="fix"), "implement",
+            fields, _ = resolver_fields(start_args(model="claude-fable-5-2", shape="fix"), "implement",
                                                "claude")
         self.assertEqual(fields["row_rank"], 0)
 
@@ -141,17 +147,17 @@ class StartRank(unittest.TestCase):
         key = "gw-claudegw-" + hashlib.sha256(GATEWAY_ID.encode()).hexdigest()[:12]
         for model in (GATEWAY_ID, "claude-opus-5-5"):  # a catalog id served by a gateway is still opaque
             with self.subTest(model=model), source(BARE, with_gateway()):
-                fields, stored = ledger.resolver_fields(start_args(model=model, shape="fix"), "implement",
+                fields, stored = resolver_fields(start_args(model=model, shape="fix"), "implement",
                                                         "claudegw")
             self.assertEqual(stored, "gw-claudegw-" + hashlib.sha256(model.encode()).hexdigest()[:12])
             self.assertTrue(ledger.EVIDENCE_ID.fullmatch(stored))
             self.assertEqual((fields["family"], fields["gateway"]), ("unknown", True))
         self.assertTrue(key.startswith("gw-claudegw-"))
         with source(BARE, with_gateway()):
-            fields, _ = ledger.resolver_fields(start_args(model=GATEWAY_ID, shape="fix"), "implement", "claudegw")
+            fields, _ = resolver_fields(start_args(model=GATEWAY_ID, shape="fix"), "implement", "claudegw")
         self.assertEqual(fields["row_rank"], 1)
         with source(LEGACY, None), self.assertRaises(SystemExit):  # a slash is no model id off a gateway
-            ledger.resolver_fields(start_args(model=GATEWAY_ID), "implement", "claude")
+            resolver_fields(start_args(model=GATEWAY_ID), "implement", "claude")
 
 
 class FinishEvidence(unittest.TestCase):
@@ -254,14 +260,17 @@ class LedgerCli(unittest.TestCase):
         return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, env=env,
                               check=True).stdout.strip()
 
-    def repo(self, commits):
+    def repo(self, commits, trailers=()):
         # The git metadata reader refuses a symlink in the path (macOS `/var` and `/tmp` are links): use the real path.
+        # `trailers[n - 1]` is commit n's co-author (the first commit is the base and needs none).
         repo = Path(self.dir.name).resolve() / "repo"
         repo.mkdir()
         self.git(repo, "init", "-q")
         heads = []
         for n in range(commits):
-            self.git(repo, "commit", "-q", "--allow-empty", "-m", f"c{n}")
+            trailer = trailers[n - 1] if 0 < n <= len(trailers) else None
+            message = f"c{n}" + (f"\n\nCo-Authored-By: {trailer} <noreply@example.com>" if trailer else "")
+            self.git(repo, "commit", "-q", "--allow-empty", "-m", message)
             heads.append(self.git(repo, "rev-parse", "HEAD"))
         return repo, heads
 
@@ -270,7 +279,7 @@ class LedgerCli(unittest.TestCase):
                 "rework_rounds": 0, "head": head, **extra}
 
     def test_authors_reads_bindings_only(self):
-        repo, (base, one, two, three) = self.repo(4)
+        repo, (base, one, two, three) = self.repo(4, ("Claude Opus 5.5", "Codex", "Claude Sonnet 5.5"))
         self.write({"event": "bind", "ts": "2026-12-08T01:00:00+00:00", "head": one, "agent": "claude-session",
                     "model": "claude-opus-5-5"},
                    self.start("d-cx", agent="codex", model="gpt-6.2-sol"),
@@ -305,10 +314,26 @@ class LedgerCli(unittest.TestCase):
                    self.finish("d-cx", three, agent="codex"))
         bound, _ = review_route.bindings(review_route.ledger_records(self.path.read_text()))
         self.assertEqual(bound[two], {("claude", "claude-opus-5-5")})  # the substituted model, not the requested
-        self.assertEqual(bound[three], {("codex", None)})  # no observed model: not recorded
+        # No observed model: an author model not recorded, which no other binding of the head completes.
+        self.assertEqual(bound[three], {("codex", review_route.UNRECORDED)})
+
+    def test_an_unknown_dispatch_keeps_its_head_incomplete(self):
+        """Security B1 of round 2: a ranked binding of the same head never completes an implementation dispatch with
+        unknown evidence, in `author_evidence` and in `ledger.py authors` alike."""
+        import review_route
+        repo, (base, one) = self.repo(2, ("Claude Haiku 5.5",))
+        self.write({"event": "bind", "ts": "2026-12-08T01:00:00+00:00", "head": one, "agent": "claude-session",
+                    "model": "claude-haiku-5-5"},
+                   self.start("d-cl", agent="claude", model="claude-haiku-5-5"),
+                   self.finish("d-cl", one, agent="claude"))
+        families, ranks = review_route.author_evidence(repo, self.path.read_text(), base=base, head=one, carried=())
+        self.assertEqual((families, ranks), (("claude",), {"claude": (1, False)}))
+        self.assertFalse(dm.higher_model("claude", "claude-opus-5-5", ranks))
+        out = self.run_ledger("authors", f"{base}..{one}", "--checkout", str(repo)).stdout.strip()
+        self.assertEqual(out, "claude=unknown")
 
     def test_authors_unknown_evidence_family_and_refusals(self):
-        repo, (base, one, two) = self.repo(3)
+        repo, (base, one, two) = self.repo(3, ("Antigravity", "Claude Opus 5.5"))
         self.write(self.start("d-ag", agent="antigravity", model="claude-opus-5-5"),
                    self.finish("d-ag", one, agent="antigravity"),  # written before part E8: no observed model
                    self.start("d-sub", agent="subagent", model="claude-opus-5-5"),
@@ -317,11 +342,11 @@ class LedgerCli(unittest.TestCase):
         self.assertEqual(out, "claude=unknown,antigravity=unknown")
         empty = self.run_ledger("authors", f"{two}..{two}", "--checkout", str(repo), check=False)
         self.assertEqual(empty.returncode, 1)
-        self.assertIn("no binding in the range", empty.stderr)
+        self.assertIn("empty review range", empty.stderr)
         self.assertEqual(self.run_ledger("authors", base, "--checkout", str(repo), check=False).returncode, 1)
         self.write({"event": "bind", "ts": "not a time", "head": one, "agent": "codex"})
         doubtful = self.run_ledger("authors", f"{base}..{two}", "--checkout", str(repo), check=False)
-        self.assertIn("malformed binding", doubtful.stderr)
+        self.assertIn("unverified ledger author", doubtful.stderr)
 
 
 class CatalogReaders(unittest.TestCase):
@@ -359,7 +384,7 @@ class MergeEvidence(unittest.TestCase):
         import review_route
         records = review_records(self.HEAD, *dispatches)
         text = "\n".join(json.dumps(r) for r in records) + "\n"
-        reviews = mc.evidence_reviews(review_route.posted_reviews(self.HEAD, text), records)
+        reviews = review_route.posted_reviews(self.HEAD, text)
         return {"authors": authors, "posted": {f for _, f in reviews if f != "unknown"}, "reviews": reviews}
 
     def evaluate(self, families, second):
@@ -470,9 +495,29 @@ class MergeEvidence(unittest.TestCase):
         text = "\n".join(json.dumps(r) for r in review_records(self.HEAD, ("d-cl", start, finish, 1))) + "\n"
         self.assertEqual(review_route.posted_reviewers(self.HEAD, text), set())
 
-    def test_evidence_reviews_refuses_a_dispatch_it_cannot_find(self):
-        with self.assertRaises(ValueError):
-            mc.evidence_reviews({(1, "codex"): ("gpt-6.2-sol", "d-gone")}, [])
+    def test_an_inconsistent_start_identity_earns_nothing(self):
+        """Security B2 of round 2: the single-family exception needs the start's agent, install and quota to agree."""
+        for start in ({"agent": "antigravity", "install": "claudealt", "model": "claude-opus-5-5"},
+                      {"agent": "claude", "install": "codexalt", "model": "gpt-6.2-sol"},
+                      {"agent": "claude", "install": "claudealt", "quota": "antigravity", "model": "claude-opus-5-5"}):
+            with self.subTest(start=start):
+                families = self.families(("codex",), ("d-x", start, {}, 1), self.codex())
+                self.assertEqual({f for (c, f) in families["reviews"] if c == 1}, {"unknown"})
+                for second in ("Reviewer: claude", "Reviewer: codex", "Reviewer: antigravity"):
+                    self.assertTrue(self.line(families, second).startswith("BLOCK"))
+
+    def test_an_uncatalogued_observation_earns_no_family_or_rank(self):
+        """Security B2 of round 2: an id that only fits a family's id grammar is no evidence."""
+        import review_route
+        start = {"agent": "claude", "model": "claude-opus-5-5"}
+        for actual in ("claude-mythos-9-9", "claude-opus-7"):
+            with self.subTest(actual=actual):
+                self.assertIsNotNone(dm.model_rank("claude", actual))  # the grammar alone would rank it
+                self.assertEqual(review_route.dispatch_evidence(start, {"actual_model": actual}), ("unknown", None))
+                families = self.families(("claude",), ("d-x", start, {"actual_model": actual}, 1), self.codex())
+                families["ranks"] = {"claude": (0, False)}
+                for second in ("Reviewer: claude", f"Reviewer: claude model={actual}"):
+                    self.assertTrue(self.line(families, second).startswith("BLOCK"))
 
 
 class OutFamilies(unittest.TestCase):

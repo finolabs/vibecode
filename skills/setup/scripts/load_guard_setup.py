@@ -53,32 +53,27 @@ def host_change(raw, on):
     return result, delta
 
 
-def configure(on, dry_run):
-    with ExitStack() as stack:
-        try:
-            folder = stack.enter_context(dr.root_folder(create=on and not dry_run))
-        except FileNotFoundError:
-            if on and not dry_run:
-                raise
-            folder = None
-        if folder is not None and not dry_run:
-            fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        raw, mode = common.read_target(folder, 'host.md') if folder is not None else (None, 0o600)
-        result, delta = host_change(raw or b'', on)
-        if dry_run:
-            print('Preview in canonical host.md under ' + SECTION)
-            print('\n'.join(delta) if delta else 'Change: none')
-            if raw is not None and delta:
-                print('Backup: ' + common.backup_name(folder, 'host.md'))
-        elif delta:
-            if raw is not None:
-                backup = common.backup_name(folder, 'host.md')
-                fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
-                with os.fdopen(fd, 'wb') as stream:
-                    stream.write(raw)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-            common.write_target(folder, 'host.md', result, mode)
+def configure(on, dry_run, token=None):
+    from settings_writer import simple_feature
+
+    def legacy(raw):
+        result, delta = host_change(raw, on)
+        return result, "Preview in canonical host.md under " + SECTION + "\n" + ("\n".join(delta) or "Change: none")
+
+    def preserve(folder, raw):
+        backup = common.backup_name(folder, "host.md")
+        fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+
+    result = simple_feature("heavy_jobs", lambda old: {**old, "load_guard": {**old.get("load_guard", {}),
+                                                                             "enabled": on}},
+                            legacy, dry_run=dry_run, token=token, approvals=["heavy_jobs.load_guard.enabled"],
+                            save_legacy=preserve)
+    if dry_run:
+        print(result)
 
 
 def main():
@@ -86,17 +81,19 @@ def main():
     choice = parser.add_mutually_exclusive_group(required=True)
     choice.add_argument('--on', action='store_true')
     choice.add_argument('--remove', action='store_true')
+    parser.add_argument('--token')
     confirmation = parser.add_mutually_exclusive_group(required=True)
     confirmation.add_argument('--dry-run', action='store_true')
     confirmation.add_argument('--yes', action='store_true')
     try:
         args = parser.parse_args()
-        configure(args.on, args.dry_run)
+        configure(args.on, args.dry_run, args.token)
         if args.yes:
             print('Load guard on.' if args.on else 'Load guard preference removed.')
         return 0
-    except (OSError, ValueError, common.Refusal):
-        print('Load guard setup refused.', file=sys.stderr)
+    except (OSError, ValueError, common.Refusal) as error:
+        from settings_writer import diagnostic
+        print(diagnostic(error) or 'Load guard setup refused.', file=sys.stderr)
         return 1
 
 

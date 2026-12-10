@@ -1,4 +1,4 @@
-"""Navigator boundaries, including real Git config execution and temporary ledger roots."""
+"""Goal-check (`/advisor goal`) boundaries, including real Git config execution and temporary ledger roots."""
 import contextlib
 import copy
 import importlib.util
@@ -17,7 +17,7 @@ from unittest import mock
 from tests.data_root_fixture import account
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location('nav_state', ROOT / 'scripts/nav_state.py')
+SPEC = importlib.util.spec_from_file_location('nav_state', ROOT / 'skills/advisor/scripts/nav_state.py')
 ns = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(ns)
 
@@ -221,16 +221,27 @@ class NavStateTest(unittest.TestCase):
         self.assertLessEqual(len(ns.parse_criteria_from_markdown('## Work tracking\nOutcome: ' + 'word ' * 100)[0]['criterion']), 300)
         self.assertNotIn('\u202e', ns.sanitize_text('safe\u202etext'))
 
-    def test_navigator_sources_have_no_personal_path_or_email_literals(self):
+    def test_goal_sources_have_no_personal_path_or_email_literals(self):
         pattern = re.compile(r'/Users/[A-Za-z]|/home/[a-z][a-z0-9_-]*/|'
                              r'C:\\Users\\[A-Za-z]|'
                              r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}')
         for value in ('/Us' + 'ers/fio/file', '/ho' + 'me/user/file',
                       'C:' + '\\Users\\fio\\file', 'fixture' + '@example.com'):
             self.assertIsNotNone(pattern.search(value))
-        for name in ('scripts/nav_state.py', 'tests/test_nav_state.py'):
+        for name in ('skills/advisor/scripts/nav_state.py', 'tests/test_nav_state.py'):
             with self.subTest(name=name):
                 self.assertIsNone(pattern.search((ROOT / name).read_text()))
+
+    def test_advisor_scripts_import_alone_in_an_isolated_interpreter(self):
+        # The advisor folder installs on its own, so its helpers import only files shipped beside them.
+        alone = self.base / 'advisor-alone'
+        shutil.copytree(ROOT / 'skills/advisor/scripts', alone)
+        code = 'import sys; sys.path.insert(0, sys.argv[1]); import nav_state, judge, data_root, assignments'
+        result = subprocess.run([sys.executable, '-I', '-c', code, str(alone)], cwd=self.base,
+                                env={'HOME': str(self.home), 'PATH': '/usr/bin:/bin'},
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, '')
 
     def test_unicode_controls_and_variation_selectors_are_removed_and_refused(self):
         # Include all C categories, both variation-selector ranges and line separators.
@@ -308,7 +319,7 @@ class NavStateTest(unittest.TestCase):
                     contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 self.assertEqual(ns.main(args), 2)
             self.assertEqual(out.getvalue(), '')
-            self.assertIn('Navigator state refused:', err.getvalue())
+            self.assertIn('Goal state refused:', err.getvalue())
         ledger = self.data / 'ledger.jsonl'
         valid = json.dumps({'event': 'start', 'id': 'run-1',
                             'project': 'demo', 'ts': '2026-11-07'})
@@ -318,10 +329,10 @@ class NavStateTest(unittest.TestCase):
 
     def test_long_words_and_identifiers_preserve_criterion_wording(self):
         for token in ('pneumonoultramicroscopicsilicovolcanoconiosis',
-                      'NavigatorAcceptanceCriterionPreservesOriginalWording',
-                      'navigator-acceptance-criterion-preserves-original-wording',
-                      'navigator_acceptance_criterion_preserves_original_wording',
-                      'NavigatorAcceptanceCriterionPreservesOriginalWording123'):
+                      'CourseAcceptanceCriterionPreservesOriginalWording',
+                      'course-acceptance-criterion-preserves-original-wording',
+                      'course_acceptance_criterion_preserves_original_wording',
+                      'CourseAcceptanceCriterionPreservesOriginalWording123'):
             with self.subTest(token=token):
                 wording = 'Verify ' + token + ' remains readable'
                 criteria = ns.parse_criteria_from_markdown('## Goal and acceptance\n- AC1: ' + wording)
@@ -382,21 +393,18 @@ class NavStateTest(unittest.TestCase):
             with self.subTest(bad=bad):
                 code, out, err = self.cli('check-report', '--collected', str(path), payload=bad)
                 self.assertEqual((code, out), (2, ''))
-                self.assertIn('Navigator state refused:', err)
+                self.assertIn('Goal state refused:', err)
 
-    def test_agent_frontmatter_has_structural_host_restrictions(self):
-        text = (ROOT / 'agents/navigator.md').read_text()
-        self.assertTrue(text.startswith('---\n'))
-        front, body = text[4:].split('\n---\n', 1)
-        fields = dict(line.split(': ', 1) for line in front.splitlines())
-        self.assertEqual(set(fields), {'name', 'description', 'model', 'effort', 'disallowedTools'})
-        self.assertEqual(fields['name'], 'navigator')
-        self.assertEqual(fields['model'], 'inherit')
-        self.assertEqual(fields['effort'], 'medium')
-        self.assertEqual([s.strip() for s in fields['disallowedTools'].strip('[]').split(',')],
-                         ['Write', 'Edit', 'NotebookEdit'])
+    def test_goal_reference_carries_the_procedure(self):
+        # The navigator agent was retired in 0.4.0; its procedure is the advisor's goal mode.
+        self.assertFalse((ROOT / 'agents/navigator.md').exists())
+        body = (ROOT / 'skills/advisor/references/goal.md').read_text()
         headings = {line[3:] for line in body.splitlines() if line.startswith('## ')}
         self.assertTrue({'Inputs', 'Steps', 'Output'} <= headings)
+        for step in ('nav_state.py collect', 'nav_state.py validate-payload', 'judge.py ask', '--site goal',
+                     'nav_state.py check-report', 'proportion'):
+            self.assertIn(step, body)
+        self.assertNotIn('verification package', body)
 
 
 if __name__ == '__main__':

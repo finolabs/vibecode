@@ -51,6 +51,19 @@ class SetupFeaturesTest(unittest.TestCase):
                 code = exc.code
         return code, out.getvalue(), err.getvalue()
 
+    def save(self, action, feature):
+        code, preview, err = self.run_cli(action, feature, "--dry-run")
+        self.assertEqual(code, 0, err)
+        token = preview.split("Token: ")[1].strip()
+        return self.run_cli(action, feature, "--yes", "--token", token)
+
+    def test_declined_features_from_settings(self):
+        from tests.settings_e2a_fixture import stored_settings
+        self.host.parent.mkdir(parents=True)
+        self.host.write_text("## Setup features\n- roles: declined\n")
+        with stored_settings(self.host.parent, setup_features={"declined": ["quota", "afk"]}):
+            self.assertEqual(sf.declined(), ["quota", "afk"])
+
     def test_decline_needs_a_confirmation_and_records_only_its_section(self):
         self.host.parent.mkdir(parents=True)
         self.host.write_text("## Routing\non\n")
@@ -59,29 +72,30 @@ class SetupFeaturesTest(unittest.TestCase):
         code, out, _ = self.run_cli("decline", "quota", "--dry-run")
         self.assertEqual(code, 0)
         self.assertIn("- quota: declined", out)
-        self.assertEqual(self.run_cli("decline", "quota", "--yes")[0], 0)
-        self.assertEqual(self.run_cli("decline", "metrics", "--yes")[0], 0)
+        self.assertEqual(self.run_cli("decline", "quota", "--yes")[0], 1)
+        self.assertEqual(self.save("decline", "quota")[0], 0)
+        self.assertEqual(self.save("decline", "metrics")[0], 0)
         self.assertEqual(self.host.read_text(), "## Routing\non\n\n## Setup features\n\n- quota: declined\n- metrics: declined\n\n")
         self.assertEqual(self.run_cli("show")[1].strip(), "declined: quota, metrics")
 
     def test_clear_removes_one_feature_then_the_section(self):
-        self.run_cli("decline", "roles", "--yes")
-        self.run_cli("decline", "project", "--yes")
-        self.assertEqual(self.run_cli("clear", "roles", "--yes")[0], 0)
+        self.save("decline", "roles")
+        self.save("decline", "project")
+        self.assertEqual(self.save("clear", "roles")[0], 0)
         self.assertEqual(self.run_cli("show")[1].strip(), "declined: project")
-        self.run_cli("clear", "project", "--yes")
+        self.save("clear", "project")
         self.assertNotIn("Setup features", self.host.read_text())
         self.assertEqual(self.run_cli("show")[1].strip(), "declined: none")
 
     def test_companions_decline_is_distinct_and_closed(self):
         self.assertEqual(set(sf.FEATURES),
                          {"delegation", "roles", "quota", "afk", "metrics", "compaction", "companions", "project",
-                          "checks", "auto-merge"})
-        self.assertEqual(self.run_cli("decline", "companions", "--yes")[0], 0)
+                          "verify", "auto-merge"})
+        self.assertEqual(self.save("decline", "companions")[0], 0)
         self.assertEqual(self.run_cli("show")[1].strip(), "declined: companions")
         self.assertEqual(self.host.read_text(), "## Setup features\n\n- companions: declined\n\n")
         self.assertFalse((self.home / ".finolabs/vibecode/state/consent.json").exists())
-        self.assertEqual(self.run_cli("clear", "companions", "--yes")[0], 0)
+        self.assertEqual(self.save("clear", "companions")[0], 0)
         self.assertEqual(self.run_cli("show")[1].strip(), "declined: none")
 
     def test_unknown_feature_is_refused(self):
@@ -91,12 +105,23 @@ class SetupFeaturesTest(unittest.TestCase):
                 self.assertIsNone(sf.parse("## Setup features\n- " + name + ": declined\n"))
         self.assertFalse(self.host.exists())
 
+    def test_legacy_checks_is_read_as_verify_and_rewritten_canonically(self):
+        # `checks` was renamed `verify` in 0.4.0: a stored line reads as verify; the CLI takes only the new name.
+        self.host.parent.mkdir(parents=True)
+        self.host.write_text("## Setup features\n- checks: declined\n\n")
+        self.assertEqual(sf.declined(), ["verify"])
+        self.assertEqual(self.run_cli("decline", "quota", "--yes")[0], 0)
+        saved = self.host.read_text()
+        self.assertIn("- verify: declined", saved)
+        self.assertNotIn("checks", saved)
+        self.assertEqual(self.run_cli("decline", "checks", "--yes")[0], 2)
+
     def test_legacy_review_tools_is_read_as_companions_and_rewritten_canonically(self):
         self.host.parent.mkdir(parents=True)
         self.host.write_text("## Routing\non\n\n## Setup features\n- review-tools: declined\n- quota: declined\n\n## Other\nkeep\n")
         self.assertEqual(sf.declined(), ["companions", "quota"])
         self.assertEqual(self.run_cli("show")[1].strip(), "declined: companions, quota")
-        self.assertEqual(self.run_cli("decline", "metrics", "--yes")[0], 0)
+        self.assertEqual(self.save("decline", "metrics")[0], 0)
         saved = self.host.read_text()
         self.assertIn("- companions: declined", saved)
         self.assertIn("- quota: declined", saved)
@@ -104,7 +129,7 @@ class SetupFeaturesTest(unittest.TestCase):
         self.assertNotIn("review-tools", saved)
         self.assertTrue(saved.startswith("## Routing\non\n\n"))
         self.assertTrue(saved.endswith("## Other\nkeep\n"))
-        self.assertEqual(self.run_cli("clear", "companions", "--yes")[0], 0)
+        self.assertEqual(self.save("clear", "companions")[0], 0)
         self.assertNotIn("companions", self.host.read_text())
         self.assertEqual(self.run_cli("decline", "review-tools", "--yes")[0], 2)
 
@@ -147,7 +172,7 @@ class SetupFeaturesTest(unittest.TestCase):
                     self.assertEqual(self.host.read_text(), original)
 
     def test_declined_is_not_a_consent_for_anything(self):
-        self.run_cli("decline", "metrics", "--yes")
+        self.save("decline", "metrics")
         self.assertFalse((self.home / ".finolabs/vibecode/state/consent.json").exists())
 
 

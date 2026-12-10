@@ -8,6 +8,8 @@ The original design below records the 0.1.6 implementation and owner decisions. 
 
 For storage, `data_root.py` resolves canonical consent from the account home and optional relocation pointer. Environment overrides select only the compatibility event/dashboard folder; they cannot redirect consent or other trusted state. See [PRIVACY.md](../../PRIVACY.md#what-the-plugin-stores-on-your-machine) for current retained fields and purge boundaries. Review events parsed from command text are best effort: guarded `post_review.py` posting does not itself emit a review receipt, so a successful post need not appear in the review metrics. Neither a dashboard count nor its absence proves review approval.
 
+`<data root>/state/event-drain.jsonl` is local operational state, not a metrics event file. It does not use metrics consent, and metrics retention and purge do not manage it. Delete the file to remove its retained shadow verdicts. See [Event drain](../../PRIVACY.md#event-drain).
+
 ## Goal
 
 Show each user whether `finolabs-vibecode` earns its cost on their own machine: did their agents follow the practice, what did loading it cost, and what did delegation and review produce. Today the only evidence is the delegate ledger; everything else has to be reconstructed from host transcripts.
@@ -58,7 +60,7 @@ Common fields: `ts` (UTC, ISO 8601), `sid` (the host's session id; the fixed `cl
 | --- | --- | --- |
 | `session_start` | `host`, `dispatch` (value of `FNL_DISPATCH_ID` or null), `source` (`startup`, `resume`, `clear`, `compact`) | hook on `SessionStart` |
 | `skill` | `name` (only one of this plugin's skill names, a closed list in `fnl_metrics.py`; an older `fnl-` alias name is recorded as the skill's current name) | hook after the `Skill` tool; on Claude Code also the `UserPromptSubmit` hook when the prompt starts with a typed `/name`, `/finolabs-vibecode:name` or an older `/fnl-name` or `/plugin:fnl-name`, followed by whitespace or the end (the prompt is read in memory for that name only and discarded) |
-| `agent` | `name` (one of the closed set `reviewer`, `security-reviewer`, `navigator`, taken only from `finolabs-vibecode:<name>` or a bare older `fnl-<name>`; another plugin's agent and a bare common name are not recorded; an older `fnl-` name, called or in a line stored before 0.3.2, counts as the new one) | hook after the `Agent` tool |
+| `agent` | `name` (one of the closed set `reviewer`, `security-reviewer`, taken only from `finolabs-vibecode:<name>` or a bare older `fnl-<name>`; another plugin's agent and a bare common name are not recorded; an older `fnl-` name, called or in a line stored before 0.3.2, counts as the new one) | hook after the `Agent` tool |
 | `first_edit` | none; written once per session | hook after `Edit` or `Write`, guarded by a marker file per session |
 | `commit` | none | hook after `Bash`, only when the command contains `git commit` |
 | `review` | `kind` (`code` or `security`), `verdict` (`APPROVE` or `REWORK`), `pr` (number) | hook after `Bash`, only when the command posts a comment (`gh pr comment`) whose body (a file, `--body`, or a heredoc on stdin) starts with a `fnl-review` marker line |

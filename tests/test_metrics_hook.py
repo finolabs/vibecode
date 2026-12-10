@@ -83,8 +83,8 @@ class HookTest(unittest.TestCase):
         for other in ("other-plugin:reviewer", "other-plugin:fnl-reviewer", "reviewer", "navigator"):
             self.post("Agent", {"subagent_type": other})
         got = [(e["event"], e["name"]) for e in self.events()]
-        self.assertEqual(got, [("skill", "coding-router"), ("agent", "reviewer"), ("agent", "security-reviewer"),
-                               ("agent", "navigator")])
+        # The navigator agent was retired in 0.4.0, so its older name records nothing.
+        self.assertEqual(got, [("skill", "coding-router"), ("agent", "reviewer"), ("agent", "security-reviewer")])
 
     def test_only_the_first_edit_of_a_session_is_recorded(self):
         self.consent()
@@ -713,7 +713,7 @@ class HookTest(unittest.TestCase):
         self.post("Skill", {"skill": "versioning"})
         self.post("Skill", {"skill": "other-plugin:setup"})
         got = [e["name"] for e in self.events()]
-        self.assertEqual(got, ["setup", "checks", "delegate", "setup", "help", "review-gate", "handoff", "versioning"])
+        self.assertEqual(got, ["setup", "verify", "delegate", "setup", "help", "review-gate", "handoff", "versioning"])
 
     def test_a_retired_skill_name_typed_or_called_is_not_recorded(self):
         self.consent()
