@@ -5,8 +5,9 @@ Brief: {"scope": ["relative/file"], "tests": [["executable", "arg"]],
 "criteria": [{"id": "C1", "question": "English statement"}]}.
 For document comparisons replace question with documents: two objects containing
 path and question; compare their independently judged answers in code.
-A passing heavy_run.py test receipt of the dispatch that covers every brief test at the same clean head stands in for
-the rerun (docs/specs/worker-mode.md); otherwise the tests run as listed.
+A heavy_run.py test receipt of the dispatch stands in for the rerun only when every brief test is exactly
+`python3 -m unittest <module>...` and its latest run passed in full at the same clean head and checkout
+(docs/specs/worker-mode.md); otherwise the tests run as listed.
 """
 import argparse
 import fnmatch
