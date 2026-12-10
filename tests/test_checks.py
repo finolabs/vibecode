@@ -704,6 +704,55 @@ class ChecksRunTest(unittest.TestCase):
         done = self.accept(ident, self.repo)
         self.assertEqual(done.returncode, 0, done.stderr)
 
+    def read_only(self, folder):
+        """A private folder this run cannot write, as the shared sandbox leaves every folder but its own grants."""
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        folder.chmod(0o500)
+        self.addCleanup(folder.chmod, 0o700)
+
+    def test_a_sandboxed_dispatch_run_with_the_mode_off_reaches_its_checks_and_writes_its_own_receipt(self):
+        # Inside the shared sandbox only the dispatch's own receipt file is writable: neither the local receipts
+        # folder (the full-run lock) nor the verification folder, where the wrapper made that file before launch.
+        self.store(('a', self.mark('a')), ('b', self.mark('b')))
+        ident = self.dispatch(self.repo)
+        self.read_only(self.lock_path().parent)
+        own = self.verification(ident)
+        own.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(own, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.write(fd, b'{"stale": true}')
+        os.close(fd)
+        self.read_only(own.parent)
+        code, out, err = self.run_cli(self.module(), 'run', '--dispatch', ident)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.marked(), ['a', 'b'])
+        self.assertIn('verification receipt written for ' + ident, out)
+        self.assertEqual(json.loads(own.read_text())['tests'], 'passed')
+        self.assertEqual(sorted(item.name for item in own.parent.iterdir()), [own.name])
+        self.assertFalse(self.lock_path().exists())
+        done = self.accept(ident, self.repo)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        # A failed run there empties the receipt in place, which reads as none.
+        self.store(('a', self.mark('a', 1)))
+        code, out, _ = self.run_cli(self.module(), 'run', '--dispatch', ident)
+        self.assertEqual(code, 1)
+        self.assertEqual(own.read_bytes(), b'')
+        self.assertIn('no verification receipt: a check failed', out)
+
+    def test_with_the_mode_on_a_dispatch_run_still_takes_the_lock(self):
+        self.store(('a', self.mark('a')), receipt=True)
+        ident = self.dispatch(self.repo)
+        self.read_only(self.lock_path().parent)
+        code, _, err = self.run_cli(self.module(), 'run', '--dispatch', ident)
+        self.assertEqual(code, 2)
+        self.assertIn('the full-run lock could not be opened; nothing was run', err)
+        self.assertEqual(self.marked(), [])
+        self.lock_path().parent.chmod(0o700)
+        import fcntl
+        with open(self.lock_path(), 'a') as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(self.run_cli(self.module(), 'run', '--dispatch', ident)[:3:2], (2, self.BUSY))
+        self.assertEqual(self.marked(), [])
+
     def test_a_dispatch_run_in_a_linked_worktree_binds_that_checkout(self):
         self.store(('a', self.mark('a')))
         tree = self.repo.parent / 'task-tree'

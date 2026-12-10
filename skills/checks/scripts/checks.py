@@ -15,12 +15,14 @@ form and queues for the machine-wide lock; a wait that ends at the cap names the
 `python -m unittest discover -s tests` check keeps its discovery and gets one `--pattern <file>` run per module
 `select_tests.py` names, only when the tests folder is flat (see `layout_covered`); every other check, unittest form
 and layout runs whole.
-A run of the whole list first removes any earlier receipt for its head, so the latest full run of that head decides; when
-the repository's local-receipt mode is on, a passing run of the whole list on a clean tree whose head did not
-move writes a receipt (repository code, head, list digest) in the private state folder. One whole-list run per
+When the repository's local-receipt mode is on, a run of the whole list first removes any earlier receipt for its
+head, so the latest full run of that head decides, and a passing run of the whole list on a clean tree whose head did
+not move writes a receipt (repository code, head, list digest) in the private state folder. One such run per
 repository at a time: it holds a private lock file beside the receipt from before the removal until the receipt is
-written or declined, and a second one refuses. `--changed` neither writes nor removes a receipt and takes no lock.
-`--dispatch <id>` (never with `--changed`, whatever the local-receipt mode) first removes that dispatch's earlier
+written or declined, and a second one refuses. With the mode off a run neither writes nor removes a local receipt and
+takes no lock, so a run inside the shared sandbox, which cannot write that folder, still reaches its checks.
+`--changed` neither writes nor removes a receipt and takes no lock.
+`--dispatch <id>` (never with `--changed`, whatever the local-receipt mode) first retires that dispatch's earlier
 verification receipt, then, when the whole list passed on a clean tree whose head and list did not move, writes the
 record.py verification receipt for this checkout and head that `ledger.py finish --outcome accepted` requires.
 It edits no file of the
@@ -202,13 +204,17 @@ def narrow(checks, base, root):
 
 
 def remove_verification(dispatch):
-    """Remove the dispatch's verification receipt, if any, in one unlink; a missing receipt is fine."""
+    """Retire the dispatch's verification receipt, if any: one unlink, or, where the folder is read-only (inside the
+    shared sandbox), the run's own receipt emptied in place, which reads as no receipt. A missing receipt is fine."""
     import data_root as dr
+    import record
     with dr.data_folder(VERIFICATION, create=True, private=True) as folder:
         try:
             os.unlink(dispatch + '.json', dir_fd=folder)
         except FileNotFoundError:
             pass
+        except PermissionError:
+            record.write_own_file(folder, dispatch + '.json', b'')
 
 
 def write_verification(dispatch, start_head, root):
@@ -234,29 +240,32 @@ def run(changed, base, dispatch=None):
         print(f'Repository {code}: no checks ({reason}); nothing was run. Set them with /setup checks.',
               file=sys.stderr)
         return 3 if reason in ('invalid', 'unreadable') else 2
-    if changed:
-        return run_list(root, code, checks, changed, base)
+    mode = cl.receipt_mode(code, root=root)
+    if changed or not mode:
+        # No local receipt is written or removed, so nothing needs the lock (inside the shared sandbox its folder is
+        # not writable, and a dispatch run there writes only its own verification receipt).
+        return run_list(root, code, checks, changed, base, None if changed else dispatch, mode=mode)
     # One full run per repository at a time, separate from (and never inside) the heavy-job lock: taken before the
     # old receipt is removed and the first heavy_run launch, released after the new receipt is written or declined.
     lock = full_run_lock(code)
     try:
-        return run_list(root, code, checks, changed, base, dispatch)
+        return run_list(root, code, checks, changed, base, dispatch, mode=mode)
     finally:
         os.close(lock)
 
 
-def run_list(root, code, checks, changed, base, dispatch=None):
+def run_list(root, code, checks, changed, base, dispatch=None, *, mode):
+    """Run the plan; `mode` is the local-receipt mode `run` read when it decided whether to take the lock."""
     digest = cl.list_digest(checks)
-    mode = cl.receipt_mode(code, root=root)
     start_head = head(root) if not changed else None
     start_clean = (mode or dispatch) and not changed and clean(root)
     if changed:
         plan, skipped = narrow(checks, base, root)
     else:
         plan, skipped = list(checks), []
-        # A failed rerun invalidates the receipt for its starting head only.
+        # A failed rerun invalidates the receipt for its starting head only; with the mode off none is touched.
         try:
-            if start_head is not None:
+            if mode and start_head is not None:
                 cl.remove_receipt(code, start_head)
         except (OSError, ValueError):
             raise Refused('the earlier local receipt could not be removed; nothing was run') from None
