@@ -101,6 +101,21 @@ class UpgradeStateTest(unittest.TestCase):
         self.assertEqual(self.state('afk-section', '## Routing\non\n'), us.NOT_APPLICABLE)
         self.assertEqual(self.state('afk-section', '## afk\n- Merge: no\n```\n## Autopilot\n```\n'), us.DONE)
 
+    def test_afk_upgrade_steps_keep_their_answers_in_settings_state(self):
+        import settings
+
+        self.host.write_text('## afk\n- Excerpts leave the machine: no\n')
+        steps = ('afk', 'afk-decisions', 'afk-section')
+        legacy = tuple(self.state(step) for step in steps)
+        self.assertEqual(legacy, (us.DONE,) * 3)
+        stored, text = settings.build_conversion(self.host.read_bytes(), settings.datetime.date(2026, 12, 8))
+        self.host.write_bytes(text)
+        path = self.host.parent / 'settings.json'
+        path.write_bytes(stored)
+        path.chmod(0o600)
+        with mock.patch.object(settings, '_TEST_JSON_PATH', True):
+            self.assertEqual(tuple(self.state(step) for step in steps), legacy)
+
     def test_several_states_combine(self):
         self.host.write_text('## Project settings\n')
         self.assertEqual(us.main(['no-project-settings', 'no-global-lines']), us.OPEN)

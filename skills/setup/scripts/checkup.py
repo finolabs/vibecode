@@ -1126,19 +1126,17 @@ def legacy_evidence(status, text):
 def quota_config():
     """(reason, broken) for the recorded quota programs, checked without running any; None when not set up."""
     import quota_probe as qp
+    import settings as machine_settings
     try:
-        text = dr.read_data("host.md", MAX_BYTES).decode("utf-8")
-    except FileNotFoundError:
-        return None
+        snap = machine_settings.load(canonical_only=True)
+        agents = machine_settings.quota_doctor(snap)
     except (OSError, ValueError, UnicodeError):
         return "config: unreadable; run /setup quota again", True
-    values = dict(re.findall(r"^- ([A-Za-z ]+): (.+?)\s*$", qp.section(text), re.M))
-    if values.get("Quota probe") != "on":
+    if agents is None:
         return None
-    agents = [name for name in values.get("Agents", "").split(", ") if name in qp.SOURCES]
     if not agents:
         return "config: no recorded program; run /setup quota again", True
-    entries, rows, changed = qp.canonical_config(), [], False
+    entries, rows, changed = qp.canonical_config(snap=snap), [], False
     for agent in agents:
         problem = None
         change = qp.program_change(entries[agent]) if agent in entries else None
@@ -1166,14 +1164,14 @@ def quota_config():
 def sandbox_evidence():
     """(on or off, its row) for the shared sandbox; path checks only, so `srt` does not run here."""
     import sandbox_policy as sp
-    settings = sp.configuration()
+    import settings as machine_settings
+    snap = machine_settings.load(canonical_only=True)
+    settings = machine_settings.sandbox(snap)
     if settings is None:
-        try:
-            text = dr.read_data("host.md", MAX_BYTES).decode("utf-8")
-        except (OSError, ValueError):
-            text = ""
-        return "off", [item("shared sandbox", "missing", "the Sandbox section is not valid, so delegated runs start "
-                            "without it; /setup delegation")] if not sp.switched_off() and sp.malformed(text) else []
+        if not sp.switched_off() and machine_settings.sandbox_malformed(snap):
+            return "off", [item("shared sandbox", "missing", "the Sandbox section is not valid, so delegated runs "
+                                "start without it; /setup delegation")]
+        return "off", []
     if sys.platform not in sp.PLATFORMS:
         return "on", [item("shared sandbox", "missing", "covered delegated runs are refused on this platform; "
                            "/setup delegation removes the section")]

@@ -1406,9 +1406,9 @@ def _legacy_sandbox(text):
 
 
 
-def _legacy_quota_section(text):
-    """Unique real heading only; examples in fenced blocks cannot opt in."""
-    lines, fence = [], None
+def _legacy_real_lines(text):
+    """The shared quota and upgrade fence rule, including a closer with trailing text."""
+    fence = None
     for line in text.splitlines():
         match = re.match(r"^\s*(`{3,}|~{3,})", line)
         if match:
@@ -1419,8 +1419,12 @@ def _legacy_quota_section(text):
                 fence = None
             continue
         if fence is None:
-            lines.append(line)
-    parts = re.split(r"^## (.+?)\s*$", "\n".join(lines), flags=re.M)
+            yield line
+
+
+def quota_section(text):
+    """Unique real heading only; examples in fenced blocks cannot opt in."""
+    parts = re.split(r"^## (.+?)\s*$", "\n".join(_legacy_real_lines(text)), flags=re.M)
     found = [parts[i + 1] for i in range(1, len(parts), 2) if parts[i] == "Quota probe"]
     if len(found) != 1:
         return ""
@@ -1784,7 +1788,10 @@ def delegate_environment(family, snap=None):
     """Approved names and the legacy Codex home row, as in delegate_env.parse_section."""
     if family not in FAMILIES:
         raise ValueError("refused family")
-    snap = _snap(snap)
+    if snap is None:
+        snap = load(canonical_only=True)
+        if snap.source is None and snap.error is not None and not isinstance(snap.error, FileNotFoundError):
+            raise snap.error
     current, area = _area(snap, "delegate_environment")
     if snap.source is None:
         area = _legacy_delegate_environment(snap.host())
@@ -1800,7 +1807,7 @@ AFK_NOTICE_TEXT = dict(zip(AFK_NOTICES, (STRICT_REMOVED, LIMITS_REMOVED)))
 
 def afk(snap=None):
     """afk.read_settings: the lease's digest input and the notices start prints."""
-    snap = _snap(snap)
+    snap = snap if snap is not None else load(canonical_only=True)
     current, area = _area(snap, "afk")
     defaults = {**AFK_DEFAULTS, AFK_THIRD_PARTY: "guard", AFK_DEFAULT_BRANCH: "guard", AFK_CONSENT: "no"}
     if snap.source is None:
@@ -1816,6 +1823,48 @@ def afk(snap=None):
     return defaults, [AFK_NOTICE_TEXT[word] for word in area.get("notices", [])]
 
 
+def afk_preview(snap):
+    """The setup preview's legacy view is deliberately looser than the lease reader."""
+    if snap.source is None:
+        try:
+            if snap.error is not None:
+                return {}
+            text = snap.host()
+            start, body, end = _legacy_progress_section(text, "afk")
+        except ValueError:
+            return {}
+        if start == body == end:
+            return {}
+        found = dict.fromkeys(AFK_CHOICES, "guard")
+        for line in text[body:end].splitlines():
+            match = re.fullmatch(r"- ([A-Za-z -]+): (.+)", line)
+            if match and match[1] in AFK_CHOICES:
+                found[match[1]] = match[2] if match[2] in AFK_CHOICES[match[1]] else "not set"
+        return found
+    if snap.state("afk") != "settings":
+        return {}
+    values, _ = afk(snap)
+    return {key: values[key] for key in AFK_CHOICES}
+
+
+def afk_upgrade(snap):
+    """(section recorded, excerpt line recorded) for the afk upgrade steps."""
+    if snap.source is not None:
+        state, area = _area(snap, "afk")
+        return state == "settings", area is not None and AFK_KEYS[AFK_CONSENT] in area
+    if snap.error is not None and not isinstance(snap.error, FileNotFoundError):
+        raise snap.error
+    inside, present, excerpts = False, False, False
+    for line in _legacy_real_lines(snap.host()):
+        if line.startswith("## ") and line[3:].strip() == "afk":
+            present = True
+        if re.match(r"^#{1,2} ", line):
+            inside = line.strip() == "## afk"
+        elif inside and line.startswith("- Excerpts leave the machine:"):
+            excerpts = True
+    return present, excerpts
+
+
 def _sandbox_view(area):
     if not area.get("enabled"):
         return None
@@ -1826,15 +1875,31 @@ def _sandbox_view(area):
             "read_denied": list(area.get("extra_read_denied", []))}
 
 
-def sandbox(snap=None):
+def sandbox(snap=None, *, environment=True):
     """sandbox_policy.configuration, with the same runtime off switch."""
-    if os.environ.get("FNL_SHARED_SANDBOX", "").lower() == "off":
+    if environment and os.environ.get("FNL_SHARED_SANDBOX", "").lower() == "off":
         return None
-    snap = _snap(snap)
+    snap = snap if snap is not None else load(canonical_only=True)
     current, area = _area(snap, "sandbox")
     if current == "settings":
         return _sandbox_view(area)
     return _legacy_sandbox(snap.host()) if snap.source is None else None
+
+
+def sandbox_malformed(snap):
+    """Doctor's legacy diagnosis; a converted section is not an input."""
+    if snap.source is not None:
+        return False
+    text = snap.host()
+    try:
+        heading, entries = _legacy_heavy_jobs_section(text, "## Sandbox")
+        states = [line for line in entries.values() if line.startswith("- Shared sandbox:")]
+        off = states == ["- Shared sandbox: off"] and all(
+            map(SANDBOX_ROW.fullmatch, filter(str.strip, entries.values())))
+        present = heading is not None
+    except ValueError:
+        present, off = re.search(r"^## Sandbox\s*$", text, re.M) is not None, False
+    return present and not off and sandbox(snap, environment=False) is None
 
 
 QUOTA_LABEL = re.compile(r"[a-z0-9-]{1,20}")
@@ -1866,10 +1931,10 @@ def _legacy_quota_floors(value, agents, homes):
 def _legacy_quota(text):
     """quota_probe.canonical_config's shared parse, before choosing inventory or executable."""
     guarded = text.translate(str.maketrans({char: "\0" for char in "\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"}))
-    if "\0" in _legacy_quota_section(guarded):
+    if "\0" in quota_section(guarded):
         raise ValueError("line break in quota config")
     values, installs = {}, {kind: {} for kind in QUOTA_INSTALL}
-    for line in _legacy_quota_section(text).splitlines():
+    for line in quota_section(text).splitlines():
         if not line.strip():
             continue
         match = re.fullmatch(r"- ([A-Za-z ]+): (.+)", line)
@@ -1936,7 +2001,7 @@ def _quota_view(area, inventory):
 
 def quota_probe(snap=None, *, inventory=False, strict=False):
     """quota_probe.canonical_config: the inventory, executable and strict views."""
-    snap = _snap(snap)
+    snap = snap if snap is not None else load(canonical_only=True)
     current, area = _area(snap, "quota_probe")
     if current == "settings":
         return _quota_view(area, inventory)
@@ -1966,10 +2031,31 @@ def quota_config(snap=None):
     return quota_probe(snap)
 
 
-def weekly_floors(snap=None):
+def quota_doctor(snap):
+    """Doctor's configured agents, even if the legacy executable view refuses their section."""
+    if snap.source is None:
+        if isinstance(snap.error, FileNotFoundError):
+            return None
+        if snap.error is not None:
+            raise snap.error
+        values = dict(re.findall(r"^- ([A-Za-z ]+): (.+?)\s*$", quota_section(snap.host()), re.M))
+        if values.get("Quota probe") != "on":
+            return None
+        return [agent for agent in values.get("Agents", "").split(", ") if agent in QUOTA_AGENTS]
+    inventory = quota_probe(snap, inventory=True)
+    return list(inventory) if inventory else None
+
+
+def quota_revision(snap):
+    """The writer's quota change stamp, absent on a legacy or incomplete install."""
+    current, area = _area(snap, "quota_probe")
+    return area.get("changed") if current == "settings" else None
+
+
+def weekly_floors(snap=None, *, environment=True):
     """The quota probe's floor view only for installations in its executable view."""
-    snap = _snap(snap)
-    if not quota_config(snap):
+    snap = snap if snap is not None else load(canonical_only=True)
+    if not (quota_config(snap) if environment else quota_probe(snap)):
         return {}
     current, area = _area(snap, "quota_probe")
     if current == "settings":
