@@ -194,6 +194,27 @@ class Apply(Base):
         self.assertEqual(self.matrix.read_bytes(), newer)
         self.assertEqual(self.backups(), [])
 
+    def test_a_rejected_file_is_never_shown_as_an_unset_matrix(self):
+        """Code B6: show and recommend surface part E7's state, not an unset or legacy assignment matrix."""
+        for raw, state, note in ((b'{"schema": 1, "bogus": 1}', 'invalid', 'no route, run /setup delegation'),
+                                 (json.dumps({'schema': 2}).encode(), 'unsupported', 'update the plugin')):
+            self.matrix.write_bytes(raw)
+            self.matrix.chmod(0o600)
+            code, out, _ = self.cli('show')
+            self.assertEqual(code, 3)
+            self.assertTrue(out.startswith(f'source={state}; '), out)
+            self.assertIn(note, out)
+            self.assertNotIn('not set', out)
+            code, out, _ = self.cli('recommend')
+            result = json.loads(out)
+            self.assertFalse(result['recommend'])
+            self.assertEqual(result['source'], state)
+            self.assertIn(note, result['reason'])
+        self.set_host(LEGACY)  # with a usable section the legacy reader routes, and the state is said first
+        code, out, _ = self.cli('show')
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith('source=unsupported; matrix written by a newer version; routing reads'), out)
+
     def test_legacy_section_must_convert_first(self):
         self.set_host(LEGACY)
         code, _, err = self.cli('preview', '--cells', self.cells(DOCS))

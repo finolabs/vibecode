@@ -397,10 +397,15 @@ def rules(matrix):
     return lines
 
 
+def file_source(text):
+    """The resolver's part E7 source for this host config and the current `decision-matrix.json`."""
+    raw, refused = dm.read_file()
+    return dm.source_state(text, raw, today_date(), refused=refused)
+
+
 def json_source(text):
     """The resolver's source when `decision-matrix.json` is in force (state `matrix`), else None."""
-    raw, refused = dm.read_file()
-    source = dm.source_state(text, raw, today_date(), refused=refused)
+    source = file_source(text)
     return source if source.state == 'matrix' else None
 
 
@@ -413,11 +418,18 @@ def show():
     except (OSError, ValueError, UnicodeError):
         print('unreadable')
         return 3
-    source = json_source(text)
-    if source is not None:
+    source = file_source(text)
+    if source.state == 'matrix':
         # Part E7: the resolver routes from `decision-matrix.json`; the assignment matrix and its roles are not read.
         print('\n'.join(dm.show_lines(dm.Context(text, source.data, source.state), source)))
         return 0
+    if source.state in ('invalid', 'unsupported', 'legacy-newer'):
+        # Part E7: a rejected or stale file is never shown as an unset assignment matrix. Without a usable section
+        # there is no route; with one, the legacy reader routes and its lines follow.
+        if source.state != 'legacy-newer' and not source.legacy:
+            print(f'source={source.state}; {source.note}')
+            return 3
+        print(f'source={source.state}; {source.note}; routing reads the assignment matrix below')
     matrix = am.parse(text)
     if matrix.state == 'absent':
         print('The assignment matrix is not set: no review roles, judge host; Agent roles is no longer read, and migrate converts it.')
@@ -582,9 +594,16 @@ def recommend(table=None, works_entries=()):
         text = dr.read_data('host.md', CAP).decode('utf-8')
     except (OSError, ValueError, UnicodeError):
         text = ''
-    if json_source(text) is not None:
+    source = file_source(text)
+    if source.state in ('invalid', 'unsupported', 'legacy-newer'):
+        result['source'] = source.state
+        result['note'] = source.note
+    if source.state == 'matrix':
         result['reason'] = ('decision-matrix.json is in force, so assignment matrix lines and roles would not be read; '
                             '/setup delegation proposes its cells (matrix_setup.py propose).')
+    elif source.state in ('invalid', 'unsupported') and not source.legacy:
+        # Part E7's refusal line comes first: no route until the file is fixed, rolled back or the plugin updated.
+        result['reason'] = source.note
     elif picked['inventory'] != 'current':
         result['reason'] = 'The list of AI helpers is missing, stale or unreadable; run /setup scan before a recommendation.'
     elif not table:
