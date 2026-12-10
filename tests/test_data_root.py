@@ -734,6 +734,13 @@ class DataRootCopiesTest(unittest.TestCase):
                     if (isinstance(node, ast.FunctionDef) and node.name == "carried_heads"
                             or isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names)):
                         allowed.update(range(node.lineno, node.end_lineno + 1))
+            if path.name == "checks.py":
+                # The merged tree is materialized in isolated scratch that holds no plugin data
+                # (review-merge-throughput.md D and Q3).
+                for node in ast.parse(source).body:
+                    if (isinstance(node, ast.FunctionDef) and node.name == "merge_tree_run"
+                            or isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names)):
+                        allowed.update(range(node.lineno, node.end_lineno + 1))
             for line, text in enumerate(source.splitlines(), 1):
                 if re.search(r"\.finolabs/vibecode|FNL_STATE_DIR|\btempfile\b", text) and line not in allowed:
                     bad.append((str(path.relative_to(ROOT)), line))
