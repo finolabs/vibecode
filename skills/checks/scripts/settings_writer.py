@@ -24,6 +24,56 @@ BACKUP = re.compile(r"[0-9]{8}T[0-9]{12}Z-(host\.md|settings\.json)")
 PLACEHOLDER = "0001-01-01T00:00:00.000000Z"
 
 
+class SettingsWriteError(ValueError):
+    """A writer refusal whose message is fixed, apart from a checked schema class."""
+    MESSAGES = {
+        "stale": "preview stale",
+        "moved": "data root moved; run again",
+        "unsupported": "settings written by a newer version; update the plugin or run /setup doctor",
+        "consent": "separate consent required; run the preview",
+        "busy": "settings busy; run again",
+    }
+
+    def __init__(self, reason, word=None):
+        if reason == "invalid" and word in settings.CLASSES:
+            message = f"settings invalid: {word}; run /setup doctor"
+        else:
+            message = self.MESSAGES[reason]
+        super().__init__(message)
+
+
+def diagnostic(error):
+    """A value-free user diagnostic, or None for the calling feature's generic fallback."""
+    if isinstance(error, SettingsWriteError):
+        return str(error)
+    if isinstance(error, settings.Refused) and error.word in settings.CLASSES:
+        return str(SettingsWriteError("invalid", error.word))
+    if isinstance(error, settings.Unsupported):
+        return str(SettingsWriteError("unsupported"))
+    if isinstance(error, BlockingIOError):
+        return str(SettingsWriteError("busy"))
+    if not isinstance(error, ValueError) or isinstance(error, UnicodeError):
+        return None
+    message = str(error)
+    if message in ("data root changed", "data root moved; run again"):
+        return str(SettingsWriteError("moved"))
+    if message in ("preview stale", "already converted", "no rollback target", "host too large", "unsafe host file",
+                   "invalid data root", "quota cache refused", "data root inside a repository",
+                   "not converted: data root inside a repository", "rollback refused: ambiguous marker",
+                   "rollback refused: effective settings changed", "not converted; offer conversion or preview the legacy change"):
+        return message
+    lines = message.splitlines()
+    if 0 < len(lines) <= len(settings.AREAS):
+        for line in lines:
+            parts = line.split(" ")
+            if (len(parts) != 4 or parts[:2] != ["not", "converted:"] or parts[2] not in settings.AREAS
+                    or parts[3] not in ("rejected", "ambiguous", "views", "size")):
+                break
+        else:
+            return "\n".join(lines)
+    return None
+
+
 def now():
     return datetime.datetime.now(datetime.timezone.utc)
 
@@ -50,9 +100,9 @@ def private_bytes(folder, name):
     raw, info = dr.read_file_stat(folder, name, settings.MAX_BYTES)
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
             or stat.S_IMODE(info.st_mode) != 0o600):
-        raise ValueError("settings invalid: file")
+        raise SettingsWriteError("invalid", "file")
     if len(raw) > settings.MAX_BYTES or info.st_size > settings.MAX_BYTES:
-        raise ValueError("settings invalid: size")
+        raise SettingsWriteError("invalid", "size")
     return raw
 
 
@@ -72,14 +122,14 @@ def source(folder, *, conversion_day=None):
     except FileNotFoundError:
         raw = file_info = None
     except OSError:
-        raise ValueError("settings invalid: file; run /setup doctor") from None
+        raise SettingsWriteError("invalid", "file") from None
     if file_info is not None:
         # A same-owner bounded regular file can be preserved in a private backup even when
         # its original mode fails check. Never follow or normalize another kind of entry.
         if not stat.S_ISREG(file_info.st_mode) or file_info.st_uid != os.getuid():
-            raise ValueError("settings invalid: file; run /setup doctor")
+            raise SettingsWriteError("invalid", "file")
         if file_info.st_size > settings.MAX_BYTES or len(raw) > settings.MAX_BYTES:
-            raise ValueError("settings invalid: size; run /setup doctor")
+            raise SettingsWriteError("invalid", "size")
     try:
         snap = settings.Snapshot((host or b"").decode("utf-8"))
     except UnicodeError:
@@ -299,7 +349,7 @@ def prepare(folder, root, operation, *, area=None, value=None, target=None, day=
     host, raw, snap = source(folder, conversion_day=day if operation == "convert" else None)
     before = snap.data or {}
     if operation != "rollback" and snap.source in ("invalid", "unsupported"):
-        raise ValueError("settings " + snap.source + (": " + snap.word if snap.word else "") + "; run /setup doctor")
+        raise SettingsWriteError(snap.source, snap.word)
     new_host = host
     if operation == "convert":
         if snap.converted:
@@ -312,6 +362,8 @@ def prepare(folder, root, operation, *, area=None, value=None, target=None, day=
             new_file = encode(after)
         before = after  # Conversion preserves each canonical consent.
     elif not snap.converted:
+        if operation == "rollback":
+            raise ValueError("no rollback target")
         raise ValueError("not converted; offer conversion or preview the legacy change")
     elif operation == "set":
         if area not in settings.AREAS:
@@ -396,9 +448,9 @@ def publish(folder, plan):
 
 def authorize(plan, token, approvals):
     if token != plan.token:
-        raise ValueError("preview stale")
+        raise SettingsWriteError("stale")
     if set(plan.consent) - set(approvals):
-        raise ValueError("separate consent required; run the preview")
+        raise SettingsWriteError("consent")
 
 
 def transact(operation, *, token=None, approvals=(), root=None, **kwargs):
@@ -485,7 +537,7 @@ def section_value(area, section):
 
 def check_root(folder, root):
     if root != dr.consent_root() or not os.path.samestat(os.fstat(folder), root.stat()):
-        raise ValueError("data root moved; run again")
+        raise SettingsWriteError("moved")
 
 
 def feature_plan(folder, root, area, edit):
@@ -508,7 +560,7 @@ def feature_apply(folder, root, area, edit, token, approvals=()):
     plan = feature_plan(folder, root, area, edit)
     if plan is None:
         if token is not None:
-            raise ValueError("preview stale")
+            raise SettingsWriteError("stale")
     else:
         authorize(plan, token, approvals)
     return plan
@@ -533,7 +585,7 @@ def simple_feature(area, edit, legacy, *, dry_run, token, approvals=(), save_leg
         if dry_run:
             return summary.rstrip() + "\nToken: " + expected
         if token != expected:
-            raise ValueError("preview stale")
+            raise SettingsWriteError("stale")
         if not changed:
             return ""
         # A confirmed write creates the root, then rebuilds the plan under its lock.
@@ -556,7 +608,7 @@ def simple_feature(area, edit, legacy, *, dry_run, token, approvals=(), save_leg
         if dry_run:
             return summary.rstrip() + "\nToken: " + expected
         if token != expected:
-            raise ValueError("preview stale")
+            raise SettingsWriteError("stale")
         if changed != (old or b""):
             if save_legacy and old is not None:
                 save_legacy(folder, old)

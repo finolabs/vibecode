@@ -170,6 +170,42 @@ class SettingsTransactions(E2aRoot):
             self.plan('set', token=plan.token, **args)
         self.assertEqual(self.path.read_bytes(), before)
 
+    def test_writer_diagnostics_contain_only_bounded_classes_and_fixed_recovery_guidance(self):
+        for error, expected in [
+            (writer.SettingsWriteError('stale'), 'preview stale'),
+            (ValueError('data root changed'), 'data root moved; run again'),
+            (BlockingIOError(), 'settings busy; run again'),
+            (writer.settings.Refused('file'), 'settings invalid: file; run /setup doctor'),
+            (writer.settings.Unsupported(), 'settings written by a newer version; update the plugin or run /setup doctor'),
+            (writer.SettingsWriteError('consent'), 'separate consent required; run the preview'),
+            (ValueError('not converted: heavy_jobs size'), 'not converted: heavy_jobs size'),
+            (ValueError('not converted: synthetic-secret size'), None),
+            (OSError('synthetic-value'), None),
+        ]:
+            with self.subTest(error=type(error).__name__, expected=expected):
+                self.assertEqual(writer.diagnostic(error), expected)
+
+    def test_rollback_refuses_unbounded_or_nonregular_source_without_changing_either_file(self):
+        self.save('convert')
+        host = self.host_path.read_bytes()
+        outside = self.home / 'outside.json'
+        outside.write_bytes(b'synthetic')
+        self.path.unlink()
+        self.path.symlink_to(outside)
+        with self.assertRaisesRegex(writer.SettingsWriteError, 'settings invalid: file'):
+            self.plan('rollback', target='host')
+        self.assertTrue(self.path.is_symlink())
+        self.assertEqual(outside.read_bytes(), b'synthetic')
+        self.path.unlink()
+        large = b'x' * (writer.settings.MAX_BYTES + 1)
+        self.path.write_bytes(large)
+        self.path.chmod(0o600)
+        with self.assertRaisesRegex(writer.SettingsWriteError, 'settings invalid: size'):
+            self.plan('rollback', target='host')
+        self.assertEqual(self.path.read_bytes(), large)
+        self.assertEqual(self.host_path.read_bytes(), host)
+        self.assertEqual(self.backups('settings.json'), [])
+
     def test_manual_set_preview_limits_values_and_preserves_refusal_classes(self):
         import settings_setup
 
@@ -188,7 +224,7 @@ class SettingsTransactions(E2aRoot):
             error = io.StringIO()
             with self.subTest(word=word), contextlib.redirect_stderr(error):
                 self.assertEqual(settings_setup.main(args + [raw]), 1)
-                self.assertEqual(error.getvalue(), 'settings invalid: ' + word + '\n')
+                self.assertEqual(error.getvalue(), 'settings invalid: ' + word + '; run /setup doctor\n')
 
     def test_heavy_limit_and_command_cli_preserves_siblings_and_feature_consents(self):
         import settings_setup
