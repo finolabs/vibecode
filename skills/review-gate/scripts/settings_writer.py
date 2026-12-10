@@ -227,7 +227,7 @@ class Plan:
     target: str
 
 
-def prepare(folder, root, operation, *, area=None, value=None, target=None, day=None, edit=None):
+def prepare(folder, root, operation, *, area=None, value=None, target=None, day=None, edit=None, host_edit=None):
     """Build every prospective byte. edit, when supplied by a feature writer, receives the current area."""
     day = day or datetime.date.today()
     if settings.coinciding(root):
@@ -263,6 +263,8 @@ def prepare(folder, root, operation, *, area=None, value=None, target=None, day=
             new_host, new_file = repair(host, day), saved
     else:
         raise ValueError("unknown operation")
+    if host_edit is not None:
+        new_host = host_edit(new_host)
     if new_host is not None and len(new_host) > settings.MAX_BYTES:
         raise ValueError("host too large")
     effective = stored(after)

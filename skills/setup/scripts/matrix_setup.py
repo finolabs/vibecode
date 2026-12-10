@@ -22,6 +22,7 @@ import compact_setup as cs
 import model_table as mt
 import setup_features as sf
 import settings
+import settings_writer as writer
 
 CAP = sf.CAP
 STATE = 'state/matrix-setup'
@@ -36,7 +37,7 @@ INSTRUCTION_DATE = re.compile(r'\b(\d{2}/\d{2}/\d{4}|\d{4}-\d{2}-\d{2})\b')
 LEGACY_ROLE = {'code review': 'code-review', 'security review': 'security-review', 'navigator': 'navigator'}
 ROLE_LINE = re.compile(r'- (code review|security review|navigator): (.*)')
 JUDGE_LINE = re.compile(r'- judge: (.*)')
-PLAN_KEYS = {'kind', 'values', 'dropped', 'root', 'created', 'sha256', 'mode', 'backup', 'instruction', 'route', 'settings_digest'}
+PLAN_KEYS = {'kind', 'values', 'dropped', 'root', 'created', 'sha256', 'mode', 'backup', 'instruction', 'route', 'settings_digest', 'write_token', 'approve_instruction'}
 # `## Agent levels` is no longer read for routing (0.3.1); only `migrate` reads it, to carry the levels over.
 LEVELS_ENTRY = re.compile(r'- (claude|codex|antigravity|claude[a-z0-9]{1,24}): levels ([1-5])-([1-5])')
 LEVELS_CONSENT = re.compile(r'- Consent: (?:yes \((\d{4}-\d{2}-\d{2})\)|(no))')
@@ -253,7 +254,27 @@ def removed(kind, route):
     return (LEGACY if kind == 'migrate' else ()) + ((ROUTE_HEADING,) if route else ())
 
 
-def preview(kind, values, dropped=(), notes=(), instruction=None, route=False):
+def migration_update(folder, root, kind, values, remove, instruction, approved):
+    """The retired route's value may fill an absent JSON area. A recorded JSON off always wins."""
+    if instruction is None:
+        return None
+    writer.check_root(folder, root)
+    if settings.coinciding(root):
+        return None
+    _, _, snap = writer.source(folder)
+    if not snap.converted:
+        return None
+    present = (snap.data or {}).get("instruction_check")
+    value = present if present is not None else writer.section_value(
+        "instruction_check", INSTRUCTION_HEADING + "\n" + instruction + "\n")
+    if present is None and value["enabled"] and not approved:
+        raise ValueError("Enable instruction check? Preview again with --approve-instruction-check only after yes.")
+    final = dict(values, consent="yes", date=today()) if kind == "migrate" else values
+    return writer.prepare(folder, root, "set", area="instruction_check", value=value,
+                          host_edit=lambda repaired: transform(repaired, final, remove, None))
+
+
+def preview(kind, values, dropped=(), notes=(), instruction=None, route=False, approve_instruction=False, expected_host=None):
     if values is not None:
         validate(values)
     root = dr.consent_root()
@@ -262,16 +283,24 @@ def preview(kind, values, dropped=(), notes=(), instruction=None, route=False):
     with dr.root_folder(create=True) as folder:
         fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
         raw, mode = read_host(folder)
-        transform(raw, values, removed(kind, route), instruction)
+        if expected_host is not None and (raw or b"") != expected_host:
+            raise ValueError("preview stale")
+        update = migration_update(folder, root, kind, values, removed(kind, route), instruction, approve_instruction)
+        if update is None:
+            transform(raw, values, removed(kind, route), instruction)
         plan = {'kind': kind, 'values': values, 'dropped': list(dropped), 'root': str(root), 'created': time.time(),
                 'sha256': cs.content_hash(raw), 'mode': mode, 'backup': cs.backup_name(folder, 'host.md'),
-                'instruction': instruction, 'route': route,
+                'instruction': instruction, 'route': route, 'approve_instruction': approve_instruction,
+                'write_token': update.token if update else None,
                 'settings_digest': discovery_digest(settings.load(canonical_only=True))}
     shown = am.render(values) if values is not None else ''
     if kind == 'migrate':
         shown += 'Consent is not inherited: a new yes is needed, so apply requires --consent yes and then writes the Consent line.\n'
         shown += 'The Agent roles and Agent levels sections are removed in the same write; the backup keeps them.\n'
-    if route:
+    if update:
+        shown += 'Instruction check in settings.json: ' + ('on' if update.after['instruction_check'].get('enabled') else 'off') + '\n'
+        shown += 'The retired Route judgment section is removed in the same transaction.\n'
+    elif route:
         shown += (f'{INSTRUCTION_HEADING}\n\n{instruction}\n' if instruction is not None else
                   'No Instruction check line carries over; record it again through setup if you want it on.\n')
         shown += 'The Route judgment section is removed in the same write; the backup keeps it.\n'
@@ -296,7 +325,7 @@ def apply(value, consent, acknowledged):
         if not isinstance(plan, dict) or set(plan) != PLAN_KEYS or plan['kind'] not in ('set', 'migrate', 'route'):
             raise ValueError('invalid plan')
         route, instruction = plan['route'], plan['instruction']
-        if type(route) is not bool or (plan['kind'] == 'route') != (plan['values'] is None) or \
+        if type(plan['approve_instruction']) is not bool or type(route) is not bool or (plan['kind'] == 'route') != (plan['values'] is None) or \
                 (plan['kind'] == 'route' and not route) or (plan['kind'] == 'set' and route):
             raise ValueError('invalid plan')
         if instruction is not None and not (route and isinstance(instruction, str) and
@@ -329,7 +358,14 @@ def apply(value, consent, acknowledged):
                 raise ValueError('host changed; preview again')
             if plan['kind'] == 'migrate' and raw is not None and sections(raw.decode('utf-8'), am.HEADING):
                 raise ValueError('matrix exists')
-            result = transform(raw, values, remove, instruction)
+            writer.check_root(folder, Path(plan['root']))
+            update = migration_update(folder, Path(plan['root']), plan['kind'], plan['values'], remove,
+                                      instruction, plan['approve_instruction'])
+            if (update.token if update else None) != plan['write_token']:
+                raise ValueError('preview stale')
+            if update:
+                writer.authorize(update, plan['write_token'], ['instruction_check.enabled'] if plan['approve_instruction'] else [])
+            result = update.host if update else transform(raw, values, remove, instruction)
             if result != raw:
                 if raw is not None:
                     fd = os.open(plan['backup'], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
@@ -338,7 +374,10 @@ def apply(value, consent, acknowledged):
                         stream.write(raw)
                         stream.flush()
                         os.fsync(stream.fileno())
-                cs.write_target(folder, 'host.md', result, mode)
+                if update is None:
+                    cs.write_target(folder, 'host.md', result, mode)
+            if update:
+                writer.publish(folder, update)
         os.unlink('preview.json', dir_fd=state)
         os.fsync(state)
     print('Assignment matrix saved; no command was run.' if plan['kind'] != 'route' else
@@ -1594,7 +1633,7 @@ def run(argv=None):
         sub.add_argument('--yes', metavar='TOKEN')
         sub = commands.add_parser('drift')
         sub.add_argument('--ledger', action='store_true')
-        commands.add_parser('migrate')
+        commands.add_parser('migrate').add_argument('--approve-instruction-check', action='store_true')
         commands.add_parser('show')
         commands.add_parser('candidates')
         commands.add_parser('choices')
@@ -1647,10 +1686,11 @@ def run(argv=None):
             if sections(text, am.HEADING) or not (sections(text, ROLES_HEADING) or sections(text, LEVELS_HEADING)):
                 if route is None:
                     raise ValueError('nothing to migrate')
-                preview('route', None, extra, more, instruction, True)
+                preview('route', None, extra, more, instruction, True, args.approve_instruction_check, raw or b'')
             else:
                 values, dropped, notes = build_migration(text)
-                preview('migrate', values, dropped + extra, notes + more, instruction, route is not None)
+                preview('migrate', values, dropped + extra, notes + more, instruction, route is not None,
+                        args.approve_instruction_check, raw or b'')
         else:
             apply(args.digest, args.consent, args.ack_dropped)
         return 0

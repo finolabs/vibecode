@@ -782,22 +782,50 @@ class MatrixSetupTest(unittest.TestCase):
             self.assertTrue(all(line.endswith('80; tie, cost unknown') for line in lines))
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 from tests import test_matrix_writer as matrix_fixtures
 
 
 class MachineSettingsDiscovery(matrix_fixtures.Base):
     def convert_settings_fixture(self):
         from datetime import date
-        stored, prose = self.writer.settings.build_conversion(self.host.read_bytes(), date.fromisoformat(matrix_fixtures.TODAY))
-        self.host.write_bytes(prose)
-        destination = self.root / 'settings.json'
-        destination.write_bytes(stored)
-        destination.chmod(0o600)
-        return destination
+        transaction = self.writer.writer.transact
+        day = date.fromisoformat(matrix_fixtures.TODAY)
+        plan = transaction('convert', day=day)
+        transaction('convert', token=plan.token, day=day)
+        return self.root / 'settings.json'
+
+    def test_settings_conversion_preview_expires_after_matrix_migration(self):
+        self.set_host(matrix_fixtures.BARE + '## Route judgment\n- Instruction check: off\n')
+        transaction = self.writer.writer.transact
+        plan = transaction('convert')
+        code, out, err = self.cli('migrate')
+        self.assertEqual(code, 0, err)
+        digest = out.split('Digest: ')[1].split()[0]
+        self.assertEqual(self.cli('apply', '--digest', digest)[0], 0)
+        with self.assertRaisesRegex(ValueError, 'preview stale'):
+            transaction('convert', token=plan.token)
+        self.assertFalse((self.root / 'settings.json').exists())
+
+    def test_json_only_matrix_apply_preserves_settings_preview(self):
+        self.set_host(matrix_fixtures.BARE)
+        transaction = self.writer.writer.transact
+        plan = transaction('convert')
+        _, token = self.preview(matrix_fixtures.DOCS)
+        self.assertEqual(self.cli('apply', '--cells', self.cells(matrix_fixtures.DOCS), '--yes', token)[0], 0)
+        transaction('convert', token=plan.token)
+        self.assertTrue(self.matrix.exists())
+        self.assertTrue((self.root / 'settings.json').exists())
+
+    def test_route_migration_keeps_explicit_instruction_check_off(self):
+        self.set_host(matrix_fixtures.BARE + '## Instruction check\n- Instruction check: off\n'
+                      '## Route judgment\n- Instruction check: on\n')
+        destination = self.convert_settings_fixture()
+        code, out, err = self.cli('migrate')
+        self.assertEqual(code, 0, err)
+        self.assertIn('Instruction check in settings.json: off', out)
+        self.assertEqual(self.cli('apply', '--digest', out.split('Digest: ')[1].split()[0])[0], 0)
+        self.assertFalse(json.loads(destination.read_bytes())['instruction_check']['enabled'])
+        self.assertNotIn('## Route judgment', self.host.read_text())
 
     def test_both_conversion_orders_keep_discovery_answers(self):
         from tests.decision_matrix_fixture import host
@@ -841,8 +869,14 @@ class MachineSettingsDiscovery(matrix_fixtures.Base):
                     data[key]['codex']['claude'] = 'no'
                 else:
                     data[key] = {'enabled': True, 'agents': ['agy']}
-                path.write_text(json.dumps(data))
+                transaction = self.writer.writer.transact
+                plan = transaction('set', area=key, value=data[key])
+                transaction('set', area=key, value=data[key], token=plan.token, approvals=plan.consent)
                 code, _, err = self.cli('apply', '--cells', self.cells(matrix_fixtures.DOCS), '--yes', token)
                 self.assertEqual(code, 3, err)
                 self.assertIn('preview stale', err)
                 self.assertFalse(self.matrix.exists())
+
+
+if __name__ == '__main__':
+    unittest.main()
