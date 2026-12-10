@@ -48,6 +48,10 @@ if os.path.exists(here + '/refuse'):
 with open(args[1]) as stream:
     policy = json.load(stream)
 row = dict(args=args, policy=policy, names=sorted(os.environ), mode=stat.S_IMODE(os.stat(args[1]).st_mode))
+# What is at each granted receipt name when `srt` starts: kind, mode, size and links.
+row['receipts'] = {{path: [stat.S_ISREG(info.st_mode), stat.S_IMODE(info.st_mode), info.st_size, info.st_nlink]
+                   for path in policy['filesystem']['allowWrite'] if '/state/verification/' in path
+                   for info in [os.lstat(path)]}}
 with open(here + '/srt.jsonl', 'a') as stream:
     stream.write(json.dumps(row) + '\\n')
 os.execv(args[3], args[3:])
@@ -295,6 +299,7 @@ class SharedSandboxTest(SandboxFixture):
         self.assertNotIn(str(self.root), files['allowWrite'])
         self.assertEqual(set(files['allowWrite']) - {temporary}, set(map(str, (
             self.worktree, common, self.root / 'logs', self.root / 'state/review-posting', *locks,
+            self.root / 'state/verification' / (DISPATCH + '.json'),
             codex / 'sessions', codex / 'archived_sessions', codex / 'thread-writer-locks', codex / 'log', codex / 'cache',
             codex / 'installation_id', extra))))
         own = common / 'worktrees/task'
@@ -312,6 +317,82 @@ class SharedSandboxTest(SandboxFixture):
         self.assertIn(str(hidden), files['denyRead'])
         self.assertNotIn(str(codex), files['denyRead'])
         self.assertEqual(files['allowRead'], [])
+
+    def test_only_the_runs_own_receipt_file_is_writable_and_never_its_folder(self):
+        self.config()
+        folder = self.root / 'state/verification'
+        receipts = [path for path in self.policy()['filesystem']['allowWrite'] if folder == Path(path) or folder in Path(path).parents]
+        self.assertEqual(receipts, [str(folder / (DISPATCH + '.json'))])
+        # Nothing below the granted name: the run can rewrite the file but not remove it or make a folder there.
+        self.assertIn(str(folder / (DISPATCH + '.json') / '*'), self.policy()['filesystem']['denyWrite'])
+        # The wrapper makes the private folder before launch; the file is the run's to create.
+        self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
+        self.assertEqual(list(folder.iterdir()), [])
+        # A repository file that names another dispatch changes nothing: the id is the one the wrapper validated.
+        (self.worktree / 'dispatch.txt').write_text('d20261203-101500-ffff\n')
+        receipts = [path for path in self.policy()['filesystem']['allowWrite'] if folder == Path(path) or folder in Path(path).parents]
+        self.assertEqual(receipts, [str(folder / (DISPATCH + '.json'))])
+
+    def test_no_dispatch_id_means_no_receipt_path_and_a_malformed_one_is_refused(self):
+        self.config()
+        settings, found = sp.configuration(), sp.checkout([])
+        temporary = self.base / 'fnl-run-0123456789abcdef'
+        temporary.mkdir(mode=0o700)
+        args = ('codex', self.home / '.codex', settings, self.home, self.root, found, temporary)
+        body = sp.policy(*args)
+        self.assertFalse([path for path in body['filesystem']['allowWrite'] if 'verification' in path])
+        for bad in ('../host', DISPATCH + '/../x', 'D20261203-101500-abcd', DISPATCH + '.json', ''):
+            with self.subTest(bad):
+                with self.assertRaises(ValueError):
+                    sp.policy(*args, dispatch=bad)
+        self.assertIn(str(self.root / 'state/verification' / (DISPATCH + '.json')),
+                      sp.policy(*args, dispatch=DISPATCH)['filesystem']['allowWrite'])
+
+    def test_a_receipt_replaced_by_a_link_is_refused(self):
+        self.config()
+        folder = self.root / 'state/verification'
+        folder.mkdir(parents=True, mode=0o700)
+        (folder / (DISPATCH + '.json')).symlink_to(self.root / 'host.md')
+        self.assert_refused(cause='policy refused')
+
+    def test_the_receipt_name_is_one_empty_owner_only_regular_file_when_the_run_starts(self):
+        # `srt` grants a path as a subtree: the name must already be one regular file the run cannot replace.
+        self.config()
+        path = self.root / 'state/verification' / (DISPATCH + '.json')
+        self.policy()
+        receipts = self.rows('srt')[-1]['receipts']
+        self.assertEqual(receipts, {str(path): [True, 0o600, 0, 1]})
+        self.assertFalse(path.exists())  # the run left it empty, so the wrapper removed the file it made
+        # A receipt the run wrote stays; so does one that was there before, which the wrapper did not make.
+        path.write_text('{"kept": true}')
+        path.chmod(0o600)
+        self.policy()
+        self.assertEqual(self.rows('srt')[-1]['receipts'][str(path)][:2], [True, 0o600])
+        self.assertEqual(path.read_text(), '{"kept": true}')
+        path.write_text('')
+        self.policy()
+        self.assertTrue(path.exists())
+
+    def test_anything_but_an_owner_only_regular_file_at_the_receipt_name_refuses_the_run(self):
+        self.config()
+        folder = self.root / 'state/verification'
+        folder.mkdir(parents=True, mode=0o700)
+        path = folder / (DISPATCH + '.json')
+        other = self.base / 'other'
+        other.write_text('x')
+        for make in (lambda: path.mkdir(mode=0o700), lambda: os.mkfifo(path, 0o600),
+                     lambda: path.symlink_to(other), lambda: (path.write_text(''), path.chmod(0o644)),
+                     lambda: (path.write_text(''), path.chmod(0o600), os.link(path, self.base / 'alias'))):
+            with self.subTest():
+                make()
+                self.assert_refused(cause='policy refused')
+                self.assertTrue(os.path.lexists(path))  # left as it was
+                if path.is_dir() and not path.is_symlink():
+                    path.rmdir()
+                else:
+                    path.unlink()
+                if (self.base / 'alias').exists():
+                    (self.base / 'alias').unlink()
 
     def test_the_main_checkout_keeps_its_hooks_and_config_denied(self):
         self.config()
@@ -876,6 +957,24 @@ class SharedSandboxTest(SandboxFixture):
         self.assert_refused()
         lock.rmdir()
         sp.policy('codex', self.home / '.codex', sp.configuration(), self.home, self.root, found, self.base / 'temporary')
+
+    def test_a_missing_lock_name_is_created_as_a_file_and_nothing_below_a_lock_name_is_writable(self):
+        # Security B4 (round 3): the runtime's subtree grant must never become a folder's, so a missing name is
+        # created as a private regular file, and `<name>/*` keeps the file writable but denies replacing it.
+        self.config()
+        names = ('heavy.lock', 'heavy-intent.lock', *('light-%d.lock' % index for index in range(1, 7)))
+        for name in names:
+            with contextlib.suppress(FileNotFoundError):
+                (self.root / name).unlink()
+        policy = sp.policy('codex', self.home / '.codex', sp.configuration(), self.home, self.root, sp.checkout([]),
+                           self.base / 'temporary')
+        for name in names:
+            info = os.lstat(self.root / name)
+            self.assertTrue(stat.S_ISREG(info.st_mode), name)
+            self.assertEqual((info.st_nlink, stat.S_IMODE(info.st_mode), info.st_uid), (1, 0o600, os.getuid()), name)
+            self.assertIn(str(self.root / name), policy['filesystem']['allowWrite'])
+            self.assertIn(str(self.root / name / '*'), policy['filesystem']['denyWrite'])
+            self.assertNotIn(str(self.root / name / '**'), policy['filesystem']['denyWrite'])
 
     def test_a_checkout_that_names_another_repositorys_git_folder_is_refused(self):
         self.config()

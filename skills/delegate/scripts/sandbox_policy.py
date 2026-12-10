@@ -41,6 +41,8 @@ LOCK_FILES = ('heavy.lock', 'heavy-intent.lock', *(f'light-{index}.lock' for ind
 # settings folder created later in a nested folder would stay writable.
 PLATFORMS = ('darwin',)
 STATE = 'state/sandbox'
+RECEIPTS = 'state/verification'  # a run may write its own dispatch's receipt here, that one file only
+DISPATCH_ID = re.compile(r'd[0-9]{8}-[0-9]{6}-[0-9a-f]{4}')  # the ids `ledger.py start` writes
 POLICY = re.compile(r'policy-[0-9a-f]{16}\.json')
 PROBE_SECONDS = 30
 SETTINGS_LIMIT = 262144
@@ -495,26 +497,42 @@ def every_writable(settings, home, root):
                            for path in host_folders(family, config, home))]
 
 
-def policy(family, config, settings, home, root, found, temporary):
+def receipt_file(root, dispatch):
+    """The run's own verification receipt, a file and never its folder, or None with no dispatch id. The id is the one
+    the wrapper validated; nothing from the repository names it."""
+    if dispatch is None:
+        return None
+    if not isinstance(dispatch, str) or not DISPATCH_ID.fullmatch(dispatch):
+        raise ValueError('refused dispatch id')
+    return root / RECEIPTS / (dispatch + '.json')
+
+
+def policy(family, config, settings, home, root, found, temporary, dispatch=None):
     """The `srt` settings for one run: paths and host names only."""
     worktree, git, common = found
     locks = [dr.default_root() / name for name in LOCK_FILES]
-    write = [worktree, common, root / 'logs', root / 'state/review-posting', *locks,
+    receipt = receipt_file(root, dispatch)
+    write = [worktree, common, root / 'logs', root / 'state/review-posting', *locks, *([receipt] if receipt else []),
              temporary, *host_folders(family, config, home), *map(Path, settings['writable'])]
     for path in write:
         # A writable folder replaced by a link in an earlier run would move the write access somewhere else.
         if os.path.realpath(literal(path)) != str(path):
             raise ValueError('refused writable path')
+    try:
+        with dr.anchor_folder(create=True) as folder:
+            for name in LOCK_FILES:
+                # A missing name is created now as a private regular file, so the grant below is never a folder's.
+                with contextlib.suppress(FileExistsError):
+                    os.close(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder))
+    except (OSError, ValueError) as error:
+        raise ValueError('refused writable path') from error
     for path in locks:
         # A lock file hard-linked to another name would grant write access to that other file, and the runtime turns
         # each path into a subtree grant, so a folder at a lock name would make everything below it writable.
-        try:
-            info = os.lstat(path)
-        except FileNotFoundError:
-            continue
+        info = os.lstat(path)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
             raise ValueError('refused writable path')
-    own = {root / 'logs', root / 'state/review-posting', *locks}
+    own = {root / 'logs', root / 'state/review-posting', *locks, receipt}
     for path in write:
         # The default folder holds the pointer to a moved data root, so it is protected beside the root in use.
         if inside(home, path) or path not in own and any(inside(folder, path) or inside(path, folder)
@@ -528,7 +546,14 @@ def policy(family, config, settings, home, root, found, temporary):
     if git != common:
         deny.append(worktree / '.git')
     deny += [worktree / prefix / name for name in PROJECT_DENIED for prefix in ('', '**')]
+    # The subtree grant of a lock file still allows writing and truncating it; this denies removing or replacing it
+    # and anything below its name (`<name>/**` would deny the file itself).
+    deny += [path / '*' for path in locks]
     deny += [config / name for name in WRITE_DENIED[family]]
+    if receipt:
+        # `srt` grants a path as a subtree; with nothing allowed below the pinned file the run can rewrite it but not
+        # remove it or put a folder there (checked on srt 0.0.83: `<file>/**` would deny the file itself).
+        deny.append(receipt / '*')
     agy = family == 'antigravity'
     if family in KEPT_FILE:
         kept_file = literal(config / KEPT_FILE[family])
@@ -857,6 +882,54 @@ def sweep(folder):
             os.close(fd)
 
 
+def own_receipt(fd):
+    """True when `fd` is a regular owner-only file with one link: the only thing the run's receipt name may be."""
+    info = os.fstat(fd)
+    return (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1
+            and not stat.S_IMODE(info.st_mode) & 0o077)
+
+
+def pin_receipt(name):
+    """Make the run's receipt an empty owner-only regular file before launch, or check the one there; True when made.
+
+    `srt` grants a path as a subtree, so the name must already be one regular file: inside the sandbox the folder is
+    not writable, and the run can write that file but not replace it. Anything else at the name refuses the run."""
+    with dr.data_folder(RECEIPTS, create=True, private=True) as folder:
+        try:
+            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600,
+                         dir_fd=folder)
+            made = True
+        except FileExistsError:
+            try:
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+            except OSError:
+                raise ValueError('policy refused') from None
+            made = False
+        try:
+            if not own_receipt(fd):
+                raise ValueError('policy refused')
+        finally:
+            os.close(fd)
+    return made
+
+
+def drop_receipt(name):
+    """Remove the run's receipt when the run left it empty: no link followed, still regular, owned and empty."""
+    try:
+        with dr.data_folder(RECEIPTS, private=True) as folder:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+            try:
+                info = os.fstat(fd)
+                if own_receipt(fd) and info.st_size == 0:
+                    now = os.stat(name, dir_fd=folder, follow_symlinks=False)
+                    if (now.st_dev, now.st_ino) == (info.st_dev, info.st_ino):
+                        os.unlink(name, dir_fd=folder)
+            finally:
+                os.close(fd)
+    except (OSError, ValueError):
+        pass
+
+
 class Run:
     """One wrapped run: `prefix` goes before the original argv, `env` over its environment; `close` removes the rest."""
 
@@ -864,6 +937,7 @@ class Run:
         self.prefix, self.env, self.name, self.lock, self.temporary = [], {}, None, None, None
         self.policy = None  # kept for the setup preview
         self.kept = None
+        self.receipt = None  # the receipt file this run made, removed again when the run leaves it empty
 
     def start(self, family, argv, env, settings):
         home, root = dr.account_home(), dr.consent_root()
@@ -871,15 +945,18 @@ class Run:
             raise ValueError('unsupported platform, data root or HOME')
         found = checkout(argv)
         config = config_folder(family, argv, env, home)
-        for folder, private in (('logs', False), ('state/review-posting', True)):
+        for folder, private in (('logs', False), ('state/review-posting', True), (RECEIPTS, True)):
             with dr.data_folder(folder, create=True, private=private):
-                pass
+                pass  # made outside the sandbox: inside it the run may write only its own receipt file
+        receipt = receipt_file(root, env.get('FNL_DISPATCH_ID'))
+        if receipt is not None and pin_receipt(receipt.name):
+            self.receipt = receipt.name
         temporary = Path(os.path.realpath(env.get('TMPDIR') or '/tmp')) / ('fnl-run-' + secrets.token_hex(8))
         os.mkdir(temporary, 0o700)
         self.temporary = temporary
         if family in KEPT_FILE:  # first: the policy refuses a link there, which a killed run may have left
             self.kept = KeptFile(config / KEPT_FILE[family])
-        self.policy = body = policy(family, config, settings, home, root, found, temporary)
+        self.policy = body = policy(family, config, settings, home, root, found, temporary, env.get('FNL_DISPATCH_ID'))
         check_srt(settings['srt'], [*body['filesystem']['allowWrite'], *every_writable(settings, home, root)],
                   env.get('PATH', ''))
         name = 'policy-' + secrets.token_hex(8) + '.json'
@@ -931,7 +1008,9 @@ class Run:
             os.close(self.lock)
         if self.temporary is not None:
             shutil.rmtree(self.temporary, ignore_errors=True)
-        self.name = self.lock = self.temporary = self.kept = None
+        if self.receipt is not None:
+            drop_receipt(self.receipt)
+        self.name = self.lock = self.temporary = self.kept = self.receipt = None
 
 
 def prepare(family, argv, env):

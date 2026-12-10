@@ -324,6 +324,16 @@ class HeavyRunTest(HeavyRunBase):
                 self.assertEqual(code, 75)
                 self.assertIn('memory pressure is unreadable', err)
 
+    def test_a_unit_test_command_the_heavy_list_names_keeps_the_heavy_memory_tier(self):
+        config = self.root / 'host.md'
+        config.write_text('## Heavy jobs\n- Heavy command: python3 -m unittest tests.heavy_module\n')
+        config.chmod(0o600)
+        self.pressure = None
+        self.free = 1.0
+        code, _, err = self.run_cli('run', '--wait-seconds', '0.06', '--', 'python3', '-m', 'unittest', 'tests.heavy_module')
+        self.assertEqual(code, 75)
+        self.assertIn('memory minimum 4.0 GB', err)
+
     def test_memory_pressure_warning_only_blocks_below_the_memory_minimum(self):
         for level, free, status, reason in (
                 ('warning', 3.9, 75, 'memory pressure is warning'),
@@ -1041,7 +1051,11 @@ class LightSlotTest(HeavyRunBase):
         self.assertIn('no test ran: a heavy job is waiting for the lock', err)
         self.assertIn('heavy job waiting: yes', self.run_cli('status')[1])
         os.close(waiters[1])
-        self.assertEqual(self.light()[0], 0)
+        code, _, err = self.light()
+        self.assertTrue(err.startswith('no test ran: a heavy job is waiting for the lock'), err)  # their mark is current
+        later = time.monotonic_ns() + heavy.PENDING_NS
+        with mock.patch.object(heavy.time, 'monotonic_ns', lambda: later):
+            self.assertEqual(self.light()[0], 0)
 
     def test_a_heavy_waiter_whose_registration_collides_retries_before_another_light_passes(self):
         # Code B1 (round 2): the waiter tries while a light admission holds the intent lock exclusively; the next
@@ -1063,6 +1077,85 @@ class LightSlotTest(HeavyRunBase):
         code, _, err = self.light()
         self.assertEqual(code, 75)
         self.assertIn('no test ran: a heavy job is waiting for the lock', err)
+
+    def test_a_heavy_waiter_that_cannot_write_its_mark_retries_without_a_pause(self):
+        # Code B1 (round 4): with no mark there is no reservation, so the waiter never leaves a gap between tries.
+        import fcntl
+        admitting = self.take('heavy-intent.lock', fcntl.LOCK_EX)
+        waiter = os.open(self.root / 'heavy-intent.lock', os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, waiter)
+        pauses = []
+
+        def pause(seconds):
+            pauses.append(seconds)
+            if admitting in self.held:
+                self.drop(admitting)
+
+        with mock.patch.object(heavy.os, 'pwrite', side_effect=OSError('synthetic write error')), \
+                mock.patch.object(heavy.time, 'sleep', pause):
+            heavy.announce_waiting(waiter, until=time.monotonic() + 60)
+        self.assertEqual(pauses, [0])
+
+    def test_the_pending_mark_holds_while_its_waiter_lives_and_fails_closed(self):
+        # Code B1 (round 4): a mark lasts until its wrapper exits or its wait cap passes; a mark that cannot be read,
+        # or a fresh one that is not whole, keeps light admissions out.
+        intent = os.open(self.root / 'heavy-intent.lock', os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, intent)
+        self.assertFalse(heavy.heavy_pending(intent))  # empty: no heavy waiter
+        later = time.monotonic() + 600
+        self.assertTrue(heavy.mark_pending(intent, later))
+        self.assertTrue(heavy.heavy_pending(intent))
+        past = int((later + 1) * 10 ** 9)
+        with mock.patch.object(heavy.time, 'monotonic_ns', lambda: past):
+            self.assertFalse(heavy.heavy_pending(intent))  # its wait cap passed
+        with mock.patch.object(heavy.os, 'kill', side_effect=ProcessLookupError):
+            self.assertFalse(heavy.heavy_pending(intent))  # its wrapper is gone
+        os.pwrite(intent, b'0000001234 0000', 0)
+        self.assertTrue(heavy.heavy_pending(intent))  # cut short a moment ago
+        os.utime(self.root / 'heavy-intent.lock', ns=(0, 0))
+        self.assertFalse(heavy.heavy_pending(intent))  # old leftover: not a waiter
+        with mock.patch.object(heavy.os, 'pread', side_effect=OSError('synthetic read error')):
+            self.assertTrue(heavy.heavy_pending(intent))
+
+    def test_a_heavy_waiter_that_leaves_does_not_erase_another_waiters_mark(self):
+        # Code B1 (round 4 retry): each waiter writes its own record, so a second waiter that exits or gives up leaves
+        # the first one's mark in place.
+        intent = os.open(self.root / 'heavy-intent.lock', os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, intent)
+        later = time.monotonic() + 600
+        first = heavy.MARK % (424242, int(later * 10 ** 9))
+        os.pwrite(intent, first, 0)
+        self.assertTrue(heavy.mark_pending(intent, later))  # this process: the second waiter
+        self.assertEqual(os.pread(intent, heavy.MARK_LEN, 0), first)
+        self.assertEqual(os.pread(intent, heavy.MARK_LEN, heavy.MARK_LEN)[:11], b'%010d ' % os.getpid())
+
+        def kill(pid, signal):
+            if pid == os.getpid():
+                raise ProcessLookupError  # the second waiter is gone
+        with mock.patch.object(heavy.os, 'kill', kill):
+            self.assertTrue(heavy.heavy_pending(intent))  # the first still waits
+        with mock.patch.object(heavy.os, 'kill', side_effect=ProcessLookupError):
+            self.assertFalse(heavy.heavy_pending(intent))
+
+    def test_a_light_admission_during_a_heavy_waiters_retry_pause_does_not_start(self):
+        # Code B1 (round 3): the first light admission ends during the waiter's pause and a second light admission
+        # takes the intent lock before the waiter's next try; the waiter's pending mark must keep it out.
+        import fcntl
+        admitting = self.take('heavy-intent.lock', fcntl.LOCK_EX)
+        waiter = os.open(self.root / 'heavy-intent.lock', os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, waiter)
+        competitor = []
+
+        def pause(_seconds):
+            if admitting in self.held:
+                self.drop(admitting)  # the first light admission ends
+                competitor.append(self.light(wait='0.01'))  # a second one contends before the waiter retries
+
+        with mock.patch.object(heavy.time, 'sleep', pause):
+            heavy.announce_waiting(waiter, until=time.monotonic() + 60)
+        code, _, err = competitor[0]
+        self.assertEqual(code, 75)
+        self.assertTrue(err.startswith('no test ran: a heavy job is waiting for the lock'), err)
 
     def test_a_slot_held_above_a_lowered_limit_counts_against_it(self):
         # Code B10: slot 2 is still held from a higher limit; with the limit lowered to 1 a fresh light run waits.
@@ -1122,10 +1215,14 @@ class LightSlotTest(HeavyRunBase):
         config.write_text('## Heavy jobs\n- Light slots: 2\n- Light load: 5.5\n')
         config.chmod(0o600)
         self.assertEqual((heavy.limits()['light_slots'], heavy.limits()['light_load']), (2, 5.5))
-        for slots, load in (('7', '0'), ('2.5', '-1'), ('0', 'many'), ('x', '0.0001')):
+        for slots, load in (('7', '0'), ('2.5', '-1'), ('0', 'many'), ('x', '0.000')):
             with self.subTest(slots=slots, load=load):
                 config.write_text('## Heavy jobs\n- Light slots: %s\n- Light load: %s\n' % (slots, load))
                 self.assertEqual((heavy.limits()['light_slots'], heavy.limits()['light_load']), (3, 15.0))
+        for load, kept in (('0.0001', 0.0001), ('1000000', 1000000.0)):
+            with self.subTest(load=load):
+                config.write_text('## Heavy jobs\n- Light load: %s\n' % load)
+                self.assertEqual(heavy.limits()['light_load'], kept)
         config.write_text('## Heavy jobs\n- Light slots: 1\n- Light load: 5\n')
         import fcntl
         self.take('light-1.lock', fcntl.LOCK_EX)

@@ -5,10 +5,10 @@ The list lives in the main checkout's project data folder (`PROJECT_FOLDERS`), i
 the digest approved in the private state folder; nothing else is read, and the host config is never consulted.
 Shared, read-mostly: `checks_setup.py` writes the file and its approval, `checks.py` writes a receipt,
 `merge_check.py` reads both. A check is a short name and a JSON argument array, never a shell string, and may carry
-`"heavy": false` to run outside the machine-wide heavy-job lock (no key means heavy), and `"merge_tree": true` to also
-run as the budget check on the merge-tree of the current base and a pull request head (review-merge-throughput part D).
-An invalid file counts as unset and is never repaired here. Its only commands are the local git queries of
-`merged_tree`, and it makes no network call.
+`"heavy": false` to mark it light (no key means heavy); light is a mark only, and every check takes the machine-wide
+heavy-job lock. `"merge_tree": true` also runs the check as the budget check on the merge-tree of the current base and
+a pull request head (review-merge-throughput part D). An invalid file counts as unset and is never repaired here. Its
+only commands are the local git queries of `merged_tree`, and it makes no network call.
 """
 import hashlib
 import json

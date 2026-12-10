@@ -22,8 +22,11 @@ Two gaps caused it:
 - Test scope is a rule: run only the tests covering the changed code and its traced consumers, never batch more than two modules in one
   command. **Owner decision, 2026-12-08:** manual test runs use the wrapper, which holds the machine-wide lock
   and admits load at or below the one-minute limit. A running review or delegated run does not by itself block
-  admission. F2 tracks stored light checks in `skills/checks/scripts/checks.py`
-  (`run_light`) and the unittest examples in `CONTRIBUTING.md`. Both currently run outside the wrapper.
+  admission. Since F2 of 0.4.0 (`release-0.4.0.md`), every local test goes through the wrapper: a stored light
+  check in `skills/checks/scripts/checks.py` and each brief test `verify_claim.py` runs wait for the lock like any
+  other job. The delegate's single run and its matching receipt are the acceptance evidence; the coordinator does not
+  rerun the delegate's tests, and a spec's integrated check runs once after its last pull request. The lock covers
+  local runs only; the hosted CI command is unchanged.
 - **Light slots (owner, 2026-12-09, replacing the 2026-12-08 rule that every manual test run serialises on the
   machine-wide lock):** tests still run only through the wrapper, at most two modules per command; only the
   serialisation of light runs changes. A command is heavy when the part B patterns mark it heavy (the gate's own
@@ -53,7 +56,7 @@ Two gaps caused it:
   A `critical` reading always blocks. Acceptable pressure and the swap-out rate still have to meet the window.
   A wait that reaches its cap exits 75 with `no test ran:` and the gate that held the start.
 - **Targeted unittest update (2026-12-08):** the exact direct form `python3 -m unittest <module> [<module>]`
-  (dotted names, no flags or discovery) uses `Unit test memory minimum GB` (default 0.5 GiB, bounds 0.125 to 4,
+  (dotted names, no flags or discovery), unless the heavy patterns name it, uses `Unit test memory minimum GB` (default 0.5 GiB, bounds 0.125 to 4,
   at most three decimal places). When macOS pressure is unreadable, only this form can instead use a readable
   free-memory estimate at or above its minimum at each such poll and the same swap-out window. This does not
   infer a pressure level. Critical pressure or unreadable free memory on macOS always blocks. Heavy jobs
@@ -100,11 +103,19 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   every light slot is taken; at the cap it exits 75 the same way, naming the gate that held it.
 - Light slots (mechanism, 2026-12-09; kernel locks only, so a killed process leaves nothing to clean up): a heavy run
   holds a shared `flock` on a separate intent file from its first poll until it starts or gives up (a try that
-  collides with a light admission is retried at once, in short pauses, until held or the wait cap ends), so every waiting heavy run is represented at once, then takes the main lock exclusively, so it waits
+  collides with a light admission is retried at once, in short pauses, until held or the wait cap ends; before each
+  try it writes into its own record of the intent file (one of 16) a mark, its own pid and the system-wide monotonic
+  time of its wait cap, which needs no lock, and reads it back; when the mark cannot be written it retries with no
+  pause),
+  so every waiting heavy run is represented at once, then takes the main lock exclusively, so it waits
   for every shared holder. A light run takes the intent file exclusively without blocking and holds it across its
   whole admission (a shared `flock` on the main lock, then an exclusive one on one of `Light slots` slot files, all
   non-blocking; a slot above a lowered `Light slots` that is still in use counts against the new limit), then
-  releases it: no light run is admitted while any heavy run waits, and a heavy run that arrives
+  releases it; holding the intent file, it refuses while a current mark is there, so no light run passes a heavy
+  run during the pause between its tries (a mark counts, whatever other records hold, while its pid lives and its wait cap has not passed, so a
+  heavy run that gave up or ended holds light runs back no longer; an intent file that cannot be read, or one written
+  in the last five seconds that holds no whole mark, also counts, fail closed): no light run is admitted while any heavy
+  run waits, and a heavy run that arrives
   during a light admission registers right after it. Each lock and slot file is opened twice (owner decision,
   2026-12-10): a writable descriptor that writes the holder record and never takes a lock, and a separate read-only
   open file description (`O_RDONLY | O_NOFOLLOW`, the same safety checks, the same file) on which the wrapper takes
@@ -136,6 +147,12 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   scope of the eight named lock files. Accepted limit (owner decision, 2026-12-10): when a command starts a worker that
   does not keep the inherited lock descriptors and the wrapper is killed before it writes the holder record, nothing
   holds the lock or records that worker, so a later run can start beside it.
+- Known limitation in 0.4.0 (owner decision, 2026-12-10, "Theo đề xuất"): heavy-waiter priority is not guaranteed.
+  The pending marks in `heavy-intent.lock` are written without a lock, so two heavy waiters can pick the same record
+  and one can overwrite the other's mark and then leave; a failed first write leaves a short unreserved gap too. In
+  either case a new light run can start while a heavy job still waits for the lock (code round 4 of the pull request,
+  blockers B1 to B3, Acceptance 12 and 13). The heavy job still starts once the light runs drain. The redesign, one
+  `fcntl` byte-range lock per waiter record in place of the marks, follows 0.4.0.
 - Detached work: `run` refuses a command that asks for detached work: `-d` or `--detach` as an option of `up` or `run`
   in any Compose spelling (`docker compose`, `docker-compose`) or of `docker run` and `docker container run`; exit 64
   with a fixed message that tells the caller to wrap a foreground script that starts, tests and tears down.

@@ -458,10 +458,13 @@ def held_exclusively(fd):
 
 
 def slot_held(index):
-    """True while a light run holds slot `index`; False when free or its location is refused."""
+    """True while a light run holds slot `index`; False when free, missing or its location is refused. The probe opens
+    the slot read-only, as exclusive admission does, so a sandbox that allows only the main lock still sees it."""
     try:
-        fd = open_lock(SLOT_NAME % index)
+        fd = open_record(SLOT_NAME % index)
     except Refused:
+        return False
+    if fd is None:
         return False
     try:
         try:
@@ -475,10 +478,12 @@ def slot_held(index):
 
 
 def slot_orphaned(index):
-    """True when free slot `index` records a live process group whose wrapper stopped."""
+    """True when free slot `index` records a live process group whose wrapper stopped. Read-only, like `slot_held`."""
     try:
-        fd = open_lock(SLOT_NAME % index)
+        fd = open_record(SLOT_NAME % index)
     except Refused:
+        return False
+    if fd is None:
         return False
     try:
         return previous_group_running(fd, strict=True)
@@ -970,7 +975,8 @@ def run(args):
     if light:
         # A light command never starts above the lower limit, even when it falls back to the exclusive lock below.
         config['load'] = min(config['light_load'], config['load'])
-    unit_test = plain_unit_test(args.command)
+    # A command the heavy list names keeps the heavy memory tier even when its argv is a plain unit test run.
+    unit_test = light and plain_unit_test(args.command)
     if unit_test:
         config['memory_gb'] = config['unit_test_memory_gb']
     wait = args.wait_seconds if args.wait_seconds is not None else config['wait_minutes'] * 60
@@ -1209,22 +1215,101 @@ def slots_usable(count):
 
 
 REGISTER_PAUSE = 0.01
+# A heavy waiter registered with no wait cap keeps light admissions out this long after its last try.
+PENDING_NS = 5 * 10 ** 9
+MARK = b'%010d %020d\n'
+MARK_LEN = 32
+# Each heavy waiter keeps its own record, so one waiter that leaves never erases another's.
+MARK_RECORDS = 16
+
+
+def mark_live(record, now):
+    """True when `record` is one whole mark naming a live pid before its wait cap; None when it is not a whole mark."""
+    parts = record[:-1].split(b' ')
+    if (len(record) != MARK_LEN or not record.endswith(b'\n') or len(parts) != 2 or len(parts[0]) != 10
+            or len(parts[1]) != 20 or not all(part.isdigit() for part in parts)):
+        return None
+    pid, deadline = int(parts[0]), int(parts[1])
+    if now >= deadline:
+        return False
+    if pid <= 1:
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def mark_pending(intent, until=None):
+    """Write, before each try to register, this wrapper's pid and the system-wide monotonic time of its wait cap into
+    its own record, so light admissions refuse while this heavy waiter lives and may still start. The record is the one
+    that already names this pid, else the first that is empty or names no live waiter, else the pid's own index.
+    Writing needs no lock, so the mark is in place even while a light admission holds the intent lock exclusively.
+    True only when the whole record was written."""
+    now = time.monotonic_ns()
+    deadline = now + PENDING_NS if until is None else int(until * 10 ** 9)
+    own = b'%010d ' % os.getpid()
+    mark = MARK % (os.getpid(), max(deadline, 0))
+    taken = set()
+    try:
+        for _ in range(MARK_RECORDS):
+            raw = os.pread(intent, MARK_LEN * MARK_RECORDS, 0)
+            records = [raw[k:k + MARK_LEN] for k in range(0, MARK_LEN * MARK_RECORDS, MARK_LEN)]
+            index = next((k for k, record in enumerate(records) if record.startswith(own)), None)
+            if index is None:
+                index = next((k for k, record in enumerate(records) if k not in taken and (
+                    not record.strip(b'\0') or mark_live(record, now) is False)), os.getpid() % MARK_RECORDS)
+            if os.pwrite(intent, mark, index * MARK_LEN) != MARK_LEN:
+                return False
+            # Two new waiters may pick the same free record; the one whose write did not stay moves to another.
+            if os.pread(intent, MARK_LEN, index * MARK_LEN) == mark:
+                return True
+            taken.add(index)
+        return False
+    except OSError:
+        return False
+
+
+def heavy_pending(intent):
+    """True when any heavy waiter's record names a live wrapper before its wait cap. An empty intent file holds no
+    mark; one that cannot be read counts as pending, and so does a record that is not one whole mark while the file
+    was written in the last `PENDING_NS` (fail closed: a waiter whose write was cut short rewrites it on its next try)."""
+    try:
+        raw = os.pread(intent, MARK_LEN * MARK_RECORDS, 0)
+        written = os.fstat(intent).st_mtime_ns
+    except OSError:
+        return True
+    now = time.monotonic_ns()
+    for k in range(0, len(raw), MARK_LEN):
+        record = raw[k:k + MARK_LEN]
+        if not record.strip(b'\0'):
+            continue
+        live = mark_live(record, now)
+        if live or (live is None and time.time_ns() - written < PENDING_NS):
+            return True
+    return False
 
 
 def announce_waiting(intent, until=None):
     """Hold the intent lock shared while a heavy run waits, so no new light run is admitted; every heavy waiter holds it
     at once. A light admission holds it exclusively for a moment, so a try that collides with one is retried at once,
-    until it holds or `until` (a monotonic time) passes, never after a whole poll in which more light runs could pass."""
+    until it holds or `until` (a monotonic time) passes. Each try is preceded by the pending mark, which every light
+    admission reads under the exclusive lock, so no light run passes during the pause between tries; when the mark
+    cannot be written, the try is repeated without a pause instead."""
     if intent is None:
         return
     while True:
+        marked = mark_pending(intent, until)
         try:
             fcntl.flock(intent, fcntl.LOCK_SH | fcntl.LOCK_NB)
             return
         except BlockingIOError:
             if until is None or time.monotonic() >= until:
                 return
-            time.sleep(REGISTER_PAUSE)
+            time.sleep(REGISTER_PAUSE if marked else 0)
 
 
 def slot_busy(index):
@@ -1277,12 +1362,15 @@ def take_slot(fd, intent, count):
     """(None, None, slot) with the lock shared and one light slot held, else (reason, wait kind, None); the slot is
     (writable descriptor, read-only descriptor that holds the slot's kernel lock).
 
-    The intent lock is held exclusively across the whole admission, so no heavy waiter can register unseen in between."""
+    The intent lock is held exclusively across the whole admission, so no heavy waiter can register unseen in between,
+    and a heavy waiter whose try collided with an earlier admission has left its pending mark."""
     try:
         fcntl.flock(intent, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         return 'a heavy job is waiting for the lock', 'lock', None
     try:
+        if heavy_pending(intent):
+            return 'a heavy job is waiting for the lock', 'lock', None
         return admit_light(fd, count)
     finally:
         fcntl.flock(intent, fcntl.LOCK_UN)
