@@ -191,7 +191,7 @@ On Claude Code, `/finolabs-vibecode:<name>` names a skill exactly; type `/finola
 
 ### Agents
 
-The three agent definitions in `agents/` apply the skills above in a fresh context. They forbid project edits by instruction; their host deny-list covers `Write`, `Edit` and `NotebookEdit`, not every possible mutation tool. Reviewers can prepare a private draft for an authorized post. Native agent loading and tool restrictions depend on the host; Codex and Antigravity review routes use headless runs. Each answers a different question:
+The two agent definitions in `agents/` apply the skills above in a fresh context. They forbid project edits by instruction; their host deny-list covers `Write`, `Edit` and `NotebookEdit`, not every possible mutation tool. Reviewers can prepare a private draft for an authorized post. Native agent loading and tool restrictions depend on the host; Codex and Antigravity review routes use headless runs. Each answers a different question:
 
 | Agent | Question | Use it when |
 | --- | --- | --- |
