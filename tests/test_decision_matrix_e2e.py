@@ -26,6 +26,7 @@ qp = rr.quota_probe
 PICK = ROOT / "skills/delegate/scripts/route_pick.py"
 LEDGER = ROOT / "skills/delegate/scripts/ledger.py"
 CHECKUP = ROOT / "skills/setup/scripts/checkup.py"
+PROGRESS = ROOT / "skills/setup/scripts/project_progress.py"
 
 
 def C(install, model, effort):
@@ -206,13 +207,17 @@ class OneCellEveryConsumer(unittest.TestCase):
         self.assertEqual(self.starts(), [])
 
     def test_an_approved_project_override_reaches_pick_and_start(self):
-        """Decision B24 end to end through a real approval: the picker and the recorded rank read the override."""
+        """Decision B24 end to end through the shipped setup writer (code B4): `project_progress.py settings --set
+        decision-matrix=<JSON>` approves the override, and the picker, the recorded rank and the doctor read it."""
         import project_store as store
         repo = Path(os.path.realpath(self.home)) / "repo"
         repo.mkdir()
         subprocess.run(["git", "init", "-q", str(repo)], check=True, capture_output=True, stdin=subprocess.DEVNULL)
-        store.write_setting(repo, "decision-matrix", {"rows": {"implement.fix": {"4": list(reversed(FIX_4))}}})
+        override = json.dumps({"rows": {"implement.fix": {"4": list(reversed(FIX_4))}}})
+        out = self.script(PROGRESS, "settings", "--set", "decision-matrix=" + override, cwd=repo)
+        self.assertIn("decision-matrix changed", out)
         self.assertEqual(store.settings_state(repo)[0], "approved")
+        self.assertIn("project override in force", self.script(CHECKUP, cwd=repo))
         picked = self.script(PICK, "pick", "--kind", "implement.fix", "--level", "4", "--author", "antigravity",
                              cwd=repo).splitlines()
         self.assertTrue(picked[0].startswith("codex gpt-6.2-astra effort=medium "), picked)
@@ -220,6 +225,12 @@ class OneCellEveryConsumer(unittest.TestCase):
         self.assertTrue(outside.startswith("claude claude-opus-5-5 effort=high "), outside)
         self.assertEqual(self.ledger_rank("claude", "claude-opus-5-5", "high", checkout=repo), ("implement.fix", 2))
         self.assertEqual(self.ledger_rank("claude", "claude-opus-5-5", "high"), ("implement.fix", 1))
+        # The same writer clears it, and the repository routes by the user's matrix again.
+        self.assertIn("decision-matrix changed",
+                      self.script(PROGRESS, "settings", "--clear", "decision-matrix", cwd=repo))
+        again = self.script(PICK, "pick", "--kind", "implement.fix", "--level", "4", "--author", "antigravity",
+                            cwd=repo)
+        self.assertTrue(again.startswith("claude claude-opus-5-5 effort=high "), again)
 
     def review_row(self, kind="code", author="claude"):
         text = dm.host_text()

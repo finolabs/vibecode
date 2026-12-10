@@ -185,6 +185,35 @@ class Apply(Base):
         code, _, err = self.cli('preview', '--cells', self.cells(DOCS))
         self.assertEqual(code, 3)
         self.assertIn('newer version', err)
+        # Security B4: convert refuses the same file before any backup or publish, preview and write alike.
+        newer = self.matrix.read_bytes()
+        for args in (('convert',), ('convert', '--yes', '0' * 64)):
+            code, _, err = self.cli(*args)
+            self.assertEqual(code, 3)
+            self.assertIn('matrix written by a newer version; update the plugin', err)
+        self.assertEqual(self.matrix.read_bytes(), newer)
+        self.assertEqual(self.backups(), [])
+
+    def test_a_rejected_file_is_never_shown_as_an_unset_matrix(self):
+        """Code B6: show and recommend surface part E7's state, not an unset or legacy assignment matrix."""
+        for raw, state, note in ((b'{"schema": 1, "bogus": 1}', 'invalid', 'no route, run /setup delegation'),
+                                 (json.dumps({'schema': 2}).encode(), 'unsupported', 'update the plugin')):
+            self.matrix.write_bytes(raw)
+            self.matrix.chmod(0o600)
+            code, out, _ = self.cli('show')
+            self.assertEqual(code, 3)
+            self.assertTrue(out.startswith(f'source={state}; '), out)
+            self.assertIn(note, out)
+            self.assertNotIn('not set', out)
+            code, out, _ = self.cli('recommend')
+            result = json.loads(out)
+            self.assertFalse(result['recommend'])
+            self.assertEqual(result['source'], state)
+            self.assertIn(note, result['reason'])
+        self.set_host(LEGACY)  # with a usable section the legacy reader routes, and the state is said first
+        code, out, _ = self.cli('show')
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith('source=unsupported; matrix written by a newer version; routing reads'), out)
 
     def test_legacy_section_must_convert_first(self):
         self.set_host(LEGACY)
@@ -536,6 +565,39 @@ class Method(Base):
         self.assertTrue(all(c.get('pool') == 'codex-accounts' and 'install' not in c for c in level2), level2)
         self.assertTrue(any(line.startswith('evidence implement.fix 2 codex-accounts ')
                             for line in result['evidence']))
+
+    def cohort(self, installs, level, row='implement.fix'):
+        self.set_host(BARE)
+        data = {'schema': self.dm.SCHEMA, 'consent': TODAY, 'installs': installs, 'rows': {}}
+        ctx = self.dm.Context(BARE, data, 'matrix')
+        return self.writer.cohort(ctx, row, level, set(), 'balanced')
+
+    def test_the_cohort_respects_level_bands(self):
+        """Code B5: an install whose level band does not cover the cell is never proposed for it."""
+        installs = {'claude': {'levels': [1, 5]}, 'codex': {'levels': [4, 5]}}
+        self.assertEqual({c['install'] for c in self.cohort(installs, 2)}, {'claude'})
+        self.assertIn('codex', {c['install'] for c in self.cohort(installs, 4)})
+
+    def test_a_gateway_install_offers_its_own_served_ids(self):
+        """Code B5 (part D1): a gateway install proposes only its own listed ids, never the catalog's models."""
+        installs = {'claudegw': {'levels': [1, 5], 'gateway': ['vendor/model-x']}}
+        items = self.cohort(installs, 3)
+        self.assertTrue(items)
+        self.assertEqual({(c['install'], c['model']) for c in items}, {('claudegw', 'vendor/model-x')})
+
+    def test_drift_ledger_offers_a_typed_cell(self):
+        """Code B5: drift reads each confirmed `types` list, not only plain and plan lists."""
+        self.set_host(BARE)
+        fix = [C('claude', 'claude-sonnet-5-5', 'medium'), C('codex', 'gpt-6.2-sol', 'medium')]
+        typed = {'types': {'frontend': fix, '*': fix}}
+        cells = {'rows': {'implement.fix': {'1-4': typed, '5': {'plan': True, 'run': fix}}}}
+        _, token = self.preview(cells)
+        self.assertEqual(self.cli('apply', '--cells', self.cells(cells), '--yes', token)[0], 0)
+        self.ledger({('claude', 'claude-sonnet-5-5'): (10, 20), ('codex', 'gpt-6.2-sol'): (20, 20)})
+        out = self.cli('drift', '--ledger')[1]
+        self.assertIn('drift ledger implement.fix 1-4 type frontend: the ledger now meets the minimum sample; '
+                      'recommended order codex gpt-6.2-sol medium > claude claude-sonnet-5-5 medium', out)
+        self.assertIn('drift ledger implement.fix 1-4 type *: ', out)
 
     def test_drift_ledger_offers_a_pooled_cell(self):
         """Ledger samples are keyed by the dispatched install; a pool's candidate sums its members."""

@@ -14,12 +14,12 @@ svg{width:100%;min-width:900px;display:block}
 </style></head><body><div class="frame">
 <p class="eyebrow">Example configuration · finolabs-vibecode</p>
 <h1>Example assignment matrix: who takes which work</h1>
-<p class="sub">One example of an assignment matrix in host.md, not a rule or a default: your own matrix decides who takes what. Each cell is the model's tier; the resolver prints the model and effort.</p>
+<p class="sub">One example of an assignment matrix in host.md, not a rule or a default. It routes only while no confirmed decision-matrix.json is in force (source legacy); once one is, that file decides and this section is not read. Each cell is the model's tier; the resolver prints the model and effort.</p>
 <svg viewBox="0 0 1280 940" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="assignment-matrix-light-title" aria-describedby="assignment-matrix-light-desc">
 <title id="assignment-matrix-light-title">Example assignment matrix: who takes which work</title>
-<desc id="assignment-matrix-light-desc">An example assignment matrix, not a rule: rows of work against the agent families claude, codex and antigravity. Code L1–2: claude strong model (main); antigravity strong model (overflow). Code L3: claude frontier model (main); codex strong model (backup); antigravity frontier model (overflow). Code L4–5: claude frontier model (main); codex frontier model (backup); antigravity frontier model (overflow). Frontend, design, video, 3D: claude frontier model (main). Image generation: codex strong model (specialist). Planning (Spec Kit): claude frontier model (specialist). Code review: codex strong / frontier model (main); antigravity when codex is out of quota (fallback). Security review (same as code review): codex strong / frontier model (main); antigravity when codex is out of quota (fallback). Navigator, advisor: codex strong / frontier model (main). Docs review: codex strong model (main). UI review: antigravity frontier vision model (specialist · headless CLI). Coordination (grade, route, accept, merge): claude the coordinator session only (coordinator only). Each cell is a tier: route_pick.py prints the exact model and effort from the resolver (decision_matrix.py resolve). A family that is out of quota is skipped, and the work goes to the next one that fits. Reviews go to a family that did not write the change, unless a higher model of that family holds the role (review_route.py).</desc>
+<desc id="assignment-matrix-light-desc">An example assignment matrix from host.md, not a rule: it routes only while no confirmed decision-matrix.json is in force, and that file wins once confirmed. Rows of work against the agent families claude, codex and antigravity. Code L1–2: claude strong model (main); antigravity strong model (overflow). Code L3: claude frontier model (main); codex strong model (backup); antigravity frontier model (overflow). Code L4–5: claude frontier model (main); codex frontier model (backup); antigravity frontier model (overflow). Frontend, design, video, 3D: claude frontier model (main). Image generation: codex strong model (specialist). Planning (Spec Kit): claude frontier model (specialist). Code review: codex strong / frontier model (main); antigravity when codex is out of quota (fallback). Security review (same as code review): codex strong / frontier model (main); antigravity when codex is out of quota (fallback). Navigator, advisor: codex strong / frontier model (main). Docs review: codex strong model (main). UI review: antigravity frontier vision model (specialist · headless CLI); codex eligible fallback (routed as a code review). Coordination (grade, route, accept, merge): claude the coordinator session only (coordinator only). Each cell is a tier: route_pick.py prints the exact model and effort from the resolver (decision_matrix.py resolve). A family that is out of quota is skipped, and the work goes to the next one that fits. Reviews go to a family that did not write the change, unless a higher model of that family holds the role (review_route.py). With no independent family available, the author's family reviews as a disclosed same-family fallback.</desc>
 <rect width="100%" height="100%" fill="#F7F7FB"/>
-<text x="40" y="32" fill="#5B5B79" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.14em">EXAMPLE CONFIGURATION, NOT A RULE · YOUR OWN ASSIGNMENT MATRIX DECIDES</text>
+<text x="40" y="32" fill="#5B5B79" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.14em">LEGACY-SOURCE EXAMPLE, NOT A RULE · A CONFIRMED DECISION MATRIX WINS</text>
 <text x="40" y="76" fill="#5B5B79" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.14em">WORK</text>
 <text x="512" y="76" fill="#0B0B17" font-size="14" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">claude</text>
 <text x="800" y="76" fill="#0B0B17" font-size="14" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">codex</text>
@@ -114,7 +114,9 @@ svg{width:100%;min-width:900px;display:block}
 <rect x="40" y="660" width="1200" height="48" rx="8" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.14)" stroke-width="1"/>
 <text x="56" y="689" fill="#0B0B17" font-size="15" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">UI review</text>
 <text x="512" y="689" fill="#5B5B79" font-size="14" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">—</text>
-<text x="800" y="689" fill="#5B5B79" font-size="14" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">—</text>
+<rect x="664" y="664" width="272" height="40" rx="6" fill="#FFFFFF" stroke="rgba(11,11,23,0.70)" stroke-width="1"/>
+<text x="800" y="681" fill="#0B0B17" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">eligible fallback</text>
+<text x="800" y="697" fill="#5B5B79" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">routed as a code review</text>
 <rect x="952" y="664" width="272" height="40" rx="6" fill="#EDDFF7" stroke="#4B1E73" stroke-width="1"/>
 <text x="1088" y="681" fill="#0B0B17" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">frontier vision model</text>
 <text x="1088" y="697" fill="#5B5B79" font-size="11" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">specialist · headless CLI</text>
@@ -129,16 +131,17 @@ svg{width:100%;min-width:900px;display:block}
 <text x="40" y="800" fill="#0B0B17" font-size="14" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Each cell is a tier: route_pick.py prints the exact model and effort from the resolver (decision_matrix.py resolve).</text>
 <text x="40" y="822" fill="#0B0B17" font-size="14" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">A family that is out of quota is skipped, and the work goes to the next one that fits.</text>
 <text x="40" y="844" fill="#0B0B17" font-size="14" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Reviews go to a family that did not write the change, unless a higher model of that family holds the role (review_route.py).</text>
-<line x1="40" y1="876" x2="1240" y2="876" stroke="rgba(11,11,23,0.12)" stroke-width="0.8"/>
-<text x="40" y="908" fill="#5B5B79" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.14em">LEGEND</text>
-<rect x="160" y="896" width="32" height="16" rx="4" fill="#DCF3E8" stroke="#156B58" stroke-width="1"/>
-<text x="204" y="908" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">main</text>
-<rect x="292" y="896" width="32" height="16" rx="4" fill="#FFFFFF" stroke="rgba(11,11,23,0.70)" stroke-width="1"/>
-<text x="336" y="908" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">backup or overflow</text>
-<rect x="536" y="896" width="32" height="16" rx="4" fill="#EDDFF7" stroke="#4B1E73" stroke-width="1"/>
-<text x="580" y="908" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">specialist</text>
-<rect x="716" y="896" width="32" height="16" rx="4" fill="rgba(91,91,121,0.10)" stroke="#8B8BA6" stroke-width="1" stroke-dasharray="4,3"/>
-<text x="760" y="908" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">coordinator only</text>
-<text x="1240" y="908" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="end">— no work of this kind</text>
+<text x="40" y="866" fill="#0B0B17" font-size="14" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">With no independent family available, the author&#x27;s family reviews as a disclosed same-family fallback.</text>
+<line x1="40" y1="892" x2="1240" y2="892" stroke="rgba(11,11,23,0.12)" stroke-width="0.8"/>
+<text x="40" y="924" fill="#5B5B79" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.14em">LEGEND</text>
+<rect x="160" y="912" width="32" height="16" rx="4" fill="#DCF3E8" stroke="#156B58" stroke-width="1"/>
+<text x="204" y="924" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">main</text>
+<rect x="292" y="912" width="32" height="16" rx="4" fill="#FFFFFF" stroke="rgba(11,11,23,0.70)" stroke-width="1"/>
+<text x="336" y="924" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">backup or overflow</text>
+<rect x="536" y="912" width="32" height="16" rx="4" fill="#EDDFF7" stroke="#4B1E73" stroke-width="1"/>
+<text x="580" y="924" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">specialist</text>
+<rect x="716" y="912" width="32" height="16" rx="4" fill="rgba(91,91,121,0.10)" stroke="#8B8BA6" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="760" y="924" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">coordinator only</text>
+<text x="1240" y="924" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="end">— no work of this kind</text>
 </svg>
 </div></body></html>
