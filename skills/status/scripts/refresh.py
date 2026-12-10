@@ -60,6 +60,7 @@ METRICS_OFF = "metrics are off (FNL_METRICS=off)"
 # Events written by commands, not hooks: kept out of every session-based number.
 SESSIONLESS = ("merge_gate", "merge", "heavy_job")
 SCORECARD_ROWS, QUOTA_ROWS, HEAVY_DAYS = 80, 40, 14
+THROUGHPUT_ROWS = 8
 SCORECARD_KEYS = ("kind", "level", "runner", "model", "effort", "runs", "first_pass", "rework", "escalations", "small")
 QUOTA_KEYS = ("family", "pool", "model", "effort", "pairs", "median_pp", "small")
 QUOTA_REASONS = ("no_snapshot", "stale", "no_later_reading", "window_reset", "overlap")
@@ -207,17 +208,29 @@ def quota_spend_metrics(ledger, start):
             "truncated": max(0, len(rows) - QUOTA_ROWS)}
 
 
+def event_time(event):
+    return datetime.fromisoformat(event["ts"])
+
+
+def pr_key(event):
+    return event["repo"], event["pr"]
+
+
+def earliest_merges(events):
+    merges = {}
+    for event in sorted((e for e in events if e["event"] == "merge"), key=event_time):
+        merges.setdefault(pr_key(event), event)
+    return merges
+
+
 def merge_gate_metrics(events, start):
     """Merge-check runs, block reasons, rework rounds, approve-to-merge minutes and merges with derived overrides.
     Uses every retained event and returns None without a merge_gate or merge event. Merges count once per (repo, pr), the earliest;
     deduplication and the joins run over all retained events before the period filter. Joins only by repository
     code and pull request number."""
-    def at(e):
-        return datetime.fromisoformat(e["ts"])
+    at = event_time
     all_gates = sorted((e for e in events if e["event"] == "merge_gate"), key=at)
-    counted = {}
-    for m in sorted((e for e in events if e["event"] == "merge"), key=at):
-        counted.setdefault((m["repo"], m["pr"]), m)
+    counted = earliest_merges(events)
     if not all_gates and not counted:
         return None
     gates = [e for e in all_gates if local_date(e["ts"]) >= start]
@@ -237,28 +250,179 @@ def merge_gate_metrics(events, start):
         if "rounds" in e and (e["kinds"] or e["reasons"] != ["unknown"]):
             rounds_by_pr[(e["repo"], e["pr"])] = e["rounds"]
     rounds = list(rounds_by_pr.values())
-    approvals = defaultdict(list)
+    gates_by_pr, reviews = defaultdict(list), defaultdict(list)
+    for e in all_gates:
+        gates_by_pr[pr_key(e)].append(e)
     for e in events:
-        if e["event"] == "review" and e["verdict"] == "APPROVE":
-            approvals[(e["repo"], e["pr"])].append(at(e))
-    waits, counts = [], dict(auto=0, owner=0, override=0, unchecked=0)
+        if e["event"] == "review":
+            reviews[pr_key(e)].append(e)
+    waits, first_waits = [], []
+    counts = dict(auto=0, owner=0, override=0, unchecked=0)
     for m in merges:
         key, when = (m["repo"], m["pr"]), at(m)
         if m["via"] in ("auto", "owner"):
             counts[m["via"]] += 1
-        earlier = [g for g in all_gates if (g["repo"], g["pr"]) == key and at(g) < when]
+        earlier = [g for g in gates_by_pr[key] if at(g) < when]
         if not earlier:
             counts["unchecked"] += 1
         elif earlier[-1]["passed"] is False:
             counts["override"] += 1
-        approved = [a for a in approvals[key] if a < when]
+        seen = [r for r in reviews[key] if at(r) < when]
+        if seen:
+            first_waits.append(int((when - min(map(at, seen))).total_seconds() // 60))
+        approved = [at(r) for r in seen if r["verdict"] == "APPROVE"]
         if approved:
             waits.append(int((when - max(approved)).total_seconds() // 60))
     return {"runs": len(gates), "passed": sum(e["passed"] is True for e in gates),
             "prs": len({(e["repo"], e["pr"]) for e in gates}), "weeks": weeks, "reasons": reasons,
             "rounds": {"n": len(rounds), "p50": nearest_rank(rounds, .5), "p90": nearest_rank(rounds, .9)},
             "approve_to_merge": {"n": len(waits), "p50_min": nearest_rank(waits, .5), "p90_min": nearest_rank(waits, .9)},
+            "first_review_to_merge": {"n": len(first_waits), "p50_min": nearest_rank(first_waits, .5),
+                                      "p90_min": nearest_rank(first_waits, .9)},
             "merges": counts}
+
+
+def distribution(values):
+    measured = [v for v in values if v is not None]
+    return {"n": len(measured), "p50": nearest_rank(measured, .5), "p90": nearest_rank(measured, .9)}
+
+
+def review_rework_tokens(reviews, expected):
+    """Sum complete, attributable attempt totals only. A merge count attests to the whole scope, not just posts."""
+    if expected is None:
+        return None
+    measured = {}
+    for review in reviews:
+        attempt, tokens = review.get("review_attempt"), review.get("review_tokens")
+        if attempt is None or attempt > expected:
+            return None
+        if tokens is not None and measured.setdefault(attempt, tokens) != tokens:
+            return None
+    return sum(measured.values()) if len(measured) == expected else None
+
+
+def review_dispatches(events, starts):
+    """Use retained session-start links, not project labels, paths, review URLs, or a guessed host."""
+    sessions, targets, candidates = defaultdict(dict), defaultdict(set), []
+    for e in events:
+        if e["event"] == "session_start" and e.get("dispatch"):
+            key, dispatch, ts = (e["repo"], e["sid"]), e["dispatch"], event_time(e)
+            sessions[key][dispatch] = min(ts, sessions[key].get(dispatch, ts))
+    for e in events:
+        if e["event"] != "review":
+            continue
+        key, when = pr_key(e), event_time(e)
+        links = sessions[(e["repo"], e["sid"])]
+        if len(links) != 1:
+            continue
+        dispatch, started = next(iter(links.items()))
+        row = starts.get(dispatch, {})
+        if started <= when and row.get("kind") == "review":
+            targets[dispatch].add(key)
+            query = row.get("pick_query")
+            candidates.append((key, dispatch, when, query if isinstance(query, dict) else {}))
+    linked = defaultdict(dict)
+    for key, dispatch, when, query in candidates:
+        if len(targets[dispatch]) == 1 and (dispatch not in linked[key] or when < linked[key][dispatch][0]):
+            linked[key][dispatch] = when, query
+    return linked
+
+
+def throughput_metrics(events, starts, start, today):
+    """One earliest merge per (repo, pr). A bounded comparison of equal calendar windows and exactly matched cohorts."""
+    merges = {key: e for key, e in earliest_merges(events).items() if start <= local_date(e["ts"]) <= today}
+    if not merges:
+        return None
+    by_pr = defaultdict(lambda: defaultdict(list))
+    linked = review_dispatches(events, starts)
+    for e in sorted(events, key=event_time):
+        if e["event"] not in ("review", "merge_gate", "heavy_job") or "pr" not in e:
+            continue
+        key = pr_key(e)
+        if key in merges and event_time(e) < event_time(merges[key]):
+            by_pr[key][e["event"]].append(e)
+
+    half = ((today - start).days + 1) // 2
+    after = today - timedelta(days=half - 1)
+    before_end = start + timedelta(days=half - 1)
+    cohorts, all_rows, route_pairs = defaultdict(lambda: ([], [])), [], Counter()
+    routes_linked, unclassified, outside = 0, 0, 0
+    split_samples = defaultdict(list)
+    codes = {key: Counter() for key in ("slot_cause", "heavy_outcome", "receipt_proof", "budget_state", "strict_base", "behind")}
+    for key, merge in merges.items():
+        when, day = event_time(merge), local_date(merge["ts"])
+        gates, reviews, heavy = (by_pr[key][kind] for kind in ("merge_gate", "review", "heavy_job"))
+        observed = {}
+        for g in gates:
+            observed.update({field: g[field] for field in ("receipt_proof", "budget_state", "budget_s", "strict_base", "behind")
+                             if field in g})
+        kinds = next((tuple(g["kinds"]) for g in reversed(gates) if g["kinds"]), ())
+        rounds = next((g["rounds"] for g in reversed(gates)
+                       if "rounds" in g and (g["kinds"] or g["reasons"] != ["unknown"])), None)
+        split_counts = {kind: count for g in gates for kind, count in g.get("splits", {}).items()}
+        for kind in set(kinds) | {r["kind"] for r in reviews} | split_counts.keys():
+            split_samples[kind].append((split_counts.get(kind), rounds))
+
+        levels = set()
+        for posted, query in linked[key].values():
+            if posted >= when:
+                continue
+            routes_linked += 1
+            requested, selected, nearest = (query.get(f) for f in ("requested_level", "selected_level", "nearest_level"))
+            level = requested if requested is not None else query.get("level")  # older ledger pick metadata
+            levels.add(level if type(level) is int and 1 <= level <= 5 else None)
+            if (type(requested) is int and 1 <= requested <= 5 and type(selected) is int and 1 <= selected <= 5
+                    and type(nearest) is bool and nearest == (requested != selected)):
+                route_pairs[requested, selected, nearest] += 1
+        level = next(iter(levels)) if len(levels) == 1 else None
+
+        slot = max((r for r in reviews if "slot_wait_s" in r), key=lambda r: (r["slot_wait_s"], event_time(r)), default=None)
+        if slot:
+            codes["slot_cause"][slot["slot_wait_cause"]] += 1
+        for outcome in {h["outcome"] for h in heavy}:
+            codes["heavy_outcome"][outcome] += 1
+        for field in ("receipt_proof", "budget_state", "strict_base", "behind"):
+            if field in observed:
+                value = observed[field] if field != "behind" else ("behind" if observed[field] else "not behind")
+                codes[field][value] += 1
+        first = reviews[0] if reviews else None
+        approval = next((r for r in reversed(reviews) if r["verdict"] == "APPROVE"), None)
+        row = {"slot_wait": slot["slot_wait_s"] if slot else None, "rounds": rounds,
+               "heavy_wait": max((h["wait_s"] for h in heavy), default=None), "budget_time": observed.get("budget_s"),
+               "first_wait": int((when - event_time(first)).total_seconds() // 60) if first else None,
+               "approve_wait": int((when - event_time(approval)).total_seconds() // 60) if approval else None,
+               "tokens": review_rework_tokens(reviews, merge.get("review_attempts"))}
+        all_rows.append(row)
+        if not half or before_end < day < after:
+            outside += 1
+        elif level is None or not kinds:
+            unclassified += 1
+        else:
+            cohorts[key[0], kinds, level][int(day >= after)].append(row)
+
+    def summarize(rows):
+        return {"n": len(rows), **{field: distribution(r[field] for r in rows) for field in rows[0]}}
+
+    matched = []
+    unmatched = 0
+    for (repo, kinds, level), (old, new) in sorted(cohorts.items()):
+        if old and new:
+            matched.append({"repo": repo, "kinds": list(kinds), "level": level,
+                            "before": summarize(old), "after": summarize(new)})
+        else:
+            unmatched += len(old) + len(new)
+    totals = summarize(all_rows)
+    return {"n": totals["n"], "tokens": totals["tokens"], "unclassified": unclassified, "unmatched": unmatched,
+            "outside": outside, "truncated": max(0, len(matched) - THROUGHPUT_ROWS), "cohorts": matched[:THROUGHPUT_ROWS],
+            "windows": {"before": [start.isoformat(), before_end.isoformat()], "after": [after.isoformat(), today.isoformat()]} if half else None,
+            "splits": {kind: {"eligible": len(samples), "counts": distribution(count for count, _ in samples),
+                              "rounds": distribution(rounds for count, rounds in samples if count),
+                              "with_splits": sum(bool(count) for count, _ in samples)} for kind, samples in split_samples.items()},
+            "observations": {**{field: dict(counts) for field, counts in codes.items()},
+                             **{field: totals[field] for field in ("slot_wait", "heavy_wait", "budget_time")},
+                             "post_merge_budget_failures": None},
+            "route": {"linked": routes_linked, "pairs": [{"requested": r, "selected": s, "nearest": nearest, "n": n}
+                      for (r, s, nearest), n in sorted(route_pairs.items())]}}
 
 
 def heavy_job_metrics(events, today):
@@ -750,7 +914,7 @@ def build(days=WEEKS * 7, cwd=None):
 
     delegation, first_pass, fp_week, runs, handed_off = None, None, [None] * WEEKS, 0, None
     ledger_note = "the delegate skill is not installed"
-    route_rows, has_judge_route, away, ledger = [], False, None, None
+    route_rows, has_judge_route, away, ledger, starts = [], False, None, None, {}
     if LEDGER.exists():
         try:
             usage_start = min((local_date(e["ts"]) for e in events), default=None)
@@ -767,10 +931,9 @@ def build(days=WEEKS * 7, cwd=None):
             ledger_note = "%d runs" % runs if runs else NO_FINISHED
         except Exception:
             delegation, ledger_note = None, LEDGER_UNREADABLE
-    # The four dashboard-metrics blocks are published only with metrics consent and FNL_METRICS not off, checked
-    # once here before any of them is built: without it no builder and no ledger reader runs, whatever is retained.
+    # These dashboard metrics are published only with metrics consent and FNL_METRICS not off.
     # A failure in one builder leaves only that view empty.
-    scorecard = quota_spend = merge_gate = heavy_jobs = None
+    scorecard = quota_spend = merge_gate = heavy_jobs = throughput = None
     metrics_on = fm.enabled()
     off_reason = None if metrics_on else (METRICS_OFF if os.environ.get("FNL_METRICS", "").lower() == "off" else NO_CONSENT)
     if metrics_on:
@@ -793,6 +956,10 @@ def build(days=WEEKS * 7, cwd=None):
             heavy_jobs = heavy_job_metrics(recorded_events, today)
         except Exception:
             heavy_jobs = None
+        try:
+            throughput = throughput_metrics(recorded_events, starts, start, today)
+        except Exception:
+            throughput = None
 
     missing = {}
     for key in ("activity", "router", "use", "load"):
@@ -818,6 +985,8 @@ def build(days=WEEKS * 7, cwd=None):
         missing["merge_gate"] = off_reason or why or "no merge check recorded yet"
     if heavy_jobs is None:
         missing["heavy_jobs"] = off_reason or why or "no heavy job recorded in 14 days"
+    if throughput is None:
+        missing["throughput"] = off_reason or "no readable merged PR sample in this period"
 
     unverified = Counter()
     for row in delegation or []:
@@ -843,6 +1012,7 @@ def build(days=WEEKS * 7, cwd=None):
         "accepted_unverified": [{"agent": agent, "count": count} for agent, count in sorted(unverified.items())],
         "judge": judge_metrics(events, route_rows, has_judge_route, ledger_note),
         "scorecard": scorecard, "quota_spend": quota_spend, "merge_gate": merge_gate, "heavy_jobs": heavy_jobs,
+        "throughput": throughput,
         "reviews": reviews or None, "review_stats": review_stats if groups else None, "activity": activity if events else None,
         "sources": [
             {"name": "hooks", "ok": bool(events), "note": "%d events" % len(events) if events else (why or "")},

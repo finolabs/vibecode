@@ -888,9 +888,70 @@
     var rounds = hasRounds(r) ? named(tipOn(t("div", "meta", summary),
       {title: count(r.n) + " pull requests", items: ["latest measured merge check in this period"]}), "group", summary) :
       t("div", "meta", NO_ROUNDS);
+    var first = g.first_review_to_merge || {}, merged = count(m.auto) + count(m.owner);
+    var firstLine = "first recorded review -> merge · " + count(first.n) + "/" + merged + " measured · " +
+      (first.n ? "p50 " + minutesText(first.p50_min) + " · p90 " + minutesText(first.p90_min) : "unknown");
     return stack([stackColumns(weeks, "merge checks per week: " + count(g.runs) + " runs, " + count(g.passed) + " passed"),
       legend([["passed", "var(--p)"], ["blocked", "var(--p2)"]]),
-      blocked.length ? hbars(blocked, "var(--p)") : t("div", "meta", "no blocked run in this period"), line, rounds]);
+      blocked.length ? hbars(blocked, "var(--p)") : t("div", "meta", "no blocked run in this period"),
+      t("div", "meta", firstLine), line, rounds]);
+  }
+  function throughputPanel() {
+    var block = D.throughput;
+    if (!block) return null;
+    var number = function (n) { return Number(n).toLocaleString(); };
+    var seconds = function (n) { return number(n) + " s"; };
+    var stat = function (v, total, fmt) {
+      return (v.n ? fmt(v.p50) + " / " + fmt(v.p90) : "unknown") + " · " + v.n + "/" + total + " measured";
+    };
+    var codeText = function (v) {
+      var keys = Object.keys(v).sort();
+      return keys.length ? keys.map(function (k) { return k + " " + v[k]; }).join(", ") : "unknown";
+    };
+    var tokenLabel = "Review/rework tokens per merged PR";
+    var measures = [["Ready to admission", "slot_wait", seconds], ["Heavy-job wait", "heavy_wait", seconds],
+      ["Budget-check time", "budget_time", seconds], ["Gate rework rounds", "rounds", number],
+      ["First recorded review to merge", "first_wait", minutesText], ["Latest approval to merge", "approve_wait", minutesText],
+      [tokenLabel, "tokens", number]];
+    var parts = [t("p", "meta", block.n + " merged PRs · " + tokenLabel + " (p50 / p90) " + stat(block.tokens, block.n, number)),
+      t("p", "meta", "Tokens cover attributable review and rework attempts only, not all development spend. Incomplete totals are unknown.")];
+    if (block.windows) {
+      parts.push(t("p", "meta", "Before " + block.windows.before.join(" to ") + " · After " + block.windows.after.join(" to ") +
+        ". Equal calendar windows, not an intervention date or evidence of savings."));
+    }
+    if (!block.cohorts.length) parts.push(t("p", "meta", "No matching repository, review-kind set and requested-level cohort in both windows."));
+    block.cohorts.forEach(function (row) {
+      var label = row.repo + " · " + row.kinds.join(" + ") + " · L" + row.level;
+      parts.push(h("details", "", [t("summary", "", label + " · " + row.before.n + " before / " + row.after.n + " after"),
+        tableOf("Measured p50 / p90", ["Measure", "Before", "After"], measures.map(function (m) {
+          return [m[0], stat(row.before[m[1]], row.before.n, m[2]), stat(row.after[m[1]], row.after.n, m[2])];
+        }))]));
+    });
+    var exclusions = [];
+    if (block.unclassified) exclusions.push(block.unclassified + " unknown kind or level");
+    if (block.unmatched) exclusions.push(block.unmatched + " in one window only");
+    if (block.outside) exclusions.push(block.outside + " outside equal windows");
+    if (block.truncated) exclusions.push(block.truncated + " more matching cohorts");
+    if (exclusions.length) parts.push(t("p", "meta", "Not shown · " + exclusions.join(" · ")));
+
+    var o = block.observations, route = block.route;
+    var pairs = route.pairs.map(function (p) { return "L" + p.requested + " to L" + p.selected + (p.nearest ? " (nearest)" : "") + " × " + p.n; });
+    var routeMeasured = route.pairs.reduce(function (sum, p) { return sum + p.n; }, 0);
+    var signals = [["Nearest-level routing", (pairs.join(", ") || "unknown") + " · " + routeMeasured + "/" + route.linked + " linked dispatches measured"],
+      ["Ready to admission (p50 / p90)", stat(o.slot_wait, block.n, seconds)], ["Admission wait causes", codeText(o.slot_cause)],
+      ["Heavy-job wait (p50 / p90)", stat(o.heavy_wait, block.n, seconds)], ["Heavy-job outcomes", codeText(o.heavy_outcome)],
+      ["Check receipt proof", codeText(o.receipt_proof)], ["Budget proof state", codeText(o.budget_state)],
+      ["Budget-check time (p50 / p90)", stat(o.budget_time, block.n, seconds)], ["Post-merge budget failures", "unknown"],
+      ["Strict base observed", codeText(o.strict_base)], ["BEHIND observed", codeText(o.behind)]];
+    var kinds = Object.keys(block.splits).sort();
+    if (!kinds.length) signals.push(["Linked split counts and rounds", "unknown"]);
+    kinds.forEach(function (kind) {
+      var split = block.splits[kind];
+      signals.push([kind + " linked splits (p50 / p90)", stat(split.counts, split.eligible, number)],
+        [kind + " gate rounds on PRs with splits (p50 / p90)", stat(split.rounds, split.with_splits, number)]);
+    });
+    parts.push(h("details", "", [t("summary", "", "Recorded signals and gaps"), tableOf("Merged PR observations", ["Signal", "Observed"], signals)]));
+    return stack(parts);
   }
   function heavyJobsPanel() {
     var j = D.heavy_jobs;
@@ -1085,7 +1146,7 @@
   var emptyNotice = null;
   if (!D) {
     D = { missing: {}, sources: [] };
-    ["activity", "router", "use", "load", "depth", "reviews", "delegation", "scorecard", "quota_spend", "merge_gate", "heavy_jobs"].forEach(function (key) { D.missing[key] = "no data yet"; });
+    ["activity", "router", "use", "load", "depth", "reviews", "delegation", "scorecard", "quota_spend", "merge_gate", "heavy_jobs", "throughput"].forEach(function (key) { D.missing[key] = "no data yet"; });
     emptyNotice = h("div", "veil", [h("div", "notice", [h("div", "badge", [brandMark()]), t("strong", "", "No data yet"),
       t("span", "", "Run /finolabs-vibecode:status to build this page from your usage events and dispatch ledger."),
       t("span", "", "Usage events need your consent in /setup and a session started after it.")])]);
@@ -1242,7 +1303,7 @@
   if (D.load && D.load.top) {
     ld = hbars(D.load.top.map(function (x) { return { n: x.name, v: x.tokens, label: "~" + tok(x.tokens), tip: x.name + ": ~" + x.tokens + " tokens, loaded " + x.loads + " times (estimate)" }; }), "var(--p)");
   }
-  band2.appendChild(pane("load cost", D.load ? "tokens, ~" + tok(D.load.avg_tokens_per_session) + " per session" : "", "", ld, missing("load") || "hooks not installed or consent not given", "bars4"));
+  band2.appendChild(pane("load cost", D.load ? "estimated tokens, ~" + tok(D.load.avg_tokens_per_session) + " per session" : "", "", ld, missing("load") || "hooks not installed or consent not given", "bars4"));
   overview.appendChild(band2);
 
   /* Model x effort, then band 3: merge gate beside quota per dispatch. */
@@ -1251,6 +1312,8 @@
   band3.appendChild(pane("merge gate", "runs, 12 weeks", "", mergeGatePanel(), missing("merge_gate") || "no merge check recorded yet", "cols"));
   band3.appendChild(pane("quota per dispatch", "median drop, pp", "", quotaSpendPanel(), missing("quota_spend") || "no finished runs in this period", "bars4"));
   overview.appendChild(band3);
+  overview.appendChild(pane("review and merge throughput", "before / after", "", throughputPanel(),
+    missing("throughput") || "no readable merged PR sample in this period", "cols"));
 
   var unverified = D.accepted_unverified || [];
   overview.appendChild(pane("accepted without verification", "per agent · ledger escape hatch", "",
@@ -1270,7 +1333,7 @@
     })), count(D.scorecard.truncated)));
   if (D.merge_gate) {
     var mg = D.merge_gate, mga = mg.approve_to_merge || {}, mgm = mg.merges || {}, mgr = mg.reasons || {};
-    var mrounds = mg.rounds || {};
+    var mrounds = mg.rounds || {}, mgf = mg.first_review_to_merge || {};
     tabs.push(tableOf("merge gate", ["measure", "count"], [["runs", count(mg.runs)], ["passed", count(mg.passed)],
       ["blocked", count(mg.runs) - Math.min(count(mg.runs), count(mg.passed))], ["pull requests", count(mg.prs)]].concat(
       (Array.isArray(mg.weeks) ? mg.weeks : []).slice(0, 12).map(function (w, i) {
@@ -1278,6 +1341,8 @@
       }),
       BLOCKS.map(function (b) { return ["blocked: " + blockLabel(b), count(mgr[b[0]])]; }),
       [["review rework rounds median / p90", hasRounds(mrounds) ? mrounds.p50 + " / " + mrounds.p90 : NO_ROUNDS]],
+      [["first recorded review -> merge joined", count(mgf.n)], ["first recorded review -> merge p50", minutesText(mgf.p50_min)],
+        ["first recorded review -> merge p90", minutesText(mgf.p90_min)]],
       [["approve -> merge joined", count(mga.n)], ["approve -> merge p50", minutesText(mga.p50_min)], ["approve -> merge p90", minutesText(mga.p90_min)],
         ["merges auto", count(mgm.auto)], ["merges on the owner's go", count(mgm.owner)], ["overrides", count(mgm.override)], ["unchecked", count(mgm.unchecked)]])));
   }

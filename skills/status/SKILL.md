@@ -47,4 +47,6 @@ The process snapshot has a separate setup consent, off by default. It keeps only
 
 The Now project pane and its work records, the `running.live` and `running.quota` blocks and the rest of project progress are described in [references/dashboard.md](references/dashboard.md).
 
+Overview's throughput compares retained PR cohorts with the same repository, review-kind set and requested level. The merge gate shows first recorded review-to-merge and latest approval-to-merge separately. `refresh.py` publishes both only with metrics consent and leaves missing observations unknown. The comparison does not establish a cause (advisory, agent judgment).
+
 Project progress is on by default with metrics consent and a safely resolved host config. `Project progress: off` under `## Project progress` in canonical host config, or `FNL_PROGRESS=off`, disables it; missing or ambiguous config is off.
