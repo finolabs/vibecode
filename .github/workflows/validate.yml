@@ -121,7 +121,7 @@ jobs:
                     ["scripts/judge.py", "skills/delegate/scripts/judge.py", "skills/tidy/scripts/judge.py", "skills/verify/scripts/judge.py", "skills/advisor/scripts/judge.py"],
                     ["scripts/assignments.py", "skills/setup/scripts/assignments.py", "skills/delegate/scripts/assignments.py", "skills/review-gate/scripts/assignments.py", "skills/tidy/scripts/assignments.py", "skills/verify/scripts/assignments.py", "skills/advisor/scripts/assignments.py"],
                     ["scripts/verify_claim.py", "skills/verify/scripts/verify_claim.py"],
-                    ["scripts/select_tests.py", "skills/verify/scripts/select_tests.py"],
+                    ["scripts/select_tests.py", "skills/review-gate/scripts/select_tests.py", "skills/verify/scripts/select_tests.py"],
                     ["scripts/record.py", "skills/coding-router/scripts/record.py", "skills/delegate/scripts/record.py", "skills/verify/scripts/record.py", "skills/review-gate/scripts/record.py"],
                     ["scripts/context_steward.py", "skills/tidy/scripts/context_steward.py"],
                     ["scripts/project_store.py", "skills/status/scripts/project_store.py", "skills/setup/scripts/project_store.py", "skills/verify/scripts/project_store.py", "skills/review-gate/scripts/project_store.py", "skills/delegate/scripts/project_store.py"],

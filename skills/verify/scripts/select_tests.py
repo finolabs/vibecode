@@ -12,6 +12,8 @@ A changed file no module names prints as
 `no test names: <path>`. The only commands run are `git diff --name-only`, `git merge-base` and
 `git cat-file blob`, with a fixed argv and no shell; no test runs. Untracked files are not seen.
 Advisory: the text match is a heuristic, so a module that builds a path at run time can be missed.
+Imported, `selected_at` makes the same selection against a commit's tree, read from local objects with
+`git ls-tree` and `git cat-file --batch` (the merge check and the review brief read a pull request's head this way).
 
 When every change that selected a module lies inside at most five functions, the test classes that
 name one of them follow under their own heading, to rerun while fixing; a module whose every class does
@@ -105,10 +107,11 @@ def select(root, changed):
     return sorted(reasons), unnamed
 
 
-def selected(root, changed):
-    """Return ({module name: changed paths that selected it}, changed paths no module names)."""
-    modules = test_modules(root)
-    index = copy_index(root)
+def selected(root, changed, modules=None, index=None):
+    """Return ({module name: changed paths that selected it}, changed paths no module names). `modules` and `index`
+    default to the working folder's test modules and copy index; `selected_at` passes a commit's."""
+    modules = test_modules(root) if modules is None else modules
+    index = copy_index(root) if index is None else index
     chosen, unnamed = {}, []
     for path in changed:
         pure = PurePosixPath(path)
@@ -126,6 +129,85 @@ def selected(root, changed):
         if not hits:
             unnamed.append(path)
     return chosen, unnamed
+
+
+COMMIT = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
+TEST_FILE = re.compile(r'tests/test_[^/]*\.py')
+
+
+def tree_files(root, commit):
+    """{path: blob id} of the regular files in a commit's tree, read from local objects only; ValueError when the
+    clone cannot list it. Links and submodules are left out."""
+    if not COMMIT.fullmatch(commit or ''):
+        raise ValueError('bad commit')
+    env = run_env.environment()
+    env.update(OFFLINE)
+    try:
+        done = subprocess.run(['git', 'ls-tree', '-r', '-z', '--full-tree', commit], cwd=root, capture_output=True,
+                              timeout=60, check=False, env=env)
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError('git ls-tree failed') from None
+    if done.returncode:
+        raise ValueError('the clone does not hold ' + commit[:12])
+    files = {}
+    for entry in done.stdout.split(b'\0'):
+        meta, tab, name = entry.partition(b'\t')
+        fields = meta.split(b' ')
+        if tab and len(fields) == 3 and fields[0] in (b'100644', b'100755') and fields[1] == b'blob':
+            files[name.decode('utf-8', 'replace')] = fields[2].decode('ascii')
+    return files
+
+
+def blob_texts(root, blobs):
+    """{path: text} for {path: blob id}, read in one `git cat-file --batch`; ValueError when it fails."""
+    if not blobs:
+        return {}
+    env = run_env.environment()
+    env.update(OFFLINE)
+    ids = list(dict.fromkeys(blobs.values()))
+    try:
+        done = subprocess.run(['git', 'cat-file', '--batch'], cwd=root, input=''.join(i + '\n' for i in ids).encode(),
+                              capture_output=True, timeout=120, check=False, env=env)
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError('git cat-file failed') from None
+    if done.returncode:
+        raise ValueError('git cat-file failed')
+    out, at, texts = done.stdout, 0, {}
+    for blob in ids:
+        end = out.index(b'\n', at)
+        header = out[at:end].split(b' ')
+        if len(header) != 3 or header[0].decode('ascii', 'replace') != blob or header[1] != b'blob':
+            raise ValueError('object missing')
+        size = int(header[2])
+        texts[blob] = out[end + 1:end + 1 + size].decode('utf-8', 'replace')
+        at = end + 1 + size + 1
+    return {path: texts[blob] for path, blob in blobs.items()}
+
+
+def index_of(paths):
+    """The copy index (`copy_index`) of a list of repository paths."""
+    index = {}
+    for path in sorted(paths):
+        pure = PurePosixPath(path)
+        if any(part.startswith('.') or part in SKIP_FOLDERS for part in pure.parts[:-1]):
+            continue
+        if pure.parent.name in COPY_FOLDERS:
+            index.setdefault(pure.name, []).append(path)
+    return index
+
+
+def modules_at(root, commit, files=None):
+    """{module name: text} of the test modules in a commit's tree."""
+    files = tree_files(root, commit) if files is None else files
+    texts = blob_texts(root, {path: blob for path, blob in files.items() if TEST_FILE.fullmatch(path)})
+    return {f'tests.{PurePosixPath(path).stem}': text for path, text in sorted(texts.items())}
+
+
+def selected_at(root, commit, changed):
+    """`selected` against a commit's tree instead of the working folder (the merge check reads a pull request's head
+    this way); ValueError when the clone cannot read that tree."""
+    files = tree_files(root, commit)
+    return selected(root, changed, modules_at(root, commit, files), index_of(files))
 
 
 def git_text(root, *argv):
