@@ -1031,6 +1031,45 @@ class LightSlotTest(HeavyRunBase):
         self.assertEqual(code, 75)
         self.assertTrue(err.startswith('no test ran: a heavy job is waiting for the lock'), err)
 
+    def test_a_heavy_waiter_that_cannot_write_its_mark_retries_without_a_pause(self):
+        # Code B1 (round 4): with no mark there is no reservation, so the waiter never leaves a gap between tries.
+        import fcntl
+        admitting = self.take('heavy-intent.lock', fcntl.LOCK_EX)
+        waiter = os.open(self.root / 'heavy-intent.lock', os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, waiter)
+        pauses = []
+
+        def pause(seconds):
+            pauses.append(seconds)
+            if admitting in self.held:
+                self.drop(admitting)
+
+        with mock.patch.object(heavy.os, 'pwrite', side_effect=OSError('synthetic write error')), \
+                mock.patch.object(heavy.time, 'sleep', pause):
+            heavy.announce_waiting(waiter, until=time.monotonic() + 60)
+        self.assertEqual(pauses, [0])
+
+    def test_the_pending_mark_holds_while_its_waiter_lives_and_fails_closed(self):
+        # Code B1 (round 4): a mark lasts until its wrapper exits or its wait cap passes; a mark that cannot be read,
+        # or a fresh one that is not whole, keeps light admissions out.
+        intent = os.open(self.root / 'heavy-intent.lock', os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, intent)
+        self.assertFalse(heavy.heavy_pending(intent))  # empty: no heavy waiter
+        later = time.monotonic() + 600
+        self.assertTrue(heavy.mark_pending(intent, later))
+        self.assertTrue(heavy.heavy_pending(intent))
+        past = int((later + 1) * 10 ** 9)
+        with mock.patch.object(heavy.time, 'monotonic_ns', lambda: past):
+            self.assertFalse(heavy.heavy_pending(intent))  # its wait cap passed
+        with mock.patch.object(heavy.os, 'kill', side_effect=ProcessLookupError):
+            self.assertFalse(heavy.heavy_pending(intent))  # its wrapper is gone
+        os.pwrite(intent, b'0000001234 0000', 0)
+        self.assertTrue(heavy.heavy_pending(intent))  # cut short a moment ago
+        os.utime(self.root / 'heavy-intent.lock', ns=(0, 0))
+        self.assertFalse(heavy.heavy_pending(intent))  # old leftover: not a waiter
+        with mock.patch.object(heavy.os, 'pread', side_effect=OSError('synthetic read error')):
+            self.assertTrue(heavy.heavy_pending(intent))
+
     def test_a_light_admission_during_a_heavy_waiters_retry_pause_does_not_start(self):
         # Code B1 (round 3): the first light admission ends during the waiter's pause and a second light admission
         # takes the intent lock before the waiter's next try; the waiter's pending mark must keep it out.

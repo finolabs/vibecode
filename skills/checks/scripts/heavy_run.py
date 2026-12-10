@@ -1198,48 +1198,69 @@ def slots_usable(count):
 
 
 REGISTER_PAUSE = 0.01
-# How long a heavy waiter's mark in the intent file keeps light admissions out after its last try to register.
+# A heavy waiter registered with no wait cap keeps light admissions out this long after its last try.
 PENDING_NS = 5 * 10 ** 9
-PENDING_WIDTH = 20
+MARK = b'%010d %020d\n'
+MARK_LEN = 32
 
 
-def mark_pending(intent):
-    """Write, before each try to register, the system-wide monotonic time until which light admissions must refuse.
-    Writing needs no lock, so the mark is in place even while a light admission holds the intent lock exclusively."""
+def mark_pending(intent, until=None):
+    """Write, before each try to register, this wrapper's pid and the system-wide monotonic time of its wait cap, so
+    light admissions refuse while this heavy waiter lives and may still start. Writing needs no lock, so the mark is in
+    place even while a light admission holds the intent lock exclusively. True only when the whole mark was written."""
+    deadline = time.monotonic_ns() + PENDING_NS if until is None else int(until * 10 ** 9)
     try:
-        os.pwrite(intent, b'%0*d\n' % (PENDING_WIDTH, time.monotonic_ns() + PENDING_NS), 0)
+        return os.pwrite(intent, MARK % (os.getpid(), max(deadline, 0)), 0) == MARK_LEN
     except OSError:
-        pass  # without the mark the shared intent lock alone still announces this waiter once it holds
+        return False
 
 
 def heavy_pending(intent):
-    """True when a heavy waiter's mark is still current. A mark further ahead than a waiter writes is not one."""
+    """True when a heavy waiter's mark names a live wrapper before its wait cap. An empty intent file holds no mark;
+    one that cannot be read counts as pending, and so does one that does not hold one exact mark while it was written
+    in the last `PENDING_NS` (fail closed: a waiter whose write was cut short rewrites it on its next try)."""
     try:
-        raw = os.pread(intent, PENDING_WIDTH + 1, 0)
+        raw = os.pread(intent, MARK_LEN + 1, 0)
+        written = os.fstat(intent).st_mtime_ns
     except OSError:
+        return True
+    if not raw:
         return False
-    if len(raw) != PENDING_WIDTH + 1 or not raw.endswith(b'\n') or not raw[:-1].isdigit():
+    parts = raw[:-1].split(b' ')
+    if (len(raw) != MARK_LEN or not raw.endswith(b'\n') or len(parts) != 2 or len(parts[0]) != 10
+            or len(parts[1]) != 20 or not all(part.isdigit() for part in parts)):
+        return time.time_ns() - written < PENDING_NS
+    pid, deadline = int(parts[0]), int(parts[1])
+    if time.monotonic_ns() >= deadline:
         return False
-    now = time.monotonic_ns()
-    return now < int(raw[:-1]) <= now + PENDING_NS
+    if pid <= 1:
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
 
 
 def announce_waiting(intent, until=None):
     """Hold the intent lock shared while a heavy run waits, so no new light run is admitted; every heavy waiter holds it
     at once. A light admission holds it exclusively for a moment, so a try that collides with one is retried at once,
     until it holds or `until` (a monotonic time) passes. Each try is preceded by the pending mark, which every light
-    admission reads under the exclusive lock, so no light run passes during the pause between tries."""
+    admission reads under the exclusive lock, so no light run passes during the pause between tries; when the mark
+    cannot be written, the try is repeated without a pause instead."""
     if intent is None:
         return
     while True:
-        mark_pending(intent)
+        marked = mark_pending(intent, until)
         try:
             fcntl.flock(intent, fcntl.LOCK_SH | fcntl.LOCK_NB)
             return
         except BlockingIOError:
             if until is None or time.monotonic() >= until:
                 return
-            time.sleep(REGISTER_PAUSE)
+            time.sleep(REGISTER_PAUSE if marked else 0)
 
 
 def slot_busy(index):

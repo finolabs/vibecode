@@ -101,14 +101,16 @@ must hold. How the lock is kept is an implementation choice, settled in the code
 - Light slots (mechanism, 2026-12-09; kernel locks only, so a killed process leaves nothing to clean up): a heavy run
   holds a shared `flock` on a separate intent file from its first poll until it starts or gives up (a try that
   collides with a light admission is retried at once, in short pauses, until held or the wait cap ends; before each
-  try it writes into the intent file a mark, the system-wide monotonic time five seconds ahead, which needs no lock),
+  try it writes into the intent file a mark, its own pid and the system-wide monotonic time of its wait cap, which
+  needs no lock; when the mark cannot be written it retries with no pause),
   so every waiting heavy run is represented at once, then takes the main lock exclusively, so it waits
   for every shared holder. A light run takes the intent file exclusively without blocking and holds it across its
   whole admission (a shared `flock` on the main lock, then an exclusive one on one of `Light slots` slot files, all
   non-blocking; a slot above a lowered `Light slots` that is still in use counts against the new limit), then
   releases it; holding the intent file, it refuses while a current mark is there, so no light run passes a heavy
-  run during the pause between its tries (a mark further ahead than a waiter writes counts for nothing, and a
-  heavy run that gave up holds light runs back for at most five seconds): no light run is admitted while any heavy
+  run during the pause between its tries (a mark counts while its pid lives and its wait cap has not passed, so a
+  heavy run that gave up or ended holds light runs back no longer; an intent file that cannot be read, or one written
+  in the last five seconds that holds no whole mark, also counts, fail closed): no light run is admitted while any heavy
   run waits, and a heavy run that arrives
   during a light admission registers right after it. Each lock and slot file is opened twice (owner decision,
   2026-12-10): a writable descriptor that writes the holder record and never takes a lock, and a separate read-only
