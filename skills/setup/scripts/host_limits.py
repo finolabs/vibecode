@@ -8,7 +8,7 @@ HEAVY_DEFAULTS = {'load': 25.0, 'memory_gb': 4.0, 'unit_test_memory_gb': 0.5, 'u
                   'memory_window_seconds': 60.0, 'swapout_mb_per_second': 5.0, 'light_slots': 3, 'light_load': 15.0}
 BOUNDS = {'load': (1.0, 256.0), 'memory_gb': (0.0, 64.0), 'unit_test_memory_gb': (0.125, 4.0), 'unit_test_ceiling_gb': (0.125, 4.0),
           'wait_minutes': (1.0, 720.0), 'max_minutes': (1.0, 720.0), 'memory_window_seconds': (1.0, 900.0),
-          'swapout_mb_per_second': (0.0, 10000.0), 'light_slots': (1, 6), 'light_load': (0.001, 256.0)}
+          'swapout_mb_per_second': (0.0, 10000.0), 'light_slots': (1, 6), 'light_load': (0.001, 1000000.0)}
 HEAVY_KEYS = {'Load limit': 'load', 'Memory minimum GB': 'memory_gb', 'Unit test memory minimum GB': 'unit_test_memory_gb',
               'Unit test memory ceiling GB': 'unit_test_ceiling_gb', 'Wait cap minutes': 'wait_minutes', 'Max job minutes': 'max_minutes',
               'Memory window seconds': 'memory_window_seconds', 'Swap-out limit MB per second': 'swapout_mb_per_second',

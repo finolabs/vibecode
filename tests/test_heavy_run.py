@@ -796,17 +796,17 @@ class LightSlotTest(HeavyRunBase):
         shared = self.take('heavy.lock', fcntl.LOCK_SH)
         waiter = self.spawn('run', '--wait-seconds', '20', '--', sys.executable, '-c', 'pass', wait_held=False)
         for _ in range(250):
-            if heavy.lock_state(heavy.INTENT_NAME) == 'held':
+            if heavy.intent_state() == 'held':
                 break
             time.sleep(0.02)
-        self.assertEqual(heavy.lock_state(heavy.INTENT_NAME), 'held')
+        self.assertEqual(heavy.intent_state(), 'held')
         code, _, err = self.light()
         self.assertEqual(code, 75)
         self.assertTrue(err.startswith('no test ran: a heavy job is waiting for the lock'), err)
         self.assertIsNone(waiter.poll())
         self.drop(shared)
         self.assertEqual(waiter.wait(timeout=20), 0)
-        self.assertEqual(heavy.lock_state(heavy.INTENT_NAME), 'free')
+        self.assertEqual(heavy.intent_state(), 'free')
 
     def test_light_run_records_itself_in_its_slot_and_its_child_gets_no_lock_descriptor(self):
         seen = {}
@@ -827,9 +827,21 @@ class LightSlotTest(HeavyRunBase):
         self.assertEqual(json.loads(seen['slot'])['label'], 'lighty')
         self.assertEqual((self.root / 'light-1.lock').read_bytes(), b'')
 
+    def refuse_creating(self, name):
+        """The sandbox's view: `name` does not exist and cannot be created."""
+        real = heavy.open_lock
+
+        def open_lock(lock=heavy.LOCK_NAME):
+            if lock == name:
+                raise heavy.Refused('lock location refused')
+            return real(lock)
+        patcher = mock.patch.object(heavy, 'open_lock', open_lock)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_refused_slot_files_fall_back_to_the_exclusive_lock(self):
         import fcntl
-        (self.root / 'light-2.lock').symlink_to(self.root / 'elsewhere')
+        self.refuse_creating('light-2.lock')
         shared = self.take('heavy.lock', fcntl.LOCK_SH)
         code, _, err = self.light()
         self.assertEqual(code, 75)
@@ -838,12 +850,102 @@ class LightSlotTest(HeavyRunBase):
         self.drop(shared)
         self.assertEqual(self.light()[0], 0)
 
+    def test_a_slot_that_exists_but_cannot_be_checked_blocks_exclusive_admission(self):
+        # Code B3: an existing slot file the wrapper may not open could hide a live group; a missing one is free.
+        for make in (lambda path: path.symlink_to(self.root / 'elsewhere'),
+                     lambda path: (path.write_text('{}'), path.chmod(0o644))):
+            with self.subTest(make=make):
+                path = self.root / 'light-2.lock'
+                make(path)
+                code, _, err = self.light()  # refused slot file: the light command falls back to the exclusive lock
+                self.assertEqual(code, 75)
+                self.assertIn('light slots unavailable', err)
+                self.assertIn('no test ran: a light slot record cannot be checked', err)
+                self.classify = lambda argv: True
+                code, _, err = self.light()
+                self.assertTrue(err.startswith('no test ran: a light slot record cannot be checked'), err)
+                self.classify = lambda argv: False
+                path.unlink()
+        self.refuse_creating('light-2.lock')
+        self.assertEqual(self.light()[0], 0)
+
+    def test_a_fallback_light_command_still_waits_for_the_light_load(self):
+        # Code B6 (a): the fallback serializes light work; it does not skip the light-load gate.
+        self.refuse_creating('heavy-intent.lock')
+        self.load = 20.0
+        code, _, err = self.light()
+        self.assertEqual(code, 75)
+        self.assertIn('light slots unavailable', err)
+        self.assertIn('no test ran: load 20.0 is above 15.0', err)
+        self.load = 15.0
+        self.assertEqual(self.light()[0], 0)
+
+    def test_any_positive_light_load_is_kept_and_clamped_to_the_load_limit(self):
+        # Code B6 (b).
+        config = self.root / 'host.md'
+        config.write_text('## Heavy jobs\n- Light load: 300\n')
+        config.chmod(0o600)
+        self.assertEqual(heavy.limits()['light_load'], 300.0)
+        self.load = 26.0
+        code, _, err = self.light()
+        self.assertTrue(err.startswith('no test ran: load 26.0 is above 25.0'), err)
+        self.load = 25.0
+        self.assertEqual(self.light()[0], 0)
+
+    def test_a_heavy_waiter_arriving_during_a_light_admission_is_not_passed(self):
+        # Code B1 (a): a heavy waiter tries to register in the middle of a light run's admission.
+        import fcntl
+        waiter = os.open(self.root / 'heavy-intent.lock', os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, waiter)
+        real, calls = heavy.previous_group_running, []
+
+        def previous_group_running(fd):
+            if not calls:
+                heavy.announce_waiting(waiter)
+            calls.append(fd)
+            return real(fd)
+
+        def registered():
+            probe = os.open(self.root / 'heavy-intent.lock', os.O_RDWR)
+            try:
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            finally:
+                os.close(probe)
+            return False
+
+        with mock.patch.object(heavy, 'previous_group_running', previous_group_running):
+            code = self.light()[0]
+        self.assertTrue(calls)
+        if registered():
+            self.assertNotEqual(code, 0)  # never admitted past a registered heavy waiter
+        else:
+            self.assertEqual(code, 0)
+        heavy.announce_waiting(waiter)  # the waiter registers right after the admission ends
+        self.assertTrue(registered())
+        code, _, err = self.light()
+        self.assertTrue(err.startswith('no test ran: a heavy job is waiting for the lock'), err)
+
+    def test_with_two_heavy_waiters_light_runs_wait_until_both_are_gone(self):
+        # Code B1 (b): every heavy waiter is represented, so the second still blocks after the first leaves.
+        waiters = [os.open(self.root / 'heavy-intent.lock', os.O_RDWR | os.O_CREAT, 0o600) for _ in range(2)]
+        for fd in waiters:
+            heavy.announce_waiting(fd)
+        os.close(waiters[0])  # the first starts or gives up
+        code, _, err = self.light()
+        self.assertEqual(code, 75)
+        self.assertTrue(err.startswith('no test ran: a heavy job is waiting for the lock'), err)
+        self.assertIn('heavy job waiting: yes', self.run_cli('status')[1])
+        os.close(waiters[1])
+        self.assertEqual(self.light()[0], 0)
+
     def test_light_limits_come_from_the_host_config_and_bad_values_fall_back(self):
         config = self.root / 'host.md'
         config.write_text('## Heavy jobs\n- Light slots: 2\n- Light load: 5.5\n')
         config.chmod(0o600)
         self.assertEqual((heavy.limits()['light_slots'], heavy.limits()['light_load']), (2, 5.5))
-        for slots, load in (('7', '0'), ('2.5', '-1'), ('0', 'many'), ('x', '300')):
+        for slots, load in (('7', '0'), ('2.5', '-1'), ('0', 'many'), ('x', '0.0001')):
             with self.subTest(slots=slots, load=load):
                 config.write_text('## Heavy jobs\n- Light slots: %s\n- Light load: %s\n' % (slots, load))
                 self.assertEqual((heavy.limits()['light_slots'], heavy.limits()['light_load']), (3, 15.0))
@@ -912,6 +1014,21 @@ class LightSlotTest(HeavyRunBase):
         for part in ('repo: demo', 'dispatch: d-1', 'command: python3', 'heavy job waiting: yes'):
             self.assertIn(part, text)
         self.assertNotIn(str(self.home), text)
+
+    def test_status_counts_a_free_slot_whose_record_names_a_live_group(self):
+        # Code B7: the wrapper died, its kernel lock is gone, but its group still runs; admission skips the slot.
+        worker = subprocess.Popen(['sleep', '30'], start_new_session=True)
+        self.addCleanup(self.stop, worker)
+        now = int(time.time())
+        slot = self.root / 'light-3.lock'
+        slot.write_text(json.dumps({'v': 1, 'pid': os.getpid(), 'child': worker.pid, 'started': now,
+                                    'deadline': now + 60, 'label': 'orphan'}) + '\n')
+        slot.chmod(0o600)
+        text = self.run_cli('status')[1]
+        self.assertIn("light slots: 1 of 3 in use\nlight slot 3: held by a stopped wrapper's live group\n", text)
+        self.assertNotIn('orphan', text)
+        self.stop(worker)
+        self.assertIn('light slots: 0 of 3 in use\n', self.run_cli('status')[1])
 
 
 
@@ -1006,6 +1123,34 @@ class TimerTest(HeavyRunBase):
         self.assertEqual(code, 124)
         self.assertIn('stopped after the maximum run time', err)
         self.assertAlmostEqual(self.killed - self.started, 60.0, delta=0.2)
+
+    def test_launch_and_record_time_do_not_extend_the_run_or_move_the_recorded_deadline(self):
+        # Code B8: the clock advances 30 s inside Popen and 20 s while the record is written.
+        self.ready_at, self.run_for = 50.0, 1000.0
+        self.wall = 1000000
+        published = []
+        child = mock.Mock(pid=4242)
+        child.poll.side_effect = lambda: 0 if self.killed is not None else None
+
+        def popen(*_args, **_kwargs):
+            self.started = self.now
+            self.now += 30
+            return child
+
+        def record(fd, data):
+            self.now += 20
+            published.append(data)
+
+        clock = types.SimpleNamespace(monotonic=lambda: self.now, sleep=heavy.time.sleep,
+                                      time=lambda: self.wall + self.now)
+        with mock.patch.object(heavy.subprocess, 'Popen', side_effect=popen), mock.patch.object(heavy, 'time', clock), \
+                mock.patch.object(heavy, 'record', record):
+            code, _, err = self.timed('100', '60')
+        self.assertEqual(code, 124, err)
+        admitted = self.started  # the start instant is taken right before the launch
+        self.assertEqual(published[0]['started'], self.wall + int(admitted))
+        self.assertEqual(published[0]['deadline'], self.wall + int(admitted) + 60)
+        self.assertAlmostEqual(self.killed, admitted + 60, delta=0.2)
 
     def test_the_wait_has_its_own_cap(self):
         code, _, err = self.timed('30', '600')  # load never drops

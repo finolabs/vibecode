@@ -99,17 +99,24 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   A light run checks the lower of `Light load` and `Load limit` instead of `Load limit` alone, and waits while a heavy job holds or waits for the lock or
   every light slot is taken; at the cap it exits 75 the same way, naming the gate that held it.
 - Light slots (mechanism, 2026-12-09; kernel locks only, so a killed process leaves nothing to clean up): a heavy run
-  holds an exclusive `flock` on a separate intent file from its first poll until it starts, then takes the main lock
-  exclusively, so it waits for every shared holder. A light run probes the intent file without blocking and waits
-  while it is held, then takes a shared `flock` on the main lock and an exclusive one on one of `Light slots` slot
-  files, all non-blocking. The child inherits no lock, slot or intent descriptor (it starts with `close_fds` and none
+  holds a shared `flock` on a separate intent file from its first poll until it starts or gives up (retried each poll
+  until held), so every waiting heavy run is represented at once, then takes the main lock exclusively, so it waits
+  for every shared holder. A light run takes the intent file exclusively without blocking and holds it across its
+  whole admission (a shared `flock` on the main lock, then an exclusive one on one of `Light slots` slot files, all
+  non-blocking), then releases it: no light run is admitted while any heavy run waits, and a heavy run that arrives
+  during a light admission registers right after it. The child inherits no lock, slot or intent descriptor (it starts with `close_fds` and none
   passed), so the command cannot change exclusion or a holder record; only the wrapper holds the kernel locks, until
   the command and its process group have ended. A killed wrapper's kernel locks end with it, and protection then rests
   on the holder record, written right after the command starts: a light run whose slot records a live process group
   of a stopped wrapper takes another slot; a light run waits while the main lock records such a heavy group; and a
-  heavy run waits while the main lock or any slot file records one. The intent lock works
+  heavy run waits while the main lock or any slot file records one; a slot file that exists but cannot be opened
+  read-only or read safely counts as such a record (fail closed), and a missing one is free. `status` counts a slot
+  whose kernel lock is free but whose record names a live group as in use, held by a stopped wrapper's live group.
+  One start instant, taken right before the launch, sets both the enforced maximum run time and the recorded start
+  and deadline. The intent lock works
   without metrics consent; the queue tickets stay a metrics count only. When a slot or intent file's location is
-  refused (a link, a foreign owner), a light run waits for the main lock alone, one at a time as before light slots.
+  refused (a link, a foreign owner), a light run waits for the main lock alone, one at a time as before light slots,
+  still at or below the lower of `Light load` and `Load limit`.
   The shared sandbox allows every lock file (owner, 2026-12-10), so a wrapped run is not such a case.
 - Detached work: `run` refuses a command that asks for detached work: `-d` or `--detach` as an option of `up` or `run`
   in any Compose spelling (`docker compose`, `docker-compose`) or of `docker run` and `docker container run`; exit 64

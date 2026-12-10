@@ -407,6 +407,23 @@ def lock_state(name=LOCK_NAME):
         os.close(fd)
 
 
+def intent_state():
+    """'held' while a heavy run waits (or a light run is admitting), 'free', or 'refused' when the location is unsafe."""
+    try:
+        fd = open_lock(INTENT_NAME)
+    except Refused:
+        return 'refused'
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 'held'
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return 'free'
+    finally:
+        os.close(fd)
+
+
 def held_exclusively(fd):
     """True while another open file holds an exclusive lock on `fd`'s file (a shared probe would block)."""
     try:
@@ -430,6 +447,18 @@ def slot_held(index):
             return True
         fcntl.flock(fd, fcntl.LOCK_UN)
         return False
+    finally:
+        os.close(fd)
+
+
+def slot_orphaned(index):
+    """True when free slot `index` records a live process group whose wrapper stopped."""
+    try:
+        fd = open_lock(SLOT_NAME % index)
+    except Refused:
+        return False
+    try:
+        return previous_group_running(fd)
     finally:
         os.close(fd)
 
@@ -483,7 +512,7 @@ def process_age(pid):
         return None
 
 
-def source(label, command, max_seconds, child=None):
+def source(label, command, max_seconds, child=None, now=None):
     """What an investigator needs to find who started the job: no paths, no arguments, no environment values."""
     repo = name = None
     try:
@@ -495,7 +524,7 @@ def source(label, command, max_seconds, child=None):
         pass
     dispatch = os.environ.get('FNL_DISPATCH_ID')
     exe = os.path.basename(command[0]) if command else ''
-    now = int(time.time())
+    now = int(time.time() if now is None else now)
     return {'v': 1, 'pid': os.getpid(), 'child': child, 'started': now, 'deadline': now + int(max_seconds),
             'label': label, 'repo': repo, 'repo_name': name,
             'dispatch': dispatch if dispatch and DISPATCH.fullmatch(dispatch) else None,
@@ -886,6 +915,9 @@ def run(args):
         return refuse_paused()
     config = limits()
     light = not heavy_command(args.command)
+    if light:
+        # A light command never starts above the lower limit, even when it falls back to the exclusive lock below.
+        config['load'] = min(config['light_load'], config['load'])
     unit_test = plain_unit_test(args.command)
     if unit_test:
         config['memory_gb'] = config['unit_test_memory_gb']
@@ -903,8 +935,6 @@ def run(args):
         # A sandbox that allows only the lock file still runs every job, one at a time as before light slots.
         print('heavy_run: light slots unavailable (lock location refused); waiting for the lock alone', file=sys.stderr)
         light = False
-    if light:
-        config['load'] = min(config['light_load'], config['load'])  # a light run never starts above the heavy limit
     queue, ticket = enqueue()
     slot = None
     try:
@@ -951,7 +981,8 @@ def run(args):
         dequeue(ticket)
         if intent is not None:
             os.close(intent)  # a heavy run stops announcing itself once it holds the lock or gives up
-    started = time.monotonic()
+    # One start instant, taken before the launch, sets both the enforced maximum run time and the recorded deadline.
+    started, started_wall = time.monotonic(), time.time()
     waited = started - entry
     try:
         # The command inherits no lock, slot or intent descriptor, so it cannot touch exclusion or the holder record.
@@ -964,7 +995,7 @@ def run(args):
         record_job('ran', 'start-failed', last_wait, waited, 0, queue)
         return 127
     own = fd if slot is None else slot  # a light run records itself in its slot file, never in the lock file
-    record(own, source(args.label, args.command, max_seconds, child.pid))
+    record(own, source(args.label, args.command, max_seconds, child.pid, now=started_wall))
 
     def forward(number, _frame):
         try:
@@ -974,7 +1005,7 @@ def run(args):
 
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, forward)
-    limit = time.monotonic() + max_seconds
+    limit = started + max_seconds
     ceiling = config['unit_test_ceiling_gb'] * 2 ** 30 if unit_test else None
     next_sample = started
     stop_message, stop_code, kill_at, status = None, 124, None, None
@@ -1038,19 +1069,43 @@ def previous_group_running(fd):
     return bool(data and data.get('child') and group_alive(data['child']))
 
 
+def open_record(name):
+    """A read-only descriptor of an existing lock file, None when it does not exist; Refused when it cannot be opened
+    or is not a private regular file we own. Reading a record needs no write access, so a sandbox that allows only
+    the main lock can still check the slots."""
+    try:
+        with data_root.anchor_folder() as folder:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as error:
+        raise Refused('lock location refused') from error
+    info = os.fstat(fd)
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+            or info.st_mode & 0o077):
+        os.close(fd)
+        raise Refused('lock location refused')
+    return fd
+
+
 def light_group_running():
-    """True when any slot file records a live process group of a light run whose wrapper stopped."""
+    """Why exclusive admission must wait for a light run's leftovers, else None. A slot file that exists but cannot be
+    opened or read safely counts as held by an unknown live group (fail closed); a missing one is free."""
     for index in range(1, SLOT_MAX + 1):
         try:
-            fd = open_lock(SLOT_NAME % index)
+            fd = open_record(SLOT_NAME % index)
         except Refused:
+            return 'a light slot record cannot be checked'
+        if fd is None:
             continue
         try:
             if previous_group_running(fd):
-                return True
+                return 'a light run started by a stopped wrapper is still running'
+        except OSError:
+            return 'a light slot record cannot be checked'
         finally:
             os.close(fd)
-    return False
+    return None
 
 
 def optional_lock(name):
@@ -1072,11 +1127,12 @@ def slots_usable(count):
 
 
 def announce_waiting(intent):
-    """Hold the intent lock while a heavy run waits, so no new light run starts; another heavy waiter may hold it."""
+    """Hold the intent lock shared while a heavy run waits, so no new light run is admitted; every heavy waiter holds it
+    at once. Retried each poll until held: a light admission holds it exclusively for a moment."""
     if intent is None:
         return
     try:
-        fcntl.flock(intent, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(intent, fcntl.LOCK_SH | fcntl.LOCK_NB)
     except BlockingIOError:
         pass
 
@@ -1098,16 +1154,28 @@ def take_lock(fd):
     if previous_group_running(fd):
         fcntl.flock(fd, fcntl.LOCK_UN)
         return 'a heavy job started by a stopped wrapper is still running', 'orphan', None
-    if light_group_running():
+    leftover = light_group_running()
+    if leftover:
         fcntl.flock(fd, fcntl.LOCK_UN)
-        return 'a light run started by a stopped wrapper is still running', 'orphan', None
+        return leftover, 'orphan', None
     return None, None, None
 
 
 def take_slot(fd, intent, count):
-    """(None, None, slot fd) with the lock shared and one light slot held, else (reason, wait kind, None)."""
-    if held_exclusively(intent):
+    """(None, None, slot fd) with the lock shared and one light slot held, else (reason, wait kind, None).
+
+    The intent lock is held exclusively across the whole admission, so no heavy waiter can register unseen in between."""
+    try:
+        fcntl.flock(intent, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
         return 'a heavy job is waiting for the lock', 'lock', None
+    try:
+        return admit_light(fd, count)
+    finally:
+        fcntl.flock(intent, fcntl.LOCK_UN)
+
+
+def admit_light(fd, count):
     try:
         fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -1154,11 +1222,15 @@ def status():
         who = holder()
         print('heavy lock: held, owner unknown' if not who else 'heavy lock: held\n' + describe(who))
     in_use = [index for index in range(1, SLOT_MAX + 1) if slot_held(index)]
-    print('light slots: %d of %d in use' % (len(in_use), limits()['light_slots']))
-    for index in in_use:
+    stopped = [index for index in range(1, SLOT_MAX + 1) if index not in in_use and slot_orphaned(index)]
+    print('light slots: %d of %d in use' % (len(in_use) + len(stopped), limits()['light_slots']))
+    for index in sorted(in_use + stopped):
+        if index in stopped:
+            print("light slot %d: held by a stopped wrapper's live group" % index)
+            continue
         who = holder(SLOT_NAME % index)
         print('light slot %d: owner unknown' % index if not who else 'light slot %d:\n' % index + describe(who))
-    print('heavy job waiting: %s' % {'held': 'yes', 'free': 'no'}.get(lock_state(INTENT_NAME), 'unknown'))
+    print('heavy job waiting: %s' % {'held': 'yes', 'free': 'no'}.get(intent_state(), 'unknown'))
     processes = waiting_count()
     running = (1 if state == 'held' else 0) + len(in_use)
     waiting = None if processes is None else max(0, processes - running)
