@@ -14,10 +14,9 @@ It drops, with a `drop` line, every pick that breaks these limits:
 
 - Its family is among the lease's recorded Hosts and is not yours. It runs through that family's own command-line program. Never a subagent of your own host; a Claude model served through another host counts as Claude.
 - Its model is the family's frontier or strong tier, the one the decision's difficulty needs. Nothing below strong. A `reason-required` line needs its reason in the dispatch line (owner decision, 30/11/2026).
+- Its program is still the one setup recorded for the quota probe. After a Claude Code or Codex update moves the program, the probe cannot read that family's quota until the user runs `/setup quota` again (`/setup doctor` shows `target changed`); treat the family as unavailable and say so in your report (script for the probe; the rest is advisory, agent judgment).
 
 Under a valid lease `afk.py check` judges a request by the credential floor and the guards, never by the family or the model; passing the printed model and effort is advisory (agent judgment).
-
-- Its program is still the one setup recorded for the quota probe. After a Claude Code or Codex update moves the program, the probe cannot read that family's quota until the user runs `/setup quota` again (`/setup doctor` shows `target changed`); treat the family as unavailable and say so in your report (script for the probe; the rest is advisory, agent judgment).
 
 With no eligible advisor, start no run: record `advisor unavailable` with no `--by`, and the host chooses, as `afk` `references/decide.md` says. An advisor out of quota, unreachable or failing is `advisor unavailable` with its `--by`; do not try a same-family substitute.
 
