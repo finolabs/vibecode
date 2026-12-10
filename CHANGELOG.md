@@ -80,6 +80,7 @@ The next release is 0.4.0: in phase 0 the removals below are breaking, so they b
 
 ### Changed
 
+- `verify_claim.py` reads `heavy_run.py`'s reserved exits on the code alone: 75 (the wait cap ended) and 77 (a pause refused the start) record the test as not run, and a test's own 75 or 77, which the wrapper reports as 1, fails.
 - `/update` installs the official release on every host. A plugin installed from a source that follows `main` (this repository's own marketplace, or its plain address on Antigravity) used to get the `-dev` build being worked on; it is now switched to the release source, and a `-dev` version afterwards counts as a failed update. The development build is a choice of its own, `/update dev`. It checks that the marketplace behind the name is the official one, and what it delivers, before it changes the install. With no latest release checked in the last 24 hours it asks your own `gh`. The README's Antigravity and single-skill install commands name the release tag, and Antigravity has an update command.
 
 ### Fixed

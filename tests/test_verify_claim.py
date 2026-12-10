@@ -216,14 +216,26 @@ class VerificationTest(unittest.TestCase):
             self.run_verify()
             self.assertEqual(self.receipt()['tests'], 'failed')
 
-    def test_a_test_that_itself_exits_75_fails_and_is_never_a_wait(self):
-        for code in ('raise SystemExit(75)', 'import sys; print("no test ran"); sys.exit(75)'):
+    def test_a_pause_prints_wait_and_records_not_run(self):
+        stub = self.root / 'paused_heavy_run.py'
+        stub.write_text('import sys\nprint("heavy_run: paused", file=sys.stderr)\nsys.exit(77)\n')
+        with mock.patch.object(verify, 'HEAVY', stub):
+            self.brief['tests'] = [[sys.executable, '-c', 'pass']]
+            passed, _ = self.run_verify()
+        self.assertFalse(passed)
+        self.assertIn('WAIT test 1: no test ran (a pause is active)', self.output.getvalue())
+        self.assertNotIn('FAIL test 1', self.output.getvalue())
+        self.assertEqual(self.receipt()['tests'], 'not-run')
+
+    def test_a_test_that_itself_exits_75_or_77_fails_and_is_never_a_wait(self):
+        # heavy_run.py reserves 75 and 77 for its own refusals and reports a command's own 75 or 77 as 1.
+        for code in ('raise SystemExit(75)', 'import sys; print("no test ran"); sys.exit(75)', 'raise SystemExit(77)'):
             with self.subTest(code=code):
                 self.output = io.StringIO()
                 self.brief['tests'] = [[sys.executable, '-c', code]]
                 passed, _ = self.run_verify()
                 self.assertFalse(passed)
-                self.assertIn('FAIL test 1: exit=75', self.output.getvalue())
+                self.assertIn('FAIL test 1: exit=1', self.output.getvalue())
                 self.assertNotIn('WAIT', self.output.getvalue())
                 self.assertEqual(self.receipt()['tests'], 'failed')
 

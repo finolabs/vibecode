@@ -32,7 +32,7 @@ TRUSTED = HEAVY  # the wrapper a brief may name: this one, or the checkout's own
 LABEL = re.compile(r"[A-Za-z0-9 ._-]{1,40}")  # heavy_run.py's label rule
 GRACE = 10  # seconds of reading after the wrapper exits, and of margin past its own deadline handling
 HEAVY_GRACE = 20  # heavy_run.py's own wait after its deadline: TERM to KILL, then KILL to giving up
-NO_TEST_RAN = re.compile(r"(?:\A|\n)no test ran: [^\n]*\n?\Z")  # heavy_run.py's last line when its wait cap ends
+NOT_RUN = {"75": "heavy-job lock wait cap", "77": "a pause is active"}  # heavy_run.py's reserved exits
 PYTHON = re.compile(r"python(?:[0-9]+(?:\.[0-9]+)*)?t?")
 
 
@@ -297,10 +297,10 @@ def verify(brief, base, head, dispatch, checkout, source, answers, timeout=300):
                                     else (False, "Test is not a heavy_run.py launch form; refused", "refused"))
         except OSError:
             passed, output, code = False, "Test executable unavailable", "unavailable"
-        wait = code == "75" and NO_TEST_RAN.search(output) is not None
-        if wait:  # heavy_run.py's lock wait reached its cap: no test ran, which is not a pass; a test's own 75 fails
+        wait = code in NOT_RUN
+        if wait:  # heavy_run.py's reserved exit: no test ran, which is not a pass; it reports a test's own 75 or 77 as 1
             mechanical, waited = False, True
-            print(f"WAIT test {index}: no test ran (heavy-job lock wait cap)")
+            print(f"WAIT test {index}: no test ran ({NOT_RUN[code]})")
         else:
             check(f"test {index}", passed, f"exit={code}")
             tests_passed &= passed
