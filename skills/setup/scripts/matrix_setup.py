@@ -358,7 +358,7 @@ def apply(value, consent, acknowledged):
             fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
             raw, mode = read_host(folder)
             if discovery_digest(settings.load(canonical_only=True)) != plan['settings_digest']:
-                raise ValueError('preview stale: settings changed')
+                raise writer.SettingsWriteError('stale')
             if cs.content_hash(raw) != plan['sha256'] or mode != plan['mode']:
                 raise ValueError('host changed; preview again')
             if plan['kind'] == 'migrate' and raw is not None and sections(raw.decode('utf-8'), am.HEADING):
@@ -1712,8 +1712,9 @@ def run(argv=None):
     except Dropped:
         print('Assignment matrix setup refused: unmapped legacy lines need --ack-dropped.', file=sys.stderr)
         return 3
-    except (OSError, ValueError, TypeError, KeyError, UnicodeError, OverflowError, RecursionError):
-        print('Assignment matrix setup refused: invalid arguments, unsafe or changed file, or stale preview; preview again.', file=sys.stderr)
+    except (OSError, ValueError, TypeError, KeyError, UnicodeError, OverflowError, RecursionError) as error:
+        message = writer.diagnostic(error) or 'invalid arguments, unsafe or changed file, or stale preview; preview again.'
+        print('Assignment matrix setup refused: ' + message, file=sys.stderr)
         return 1
 
 

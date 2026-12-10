@@ -433,7 +433,8 @@ def main():
             apply(json.loads(args.plan or "null"), args.digest, args.yes)
             print("Quota probe section saved; no usage command was run.")
     except (OSError, ValueError, TypeError, KeyError) as error:
-        print("Quota setup refused: " + str(error), file=sys.stderr)
+        from settings_writer import diagnostic
+        print("Quota setup refused: " + (diagnostic(error) or str(error)), file=sys.stderr)
         return 1
     return 0
 
