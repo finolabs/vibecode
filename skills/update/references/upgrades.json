@@ -102,8 +102,8 @@
         {
           "id": "0.2.4/checks-setup",
           "kind": "setup",
-          "text": "Run /setup checks to save a check list per repository, with the optional local receipt and pre-push hook.",
-          "setup": "/setup checks",
+          "text": "Run /setup verify to save a check list per repository, with the optional local receipt and pre-push hook.",
+          "setup": "/setup verify",
           "check": ["skills/setup/scripts/upgrade_state.py", "repo-checks"],
           "where": "repository"
         },
@@ -111,7 +111,7 @@
           "id": "0.2.4/ci-workflow",
           "kind": "setup",
           "text": "The same setup step can write, after a previewed yes, a cheaper CI workflow that runs on pull requests and skips document-only changes.",
-          "setup": "/setup checks"
+          "setup": "/setup verify"
         },
         {
           "id": "0.2.4/codex-hook-trust",
@@ -126,8 +126,8 @@
         {
           "id": "0.2.5/checks-store",
           "kind": "setup",
-          "text": "A check list saved with 0.2.4 is no longer read: run /setup checks again in each repository, then delete the old ## Checks section from host.md by hand.",
-          "setup": "/setup checks",
+          "text": "A check list saved with 0.2.4 is no longer read: run /setup verify again in each repository, then delete the old ## Checks section from host.md by hand.",
+          "setup": "/setup verify",
           "check": ["skills/setup/scripts/upgrade_state.py", "no-checks-section"]
         },
         {
@@ -394,7 +394,7 @@
         {
           "id": "0.3.1/checks-identity",
           "kind": "info",
-          "text": "An approved check list is now bound to its checkout's full identity; one saved before 0.3.1 still counts until /setup checks writes it again."
+          "text": "An approved check list is now bound to its checkout's full identity; one saved before 0.3.1 still counts until /setup verify writes it again."
         },
         {
           "id": "0.3.1/agent-levels-retired",
@@ -551,7 +551,7 @@
           "id": "0.3.3/light-checks",
           "kind": "setup",
           "text": "Stored checks that name test modules can run outside the heavy-job lock; a list saved before 0.3.3 stays all heavy until you save it again.",
-          "setup": "/setup checks"
+          "setup": "/setup verify"
         },
         {
           "id": "0.3.3/heavy-job-gate",
@@ -828,6 +828,11 @@
           "text": "The older names were removed with no alias: type help instead of ask, afk instead of brb, and tidy instead of session-hygiene. /setup doctor lists instruction files that still name them."
         },
         {
+          "id": "0.4.0/renamed-checks",
+          "kind": "rename",
+          "text": "checks was renamed verify, with no alias; /setup checks is now /setup verify. A path saved outside the repository naming skills/checks/scripts/ breaks: update it. /setup doctor lists them."
+        },
+        {
           "id": "0.4.0/removed-pause",
           "kind": "removed",
           "text": "The pause skill and gtg were removed. heavy_run.py still honours a pause marker: use pause.py start or resume from the delegate scripts. /setup doctor lists files that name them."
@@ -836,6 +841,11 @@
           "id": "0.4.0/removed-restore-point",
           "kind": "removed",
           "text": "restore-point was removed. Earlier points stay under refs/finolabs/restore/ (git for-each-ref lists them); clones, mirrors and bundles can carry them. Never push refs/finolabs/*."
+        },
+        {
+          "id": "0.4.0/removed-navigator",
+          "kind": "removed",
+          "text": "The navigator agent and role were removed: use /advisor goal. A matrix line naming navigator reads as advisor until you save /setup roles again; /setup doctor lists files that name it."
         },
         {
           "id": "0.4.0/restore-point-cleanup",

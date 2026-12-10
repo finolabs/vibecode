@@ -6,4 +6,4 @@ The exact form `python3 -m unittest <module> [<module>]` uses `Unit test memory 
 
 A sampled ceiling replaces the acknowledged limitation that a named module can turn into a heavy suite. The wrapper sums RSS for its child process group at launch and every 15 seconds, including workers that outlive the leader. A total above `Unit test memory ceiling GB` (default 2 GiB), or a live group whose RSS cannot be read, triggers SIGTERM, then SIGKILL after 10 seconds if needed. The wrapper prints one line naming the ceiling and exits 125. Set the floor and ceiling under `## Heavy jobs` in the canonical host config.
 
-Use the heavy gate for known Docker, real database, browser and build jobs. It uses `Memory minimum GB` (default 4 GiB). Test scope follows the `checks` skill. Choosing the wrapper is advisory (agent judgment).
+Use the heavy gate for known Docker, real database, browser and build jobs. It uses `Memory minimum GB` (default 4 GiB). Test scope follows the `verify` skill. Choosing the wrapper is advisory (agent judgment).

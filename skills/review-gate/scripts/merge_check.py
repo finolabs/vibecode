@@ -39,7 +39,7 @@ never from the head; the ordinary check needs no local clone.
 
 When hosted checks are missing or not passing and the current checkout's
 repository has the local-receipt mode on (in its approved check file, set
-only by setup), a receipt written by checks' `checks.py
+only by setup), a receipt written by verify's `checks.py
 run` stands in for them only when its repository code, head and check-list
 digest all match this checkout's repository, the pull request head and the
 current list; the line then reads `checks: local receipt (<head>)`. The receipt

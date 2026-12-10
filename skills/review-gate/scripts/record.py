@@ -39,7 +39,7 @@ REASONS = ("needs-context", "brief-costs-more", "hard-grade", "no-delegate", "ne
 ROUTE_BY = ("table", "judge", "user")
 OVERRIDE_REASONS = ("needs-context", "never-delegated", "user-choice")
 # A copy of route_pick.py's kinds (assignments.KINDS + run_choice.EXTRA_KINDS); a test keeps them equal.
-KEEP_KINDS = ("implement", "code-review", "security-review", "navigator", "advisor", "ui-review", "docs-review", "plan",
+KEEP_KINDS = ("implement", "code-review", "security-review", "advisor", "ui-review", "docs-review", "plan",
               "mechanical", "base-merge")
 AUTO_ROUTER_LINE = ("Delegation mode auto: run delegate keep-or-hand-off now, before reading code; "
                     "context you build by reading is not a reason to keep.")

@@ -35,7 +35,7 @@ Use every heading that applies and write "none" where one is empty. Use `## Disp
 
 ## Tests to run
 Level: 1
-[Level 0 to 4 from `checks` `references/proportion.md`, the lowest that fits. Then the exact targeted commands, and only those. From level 3 up, also one line each for `Question:` (what existing evidence does not answer), `Cost:` and `Stop:`.]
+[Level 0 to 4 from `verify` `references/proportion.md`, the lowest that fits. Then the exact targeted commands, and only those. From level 3 up, also one line each for `Question:` (what existing evidence does not answer), `Cost:` and `Stop:`.]
 Last step, once, after your final commit: `python3 -I <checks folder>/scripts/verify_claim.py --brief <JSON brief path> --base <full base SHA> --head <your final full head SHA> --ledger-id <dispatch id> --checkout <checkout>`; report its exit and PASS/FAIL lines. [Omit for an advice or review brief or at level 0.]
 
 ## Proportion

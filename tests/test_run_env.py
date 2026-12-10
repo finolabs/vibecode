@@ -276,7 +276,7 @@ class MetricsSwitchTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             marker = Path(folder) / 'ran'
             done = subprocess.run(
-                [sys.executable, '-I', str(ROOT / 'skills/checks/scripts/heavy_run.py'), 'run', '--pass-env',
+                [sys.executable, '-I', str(ROOT / 'skills/verify/scripts/heavy_run.py'), 'run', '--pass-env',
                  'FNL_STATE_DIR', '--', sys.executable, '-c', 'open(%r, "w").close()' % str(marker)],
                 env={'PATH': os.environ.get('PATH', ''), 'FNL_STATE_DIR': folder}, capture_output=True, text=True,
                 timeout=30)
@@ -297,6 +297,6 @@ class MetricsSwitchTest(unittest.TestCase):
 
     def test_the_five_copies_stay_equal(self):
         original = (ROOT / 'scripts/run_env.py').read_bytes()
-        for skill in ('checks', 'delegate', 'setup', 'update'):
+        for skill in ('verify', 'delegate', 'setup', 'update'):
             with self.subTest(skill=skill):
                 self.assertEqual((ROOT / 'skills' / skill / 'scripts/run_env.py').read_bytes(), original)

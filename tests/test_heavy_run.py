@@ -2402,7 +2402,7 @@ class JobEventTest(unittest.TestCase):
         self.assertEqual(list(self.tickets().iterdir()), [])
 
     def test_the_two_copies_stay_equal(self):
-        self.assertEqual((ROOT / 'skills/checks/scripts/heavy_run.py').read_bytes(),
+        self.assertEqual((ROOT / 'skills/verify/scripts/heavy_run.py').read_bytes(),
                          (ROOT / 'skills/delegate/scripts/heavy_run.py').read_bytes())
 
 

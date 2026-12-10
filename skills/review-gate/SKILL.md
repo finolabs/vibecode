@@ -10,7 +10,7 @@ Enforcers: `review_route.py` chooses families; `post_review.py` bounds posting; 
 
 ## When the gate applies
 
-- **After each user story** or increment, and always for major features and work produced by delegated agents: review it, dispose every finding, fix and verify, then review the next story. The next story's implementation starts only after the previous gate is closed. Inside a unit's draft pull request (`commit-messages` "Branches") this gate is replaced: a story passes only its own `checks` and tests (the story gate of `delegate`'s `references/coordinator-sessions.md`), and the reviews run once the pull request leaves draft. Reviews never run on a draft (enforcer: `review_route.py` routes no review for a draft pull request; marking it ready only when every task of the unit has landed is advisory, agent judgment).
+- **After each user story** or increment, and always for major features and work produced by delegated agents: review it, dispose every finding, fix and verify, then review the next story. The next story's implementation starts only after the previous gate is closed. Inside a unit's draft pull request (`commit-messages` "Branches") this gate is replaced: a story passes only its own `verify` and tests (the story gate of `delegate`'s `references/coordinator-sessions.md`), and the reviews run once the pull request leaves draft. Reviews never run on a draft (enforcer: `review_route.py` routes no review for a draft pull request; marking it ready only when every task of the unit has landed is advisory, agent judgment).
 - **Before merge**: every pull request, whatever its size, passes the review kinds its content needs, each posted on the pull request, as "Pull requests" below says.
 - A change that touches user-facing UI (components, pages, templates, styles, design tokens, interface copy) also runs `ui-review-gate`, beside the other reviews it needs, never instead of them; its blocking findings take the "Findings" dispositions. `merge_check.py` requires its `kind=ui` marker when UI files change (rule 7); other UI is agent judgment, added with `add=ui`.
 - A feature pull request leaves diagrams to the release's diagram pull request (`versioning` "Cadence"), so it needs no UI review for a diagram (advisory, agent judgment).
@@ -46,7 +46,7 @@ Defects outside both rings are follow-ups under `### Deferrable`. A diff over ab
 1. **Verify** each finding against the code before fixing it; reject false positives with evidence.
 2. Give every finding a **disposition** in the rework brief.
 3. Every fix that changes runtime behavior gets a **regression test** that fails without the fix.
-4. Verify the fix (`checks`) and recheck the interactions it touches.
+4. Verify the fix (`verify`) and recheck the interactions it touches.
 5. Send fixes back for **re-review** until no blocking finding remains.
 
 **Blocking (advisory, agent judgment).** A finding blocks only if it breaks an acceptance criterion, a constitution principle or a scoped rule (`CLAUDE.md`, `AGENTS.md` or other scoped instructions), or is a regression. Security CRITICAL, HIGH and NEEDS-VALIDATION findings always block.

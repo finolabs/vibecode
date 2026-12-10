@@ -803,9 +803,7 @@
    ]
   }
  },
- "kind_alias": {
-  "navigator": "advisor"
- },
+ "kind_alias": {},
  "image": {
   "codex": [
    "default",
