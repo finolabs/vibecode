@@ -11,6 +11,7 @@ status, the ledger's open dispatches and, with `--repo`, the repository's approv
 program, makes no network call, writes nothing and never prints a path or the text of a rejected file.
 """
 import argparse
+from copy import copy
 import fnmatch
 import hashlib
 import json
@@ -123,7 +124,8 @@ def model_family(quota, model, gateway=False):
 
 
 def model_rank(family, model):
-    """The rank of a full model id inside its family (the ladder of `review_route.MODEL_RANKS`), or None."""
+    """The rank of a full model id inside its family on the catalog's ladder, or None; `review_route` ranks through
+    this function and keeps no ladder of its own."""
     info = FAM.get(family, {})
     pattern = info.get("id")
     match = re.fullmatch(pattern, model) if pattern and isinstance(model, str) else None
@@ -2379,7 +2381,18 @@ def review_states(text, lines, kind, level=None, current=None, configured=None, 
     return states
 
 
-def effective_kind(text, lines, kind, authors, level=None, current=None, configured=None, source=None):
+def matrix_review_entries(ctx, row, level):
+    """The first runnable seat of each quota family, in confirmed row order (B22). Ordinary seats precede reserves.
+    Read the row before excluding authors: a later model of the same family cannot replace the seat it would run."""
+    phases, drops = matrix_answer(ctx, row, level)
+    seats = {}
+    for entry in phases[0][1]:
+        seats.setdefault(entry.quota, entry)
+    return seats, drops
+
+
+def effective_kind(text, lines, kind, authors, level=None, current=None, configured=None, source=None, *,
+                   dispatcher=None, open_runs=dict):
     """The kind whose route a review of `kind` takes (routing-resolver.md decision 6): a ui or docs review goes to its
     role's owner when that family is present, none of `authors` and neither out nor reserve for that kind, else it is
     routed as a code review. Routing and the merge check's fallback evidence both read this."""
@@ -2391,6 +2404,14 @@ def effective_kind(text, lines, kind, authors, level=None, current=None, configu
         return "code"
     if review_states(text, lines, kind + "-review", level, current, configured, source).get(owner) in ("out", "reserve"):
         return "code"
+    if source.state == "matrix" and level is not None:
+        ctx = Context(text, source.data, source.state, dispatcher, lines, open_runs, configured=configured)
+        seats, _ = matrix_review_entries(ctx, "review." + kind, level)
+        seat = seats.get(owner)
+        if seat is None or seat.family in set(authors) | {"unknown"}:
+            return "code"
+        if quota_of(lines, seat.install, seat.model, ctx.configured.get(owner)) == "reserve":
+            return "code"
     return kind
 
 
@@ -2420,6 +2441,10 @@ def independent_review(ctx, source, row, level, *, retry=False):
     present_families = config.present_families(ctx.text)
     posting = config.read_posting(ctx.text)
     # A rejected file may leave a usable legacy section. Preserve its in-level route only.
+    if source.state == "matrix":
+        # As in review_route, inspect the family seat before applying the independence rule.
+        seats_ctx = copy(ctx)
+        seats_ctx.authors = None
     radius = 0 if source.state in ("invalid", "unsupported") else max(level - 1, 5 - level)
     for distance in range(radius + 1):
         choices = []
@@ -2434,8 +2459,8 @@ def independent_review(ctx, source, row, level, *, retry=False):
             else:
                 if retry:
                     return None  # A confirmed matrix retry requires its step cursor.
-                phases, drops = matrix_answer(ctx, row, at)
-                entries = phases[0][1]
+                seats, drops = matrix_review_entries(seats_ctx, row, at)
+                entries = seats.values()
                 listed, _ = configured_entries(ctx, source, row, at)
                 holder = listed[0].quota if listed else None
             for entry in entries:
@@ -2450,8 +2475,12 @@ def independent_review(ctx, source, row, level, *, retry=False):
                     continue
                 reserve = state == "reserve"
                 reason = "weekly-reserve" if reserve else "assigned" if entry.quota == holder else "capability"
-                order = (reserve, at, entry.quota != holder)
-                if not distance:
+                order = (reserve, at)
+                # Confirmed rows already encode role and fallback order. A docs/UI owner keeps its
+                # effective row. Legacy roles and their in-level posting tie-break remain explicit.
+                if source.legacy or kind in ("docs-review", "ui-review"):
+                    order += (entry.quota != holder,)
+                if source.legacy and not distance:
                     order += (posting.get(entry.quota) != "yes", config.FAMILIES.index(entry.quota))
                 choices.append((order, ReviewCell(row, level, at, entry, reason, drops)))
         if choices:
@@ -2468,7 +2497,8 @@ def review_gaps(text, source, lines, configured=None, open_runs=dict):
         for level in range(1, 6):
             kinds = {}
             for kind in ("code", "security", "docs", "ui"):
-                effective = effective_kind(text, lines, kind, {author}, level, configured=configured, source=source)
+                effective = effective_kind(text, lines, kind, {author}, level, configured=configured, source=source,
+                                           open_runs=open_runs)
                 kinds.setdefault(effective, []).append(kind)
             for effective, requested in kinds.items():
                 cell = independent_review(ctx, source, "review." + effective, level)

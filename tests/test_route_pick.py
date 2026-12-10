@@ -3,6 +3,7 @@
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import socket
 import subprocess
@@ -705,7 +706,7 @@ class IndependentReviewLevelTest(unittest.TestCase):
     def query(self, lines, quota=(), level=2, author="claude", **options):
         from tests.decision_matrix_fixture import host, rp
         text = host(lines)
-        return rp.pick(text, None, level, author=author, quota_lines=quota, kind="review.code", **options)
+        return rp.routed_pick(text, None, level, author=author, quota_lines=quota, kind="review.code", **options)
 
     def test_both_routers_name_the_same_borrowed_cell(self):
         from tests.decision_matrix_fixture import host, rp, rr
@@ -758,8 +759,27 @@ class IndependentReviewLevelTest(unittest.TestCase):
         for text, authors in ((host(lines, blocked=("codex",)), ["claude"]),
                               (host(lines, allowed={**ALLOWED, "Codex": "gpt-6.2-astra"}), ["claude"]),
                               (host(lines), ["claude", "codex"])):
-            result = rp.pick(text, None, 2, author=authors, kind="code-review")
+            result = rp.routed_pick(text, None, 2, author=authors, kind="code-review")
             self.assertEqual((result.assignment.run.agent, result.assignment.selected), ("antigravity", 4))
+
+    def test_docs_owner_model_is_checked_before_borrowing_code(self):
+        from tests.decision_matrix_fixture import machine, reach, rp, rr
+        text = machine() + reach()
+        own = [{"install": "claude", "model": "claude-sonnet-5-5", "effort": "low"}]
+        donor = [{"install": "codexalt", "model": "gpt-6.2-sol", "effort": "high"}]
+        data = {"schema": 1, "consent": "2026-12-07",
+                "installs": {i: {"levels": [1, 5]} for i in ("claude", "codexalt", "antigravity")},
+                "rows": {"review.docs": {"1-5": [{"install": "antigravity", "model": "claude-opus-5-5",
+                                                  "effort": "medium"}]},
+                         "review.code": {"1-2": own, "3": donor, "4-5": own}}}
+        source = rp.dm.source_state(text, json.dumps(data).encode())
+        self.assertEqual(source.state, "matrix")
+        pick = rp.routed_pick(text, None, 2, author="claude", kind="review.docs", source=source)
+        row, = rr.route("claude", text, [], kinds=("docs",), level=2, source=source)
+        self.assertEqual((pick.kind, pick.assignment.selected, pick.assignment.run.agent),
+                         ("code-review", 3, "codexalt"))
+        self.assertEqual(row[3:], ("codexalt", "gpt-6.2-sol", "effort=high", "requested-level=2",
+                                   "selected-level=3", "pick-kind=code-review"))
 
     def test_search_requires_known_authors_and_an_approved_matrix(self):
         from tests.decision_matrix_fixture import dm, host, machine, rp
@@ -767,10 +787,10 @@ class IndependentReviewLevelTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unverified author"):
             self.query(lines, author=["claude", "unknown"])
         for source in (dm.source_state(machine(), b"{"), dm.source_state(host(lines), b"{")):
-            result = rp.pick(host(lines), None, 2, source=source, author="claude", kind="code-review")
+            result = rp.routed_pick(host(lines), None, 2, source=source, author="claude", kind="code-review")
             self.assertIsNone(result.assignment)
             self.assertNotIn("codexalt", dict(result.survivors))
-        self.assertIsNone(rp.pick(machine(), None, 2, author="claude", kind="code-review").assignment)
+        self.assertIsNone(rp.routed_pick(machine(), None, 2, author="claude", kind="code-review").assignment)
         self.assertIsNone(self.query(lines, author=None).assignment)
 
     def test_non_review_picks_stay_at_the_requested_level(self):
@@ -778,7 +798,7 @@ class IndependentReviewLevelTest(unittest.TestCase):
         text = host(["claude: levels 1-5", "codexalt: levels 3-5; roles code-review, advisor, plan"])
         for kind in ("implement", "advisor", "plan"):
             with self.subTest(kind=kind):
-                result = rp.pick(text, None, 2, author="claude", kind=kind)
+                result = rp.routed_pick(text, None, 2, author="claude", kind=kind)
                 self.assertIsNone(result.assignment)
                 self.assertNotIn("codexalt", dict(result.survivors))
                 self.assertIn(("codexalt", "level 2 outside 3-5"), result.drops)

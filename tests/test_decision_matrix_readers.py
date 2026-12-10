@@ -278,12 +278,34 @@ class LedgerCli(unittest.TestCase):
                    self.start("d-ag", agent="antigravity", model="claude-sonnet-5-5"),
                    self.finish("d-ag", three, agent="antigravity", actual_model="claude-sonnet-5-5",
                                evidence_family="claude", evidence_model="claude-sonnet-5-5"))
+        # Security B1: an implementation finish counts its evidence model only; Codex observed none, so its author
+        # model is not recorded, whatever the start requested.
         out = self.run_ledger("authors", f"{base}..{three}", "--checkout", str(repo)).stdout.strip()
-        self.assertEqual(out, "claude=claude-opus-5-5,codex=gpt-6.2-sol,antigravity=unknown")
+        self.assertEqual(out, "claude=claude-opus-5-5,codex=unknown,antigravity=unknown")
         out = self.run_ledger("authors", f"{base}..{two}", "--checkout", str(repo)).stdout.strip()
-        self.assertEqual(out, "claude=claude-opus-5-5,codex=gpt-6.2-sol")
+        self.assertEqual(out, "claude=claude-opus-5-5,codex=unknown")
         out = self.run_ledger("authors", f"{one}..{two}", "--checkout", str(repo)).stdout.strip()
-        self.assertEqual(out, "codex=gpt-6.2-sol")
+        self.assertEqual(out, "codex=unknown")
+
+    def test_both_gates_read_the_e8_author_evidence(self):
+        """Security B1: `author_evidence`, which `review_route.py` and `merge_check.py` read, counts each binding's
+        quota and evidence families and its evidence model only."""
+        import review_route
+        _, (_, one, two, three) = self.repo(4)
+        self.write(self.start("d-ag", agent="antigravity", model="gemini-4-neon"),
+                   self.finish("d-ag", one, agent="antigravity", actual_model="claude-haiku-5-5",
+                               evidence_family="claude", evidence_model="claude-haiku-5-5"))
+        records = review_route.ledger_records(self.path.read_text())
+        bound, _ = review_route.bindings(records)
+        self.assertEqual(bound[one], {("antigravity", None), ("claude", "claude-haiku-5-5")})
+        self.write(self.start("d-cl", agent="claude", model="claude-haiku-5-5"),
+                   self.finish("d-cl", two, agent="claude", actual_model="claude-opus-5-5",
+                               evidence_family="claude", evidence_model="claude-opus-5-5"),
+                   self.start("d-cx", agent="codex", model="gpt-6.2-luna"),
+                   self.finish("d-cx", three, agent="codex"))
+        bound, _ = review_route.bindings(review_route.ledger_records(self.path.read_text()))
+        self.assertEqual(bound[two], {("claude", "claude-opus-5-5")})  # the substituted model, not the requested
+        self.assertEqual(bound[three], {("codex", None)})  # no observed model: not recorded
 
     def test_authors_unknown_evidence_family_and_refusals(self):
         repo, (base, one, two) = self.repo(3)
@@ -415,6 +437,38 @@ class MergeEvidence(unittest.TestCase):
             self.assertFalse(ok)
             self.assertFalse(any("claude-mythos" in line or key in line for line in lines), lines)
         self.assertIsNone(dm.model_rank("claude", key))
+
+    def test_stored_evidence_that_disagrees_with_the_observation_earns_nothing(self):
+        """Security B3: the evidence is derived from the observed model and the start, never taken as stored."""
+        for start, finish in (({"agent": "codex", "model": "gpt-6.2-sol"},
+                               {"actual_model": "gpt-6.2-sol", "evidence_family": "claude",
+                                "evidence_model": "claude-fable-5-2"}),
+                              ({"agent": "codex", "model": "gpt-6.2-sol"},
+                               {"evidence_family": "claude", "evidence_model": "claude-fable-5-2"}),
+                              ({"agent": "claude", "install": "claudegw", "gateway": True,
+                                "model": "gw-claudegw-0123456789ab"},
+                               {"actual_model": "gw-claudegw-0123456789ab", "evidence_family": "claude",
+                                "evidence_model": "gw-claudegw-0123456789ab"}),
+                              ({"agent": "claude", "model": "claude-opus-5-5"},
+                               {"actual_model": "claude opus", "evidence_family": "claude",
+                                "evidence_model": "claude opus"})):
+            with self.subTest(finish=finish):
+                families = self.families(("codex",), ("d-x", start, finish, 1), self.codex())
+                self.assertEqual({f for (c, f) in families["reviews"] if c == 1}, {"unknown"})
+                for second in ("Reviewer: claude", "Reviewer: claude model=claude-fable-5-2"):
+                    self.assertTrue(self.line(families, second).startswith("BLOCK"))
+
+    def test_an_explicitly_unverified_finish_backs_no_review(self):
+        """Security B4: `--accept-unverified` accepts the run, never review credit."""
+        import review_route
+        start = {"agent": "claude", "model": "claude-opus-5-5"}
+        finish = {"actual_model": "claude-opus-5-5", "evidence_family": "claude", "evidence_model": "claude-opus-5-5",
+                  "accept_unverified": True}
+        families = self.families(("codex",), ("d-cl", start, finish, 1), self.codex())
+        self.assertNotIn("claude", families["posted"])
+        self.assertTrue(self.line(families, "Reviewer: claude").startswith("BLOCK"))
+        text = "\n".join(json.dumps(r) for r in review_records(self.HEAD, ("d-cl", start, finish, 1))) + "\n"
+        self.assertEqual(review_route.posted_reviewers(self.HEAD, text), set())
 
     def test_evidence_reviews_refuses_a_dispatch_it_cannot_find(self):
         with self.assertRaises(ValueError):

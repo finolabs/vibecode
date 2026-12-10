@@ -736,6 +736,41 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual((query["requested_level"], query["selected_level"], query["nearest_level"],
                           query["route_reason"]), (2, 3, True, "independence-level-band"))
 
+    def test_borrowed_pick_ranks_the_selected_row_from_one_snapshot(self):
+        argv = self.borrowed_review_matrix()
+        path = self.path.parent / "decision-matrix.json"
+        data = json.loads(path.read_text())
+        row = data["rows"]["review.code"]
+        row["3"] = [*row["1-2"], *row["3"]]  # The first configured tuple is the author's.
+        path.write_text(json.dumps(data))
+        spec = importlib.util.spec_from_file_location("borrowed_ledger", LEDGER)
+        ledger = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ledger)
+        import decision_matrix as dm
+        args = ledger.build_parser().parse_args([*argv, "--checkout", str(self.home)])
+        with mock.patch.object(os, "environ", self.env), \
+                mock.patch.object(dm, "load_source", wraps=dm.load_source) as snapshot, \
+                mock.patch.object(dm, "rank_of", wraps=dm.rank_of) as rank:
+            fields, _ = ledger.pick_fields(args)
+        snapshot.assert_called_once()
+        rank.assert_called_once()
+        self.assertEqual(rank.call_args.args[2:], ("review.code", 3, "codexalt", "gpt-6.2-sol", "high"))
+        self.assertEqual((fields["level"], fields["row_rank"], fields["pick_rank"]), (2, 2, 1))
+
+    def test_borrowed_start_refuses_a_missing_picker_survivor_before_append(self):
+        argv = self.borrowed_review_matrix()
+        spec = importlib.util.spec_from_file_location("refused_ledger", LEDGER)
+        ledger = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ledger)
+        import route_pick
+        args = ledger.build_parser().parse_args([*argv, "--checkout", str(self.home)])
+        empty = route_pick.Pick("valid", None, 3, "code-review")
+        with mock.patch.object(os, "environ", self.env), \
+                mock.patch.object(route_pick, "pick", return_value=empty) as pick, self.assertRaises(SystemExit):
+            args.func(args)
+        self.assertEqual(pick.call_args.args[2], 3)
+        self.assertFalse(self.path.exists())
+
     def test_wrapper_launches_the_cell_recorded_by_start(self):
         args = self.borrowed_review_matrix()
         import delegate_env
@@ -1000,7 +1035,7 @@ class LedgerTest(unittest.TestCase):
                                                  "--grade", "hard", "--agent", "claude", "--budget", "30",
                                                  "--work-type", "frontend", "--level", "3"])
         output = io.StringIO()
-        with mock.patch.object(route_pick, "answer", side_effect=RuntimeError("synthetic")), \
+        with mock.patch.object(route_pick, "pick", side_effect=RuntimeError("synthetic")), \
                 mock.patch.dict(os.environ, self.env, clear=True), contextlib.redirect_stdout(output), \
                 self.assertRaises(SystemExit) as refused:
             args.func(args)
