@@ -90,7 +90,7 @@ class SetupFeaturesTest(unittest.TestCase):
     def test_companions_decline_is_distinct_and_closed(self):
         self.assertEqual(set(sf.FEATURES),
                          {"delegation", "roles", "quota", "afk", "metrics", "compaction", "companions", "project",
-                          "verify", "auto-merge"})
+                          "verify", "auto-merge", "release"})
         self.assertEqual(self.save("decline", "companions")[0], 0)
         self.assertEqual(self.run_cli("show")[1].strip(), "declined: companions")
         self.assertEqual(self.host.read_text(), "## Setup features\n\n- companions: declined\n\n")

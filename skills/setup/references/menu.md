@@ -24,5 +24,6 @@ Choices: "Yes, draft instructions" / "No, leave instructions unchanged".
 | `companions` | user | optional helpers; prints commands only |
 | `project` | project | task counts, display name |
 | `verify` | project | the repository's check list; runs nothing |
+| `release` | project | release branch and test points |
 
 Install nothing (advisory, agent judgment).

@@ -70,6 +70,9 @@ EXTRA_APPROVALS = [
     ("Let <agent family> receive any named runtime settings when it starts?", REFS / "features" / "delegation.md"),
     ("Let <agent family> receive the value of <VARIABLE_NAME> when it starts?", REFS / "features" / "delegation.md"),
     ("Save this list of checks for this repository?", REFS / "features" / "verify.md"),
+    ("Run each task's own tests in this repository instead of deferring them to the test points?",
+     REFS / "features" / "release.md"),
+    ("Use this repository's hosted CI as a runner at its test points?", REFS / "features" / "release.md"),
     ("Turn on the heavy-job gate, which stops a heavy command in Claude Code unless it runs through heavy_run.py?",
      REFS / "heavy-gate.md"),
 ]
@@ -77,7 +80,7 @@ PREREQUISITES = {
     "delegation": "the agent scan", "quota": "the agent scan", "roles": "the agent scan",
     "metrics": "the plugin's hooks installed", "project": "metrics consent",
     "afk": "nothing", "compaction": "nothing for the native threshold", "companions": "nothing",
-    "verify": "a git repository", "auto-merge": "nothing",
+    "verify": "a git repository", "auto-merge": "nothing", "release": "a git repository",
 }
 
 
@@ -92,7 +95,7 @@ class SizeLimitTests(unittest.TestCase):
         skill = (SKILL / "SKILL.md").read_text()
         self.assertLessEqual(len(skill.splitlines()), 70)
         self.assertLessEqual(len(skill.encode()), 10000)
-        self.assertEqual(len(FEATURES), 10)
+        self.assertEqual(len(FEATURES), 11)
         for path in FEATURES:
             text = path.read_text()
             self.assertLessEqual(len(text.splitlines()), 80, path.name)
@@ -345,8 +348,9 @@ class EntryAndVocabularyTests(unittest.TestCase):
         hint = meta["argument-hint"].strip('"')[1:-1]
         words = [part.strip() for part in hint.split("|")]
         self.assertEqual(words, ["afk", "auto-merge", "companions", "compaction", "delegation", "metrics",
-                                 "project", "quota", "roles", "verify", "instructions", "doctor", "scan", "mode [args]"])
-        self.assertEqual(sorted(words[:10]), sorted(path.stem for path in FEATURES))
+                                 "project", "quota", "release", "roles", "verify", "instructions", "doctor", "scan",
+                                 "mode [args]"])
+        self.assertEqual(sorted(words[:11]), sorted(path.stem for path in FEATURES))
         self.assertNotIn("add", hint.split())
         self.assertNotRegex(meta["description"], r"\badd\b|\bcheck\b")
         self.assertIn("doctor", meta["description"])
