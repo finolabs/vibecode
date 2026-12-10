@@ -172,20 +172,23 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   <module>...` accepts only module names after `-m unittest` (no option, no `discover`) and, as the program, a bare
   `python3` or `python` or a path to the wrapper's own interpreter; anything else exits 2, and `--max-minutes-each`
   without `--batch` exits 2. Every module runs as `<the wrapper's own interpreter> -m unittest <module>`, so a
-  look-alike program is never run. The batch is classified as its modules would be one by one (each
-  `python3 -m unittest <module>`): heavy when any of them is heavy, else light, and the unit test memory tier and RSS
+  look-alike program is never run. The batch is classified as its modules would be one by one, in both the form
+  `python3 -m unittest <module>` and the argv it launches, so a host rule for the wrapper's own interpreter applies:
+  heavy when any of them is heavy, else light, and the unit test memory tier and RSS
   ceiling apply when every one is the plain unit test form. It goes through the same entry checks and the same one
   admission (wait, lock or light slot, second pause check), then runs the modules in order, one child each, holding
   the lock or slot throughout. Before every module after the first it rechecks only the one-minute load (against the
   limit of its tier) and, where the memory gates exist, the pressure level (critical or unreadable waits; warning waits
   below the memory minimum), with no swap-out window; a failed recheck polls with the lock held up to the wait cap or
-  the batch's end, whichever comes first, and a cap that ends, the batch's end, a pause that began or a forwarded
+  the batch's end, whichever comes first (no reading starts past that cap, and a healthy reading counts only when it
+  came back within it), and a cap that ends, the batch's end, a pause that began or a forwarded
   signal stops the batch before the next module. The end and a signal are checked again right before each launch. Each module has its
   own maximum run time (`--max-minutes-each`, default `Max job minutes`), enforced on its process group as for a single
   command; `--max-minutes`, when given, caps the whole batch, and no module starts after it. The holder record is
   rewritten for each module's child. From a successful launch on, each child is supervised; when its setup (the holder
   record, the output readers or the supervision itself) fails, its group gets SIGTERM, then SIGKILL after 10 s, it is
-  reaped, the module reads `STOPPED (setup failed)` and the batch stops (with the record kept when the group survives).
+  reaped, the module reads `STOPPED (setup failed)` and the batch stops (with the record kept when the group survives;
+  when the record cannot be written even then, the wrapper keeps the lock until that group is gone).
   A module whose group outlives it stops the batch with its record kept. Output on stdout: per module one line
   `=== <module> rc=<n> <seconds>s <OK|FAILED (failures=a, errors=b)|FAILED (no unittest summary)|FAILED (could not
   start)|TIMEOUT|STOPPED (memory ceiling)|STOPPED (setup failed)>`, followed by that module's last 200 lines of
@@ -196,10 +199,15 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   exits (2, 64, 75, 77, 78) are unchanged. The counts and the test receipt come from the last 8 KiB of the module's
   stderr alone, through the same strict summary parser as a single run; a missing, ambiguous or malformed summary
   counts as unavailable and never stops the batch. The batch's own output (the `===` lines, the failing output and
-  the waiting reports) is handed to one writer thread, so a stalled reader of stdout or stderr never keeps the lock:
-  the lock is released first, then the wrapper waits at most 30 s for the rest. The lock and slot are released when
+  the waiting reports) is handed to one writer thread that writes to the descriptors directly, so a stalled reader of
+  stdout or stderr never keeps the lock and never aborts the wrapper at exit: the lock is released first, then the
+  wrapper waits at most 30 s for the rest. Failing output queued behind a slow sink is capped at 256 KiB for the whole
+  batch; what does not fit is dropped and one `heavy_run: <n> failure tails dropped` line says so. The lock and slot are released when
   the list ends, on an error and after a signal, and the batch's signal handlers are put back. In a delegated run each
-  module's plain unittest run is one test-receipt entry, which stores the module name like any receipt. Without `--batch` the
+  module's plain unittest run is one test-receipt entry, which stores the module name like any receipt; the entries are
+  written after the lock is released, from the clean-state reading taken at each module's end, and only when bare
+  `python3` on the child's PATH is the wrapper's own interpreter outside any virtual environment (else the batch
+  records no receipt). Without `--batch` the
   single-command behavior is unchanged.
 - Environment: the child and the script's own `vm_stat` launches start with the allowlisted environment of
   `run_env.py` (`run_env.environment()`), the same helper that `verify_claim.py` and `delegate_env.py` use, plus only
