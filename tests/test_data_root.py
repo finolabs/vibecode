@@ -264,6 +264,56 @@ class DataRootTest(unittest.TestCase):
             move.apply(self.target, digest, True)
         self.assertFalse(self.pointer.exists())
 
+    def test_settings_relocation_refuses_changed_file_before_creating_target(self):
+        self.seed_move()
+        path = self.default / "settings.json"
+        raw = b'{"schema":1,"converted":"2026-11-01","reviews":{"auto_merge":{"value":"on","date":"2026-11-01"}}}'
+        move = self.location()
+        for fault, word in (("0644", "file"), ("0640", "file"), ("symlink", "file"), ("directory", "file"),
+                            ("unknown-key", "unknown-key"), ("unsupported", "unsupported")):
+            with self.subTest(fault=fault):
+                path.write_bytes(raw)
+                path.chmod(0o600)
+                _, _, token = move.preview(self.target)
+                if fault in ("0644", "0640"):
+                    path.chmod(int(fault, 8))
+                elif fault == "symlink":
+                    path.unlink()
+                    path.symlink_to(self.default / "host.md")
+                elif fault == "directory":
+                    path.unlink()
+                    path.mkdir()
+                else:
+                    data = json.loads(raw)
+                    data["foreign" if fault == "unknown-key" else "schema"] = 2
+                    path.write_text(json.dumps(data))
+                with self.assertRaisesRegex(ValueError, "settings file refused: " + word):
+                    move.apply(self.target, token, True)
+                self.assertFalse(self.pointer.exists())
+                self.assertFalse(self.target.exists())
+                path.rmdir() if path.is_dir() else path.unlink()
+
+    def test_relocation_keeps_source_locked_through_pointer_publication(self):
+        import fcntl
+
+        self.seed_move()
+        move = self.location()
+        _, _, token = move.preview(self.target)
+        with dr.root_folder() as other:
+            fcntl.flock(other, fcntl.LOCK_EX)
+            with self.assertRaises(BlockingIOError):
+                move.apply(self.target, token, True)
+        publish = dr.write_pointer
+
+        def while_locked(*args):
+            with dr.root_folder() as other, self.assertRaises(BlockingIOError):
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            publish(*args)
+
+        with mock.patch.object(dr, "write_pointer", side_effect=while_locked) as publication:
+            move.apply(self.target, token, True)
+        publication.assert_called_once()
+
     def test_instruction_payload_uses_relocated_consent(self):
         self.pointer_to()
         self.default.joinpath("host.md").write_text("## Instruction check\n- Instruction check: on\n")

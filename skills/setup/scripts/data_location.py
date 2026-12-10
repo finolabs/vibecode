@@ -2,6 +2,7 @@
 """Preview or copy plugin data to an empty, account-owned local folder."""
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -13,8 +14,9 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data_root as dr
+import settings
 
-FILES = {"host.md", "ledger.jsonl"}
+FILES = {"host.md", "ledger.jsonl", "settings.json", "decision-matrix.json"}
 FOLDERS = {"state", "logs", "bin"}
 
 
@@ -54,12 +56,28 @@ def file_hash(folder, name, output=None):
         os.close(fd)
 
 
-def inventory(folder, prefix=Path()):
+def settings_bytes(folder):
+    try:
+        raw, info = dr.read_file_stat(folder, "settings.json", settings.MAX_BYTES)
+        settings.check(raw, info)
+    except settings.Unsupported:
+        raise ValueError("settings file refused: unsupported") from None
+    except settings.Refused as error:
+        raise ValueError("settings file refused: " + error.word) from None
+    except (OSError, ValueError):
+        raise ValueError("settings file refused: file") from None
+    return raw
+
+
+def inventory(folder, prefix=Path(), *, skip_settings=False):
     result = {}
     for name in sorted(os.listdir(folder)):
         info = os.stat(name, dir_fd=folder, follow_symlinks=False)
         relative = prefix / name
-        if stat.S_ISREG(info.st_mode) and (prefix.parts or name in FILES):
+        if not prefix.parts and name == "settings.json":
+            if not skip_settings:
+                result[name] = hashlib.sha256(settings_bytes(folder)).hexdigest()
+        elif stat.S_ISREG(info.st_mode) and (prefix.parts or name in FILES):
             result[str(relative)] = file_hash(folder, name)
         elif stat.S_ISDIR(info.st_mode) and (prefix.parts or name in FOLDERS):
             with dr.descend(folder, name) as child:
@@ -76,7 +94,7 @@ def preview(target):
     target = target_path(target)
     try:
         with dr.root_folder() as source:
-            files = inventory(source)
+            files = inventory(source, skip_settings=settings.coinciding(dr.data_root()[0]))
     except FileNotFoundError:
         if os.path.lexists(dr.data_root()[0]):
             raise  # A disappearing source file is not an empty installation.
@@ -87,35 +105,49 @@ def preview(target):
 def apply(target, digest, yes=False):
     if not yes or not digest or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
         raise ValueError("a clear yes and full 64-hex preview digest are required")
-    target, files, expected = preview(target)
-    if expected != digest.lower():
-        raise ValueError("digest mismatch")
+    original = dr.consent_root()
+    target = target_path(target)
+    with dr.root_folder(create=True) as source:
+        fcntl.flock(source, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if original != dr.consent_root() or not os.path.samestat(os.fstat(source), original.stat()):
+            raise ValueError("data root moved; run again")
+        skip_settings = settings.coinciding(original)
+        files = inventory(source, skip_settings=skip_settings)
+        if digest_for(target, files) != digest.lower():
+            raise ValueError("digest mismatch")
+        return copy_locked(source, target, files, skip_settings)
+
+
+def copy_locked(source, target, files, skip_settings):
     # Validate the pointer size before creating or copying anything.
     identity = os.urandom(24).hex()
     if len(json.dumps({"root": str(target), "id": identity}).encode()) > dr.MAX_POINTER:
         raise ValueError("target is too long")
     with dr.relocated_folder(target, create=True) as destination:
-        import fcntl
         fcntl.flock(destination, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if os.listdir(destination):
             raise ValueError("target must be empty")
         os.fchmod(destination, 0o700)
-        if files:
-            with dr.root_folder() as source:
-                for relative, expected_hash in files.items():
-                    path = Path(relative)
-                    with dr.descend(source, path.parent) as old, dr.descend(
-                            destination, path.parent, create=True) as new:
-                        fd = os.open(path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                                     0o600, dir_fd=new)
-                        with os.fdopen(fd, "wb") as stream:
-                            copied_hash = file_hash(old, path.name, stream)
-                            stream.flush()
-                            os.fsync(stream.fileno())
-                        if copied_hash != expected_hash:
-                            raise ValueError("source changed during copy; pointer unchanged")
-                if inventory(source) != files:
-                    raise ValueError("source changed during copy; pointer unchanged")
+        for relative, expected_hash in files.items():
+            path = Path(relative)
+            with dr.descend(source, path.parent) as old, dr.descend(destination, path.parent, create=True) as new:
+                if relative == "settings.json":
+                    raw = settings_bytes(old)
+                    copied_hash = hashlib.sha256(raw).hexdigest()
+                    if copied_hash != expected_hash:
+                        raise ValueError("source changed during copy; pointer unchanged")
+                    dr.atomic_write(new, path.name, raw)
+                else:
+                    fd = os.open(path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                                 0o600, dir_fd=new)
+                    with os.fdopen(fd, "wb") as stream:
+                        copied_hash = file_hash(old, path.name, stream)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    if copied_hash != expected_hash:
+                        raise ValueError("source changed during copy; pointer unchanged")
+        if inventory(source, skip_settings=skip_settings) != files:
+            raise ValueError("source changed during copy; pointer unchanged")
         dr.atomic_write(destination, ".root-id", identity.encode())
         # Publish only after the copied bytes and root identity are durable.
         dr.write_pointer(target, identity)
