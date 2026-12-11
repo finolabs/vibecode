@@ -5,9 +5,11 @@ description: Shape commits, branches and their messages. Use when staging or spl
 
 # Commit messages
 
+**Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged.
+
 ## What goes in a commit
 
-- **Atomic**: one logical change per commit, buildable on its own where the project expects that. Split unrelated edits; keep a change and its tests together. One commit holds one whole seam, not one file or one edit, so neither split a seam into fragments nor merge unrelated seams into one.
+- **Atomic**: one logical change per commit, buildable on its own where the project expects that. Keep a change and its tests together. One commit holds one whole seam: not one file or one edit of it, and not unrelated seams together.
 - Stage explicit paths. Leave out secrets, env files, credentials, and incidental build, cache or tool output. Generated files that the repository tracks are regenerated and verified the way the repository prescribes.
 - Dependency changes pin versions and include the lockfile.
 - Preserve other people's uncommitted work: commit only what this task changed.
@@ -26,8 +28,6 @@ When committing a stopped run's work on its behalf, mark it in the subject (`WIP
 
 ## Branches
 
-**Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged.
-
 Trunk-based: the default branch stays releasable, and every change reaches it through a short-lived branch and a pull request; a branching scheme the repository already documents wins. Read [references/branches.md](references/branches.md) before creating, naming, syncing, pushing or merging a branch, resolving conflicts, backporting a fix or cleaning up after a merge. In short:
 
 - **Main checkout** stays on the default branch and clean; every branch, a coordinator's own small fix included, gets a worktree of its own: `git worktree add -b <name> <path> origin/<base>`. Advisory (agent judgment); the session start warns when the main checkout is off its default branch.
@@ -45,4 +45,4 @@ Committing locally is part of the task when the task calls for it: commit when a
 
 When `pr` from [mattpocock/skills](https://github.com/mattpocock/skills) is installed, let it shape the body and keep the verification and review-status lines and the router marker line below.
 
-Summary of the change, how it was verified (commands and results), what was not verified, and the review status (`review-gate`), each in one to a few lines. When `coding-router` routed the work, add its marker on a line of its own, exactly `<!-- fnl-router depth=<MIN|NORMAL|DEEP> trigger=<trigger> -->` with the depth and trigger of its receipt (`coding-router` "3. Choose the depth"); a repository that adopted `review-gate` blocks the merge without it (enforcer: its `merge_check.py`). Do not copy the changelog entry: `CHANGELOG.md` is the one place that records a public change. End with the attribution line the host asks for.
+Summary of the change, how it was verified (commands and results), what was not verified, and the review status (`review-gate`), each in one to a few lines. When `coding-router` routed the work, add its marker on a line of its own, exactly `<!-- fnl-router depth=<MIN|NORMAL|DEEP> trigger=<trigger> -->` with the depth and trigger of its receipt (`coding-router` "3. Choose the depth"); a repository that adopted `review-gate` blocks the merge without it (enforcer: its `merge_check.py`). Leave the changelog entry out: `CHANGELOG.md` is the one place that records a public change. End with the attribution line the host asks for.
