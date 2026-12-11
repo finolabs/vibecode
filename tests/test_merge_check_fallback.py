@@ -404,6 +404,25 @@ class SameFamilyFallbackTest(unittest.TestCase):
                 self.assertFalse(ok)
                 self.assertTrue(any("no accepted claude review dispatch at this head" in line for line in lines), lines)
 
+    def test_a_recorded_fallback_rework_is_retired_by_an_approve_that_rules_on_it(self):
+        # Code review B1 of PR 552 round 6: the history walk is the mode-independent filter `post_review.py` applies,
+        # so the fixing APPROVE that rules on the fallback REWORK's id counts and one that omits it does not.
+        rework = comment(marker("code", "REWORK") + "\n" + self.LINE + "\n<!-- fnl-review-blocking 1 -->\n\n"
+                         "### Blocking findings\n- B1: synthetic finding\n", at="2026-11-02T01:00:00Z")
+        cid = mc.comment_id(rework)
+
+        def data(rulings):
+            approve = marker("code", "APPROVE") + "\n" + self.LINE + "\n"
+            if rulings:
+                approve += "\n### Earlier findings\n" + "".join(rulings) + "\n"
+            return pr(comments=[rework, comment(approve, at="2026-11-02T02:00:00Z"),
+                                comment(marker("security", "APPROVE") + "\n" + self.LINE)],
+                      body="Summary\n<!-- fnl-router depth=NORMAL trigger=none -->\n")
+        ok, lines = self.evaluate(data([f"- {cid}#B1: fixed; High; blocking; checked at the head"]))
+        self.assertTrue(ok, lines)
+        ok, lines = self.evaluate(data([]))
+        self.assertFalse(ok, lines)
+
     def test_docs_and_ui_evidence_follows_the_effective_route(self):
         # Round-2 review of PR 418: a docs or ui review whose role owner cannot take it routes as a code review, so
         # the code review's pools decide whether that family is out; a usable owner keeps its own pool.

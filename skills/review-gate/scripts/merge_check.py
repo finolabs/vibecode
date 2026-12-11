@@ -286,13 +286,13 @@ def tied(families, cid, family, second, model_required=False, kind=None):
     return record[1], None
 
 
-def head_markers(pr, can_write, eligible=None):
+def head_markers(pr, can_write, eligible=None, walk=None):
     """Every counted marker for the head, by its literal kind: [(verdict, createdAt, second line, comment id)], in
-    comment order, from the candidates `review_pr.candidates` keeps under `eligible` (the filter `counted_verdicts`
-    applies)."""
+    comment order, from the candidates `review_pr.candidates` keeps under `eligible` and the history `walk` (the
+    filters `counted_verdicts` applies)."""
     found = {kind: [] for kind in KIND_ORDER}
     for kind in KIND_ORDER:
-        kept, _ = candidates(pr["comments"], can_write, kind, [pr["headRefOid"]], eligible)
+        kept, _ = candidates(pr["comments"], can_write, kind, [pr["headRefOid"]], eligible, walk)
         for report in sorted(kept, key=lambda item: item["index"]):
             if report["kind"] == kind:
                 second = (report["body"].split("\n") + ["", ""])[1].rstrip("\r")
@@ -409,15 +409,16 @@ def verdict_tuple(pr, report):
             report["kind"], report["survived"])
 
 
-def counted_verdicts(pr, can_write, heads, eligible=None):
+def counted_verdicts(pr, can_write, heads, eligible=None, walk=None):
     """{kind: verdict tuple} over the heads a review may name, newest first, each kind decided by `review_pr.decide`:
     every candidate is filtered by every eligibility rule first, then the newest head with a survivor decides and
     there the latest survivor; with none, the latest refused one (owner decisions, 11/12/2026). An APPROVE that does
     not rule exactly the open earlier ids of its kind is never a candidate (docs/specs/review-rounds.md 5.3). For docs,
-    code markers join while code may serve docs (decision 5, review-rounds.md 3.1)."""
+    code markers join while code may serve docs (decision 5, review-rounds.md 3.1). `walk` filters the history walk
+    (`review_route.history_eligibility`, the same in every mode); `eligible` then filters only the choice."""
     found = {}
     for kind in KIND_ORDER:
-        verdict = verdict_tuple(pr, decide(pr["comments"], can_write, kind, heads, eligible))
+        verdict = verdict_tuple(pr, decide(pr["comments"], can_write, kind, heads, eligible, walk))
         if verdict is not None:
             found[kind] = verdict
     return found
@@ -938,8 +939,8 @@ def valid_families(families):
 
 
 def eligibility(families, head, fallback_family=None):
-    """`eligible(report, literal kind, named head)` for `review_pr.decide` and its history walk under --independent
-    (`review_route.history_eligibility` mirrors it without a fallback family): True when the marker
+    """`eligible(report, literal kind, named head)` for `review_pr.decide`'s choice under --independent (the history
+    walk uses `history_walk`, the same in every mode): True when the marker
     passes every independence rule the loop in `evaluate` checks, "pending" when no dispatch recorded it yet, else
     False (owner decisions, 11/12/2026; review-scope.md I6, routing-resolver.md decision 9). A marker that names an
     owner exception is judged at its own head by the exception checks. Under --fallback-family the fallback's own
@@ -982,6 +983,17 @@ def eligibility(families, head, fallback_family=None):
     return eligible
 
 
+def history_walk(families, head):
+    """The mode-independent history walk filter, `review_route.history_eligibility` over this check's own posting
+    records (owner decision, 11/12/2026): a fallback, author-family or other refused-for-the-choice report still opens
+    and retires ids when its dispatch recorded it."""
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import review_route
+    return review_route.history_eligibility(None, None, None, head,
+                                            reviews_at=lambda named: at_head(families, named, head)["reviews"])
+
+
 def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, families=None, local_receipt=None,
              repo=None, fallback_family=None, changed_files=None, blocked_ok=False, ui_adopted=False,
              required=None, reasons=None, need_success=False, carry=None, merge_tree=None,
@@ -1016,12 +1028,13 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     # One selection, eligibility first (owner decisions, 11/12/2026): under --independent every candidate is filtered
     # by every independence rule before the latest is chosen, so the carry walk sees the same eligibility.
     eligible = eligibility(families, head, fallback_family) if independent and valid_families(families) else None
+    walk = history_walk(families, head) if eligible is not None else None
     heads, stopped = [head], None
-    found = counted_verdicts(pr, can_write, heads, eligible)
+    found = counted_verdicts(pr, can_write, heads, eligible, walk)
     if (carry is not None and fallback_family is None and can_write(login(pr))
             and any(found.get(kind) is None or not found[kind][7] for kind in kinds)):
         heads, stopped = carry()
-        found = counted_verdicts(pr, can_write, heads, eligible)
+        found = counted_verdicts(pr, can_write, heads, eligible, walk)
     carried, excepted, granted_cache = False, {}, []
 
     def granted():
@@ -1113,7 +1126,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
         if valid and fallback_family is not None:
             # A fallback request treats every review as same-family, whatever family a marker names.
             granted, detail = fallback(pr, fallback_family, families, changed_files or (lambda: []),
-                                       found, head_markers(pr, can_write, eligible), tuple(reviewed))
+                                       found, head_markers(pr, can_write, eligible, walk), tuple(reviewed))
             lines.append(f"{'ok   ' if granted else 'BLOCK'} same-family review: {detail}")
             ok = ok and granted
             for kind in reviewed:

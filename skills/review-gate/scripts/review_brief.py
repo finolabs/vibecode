@@ -72,7 +72,7 @@ def stopped_checkpoint(pr, can_write, kind):
 def earlier_findings(pr, can_write, kind):
     """[(open id, comment URL)] each report of `kind` must rule on (review rounds 5.3); a source whose ids cannot be
     read is listed as unresolved until the owner reconciles it. A REWORK the merge check's tie refuses opens none
-    (`review_route.history_eligibility`; unfiltered when the ledger or the author families cannot be read)."""
+    (`review_route.history_eligibility`; unfiltered when the ledger cannot be read)."""
     urls = {review_pr.comment_id(comment): comment.get("url") for comment in pr["comments"]}
     try:
         ledger = review_route.local_ledger()

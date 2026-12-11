@@ -422,7 +422,7 @@ def dispatch_start(dispatch):
 
 def history_eligibility(checkout, base, head):
     """The merge check's tie for the history walk (`review_route.history_eligibility`), from the local ledger read
-    only; None when the ledger, the base or the author families cannot be read."""
+    only; None when the ledger or the base cannot be read."""
     try:
         import review_route
         ledger = review_route.local_ledger()
@@ -630,14 +630,14 @@ def post_locked(pr, path, repo, sections, several, relayed, checkout=None):
     if len(current["comments"]) + len(pending) > review_pr.PAGE:
         raise Refused(f"{review_pr.PAGE} or more comments; an earlier report may be cut off")
     can_write = writer_check(executable, repo)
-    # The open ids come from the merge check's own tie, so an ineligible REWORK opens none (owner decision,
-    # 11/12/2026). Without it, a kind with an earlier REWORK is refused: its open ids could differ from the merge check's.
+    # The open ids come from the merge check's own history walk, so a REWORK no dispatch tied opens none (owner
+    # decision, 11/12/2026). Without it, a kind with an earlier REWORK is refused: its open ids could differ from the merge check's.
     walk = history_eligibility(checkout or Path.cwd(), current.get("baseRefOid"), head)
 
     def validate(section, comments):
         kind = MARKER.fullmatch(marker_line(section))[1]
         if walk is None and any(item["verdict"] == "REWORK" for item in review_pr.reports(comments, can_write, kind)):
-            raise Refused("the local ledger or the author families cannot be read to tell which earlier REWORKs "
+            raise Refused("the local ledger cannot be read to tell which earlier REWORKs "
                           "count; post from the pull request's checkout")
         problem = review_pr.report_problem(section, comments, can_write, walk)
         if problem:

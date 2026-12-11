@@ -1363,17 +1363,27 @@ def marker_tied(reviews, cid, family, second):
     return not (named and recorded != named)
 
 
-def history_eligibility(checkout, ledger, base, head):
-    """`eligible(report, literal kind, named head)` for `review_pr`'s history walk: the tie `merge_check.py
-    --independent` applies (its `eligibility` without a fallback family), so the open ids a reviewer is told to rule
-    on are the ones the merge check requires (owner decision, 11/12/2026). True for an owner exception marker, or a
-    marker its reviewer family's accepted dispatch at the named head recorded, with its model, routed for the kind,
-    with no owner exception, by a non-author family or a higher model; "pending" with no such dispatch; else False.
-    An unreadable record is left eligible, as there. None when the ledger or the author families cannot be read."""
-    try:
-        authors, ranks = author_evidence(checkout, ledger, base=base, head=head)
-    except Exception:  # noqa: BLE001 - no author evidence, no filter; the caller decides what that means
-        return None
+def history_eligibility(checkout, ledger, base, head, reviews_at=None):
+    """`eligible(report, literal kind, named head)` for `review_pr`'s history walk: one mode-independent filter that the
+    brief, posting, the round baseline and `merge_check.py` (as `walk=`) share, so the open ids a reviewer is told to
+    rule on are the ones every merge check requires (owner decision, 11/12/2026). True for an owner exception marker,
+    or a marker whose comment an accepted, posted review dispatch of its known evidence family recorded at the named
+    head (`posted_reviews`), with the marker's model when it names one (`marker_tied`); "pending" with no such
+    dispatch, which `review_pr.admitted` lets in for a REWORK only; else False. Independence, the same-family
+    fallback, the higher-model exception and routing for the kind do not matter here: they filter only the deciding
+    choice in `merge_check.py`. An unreadable record is left eligible. `reviews_at(named)` gives the posting records
+    (merge_check passes its own); without it they come from `ledger`, and the answer is None when the ledger is missing
+    or does not parse. `checkout`, `base` and `head` are not read."""
+    if reviews_at is None:
+        try:
+            if ledger is None:
+                return None
+            ledger_records(ledger)
+        except Exception:  # noqa: BLE001 - an unreadable ledger, no filter; the caller decides what that means
+            return None
+
+        def reviews_at(named):
+            return posted_reviews(named, ledger)
     at = {}
 
     def eligible(report, literal, named):
@@ -1382,22 +1392,12 @@ def history_eligibility(checkout, ledger, base, head):
             if review_pr.exception_field(second) != (None, None):
                 return True
             family = marker_family(second)
-            fallback = f"Reviewer: {family} (same family as the author; no other family reachable)"
-            if family is None or second == fallback or second.startswith(fallback + " "):
+            if family is None:
                 return False
-            reviews = at[named] if named in at else at.setdefault(named, posted_reviews(named, ledger))
-            record = reviews.get((report["cid"], family)) if report["cid"] is not None else None
-            if record is None:
+            reviews = at[named] if named in at else at.setdefault(named, reviews_at(named))
+            if report["cid"] is None or reviews.get((report["cid"], family)) is None:
                 return "pending"
-            if (not marker_tied(reviews, report["cid"], family, second)
-                    or not review_pr.routed_for(dispatch_kinds(record[1], ledger), literal)
-                    or dispatch_exception(record[1], ledger) is not None):
-                return False
-            if family in authors:
-                model = (MODEL_FIELD.findall(second) or [""])[0].casefold()
-                return bool(model and higher_model(family, model, ranks)
-                            and isinstance(record[0], str) and record[0].casefold() == model)
-            return True
+            return marker_tied(reviews, report["cid"], family, second)
         except (KeyError, TypeError, ValueError, IndexError, AttributeError):
             return True
     return eligible

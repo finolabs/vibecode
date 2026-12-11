@@ -1839,20 +1839,25 @@ class ReviewRoundsTest(unittest.TestCase):
         self.assertEqual(self.view(comments, h1, ledger=both)["baseline"], self.h0)
 
     def test_the_open_ids_exclude_a_rework_the_merge_check_refuses(self):
-        # Owner decision, 11/12/2026: the open ids come from the merge check's own tie. An author-family REWORK (codex
-        # wrote the change, no higher model) opens none; with the author families unreadable the state is unfiltered.
+        # Owner decision, 11/12/2026: the history walk uses one mode-independent filter, the tie to a posted dispatch.
+        # An author-family REWORK (codex wrote the change, no higher model) tied to its dispatch opens its ids in every
+        # mode; one whose dispatch ran another model opens none; with no ledger the state is unfiltered.
         h1 = self.amend()
         comments = [marker(101, self.h0), marker(102, self.h0, reviewer="codex model=gpt-6.2-sol")]
         ledger = self.ledger() + "\n" + review_dispatch(self.h0, (102,), agent="codex", model="gpt-6.2-sol", ident="r2")
+        other = self.ledger() + "\n" + review_dispatch(self.h0, (102,), agent="codex", model="gpt-6.2-astra", ident="r2")
+        reports = route.review_pr.reports(comments, lambda who: True, "code")
         with mock.patch.object(route, "author_evidence", return_value=(("codex",), {"codex": (3, True)})):
-            self.assertEqual(self.view(comments, h1, ledger=ledger)["open"], [(101, 1)])
+            self.assertEqual(self.view(comments, h1, ledger=ledger)["open"], [(101, 1), (102, 1)])
             eligible = route.history_eligibility(self.checkout, ledger, self.m1, h1)
-            self.assertEqual([eligible(route.review_pr.reports(comments, lambda who: True, "code")[i], "code", self.h0)
-                              for i in (0, 1)], [True, False])
+            self.assertEqual([eligible(reports[i], "code", self.h0) for i in (0, 1)], [True, True])
+            self.assertEqual(self.view(comments, h1, ledger=other)["open"], [(101, 1)])
+            refused = route.history_eligibility(self.checkout, other, self.m1, h1)
+            self.assertEqual([refused(reports[i], "code", self.h0) for i in (0, 1)], [True, False])
             # A marker no dispatch recorded yet is pending, so its REWORK keeps blocking.
             self.assertEqual(eligible(route.review_pr.reports([marker(103, self.h0)], lambda who: True, "code")[0],
                                       "code", self.h0), "pending")
-        self.assertEqual(self.view(comments, h1, ledger=ledger)["open"], [(101, 1), (102, 1)])
+        self.assertIsNone(route.history_eligibility(self.checkout, None, self.m1, h1))
 
     def test_a_missing_baseline_is_fetched_once_by_sha_and_still_missing_is_whole(self):
         upstream = self.base / "upstream"

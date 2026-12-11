@@ -598,7 +598,11 @@ def candidates(comments, can_write, kind, heads, eligible=None, walk=None):
     reconciled = reconciliations(comments, can_write)
     history, state = kind_history(comments, can_write, kind, reconciled, walk)
     found = [report for report in history if report["counted"] or report.get("refused")]
-    if kind == "docs" and code_serves_docs(state):
+    # Whether code serves docs is part of the choice: a docs REWORK `eligible` refuses keeps no code marker out
+    # (security review B1 of PR 552, round 5), though the walk lets it open ids.
+    served = state if walk is eligible or kind != "docs" else kind_history(
+        comments, can_write, "docs", reconciled, eligible)[1]
+    if kind == "docs" and code_serves_docs(served):
         found += [report for report in kind_history(comments, can_write, "code", reconciled, walk)[0]
                   if report["counted"] or report.get("refused")]
     place = {}

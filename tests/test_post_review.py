@@ -465,6 +465,28 @@ else:
         self.body.write_text(security + "\nNo findings.\n")  # no earlier REWORK of this kind: nothing to tell apart
         self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
 
+    def test_a_recorded_same_family_fallback_rework_opens_ids_an_approve_must_rule_on(self):
+        # Code review B1 of PR 552 round 6: the history walk is one mode-independent filter (owner decision,
+        # 11/12/2026), so a fallback REWORK its own accepted dispatch recorded opens its ids here as it does in
+        # `merge_check --independent --fallback-family`.
+        import review_route
+        old = "f" * 40
+        line = "Reviewer: claude (same family as the author; no other family reachable)"
+        self.earlier(f"<!-- fnl-review kind=code head={old} verdict=REWORK -->\n{line}\n"
+                     "<!-- fnl-review-blocking 1 -->\n### Blocking findings\n- B1: a\n")
+        ledger = "\n".join(json.dumps(row) for row in (
+            {"event": "start", "ts": "2026-12-01T00:00:00+00:00", "id": "r1", "kind": "review", "agent": "claude",
+             "model": "claude-opus-5-5"},
+            {"event": "finish", "ts": "2026-12-01T00:30:00+00:00", "id": "r1", "outcome": "accepted",
+             "reviewed_head": old, "review_posted": True, "review_comments": [900],
+             "actual_model": "claude-opus-5-5"}))
+        self.eligibility.return_value = None
+        self.eligibility.side_effect = lambda checkout, base, head: review_route.history_eligibility(
+            checkout, ledger, base, head)
+        self.assertIn("not exactly the open earlier ids", self.refused(BODY))
+        self.body.write_text(BODY + "### Earlier findings\n- 900#B1: fixed; High; blocking; seen\n")
+        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
+
     def test_an_unreconciled_legacy_report_refuses_every_report(self):
         self.earlier(f"<!-- fnl-review kind=code head={HEAD} verdict=REWORK -->\nold free-form report\n")
         self.assertIn("reconcile", self.refused(BODY))
