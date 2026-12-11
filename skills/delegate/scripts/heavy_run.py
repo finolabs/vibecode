@@ -1331,13 +1331,16 @@ def keep_output(stream, keeps, finished):
         return
 
 
-def start_readers(child, display, errors, finished):
+def start_readers(child, display, errors, finished, report=None):
     """Start the stdout and stderr readers of one module: both feed the display tail; stderr alone feeds the tail
-    that the unittest summary and the test receipt are read from."""
-    guard, own = threading.Lock(), threading.Lock()
+    that the unittest summary and the test receipt are read from, and `report`, the bounded stderr capture the
+    failure ids and the baseline decision are read from, so stdout can never displace them (code review B4 of PR 557)."""
+    guard, own, kept = threading.Lock(), threading.Lock(), threading.Lock()
     readers = []
-    for stream, keeps in ((child.stdout, [(display, BATCH_OUTPUT_BYTES, guard)]),
-                          (child.stderr, [(display, BATCH_OUTPUT_BYTES, guard), (errors, TAIL_BYTES, own)])):
+    errs = [(display, BATCH_OUTPUT_BYTES, guard), (errors, TAIL_BYTES, own)]
+    if report is not None:
+        errs.append((report, BATCH_OUTPUT_BYTES, kept))
+    for stream, keeps in ((child.stdout, [(display, BATCH_OUTPUT_BYTES, guard)]), (child.stderr, errs)):
         done = []
         finished.append(done)
         reader = threading.Thread(target=keep_output, args=(stream, keeps, done), daemon=True)
@@ -1389,8 +1392,10 @@ def batch_root():
         return os.getcwd()
 
 
-def keep_batch(code, before, reports, outputs, baseline):
-    """Keep the batch's receipt and output privately (docs/specs/review-scope.md I4) and return its id."""
+def keep_batch(code, before, reports, outputs, baseline, launch=None):
+    """Keep the batch's receipt and output privately (docs/specs/review-scope.md I4) and return its id. `launch` is
+    (at_top, extra_env): whether the head modules ran at the checkout's top level, and with names `--pass-env` added
+    to the standard environment (security review B3 of PR 557); `time_ns` orders batches of one head (code B6)."""
     import test_summary
     if code is None:
         raise ValueError('no repository')
@@ -1405,9 +1410,11 @@ def keep_batch(code, before, reports, outputs, baseline):
         checkout = record.checkout_identity('.')
     except Exception:
         checkout = None
+    at_top, extra_env = launch if launch else (False, True)
     receipt = {'kind': 'test-batch', 'id': batch, 'head': head, 'checkout_id': checkout, 'clean_before': clean,
                'clean_after': None if after is None or head is None else after == (head, True),
-               'baseline': baseline, 'time': int(time.time()), 'modules': reports}
+               'at_top': at_top, 'extra_env': extra_env,
+               'baseline': baseline, 'time': int(time.time()), 'time_ns': time.time_ns(), 'modules': reports}
     test_summary.store_batch(code, batch, receipt, outputs)
     return batch
 
@@ -1481,6 +1488,9 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     missing = [module for module in dict.fromkeys(modules) if commit and module not in known]
     plan = [('baseline', module) for module in missing] + [('head', module) for module in modules]
     root = batch_root() if code is not None else os.getcwd()  # outside a repository no Git command runs
+    # Head modules run at the checkout's top level, whatever the caller's folder, so a module name resolves to the
+    # checkout's own test module; the receipt records whether that held (security review B3 of PR 557).
+    at_top = code is not None and os.path.lexists(os.path.join(root, '.git'))
     previous = {}
     results, stop_reason, out, receipts = [], None, None, []
     built, worktree, before, outputs, reports, baseline_note = {}, None, None, {}, [], None
@@ -1534,7 +1544,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
             try:
                 child = subprocess.Popen(batch_launch(module), env=run_env.environment(names=extra),
                                          close_fds=True, pass_fds=inherited, start_new_session=True,
-                                         cwd=str(worktree) if phase == 'baseline' else None,
+                                         cwd=str(worktree) if phase == 'baseline' else (root if at_top else None),
                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             except OSError:
                 if phase == 'head':
@@ -1544,11 +1554,11 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                         % ('baseline ' if phase == 'baseline' else '', module))
                 continue
             # From here on the child holds the inherited lock: it is supervised, or stopped and reaped.
-            display, errors, finished, readers = bytearray(), bytearray(), [], []
+            display, errors, stderr, finished, readers = bytearray(), bytearray(), bytearray(), [], []
             try:
                 state['child'] = child
                 record(own, source(args.label, command, limit - begin, child.pid, now=begin_wall))
-                readers = start_readers(child, display, errors, finished)
+                readers = start_readers(child, display, errors, finished, stderr)
                 if state['signal']:  # a signal that came between the launch and the handler's view of the child
                     signal_group(child.pid, state['signal'])
                 status, stop_message, stop_code = supervise(child, begin, limit, ceiling, args.poll)
@@ -1583,11 +1593,12 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
             seconds = time.monotonic() - begin
             rc, words, failures, failed_errors, ran = module_result(status, stop_message, stop_code, errors)
             complete = len(finished) == 2 and all(finished) and not any(reader.is_alive() for reader in readers)
-            output = bytes(display)
+            output = bytes(display)  # stdout and stderr together, kept for test_summary.py's diagnostics only
+            evidence = bytes(stderr)  # failure ids and the baseline decision come from stderr alone (code B4)
             if phase == 'baseline':
                 out.put('=== baseline %s rc=%d %.1fs %s' % (module, rc, seconds, words))
-                report = test_summary.module_report(module, rc, result_word(words), output, str(worktree), set())
-                if report['complete']:
+                report = test_summary.module_report(module, rc, result_word(words), evidence, str(worktree), set())
+                if report['complete'] and complete:
                     built[module] = report['failed_ids']
             else:
                 counts = test_counts(bytes(errors))
@@ -1606,8 +1617,18 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                     receipts.append((dispatch, [module], module_before, status, bytearray(errors), extra, after))
                 results.append((module, rc, seconds, words, failures, failed_errors, ran))
                 out.put('=== %s rc=%d %.1fs %s' % (module, rc, seconds, words))
-                reports.append(test_summary.module_report(module, rc, result_word(words), output, root,
-                                                          set(known.get(module, ()))))
+                report = test_summary.module_report(module, rc, result_word(words), evidence, root,
+                                                    set(known.get(module, ())))
+                # A pass counts as evidence only with a complete capture and one coherent summary that shows a test
+                # passed: a zero exit with no summary, no test or only skips is no pass (code B1, security B1). Some
+                # skips beside passing tests still count here, unlike the dispatch receipt's full pass.
+                report['passed_tests'] = (counts[0] if status == 0 and complete and counts is not None
+                                          and counts[0] > 0 and counts[1] == 0 else 0)
+                if report['result'] == 'passed' and not report['passed_tests']:
+                    report['complete'] = False
+                if report['result'] == 'failed' and not complete:
+                    report['complete'] = False
+                reports.append(report)
                 if words != 'OK':
                     outputs[len(reports) - 1] = output
             if group_alive(child.pid):
@@ -1659,7 +1680,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     counts = [(result[6], result[4], result[5]) for result in results] + [(0, 0, 0)] * len(not_run)
     metadata = [test_summary.receipt_module(report, *numbers) for report, numbers in zip(reports, counts)]
     try:
-        batch = keep_batch(code, before, metadata, outputs, commit)
+        batch = keep_batch(code, before, metadata, outputs, commit, (at_top, bool(extra)))
         out.put('=== kept as batch %s; test_summary.py %s prints this again' % (batch, batch))
     except Exception:
         out.put('heavy_run: output not kept, so test_summary.py cannot print it again; the summary below is all there '

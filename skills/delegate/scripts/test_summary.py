@@ -204,10 +204,13 @@ def summary_lines(reports):
 
 
 def receipt_module(report, ran, failures, errors):
-    """The metadata kept for one module: never a message, a frame or output."""
+    """The metadata kept for one module: never a message, a frame or output. `passed_tests` is how many tests passed
+    by the module's one coherent unittest summary on stderr, read in full; 0 when it ran none, skipped every one or
+    left no readable summary, so a zero exit alone never proves a pass (code review B1 of PR 557)."""
     return {'name': report['name'], 'result': report['result'], 'exit': report['exit'], 'ran': ran,
             'failures': failures, 'errors': errors, 'failed_ids': report['failed_ids'],
-            'known_ids': report['known_ids'], 'complete': report['complete']}
+            'known_ids': report['known_ids'], 'complete': report['complete'],
+            'passed_tests': report.get('passed_tests', 0)}
 
 
 # The repository and its private state.
@@ -286,9 +289,22 @@ def load_batch(code, batch):
         return receipt, outputs
 
 
+def _completed(receipt, name):
+    """(earliest, latest) nanosecond a batch can have completed: its recorded `time_ns`, else the whole second its id
+    names (a receipt kept before `time_ns` was recorded)."""
+    value = receipt.get('time_ns')
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value, value
+    start = _batch_time(name) * 10 ** 9
+    return start, start + 10 ** 9 - 1
+
+
 def batch_at(code, head):
     """The receipt of the newest kept batch of this repository whose head is `head`, else None (the merge check's
-    test evidence, docs/specs/review-scope.md I4.4). A batch that cannot be read is skipped."""
+    test evidence, docs/specs/review-scope.md I4.4). A batch that cannot be read is skipped. The newest is the latest
+    recorded completion time, never the id's order (whose random suffix breaks ties within one second); when it cannot
+    be told apart from another batch at the head (equal times, or a receipt with only its id's second that overlaps),
+    the answer is None, so no receipt decides."""
     _check(CODE, code, 'repository code')
     _check(COMMIT, head, 'head')
     try:
@@ -296,6 +312,7 @@ def batch_at(code, head):
             names = sorted((name for name in os.listdir(folder) if BATCH_ID.fullmatch(name)), reverse=True)
     except (FileNotFoundError, NotADirectoryError):
         return None
+    found = []
     for name in names[:KEEP_COUNT]:
         try:
             with data_root.data_folder('%s/%s/%s' % (BATCHES, code, name), private=True) as folder:
@@ -303,8 +320,13 @@ def batch_at(code, head):
         except (OSError, ValueError, UnicodeError):
             continue
         if isinstance(receipt, dict) and receipt.get('head') == head and receipt.get('id') == name:
-            return receipt
-    return None
+            found.append((_completed(receipt, name), receipt))
+    if not found:
+        return None
+    best = max(found, key=lambda item: item[0][0])
+    if any(other is not best and other[0][1] >= best[0][0] for other in found):
+        return None
+    return best[1]
 
 
 def load_baseline(code, commit):

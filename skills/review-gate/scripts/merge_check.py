@@ -928,10 +928,12 @@ def deferred_receipt(pr, repo, files, merge_base):
     cannot be read, so the hosted rule stands; else (hosted CI on, matched, reason, baseline-masked test ids).
 
     The newest batch `heavy_run.py run --batch` kept for this repository at the pull request head decides. It
-    matches when the checkout was clean before and after, every module ran (passed or failed), every failure is in
-    the baseline, a baseline that masks a failure is the pull request's merge base, and its modules cover those
+    matches when the checkout was clean before and after, the modules ran at its top level with the standard
+    environment, every module ran (passed with at least one passing test, or failed), every failure is in the
+    baseline, a baseline that masks a failure is the pull request's merge base, and its modules cover those
     `select_tests.selected_at` picks for `files` at the head (every test module at the head for a release branch
-    `dev/vX.Y.Z`). The receipt is self-reported, like the local receipt."""
+    `dev/vX.Y.Z`, where a baseline failure in a module `files` select blocks). The receipt is self-reported, like the
+    local receipt."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     try:
         import project_progress
@@ -957,7 +959,8 @@ def deferred_receipt(pr, repo, files, merge_base):
 
 
 def batch_status(root, code, pr, files, merge_base):
-    """(matched, reason, masked ids) for the newest batch receipt at the pull request head."""
+    """(matched, reason, masked ids) for the newest batch receipt at the pull request head; matched is None when the
+    receipt blocks whatever hosted checks say (a release's baseline failure in a module it touched)."""
     import select_tests
     import test_summary
     head = pr["headRefOid"]
@@ -972,9 +975,17 @@ def batch_status(root, code, pr, files, merge_base):
         return False, f"{batch}: unreadable", []
     if receipt.get("clean_before") is not True or receipt.get("clean_after") is not True:
         return False, f"{batch}: the checkout was not clean", []
+    if receipt.get("at_top") is not True or receipt.get("extra_env") is not False:
+        # Only a run at the checkout's top level with the standard environment counts (security review B3 of PR 557).
+        return False, f"{batch}: not run at the checkout's top level with the standard environment", []
     idle = [m["name"] for m in modules if m["result"] not in ("passed", "failed")]
     if idle:
         return False, f"{batch}: {', '.join(idle[:3])} did not run", []
+    empty = [m["name"] for m in modules if m["result"] == "passed" and (
+        m.get("complete") is not True or type(m.get("passed_tests")) is not int or m["passed_tests"] < 1)]
+    if empty:
+        # A zero exit with no summary, no test or only skips proves nothing (code B1, security B1 of PR 557).
+        return False, f"{batch}: no test passed in {', '.join(empty[:3])}", []
     new = [m["name"] for m in modules if m["result"] == "failed" and (m.get("complete") is not True or m.get("failed_ids"))]
     if new:
         return False, f"{batch}: new failures in {', '.join(new[:3])}", []
@@ -986,17 +997,22 @@ def batch_status(root, code, pr, files, merge_base):
         masked.update(known)
     if masked and (not isinstance(merge_base, str) or receipt.get("baseline") != merge_base):
         return False, f"{batch}: its baseline is not the merge base", []
-    if RELEASE_BRANCH.fullmatch(pr.get("headRefName") or ""):
-        wanted = set(select_tests.modules_at(root, head))
-    else:
-        changed = []
-        for entry in files:
-            changed += [name for name in (entry.get("filename"), entry.get("previous_filename")) if isinstance(name, str)]
-        wanted = set(select_tests.selected_at(root, head, changed)[0])
+    changed = []
+    for entry in files:
+        changed += [name for name in (entry.get("filename"), entry.get("previous_filename")) if isinstance(name, str)]
+    touched = set(select_tests.selected_at(root, head, changed)[0])
+    release = RELEASE_BRANCH.fullmatch(pr.get("headRefName") or "")
+    wanted = set(select_tests.modules_at(root, head)) if release else touched
     missing = sorted(wanted - {m["name"] for m in modules})
     if missing:
         return False, f"{batch}: does not cover {', '.join(missing[:3])}" + (
             f" and {len(missing) - 3} more" if len(missing) > 3 else ""), []
+    if release:
+        # A pre-existing failure in a module the release touched blocks the release (review-scope.md I5.5, R4), and
+        # hosted checks never stand in for it (None; code B5, security B2 of PR 557).
+        blocked = sorted(m["name"] for m in modules if m.get("known_ids") and m["name"] in touched)
+        if blocked:
+            return None, f"{batch}: baseline failures in {', '.join(blocked[:3])}, which the release touches", []
     return True, batch, sorted(masked)
 
 
@@ -1014,9 +1030,11 @@ def deferred_checks(pr, found, auto, carried):
         return False, ", ".join(bad) + " (a failing hosted check blocks)"
     if checks_pending(pr):
         return False, "hosted checks are still running"
+    if matched is None:  # the receipt itself blocks (R4): hosted checks never stand in for it
+        return False, f"batch receipt: {reason}"
     if matched:
         if auto:
-            passed, detail = checks(pr, True)
+            passed, detail = checks(pr, True, carried)  # a carried review never counts the gate's own status (B2)
             if not passed:
                 return False, f"{reason} ({pr['headRefOid'][:12]}); {detail}"
         return True, f"{reason} ({pr['headRefOid'][:12]})" + (f"; baseline-masked: {' '.join(masked)}" if masked else "")
@@ -1115,10 +1133,29 @@ def history_walk(families, head):
                                             reviews_at=lambda named: at_head(families, named, head)["reviews"])
 
 
+def ledger_walk(repo):
+    """The history walk filter from the local ledger alone, for the plain check (code review B3 of PR 557): the same
+    `review_route.history_eligibility` that posting uses; None when the ledger is missing or cannot be read, or when
+    the working folder is not a checkout whose `origin` is `repo` (as for `deferred_receipt`)."""
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import project_progress
+        import review_route
+        root = project_progress.find_root(Path.cwd())
+        if root is None or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo) or checkout_origin(root) != tuple(
+                repo.lower().split("/")):
+            return None
+        ledger = review_route.local_ledger()
+        return None if ledger is None else review_route.history_eligibility(None, ledger, None, None)
+    except Exception:  # noqa: BLE001 - an unreadable ledger leaves the walk unfiltered, as before
+        return None
+
+
 def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, families=None, local_receipt=None,
              repo=None, fallback_family=None, changed_files=None, blocked_ok=False, ui_adopted=False,
              required=None, reasons=None, need_success=False, carry=None, merge_tree=None,
-             owner_exceptions=None, deferred=None):
+             owner_exceptions=None, deferred=None, history=None):
     """Return (ok, lines). `can_write(login)` answers write access; `lane_ok` and `ui_adopted` are read no
     more (the low-risk lane and the UI opt-in became review kinds, docs/specs/review-kinds.md).
     `required` is the floor of review kinds from `required_kinds` (code + security when None, the floor
@@ -1133,7 +1170,9 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     `owner_exceptions()` gives the counted owner exceptions, {comment id: (kind, head, family)}; by default it reads
     them with the host CLI's login, only when a counted marker names one (docs/specs/review-scope.md D).
     `deferred(pr)` is `deferred_receipt` bound to the changed files: None leaves the hosted rule, else its answer
-    decides the checks line (`deferred_checks`; docs/specs/review-scope.md I2)."""
+    decides the checks line (`deferred_checks`; docs/specs/review-scope.md I2).
+    `history` is the history walk filter of the plain check (`ledger_walk`), used when no independence records are
+    read; a verdict it refuses counts as none, as posting refuses it."""
     auto = need_success
     if pr.get("state") != "OPEN":
         raise Unknown(f"pull request is {pr.get('state')}")
@@ -1152,7 +1191,8 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     # One selection, eligibility first (owner decisions, 11/12/2026): under --independent every candidate is filtered
     # by every independence rule before the latest is chosen, so the carry walk sees the same eligibility.
     eligible = eligibility(families, head, fallback_family) if independent and valid_families(families) else None
-    walk = history_walk(families, head) if eligible is not None else None
+    # Without the independence records (the plain check), `history` is the ledger's own walk filter (`ledger_walk`).
+    walk = history_walk(families, head) if eligible is not None else history
     heads, stopped = [head], None
     found = counted_verdicts(pr, can_write, heads, eligible, walk)
     if (carry is not None and fallback_family is None and can_write(login(pr))
@@ -1172,6 +1212,11 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
         if verdict is None:
             ok = False
             lines.append(f"BLOCK {kind} review: no counted verdict for this head")
+        elif eligible is None and walk is not None and not verdict[7]:
+            # The plain check's ledger walk refused it, as posting would (code review B3 of PR 557).
+            ok = False
+            lines.append(f"BLOCK {kind} review: no counted verdict for this head; the latest ({verdict[1]}) is not "
+                         "recorded by a review dispatch in the local ledger")
         elif verdict[0] != "APPROVE":
             ok = False
             lines.append(f"BLOCK {kind} review: latest verdict is {verdict[0]} ({verdict[1]})")
@@ -1621,7 +1666,8 @@ def main(argv=None):
                              repo=args.repo, fallback_family=args.fallback_family, changed_files=changed_files,
                              blocked_ok=args.ci_context is not None, need_success=args.auto_merge,
                              carry=carry, merge_tree=None if args.ci_context is not None else merge_tree_receipt,
-                             deferred=None if args.ci_context is not None else deferred)
+                             deferred=None if args.ci_context is not None else deferred,
+                             history=None if args.independent or args.ci_context is not None else ledger_walk(args.repo))
         note = diagram_note(files_cache[0][0]) if files_cache else None
         if note:
             lines.append(note)

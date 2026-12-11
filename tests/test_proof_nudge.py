@@ -151,7 +151,9 @@ class ProofNudgeTest(unittest.TestCase):
     def test_deferred_tests_silence_it_on_a_unit_branch_only(self):
         # review-scope.md I2: silent on a unit's integration or sub-branch while deferred testing is on (the default).
         self.start_session(at=int(time.time()) - 5)
-        for branch, nudged in (("claude/unit", False), ("dev/v1.2.0", True), ("main", True)):
+        # A hotfix or maintenance branch keeps its own test point (I1 point 3; code review B7 of PR 557).
+        for branch, nudged in (("claude/unit", False), ("dev/v1.2.0", True), ("main", True), ("hotfix/parser-null", True),
+                               ("release/1.2", True)):
             with self.subTest(branch=branch):
                 self.git("checkout", "-q", "-B", branch)
                 self.commit("work on " + branch)

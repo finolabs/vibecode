@@ -309,6 +309,30 @@ class MergeCheckTest(unittest.TestCase):
                 record.assert_not_called()
                 receipt.assert_not_called()
 
+    def test_the_plain_check_filters_the_history_walk_as_posting_does(self):
+        # Code review B3 of PR 557: with the ledger, a recorded REWORK stays open past an unrecorded APPROVE.
+        import review_route
+        rework = comment(report("code", "REWORK", OLD), cid=301)
+        approve = comment(report("code", "APPROVE", rulings=[ruling(301)]), cid=302, at="2026-11-02T03:00:00Z")
+        data = pr(comments=[rework, approve], body="")
+        walk = review_route.history_eligibility(None, None, None, None, reviews_at=lambda named: {
+            (301, "codex"): ("synthetic", "d-codex-301")} if named == OLD else {})
+        ok, lines = mc.evaluate(data, lambda who: who in WRITERS, adopted=False, required={"code"}, history=walk)
+        self.assertFalse(ok, lines)
+        ok, _ = mc.evaluate(data, lambda who: who in WRITERS, adopted=False, required={"code"})
+        self.assertTrue(ok)  # without a readable ledger the walk stays unfiltered, as before
+        for flags, expected in (([], "walk"), (["--independent"], None)):
+            with self.subTest(flags=flags), \
+                 patch.object(mc, "read_pull_request", return_value=dict(pr(), baseRefOid=BASE)), \
+                 patch.object(mc, "writer_check", return_value=lambda who: True), \
+                 patch.object(mc, "adoption_at", return_value=(False, False)), \
+                 patch.object(mc, "compare", side_effect=mc.Unknown("unavailable")), \
+                 patch.object(mc, "independent_families"), patch.object(mc, "ledger_walk", return_value="walk"), \
+                 patch.object(mc, "evaluate", return_value=(True, ["ok    checks"])) as evaluate, \
+                 patch("sys.stdout", io.StringIO()):
+                mc.main(["7", "--repo", "owner/demo", "--preflight", *flags])
+                self.assertEqual(evaluate.call_args.kwargs["history"], expected)
+
     def test_preflight_rejects_other_modes_before_reading_a_pull_request(self):
         for flags in (["--lane"], ["--kinds"], ["--ci-context", "merge-check"],
                       ["--auto-merge"], ["--independent", "--fallback-family", "codex"]):

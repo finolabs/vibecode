@@ -8,7 +8,8 @@ HEAD is the new commit of a `commit`, `cherry-pick` or `revert` entry in that ch
 after the session's start; no `checks` receipt (`state/checks-receipts/<code>/<head>.json` or the legacy file)
 and no `verify_claim.py` or
 `checks.py --dispatch` receipt (`state/verification/<id>.json`) names that head; HEAD is not a unit's branch while
-deferred tests are on (a named branch other than `main` and `dev/vX.Y.Z`, with the project settings' `deferred-tests`
+deferred tests are on (a named branch other than `main`, `dev/vX.Y.Z`, `hotfix/...` and `release/...`, with the
+project settings' `deferred-tests`
 key on, absent meaning on: docs/specs/review-scope.md I2, the ready point runs the tests); the hook input's
 `stop_hook_active` is not true; and the mark does not already hold this head. The new mark (start time and a
 16-hex hash of the head) is written atomically, mode 0600, under `<data root>/state/proof-nudge/` before printing;
@@ -116,11 +117,13 @@ def head_branch(gm, gitdir):
 
 def unit_branch_deferred(gm, gitdir, store, root):
     """True on a unit's integration or sub-branch while deferred tests are on for the repository
-    (docs/specs/review-scope.md I2): a named branch other than `main` and a release branch `dev/vX.Y.Z`, with the
-    project settings' `deferred-tests` key on (absent means on; unreadable or unapproved means off)."""
+    (docs/specs/review-scope.md I2): a named branch other than `main`, a release branch `dev/vX.Y.Z` and a hotfix or
+    maintenance branch (`hotfix/...`, `release/...`), which keep their own test point (I1 point 3; code review B7 of
+    PR 557), with the project settings' `deferred-tests` key on (absent means on; unreadable or unapproved means off)."""
     import re
     branch = head_branch(gm, gitdir)
-    if branch is None or branch == "main" or re.fullmatch(r"dev/v[0-9]+\.[0-9]+\.[0-9]+", branch):
+    if (branch is None or branch == "main" or re.fullmatch(r"dev/v[0-9]+\.[0-9]+\.[0-9]+", branch)
+            or branch.startswith(("hotfix/", "release/"))):
         return False
     return store.release_settings(root)["deferred-tests"][0] == "on"
 

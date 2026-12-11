@@ -2265,6 +2265,11 @@ class BatchKeepTest(HeavyRunBase):
     def kept(self):
         return sorted((self.root / 'state' / 'test-batches').glob('*/*'))
 
+    def newest(self):
+        """The newest kept receipt by its completion time (ids of one second do not sort in time order)."""
+        receipts = [json.loads((folder / 'batch.json').read_text()) for folder in self.kept()]
+        return max(receipts, key=lambda receipt: receipt['time_ns'])
+
     def test_keeps_the_output_privately_and_names_the_batch(self):
         self.commit(self.HEAD, 'head')
         code, out, _ = self.batch()
@@ -2302,8 +2307,48 @@ class BatchKeepTest(HeavyRunBase):
         self.assertNotIn('=== baseline keep_mod', out)
         self.assertIn('=== baseline %s cached: 1 known failure' % base[:12], out)
         self.assertIn('new failures: 0 in 0 clusters; baseline failures: 1', out)
-        receipt = json.loads((self.kept()[-1] / 'batch.json').read_text())
+        receipt = self.newest()
         self.assertEqual((receipt['baseline'], receipt['modules'][0]['known_ids']), (base, ['keep_mod.T.test_a']))
+
+    def test_a_pass_is_evidence_only_when_a_test_passed(self):
+        # Code B1, security B1 of PR 557: a zero exit before any summary is no pass in the receipt.
+        self.commit(self.FIXED.replace('self.fail("old 3")', 'pass'), 'green')
+        self.assertEqual(self.batch()[0], 0)
+        module = self.newest()['modules'][0]
+        self.assertEqual((module['result'], module['complete'], module['passed_tests']), ('passed', True, 2))
+        for text in ('import os\nos._exit(0)\n',
+                     'import unittest\nclass T(unittest.TestCase):\n    @unittest.skip("x")\n    def test_a(self):\n        pass\n'):
+            with self.subTest(text=text):  # no summary, only skips (no test at all exits 5: a failure)
+                self.commit(text, 'empty')
+                self.batch()
+                module = self.newest()['modules'][0]
+                self.assertEqual((module['result'], module['complete'], module['passed_tests']), ('passed', False, 0))
+
+    def test_stdout_never_displaces_the_failure_evidence(self):
+        # Code B4 of PR 557: 100 KiB of stdout after the summary leaves the stderr evidence whole, so a baseline-only
+        # failure stays baseline-only.
+        self.commit(self.FIXED + 'import atexit\natexit.register(lambda: print("n" * 100 * 1024))\n', 'noisy')
+        code, out, _ = self.batch('--baseline', 'main')
+        self.assertEqual(code, 0, out)
+        self.assertIn('new failures: 0 in 0 clusters; baseline failures: 1', out)
+
+    def test_head_modules_run_at_the_top_level_and_the_receipt_binds_the_launch(self):
+        # Security B3 of PR 557: a caller's nested folder with a module of the same name, and extra environment names.
+        self.commit(self.HEAD, 'head')
+        (self.repo / 'sub').mkdir()
+        (self.repo / 'sub' / 'keep_mod.py').write_text('import unittest\n')
+        self.git('add', 'sub/keep_mod.py')
+        self.git('commit', '-q', '-m', 'shadow')
+        os.chdir(self.repo / 'sub')
+        code, _, _ = self.batch()
+        self.assertEqual(code, 1)  # the top-level module ran, not the empty one beside the caller
+        receipt = self.newest()
+        self.assertEqual(receipt['modules'][0]['failed_ids'], ['keep_mod.T.test_a', 'keep_mod.T.test_b'])
+        self.assertEqual((receipt['at_top'], receipt['extra_env']), (True, False))
+        with mock.patch.dict(os.environ, {'SYNTHETIC_FLAG': '1'}):
+            self.batch('--pass-env', 'SYNTHETIC_FLAG')
+        receipt = self.newest()
+        self.assertEqual((receipt['at_top'], receipt['extra_env']), (True, True))
 
     def test_an_unknown_baseline_ref_is_refused_before_admission(self):
         code, out, err = self.batch('--baseline', 'nowhere')
