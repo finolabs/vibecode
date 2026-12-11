@@ -23,6 +23,12 @@ import heavy_run as heavy
 HEAVY_COMMAND = heavy.heavy_command
 
 
+def quiet(err):
+    """stderr without the queue reports that any wait prints at once (review-merge-throughput C2), the memory window's
+    first poll included."""
+    return ''.join(line for line in err.splitlines(True) if not line.startswith('heavy_run: waiting on '))
+
+
 class HeavyRunBase(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -165,7 +171,7 @@ class HeavyRunTest(HeavyRunBase):
             with self.subTest(status=status):
                 code, _, err = self.run_cli('run', '--', sys.executable, '-c', 'raise SystemExit(%d)' % status)
                 self.assertEqual(code, 1)
-                self.assertEqual(err, 'heavy_run: the command exited %d, a code heavy_run reserves; reported as 1\n'
+                self.assertEqual(quiet(err), 'heavy_run: the command exited %d, a code heavy_run reserves; reported as 1\n'
                                  % status)
 
     def test_waits_then_exits_75_without_starting_or_touching_the_holder(self):
@@ -189,8 +195,10 @@ class HeavyRunTest(HeavyRunBase):
             time.sleep(0.02)
         before = json.loads(self.lock_path().read_text())
         marker = self.root / 'ran'
-        code, _, err = self.run_cli('run', '--wait-seconds', '0.3', '--', sys.executable, '-c',
-                                    'open(%r, "w").close()' % str(marker))
+        # Without the memory gates the lock is the first cause; with them the memory window's first poll reports first.
+        with mock.patch.object(heavy, 'memory_gates_available', lambda: False):
+            code, _, err = self.run_cli('run', '--wait-seconds', '0.3', '--', sys.executable, '-c',
+                                        'open(%r, "w").close()' % str(marker))
         self.assertEqual(code, 75)
         self.assertFalse(marker.exists())
         lines = err.splitlines()
@@ -237,7 +245,9 @@ class HeavyRunTest(HeavyRunBase):
         self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'pass')[0], 0)
 
     def test_plain_unit_tests_can_start_at_load_limit_with_readable_fallback(self):
-        self.load, self.free, self.pressure = heavy.DEFAULTS['load'], 1.0, None
+        # Plain unit tests the heavy list does not name are light (669ab335): their limit is the light load.
+        self.classify = lambda argv: False
+        self.load, self.free, self.pressure = heavy.DEFAULTS['light_load'], 1.0, None
         with mock.patch.object(heavy.subprocess, 'Popen', side_effect=OSError) as start:
             code, _, _ = self.run_cli('run', '--wait-seconds', '0.1', '--',
                                       'python3', '-m', 'unittest', 'tests.test_one', 'tests.test_two')
@@ -245,6 +255,7 @@ class HeavyRunTest(HeavyRunBase):
         self.assertEqual(start.call_count, 1)
 
     def test_unit_test_fallback_requires_free_memory_and_swapouts_and_respects_critical_pressure(self):
+        self.classify = lambda argv: False  # the unit test tier applies only to light plain unit tests (669ab335)
         for free, pressure, swapped, reason in (
                 (None, None, 0, 'free memory is unreadable'),
                 (0.1, None, 0, 'memory minimum'),
@@ -267,6 +278,7 @@ class HeavyRunTest(HeavyRunBase):
         self.assertIn('memory minimum 4.0 GB', err)
 
     def test_unit_ceiling_samples_group_rss_and_stops_surviving_workers(self):
+        self.classify = lambda argv: False  # the ceiling applies only to light plain unit tests (669ab335)
         command = ['python3', '-m', 'unittest', 'tests.some_module']
         config = self.root / 'host.md'
         config.write_text('## Heavy jobs\n- Unit test memory ceiling GB: 1\n')
@@ -305,6 +317,7 @@ class HeavyRunTest(HeavyRunBase):
                 self.assertEqual(self.lock_path().read_bytes(), b'')
 
     def test_finished_unit_group_keeps_its_status_when_it_disappears_during_a_sample(self):
+        self.classify = lambda argv: False  # a plain unit test the heavy list does not name (669ab335)
         child = mock.Mock(pid=42)
         child.poll.side_effect = [None, 7]
         with mock.patch.object(heavy, 'group_rss_bytes', return_value=None) as sample, \
@@ -312,7 +325,7 @@ class HeavyRunTest(HeavyRunBase):
                 mock.patch.object(heavy, 'group_alive', return_value=False), mock.patch.object(heavy.signal, 'signal'), \
                 mock.patch.object(heavy.os, 'killpg') as send:
             code, _, err = self.run_cli('run', '--', 'python3', '-m', 'unittest', 'tests.some_module')
-        self.assertEqual((code, err), (7, ''))
+        self.assertEqual((code, quiet(err)), (7, ''))
         sample.assert_called_once_with(child.pid)
         send.assert_not_called()
 
@@ -353,7 +366,7 @@ class HeavyRunTest(HeavyRunBase):
                 self.pressure, self.free = level, free
                 code, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', sys.executable, '-c', 'pass')
                 self.assertEqual(code, status)
-                self.assertTrue(('no test ran: ' + reason) in err if reason else err == '', err)
+                self.assertTrue(('no test ran: ' + reason) in err if reason else quiet(err) == '', err)
 
     def test_an_unreadable_swap_out_count_never_passes(self):
         self.swapped = None
@@ -407,9 +420,13 @@ class HeavyRunTest(HeavyRunBase):
                 self.assertIn('another heavy job holds the lock', err)
         self.assertFalse(marker.exists())
         self.end_group(group)
-        for classify in (True, False):
+        # Light first: a heavy run made in this process leaves its pending mark under this live pid until its wait cap
+        # (a mark lasts until its wrapper exits), so a light run after it in the same process would wait out that cap.
+        # A bounded wait turns any regression into a failure instead of a hang.
+        for classify in (False, True):
             self.classify = lambda argv, value=classify: value
-            self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'pass')[0], 0)
+            code, _, err = self.run_cli('run', '--wait-seconds', '5', '--', sys.executable, '-c', 'pass')
+            self.assertEqual(code, 0, err)
 
     def test_killed_wrapper_with_a_default_popen_grandchild_still_blocks_a_second_job(self):
         launcher = 'import subprocess, sys; subprocess.Popen([sys.executable, "-c", "import time; time.sleep(1.5)"])'
@@ -740,7 +757,7 @@ class HeavyRunTest(HeavyRunBase):
         (repo / 'tests' / 'test_x.py').write_text(module or (
             'import unittest\nclass Target(unittest.TestCase):\n    def test_runs(self):\n        %s\n'
             '    @unittest.skip("synthetic")\n    def test_skipped(self):\n        pass\n' % body))
-        git = ['git', '-c', 'user.name=synthetic', '-c', 'user.email=synthetic@example.invalid', '-C', str(repo)]
+        git = ['git', '-c', 'user.name=synthetic', '-c', 'user.email=synthetic@example.com', '-C', str(repo)]
         env = {'PATH': os.environ['PATH'], 'HOME': str(self.home), 'GIT_CONFIG_NOSYSTEM': '1'}
         for command in (['init', '-q'], ['add', '.'], ['commit', '-q', '-m', 'synthetic']):
             subprocess.run([*git, *command], env=env, check=True, capture_output=True)
@@ -1220,7 +1237,7 @@ class LightSlotTest(HeavyRunBase):
         self.assertIn('heavy job waiting: yes', self.run_cli('status')[1])
         os.close(waiters[1])
         code, _, err = self.light()
-        self.assertTrue(err.startswith('no test ran: a heavy job is waiting for the lock'), err)  # their mark is current
+        self.assertTrue(quiet(err).startswith('no test ran: a heavy job is waiting for the lock'), err)  # their mark is current
         later = time.monotonic_ns() + heavy.PENDING_NS
         with mock.patch.object(heavy.time, 'monotonic_ns', lambda: later):
             self.assertEqual(self.light()[0], 0)
@@ -1278,7 +1295,8 @@ class LightSlotTest(HeavyRunBase):
             self.assertFalse(heavy.heavy_pending(intent))  # its wait cap passed
         with mock.patch.object(heavy.os, 'kill', side_effect=ProcessLookupError):
             self.assertFalse(heavy.heavy_pending(intent))  # its wrapper is gone
-        os.pwrite(intent, b'0000001234 0000', 0)
+        # A write cut short: the rest of the record is not a mark (the old bytes would complete one naming pid 1234).
+        os.pwrite(intent, b'0000001234 0000'.ljust(heavy.MARK_LEN, b'\0'), 0)
         self.assertTrue(heavy.heavy_pending(intent))  # cut short a moment ago
         os.utime(self.root / 'heavy-intent.lock', ns=(0, 0))
         self.assertFalse(heavy.heavy_pending(intent))  # old leftover: not a waiter
@@ -1293,7 +1311,12 @@ class LightSlotTest(HeavyRunBase):
         later = time.monotonic() + 600
         first = heavy.MARK % (424242, int(later * 10 ** 9))
         os.pwrite(intent, first, 0)
-        self.assertTrue(heavy.mark_pending(intent, later))  # this process: the second waiter
+
+        def alive(pid, signal):  # the synthetic first waiter is a live process
+            if pid != 424242:
+                return os.kill(pid, signal)
+        with mock.patch.object(heavy.os, 'kill', alive):
+            self.assertTrue(heavy.mark_pending(intent, later))  # this process: the second waiter
         self.assertEqual(os.pread(intent, heavy.MARK_LEN, 0), first)
         self.assertEqual(os.pread(intent, heavy.MARK_LEN, heavy.MARK_LEN)[:11], b'%010d ' % os.getpid())
 
@@ -1317,13 +1340,16 @@ class LightSlotTest(HeavyRunBase):
         def pause(_seconds):
             if admitting in self.held:
                 self.drop(admitting)  # the first light admission ends
-                competitor.append(self.light(wait='0.01'))  # a second one contends before the waiter retries
+                # A second one contends before the waiter retries; without the memory gates its 0.01 s wait is not
+                # spent in the memory window's first poll, so the pending mark is what it meets.
+                with mock.patch.object(heavy, 'memory_gates_available', lambda: False):
+                    competitor.append(self.light(wait='0.01'))
 
         with mock.patch.object(heavy.time, 'sleep', pause):
             heavy.announce_waiting(waiter, until=time.monotonic() + 60)
         code, _, err = competitor[0]
         self.assertEqual(code, 75)
-        self.assertTrue(err.startswith('no test ran: a heavy job is waiting for the lock'), err)
+        self.assertTrue(quiet(err).startswith('no test ran: a heavy job is waiting for the lock'), err)
 
     def test_a_slot_held_above_a_lowered_limit_counts_against_it(self):
         # Code B10: slot 2 is still held from a higher limit; with the limit lowered to 1 a fresh light run waits.
@@ -1394,9 +1420,9 @@ class LightSlotTest(HeavyRunBase):
         config.write_text('## Heavy jobs\n- Light slots: 1\n- Light load: 5\n')
         import fcntl
         self.take('light-1.lock', fcntl.LOCK_EX)
-        self.assertTrue(self.light()[2].startswith('no test ran: all 1 light slots are in use'))
+        self.assertTrue(quiet(self.light()[2]).startswith('no test ran: all 1 light slots are in use'))
         self.load = 6.0
-        self.assertTrue(self.light()[2].startswith('no test ran: load 6.0 is above 5.0'))
+        self.assertTrue(quiet(self.light()[2]).startswith('no test ran: load 6.0 is above 5.0'))
 
     def test_light_load_never_exceeds_the_load_limit(self):
         config = self.root / 'host.md'
@@ -1589,7 +1615,8 @@ class TimerTest(HeavyRunBase):
             if self.ready_at is not None and self.now >= self.ready_at:
                 self.load = 1.0
 
-        clock = types.SimpleNamespace(monotonic=lambda: self.now, sleep=sleep, time=time.time)
+        clock = types.SimpleNamespace(monotonic=lambda: self.now, monotonic_ns=lambda: int(self.now * 10 ** 9),
+                                      sleep=sleep, time=time.time, time_ns=time.time_ns)
         for target, name, value in ((heavy, 'time', clock), (heavy, 'group_alive', lambda group: False),
                                     (heavy.signal, 'signal', lambda *a: None), (heavy.os, 'killpg', self.kill)):
             patcher = mock.patch.object(target, name, value)
@@ -1645,8 +1672,8 @@ class TimerTest(HeavyRunBase):
             self.now += 20
             published.append(data)
 
-        clock = types.SimpleNamespace(monotonic=lambda: self.now, sleep=heavy.time.sleep,
-                                      time=lambda: self.wall + self.now)
+        clock = types.SimpleNamespace(monotonic=lambda: self.now, monotonic_ns=lambda: int(self.now * 10 ** 9),
+                                      sleep=heavy.time.sleep, time=lambda: self.wall + self.now, time_ns=time.time_ns)
         with mock.patch.object(heavy.subprocess, 'Popen', side_effect=popen), mock.patch.object(heavy, 'time', clock), \
                 mock.patch.object(heavy, 'record', record):
             code, _, err = self.timed('100', '60')

@@ -64,8 +64,8 @@ class Scratch:
         """A synthetic environment whose home, caches and temporary folder are all in the run folder."""
         return {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'HOME': str(self.home), 'XDG_CACHE_HOME': str(self.cache),
                 'TMPDIR': str(self.tmp), 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': os.devnull,
-                'GIT_AUTHOR_NAME': 'Synthetic', 'GIT_AUTHOR_EMAIL': 'synthetic@example.invalid',
-                'GIT_COMMITTER_NAME': 'Synthetic', 'GIT_COMMITTER_EMAIL': 'synthetic@example.invalid'}
+                'GIT_AUTHOR_NAME': 'Synthetic', 'GIT_AUTHOR_EMAIL': 'synthetic@example.com',
+                'GIT_COMMITTER_NAME': 'Synthetic', 'GIT_COMMITTER_EMAIL': 'synthetic@example.com'}
 
     def git(self, repo, *args):
         done = subprocess.run(['git', '-C', str(repo), *args], env=self.env(), capture_output=True, text=True, check=True)

@@ -206,7 +206,10 @@ class BriefTest(unittest.TestCase):
 
     def lint(self, text):
         """The generated brief with the handoff sections a coordinator adds, through `brief_check.lint`."""
-        added = {"Constraints": brief_check.ENV_RULE, "Tests to run": "Level: 1"}
+        # The template's constraint lines (brief-template.md), the worker and foreground rules included (3fe9b73c).
+        constraints = "\n".join("- " + rule for rule in (brief_check.ENV_RULE, brief_check.WORKER_RULE,
+                                                          brief_check.FOREGROUND_RULE))
+        added = {"Constraints": constraints, "Tests to run": "Level: 1"}
         sections = "".join(f"\n## {name}\n{added.get(name, 'none')}\n" for name in brief_check.HEADINGS
                            if f"\n## {name}\n" not in text)
         return brief_check.lint(text + sections + "\n## Proportion\nas under ## Depth\n")

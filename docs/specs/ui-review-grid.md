@@ -1,6 +1,6 @@
 # UI review grid: an 8 px grid for design and review
 
-Status: implemented for 0.4.0 (owner direction 09/12/2026, Q1 to Q8 settled by the owner on 09/12/2026; owner direction 10/12/2026 on code, pixels and the reviewer together, Proposal part 5).
+Status: implemented; for 0.4.0 (owner direction 09/12/2026, Q1 to Q8 settled by the owner on 09/12/2026; owner direction 10/12/2026 on code, pixels and the reviewer together, Proposal part 5).
 
 ## Why
 

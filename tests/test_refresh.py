@@ -1040,10 +1040,11 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual(sum(a["count"] for a in d["activity"]), 17)
         self.assertEqual(d["errors"], 0)
         # The dashboard-metrics views depend on newer ledger readers and command events this fixture does not hold.
-        views = ("scorecard", "quota_spend", "merge_gate", "heavy_jobs")
+        views = ("scorecard", "quota_spend", "merge_gate", "heavy_jobs", "throughput")
         self.assertEqual({k: v for k, v in d["missing"].items() if k not in views}, {})
-        self.assertEqual((d["missing"]["merge_gate"], d["missing"]["heavy_jobs"]),
-                         ("no merge check recorded yet", "no heavy job recorded in 14 days"))
+        self.assertEqual((d["missing"]["merge_gate"], d["missing"]["heavy_jobs"], d["missing"]["throughput"]),
+                         ("no merge check recorded yet", "no heavy job recorded in 14 days",
+                          "no readable merged PR sample in this period"))
 
     def test_away_view_counts_decisions_per_lease_without_text(self):
         self.consent()
