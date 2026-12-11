@@ -240,7 +240,7 @@ class BaselineCacheTest(StoreBase):
         repo = self.home / 'repo'
         repo.mkdir()
         env = {'PATH': os.environ['PATH'], 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1'}
-        for command in (['init', '-q'], ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+        for command in (['init', '-q'], ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
                                          'commit', '-q', '--allow-empty', '-m', 'one']):
             subprocess.run(['git', '-C', str(repo), *command], check=True, env=env)
         commit = subprocess.run(['git', '-C', str(repo), 'rev-parse', 'HEAD'], check=True, env=env,
