@@ -1859,6 +1859,19 @@ class ReviewRoundsTest(unittest.TestCase):
                                       "code", self.h0), "pending")
         self.assertIsNone(route.history_eligibility(self.checkout, None, self.m1, h1))
 
+    def test_unreadable_posting_records_leave_an_earlier_approve_pending_as_the_merge_check_does(self):
+        # Posting records that raise ValueError for an earlier head count as none, as `merge_check.at_head` reads them,
+        # so the brief and posting never let that APPROVE retire ids the merge check keeps open.
+        h1 = self.amend()
+        approve = route.review_pr.reports([marker(102, self.h0, verdict="APPROVE", rulings=("101#B1",))],
+                                          lambda who: True, "code")[0]
+        ledger = self.ledger(comments=(101, 102))
+        with mock.patch.object(route, "posted_reviews", side_effect=ValueError("corrupt ledger")):
+            self.assertEqual(route.history_eligibility(self.checkout, ledger, self.m1, h1)(approve, "code", self.h0),
+                             "pending")
+        broken = route.history_eligibility(None, None, None, h1, reviews_at=mock.Mock(side_effect=ValueError("bad")))
+        self.assertEqual(broken(approve, "code", self.h0), "pending")
+
     def test_a_missing_baseline_is_fetched_once_by_sha_and_still_missing_is_whole(self):
         upstream = self.base / "upstream"
         self.git("clone", "-q", "--branch", "pr", str(self.checkout), str(upstream), cwd=self.base)

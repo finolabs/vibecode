@@ -106,11 +106,19 @@ def read_load():
 PROBE_DEADLINE = None  # the monotonic time a batch recheck's probes must end by; None outside a recheck
 
 
+class ProbeLate(subprocess.SubprocessError):
+    """The recheck's cap passed before a probe could start; the probe is skipped and reads as unreadable."""
+
+
 def probe_timeout():
-    """Seconds one memory probe may take: 5, cut to the time left before a batch recheck's cap."""
+    """Seconds one memory probe may take: 5, cut to the time left before a batch recheck's cap. Called as the last
+    argument before each launch, after the environment is prepared; raises ProbeLate when no time is left."""
     if PROBE_DEADLINE is None:
         return 5
-    return max(0.05, min(5, PROBE_DEADLINE - time.monotonic()))
+    left = PROBE_DEADLINE - time.monotonic()
+    if left <= 0:
+        raise ProbeLate('the wait cap ended before the probe')
+    return min(5, left)
 
 
 def probe_late():
@@ -131,12 +139,12 @@ def kernel_free_gb():
     Only the one percentage line (0 to 100) and the byte count are parsed; nothing else is kept."""
     try:
         env = run_env.environment()
-        pressure = subprocess.run([TOOLS['memory_pressure']], env=env, capture_output=True, timeout=probe_timeout(),
-                                  text=True)
+        pressure = subprocess.run([TOOLS['memory_pressure']], env=env, capture_output=True, text=True,
+                                  timeout=probe_timeout())
         if probe_late():
             return None
-        sized = subprocess.run([TOOLS['sysctl'], '-n', 'hw.memsize'], env=env, capture_output=True,
-                               timeout=probe_timeout(), text=True)
+        sized = subprocess.run([TOOLS['sysctl'], '-n', 'hw.memsize'], env=env, capture_output=True, text=True,
+                               timeout=probe_timeout())
         if pressure.returncode != 0 or sized.returncode != 0:
             return None
         found = re.search(r'^System-wide memory free percentage:\s*(\d{1,3})%', pressure.stdout, re.MULTILINE)
@@ -157,7 +165,8 @@ def vm_stat_free_gb():
     the inactive count and their overlap cannot be measured, so the fallback stays conservative. Compressed memory is
     never added: it is already holding data. The file-backed line is optional (0 when absent)."""
     try:
-        done = subprocess.run([TOOLS['vm_stat']], env=run_env.environment(), capture_output=True, timeout=probe_timeout(), text=True)
+        done = subprocess.run([TOOLS['vm_stat']], env=run_env.environment(), capture_output=True, text=True,
+                              timeout=probe_timeout())
         if done.returncode != 0:
             return None
         page = int(re.search(r'page size of (\d+) bytes', done.stdout)[1])
@@ -185,7 +194,7 @@ def read_pressure():
     """'normal', 'warning' or 'critical' from `kern.memorystatus_vm_pressure_level`; None when unreadable."""
     try:
         done = subprocess.run([TOOLS['sysctl'], '-n', 'kern.memorystatus_vm_pressure_level'], env=run_env.environment(),
-                              capture_output=True, timeout=probe_timeout(), text=True)
+                              capture_output=True, text=True, timeout=probe_timeout())
         if done.returncode != 0:
             return None
         return PRESSURE_LEVELS.get(int(done.stdout.strip()))
@@ -1256,10 +1265,11 @@ class BatchOutput:
         pass BATCH_QUEUE_BYTES. Status lines always pass."""
         with self.ready:
             if diagnostic:
-                if self.queued + len(text) > BATCH_QUEUE_BYTES:
+                size = len(text.encode('utf-8', 'replace'))  # bytes, as the writer encodes them, not code points
+                if self.queued + size > BATCH_QUEUE_BYTES:
                     self.dropped += 1
                     return
-                self.queued += len(text)
+                self.queued += size
             self.items.append((err, text, diagnostic))
             self.ready.notify()
 
@@ -1272,7 +1282,7 @@ class BatchOutput:
                     return
                 err, text, diagnostic = self.items.pop(0)
                 if diagnostic:
-                    self.queued -= len(text)
+                    self.queued -= len(text.encode('utf-8', 'replace'))
             try:
                 emit(sys.stderr if err else sys.stdout, text + '\n')
             except Exception:
