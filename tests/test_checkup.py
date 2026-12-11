@@ -848,7 +848,8 @@ class CheckupTest(unittest.TestCase):
         self.write(config, "## Coordinators and reach\n")
         row = self.setup_item("host config")
         self.assertEqual(row["status"], "missing")
-        self.assertEqual(row["reason"], "required headings absent: " + ", ".join(sorted(checkup.HEADINGS)))
+        # The matrix state follows the headings list (checkup reports the assignment matrix since 0.4.0).
+        self.assertTrue(row["reason"].startswith("required headings absent: " + ", ".join(sorted(checkup.HEADINGS))))
 
     def test_settings_heading_check_uses_areas_not_stale_markdown_or_override(self):
         import settings
@@ -1095,7 +1096,8 @@ class CheckupTest(unittest.TestCase):
                             if host == "setup" or r["check"] not in {"runtime", "compaction"})
         limits = checkup.limit_lines(data["limits"])
         expected.extend(limits)
-        expected.extend(checkup.instruction_lines(data["instructions"], 12 - len(limits)))
+        # The instruction block gets what is left of forty lines, at most twelve findings.
+        expected.extend(checkup.instruction_lines(data["instructions"], max(1, min(12, 40 - len(expected) - 1))))
         self.assertEqual(text.splitlines(), expected)
         for rows in [*data["hosts"].values(), data["setup"]]:
             self.assertTrue(all(r["status"] in {"ok", "missing", "unverified", "default", "relocated", "invalid"} for r in rows))

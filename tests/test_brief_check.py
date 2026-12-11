@@ -196,7 +196,7 @@ class BriefCheckTest(unittest.TestCase):
                     path.write_text(json.dumps({"schema": 1, "converted": "2026-12-01",
                                                 "reviews": {"rework_limit": 3, "fix_now_cap": cap}}))
                     path.chmod(0o600)
-                    self.assertEqual(review_limits.review_settings(), ({"Rework limit": 3, "Fix-now cap": cap}, {}))
+                    self.assertEqual(review_limits.review_settings(), ({"Rework limit": 3, "Fix-now cap": cap, "Review test modules": 4, "PR size limit": 1500}, {}))
                     self.assertEqual(review_limits.rework_limit(), 3)
                     self.assertEqual(review_limits.fix_now_cap(), cap)
                     self.assertEqual([rule for rule, _ in brief_check.lint(text)],

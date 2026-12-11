@@ -213,8 +213,12 @@ class Conversion(legacy.TemporaryRoot):
                 try:
                     preview = transact("convert", day=TODAY)
                 except ValueError as error:
-                    for line in str(error).splitlines():
-                        self.assertRegex(line, r"^not converted: [a-z_]+ (rejected|ambiguous|views|size)$")
+                    if settings.has_marker(raw.decode()):
+                        # The marker alone makes the install converted (part 4.3), so the writer refuses first.
+                        self.assertEqual(str(error), "already converted")
+                    else:
+                        for line in str(error).splitlines():
+                            self.assertRegex(line, r"^not converted: [a-z_]+ (rejected|ambiguous|views|size)$")
                     self.assertEqual((self.root / "host.md").read_bytes(), raw)
                     self.assertFalse((self.root / "settings.json").exists())
                     self.assertEqual(self.reader_answers(), before)
@@ -365,7 +369,8 @@ class Conversion(legacy.TemporaryRoot):
         for folder, name, raw in cases:
             with self.subTest(folder=folder, fixture=name):
                 self.host(raw.decode())
-                legacy_snap = settings.load(TODAY)
+                with mock.patch.object(settings, "LEGACY_ONLY", True):  # a marker alone would make it converted
+                    legacy_snap = settings.load(TODAY)
                 for area in settings.AREAS:
                     self.assertIn(settings.state(area, legacy_snap), ("legacy", "none"))
                 self.assertEqual(settings.show(legacy_snap),

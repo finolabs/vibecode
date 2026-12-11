@@ -205,6 +205,9 @@ details { border: 1px solid var(--line); border-radius: 8px; background: var(--s
 details > summary { cursor: pointer; color: var(--muted); font-size: var(--t-sm); padding: 8px 14px; }
 details .tables { padding: 4px 14px 14px; display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
 .tbl { overflow-x: auto; }
+.tbl.wide { grid-column: 1 / -1; }
+.tbl.wide:focus-visible { outline: 2px solid var(--p); outline-offset: 2px; }
+.tbl.wide td { white-space: normal; }
 .tbl h3 { margin: 0 0 6px; font-size: var(--t-sm); color: var(--muted); font-weight: 600; }
 table { border-collapse: collapse; width: 100%; font-size: var(--t-xs); }
 th { text-align: left; color: var(--muted); font-weight: 500; padding: 3px 10px 4px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }

@@ -830,7 +830,7 @@
         {
           "id": "0.4.0/settings-file",
           "kind": "setup",
-          "text": "Update all hosts, then let /setup convert move every machine setting from host.md to the data folder's settings.json, with a preview, your yes and a backup; host.md keeps prose only. It checks the result and names the fix for any section it cannot move, and /setup rollback undoes it. Older versions then disable opt-ins and enable project progress. Use /setup for later edits.",
+          "text": "Update all hosts, then run /setup convert to move machine settings from host.md to settings.json (preview, yes, backup); /setup rollback undoes it. Older versions then turn opt-ins off.",
           "setup": "/setup convert",
           "check": ["skills/setup/scripts/upgrade_state.py", "settings-file"]
         },
@@ -884,7 +884,7 @@
         {
           "id": "0.4.0/local-receipt-required",
           "kind": "setup",
-          "text": "With local receipts on, a green hosted check rollup no longer replaces a required local receipt: run checks.py run on the head before the merge check. The new merge-tree check (off by default) needs git 2.38 or later.",
+          "text": "With local receipts on, green hosted checks no longer replace a required local receipt: run checks.py run on the head first. The merge-tree check (off by default) needs git 2.38+.",
           "setup": "/setup verify"
         },
         {
