@@ -169,7 +169,7 @@ Enforcers: the script for the choice; `review-gate` text and agent judgment (adv
 
 ## E. Verification without an agent
 
-`checks` "Accepting someone else's work" gains a command, `verify_claim.py`:
+`verify` "Accepting someone else's work" (the skill was named `checks` until 0.4.0) gains a command, `verify_claim.py`:
 
 1. Mechanical part, no model: runs exactly the tests the brief lists (never the full suite), compares the changed
    files with the brief's scope, checks that the head is the one reported, and prints `PASS` or `FAIL` with the

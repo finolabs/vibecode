@@ -140,6 +140,15 @@ class LegacyParity(TemporaryRoot):
         self.assertGreaterEqual(len(fixtures), 50)
         for path in fixtures:
             self.host(path.read_text())
+            if settings.has_marker(path.read_text()):
+                # The marker alone makes an install converted (part 4.3, activated by b412721b), so with no settings
+                # file every area reads missing; the frozen readers stay its reference in legacy-only mode.
+                snap = settings.load()
+                with self.subTest(fixture=path.stem, view="activated states"):
+                    self.assertEqual({settings.state(area, snap) for area in settings.AREAS}, {"missing"})
+                with mock.patch.object(settings, "LEGACY_ONLY", True):
+                    self.compare(path.stem)
+                continue
             self.compare(path.stem)
 
     def test_missing_host_file(self):

@@ -116,9 +116,11 @@ def roles_words(families=ALL_FAMILIES, text=None):
             value = posting.get(family, "unverified")
             word = value if isinstance(value, str) and value in ("yes", "no", "unverified") else "unknown"
             posts.append(f"{family} {word}")
-        # A matrix line that still names the retired navigator role is read as advisor (0.4.0) and named once here.
+        # A matrix line that still names the retired navigator role is read as advisor (0.4.0) and named once here; an
+        # invalid matrix sets no role, so it names none.
         import assignments
-        if assignments.parse(text).retired:
+        matrix = assignments.parse(text)
+        if matrix.state == 'valid' and matrix.retired:
             parts.append("navigator retired, read as advisor")
         return "; ".join(parts) + "; posting " + ", ".join(posts)
     except Exception:
@@ -287,8 +289,12 @@ def checkout_line():
 
 
 def state_block():
-    import review_config
-    text = review_config.host_text()
+    # Read the host text once; when the reader is unavailable each line falls back to its own fixed words.
+    try:
+        import review_config
+        text = review_config.host_text()
+    except Exception:
+        text = None
     families = present_families(text)
     return ("\nPlugin state (local files; fixed words and counts only)\n"
             f"Delegation mode: {delegation_word()}\n"
