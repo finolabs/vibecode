@@ -87,6 +87,23 @@ class DeferredLineTest(unittest.TestCase):
                                   carry=lambda: ([HEAD, OLD], None))
         self.assertTrue(ok, lines)
 
+    def test_auto_merge_with_a_carried_review_never_counts_the_gates_own_status(self):
+        # Code review B2 of PR 557: the receipt path drops no `carried`, so the gate's own status is no SUCCESS.
+        carried = [comment(report("code", "APPROVE", OLD), cid=101), comment(report("security", "APPROVE", OLD), cid=102)]
+        own = [{"name": "merge-check", "conclusion": "SUCCESS"}]
+        ok, lines = self.evaluate(pr(comments=carried, checks=own), (False, True, f"batch {BATCH}", []),
+                                  carry=lambda: ([HEAD, OLD], None), need_success=True)
+        self.assertFalse(ok, lines)
+        self.assertIn("no check succeeded", line(lines))
+
+    def test_a_receipt_that_blocks_outright_is_never_replaced_by_hosted_checks(self):
+        # Security review B2 of PR 557: R4 applies before hosted checks may stand in.
+        for hosted in (False, True):
+            with self.subTest(hosted_ci=hosted):
+                ok, lines = self.evaluate(pr(), (hosted, None, f"batch {BATCH}: baseline failures in tests.test_x", []))
+                self.assertFalse(ok)
+                self.assertEqual(line(lines), f"BLOCK checks: batch receipt: batch {BATCH}: baseline failures in tests.test_x")
+
     def test_with_deferred_tests_off_the_hosted_rule_stands(self):
         ok, lines = self.evaluate(pr(checks=[]), None)
         self.assertFalse(ok)
@@ -144,19 +161,21 @@ class DeferredReceiptTest(unittest.TestCase):
         self.git("-c", "user.name=Synthetic", "-c", "user.email=synthetic@example.com", "commit", "-q", *extra,
                  "-m", message)
 
-    def store(self, modules, head=None, baseline=None, clean=True):
+    def store(self, modules, head=None, baseline=None, clean=True, at_top=True, extra_env=False):
         self.tick = getattr(self, "tick", 0) + 1  # one second apart, so the newest batch is the last one stored
         batch = self.ts.new_batch_id(time.time() - 100 + self.tick)
         receipt = {"kind": "test-batch", "id": batch, "head": head or self.head, "checkout_id": None,
-                   "clean_before": clean, "clean_after": clean, "baseline": baseline, "time": int(time.time()),
+                   "clean_before": clean, "clean_after": clean, "at_top": at_top, "extra_env": extra_env,
+                   "baseline": baseline, "time": int(time.time()),
                    "modules": modules}
         self.ts.store_batch(self.code, batch, receipt, {})
         return batch
 
-    def module(self, name, result="passed", failed=(), known=()):
+    def module(self, name, result="passed", failed=(), known=(), passed_tests=None):
         return {"name": name, "result": result, "exit": 0 if result == "passed" else 1, "ran": 1,
                 "failures": len(failed) + len(known), "errors": 0, "failed_ids": list(failed),
-                "known_ids": list(known), "complete": result in ("passed", "failed")}
+                "known_ids": list(known), "complete": result in ("passed", "failed"),
+                "passed_tests": (1 if result == "passed" else 0) if passed_tests is None else passed_tests}
 
     def found(self, files=None, merge_base=None, head_ref="claude/unit"):
         data = dict(pr(), headRefOid=self.head, headRefName=head_ref)
@@ -187,6 +206,36 @@ class DeferredReceiptTest(unittest.TestCase):
                 batch = self.store(**args)
                 self.assertEqual(self.found(), (False, False, f"batch {batch}: {reason}", []))
 
+    def test_a_pass_with_no_passing_test_is_no_evidence(self):
+        # Code B1, security B1 of PR 557: a zero exit with no summary, no test, only skips, or an older receipt
+        # without the count does not cover the module.
+        legacy = self.module("tests.test_alpha")
+        del legacy["passed_tests"]
+        incomplete = dict(self.module("tests.test_alpha"), complete=False)
+        for case in (self.module("tests.test_alpha", passed_tests=0), legacy, incomplete):
+            with self.subTest(case=case):
+                batch = self.store([case])
+                self.assertEqual(self.found(), (False, False, f"batch {batch}: no test passed in tests.test_alpha", []))
+
+    def test_only_a_run_at_the_top_level_with_the_standard_environment_counts(self):
+        # Security B3 of PR 557: another working folder or extra environment names, or an older receipt without them.
+        reason = "not run at the checkout's top level with the standard environment"
+        for launch in (dict(at_top=False), dict(extra_env=True), dict(at_top=None, extra_env=None)):
+            with self.subTest(launch=launch):
+                batch = self.store([self.module("tests.test_alpha")], **launch)
+                self.assertEqual(self.found(), (False, False, f"batch {batch}: {reason}", []))
+
+    def test_a_release_blocks_on_a_baseline_failure_in_a_module_it_touches(self):
+        # Code B5, security B2 of PR 557 (review-scope.md I5.5, R4): touched blocks, untouched is listed.
+        old = "tests.test_beta.T.test_old"
+        modules = [self.module("tests.test_alpha"), self.module("tests.test_beta", "failed", known=[old])]
+        batch = self.store(modules, baseline=self.base)
+        self.assertEqual(self.found(head_ref="dev/v1.2.0"), (False, True, f"batch {batch}", [old]))
+        beta = [{"filename": "scripts/beta.py", "status": "modified"}]
+        self.assertEqual(self.found(beta, head_ref="dev/v1.2.0"),
+                         (False, None, f"batch {batch}: baseline failures in tests.test_beta, which the release touches",
+                          []))
+
     def test_no_receipt_at_the_head(self):
         self.store([self.module("tests.test_alpha")], head=self.base)
         self.assertEqual(self.found(), (False, False, "no batch receipt at this head", []))
@@ -204,6 +253,15 @@ class DeferredReceiptTest(unittest.TestCase):
         self.assertEqual(self.found()[0], True)
         project_store.write_setting(self.repo, "deferred-tests", "off")
         self.assertIsNone(self.found())
+
+    def test_the_plain_ledger_walk_reads_only_a_checkout_of_the_repository(self):
+        # Code review B3 of PR 557: no ledger, or another repository's checkout, leaves the walk unfiltered.
+        self.assertIsNone(mc.ledger_walk("acme/demo"))
+        ledger = self.home / ".finolabs/vibecode/ledger.jsonl"
+        ledger.write_text("")
+        ledger.chmod(0o600)
+        self.assertTrue(callable(mc.ledger_walk("acme/demo")))
+        self.assertIsNone(mc.ledger_walk("acme/other"))
 
     def test_another_origin_or_no_checkout_leaves_the_hosted_rule(self):
         self.git("remote", "set-url", "origin", "https://github.com/acme/other.git")

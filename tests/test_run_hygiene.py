@@ -34,6 +34,7 @@ MECHANICAL = {
     # A fixed system program with an empty environment: no Python call removes a macOS access list.
     ('sandbox_policy.py', 'unlock'): ("['/bin/chmod', '-h', '-N', str(path)]", '{}'),
     ('agent_scan.py', 'inventory'): ("[executable, '--version']", None),
+    ('test_summary.py', '_git'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-c', 'core.untrackedCache=false', '-C', str(checkout), *args]", 'record.child_environment()'),
     ('worktree_sweep.py', 'git'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-c', 'core.untrackedCache=false', *settings, '-C', str(checkout), *args]", 'child_environment()'),
     # The one lookup that sees HOME: the global ignore file, read with a fixed argv.
     ('worktree_sweep.py', 'excludes_file'): ("['git', 'config', '--global', '--null', '--path', '--get', 'core.excludesFile']", 'env'),

@@ -1,4 +1,5 @@
 """The failure summary, clusters, kept batch output and cached baseline (docs/specs/review-scope.md I4); synthetic output."""
+import calendar
 import json
 import os
 from pathlib import Path
@@ -209,6 +210,21 @@ class BatchAtHeadTest(StoreBase):
         self.assertTrue(found['id'].endswith('-000001'))
         self.assertIsNone(ts.batch_at('abcd1234', 'c' * 40))
         self.assertIsNone(ts.batch_at('ffff0000', head))
+
+    def test_within_one_second_the_later_completion_wins_and_a_tie_decides_nothing(self):
+        # Code review B6 of PR 557: the random suffix never orders two batches of one second.
+        head, now = 'a' * 40, time.time()
+        second = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(now - 60))
+        start = int(calendar.timegm(time.gmtime(now - 60))) * 10 ** 9
+        newer, older = second + '-000000', second + '-ffffff'
+        for name, at, result in ((newer, start + 900, 'stopped'), (older, start + 100, 'passed')):
+            receipt = dict(self.receipt(name), head=head, time_ns=at)
+            receipt['modules'] = [dict(receipt['modules'][0], result=result)]
+            ts.store_batch('abcd1234', name, receipt, {}, now=now)
+        self.assertEqual(ts.batch_at('abcd1234', head)['id'], newer)
+        legacy = second + '-777777'  # no `time_ns`: its whole second overlaps both, so no receipt decides
+        ts.store_batch('abcd1234', legacy, dict(self.receipt(legacy), head=head), {}, now=now)
+        self.assertIsNone(ts.batch_at('abcd1234', head))
 
     def test_a_bad_code_or_head_is_refused(self):
         for code, head in (('../x', 'a' * 40), ('abcd1234', 'HEAD')):
