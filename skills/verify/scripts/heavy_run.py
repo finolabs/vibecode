@@ -1028,9 +1028,13 @@ def test_counts(tail):
         fields[key] = int(value)
     failed = fields.get('failures', 0) + fields.get('errors', 0) + fields.get('unexpected successes', 0)
     skipped = fields.get('skipped', 0)
-    if (word == b'OK') != (failed == 0) or failed + skipped > total:
+    # An expected failure is neither a pass nor a failure: it is counted apart, so `passed` holds only ordinary passing
+    # tests and a module whose only outcomes are expected failures supplies no passing evidence (pull request 557,
+    # code round 2 B1, security round 2 B1).
+    expected = fields.get('expected failures', 0)
+    if (word == b'OK') != (failed == 0) or failed + skipped + expected > total:
         return None
-    return total - failed - skipped, failed, skipped
+    return total - failed - skipped - expected, failed, skipped
 
 
 def write_stderr(view):

@@ -896,6 +896,11 @@ class HeavyRunTest(HeavyRunBase):
                            (b'Ran 3 tests in 0.1s\n\nOK (skipped=1)\n', (2, 0, 1)),
                            (b'Ran 4 tests in 0.1s\n\nFAILED (failures=1, errors=1, skipped=1)\n', (1, 2, 1)),
                            (b'Ran 1 test in 0.1s\n\nFAILED (unexpected successes=1)\n', (0, 1, 0)),
+                           # Code round 2 B1, security round 2 B1 of PR 557: an expected failure is not a pass.
+                           (b'Ran 1 test in 0.1s\n\nOK (expected failures=1)\n', (0, 0, 0)),
+                           (b'Ran 2 tests in 0.1s\n\nOK (expected failures=1)\n', (1, 0, 0)),
+                           (b'Ran 3 tests in 0.1s\n\nOK (skipped=1, expected failures=1)\n', (1, 0, 1)),
+                           (b'Ran 1 test in 0.1s\n\nOK (skipped=1, expected failures=1)\n', None),
                            (b'Ran 1 test in 0.1s\n\nOK (failures=1)\n', None),
                            (b'Ran 1 test in 0.1s\n\nFAILED (failures=2)\n', None),
                            (b'Ran 1 test in 0.1s\n\nFAILED (other=1)\n', None),
@@ -2323,6 +2328,20 @@ class BatchKeepTest(HeavyRunBase):
                 self.batch()
                 module = self.newest()['modules'][0]
                 self.assertEqual((module['result'], module['complete'], module['passed_tests']), ('passed', False, 0))
+
+    def test_an_expected_failure_is_never_a_passing_test(self):
+        # Code round 2 B1, security round 2 B1 of PR 557: "OK (expected failures=1)" alone is no evidence, and beside
+        # an ordinary pass it counts only that pass.
+        xfail = ('import unittest\nclass T(unittest.TestCase):\n    @unittest.expectedFailure\n'
+                 '    def test_a(self):\n        self.fail("x")\n')
+        self.commit(xfail, 'xfail only')
+        self.batch()
+        module = self.newest()['modules'][0]
+        self.assertEqual((module['result'], module['complete'], module['passed_tests']), ('passed', False, 0))
+        self.commit(xfail + '    def test_b(self):\n        pass\n', 'mixed')
+        self.assertEqual(self.batch()[0], 0)
+        module = self.newest()['modules'][0]
+        self.assertEqual((module['result'], module['complete'], module['passed_tests']), ('passed', True, 1))
 
     def test_stdout_never_displaces_the_failure_evidence(self):
         # Code B4 of PR 557: 100 KiB of stdout after the summary leaves the stderr evidence whole, so a baseline-only

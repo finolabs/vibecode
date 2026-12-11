@@ -248,11 +248,34 @@ def _remove_tree(folder, name):
         os.unlink(name, dir_fd=folder)
 
 
+def _kept_completion(folder, name):
+    """(earliest, latest) completion of one kept batch, read as `batch_at` reads it; a receipt that cannot be read
+    counts as one with only its id's second."""
+    try:
+        with data_root.descend(folder, name, private=True) as batch:
+            receipt = json.loads(data_root.read_file(batch, 'batch.json', RECEIPT_LIMIT))
+        if isinstance(receipt, dict) and receipt.get('id') == name:
+            return _completed(receipt, name)
+    except (OSError, ValueError, UnicodeError):
+        pass
+    return _completed({}, name)
+
+
 def prune(folder, names, now):
-    """Keep the batches younger than KEEP_DAYS among the KEEP_COUNT newest; remove the rest."""
-    batches = sorted(name for name in names if BATCH_ID.fullmatch(name))
-    keep = {name for name in batches[-KEEP_COUNT:] if now - _batch_time(name) < KEEP_DAYS * 86400}
-    for name in batches:
+    """Keep the batches younger than KEEP_DAYS among the KEEP_COUNT newest; remove the rest.
+
+    Newest is the order `batch_at` uses, the recorded completion time, never the id's random suffix (pull request
+    557, code round 2). A batch that cannot be told apart from the oldest one kept (its completion window overlaps,
+    as a receipt with only its id's second can) is kept too, so retention never decides an ambiguous order."""
+    batches = [name for name in names if BATCH_ID.fullmatch(name)]
+    windows = {name: _kept_completion(folder, name) for name in batches}
+    ordered = sorted(batches, key=lambda name: (windows[name][0], windows[name][1], name), reverse=True)
+    newest = set(ordered[:KEEP_COUNT])
+    if len(ordered) > KEEP_COUNT:
+        cutoff = min(windows[name][0] for name in newest)
+        newest.update(name for name in ordered[KEEP_COUNT:] if windows[name][1] >= cutoff)
+    keep = {name for name in newest if now - _batch_time(name) < KEEP_DAYS * 86400}
+    for name in sorted(batches):
         if name not in keep:
             _remove_tree(folder, name)
 

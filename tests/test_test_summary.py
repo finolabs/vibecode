@@ -195,6 +195,26 @@ class StoreTest(StoreBase):
         ts.store_batch('ffff0000', other, self.receipt(other), {})
         self.assertEqual(len(list((self.data / 'state' / 'test-batches' / 'abcd1234').iterdir())), 20)
 
+    def test_retention_follows_completion_order_and_keeps_an_ambiguous_boundary(self):
+        # Code round 2 deferrable of PR 557: at the cutoff, the batch that completed later in one second survives,
+        # whatever its random suffix; a receipt with only its id's second that overlaps the cutoff is kept too.
+        now = time.time()
+        second = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(now - 3600))
+        start = int(calendar.timegm(time.gmtime(now - 3600))) * 10 ** 9
+        later, earlier = second + '-000000', second + '-ffffff'
+        for name, at in ((earlier, start + 100), (later, start + 900)):
+            ts.store_batch('abcd1234', name, dict(self.receipt(name), time_ns=at), {}, now=now)
+        made = []
+        for index in range(19):
+            batch = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(now - 1800 + index)) + '-%06x' % index
+            ts.store_batch('abcd1234', batch, self.receipt(batch), {}, now=now)
+            made.append(batch)
+        folder = self.data / 'state' / 'test-batches' / 'abcd1234'
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), sorted(made + [later]))
+        legacy = second + '-777777'  # no `time_ns`: its whole second overlaps the oldest kept, so both stay
+        ts.store_batch('abcd1234', legacy, self.receipt(legacy), {}, now=now)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), sorted(made + [later, legacy]))
+
 
 class BatchAtHeadTest(StoreBase):
     """The merge check reads the newest kept batch whose head is the pull request head (review-scope.md I4.4)."""

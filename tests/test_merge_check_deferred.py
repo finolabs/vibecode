@@ -236,6 +236,26 @@ class DeferredReceiptTest(unittest.TestCase):
                          (False, None, f"batch {batch}: baseline failures in tests.test_beta, which the release touches",
                           []))
 
+    def test_a_partial_release_receipt_with_a_touched_baseline_failure_still_blocks(self):
+        # Security round 2 B2 of PR 557: a module stopped or omitted never turns R4 into a coverage mismatch that
+        # green hosted checks could replace.
+        project_store = importlib.import_module("project_store")
+        project_store.write_setting(self.repo, "hosted-ci", "on")
+        old = "tests.test_beta.T.test_old"
+        beta = [{"filename": "scripts/beta.py", "status": "modified"}]
+        failed = self.module("tests.test_beta", "failed", known=[old])
+        for modules in ([self.module("tests.test_alpha", "stopped"), failed], [failed]):
+            with self.subTest(modules=[m["name"] + ":" + m["result"] for m in modules]):
+                batch = self.store(modules, baseline=self.base)
+                found = self.found(beta, head_ref="dev/v1.2.0")
+                reason = f"batch {batch}: baseline failures in tests.test_beta, which the release touches"
+                self.assertEqual(found, (True, None, reason, []))
+                data = dict(pr(), headRefOid=HEAD, headRefName="dev/v1.2.0")
+                ok, lines = mc.evaluate(data, lambda who: who in WRITERS, adopted=False, deferred=lambda _pr: found,
+                                        repo="acme/demo")
+                self.assertFalse(ok, lines)
+                self.assertEqual(line(lines), f"BLOCK checks: batch receipt: {reason}")
+
     def test_no_receipt_at_the_head(self):
         self.store([self.module("tests.test_alpha")], head=self.base)
         self.assertEqual(self.found(), (False, False, "no batch receipt at this head", []))
