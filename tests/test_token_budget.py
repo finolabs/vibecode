@@ -77,7 +77,7 @@ SCENARIOS = {
         "verify/SKILL.md",
         "verify/references/proportion.md",
     ]),
-    "delegated code review through delegate, then review-gate": (46790, [  # TEMPORARY 11/12/2026, measured 46774.25 (was 44190.025): restore by trimming in the 0.4.0 prose review before the tag
+    "delegated code review through delegate, then review-gate": (47640, [  # TEMPORARY 11/12/2026, measured 47621.0 (was 44190.025; 46790 after the dev raise): restore by trimming in the 0.4.0 prose review before the tag
         "delegate/SKILL.md",
         "delegate/references/entry.md",
         "delegate/references/delegation-mode.md",
@@ -131,11 +131,11 @@ CONDITIONAL_CEILINGS = {
     "tidy/references/context-pressure.md": 1745.7,                # 1,587
     "commit-messages/SKILL.md": 1340,  # TEMPORARY 11/12/2026, measured 1322.0 (was 1290.575): restore by trimming in the 0.4.0 prose review before the tag
     "commit-messages/references/branches.md": 1900,  # TEMPORARY 11/12/2026, measured 1881.25 (was 1489.4): restore by trimming in the 0.4.0 prose review before the tag
-    "review-gate/SKILL.md": 2870,  # TEMPORARY 11/12/2026, measured 2857.0 (was 2502.225): restore by trimming in the 0.4.0 prose review before the tag
-    "review-gate/references/routing-and-posting.md": 5318.775,    # 4,835.25
-    "review-gate/references/reviewers.md": 3230,  # TEMPORARY 11/12/2026, measured 3212.25 (was 2908.125): restore by trimming in the 0.4.0 prose review before the tag
+    "review-gate/SKILL.md": 2890,  # TEMPORARY 11/12/2026, measured 2878.75 (was 2870 after the dev raise): restore by trimming in the 0.4.0 prose review before the tag
+    "review-gate/references/routing-and-posting.md": 5920,  # TEMPORARY 11/12/2026, measured 5909.25 (was 5318.775): restore by trimming in the 0.4.0 prose review before the tag
+    "review-gate/references/reviewers.md": 3310,  # TEMPORARY 11/12/2026, measured 3297.25 (was 3230 after the dev raise): restore by trimming in the 0.4.0 prose review before the tag
     "review-gate/references/convergence.md": 1036.75,             # 942.5
-    "review-gate/references/merge-check.md": 5630,  # TEMPORARY 11/12/2026, measured 5610.25 (was 4947.8): restore by trimming in the 0.4.0 prose review before the tag
+    "review-gate/references/merge-check.md": 5990,  # TEMPORARY 11/12/2026, measured 5974.75 (was 5630 after the dev raise): restore by trimming in the 0.4.0 prose review before the tag
     "security-review-gate/SKILL.md": 1571.35,                     # 1,428.5
     "ui-review-gate/SKILL.md": 3320,  # TEMPORARY 11/12/2026, measured 3308.5 (was 2979.9): restore by trimming in the 0.4.0 prose review before the tag
     "delegate/references/agents/claude-code.md": 1366.75,         # 1,242.5

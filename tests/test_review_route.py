@@ -56,13 +56,14 @@ def marker(cid, head, verdict="REWORK", kind="code", reviewer="claude model=clau
 
 
 def review_dispatch(head, comments, agent="claude", model="claude-opus-5-5", ident="r1", outcome="accepted",
-                    actual="requested", exception=None):
+                    actual="requested", exception=None, kinds=None):
     """An accepted review dispatch at `head` that recorded `comments` (`ledger.py finish --review-url`); the run
     reported `actual` (the requested model by default, None for no report); `exception` is the owner exception its
     start recorded (`ledger.py start --exception`)."""
     actual = model if actual == "requested" else actual
     return records({"event": "start", "id": ident, "kind": "review", "agent": agent, "model": model,
-                    **({"exception": exception} if exception is not None else {})},
+                    **({"exception": exception} if exception is not None else {}),
+                    **({"review_kinds": kinds} if kinds is not None else {})},
                    {"event": "finish", "id": ident, "outcome": outcome, "reviewed_head": head, "review_posted": True,
                     "review_comments": list(comments), **({"actual_model": actual} if actual else {})})
 
@@ -260,16 +261,52 @@ class RouteTest(unittest.TestCase):
         # --lane is an alias of --kind docs.
         self.assertEqual(self.pick(text, lane=True), self.pick(text, kinds=("docs",)))
 
-    def test_any_pair_of_kinds_routes_without_a_combined_code_pair(self):
-        """Codex review of PR 411 finding 3: `security,docs` (an added kind) must route, not raise KeyError."""
+    def test_any_pair_of_kinds_routes_and_only_ui_stays_its_own_pass(self):
+        """Codex review of PR 411 finding 3: `security,docs` (an added kind) must route, not raise KeyError. One pass
+        may carry code, security and docs of one family (docs/specs/review-scope.md I6); ui never joins it."""
         text = host() + matrix(code="codex", security="codex")
-        for kinds in (("security", "docs"), ("code", "docs"), ("docs", "ui"), ("security", "ui")):
+        for kinds in (("docs", "ui"), ("security", "ui")):
             with self.subTest(kinds=kinds):
                 rows = self.pick(text, kinds=kinds)
                 self.assertEqual(len(rows), 2)
-                self.assertFalse(any(reason.endswith("-one-run-two-comments") for _, _, reason in rows))
-        self.assertTrue(all(reason.endswith("-one-run-two-comments")
-                            for _, _, reason in self.pick(text, kinds=("code", "security"))))
+                self.assertFalse(any("-one-run-" in reason for _, _, reason in rows))
+        for kinds in (("security", "docs"), ("code", "docs"), ("code", "security")):
+            with self.subTest(kinds=kinds):
+                self.assertTrue(all(reason.endswith("-one-run-two-comments")
+                                    for _, _, reason in self.pick(text, kinds=kinds)))
+        rows = self.pick(text, kinds=("code", "security", "docs"))
+        self.assertTrue(all(reason.endswith("-one-run-three-comments") for _, _, reason in rows), rows)
+
+    def test_a_shared_dispatch_names_its_kinds_and_a_ui_review_is_never_in_it(self):
+        text = host() + matrix(code="codex", security="codex")
+        found = []
+        rows = route.route("claude", text, [], kinds=("code", "security", "docs", "ui"), dispatches=found)
+        self.assertEqual(found, ["dispatch codex review-kind=code,security,docs"])
+        self.assertFalse(rows[3][2].endswith("-comments"))
+        assignments = route.resolve_reviews("claude", text, [], kinds=("code", "docs"))
+        self.assertEqual([a.group for a in assignments], [("code", "docs")] * 2)
+        self.assertIs(assignments[0].run, assignments[1].run)
+        self.assertEqual(route.lead_kind(("code", "docs")), "code")
+        self.assertEqual(route.lead_kind(("code", "security", "docs")), "security")
+        # Two families never share a dispatch.
+        split = host() + matrix(code="codex", security="antigravity")
+        found = []
+        route.route("claude", split, [], kinds=("code", "security", "docs"), dispatches=found)
+        self.assertEqual(len(found), 1)
+        self.assertNotIn("security", found[0])
+
+    def test_kinds_the_lead_run_cannot_carry_still_share_their_own_dispatch(self):
+        # Code review B4 of PR 552: security on another install of the family leaves code and docs one dispatch.
+        text = host() + ("## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: host\n- claude: levels 1-5\n"
+                         "- codex: levels 1-5; model gpt-6.2-astra; roles security-review\n"
+                         "- codexalt: levels 1-5; model gpt-6.2-sol; roles code-review, docs-review\n")
+        for level in (None, 3):
+            with self.subTest(level=level):
+                found = []
+                rows = route.route("claude", text, [], kinds=("code", "security", "docs"), dispatches=found, level=level)
+                self.assertEqual(found, ["dispatch codex review-kind=code,docs"])
+                self.assertEqual([row[2] for row in rows],
+                                 ["assigned-one-run-two-comments", "assigned", "assigned-one-run-two-comments"])
 
     def test_model_ranks_and_floors(self):
         order = {"claude": ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"),
@@ -1158,6 +1195,38 @@ class LocalEvidenceTest(unittest.TestCase):
                 with self.subTest(check=check.__name__, corrupt=corrupt[-40:]), self.assertRaises(ValueError):
                     check(HEAD, corrupt)
 
+    def test_dispatch_kinds_read_the_routed_kinds_of_a_review_start(self):
+        # docs/specs/review-scope.md I6: the kinds `ledger.py start --review-kind` recorded, for post_review.py and
+        # merge_check.py to count each marker only for its own kind.
+        ledger = records(
+            {"event": "start", "id": "r1", "kind": "review", "agent": "codex", "review_kinds": ["code", "docs"]},
+            {"event": "start", "id": "r2", "kind": "review", "agent": "codex", "pick_query": {"review_kind": "both"}},
+            {"event": "start", "id": "r3", "kind": "review", "agent": "codex"},
+            {"event": "start", "id": "r4", "kind": "review", "agent": "codex", "review_kinds": ["code", "lint"]},
+            {"event": "start", "id": "r5", "kind": "review", "agent": "codex", "review_kinds": "code"})
+        self.assertEqual(route.dispatch_kinds("r1", ledger), {"code", "docs"})
+        self.assertEqual(route.dispatch_kinds("r2", ledger), {"code", "security"})
+        self.assertIsNone(route.dispatch_kinds("r3", ledger))
+        for dispatch in ("r4", "r5", "r9"):
+            self.assertEqual(route.dispatch_kinds(dispatch, ledger), frozenset())
+        pr_ = route.review_pr
+        self.assertEqual(pr_.review_kinds("docs,code"), ("code", "docs"))
+        self.assertEqual(pr_.review_kinds("ui"), ("ui",))
+        for value in ("ui,code", "code,code", "code,", "", None, "lint"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                pr_.review_kinds(value)
+        self.assertTrue(pr_.routed_for(None, "security"))
+        self.assertFalse(pr_.routed_for(frozenset({"code"}), "docs"))  # code review B1 of PR 552: the literal kind
+        self.assertEqual(pr_.routed_kinds({"review_kinds": None, "pick_query": {"review_kind": "code"}}), frozenset())
+        # Code review B3 / security review B3 of PR 552: stored elements are literal kinds, never CLI syntax.
+        for listed in (["both"], ["code,security"], ["code", "code"], ["ui", "code"], ["code", 1], ["Code"]):
+            with self.subTest(listed=listed):
+                self.assertEqual(pr_.routed_kinds({"review_kinds": listed}), frozenset())
+        self.assertEqual(pr_.routed_kinds({"review_kinds": ["ui"]}), frozenset({"ui"}))
+        self.assertEqual(pr_.routed_kinds({"pick_query": {"review_kind": "both"}}), frozenset({"code", "security"}))
+        self.assertFalse(pr_.routed_for(frozenset({"docs"}), "code"))
+        self.assertFalse(pr_.routed_for(frozenset(), "code"))
+
     def test_posted_reviews_tie_each_recorded_comment_to_its_dispatch(self):
         # Round-3 review of PR 418: the comments a dispatch recorded back markers, each to one dispatch only.
         ledger = records(
@@ -1507,11 +1576,12 @@ class LocalEvidenceTest(unittest.TestCase):
              mock.patch.object(qp, "read_family", side_effect=AssertionError("quota read forbidden")), \
              contextlib.redirect_stdout(output):
             self.assertEqual(route.main(["--base", self.first]), 0)
-        self.assertEqual(output.getvalue().splitlines(), ["claude agent capability-one-run-two-comments"] * 2)
+        shared = ["claude agent capability-one-run-two-comments"] * 2 + ["dispatch claude review-kind=code,security"]
+        self.assertEqual(output.getvalue().splitlines(), shared)
         output = io.StringIO()
         with mock.patch.object(route.Path, "cwd", return_value=self.checkout), contextlib.redirect_stdout(output):
             self.assertEqual(route.main(["--base", self.first, "--level", "3"]), 0)
-        self.assertEqual(output.getvalue().splitlines(), ["claude agent capability-one-run-two-comments"] * 2)
+        self.assertEqual(output.getvalue().splitlines(), shared)
         with mock.patch.object(route.Path, "cwd", return_value=self.checkout), contextlib.redirect_stdout(io.StringIO()), \
              contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             route.main(["--base", self.first, "--level", "9"])
@@ -1539,7 +1609,10 @@ class LocalEvidenceTest(unittest.TestCase):
                 except SystemExit as stop:
                     code = stop.code
             return code, out.getvalue().splitlines(), err.getvalue()
-        self.assertEqual(run("--kind", "ui,security,code")[1], ["claude agent capability-one-run-two-comments"] * 2 + ["claude agent capability"])
+        self.assertEqual(run("--kind", "ui,security,code")[1], ["claude agent capability-one-run-two-comments"] * 2
+                         + ["claude agent capability", "dispatch claude review-kind=code,security"])
+        self.assertEqual(run("--kind", "code,security,docs")[1], ["claude agent capability-one-run-three-comments"] * 3
+                         + ["dispatch claude review-kind=code,security,docs"])
         for value in ("code,code", "code,other", "", "both,ui"):
             self.assertEqual(run("--kind", value)[0], 2)
         for base, reason in (("origin/main", "full ref name"), ("refs/heads/missing", "cannot route")):
@@ -1568,7 +1641,8 @@ class LocalEvidenceTest(unittest.TestCase):
         output = io.StringIO()
         with mock.patch.object(route.Path, "cwd", return_value=self.checkout), contextlib.redirect_stdout(output):
             self.assertEqual(route.main(["--base", self.first, "--security-trigger"]), 1)
-        self.assertEqual(len(output.getvalue().splitlines()), 2)
+        self.assertEqual(len(output.getvalue().splitlines()), 3)
+        self.assertEqual(output.getvalue().splitlines()[-1], "dispatch codex review-kind=code,security")
         self.assertIn("same-family", output.getvalue())
 
 
@@ -1750,6 +1824,41 @@ class ReviewRoundsTest(unittest.TestCase):
         self.assertEqual(len(self.git("merge-base", "--all", cross, cross_tip).split()), 2)
         self.assertEqual(self.view([marker(101, self.h0)], cross, tip=cross_tip)["scope"], "whole:base-moved")
 
+    def test_an_ineligible_approve_never_displaces_an_eligible_rework_as_baseline(self):
+        # Owner decisions, 11/12/2026: every marker is filtered by today's ledger tie before the latest is chosen, so
+        # an APPROVE no dispatch recorded, or one whose dispatch ran another model, leaves the REWORK as baseline.
+        h1 = self.amend()
+        comments = [marker(101, self.h0), marker(102, self.h0, verdict="APPROVE", rulings=("101#B1",))]
+        other = self.ledger() + "\n" + review_dispatch(self.h0, (102,), model="claude-sonnet-5-5", ident="r2")
+        for name, ledger in (("no dispatch", self.ledger()), ("another model", other)):
+            with self.subTest(name=name):
+                view = self.view(comments, h1, ledger=ledger)
+                self.assertEqual((view["scope"], view["baseline"]), ("narrowed", self.h0))
+        # The same APPROVE tied to its own dispatch is eligible and decides; it qualifies the same baseline head.
+        both = self.ledger(comments=(101, 102))
+        self.assertEqual(self.view(comments, h1, ledger=both)["baseline"], self.h0)
+
+    def test_the_open_ids_exclude_a_rework_the_merge_check_refuses(self):
+        # Owner decision, 11/12/2026: the history walk uses one mode-independent filter, the tie to a posted dispatch.
+        # An author-family REWORK (codex wrote the change, no higher model) tied to its dispatch opens its ids in every
+        # mode; one whose dispatch ran another model opens none; with no ledger the state is unfiltered.
+        h1 = self.amend()
+        comments = [marker(101, self.h0), marker(102, self.h0, reviewer="codex model=gpt-6.2-sol")]
+        ledger = self.ledger() + "\n" + review_dispatch(self.h0, (102,), agent="codex", model="gpt-6.2-sol", ident="r2")
+        other = self.ledger() + "\n" + review_dispatch(self.h0, (102,), agent="codex", model="gpt-6.2-astra", ident="r2")
+        reports = route.review_pr.reports(comments, lambda who: True, "code")
+        with mock.patch.object(route, "author_evidence", return_value=(("codex",), {"codex": (3, True)})):
+            self.assertEqual(self.view(comments, h1, ledger=ledger)["open"], [(101, 1), (102, 1)])
+            eligible = route.history_eligibility(self.checkout, ledger, self.m1, h1)
+            self.assertEqual([eligible(reports[i], "code", self.h0) for i in (0, 1)], [True, True])
+            self.assertEqual(self.view(comments, h1, ledger=other)["open"], [(101, 1)])
+            refused = route.history_eligibility(self.checkout, other, self.m1, h1)
+            self.assertEqual([refused(reports[i], "code", self.h0) for i in (0, 1)], [True, False])
+            # A marker no dispatch recorded yet is pending, so its REWORK keeps blocking.
+            self.assertEqual(eligible(route.review_pr.reports([marker(103, self.h0)], lambda who: True, "code")[0],
+                                      "code", self.h0), "pending")
+        self.assertIsNone(route.history_eligibility(self.checkout, None, self.m1, h1))
+
     def test_a_missing_baseline_is_fetched_once_by_sha_and_still_missing_is_whole(self):
         upstream = self.base / "upstream"
         self.git("clone", "-q", "--branch", "pr", str(self.checkout), str(upstream), cwd=self.base)
@@ -1869,6 +1978,15 @@ class ReviewRoundsTest(unittest.TestCase):
         approve = marker(101, self.h0, verdict="APPROVE", rulings=["102#B1"], created="2026-12-01T03:00:00Z")
         self.assertEqual(self.view([marker(102, self.h0), approve], h1)["scope"], "narrowed")
 
+    def test_a_docs_baseline_checks_the_literal_kind_of_the_marker_it_selects(self):
+        # Code review B1 of PR 552 round 2: a code marker that decides the docs round qualifies only from a dispatch
+        # routed for code; a docs-only dispatch never makes it a docs baseline.
+        h1 = self.amend()
+        for kinds, scope in ((["docs"], "whole:no-baseline"), (["code"], "narrowed"), (["code", "docs"], "narrowed")):
+            with self.subTest(kinds=kinds):
+                view = self.view([marker(101, self.h0)], h1, ledger=self.ledger(kinds=kinds), kind="docs")
+                self.assertEqual(view["scope"], scope)
+
     def test_a_retry_at_an_earlier_reviewed_head_keeps_its_round(self):
         # Code review B1 of PR 530: back at the first reviewed head after another, the head keeps round 1 and the later
         # head is no baseline for it; at the second head only the first can be.
@@ -1881,13 +1999,16 @@ class ReviewRoundsTest(unittest.TestCase):
         self.assertEqual((view["next"], view["scope"], view["baseline"]), (2, "narrowed", self.h0))
 
     def test_the_baseline_marker_on_a_creation_time_tie_is_the_one_the_merge_check_keeps(self):
-        # Code review B2 of PR 530: two approvals at one time; the merge check keeps the first, so only its tie counts.
+        # Code review B2 of PR 530: two approvals at one time, chosen as the merge check chooses. Since the owner
+        # decisions of 11/12/2026 the untied one is filtered out first, so either tie qualifies the baseline (this
+        # expectation flipped: the second approval's tie no longer leaves the round whole).
         h1 = self.amend()
         same = "2026-12-01T03:00:00Z"
         comments = [marker(101, self.h0, verdict="APPROVE", created=same),
                     marker(102, self.h0, verdict="APPROVE", created=same)]
-        self.assertEqual(self.view(comments, h1, ledger=self.ledger(comments=(102,)))["scope"], "whole:no-baseline")
+        self.assertEqual(self.view(comments, h1, ledger=self.ledger(comments=(102,)))["scope"], "narrowed")
         self.assertEqual(self.view(comments, h1, ledger=self.ledger(comments=(101,)))["scope"], "narrowed")
+        self.assertEqual(self.view(comments, h1, ledger=self.ledger(comments=(999,)))["scope"], "whole:no-baseline")
 
     def test_without_an_established_first_review_the_round_is_whole(self):
         h1 = self.amend()
@@ -1953,7 +2074,8 @@ class RoutingStopTest(unittest.TestCase):
                 mock.patch.object(route.review_pr, "writer_check", return_value=lambda who: True), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             code = route.main(["--base", HEAD, "--kind", kinds, "--pr", "7", "--repo", "owner/demo", *extra])
-        lines = out.getvalue().splitlines()
+        # The shared dispatch line (docs/specs/review-scope.md I6) follows the rows of a route; the callers compare the rows.
+        lines = [line for line in out.getvalue().splitlines() if not line.startswith("dispatch ")]
         # A stop or the round cap ends with exactly one advisory line naming the proportion check (advisor-goal-and-verify
         # I.5); a route prints none. The callers compare the rest unchanged.
         if code == 1:
@@ -2159,7 +2281,8 @@ class OwnerExceptionRouteTest(unittest.TestCase):
             code = route.main(["--base", HEAD, "--kind", kinds, "--pr", "7", "--repo", "owner/demo"])
         return code, out.getvalue().splitlines(), err.getvalue(), who.call_count
 
-    SAME = ["codex headless same-family-one-run-two-comments"] * 2
+    # One dispatch carries both reviews of the one family (docs/specs/review-scope.md I6).
+    SAME = ["codex headless same-family-one-run-two-comments"] * 2 + ["dispatch codex review-kind=code,security"]
 
     def test_no_exception_keeps_the_same_family_route_and_reads_no_login(self):
         self.assertEqual(self.run_route([]), (0, self.SAME, "", 0))
