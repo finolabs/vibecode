@@ -110,7 +110,7 @@ class SetupFeaturesTest(unittest.TestCase):
         self.host.parent.mkdir(parents=True)
         self.host.write_text("## Setup features\n- checks: declined\n\n")
         self.assertEqual(sf.declined(), ["verify"])
-        self.assertEqual(self.run_cli("decline", "quota", "--yes")[0], 0)
+        self.assertEqual(self.save("decline", "quota")[0], 0)
         saved = self.host.read_text()
         self.assertIn("- verify: declined", saved)
         self.assertNotIn("checks", saved)
