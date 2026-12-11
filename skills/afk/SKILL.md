@@ -7,7 +7,7 @@ argument-hint: "[start [hours]|stop]"
 
 # afk: start or stop an away mandate
 
-In a delegated run, do not run this skill; the coordinator does (enforcer: `afk.py` refuses in worker mode).
+The coordinator runs this skill; a delegated run leaves it to the coordinator (enforcer: `afk.py` refuses in worker mode).
 
 Dependency: `delegate`. <script> is <delegate folder>/scripts/afk.py; if it is absent, report the missing dependency and stop. It classifies requests, keeps the lease and the log, executes nothing and makes no network call. What `check` allows is [references/rules.md](references/rules.md), the output of `afk.py rules`; read it, never restate it.
 
@@ -38,6 +38,11 @@ Before any merge, load [references/merge-gate.md](references/merge-gate.md) and 
 
 ## Stop and return
 
-On the user's return or `/afk stop`, run `python3 -I <script> stop --all` and report it; plain `stop` is refused, so an agent never ends the lease for every session (script). List first every merge that used the same-family fallback, then parked work, decisions and delegated runs still waiting; record running delegates as orphaned and leave them to the user. List the decisions from your `log --kind decision` records, those with `--precedents 0` first, and ask the user to mark each `kept` or `reversed`; record each with `python3 -I <script> review --decision <id> kept|reversed` (script: the id must exist) and write each reversal back as a decision with the user's reason through `tidy` (advisory (agent judgment)).
+On the user's return or `/afk stop`:
+
+1. Run `python3 -I <script> stop --all` and report it; plain `stop` is refused, so an agent never ends the lease for every session (script).
+2. List first every merge that used the same-family fallback, then parked work, decisions and delegated runs still waiting. Record running delegates as orphaned and leave them to the user.
+3. List the decisions from your `log --kind decision` records, those with `--precedents 0` first, and ask the user to mark each `kept` or `reversed`. Record each with `python3 -I <script> review --decision <id> kept|reversed` (script: the id must exist).
+4. Write each reversal back as a decision with the user's reason through `tidy` (advisory (agent judgment)).
 
 No plugin-run loop, scheduler or notice hook ships; following this procedure is advisory (agent judgment), backed by the script, the merge gate and, on Claude Code, the away question gate, the afk stop hook and the afk permission hook.

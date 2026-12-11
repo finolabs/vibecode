@@ -72,7 +72,7 @@ A constraint the gate cannot prove is reported as **unverified**, never as kept.
 | `scripts/fields.js` | The ordered form fields with name, type, `inputmode`, `autocomplete`, label and required state |
 | `scripts/grid.js` | Painted boxes, spacing, line-heights, start-aligned text edges, icon frames and chart parts off the grid profile, each with its rule, severity and nearest grid value, plus the boxes and text edges the pixel analyser cross-checks |
 
-Two grid tools sit apart from the read-only snippets ([grid mode](references/grid.md)):
+Four grid tools sit apart from the read-only snippets ([grid mode](references/grid.md)):
 
 | Tool | What it does |
 | --- | --- |

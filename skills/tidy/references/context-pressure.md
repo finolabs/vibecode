@@ -1,6 +1,6 @@
 # Context pressure
 
-Loaded from `tidy` "Context pressure" when the compaction nudge fires, context passes about 60%, the host is about to compact, or work hands over to a fresh session or another writer.
+Loaded from `tidy` "Context pressure", which names when.
 
 The **host** compacts at its own threshold: a host setting, not this plugin. The skill adds what the host cannot know: which decisions and next action to write back before compaction. The **agent** performs that writeback; it is advisory, not automatically enforced.
 

@@ -117,6 +117,7 @@ class NotesSchemaTest(unittest.TestCase):
             '0.3.3/coordinator-threshold': ('setup', '/setup compaction', None),
             '0.3.3/per-model-threshold': ('setup', '/setup compaction', None),
             '0.4.0/settings-file': ('setup', '/setup convert', [state, 'settings-file']),
+            '0.4.0/deferred-tests': ('setup', '/setup release', None),
         }
         for ident, (kind, setup, check) in expected.items():
             with self.subTest(item=ident):
