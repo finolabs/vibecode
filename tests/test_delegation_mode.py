@@ -104,7 +104,8 @@ class DelegationModeTest(unittest.TestCase):
         self.config.unlink()
         self.config.parent.rmdir()
         self.config.parent.symlink_to(self.home, target_is_directory=True)
-        self.assertIn("unsafe path", self.mode_action("set", "--routing", "off", "--yes"))
+        # A symlinked data root is refused with the writer's bounded diagnostic (settings_writer.diagnostic).
+        self.assertIn("invalid data root", self.mode_action("set", "--routing", "off", "--yes"))
         self.assertFalse((self.home / "host.md").exists())
 
 

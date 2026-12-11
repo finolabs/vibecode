@@ -40,7 +40,7 @@ So resolve a changelog conflict by keeping both sides' entries as they are, and 
 
 ## Owner exceptions
 
-When `review_route.py` finds no independent reviewer with quota for a kind, ask the owner to wait until the earliest quota reset you can read or to grant an exception for this pull request; nothing else, and never an edit of the host config (advisory, agent judgment; [spec](../../../docs/specs/review-scope.md) part D).
+When `review_route.py` finds no independent reviewer with quota for a kind, ask the owner to wait until the earliest quota reset you can read or to grant an exception for this pull request; nothing else, and never an edit of the host config (advisory, agent judgment; the review-scope spec, docs/specs/review-scope.md in the repository part D).
 
 - **Grant.** One unedited comment whose first line is `<!-- fnl-exception kind=<kind> head=<sha> reviewer=<family> -->`, written by the account the user's own host CLI is logged into (`gh api user`). Another account, an organization admin included, grants nothing; when that login cannot be read, no exception counts. An exception may name the pull request's own author family (owner decision, 10/12/2026).
 - **Route and start.** `review_route.py --pr <n> --repo <owner/name>` routes that kind to the named family (`owner-exception-<comment id>`). Start the run with `ledger.py start --kind review --review-kind <kind> --exception <comment id> --pr <n> --repo <owner/name>`: the ledger checks the comment, the kind, the current head and the family, and records the comment id.

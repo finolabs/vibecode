@@ -81,7 +81,7 @@ jobs:
           launcher = Path("scripts/heavy_run.py")
           if not launcher.is_symlink() or launcher.resolve(strict=True) != Path("skills/delegate/scripts/heavy_run.py").resolve(strict=True):
               sys.exit("scripts/heavy_run.py must link to the delegate launcher")
-          groups = ['scripts/run_env.py', 'skills/delegate/scripts/run_env.py', 'skills/verify/scripts/run_env.py', 'skills/setup/scripts/run_env.py', 'skills/update/scripts/run_env.py', 'skills/handoff/scripts/run_env.py', 'skills/review-gate/scripts/run_env.py', 'skills/status/scripts/run_env.py', 'skills/tidy/scripts/run_env.py', 'skills/coding-router/scripts/run_env.py'],
+          groups = [['scripts/run_env.py', 'skills/delegate/scripts/run_env.py', 'skills/verify/scripts/run_env.py', 'skills/setup/scripts/run_env.py', 'skills/update/scripts/run_env.py', 'skills/handoff/scripts/run_env.py', 'skills/review-gate/scripts/run_env.py', 'skills/status/scripts/run_env.py', 'skills/tidy/scripts/run_env.py', 'skills/coding-router/scripts/run_env.py'],
                     ['scripts/checks_list.py', 'skills/setup/scripts/checks_list.py', 'skills/verify/scripts/checks_list.py', 'skills/review-gate/scripts/checks_list.py'],
                     ['skills/delegate/scripts/heavy_run.py', 'skills/verify/scripts/heavy_run.py'],
                     ['skills/delegate/scripts/test_summary.py', 'skills/review-gate/scripts/test_summary.py', 'skills/verify/scripts/test_summary.py'],

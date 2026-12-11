@@ -17,7 +17,6 @@ Ask as one question of its own, never bundled: "Let this plugin keep a private r
 Yes: Save local consent and the chosen 30, 90 or 365 day retention; create the local dashboard and private state records described above. Nothing leaves this computer.
 No: Leave recording off; ask later.
 Undo: Use FNL_METRICS=off to stop recording; status purge deletes saved records.
-
 Choices: "Yes, record it for 30 days", "Yes, record it for 90 days", "Yes, record it for 365 days" / "No, leave recording off". Claude Code records skill and agent use, first edits, commits, review comments, the router's depth, keep and judge receipts, merge-check outcomes, merges, heavy jobs and heavy-job gate denials. Codex records the same except skill and agent use and gate denials (the gate is Claude Code only), and the user must also trust the plugin's hooks once, with `/hooks`, or they stay off.
 Antigravity records the same events as Codex (merge-check, merge and heavy-job events come from the scripts, so they need no hook), but its hook is not part of the plugin, because a plugin hook's working folder is unverified. After a yes run `python3 -I <status folder>/scripts/refresh.py consent --retention <days>` to record it with its date, then `refresh.py run` once so the dashboard exists; `status` must be installed beside this skill, otherwise say so and skip. A declined or skipped step leaves everything off.
 

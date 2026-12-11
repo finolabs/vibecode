@@ -1493,7 +1493,9 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
             if stop_reason:
                 break
             if index:
-                stop_reason = batch_wait(config, wait, args.poll, stopped, end, out)
+                # A pause stops the wait too, so a batch never keeps admission through an unhealthy wait (final round B2).
+                stop_reason = batch_wait(config, wait, args.poll,
+                                         lambda: stopped() or ('a pause is active' if pause_active() else None), end, out)
                 if stop_reason:
                     break
                 if pause_active():
@@ -1578,10 +1580,13 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                 if report['complete']:
                     built[module] = report['failed_ids']
             else:
-                if dispatch is not None and not stop_message and complete and status != 0:
-                    # Only a module that did not pass is recorded: negative evidence that hides an earlier pass. A pass
-                    # in a batch is never reused, since its interpreter and its order against other runs of the
-                    # dispatch cannot be bound to the verifier's own launch (code round 3 B1, B2).
+                counts = test_counts(bytes(errors))
+                full_pass = status == 0 and counts is not None and counts[0] > 0 and counts[1] == counts[2] == 0
+                if dispatch is not None and not stop_message and complete and not full_pass:
+                    # Only a module that did not fully pass is recorded (a zero exit with a skip, no test or no readable
+                    # summary included): negative evidence that hides an earlier pass. A full pass in a batch is never
+                    # reused, since its interpreter and its order against other runs of the dispatch cannot be bound to
+                    # the verifier's own launch (code round 3 B1, B2; final round B1).
                     # The clean-state evidence is read at this module's boundary; the receipt is published after the
                     # lock is released, so a stalled receipt writer never holds admission (security round 2 B3).
                     try:

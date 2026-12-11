@@ -648,7 +648,9 @@ class SettingsTransactions(E2aRoot):
             return output.getvalue().split('Token: ')[1].splitlines()[0]
 
         token = preview()
-        self.host_path.write_bytes(self.host_path.read_bytes() + b'Additional prose.\n')
+        # The concurrent edit is personal prose; appended at the end it would fall inside `## Reviews`, which
+        # conversion then refuses as ambiguous.
+        self.host_path.write_bytes(self.host_path.read_bytes().replace(b'Keep this.\n', b'Keep this.\nAdditional prose.\n'))
         with self.assertRaisesRegex(ValueError, 'preview stale'):
             mode.canonical_change(self.root, changes, True, token)
         token = preview()

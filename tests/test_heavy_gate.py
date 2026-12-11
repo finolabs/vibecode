@@ -318,7 +318,7 @@ class SetupTest(unittest.TestCase):
         script = self.plugin / 'scripts' / setup.HOOK
         script.write_bytes((ROOT / 'scripts' / setup.HOOK).read_bytes())
         script.chmod(0o644)
-        for name in ('launch_hook.sh', 'data_root.py', 'artificial_load.py'):
+        for name in ('launch_hook.sh', 'data_root.py', 'artificial_load.py', 'settings.py', 'run_env.py', 'git_metadata.py'):
             (self.plugin / 'scripts' / name).write_bytes((ROOT / 'scripts' / name).read_bytes())
         (self.plugin / 'scripts/launch_hook.sh').chmod(0o755)
         patch = mock.patch.object(setup, '__file__', str(self.plugin / 'skills/setup/scripts/heavy_gate_setup.py'))
@@ -427,10 +427,14 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(self.apply(digest)[0], 0)
         handler = self.groups()[1]['hooks'][0]
         # The absolute Python used by the launcher must see only this synthetic account.
+        # The machine-settings reader (settings.load) also asks for consent and the data root folder.
         (self.plugin / 'scripts/data_root.py').write_text(
-            'from pathlib import Path\ndef read_data(name):\n'
+            f'from pathlib import Path\nHOST = Path({str(self.host)!r})\n'
+            'def consent_root():\n    return None\n'
+            'def data_root():\n    return HOST.parent, "default"\n'
+            'def read_data(name, limit=None):\n'
             '    assert name == "host.md"\n'
-            f'    return Path({str(self.host)!r}).read_bytes()\n')
+            '    return HOST.read_bytes()\n')
         for tool, command, expected in [('Bash', 'docker compose up', setup_hook_message()),
                                         ('Monitor', 'docker compose up', b''), ('Bash', 'ls', b'')]:
             with self.subTest(tool=tool, command=command):

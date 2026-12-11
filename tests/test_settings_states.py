@@ -138,7 +138,7 @@ class SettingsStatesE2a(E2aRoot):
             read.assert_not_called()
 
     def test_legacy_heavy_readers_ignore_embedded_prose(self):
-        spec = importlib.util.spec_from_file_location("e2a_host_limits", REPO / "skills/checks/scripts/host_limits.py")
+        spec = importlib.util.spec_from_file_location("e2a_host_limits", REPO / "skills/verify/scripts/host_limits.py")
         limits = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(limits)
         from heavy_gate_hook import gate_on

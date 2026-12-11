@@ -30,10 +30,14 @@ CLI = ('import importlib.util, sys\nfrom pathlib import Path\n'
        'spec = importlib.util.spec_from_file_location("verify_cli", sys.argv[1])\n'
        'module = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(module)\n'
        'module.HEAVY = Path(%r)\nsys.argv = sys.argv[1:]\nsys.exit(module.main())\n')
-# A brief test that logs its label and whether the heavy-job lock was held for it while it ran.
+# A brief test that logs its label and whether the heavy-job lock was held for it while it ran: exclusively, or, for
+# a light command since the light slots (4ad7f5e4), shared through a light slot that records the label.
 HELD = ('import os, sys\nsys.path.insert(0, %r)\nimport heavy_run\nfd = heavy_run.open_lock()\n'
         'who = heavy_run.read_record(fd)\nos.close(fd)\n'
         'held = heavy_run.lock_state() == "held" and bool(who) and who["label"] == sys.argv[2]\n'
+        'slots = [heavy_run.holder(heavy_run.SLOT_NAME %% i) for i in range(1, heavy_run.SLOT_MAX + 1)\n'
+        '         if heavy_run.slot_held(i)]\n'
+        'held = held or any(who and who["label"] == sys.argv[2] for who in slots)\n'
         'open(sys.argv[1], "a").write("%%s %%s\\n" %% (sys.argv[2], held))\n')
 
 
@@ -116,9 +120,9 @@ class VerificationTest(unittest.TestCase):
         if writer:
             path = self.home / '.finolabs/vibecode/state/test-receipts' / (dispatch + '.json')
             path.write_text(path.read_text().replace('"heavy_run"', json.dumps(writer)))
-        self.ledger({'event': 'start', 'id': self.dispatch, 'agent': 'codex'})
+        self.ledger_records({'event': 'start', 'id': self.dispatch, 'agent': 'codex'})
 
-    def ledger(self, *records):
+    def ledger_records(self, *records):
         path = self.home / '.finolabs/vibecode/ledger.jsonl'
         path.write_text(''.join(json.dumps(r) + '\n' for r in records))
         path.chmod(0o600)
@@ -162,8 +166,8 @@ class VerificationTest(unittest.TestCase):
             ('later failed run', lambda: self.heavy_receipt({}, {'exit': 1, 'failed': 1})),
             ('missing module', lambda: self.heavy_receipt({'modules': ['tests.test_b']})),
             ('wrong dispatch', lambda: self.heavy_receipt({}, dispatch=other)),
-            ('no open start', lambda: (self.heavy_receipt({}), self.ledger(start, {'event': 'finish', 'id': self.dispatch}))),
-            ('no start', lambda: (self.heavy_receipt({}), self.ledger({'event': 'start', 'id': other}))),
+            ('no open start', lambda: (self.heavy_receipt({}), self.ledger_records(start, {'event': 'finish', 'id': self.dispatch}))),
+            ('no start', lambda: (self.heavy_receipt({}), self.ledger_records({'event': 'start', 'id': other}))),
             ('other writer', lambda: self.heavy_receipt({}, writer='verify_claim')),
             ('unreadable command', lambda: (self.heavy_receipt({}), self.brief.update(
                 tests=[['python3', '-m', 'unittest', '-v', 'tests.test_a']]))),
@@ -172,6 +176,9 @@ class VerificationTest(unittest.TestCase):
             ('some skipped', lambda: self.heavy_receipt({'passed': 2, 'skipped': 1})),
             ('no test ran', lambda: self.heavy_receipt({'passed': 0})),
             ('later unparsed run', lambda: self.heavy_receipt({}, {'exit': 1, 'passed': 0, 'failed': 1})),
+            # Final round B1 of pull request 551: a later zero-exit run that skipped or ran nothing hides a pass.
+            ('later zero-exit skip', lambda: self.heavy_receipt({}, {'passed': 2, 'skipped': 1})),
+            ('later zero-exit empty run', lambda: self.heavy_receipt({}, {'passed': 0})),
             ('other checkout', lambda: self.heavy_receipt({'checkout_id': 'f' * 64})),
             # Review round 2 of pull request 535: only an invocation at the top level with the base environment.
             ('nested folder', lambda: self.heavy_receipt({'at_top': False})),
