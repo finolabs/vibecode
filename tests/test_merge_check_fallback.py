@@ -125,9 +125,14 @@ class SameFamilyFallbackTest(unittest.TestCase):
         self.assertTrue(ok, lines)
         shared = {key: (model, "r1") for key, (model, _) in own.items()}
         cases = {"one dispatch for both models": (shared, "share one dispatch"),
-                 "another model's dispatch": ({**own, (ids[2], "claude"): ("opus-5", "r2")}, "another model"),
-                 "an unrecorded marker": ({k: v for k, v in own.items() if k[0] != ids[3]}, "no accepted claude"),
-                 "a dispatch with no model": ({**own, (ids[2], "claude"): (None, "r2")}, "names no model")}
+                 # A marker its own dispatch does not back is refused before the two-model check (one eligibility
+                 # filter, docs/specs/review-rounds.md), so only one model remains.
+                 "another model's dispatch": ({**own, (ids[2], "claude"): ("opus-5", "r2")},
+                                              "needs approvals from two models"),
+                 "an unrecorded marker": ({k: v for k, v in own.items() if k[0] != ids[3]},
+                                          "needs approvals from two models"),
+                 "a dispatch with no model": ({**own, (ids[2], "claude"): (None, "r2")},
+                                              "needs approvals from two models")}
         for case, (reviews, text) in cases.items():
             with self.subTest(case=case):
                 ok, lines = run(reviews)
@@ -398,6 +403,25 @@ class SameFamilyFallbackTest(unittest.TestCase):
                 ok, lines = self.evaluate(families=families)
                 self.assertFalse(ok)
                 self.assertTrue(any("no accepted claude review dispatch at this head" in line for line in lines), lines)
+
+    def test_a_recorded_fallback_rework_is_retired_by_an_approve_that_rules_on_it(self):
+        # Code review B1 of PR 552 round 6: the history walk is the mode-independent filter `post_review.py` applies,
+        # so the fixing APPROVE that rules on the fallback REWORK's id counts and one that omits it does not.
+        rework = comment(marker("code", "REWORK") + "\n" + self.LINE + "\n<!-- fnl-review-blocking 1 -->\n\n"
+                         "### Blocking findings\n- B1: synthetic finding\n", at="2026-11-02T01:00:00Z")
+        cid = mc.comment_id(rework)
+
+        def data(rulings):
+            approve = marker("code", "APPROVE") + "\n" + self.LINE + "\n"
+            if rulings:
+                approve += "\n### Earlier findings\n" + "".join(rulings) + "\n"
+            return pr(comments=[rework, comment(approve, at="2026-11-02T02:00:00Z"),
+                                comment(marker("security", "APPROVE") + "\n" + self.LINE)],
+                      body="Summary\n<!-- fnl-router depth=NORMAL trigger=none -->\n")
+        ok, lines = self.evaluate(data([f"- {cid}#B1: fixed; High; blocking; checked at the head"]))
+        self.assertTrue(ok, lines)
+        ok, lines = self.evaluate(data([]))
+        self.assertFalse(ok, lines)
 
     def test_docs_and_ui_evidence_follows_the_effective_route(self):
         # Round-2 review of PR 418: a docs or ui review whose role owner cannot take it routes as a code review, so

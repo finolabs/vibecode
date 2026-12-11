@@ -54,11 +54,13 @@ if args[:2] == ["pr", "view"]:
     print(json.dumps(dict(headRefOid=head, comments=comments)))
 elif args[:2] == ["pr", "comment"]:
     assert args[-2:] == ["--body-file", "-"]
-    comments.append(dict(body=sys.stdin.read(), author=dict(login="sample-reviewer"), includesCreatedEdit=False))
+    who = (root / "login").read_text() if (root / "login").exists() else "sample-reviewer"
+    link = f"https://github.com/sample-owner/sample-repository/pull/31#issuecomment-{1000 + len(comments)}"
+    comments.append(dict(body=sys.stdin.read(), author=dict(login=who), includesCreatedEdit=False, url=link))
     comments_path.write_text(json.dumps(comments))
     if (root / "move-head").exists():
         (root / "head").write_text("f" * 40)
-    print("https://github.com/sample-owner/sample-repository/pull/31#issuecomment-1")
+    print(link)
 elif args[0] == "api" and len(args) == 4 and args[2:] == ["--jq", ".permission"]:
     parts = args[1].split("/")
     assert parts[:4] == ["repos", "sample-owner", "sample-repository", "collaborators"] and parts[5:] == ["permission"]
@@ -78,6 +80,7 @@ else:
 ''')
         self.fake.chmod(0o700)
         (self.base / "head").write_text(HEAD)
+        (self.base / "login").write_text("sample-reviewer")  # the host CLI's posting login
         patch = mock.patch.dict(os.environ, {"PATH": str(self.bin), "FAKE_GH_STATE": str(self.base),
                                            "GH_REPO": "malicious.example/other/repo", "GH_HOST": "malicious.example",
                                            "GH_TOKEN": "synthetic-gh-token", "GITHUB_TOKEN": "synthetic-github-token"})
@@ -99,6 +102,10 @@ else:
         self.addCleanup(patch.stop)
         self.body = post.create_run_folder()
         self.body.write_text(BODY)
+        # The merge check's tie (`review_route.history_eligibility`) admits every report unless a test says otherwise.
+        patch = mock.patch.object(post, "history_eligibility", return_value=lambda report, kind, head: True)
+        self.eligibility = patch.start()
+        self.addCleanup(patch.stop)
 
     def remote(self, remote):
         (self.checkout / ".git/config").write_text('[remote "origin"]\n\turl = ' + remote + '\n')
@@ -129,9 +136,10 @@ else:
     def test_fixed_argv_post_and_view_with_verified_stdin(self):
         post.post(31, self.body, self.checkout)
         self.assertEqual(self.calls(), [
-            ["pr", "view", "31", "--repo", "github.com/sample-owner/sample-repository", "--json", "headRefOid,comments"],
+            ["pr", "view", "31", "--repo", "github.com/sample-owner/sample-repository", "--json", "headRefOid,baseRefOid,comments"],
+            ["api", "user", "--jq", ".login"],  # the posting login, the provenance of each verified comment
             ["pr", "comment", "31", "--repo", "github.com/sample-owner/sample-repository", "--body-file", "-"],
-            ["pr", "view", "31", "--repo", "github.com/sample-owner/sample-repository", "--json", "headRefOid,comments"]])
+            ["pr", "view", "31", "--repo", "github.com/sample-owner/sample-repository", "--json", "headRefOid,baseRefOid,comments"]])
         comments = json.loads((self.base / "comments.json").read_text())
         self.assertEqual(comments[0]["body"], BODY)
         self.assertTrue(post.posting_verified(comments, "sample-reviewer", MARKER))
@@ -141,7 +149,8 @@ else:
             return self.main(argv)
 
     def run_folders(self):
-        return sorted(p.name for p in (dr.consent_root() / post.ROOT).iterdir())
+        # Run folders only: the shared posting locks live beside them (`post.LOCKS`).
+        return sorted(p.name for p in (dr.consent_root() / post.ROOT).iterdir() if post.RUN.fullmatch(p.name))
 
     def test_body_on_stdin_posts_through_a_private_run_without_a_file_outside_the_workspace(self):
         """Antigravity cannot write outside its workspace, so the body may come on stdin (owner, 28/11/2026)."""
@@ -434,8 +443,49 @@ else:
                 self.refused(wrong)
         self.body.write_text(body("900#B1", "900#B2"))
         self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
-        self.assertTrue(all(c[0] != "api" or c[1].endswith(("/sample-writer/permission", "/stranger/permission"))
+        self.assertTrue(all(c[0] != "api" or c[1] == "user"
+                            or c[1].endswith(("/sample-writer/permission", "/stranger/permission"))
                             for c in self.calls()))
+
+    def test_the_open_ids_are_the_merge_checks_and_unknown_ties_refuse(self):
+        # Owner decision, 11/12/2026: a REWORK the merge check's tie refuses opens no id a reviewer must rule on.
+        old = "f" * 40
+        self.earlier(f"<!-- fnl-review kind=code head={old} verdict=REWORK -->\nReviewer: claude\n"
+                     "<!-- fnl-review-blocking 1 -->\n### Blocking findings\n- B1: a\n")
+        ruled = BODY + "### Earlier findings\n- 900#B1: fixed; High; blocking; seen\n"
+        self.eligibility.return_value = lambda report, kind, head: report["cid"] != 900
+        self.assertIn("not exactly the open earlier ids", self.refused(ruled))
+        self.assertEqual(self.eligibility.call_args[0][1:], (None, HEAD))  # the view's base, absent here
+        # Without the tie, an earlier REWORK of the kind could open other ids than the merge check's: refused.
+        self.eligibility.return_value = None
+        for body in (BODY, ruled):
+            with self.subTest(body=body):
+                self.assertIn("cannot be read", self.refused(body))
+        security = MARKER.replace("kind=code", "kind=security")
+        self.body.write_text(security + "\nNo findings.\n")  # no earlier REWORK of this kind: nothing to tell apart
+        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
+
+    def test_a_recorded_same_family_fallback_rework_opens_ids_an_approve_must_rule_on(self):
+        # Code review B1 of PR 552 round 6: the history walk is one mode-independent filter (owner decision,
+        # 11/12/2026), so a fallback REWORK its own accepted dispatch recorded opens its ids here as it does in
+        # `merge_check --independent --fallback-family`.
+        import review_route
+        old = "f" * 40
+        line = "Reviewer: claude (same family as the author; no other family reachable)"
+        self.earlier(f"<!-- fnl-review kind=code head={old} verdict=REWORK -->\n{line}\n"
+                     "<!-- fnl-review-blocking 1 -->\n### Blocking findings\n- B1: a\n")
+        ledger = "\n".join(json.dumps(row) for row in (
+            {"event": "start", "ts": "2026-12-01T00:00:00+00:00", "id": "r1", "kind": "review", "agent": "claude",
+             "model": "claude-opus-5-5"},
+            {"event": "finish", "ts": "2026-12-01T00:30:00+00:00", "id": "r1", "outcome": "accepted",
+             "reviewed_head": old, "review_posted": True, "review_comments": [900],
+             "actual_model": "claude-opus-5-5"}))
+        self.eligibility.return_value = None
+        self.eligibility.side_effect = lambda checkout, base, head: review_route.history_eligibility(
+            checkout, ledger, base, head)
+        self.assertIn("not exactly the open earlier ids", self.refused(BODY))
+        self.body.write_text(BODY + "### Earlier findings\n- 900#B1: fixed; High; blocking; seen\n")
+        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
 
     def test_an_unreconciled_legacy_report_refuses_every_report(self):
         self.earlier(f"<!-- fnl-review kind=code head={HEAD} verdict=REWORK -->\nold free-form report\n")
@@ -496,6 +546,267 @@ else:
     def test_edited_comment_does_not_verify_posting(self):
         comment = dict(body=BODY, author=dict(login="sample-reviewer"), includesCreatedEdit=True)
         self.assertFalse(post.posting_verified([comment], "sample-reviewer", MARKER))
+
+    # One pass, several kinds (docs/specs/review-scope.md I6).
+    def several(self, *kinds, head=HEAD, between="No findings.\n"):
+        return "".join(MARKER.replace("kind=code", "kind=" + kind).replace(HEAD, head) + "\n" + between
+                       for kind in kinds)
+
+    def test_one_report_posts_one_comment_per_kind_each_with_its_marker(self):
+        self.body.write_text(self.several("code", "security", "docs", between="Reviewer: codex\nNo findings.\n\n\n"))
+        post.post(31, self.body, self.checkout)
+        comments = json.loads((self.base / "comments.json").read_text())
+        self.assertEqual([c["body"].split("\n", 1)[0] for c in comments],
+                         [MARKER.replace("kind=code", "kind=" + kind) for kind in ("code", "security", "docs")])
+        # Each comment keeps its own text with one trailing newline; the last keeps the report's end byte for byte.
+        self.assertEqual(comments[0]["body"], MARKER + "\nReviewer: codex\nNo findings.\n")
+        self.assertTrue(comments[2]["body"].endswith("No findings.\n\n\n"))
+        self.assertEqual([call[:2] for call in self.calls()],
+                         [["pr", "view"], ["api", "user"]] + [["pr", "comment"], ["pr", "view"]] * 3)
+        self.assertFalse(self.body.parent.exists())
+
+    def test_a_single_kind_report_posts_byte_for_byte(self):
+        self.assertEqual(post.split_report(BODY + "\n\n"), [BODY + "\n\n"])
+
+    def test_a_several_kind_report_is_refused_before_gh_when_malformed(self):
+        for body in (self.several("code", "code"), self.several("code", "ui"),
+                     self.several("code") + self.several("security", head="f" * 40)):
+            with self.subTest(body=body):
+                self.body.write_text(body)
+                with self.assertRaises(ValueError):
+                    post.post(31, self.body, self.checkout)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_several_kind_relay_is_refused(self):
+        self.body.write_text(self.several("code", "security", between="Relayed by claude\nNo findings.\n"))
+        options = ["--relay-reviewer", "codex", "--relayed-by", "claude", "--relay-authority", "standing-code"]
+        self.assertEqual(self.main(["31", "--body-file", str(self.body), *options])[0], 2)
+        self.assertEqual(self.calls(), [])
+
+    def test_every_section_is_checked_before_the_first_post(self):
+        rework = MARKER.replace("kind=code", "kind=security").replace("APPROVE", "REWORK") + "\nNo count line.\n"
+        self.body.write_text(self.several("code") + rework)
+        code, _, error = self.main(["31", "--body-file", str(self.body)])
+        self.assertEqual(code, 2)
+        self.assertIn("refused", error)
+        self.assertFalse((self.base / "comments.json").exists())
+
+    def flaky(self, fail):
+        """Patch gh_call so `fail(args, calls, real)` may raise for a call; returns the patch."""
+        calls, real = [], post.gh_call
+
+        def call(executable, args, body=None, not_found=None):
+            calls.append(args[:2])
+            return fail(args, calls, lambda: real(executable, args, body, not_found))
+        return mock.patch.object(post, "gh_call", side_effect=call)
+
+    def posted_kinds(self):
+        path = self.base / "comments.json"
+        return [c["body"].split(" ", 3)[2] for c in json.loads(path.read_text())] if path.exists() else []
+
+    def test_a_failure_before_a_write_reports_it_and_a_rerun_posts_only_the_rest(self):
+        # Code review B2 of PR 552: a rerun never posts a verified section twice.
+        self.body.write_text(self.several("code", "security"))
+
+        def fail(args, calls, run):
+            if args[:2] == ["pr", "comment"] and calls.count(["pr", "comment"]) == 2:
+                raise post.CannotPost("no-network")
+            return run()
+        with self.flaky(fail):
+            code, output, _ = self.main(["31", "--body-file", str(self.body)])
+        self.assertEqual((code, output), (1, "posted code (comment 1000); not posted security; rerun the same "
+                                             "command: comments already posted are skipped\n"
+                                             "cannot-post: no-network\n"))
+        self.assertTrue(self.body.exists())
+        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
+        self.assertEqual(self.posted_kinds(), ["kind=code", "kind=security"])
+        self.assertFalse(self.body.parent.exists())
+
+    def test_a_write_github_accepted_is_reconciled_by_one_read(self):
+        self.body.write_text(self.several("code", "security"))
+
+        def fail(args, calls, run):
+            answer = run()
+            if args[:2] == ["pr", "comment"] and calls.count(["pr", "comment"]) == 2:
+                raise post.CannotPost("no-network")  # the write landed; its answer was lost
+            return answer
+        with self.flaky(fail):
+            self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
+        self.assertEqual(self.posted_kinds(), ["kind=code", "kind=security"])
+
+    def test_a_write_github_accepted_but_not_verified_is_found_on_rerun(self):
+        self.body.write_text(self.several("code", "security"))
+
+        def fail(args, calls, run):
+            answer = run()
+            if calls.count(["pr", "comment"]) == 2:
+                raise post.CannotPost("no-network")  # the write landed; its answer and the next read were lost
+            return answer
+        with self.flaky(fail):
+            code, output, _ = self.main(["31", "--body-file", str(self.body)])
+        self.assertEqual((code, output), (1, "posted code (comment 1000); security sent but not verified; rerun "
+                                             "the same command: comments already posted are skipped\n"
+                                             "cannot-post: no-network\n"))
+        before = len(self.calls())
+        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
+        self.assertNotIn(["pr", "comment"], [call[:2] for call in self.calls()[before:]])
+        self.assertEqual(self.posted_kinds(), ["kind=code", "kind=security"])
+
+    def test_a_later_section_is_checked_again_against_the_refreshed_history(self):
+        # A security REWORK that appears while the code comment posts leaves the security APPROVE without rulings.
+        self.body.write_text(self.several("code", "security"))
+        rework = (MARKER.replace("kind=code", "kind=security").replace("APPROVE", "REWORK") + "\nReviewer: codex\n"
+                  "<!-- fnl-review-blocking 1 -->\n### Blocking findings\n- B1: a finding\n")
+
+        def fail(args, calls, run):
+            answer = run()
+            if args[:2] == ["pr", "comment"]:
+                self.earlier(rework, cid=901)
+            return answer
+        with self.flaky(fail):
+            code, output, error = self.main(["31", "--body-file", str(self.body)])
+        self.assertEqual(code, 2)
+        self.assertEqual(output, "posted code (comment 1000); not posted security; rerun the same command: "
+                                 "comments already posted are skipped\n")
+        self.assertIn("refused", error)
+        self.assertEqual(self.posted_kinds(), ["kind=code", "kind=security"])  # the second is the earlier REWORK
+        self.assertEqual(len([c for c in self.calls() if c[:2] == ["pr", "comment"]]), 1)
+
+    def test_a_later_section_another_attempt_posted_meanwhile_is_not_sent_again(self):
+        # Code review B2 / security review B2 of PR 552 round 2: each section is reconciled with the latest read.
+        self.body.write_text(self.several("code", "security"))
+        security = post.split_report(self.body.read_text())[1]
+
+        def fail(args, calls, run):
+            answer = run()
+            if args[:2] == ["pr", "comment"] and calls.count(["pr", "comment"]) == 1:
+                path = self.base / "comments.json"
+                comments = json.loads(path.read_text())
+                comments.append(dict(body=security, author=dict(login="sample-reviewer"), includesCreatedEdit=False,
+                                     url="https://github.com/sample-owner/sample-repository/pull/31#issuecomment-77"))
+                path.write_text(json.dumps(comments))
+            return answer
+        with self.flaky(fail):
+            self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
+        self.assertEqual(len([c for c in self.calls() if c[:2] == ["pr", "comment"]]), 1)
+
+    def test_a_matching_body_from_another_account_never_stands_in_for_a_post(self):
+        # Security review B1 of PR 552: provenance is the posting login and a comment id.
+        self.earlier(BODY, who="sample-writer", cid=901)
+        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
+        self.assertEqual(len([c for c in self.calls() if c[:2] == ["pr", "comment"]]), 1)
+        # Without the host CLI's login nothing is posted and the draft stays.
+        (self.base / "login").unlink()
+        self.body = post.create_run_folder()
+        self.body.write_text(BODY)
+        before = len([c for c in self.calls() if c[:2] == ["pr", "comment"]])
+        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (1, "cannot-post: no-auth\n"))
+        self.assertEqual(len([c for c in self.calls() if c[:2] == ["pr", "comment"]]), before)
+        self.assertTrue(self.body.exists())
+
+    def test_a_second_run_of_the_same_draft_is_refused_while_one_holds_it(self):
+        import fcntl
+        fd = os.open(self.body, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            with self.assertRaises(post.Refused):
+                post.post(31, self.body, self.checkout)
+        finally:
+            os.close(fd)
+        self.assertEqual(self.calls(), [])
+
+    def test_two_runs_of_one_report_through_separate_staging_never_both_post(self):
+        # Code review B2 of PR 552 round 4: two `--body-brief` (or `--body-stdin`) runs of the same report each stage
+        # their own private draft, so the draft lock cannot pair them; one lock per target and report identity does.
+        report = self.several("code", "docs", between="Reviewer: codex\nNo findings.\n")
+        brief = self.checkout / ".finolabs/briefs"
+        brief.mkdir(parents=True)
+        (brief / "report.md").write_text(report)
+        (brief / "report.md").chmod(0o600)
+        second = []
+
+        def interleave(args, calls, run):
+            # The first run has just read the comments; the second enters through its own staging copy before the
+            # first writes. Without the shared lock both would post every section.
+            answer = run()
+            if args[:2] == ["pr", "view"] and not second:
+                second.append(None)
+                second[0] = self.stdin_main(["31", "--body-stdin"], report.encode())
+            return answer
+        with self.flaky(interleave):
+            code, output, _ = self.main(["31", "--body-brief", "report.md"])
+        self.assertEqual((code, output), (0, "posted\n"))
+        self.assertEqual(second[0][0], 2)
+        self.assertIn("another run is posting this report", second[0][2])
+        self.assertEqual(self.posted_kinds(), ["kind=code", "kind=docs"])
+        # A later run of the same report finds both comments and posts nothing more.
+        self.assertEqual(self.stdin_main(["31", "--body-stdin"], report.encode())[:2], (0, "posted\n"))
+        self.assertEqual(self.posted_kinds(), ["kind=code", "kind=docs"])
+
+    def test_an_owner_exception_never_rides_in_a_batch(self):
+        # Code review B3 of PR 552: refused before any gh call, with or without a dispatch id.
+        self.body.write_text(self.several("code") + self.several("security", between="Reviewer: codex exception=950\n"))
+        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[0], 2)
+        self.assertEqual(self.calls(), [])
+
+    def test_an_exception_dispatch_posts_one_marker_naming_its_exception(self):
+        body = MARKER + "\nReviewer: codex model=gpt-6.2-sol exception=950\n"
+        for start, text in (({"review_kinds": ["code"], "exception": 950}, MARKER + "\nReviewer: codex\n"),
+                            ({"review_kinds": ["code"], "exception": 950}, body.replace("950", "951")),
+                            ({"review_kinds": ["code"]}, body)):
+            with self.subTest(start=start, text=text.splitlines()[1]):
+                self.ledger(start)
+                self.body.write_text(text)
+                with self.assertRaises(post.Refused):
+                    post.post(31, self.body, self.checkout, dispatch="d20261211-010203-abcd")
+        self.assertEqual(self.calls(), [])
+
+    def ledger(self, start):
+        dr.write_data("ledger.jsonl", (json.dumps({"event": "start", "id": "d20261211-010203-abcd", "kind": "review",
+                                                   **start}) + "\n").encode())
+
+    def test_a_marker_posts_only_for_a_kind_its_dispatch_was_routed_for(self):
+        self.body.write_text(self.several("code", "security"))
+        for start, refused in (({"review_kinds": ["code"]}, True),
+                               ({"pick_query": {"review_kind": "code"}}, True),
+                               ({"review_kinds": ["code", "security"]}, False),
+                               ({"pick_query": {"review_kind": "both"}}, False),
+                               ({}, False)):  # a dispatch from before routed kinds were recorded
+            with self.subTest(start=start):
+                self.ledger(start)
+                (self.base / "comments.json").unlink(missing_ok=True)
+                body = post.create_run_folder()
+                body.write_text(self.several("code", "security"))
+                if refused:
+                    with self.assertRaises(post.Refused):
+                        post.post(31, body, self.checkout, dispatch="d20261211-010203-abcd")
+                    self.assertFalse((self.base / "comments.json").exists())
+                else:
+                    post.post(31, body, self.checkout, dispatch="d20261211-010203-abcd")
+        # The literal kind decides (code review B1 of PR 552): a dispatch routed for code posts no docs marker, and a
+        # present but malformed kind list refuses every marker.
+        for start in ({"review_kinds": ["code"]}, {"review_kinds": None}, {"review_kinds": []}):
+            with self.subTest(start=start):
+                self.ledger(start)
+                body = post.create_run_folder()
+                body.write_text(self.several("docs"))
+                with self.assertRaises(post.Refused):
+                    post.post(31, body, self.checkout, dispatch="d20261211-010203-abcd")
+        # An unknown dispatch, or one that is not a review, is refused input.
+        for dispatch in ("d20261211-010203-ffff",):
+            with self.assertRaises(ValueError):
+                post.post(31, self.body, self.checkout, dispatch=dispatch)
+
+    def test_the_dispatch_option_names_a_well_formed_id(self):
+        with mock.patch.dict(os.environ, {"FNL_RUN_ROLE": ""}):
+            for value in ("x", "d2026-01-01"):
+                with self.subTest(value=value):
+                    self.assertEqual(self.main(["31", "--body-file", str(self.body), "--dispatch", value])[0], 2)
+            self.ledger({"review_kinds": ["security"]})
+            code, _, error = self.main(["31", "--body-file", str(self.body), "--dispatch", "d20261211-010203-abcd"])
+        self.assertEqual(code, 2)
+        self.assertIn("not routed for code", error)
+        self.assertEqual(self.calls(), [])
 
     def test_successful_post_removes_private_draft(self):
         post.post(31, self.body, self.checkout)

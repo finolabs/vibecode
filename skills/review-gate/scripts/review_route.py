@@ -50,6 +50,7 @@ import git_metadata as metadata
 FORMS = {"claude": "agent", "codex": "headless", "antigravity": "headless", "zcode": "headless"}
 ORDER = tuple(f for f in config.FAMILIES if f in FORMS)
 KINDS = ("code", "security", "docs", "ui")
+SHARED_KINDS = review_pr.SHARED_KINDS
 OID = re.compile(r"[0-9a-f]{40}")
 MAX_OBJECT = 16 * 1024 * 1024
 # Cumulative work of every object lookup in one process (the bind and independence paths walk up to 10,000 commits):
@@ -738,6 +739,15 @@ def dispatch_exception(dispatch, ledger_text=None):
     return None
 
 
+def dispatch_kinds(dispatch, ledger_text=None):
+    """The review kinds a review dispatch was routed for (`review_pr.routed_kinds` of its start record): None for a
+    dispatch that recorded none, an empty set when its start is missing or malformed (docs/specs/review-scope.md I6)."""
+    for record in ledger_records(ledger_text):
+        if record.get("event") == "start" and record.get("id") == dispatch:
+            return review_pr.routed_kinds(record)
+    return frozenset()
+
+
 def posted_reviewers(head, ledger_text=None):
     """Families with a posted, accepted review dispatch at `head`: the posting record `merge_check.py --independent`
     pairs with a marker's `Reviewer: <family>` line (routing-resolver.md decision 9).
@@ -966,6 +976,16 @@ class UnassignedReview(ValueError):
     """The effective review role has no approved assignment."""
 
 
+COUNT_WORDS = {2: "two", 3: "three"}
+# Which kind's run carries a shared dispatch: security first, as when only code and security combined.
+LEAD_ORDER = ("security", "code", "docs")
+
+
+def lead_kind(kinds):
+    """The kind whose route a dispatch carrying `kinds` runs and is recorded against (`ledger.py start`)."""
+    return next(kind for kind in LEAD_ORDER + tuple(kinds) if kind in kinds)
+
+
 class ReviewAssignment:
     """One kind's route: the family, its reason, the run it names and, for a level-bound independent review, the
     resolver cell it took, whose selected level may be a nearest approved level (review-merge-throughput.md B)."""
@@ -975,10 +995,16 @@ class ReviewAssignment:
         self.family, self.reason, self.run = family, reason, run
         self.selected = cell.selected if cell else level
         self.borrowed = self.selected != level
-        self.combined = False
+        # The kinds one dispatch of this family carries, this one included, when it carries more than one
+        # (docs/specs/review-scope.md I6); empty for a dispatch of its own.
+        self.group = ()
+
+    @property
+    def combined(self):
+        return len(self.group) > 1
 
     def row(self, details=False):
-        reason = self.reason + ("-one-run-two-comments" if self.combined else "")
+        reason = self.reason + (f"-one-run-{COUNT_WORDS[len(self.group)]}-comments" if self.combined else "")
         row = (self.family, FORMS[self.family], reason)
         if self.run and (details or self.borrowed or self.reason == "assigned-higher-model"):
             row += (self.run.agent, self.run.model, f"effort={self.run.effort}")
@@ -1185,28 +1211,54 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
         if answer is not None:
             answer.setdefault("effective", {})[kind] = route_kind
 
-    if {"code", "security"} <= assignments.keys():
-        code, security = assignments["code"], assignments["security"]
-        if code.family == security.family and not any(
-                a.reason.startswith("owner-exception") for a in (code, security)):
-            if code.borrowed or security.borrowed:
-                # There is one selected level and one executable tuple on a borrowed dispatch.
-                combined = (code.selected == security.selected and one_run(code.run, security.run)
-                            and (code.run.model, code.run.effort) == (security.run.model, security.run.effort))
-            else:
-                # Without a level one run must do at every level, because a pin may hold at some of them only.
-                combined = all(one_run(seat("code", at, code.family), seat("security", at, code.family))
-                               for at in ([level] if level else range(1, 6)))
-            if combined:
-                code.combined = security.combined = True
-                # A higher-model review counts only for the model it names; the security choice runs both reviews.
-                code.run = security.run
+    def joins(lead, other):
+        """Whether one run can carry both reviews (`one_run`)."""
+        if lead.borrowed or other.borrowed:
+            # There is one selected level and one executable tuple on a borrowed dispatch.
+            return (lead.selected == other.selected and lead.run is not None and other.run is not None
+                    and one_run(lead.run, other.run)
+                    and (lead.run.model, lead.run.effort) == (other.run.model, other.run.effort))
+        # Without a level one run must do at every level, because a pin may hold at some of them only.
+        return all(one_run(seat(lead.effective, at, lead.family), seat(other.effective, at, other.family))
+                   for at in ([level] if level else range(1, 6)))
+
+    # One pass, several kinds (docs/specs/review-scope.md I6): the code, security and docs reviews one family takes
+    # share one dispatch when one run can carry them; ui stays its own pass, and an owner exception its own route.
+    shared = [assignments[kind] for kind in SHARED_KINDS if kind in assignments
+              and not assignments[kind].reason.startswith("owner-exception")]
+    for family in dict.fromkeys(a.family for a in shared):
+        members = {a.kind: a for a in shared if a.family == family}
+        while members:  # kinds the lead's run cannot carry may still share a run of their own
+            lead = members[lead_kind(members)]
+            group = [a for a in members.values() if a is lead or joins(lead, a)]
+            for member in group:
+                del members[member.kind]
+            if len(group) > 1:
+                names = tuple(kind for kind in SHARED_KINDS if kind in {a.kind for a in group})
+                for member in group:
+                    member.group = names
+                    # A higher-model review counts only for the model it names; the lead's choice runs every review.
+                    member.run = lead.run
     return [assignments[kind] for kind in kinds]
 
 
-def route(author, text, quota_lines, *, details=False, **query):
-    """Rows for each kind (`resolve_reviews`); `details` names every level-bound run's tuple and levels."""
-    return [assignment.row(details) for assignment in resolve_reviews(author, text, quota_lines, **query)]
+def dispatch_lines(assignments):
+    """One line per shared dispatch (docs/specs/review-scope.md I6): `dispatch <family> review-kind=<kinds>`, the value
+    `ledger.py start --review-kind` takes for it."""
+    seen = []
+    for assignment in assignments:
+        if assignment.combined and assignment.group not in seen:
+            seen.append(assignment.group)
+            yield f"dispatch {assignment.family} review-kind={','.join(assignment.group)}"
+
+
+def route(author, text, quota_lines, *, details=False, dispatches=None, **query):
+    """Rows for each kind (`resolve_reviews`); `details` names every level-bound run's tuple and levels. A list given as
+    `dispatches` receives the `dispatch_lines` of the shared dispatches."""
+    assignments = resolve_reviews(author, text, quota_lines, **query)
+    if dispatches is not None:
+        dispatches.extend(dispatch_lines(assignments))
+    return [assignment.row(details) for assignment in assignments]
 
 
 def build_packet(checkout, base, head, criteria, decisions, known_consumers):
@@ -1311,6 +1363,46 @@ def marker_tied(reviews, cid, family, second):
     return not (named and recorded != named)
 
 
+def history_eligibility(checkout, ledger, base, head, reviews_at=None):
+    """`eligible(report, literal kind, named head)` for `review_pr`'s history walk: one mode-independent filter that the
+    brief, posting, the round baseline and `merge_check.py` (as `walk=`) share, so the open ids a reviewer is told to
+    rule on are the ones every merge check requires (owner decision, 11/12/2026). True for an owner exception marker,
+    or a marker whose comment an accepted, posted review dispatch of its known evidence family recorded at the named
+    head (`posted_reviews`), with the marker's model when it names one (`marker_tied`); "pending" with no such
+    dispatch, which `review_pr.admitted` lets in for a REWORK only; else False. Independence, the same-family
+    fallback, the higher-model exception and routing for the kind do not matter here: they filter only the deciding
+    choice in `merge_check.py`. An unreadable record is left eligible. `reviews_at(named)` gives the posting records
+    (merge_check passes its own); without it they come from `ledger`, and the answer is None when the ledger is missing
+    or does not parse. `checkout`, `base` and `head` are not read."""
+    if reviews_at is None:
+        try:
+            if ledger is None:
+                return None
+            ledger_records(ledger)
+        except Exception:  # noqa: BLE001 - an unreadable ledger, no filter; the caller decides what that means
+            return None
+
+        def reviews_at(named):
+            return posted_reviews(named, ledger)
+    at = {}
+
+    def eligible(report, literal, named):
+        try:
+            second = marker_second(report)
+            if review_pr.exception_field(second) != (None, None):
+                return True
+            family = marker_family(second)
+            if family is None:
+                return False
+            reviews = at[named] if named in at else at.setdefault(named, reviews_at(named))
+            if report["cid"] is None or reviews.get((report["cid"], family)) is None:
+                return "pending"
+            return marker_tied(reviews, report["cid"], family, second)
+        except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+            return True
+    return eligible
+
+
 def local_ledger():
     """The local ledger's text, None when there is none; a ledger that does not parse raises."""
     try:
@@ -1385,14 +1477,17 @@ def record_d(checkout, h0, h1, tip, fetch=True):
 def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True):
     """One kind's round view: {next, latest, count, baseline, base, scope, diff, open, unresolved}. `ledger` is the
     local ledger's text or None. A head already reviewed keeps its round, ordered by its first attempt, and only a
-    round before it can be the baseline. The baseline is that earlier head's final counted marker as the merge check
-    selects it (`review_pr.final_report`), never an older one; it qualifies only through today's ledger tie by a
-    family that did not write that head, and never when made under an owner exception. `fetch=False` (the read-only
+    round before it can be the baseline. The baseline is the marker `review_pr.decide` selects at that earlier head,
+    as the merge check does, after filtering out every marker today's ledger tie does not qualify (a family that did
+    not write that head, a dispatch routed for its kind, no owner exception); a REWORK no dispatch recorded yet still
+    decides and leaves the round whole. The open ids and the baseline's history walk use the merge check's own tie
+    (`history_eligibility`), unfiltered when it cannot be read. `fetch=False` (the read-only
     brief) never fetches a missing object; the round is then whole."""
+    walk = history_eligibility(checkout, ledger, tip, h1) if ledger is not None else None
     history = review_pr.attempts(comments, can_write, kind)
     rounds = review_pr.review_rounds(comments, can_write, kind)
     earlier = rounds[:rounds.index(h1)] if h1 in rounds else rounds
-    state = review_pr.kind_state(comments, can_write, kind)
+    state = review_pr.kind_state(comments, can_write, kind, walk)
     view = {"next": len(earlier) + 1, "latest": history[-1]["head"] if history else None,
             "count": history[-1]["count"] if history else None, "known": bool(history), "baseline": None,
             "base": None, "diff": None, "open": sorted(state["open"]),
@@ -1403,31 +1498,53 @@ def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True)
         if ledger is None:
             raise Whole("no-ledger")
         h0 = earlier[-1]
-        marker = review_pr.final_report(history, h0)
-        second = marker_second(marker)
-        family = marker_family(second)
         try:
             reviews = posted_reviews(h0, ledger)
         except (ValueError, KeyError, TypeError, AttributeError):
             view["unreadable"] = True
             raise Whole("no-ledger") from None
-        if family is None or not marker_tied(reviews, marker["cid"], family, second):
+        evidence = []
+
+        def authored():
+            """(base, diff, author families at h0), read once and only for a marker that passed its ledger tie."""
+            if not evidence:
+                base, diff = record_d(checkout, h0, h1, tip, fetch)
+                try:
+                    authors = author_evidence(checkout, ledger, base=base, head=h0)[0]
+                except (OSError, ValueError, KeyError, IndexError, TypeError, struct.error, zlib.error):
+                    raise Whole("no-baseline") from None
+                evidence.append((base, diff, authors))
+            return evidence[0]
+
+        def eligible(report, literal, named):
+            """True when today's ledger tie qualifies the report as a baseline, "pending" when no dispatch recorded
+            it, else False: the filter `review_pr.decide` applies before it chooses (owner decisions, 11/12/2026)."""
+            second = marker_second(report)
+            family = marker_family(second)
+            if family is None:
+                return False
+            if reviews.get((report["cid"], family)) is None:
+                return "pending"
+            if not marker_tied(reviews, report["cid"], family, second):
+                return False
+            # A review under an owner exception counts only at its own head, so it is never a baseline: neither when
+            # its marker names the exception nor when its dispatch recorded one (docs/specs/review-scope.md D1 rule 5).
+            # A marker earns a baseline only for a kind its dispatch was routed for (review-scope.md I6).
+            try:
+                dispatch = reviews[(report["cid"], family)][1]
+                excepted = dispatch_exception(dispatch, ledger)
+                routed = dispatch_kinds(dispatch, ledger)
+            except (ValueError, KeyError, TypeError, AttributeError):
+                raise Whole("no-ledger") from None
+            if review_pr.exception_field(second) != (None, None) or excepted is not None:
+                return False
+            if not review_pr.routed_for(routed, literal):  # the report's own literal kind
+                return False
+            return family not in authored()[2]
+        marker = review_pr.decide(comments, can_write, kind, [h0], eligible, walk or (lambda *_: True))
+        if marker is None or not marker["survived"] or eligible(marker, marker["kind"], h0) is not True:
             raise Whole("no-baseline")
-        # A review under an owner exception counts only at its own head, so it is never a baseline: neither when its
-        # marker names the exception nor when its dispatch recorded one (docs/specs/review-scope.md D1 rule 5).
-        try:
-            excepted = dispatch_exception(reviews[(marker["cid"], family)][1], ledger)
-        except (ValueError, KeyError, TypeError, AttributeError):
-            raise Whole("no-ledger") from None
-        if review_pr.exception_field(second) != (None, None) or excepted is not None:
-            raise Whole("no-baseline")
-        base, diff = record_d(checkout, h0, h1, tip, fetch)
-        try:
-            authors = author_evidence(checkout, ledger, base=base, head=h0)[0]
-        except (OSError, ValueError, KeyError, IndexError, TypeError, struct.error, zlib.error):
-            raise Whole("no-baseline") from None
-        if family in authors:
-            raise Whole("no-baseline")
+        base, diff, _ = authored()
         view.update(baseline=h0, base=base, diff=diff, scope="narrowed")
     except Whole as whole:
         view["scope"] = f"whole:{whole}"
@@ -1614,13 +1731,18 @@ def main(argv=None):
             return 2
         authors, ranks = author_evidence(Path.cwd(), base=args.base)
         lines, labels = quota_probe.routing_evidence(snap=config.settings.snapshot_for(text))
+        dispatches = []
         rows = route(authors, text, lines, lane=args.lane, kinds=args.kind, level=args.level,
                      configured=labels, ranks=ranks, dispatcher=args.coordinator,
-                     source=source, open_runs=dm.ledger_counts, exceptions=exceptions, details=True)
+                     source=source, open_runs=dm.ledger_counts, exceptions=exceptions, details=True,
+                     dispatches=dispatches)
         # The continuation's scope applies only where a named checkpoint lifted a current stop or the cap (6.2).
         for kind, row in zip(kinds, rows):
             scope = f"-scope={args.owner_scope}" if args.owner_scope and kind in lifted else ""
             print(" ".join((*row[:2], row[2] + scope, *row[3:])))
+        # One dispatch per family carries every kind it reviews in one pass (docs/specs/review-scope.md I6).
+        for line in dispatches:
+            print(line)
         return 1 if args.security_trigger and any("same-family" in row[2] for row in rows) else 0
     except NoFallbackFamily as error:
         print(f"no one author family can run every same-family review: {error}; dispatch nothing", file=sys.stderr)

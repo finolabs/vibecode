@@ -279,6 +279,17 @@ def repository_name(value):
     return value
 
 
+def review_kind_arg(value):
+    """`--review-kind`: one kind, `both` or a comma list (`review_pr.review_kinds`), kept as given."""
+    import review_pr
+    try:
+        review_pr.review_kinds(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("one of code, security, docs or ui, both, or a comma list of code, "
+                                         "security and docs") from None
+    return value
+
+
 def review_pick(args, family, runner, text, source, repo=None):
     """Resolve the requested review first, then rank the install for its effective kind, every step on the one
     resolver source the standalone router reads (`text`, `source`)."""
@@ -286,8 +297,9 @@ def review_pick(args, family, runner, text, source, repo=None):
     import decision_matrix as dm
     import review_route
     import route_pick
+    import review_pr
     requested = args.review_kind
-    kinds = ("code", "security") if requested == "both" else (requested,)
+    kinds = review_pr.review_kinds(requested)
     lines, configured = route_pick.routing_evidence(text)
     authors = args.author
     # --author-model ranks the author family whose model id it is; another author family's rank stays unknown.
@@ -312,12 +324,15 @@ def review_pick(args, family, runner, text, source, repo=None):
     rows = review_route.resolve_reviews(authors, text, lines, kinds=kinds, level=args.level, ranks=ranks,
                                         dispatcher=args.coordinator, configured=configured, source=source,
                                         open_runs=open_runs, answer=answer, retry=args.retry)
-    assignment = rows[-1]
-    if requested == "both" and not all(row.combined for row in rows):
-        sys.exit("ledger: refused: code and security need separate review dispatches")
+    # One dispatch carries several kinds only where the route shares it (docs/specs/review-scope.md I6); it runs and is
+    # recorded against the lead kind's route.
+    lead = review_route.lead_kind(kinds)
+    assignment = rows[kinds.index(lead)]
+    if len(kinds) > 1 and not all(row.group == kinds for row in rows):
+        sys.exit("ledger: refused: " + " and ".join(kinds) + " need separate review dispatches")
     if assignment.family != family:
         sys.exit(f"ledger: refused: review_route.py assigned this review to {assignment.family}")
-    kind = answer["effective"][kinds[-1]] + "-review"
+    kind = answer["effective"][lead] + "-review"
     if args.pick_kind and args.pick_kind != kind:
         sys.exit(f"ledger: refused: the routed pick kind is {kind}")
     if (args.selected_level or args.level) != assignment.selected:
@@ -396,7 +411,8 @@ def pick_fields(args):
             sys.exit("ledger: refused: base-merge requires --author")
         if len(args.author) != 1:
             sys.exit("ledger: refused: base-merge requires a single author family")
-    if args.exception is not None and (args.kind != "review" or args.review_kind in (None, "both")
+    if args.exception is not None and (args.kind != "review" or args.review_kind is None or "," in args.review_kind
+                                       or args.review_kind == "both"
                                        or args.pr is None or args.repo is None):
         sys.exit("ledger: refused: --exception needs --kind review, one --review-kind, --pr and --repo")
     if (args.pr is not None or args.repo is not None) and args.exception is None:
@@ -407,7 +423,11 @@ def pick_fields(args):
         if args.work_type:
             sys.exit("ledger: refused: --work-type does not apply to reviews")
         if not args.review_kind:
-            sys.exit("ledger: refused: a review requires --review-kind (code, security, docs, ui or both)")
+            sys.exit("ledger: refused: a review requires --review-kind (code, security, docs, ui, both or a list)")
+        # The kinds this dispatch was routed for: post_review.py and merge_check.py count its markers for these only
+        # (docs/specs/review-scope.md I6).
+        import review_pr
+        fields["review_kinds"] = list(review_pr.review_kinds(args.review_kind))
     elif args.selected_level is not None:
         sys.exit("ledger: refused: --selected-level requires --kind review")
     elif args.review_kind:
@@ -2422,8 +2442,10 @@ def build_parser():
     s.add_argument("--pick-kind", choices=PICK_KINDS,
                    help="the route_pick.py --kind this dispatch was routed with; default implement for --kind implement, "
                         "advisor for advise and committee, code-review for review")
-    s.add_argument("--review-kind", choices=("code", "security", "docs", "ui", "both"),
-                   help="the review requested, before routing fallbacks; required for a review")
+    s.add_argument("--review-kind", type=review_kind_arg,
+                   help="the review requested, before routing fallbacks: code, security, docs or ui, both (code and "
+                        "security), or a comma list of code, security and docs that one dispatch carries "
+                        "(review_route.py's `dispatch` line); required for a review")
     s.add_argument("--author", choices=FAMILIES, action="append",
                    help="an author family used for routing, repeated once per family that wrote the change; "
                         "required on review and base-merge starts")

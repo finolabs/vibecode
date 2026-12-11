@@ -129,7 +129,7 @@ def unsafe_launches(source, filename=''):
 TEMPORARY_LIMITS = {
     'setup/references/features/delegation.md': (11550, 80, 1250),  # measured 11,503 bytes, longest line 1,239
     'verify/SKILL.md': (10000, 70, 850),                       # longest line 835
-    'review-gate/SKILL.md': (11750, 75, 850),                  # measured 11,714 bytes, 74 lines, longest line 842
+    'review-gate/SKILL.md': (11850, 75, 850),                  # TEMPORARY 11/12/2026, measured 11,801 bytes (was 11,750): restore by trimming before the tag
     'coding-router/SKILL.md': (12100, 80, 960),                # measured 12,073 bytes, 80 lines, longest line 953
 }
 

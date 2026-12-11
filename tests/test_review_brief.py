@@ -171,6 +171,7 @@ class BriefTest(unittest.TestCase):
         rounds = {"local_ledger": lambda: "synthetic ledger",
                   "posted_reviews": lambda head, ledger: {(601, "codex"): ("synthetic", "r1")},
                   "dispatch_exception": lambda dispatch, ledger: exception,
+                  "dispatch_kinds": lambda dispatch, ledger: frozenset(kind.split(",")),  # routed for the kinds under review (I6)
                   "record_d": record_d,
                   "author_evidence": lambda *args, **kwargs: (authors, {})}
         return self.run_brief([CODE_FILE], kind, [earlier], rounds=rounds, host=host)
