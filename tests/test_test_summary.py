@@ -197,7 +197,8 @@ class StoreTest(StoreBase):
 
     def test_retention_follows_completion_order_and_keeps_an_ambiguous_boundary(self):
         # Code round 2 deferrable of PR 557: at the cutoff, the batch that completed later in one second survives,
-        # whatever its random suffix; a receipt with only its id's second that overlaps the cutoff is kept too.
+        # whatever its random suffix. Round 3 B1: never more than 20 stay, so a receipt with only its id's second that
+        # overlaps the cutoff takes the kept batch it cannot be ordered against with it.
         now = time.time()
         second = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(now - 3600))
         start = int(calendar.timegm(time.gmtime(now - 3600))) * 10 ** 9
@@ -211,9 +212,12 @@ class StoreTest(StoreBase):
             made.append(batch)
         folder = self.data / 'state' / 'test-batches' / 'abcd1234'
         self.assertEqual(sorted(p.name for p in folder.iterdir()), sorted(made + [later]))
-        legacy = second + '-777777'  # no `time_ns`: its whole second overlaps the oldest kept, so both stay
+        legacy = second + '-777777'  # no `time_ns`: its whole second overlaps the oldest kept, so both go
         ts.store_batch('abcd1234', legacy, self.receipt(legacy), {}, now=now)
-        self.assertEqual(sorted(p.name for p in folder.iterdir()), sorted(made + [later, legacy]))
+        kept = sorted(p.name for p in folder.iterdir())
+        self.assertLessEqual(len(kept), ts.KEEP_COUNT)
+        self.assertEqual(kept, sorted(made))
+        self.assertIsNone(ts.batch_at('abcd1234', 'a' * 40))
 
 
 class BatchAtHeadTest(StoreBase):
@@ -245,6 +249,25 @@ class BatchAtHeadTest(StoreBase):
         legacy = second + '-777777'  # no `time_ns`: its whole second overlaps both, so no receipt decides
         ts.store_batch('abcd1234', legacy, dict(self.receipt(legacy), head=head), {}, now=now)
         self.assertIsNone(ts.batch_at('abcd1234', head))
+
+    def test_every_kept_batch_is_read_not_the_first_20_ids(self):
+        # Code and security round 3 B1 of PR 557: the receipt that completed last decides even when its id sorts
+        # outside the 20 newest names (more batches than retention keeps, as a concurrent writer can leave).
+        head, now = 'a' * 40, time.time()
+        with mock.patch.object(ts, 'prune'):
+            names = []
+            for index in range(25):
+                at = now - 600 + index
+                batch = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(at)) + '-%06x' % index
+                receipt = dict(self.receipt(batch), head='b' * 40, time_ns=int(at) * 10 ** 9)
+                if index == 0:  # oldest id, latest completion
+                    receipt.update(head=head, time_ns=int(now) * 10 ** 9)
+                elif index == 24:  # newest id, at the head, completed earlier
+                    receipt['head'] = head
+                ts.store_batch('abcd1234', batch, receipt, {}, now=now)
+                names.append(batch)
+        self.assertNotIn(names[0], sorted(names, reverse=True)[:ts.KEEP_COUNT])
+        self.assertEqual(ts.batch_at('abcd1234', head)['id'], names[0])
 
     def test_a_bad_code_or_head_is_refused(self):
         for code, head in (('../x', 'a' * 40), ('abcd1234', 'HEAD')):
