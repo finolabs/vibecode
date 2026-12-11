@@ -978,6 +978,26 @@ def batch_status(root, code, pr, files, merge_base):
     if receipt.get("at_top") is not True or receipt.get("extra_env") is not False:
         # Only a run at the checkout's top level with the standard environment counts (security review B3 of PR 557).
         return False, f"{batch}: not run at the checkout's top level with the standard environment", []
+    masked = set()
+    for m in modules:
+        known = m.get("known_ids") or []
+        if not isinstance(known, list) or not all(isinstance(t, str) and TEST_ID.fullmatch(t) for t in known):
+            return False, f"{batch}: unreadable", []
+        masked.update(known)
+    changed = []
+    for entry in files:
+        changed += [name for name in (entry.get("filename"), entry.get("previous_filename")) if isinstance(name, str)]
+    touched = None
+    release = RELEASE_BRANCH.fullmatch(pr.get("headRefName") or "")
+    if release and masked and isinstance(merge_base, str) and receipt.get("baseline") == merge_base:
+        # A pre-existing failure in a module the release touched blocks the release (review-scope.md I5.5, R4), and
+        # hosted checks never stand in for it (None; code B5, security B2 of PR 557). Once the receipt is bound to
+        # the head and the merge base, this recorded failure outranks every coverage gap or other fallback-eligible
+        # mismatch, so a partial receipt cannot hand the decision to green hosted checks (security round 2 B2).
+        touched = set(select_tests.selected_at(root, head, changed)[0])
+        blocked = sorted(m["name"] for m in modules if m.get("known_ids") and m["name"] in touched)
+        if blocked:
+            return None, f"{batch}: baseline failures in {', '.join(blocked[:3])}, which the release touches", []
     idle = [m["name"] for m in modules if m["result"] not in ("passed", "failed")]
     if idle:
         return False, f"{batch}: {', '.join(idle[:3])} did not run", []
@@ -989,30 +1009,15 @@ def batch_status(root, code, pr, files, merge_base):
     new = [m["name"] for m in modules if m["result"] == "failed" and (m.get("complete") is not True or m.get("failed_ids"))]
     if new:
         return False, f"{batch}: new failures in {', '.join(new[:3])}", []
-    masked = set()
-    for m in modules:
-        known = m.get("known_ids") or []
-        if not isinstance(known, list) or not all(isinstance(t, str) and TEST_ID.fullmatch(t) for t in known):
-            return False, f"{batch}: unreadable", []
-        masked.update(known)
     if masked and (not isinstance(merge_base, str) or receipt.get("baseline") != merge_base):
         return False, f"{batch}: its baseline is not the merge base", []
-    changed = []
-    for entry in files:
-        changed += [name for name in (entry.get("filename"), entry.get("previous_filename")) if isinstance(name, str)]
-    touched = set(select_tests.selected_at(root, head, changed)[0])
-    release = RELEASE_BRANCH.fullmatch(pr.get("headRefName") or "")
+    if touched is None:
+        touched = set(select_tests.selected_at(root, head, changed)[0])
     wanted = set(select_tests.modules_at(root, head)) if release else touched
     missing = sorted(wanted - {m["name"] for m in modules})
     if missing:
         return False, f"{batch}: does not cover {', '.join(missing[:3])}" + (
             f" and {len(missing) - 3} more" if len(missing) > 3 else ""), []
-    if release:
-        # A pre-existing failure in a module the release touched blocks the release (review-scope.md I5.5, R4), and
-        # hosted checks never stand in for it (None; code B5, security B2 of PR 557).
-        blocked = sorted(m["name"] for m in modules if m.get("known_ids") and m["name"] in touched)
-        if blocked:
-            return None, f"{batch}: baseline failures in {', '.join(blocked[:3])}, which the release touches", []
     return True, batch, sorted(masked)
 
 
