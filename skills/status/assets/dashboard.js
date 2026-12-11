@@ -898,6 +898,15 @@
   }
   /* Throughput tables go to the Overview's "show the data as tables" disclosure, like every other pane's. */
   var throughputTables = [];
+  /* A throughput table spans the whole disclosure row, wraps its cells and is a focusable scroll region. */
+  function wideTable(title, head, rows) {
+    var el = tableOf(title, head, rows);
+    el.className += " wide";
+    el.tabIndex = 0;
+    el.setAttribute("role", "region");
+    el.setAttribute("aria-label", title);
+    return el;
+  }
   function throughputPanel() {
     var block = D.throughput;
     throughputTables = [];
@@ -926,7 +935,7 @@
     block.cohorts.forEach(function (row) {
       var label = row.repo + " · " + row.kinds.join(" + ") + " · L" + row.level;
       parts.push(t("p", "meta", label + " · " + row.before.n + " before / " + row.after.n + " after"));
-      throughputTables.push(tableOf("throughput: " + label + " (p50 / p90)", ["measure", "before", "after"], measures.map(function (m) {
+      throughputTables.push(wideTable("throughput: " + label + " (p50 / p90)", ["measure", "before", "after"], measures.map(function (m) {
         return [m[0], stat(row.before[m[1]], row.before.n, m[2]), stat(row.after[m[1]], row.after.n, m[2])];
       })));
     });
@@ -953,7 +962,7 @@
       signals.push([kind + " linked splits (p50 / p90)", stat(split.counts, split.eligible, number)],
         [kind + " gate rounds on PRs with splits (p50 / p90)", stat(split.rounds, split.with_splits, number)]);
     });
-    throughputTables.push(tableOf("throughput: merged PR observations", ["signal", "observed"], signals));
+    throughputTables.push(wideTable("throughput: merged PR observations", ["signal", "observed"], signals));
     return stack(parts);
   }
   function heavyJobsPanel() {
