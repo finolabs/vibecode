@@ -262,18 +262,24 @@ def _kept_completion(folder, name):
 
 
 def prune(folder, names, now):
-    """Keep the batches younger than KEEP_DAYS among the KEEP_COUNT newest; remove the rest.
+    """Keep the batches younger than KEEP_DAYS among the KEEP_COUNT newest; remove the rest. Never more than
+    KEEP_COUNT batches stay, with their raw output (the privacy limit).
 
     Newest is the order `batch_at` uses, the recorded completion time, never the id's random suffix (pull request
-    557, code round 2). A batch that cannot be told apart from the oldest one kept (its completion window overlaps,
-    as a receipt with only its id's second can) is kept too, so retention never decides an ambiguous order."""
+    557, code round 2). A kept batch whose order against a removed one cannot be settled (their completion windows
+    overlap, as a receipt with only its id's second can) is removed too, so no ambiguous survivor can decide by
+    itself; fewer than KEEP_COUNT may then stay (pull request 557, code and security round 3, B1)."""
     batches = [name for name in names if BATCH_ID.fullmatch(name)]
     windows = {name: _kept_completion(folder, name) for name in batches}
     ordered = sorted(batches, key=lambda name: (windows[name][0], windows[name][1], name), reverse=True)
-    newest = set(ordered[:KEEP_COUNT])
-    if len(ordered) > KEEP_COUNT:
-        cutoff = min(windows[name][0] for name in newest)
-        newest.update(name for name in ordered[KEEP_COUNT:] if windows[name][1] >= cutoff)
+    newest, dropped = ordered[:KEEP_COUNT], ordered[KEEP_COUNT:]
+    while dropped:
+        latest = max(windows[name][1] for name in dropped)
+        ambiguous = [name for name in newest if windows[name][0] <= latest]
+        if not ambiguous:
+            break
+        newest = [name for name in newest if name not in ambiguous]
+        dropped = dropped + ambiguous
     keep = {name for name in newest if now - _batch_time(name) < KEEP_DAYS * 86400}
     for name in sorted(batches):
         if name not in keep:
@@ -327,7 +333,8 @@ def batch_at(code, head):
     test evidence, docs/specs/review-scope.md I4.4). A batch that cannot be read is skipped. The newest is the latest
     recorded completion time, never the id's order (whose random suffix breaks ties within one second); when it cannot
     be told apart from another batch at the head (equal times, or a receipt with only its id's second that overlaps),
-    the answer is None, so no receipt decides."""
+    the answer is None, so no receipt decides. Every kept batch is read, never a slice of the id order (pull request
+    557, code and security round 3, B1); at most 2 * KEEP_COUNT of the newest ids, as a bound."""
     _check(CODE, code, 'repository code')
     _check(COMMIT, head, 'head')
     try:
@@ -336,7 +343,7 @@ def batch_at(code, head):
     except (FileNotFoundError, NotADirectoryError):
         return None
     found = []
-    for name in names[:KEEP_COUNT]:
+    for name in names[:2 * KEEP_COUNT]:
         try:
             with data_root.data_folder('%s/%s/%s' % (BATCHES, code, name), private=True) as folder:
                 receipt = json.loads(data_root.read_file(folder, 'batch.json', RECEIPT_LIMIT))
