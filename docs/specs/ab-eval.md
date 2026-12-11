@@ -219,6 +219,18 @@ Estimate, to be replaced by the pilot's measured figures:
 - **Reports.** The eval runner's report is never published (`--no-publish`).
 - **Blind packets.** They hold synthetic task code only. They go to Codex under the user's own account, as every Codex review does.
 
+## Measurement gaps to record
+
+The 0.4.0 charts of numbers measured in use ship without caveat notes, and they count every repository's numbers together (owner decisions, 12/12/2026). The 0.4.0 numbers came from a local, git-ignored collector over the ledger, the afk log and the usage events. That collection showed five gaps. 0.4.1 closes them so that the next charts are measured rather than inferred (owner decision, 12/12/2026). They are separate from the A/B run and need no paid run:
+
+1. **afk lease hours.** The afk log records each lease's start and stop, or its duration, so total away hours can be counted.
+2. **Review finding severity.** Every `REWORK` carries each finding's severity as a structured field rather than in free text that must be parsed. Every review report also carries the blocking count line.
+3. **Reviewer family.** Every review marker names the reviewing family. 35 reports counted for 0.4.0 had none.
+4. **Model of host-default dispatches.** A dispatch that runs the host's default model records which model that was, instead of "unrecorded".
+5. **Per-repository scope.** Ledger, afk and usage event numbers can be scoped per repository, so a chart can show one repository or all of them.
+
+Each gap gets its own pull request, which updates `PRIVACY.md` when it adds a recorded field.
+
 ## Acceptance criteria for the implementation
 
 - [ ] **Task set.** Eight cases exist under `evals/ab/`, tagged `ab` only, each with a scaffold, a prompt, hidden acceptance tests and `seeded.md`. An `ab` case is never picked up by the documented `trigger` or `quality` commands.
@@ -238,6 +250,7 @@ Estimate, to be replaced by the pilot's measured figures:
 - 12/12/2026: Blind reviewer: Codex, a family other than the arms' (D5).
 - 12/12/2026: Every on-arm run runs under an afk lease; there is no third arm (D6).
 - 12/12/2026: Every metric fixed in this spec is published whatever its direction, unfavorable results included, with no per-chart approval (D7).
+- 12/12/2026: The 0.4.0 charts of numbers measured in use ship without caveat notes and count every repository's numbers; the five measurement gaps listed above go into 0.4.1 (D8, relayed by the coordinator session).
 
 ## Open decisions
 
