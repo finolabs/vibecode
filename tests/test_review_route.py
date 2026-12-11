@@ -1824,6 +1824,20 @@ class ReviewRoundsTest(unittest.TestCase):
         self.assertEqual(len(self.git("merge-base", "--all", cross, cross_tip).split()), 2)
         self.assertEqual(self.view([marker(101, self.h0)], cross, tip=cross_tip)["scope"], "whole:base-moved")
 
+    def test_an_ineligible_approve_never_displaces_an_eligible_rework_as_baseline(self):
+        # Owner decisions, 11/12/2026: every marker is filtered by today's ledger tie before the latest is chosen, so
+        # an APPROVE no dispatch recorded, or one whose dispatch ran another model, leaves the REWORK as baseline.
+        h1 = self.amend()
+        comments = [marker(101, self.h0), marker(102, self.h0, verdict="APPROVE", rulings=("101#B1",))]
+        other = self.ledger() + "\n" + review_dispatch(self.h0, (102,), model="claude-sonnet-5-5", ident="r2")
+        for name, ledger in (("no dispatch", self.ledger()), ("another model", other)):
+            with self.subTest(name=name):
+                view = self.view(comments, h1, ledger=ledger)
+                self.assertEqual((view["scope"], view["baseline"]), ("narrowed", self.h0))
+        # The same APPROVE tied to its own dispatch is eligible and decides; it qualifies the same baseline head.
+        both = self.ledger(comments=(101, 102))
+        self.assertEqual(self.view(comments, h1, ledger=both)["baseline"], self.h0)
+
     def test_a_missing_baseline_is_fetched_once_by_sha_and_still_missing_is_whole(self):
         upstream = self.base / "upstream"
         self.git("clone", "-q", "--branch", "pr", str(self.checkout), str(upstream), cwd=self.base)
@@ -1964,13 +1978,16 @@ class ReviewRoundsTest(unittest.TestCase):
         self.assertEqual((view["next"], view["scope"], view["baseline"]), (2, "narrowed", self.h0))
 
     def test_the_baseline_marker_on_a_creation_time_tie_is_the_one_the_merge_check_keeps(self):
-        # Code review B2 of PR 530: two approvals at one time; the merge check keeps the first, so only its tie counts.
+        # Code review B2 of PR 530: two approvals at one time, chosen as the merge check chooses. Since the owner
+        # decisions of 11/12/2026 the untied one is filtered out first, so either tie qualifies the baseline (this
+        # expectation flipped: the second approval's tie no longer leaves the round whole).
         h1 = self.amend()
         same = "2026-12-01T03:00:00Z"
         comments = [marker(101, self.h0, verdict="APPROVE", created=same),
                     marker(102, self.h0, verdict="APPROVE", created=same)]
-        self.assertEqual(self.view(comments, h1, ledger=self.ledger(comments=(102,)))["scope"], "whole:no-baseline")
+        self.assertEqual(self.view(comments, h1, ledger=self.ledger(comments=(102,)))["scope"], "narrowed")
         self.assertEqual(self.view(comments, h1, ledger=self.ledger(comments=(101,)))["scope"], "narrowed")
+        self.assertEqual(self.view(comments, h1, ledger=self.ledger(comments=(999,)))["scope"], "whole:no-baseline")
 
     def test_without_an_established_first_review_the_round_is_whole(self):
         h1 = self.amend()

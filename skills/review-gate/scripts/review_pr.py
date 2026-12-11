@@ -24,7 +24,7 @@ Review rounds (docs/specs/review-rounds.md 4.3, 5.3, 6.1). The marker's first li
   items `- B<k>: <text>` for exactly `B1..Bn`, gives an unreadable counted `REWORK` source the ids `<cid>#B1..B<n>`.
   A malformed one, or two that disagree, leave the source unresolved. It enumerates ids only and never rules on them.
 - Attempts are counted markers of a kind (docs: docs markers, and code markers only while the docs kind has no open or
-  unresolved earlier findings, as `merge_check.docs_verdict` decides), ordered by creation time then comment order;
+  unresolved earlier findings, as `decide` reads them), ordered by creation time then comment order;
   an `APPROVE` whose structure or rulings fail is not counted and is no attempt. A stop fires at attempt i when it and
   attempt i-1 are both `REWORK` and either count is unknown or the later is not lower, or when attempt i is a `REWORK`
   and the third or later attempt at its head. Its checkpoint is `<kind>:<comment id of attempt i>`.
@@ -243,7 +243,7 @@ def routed_kinds(start):
 def routed_for(routed, kind):
     """Whether a marker whose literal kind is `kind` may count for, or be posted by, a dispatch routed for `routed`
     (`routed_kinds`): a legacy dispatch (None) counts as before. A code marker that serves the docs kind is checked as
-    code (`merge_check.marker_kind`)."""
+    code (its literal kind, `candidates`)."""
     return routed is None or kind in routed
 
 
@@ -554,7 +554,7 @@ def uncounted_approvals(comments, can_write):
 
 def code_serves_docs(state):
     """Whether code markers decide the docs kind: only while docs has no open or unresolved earlier finding, the rule
-    `merge_check.docs_verdict` applies (docs/specs/review-rounds.md 3.1)."""
+    `candidates` applies (docs/specs/review-rounds.md 3.1)."""
     return not state["open"] and not state["unresolved"]
 
 
@@ -573,20 +573,61 @@ def attempts(comments, can_write, kind):
     return sorted(found, key=lambda report: (report["created"], report["index"]))
 
 
-def final_report(history, head):
-    """The counted report that decides `head` as `merge_check.verdicts` and `docs_verdict` choose it: per marker kind
-    the latest by creation time, a later REWORK winning a tie and otherwise the first in comment order; for docs, the
-    later of the docs and code choices, REWORK winning a tie and otherwise docs. None when the head has none."""
-    chosen = {}
-    for report in history:
-        if report["head"] != head:
+def candidates(comments, can_write, kind, heads, eligible=None):
+    """(kept, refused): every counted report that may decide `kind` at a head in `heads` (newest first), each a copy
+    with `steps`, its head's place in `heads`, filtered by every eligibility rule before any choice (owner decisions,
+    11/12/2026). Counted means a writer's marker whose structure and rulings hold (`kind_history`); for docs, code
+    markers join while code may serve docs (`code_serves_docs`), each keeping its literal `kind`. A marker that names an
+    owner exception is refused at a carried head. `eligible(report, literal kind, head)` answers True, False or
+    "pending" (no dispatch recorded yet); a pending REWORK is kept and blocks, a pending or ineligible APPROVE and an
+    ineligible REWORK are refused, so none displaces, retires or stops the carry of an eligible one."""
+    reconciled = reconciliations(comments, can_write)
+    history, state = kind_history(comments, can_write, kind, reconciled)
+    found = [report for report in history if report["counted"]]
+    if kind == "docs" and code_serves_docs(state):
+        found += [report for report in kind_history(comments, can_write, "code", reconciled)[0] if report["counted"]]
+    place = {}
+    for steps, head in enumerate(heads):
+        place.setdefault(head, steps)
+    order = ("docs", "code", "security", "ui")  # on a full tie the docs marker decides, then comment order
+    kept, refused = [], []
+    for report in sorted(found, key=lambda item: (order.index(item["kind"]), item["index"])):
+        if report["head"] not in place:
             continue
-        current = chosen.get(report["kind"])
-        if current is None or report["created"] > current["created"] or (
-                report["created"] == current["created"] and report["verdict"] == "REWORK"):
-            chosen[report["kind"]] = report
-    candidates = [chosen[kind] for kind in ("docs", "code", "security", "ui") if kind in chosen]
-    return max(candidates, key=lambda report: (report["created"], report["verdict"] == "REWORK"), default=None)
+        report = {**report, "steps": place[report["head"]]}
+        second = (body_lines(report["body"]) + [""])[1]
+        if report["steps"] and exception_field(second) != (None, None):
+            answer = False  # an owner exception counts only at its own head (docs/specs/review-scope.md D1 rule 5)
+        else:
+            answer = True if eligible is None else eligible(report, report["kind"], report["head"])
+        if answer is True or (answer == "pending" and report["verdict"] == "REWORK"):
+            kept.append(report)
+        else:
+            refused.append(report)
+    return kept, refused
+
+
+def latest(found):
+    """The report that decides among `found`: the newest head (fewest `steps`) with one decides, any REWORK there
+    included (docs/specs/review-carry.md); there the latest by creation time, a REWORK winning a tie and otherwise the
+    first in `candidates` order. None when `found` is empty."""
+    if not found:
+        return None
+    steps = min(report["steps"] for report in found)
+    return max((report for report in found if report["steps"] == steps),
+               key=lambda report: (report["created"], report["verdict"] == "REWORK"))
+
+
+def decide(comments, can_write, kind, heads, eligible=None):
+    """The report that decides `kind` over `heads` (newest first): the latest of `candidates`' kept reports, with
+    `survived` True; when none survives, the latest refused one with `survived` False, so its refusal is reported as
+    before. None when no counted report names a head in `heads`. Without `eligible`, every report is eligible."""
+    kept, refused = candidates(comments, can_write, kind, heads, eligible)
+    chosen = latest(kept)
+    if chosen is not None:
+        return {**chosen, "survived": True}
+    chosen = latest(refused)
+    return None if chosen is None else {**chosen, "survived": False}
 
 
 def review_rounds(comments, can_write, kind):

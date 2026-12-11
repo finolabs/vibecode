@@ -125,9 +125,14 @@ class SameFamilyFallbackTest(unittest.TestCase):
         self.assertTrue(ok, lines)
         shared = {key: (model, "r1") for key, (model, _) in own.items()}
         cases = {"one dispatch for both models": (shared, "share one dispatch"),
-                 "another model's dispatch": ({**own, (ids[2], "claude"): ("opus-5", "r2")}, "another model"),
-                 "an unrecorded marker": ({k: v for k, v in own.items() if k[0] != ids[3]}, "no accepted claude"),
-                 "a dispatch with no model": ({**own, (ids[2], "claude"): (None, "r2")}, "names no model")}
+                 # A marker its own dispatch does not back is refused before the two-model check (one eligibility
+                 # filter, docs/specs/review-rounds.md), so only one model remains.
+                 "another model's dispatch": ({**own, (ids[2], "claude"): ("opus-5", "r2")},
+                                              "needs approvals from two models"),
+                 "an unrecorded marker": ({k: v for k, v in own.items() if k[0] != ids[3]},
+                                          "needs approvals from two models"),
+                 "a dispatch with no model": ({**own, (ids[2], "claude"): (None, "r2")},
+                                              "needs approvals from two models")}
         for case, (reviews, text) in cases.items():
             with self.subTest(case=case):
                 ok, lines = run(reviews)

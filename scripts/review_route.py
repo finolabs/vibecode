@@ -1437,9 +1437,10 @@ def record_d(checkout, h0, h1, tip, fetch=True):
 def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True):
     """One kind's round view: {next, latest, count, baseline, base, scope, diff, open, unresolved}. `ledger` is the
     local ledger's text or None. A head already reviewed keeps its round, ordered by its first attempt, and only a
-    round before it can be the baseline. The baseline is that earlier head's final counted marker as the merge check
-    selects it (`review_pr.final_report`), never an older one; it qualifies only through today's ledger tie by a
-    family that did not write that head, and never when made under an owner exception. `fetch=False` (the read-only
+    round before it can be the baseline. The baseline is the marker `review_pr.decide` selects at that earlier head,
+    as the merge check does, after filtering out every marker today's ledger tie does not qualify (a family that did
+    not write that head, a dispatch routed for its kind, no owner exception); a REWORK no dispatch recorded yet still
+    decides and leaves the round whole. `fetch=False` (the read-only
     brief) never fetches a missing object; the round is then whole."""
     history = review_pr.attempts(comments, can_write, kind)
     rounds = review_pr.review_rounds(comments, can_write, kind)
@@ -1455,38 +1456,53 @@ def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True)
         if ledger is None:
             raise Whole("no-ledger")
         h0 = earlier[-1]
-        marker = review_pr.final_report(history, h0)
-        second = marker_second(marker)
-        family = marker_family(second)
         try:
             reviews = posted_reviews(h0, ledger)
         except (ValueError, KeyError, TypeError, AttributeError):
             view["unreadable"] = True
             raise Whole("no-ledger") from None
-        if family is None or not marker_tied(reviews, marker["cid"], family, second):
+        evidence = []
+
+        def authored():
+            """(base, diff, author families at h0), read once and only for a marker that passed its ledger tie."""
+            if not evidence:
+                base, diff = record_d(checkout, h0, h1, tip, fetch)
+                try:
+                    authors = author_evidence(checkout, ledger, base=base, head=h0)[0]
+                except (OSError, ValueError, KeyError, IndexError, TypeError, struct.error, zlib.error):
+                    raise Whole("no-baseline") from None
+                evidence.append((base, diff, authors))
+            return evidence[0]
+
+        def eligible(report, literal, named):
+            """True when today's ledger tie qualifies the report as a baseline, "pending" when no dispatch recorded
+            it, else False: the filter `review_pr.decide` applies before it chooses (owner decisions, 11/12/2026)."""
+            second = marker_second(report)
+            family = marker_family(second)
+            if family is None:
+                return False
+            if reviews.get((report["cid"], family)) is None:
+                return "pending"
+            if not marker_tied(reviews, report["cid"], family, second):
+                return False
+            # A review under an owner exception counts only at its own head, so it is never a baseline: neither when
+            # its marker names the exception nor when its dispatch recorded one (docs/specs/review-scope.md D1 rule 5).
+            # A marker earns a baseline only for a kind its dispatch was routed for (review-scope.md I6).
+            try:
+                dispatch = reviews[(report["cid"], family)][1]
+                excepted = dispatch_exception(dispatch, ledger)
+                routed = dispatch_kinds(dispatch, ledger)
+            except (ValueError, KeyError, TypeError, AttributeError):
+                raise Whole("no-ledger") from None
+            if review_pr.exception_field(second) != (None, None) or excepted is not None:
+                return False
+            if not review_pr.routed_for(routed, literal):  # the report's own literal kind
+                return False
+            return family not in authored()[2]
+        marker = review_pr.decide(comments, can_write, kind, [h0], eligible)
+        if marker is None or not marker["survived"] or eligible(marker, marker["kind"], h0) is not True:
             raise Whole("no-baseline")
-        # A review under an owner exception counts only at its own head, so it is never a baseline: neither when its
-        # marker names the exception nor when its dispatch recorded one (docs/specs/review-scope.md D1 rule 5).
-        try:
-            excepted = dispatch_exception(reviews[(marker["cid"], family)][1], ledger)
-        except (ValueError, KeyError, TypeError, AttributeError):
-            raise Whole("no-ledger") from None
-        if review_pr.exception_field(second) != (None, None) or excepted is not None:
-            raise Whole("no-baseline")
-        # A marker earns a baseline only for a kind its dispatch was routed for (docs/specs/review-scope.md I6).
-        try:
-            routed = dispatch_kinds(reviews[(marker["cid"], family)][1], ledger)
-        except (ValueError, KeyError, TypeError, AttributeError):
-            raise Whole("no-ledger") from None
-        if not review_pr.routed_for(routed, marker["kind"]):  # the selected report's own kind
-            raise Whole("no-baseline")
-        base, diff = record_d(checkout, h0, h1, tip, fetch)
-        try:
-            authors = author_evidence(checkout, ledger, base=base, head=h0)[0]
-        except (OSError, ValueError, KeyError, IndexError, TypeError, struct.error, zlib.error):
-            raise Whole("no-baseline") from None
-        if family in authors:
-            raise Whole("no-baseline")
+        base, diff, _ = authored()
         view.update(baseline=h0, base=base, diff=diff, scope="narrowed")
     except Whole as whole:
         view["scope"] = f"whole:{whole}"

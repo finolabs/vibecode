@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.merge_check_fixture import (
-    BASE, HEAD, OLD, SCRIPT, WRITERS, comment, fam, marker, mc, pr, reviewed, run)
+    BASE, HEAD, OLD, SCRIPT, WRITERS, comment, fam, marker, mc, pr, report, reviewed, ruling, run)
 
 
 class IndependentMergeTest(unittest.TestCase):
@@ -54,7 +54,8 @@ class IndependentMergeTest(unittest.TestCase):
                                families=families, required={"docs"})
         ok, lines = run([code], {"d-codex-5": frozenset({"docs"})})
         self.assertFalse(ok, lines)
-        self.assertIn("BLOCK docs review: no counted verdict for this head", lines)
+        # Nothing survives the filter, so the refused marker is reported (owner decisions, 11/12/2026).
+        self.assertIn("BLOCK independent docs review: the codex dispatch that recorded it was not routed for code", lines)
         self.assertTrue(run([code], {"d-codex-5": frozenset({"code"})})[0])
         # A newer code marker from a docs-only dispatch does not shadow the docs marker its own dispatch was routed for.
         ok, lines = run([docs, code], {"d-codex-5": frozenset({"docs"}), "d-codex-6": frozenset({"docs"})})
@@ -328,6 +329,86 @@ class IndependentMergeTest(unittest.TestCase):
         with patch.object(review_route, "author_evidence", return_value=(("codex",), {})), \
                 patch.object(review_route, "posted_reviews", side_effect=OSError("ledger")):
             self.assertIsNone(mc.independent_families(data))
+
+
+class EligibilityFirstTest(unittest.TestCase):
+    """Owner decisions, 11/12/2026: one selection filters every candidate marker by every eligibility rule, then picks
+    the latest eligible one; an ineligible marker never displaces, retires or stops the carry of an eligible one."""
+
+    def gate(self, comments, posted, routed=None, required=("docs",), carried=False):
+        """`posted`: {comment id: family} recorded by its own dispatch; `routed`: {comment id: kinds} (else legacy)."""
+        reviews = {(cid, family): ("synthetic", f"d{cid}") for cid, family in posted.items()}
+        kinds = {f"d{cid}": frozenset(value) for cid, value in (routed or {}).items()}
+        families = {"authors": ("claude",), "posted": set(posted.values()), "reviews": reviews,
+                    "reviews_at": lambda head: reviews, "kinds_of": lambda dispatch: kinds.get(dispatch)}
+        return mc.evaluate(pr(comments=comments), lambda who: who in WRITERS, adopted=False, independent=True,
+                           families=families, required=set(required),
+                           carry=(lambda: ([HEAD, OLD], None)) if carried else None)
+
+    @staticmethod
+    def post(cid, kind, verdict, head=HEAD, at="01", rulings=(), reviewer="codex"):
+        return comment(report(kind, verdict, head, rulings=rulings, reviewer=reviewer), cid=cid,
+                       at=f"2026-11-02T{at}:00:00Z")
+
+    def test_a_pending_approve_never_hides_an_eligible_rework(self):
+        # 1 and 2: an eligible code REWORK, then a code APPROVE no dispatch recorded, on a docs floor, blocks; a carried
+        # older docs APPROVE changes nothing.
+        rework = self.post(11, "code", "REWORK", at="02")
+        approve = self.post(12, "code", "APPROVE", at="03", rulings=(ruling(11),))
+        old_docs = self.post(10, "docs", "APPROVE", head=OLD, at="01")
+        for comments, carried in (([rework, approve], False), ([old_docs, rework, approve], True)):
+            with self.subTest(carried=carried):
+                ok, lines = self.gate(comments, {10: "codex", 11: "codex"}, carried=carried)
+                self.assertFalse(ok, lines)
+                self.assertTrue(any(line.startswith("BLOCK docs review: latest verdict is REWORK") for line in lines),
+                                lines)
+
+    def test_an_out_of_route_code_approve_leaves_the_carried_docs_approve(self):
+        # 3: the current code APPROVE's dispatch was routed for docs only, so it is no candidate and the docs APPROVE
+        # at the older head carries.
+        comments = [self.post(10, "docs", "APPROVE", head=OLD, at="01"), self.post(12, "code", "APPROVE", at="02")]
+        ok, lines = self.gate(comments, {10: "codex", 12: "codex"}, routed={12: {"docs"}}, carried=True)
+        self.assertTrue(ok, lines)
+        self.assertIn("ok    docs review: APPROVE (2026-11-02T01:00:00Z) at bbbbbbbbbbbb, carried over 1 base merge",
+                      lines)
+
+    def test_an_unresolved_current_rework_blocks_an_older_docs_approve(self):
+        # 4: a code REWORK no dispatch recorded yet still decides against a docs APPROVE, current or carried.
+        rework = self.post(11, "code", "REWORK", at="02")
+        for head, carried in ((HEAD, False), (OLD, True)):
+            with self.subTest(carried=carried):
+                ok, lines = self.gate([self.post(10, "docs", "APPROVE", head=head, at="01"), rework], {10: "codex"},
+                                      carried=carried)
+                self.assertFalse(ok, lines)
+                self.assertTrue(any(line.startswith("BLOCK docs review: latest verdict is REWORK") for line in lines),
+                                lines)
+
+    def test_a_newer_ineligible_approve_leaves_the_older_eligible_one(self):
+        # 5: on a code floor an author-family APPROVE posted later does not displace the eligible one.
+        comments = [self.post(10, "code", "APPROVE", at="01"), self.post(11, "code", "APPROVE", at="02", reviewer="claude")]
+        ok, lines = self.gate(comments, {10: "codex", 11: "claude"}, required=("code",))
+        self.assertTrue(ok, lines)
+        self.assertIn("ok    independent code review: different family (codex)", lines)
+
+    def test_an_ineligible_approve_at_a_newer_head_does_not_stop_carry(self):
+        # 6: the walk passes a head whose only marker is ineligible.
+        comments = [self.post(10, "code", "APPROVE", head=OLD, at="01"),
+                    self.post(11, "code", "APPROVE", at="02", reviewer="claude")]
+        ok, lines = self.gate(comments, {10: "codex", 11: "claude"}, required=("code",), carried=True)
+        self.assertTrue(ok, lines)
+        self.assertIn("ok    code review: APPROVE (2026-11-02T01:00:00Z) at bbbbbbbbbbbb, carried over 1 base merge",
+                      lines)
+
+    def test_a_same_family_rework_no_longer_displaces_an_eligible_approve(self):
+        # Behavior change (owner decision, 11/12/2026): a REWORK known to be ineligible, here by an author family, is
+        # dropped; a REWORK no dispatch recorded yet still blocks.
+        approve = self.post(10, "code", "APPROVE", at="01")
+        ok, lines = self.gate([approve, self.post(11, "code", "REWORK", at="02", reviewer="claude")],
+                              {10: "codex", 11: "claude"}, required=("code",))
+        self.assertTrue(ok, lines)
+        ok, lines = self.gate([approve, self.post(11, "code", "REWORK", at="02")], {10: "codex"}, required=("code",))
+        self.assertFalse(ok, lines)
+        self.assertTrue(any(line.startswith("BLOCK code review: latest verdict is REWORK") for line in lines), lines)
 
 
 if __name__ == "__main__":

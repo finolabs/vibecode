@@ -28,7 +28,7 @@ Later rounds can find new Medium issues in code the earlier rounds already read.
 ### 3.1 Terms
 
 - **Counted marker.** An eligible GitHub PR comment whose unedited first line is an `fnl-review` marker and whose author has write access. The reader checks the SHA, kind and verdict as it does today, plus the finding-ruling condition for an `APPROVE` (5.3).
-- **Attempt and round.** An attempt is a counted marker of the kind, ordered by GitHub creation time. A round is a distinct reviewed head of the kind, ordered by its first attempt. A retry at the same head is another attempt, not another round. A head that only inherits a review through review carry is not a reviewed head of its own. For docs, use the same docs and code markers as `docs_verdict`. Docs never substitutes for code.
+- **Attempt and round.** An attempt is a counted marker of the kind, ordered by GitHub creation time. A round is a distinct reviewed head of the kind, ordered by its first attempt. A retry at the same head is another attempt, not another round. A head that only inherits a review through review carry is not a reviewed head of its own. For docs, use the same docs and code markers as `review_pr.decide`. Docs never substitutes for code.
 - **Baseline head.** The latest earlier reviewed head of the kind other than the head under review. Use its latest counted marker, with `REWORK` winning a tie, as for a final verdict. Do not skip to an older marker or round to make the evidence fit.
 - **Blocking count.** A counted `APPROVE` is zero. A `REWORK` uses its count line (4.3). A count missing, invalid or inconsistent with the report is unknown. An uncounted approval and unreadable history are not zero.
 
