@@ -176,6 +176,9 @@ class VerificationTest(unittest.TestCase):
             ('some skipped', lambda: self.heavy_receipt({'passed': 2, 'skipped': 1})),
             ('no test ran', lambda: self.heavy_receipt({'passed': 0})),
             ('later unparsed run', lambda: self.heavy_receipt({}, {'exit': 1, 'passed': 0, 'failed': 1})),
+            # Final round B1 of pull request 551: a later zero-exit run that skipped or ran nothing hides a pass.
+            ('later zero-exit skip', lambda: self.heavy_receipt({}, {'passed': 2, 'skipped': 1})),
+            ('later zero-exit empty run', lambda: self.heavy_receipt({}, {'passed': 0})),
             ('other checkout', lambda: self.heavy_receipt({'checkout_id': 'f' * 64})),
             # Review round 2 of pull request 535: only an invocation at the top level with the base environment.
             ('nested folder', lambda: self.heavy_receipt({'at_top': False})),

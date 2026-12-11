@@ -1713,6 +1713,10 @@ class BatchTest(HeavyRunBase):
         'batch_loud': ('import sys, unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n'
                        '        for n in range(3000):\n            sys.stderr.write("loud %04d %s\\n" % (n, "x" * 70))\n'
                        '        self.fail("loud")\n'),
+        'batch_skip': ('import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        pass\n'
+                       '    @unittest.skip("synthetic")\n    def test_b(self):\n        pass\n'),
+        'batch_empty': 'import unittest\n',
+        'batch_quiet': 'import os\nos._exit(0)\n',  # exits 0 before unittest prints a summary
     }
 
     def setUp(self):
@@ -1815,6 +1819,27 @@ class BatchTest(HeavyRunBase):
             code, out, _ = self.batch('batch_ok', 'batch_ok')
         self.assertEqual(code, 1)
         self.assertIn('stopped: a pause is active', out)
+
+    def test_a_pause_during_an_unhealthy_wait_releases_admission_before_the_cap(self):
+        # Final round B2: the pause is checked during the inter-module wait, not only after a healthy recheck.
+        calls, held = [], []
+
+        def recheck(config, deadline=None):
+            held.append(heavy.lock_state())
+            return 'load 40.0 is above 25.0', 'load'
+
+        def paused():
+            calls.append(1)
+            return len(calls) > 3  # entry, the second check and the wait's first check pass; then the pause begins
+        start = time.monotonic()
+        with mock.patch.object(heavy, 'batch_recheck', recheck), mock.patch.object(heavy, 'pause_active', paused):
+            code, out, _ = self.batch('batch_ok', 'batch_ok', options=('--wait-seconds', '600'))
+        self.assertLess(time.monotonic() - start, 60)
+        self.assertEqual(code, 1)
+        self.assertEqual(held, ['held'])
+        self.assertRegex(out, r'(?m)^=== batch_ok NOT RUN$')
+        self.assertIn('stopped: a pause is active', out)
+        self.assertEqual(heavy.lock_state(), 'free')
 
     def test_refuses_a_command_that_is_not_a_module_list(self):
         for command in (['sleep', '1'], [sys.executable, '-m', 'unittest'],
@@ -2058,6 +2083,14 @@ class BatchTest(HeavyRunBase):
         code, states = self.receipts('batch_ok', 'batch_fail', 'batch_ok')
         self.assertEqual(code, 1)
         self.assertEqual([(module, status != 0) for module, status, _ in states], [('batch_fail', True)])
+
+    def test_a_zero_exit_without_a_full_pass_records_a_receipt(self):
+        # Final round B1: a zero exit with a skip, no test or no readable summary is negative evidence that hides an
+        # earlier pass of the module; only a coherent full pass records nothing.
+        code, states = self.receipts('batch_ok', 'batch_skip', 'batch_empty', 'batch_quiet')
+        self.assertEqual(code, 1)
+        self.assertEqual([module for module, _, _ in states], ['batch_skip', 'batch_empty', 'batch_quiet'])
+        self.assertEqual([status for module, status, _ in states if module != 'batch_empty'], [0, 0])
 
     def test_batch_receipts_are_published_after_the_lock_is_released(self):
         # Security round 2 B3: a stalled receipt writer never holds the machine lock.
