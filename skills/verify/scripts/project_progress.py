@@ -1198,7 +1198,7 @@ def main(argv=None):
         if args.show is not None:
             # Read-only: the effective release keys of this repository (docs/specs/review-scope.md I8).
             if (args.choice != 'settings' or args.label is not None or args.clear is not None
-                    or args.dry_run or args.yes or args.expect is not None):
+                    or args.dry_run or args.yes or args.expect is not None or args.token is not None):
                 raise ValueError('show takes no other option')
             print('\n'.join(release_lines(os.getcwd())))
             return 0

@@ -1373,7 +1373,9 @@ def history_eligibility(checkout, ledger, base, head, reviews_at=None):
     fallback, the higher-model exception and routing for the kind do not matter here: they filter only the deciding
     choice in `merge_check.py`. An unreadable record is left eligible. `reviews_at(named)` gives the posting records
     (merge_check passes its own); without it they come from `ledger`, and the answer is None when the ledger is missing
-    or does not parse. `checkout`, `base` and `head` are not read."""
+    or does not parse. Posting records that cannot be read for a named head count as none, so its markers are "pending"
+    (as `merge_check.at_head` does): an earlier APPROVE never retires ids there. `checkout`, `base` and `head` are not
+    read."""
     if reviews_at is None:
         try:
             if ledger is None:
@@ -1394,7 +1396,12 @@ def history_eligibility(checkout, ledger, base, head, reviews_at=None):
             family = marker_family(second)
             if family is None:
                 return False
-            reviews = at[named] if named in at else at.setdefault(named, reviews_at(named))
+            if named not in at:
+                try:
+                    at[named] = reviews_at(named)
+                except (KeyError, TypeError, ValueError):  # unreadable posting records: none, as merge_check reads them
+                    at[named] = {}
+            reviews = at[named]
             if report["cid"] is None or reviews.get((report["cid"], family)) is None:
                 return "pending"
             return marker_tied(reviews, report["cid"], family, second)

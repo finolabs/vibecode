@@ -219,7 +219,7 @@ class ProgressTest(unittest.TestCase):
     def test_show_release_takes_no_other_option(self):
         import io
         for extra in (['--yes'], ['--dry-run'], ['--set', 'hosted-ci=on'], ['--clear', 'hosted-ci'],
-                      ['--expect', '0' * 64]):
+                      ['--expect', '0' * 64], ['--token', '0' * 64]):
             with self.subTest(extra=extra), mock.patch('os.getcwd', return_value=str(self.repo)), \
                     mock.patch('sys.stdout', new_callable=io.StringIO) as out, \
                     mock.patch('sys.stderr', new_callable=io.StringIO):

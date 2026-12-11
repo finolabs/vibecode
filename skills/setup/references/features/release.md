@@ -17,11 +17,11 @@ Yes: Save `off` for this repository; once deferred testing ships, every task and
 No: Leave the key unchanged, so deferred testing applies here once it ships; ask later with /setup release.
 Undo: `python3 -I <this skill folder>/scripts/project_progress.py settings --clear deferred-tests`, so the default (on) applies again.
 Choices: "Yes, run task tests" / "No, keep deferring tests".
-On a yes run `python3 -I <this skill folder>/scripts/project_progress.py settings --set deferred-tests=off` from inside the repository. While the value is `off` from this repository, ask the inverse instead, "Defer tests to the test points again in this repository?", whose yes runs `settings --clear deferred-tests` (the absent key means on) and whose no leaves `off`.
+On a yes run `python3 -I <this skill folder>/scripts/project_progress.py settings --set deferred-tests=off` from inside the repository. While the value is `off` from this repository, ask the inverse instead, with its own preview first: `"deferred-tests": "off"` removed from the same file, so the absent key gives the default, on. Ask: "Defer tests to the test points again in this repository?" Its yes runs `settings --clear deferred-tests`; its no leaves `off`.
 
 ## Hosted CI
 
-Branch on the value `--show release` reported. While it is on from this repository, ask only the opt-out below, whether or not a workflow is still there. Otherwise ask only when the repository has a CI workflow (a workflow file in `.github/workflows`, or the CI evidence `checks_setup.py detect` lists); with none, say so and leave the key unset (off).
+Branch on the value `--show release` reported. While it is on from this repository, ask only the opt-out below, whether or not a workflow is still there. Otherwise ask only when the repository has a CI workflow: a `.yml` or `.yaml` file in `.github/workflows`. Check presence only, by listing the file names; never read a workflow file or run `checks_setup.py detect` here, whose output carries workflow command text. With none, say so and leave the key unset (off).
 To turn it on, show the exact value `"hosted-ci": "on"` in the same file; an absent key means off. Ask: "Use this repository's hosted CI as a runner at its test points?"
 Yes: Save `on`; once the test points ship, one may take the hosted checks at the head as its runner. The agent then reads only the check status bound to that head and the bounded failure-annotation summary, never a job log; until that summary reader ships, verification stays local. Nothing is sent.
 No: Leave the key unchanged (absent means off); the local runner stays the only one.

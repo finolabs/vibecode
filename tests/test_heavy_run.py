@@ -2132,6 +2132,22 @@ class BatchTest(HeavyRunBase):
         self.assertLessEqual(seen[0], 1.0)
         self.assertEqual(seen[1], 5)
 
+    def test_a_cap_crossed_while_the_environment_is_prepared_starts_no_probe(self):
+        # The remaining time is read just before each launch, with no floor above it: a spent budget skips the probe.
+        clock = [0.0]
+
+        def prepare():
+            clock[0] = 20.0  # preparing the environment takes the recheck past its cap
+            return {}
+        fake = types.SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda seconds: None)
+        with mock.patch.object(heavy, 'time', fake), mock.patch.object(heavy.run_env, 'environment', prepare), \
+                mock.patch.object(heavy.subprocess, 'run', side_effect=AssertionError('probe after the cap')):
+            heavy.PROBE_DEADLINE = 10.0
+            try:
+                self.assertIsNone(READ_PRESSURE())
+            finally:
+                heavy.PROBE_DEADLINE = None
+
     def test_a_host_rule_for_the_wrappers_own_interpreter_makes_the_batch_heavy(self):
         # Security round 2 B1: admission classifies the argv the batch launches as well as the canonical form.
         self.classify = lambda argv: argv[0] == sys.executable
@@ -2165,6 +2181,24 @@ class BatchTest(HeavyRunBase):
         text = ''.join(sink)
         self.assertEqual(text.count('=== m'), 50)
         self.assertRegex(text, r'heavy_run: \d+ failure tails dropped')
+
+    def test_the_output_queue_counts_encoded_bytes(self):
+        # The diagnostic cap counts the bytes the writer sends, not code points.
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        class Stalled(io.StringIO):
+            def write(self, text):
+                release.wait(10)
+                return len(text)
+        with mock.patch.object(heavy, 'BATCH_QUEUE_BYTES', 4096), contextlib.redirect_stdout(Stalled()):
+            out = heavy.BatchOutput()
+            for _ in range(4):
+                out.put('é' * 1000, diagnostic=True)  # 2,000 bytes each
+            self.assertLessEqual(out.queued, 4096)
+            self.assertGreaterEqual(out.dropped, 1)
+            release.set()
+            out.close(5)
 
     def test_a_stalled_pipe_does_not_abort_the_wrapper_at_exit(self):
         # Code round 2 B4: with stdout a real pipe nobody reads, the wrapper exits with the batch's own status.

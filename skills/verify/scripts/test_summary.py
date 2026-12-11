@@ -413,6 +413,9 @@ def summarize(code, batch, root):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if argv in (['-h'], ['--help']):
+        print('usage: test_summary.py <batch id>')
+        return 0
     if len(argv) != 1 or not BATCH_ID.fullmatch(argv[0]):
         print('usage: test_summary.py <batch id>', file=sys.stderr)
         return 2
