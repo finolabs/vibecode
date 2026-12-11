@@ -2214,7 +2214,7 @@ class BatchKeepTest(HeavyRunBase):
         self.git('switch', '-q', '-c', 'topic')
 
     def git(self, *args):
-        return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *args], check=True,
+        return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', *args], check=True,
                               capture_output=True, text=True, env={'PATH': os.environ['PATH'],
                                                                    'GIT_CONFIG_NOSYSTEM': '1',
                                                                    'GIT_CONFIG_GLOBAL': os.devnull}).stdout.strip()
