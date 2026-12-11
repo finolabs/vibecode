@@ -29,7 +29,7 @@ Later rounds can find new Medium issues in code the earlier rounds already read.
 
 - **Counted marker.** An eligible GitHub PR comment whose unedited first line is an `fnl-review` marker and whose author has write access. The reader checks the SHA, kind and verdict as it does today, plus the finding-ruling condition for an `APPROVE` (5.3).
 - **Attempt and round.** An attempt is a counted marker of the kind, ordered by GitHub creation time. A round is a distinct reviewed head of the kind, ordered by its first attempt. A retry at the same head is another attempt, not another round. A head that only inherits a review through review carry is not a reviewed head of its own. For docs, use the same docs and code markers as `review_pr.decide`. Docs never substitutes for code.
-- **Baseline head.** The latest earlier reviewed head of the kind other than the head under review. Use its latest counted marker, with `REWORK` winning a tie, as for a final verdict. Do not skip to an older marker or round to make the evidence fit.
+- **Baseline head.** The latest earlier reviewed head of the kind other than the head under review. Use its latest counted marker that passes the eligibility filter, with `REWORK` winning a tie, as for a final verdict. Do not skip an eligible marker or round to make the evidence fit.
 - **Blocking count.** A counted `APPROVE` is zero. A `REWORK` uses its count line (4.3). A count missing, invalid or inconsistent with the report is unknown. An uncounted approval and unreadable history are not zero.
 
 ### Threat model
@@ -96,7 +96,7 @@ Let `H0` be the baseline head and `H1` the new head.
 
 ### 5.3 Earlier findings on both sides
 
-For each kind the report covers, the source reports are the earlier eligible `REWORK` comments with findings still open for the kind, including earlier heads and same-head retries. Read their findings and later rulings in comment order. A newer report does not replace an omitted source report. Use `<comment-id>#B<n>` to address an id, so two reports' `B1`s cannot be swapped.
+For each kind the report covers, the source reports are the earlier eligible `REWORK` comments with findings still open for the kind, including earlier heads and same-head retries. Read their findings and later rulings in comment order. Eligible means the tie `merge_check.py --independent` applies, judged inside that walk (owner decision, 11/12/2026): a report it refuses opens and retires no id, and a `REWORK` no dispatch recorded yet stays open; `post_review.py` refuses to post a kind with an earlier `REWORK` when it cannot read that tie. A newer report does not replace an omitted source report. Use `<comment-id>#B<n>` to address an id, so two reports' `B1`s cannot be swapped.
 
 A later report has one ruling per open id under `### Earlier findings`. Each line includes its id, `fixed`, `not fixed` or `partly fixed` (or `does not hold` on a same-head retry), and evidence at the reviewed head. It also states current severity and a blocking or Deferrable disposition. `Fixed` and `does not hold` close the id. An unresolved ruling remains open if it still blocks and is included in the new report's numbered blockers. An unresolved finding below the applicable threshold is recorded as Deferrable, not silently dropped.
 

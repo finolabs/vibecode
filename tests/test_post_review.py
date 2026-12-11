@@ -102,6 +102,10 @@ else:
         self.addCleanup(patch.stop)
         self.body = post.create_run_folder()
         self.body.write_text(BODY)
+        # The merge check's tie (`review_route.history_eligibility`) admits every report unless a test says otherwise.
+        patch = mock.patch.object(post, "history_eligibility", return_value=lambda report, kind, head: True)
+        self.eligibility = patch.start()
+        self.addCleanup(patch.stop)
 
     def remote(self, remote):
         (self.checkout / ".git/config").write_text('[remote "origin"]\n\turl = ' + remote + '\n')
@@ -132,10 +136,10 @@ else:
     def test_fixed_argv_post_and_view_with_verified_stdin(self):
         post.post(31, self.body, self.checkout)
         self.assertEqual(self.calls(), [
-            ["pr", "view", "31", "--repo", "github.com/sample-owner/sample-repository", "--json", "headRefOid,comments"],
+            ["pr", "view", "31", "--repo", "github.com/sample-owner/sample-repository", "--json", "headRefOid,baseRefOid,comments"],
             ["api", "user", "--jq", ".login"],  # the posting login, the provenance of each verified comment
             ["pr", "comment", "31", "--repo", "github.com/sample-owner/sample-repository", "--body-file", "-"],
-            ["pr", "view", "31", "--repo", "github.com/sample-owner/sample-repository", "--json", "headRefOid,comments"]])
+            ["pr", "view", "31", "--repo", "github.com/sample-owner/sample-repository", "--json", "headRefOid,baseRefOid,comments"]])
         comments = json.loads((self.base / "comments.json").read_text())
         self.assertEqual(comments[0]["body"], BODY)
         self.assertTrue(post.posting_verified(comments, "sample-reviewer", MARKER))
@@ -442,6 +446,24 @@ else:
         self.assertTrue(all(c[0] != "api" or c[1] == "user"
                             or c[1].endswith(("/sample-writer/permission", "/stranger/permission"))
                             for c in self.calls()))
+
+    def test_the_open_ids_are_the_merge_checks_and_unknown_ties_refuse(self):
+        # Owner decision, 11/12/2026: a REWORK the merge check's tie refuses opens no id a reviewer must rule on.
+        old = "f" * 40
+        self.earlier(f"<!-- fnl-review kind=code head={old} verdict=REWORK -->\nReviewer: claude\n"
+                     "<!-- fnl-review-blocking 1 -->\n### Blocking findings\n- B1: a\n")
+        ruled = BODY + "### Earlier findings\n- 900#B1: fixed; High; blocking; seen\n"
+        self.eligibility.return_value = lambda report, kind, head: report["cid"] != 900
+        self.assertIn("not exactly the open earlier ids", self.refused(ruled))
+        self.assertEqual(self.eligibility.call_args[0][1:], (None, HEAD))  # the view's base, absent here
+        # Without the tie, an earlier REWORK of the kind could open other ids than the merge check's: refused.
+        self.eligibility.return_value = None
+        for body in (BODY, ruled):
+            with self.subTest(body=body):
+                self.assertIn("cannot be read", self.refused(body))
+        security = MARKER.replace("kind=code", "kind=security")
+        self.body.write_text(security + "\nNo findings.\n")  # no earlier REWORK of this kind: nothing to tell apart
+        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
 
     def test_an_unreconciled_legacy_report_refuses_every_report(self):
         self.earlier(f"<!-- fnl-review kind=code head={HEAD} verdict=REWORK -->\nold free-form report\n")

@@ -938,7 +938,8 @@ def valid_families(families):
 
 
 def eligibility(families, head, fallback_family=None):
-    """`eligible(report, literal kind, named head)` for `review_pr.decide` under --independent: True when the marker
+    """`eligible(report, literal kind, named head)` for `review_pr.decide` and its history walk under --independent
+    (`review_route.history_eligibility` mirrors it without a fallback family): True when the marker
     passes every independence rule the loop in `evaluate` checks, "pending" when no dispatch recorded it yet, else
     False (owner decisions, 11/12/2026; review-scope.md I6, routing-resolver.md decision 9). A marker that names an
     owner exception is judged at its own head by the exception checks. Under --fallback-family the fallback's own
@@ -950,6 +951,7 @@ def eligibility(families, head, fallback_family=None):
     import review_route
     authors = families["authors"]
     exception_of = families.get("exception_of") or (lambda dispatch: None)
+    records = {}  # the posting records per named head, read once: the history walk asks for every report
 
     def eligible(report, literal, named):
         try:
@@ -964,7 +966,7 @@ def eligibility(families, head, fallback_family=None):
             family = fallback_family if fallback_marker else reviewer_family(second)
             if family is None:
                 return False
-            recorded = at_head(families, named, head)
+            recorded = records[named] if named in records else records.setdefault(named, at_head(families, named, head))
             dispatch, refusal = tied(recorded, report["cid"], family, second, kind=literal)
             if dispatch is None:
                 return "pending" if refusal.startswith("no accepted") else False

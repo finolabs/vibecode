@@ -410,6 +410,29 @@ class EligibilityFirstTest(unittest.TestCase):
         self.assertFalse(ok, lines)
         self.assertTrue(any(line.startswith("BLOCK code review: latest verdict is REWORK") for line in lines), lines)
 
+    def test_an_unrecorded_docs_approve_retires_nothing_before_code_may_serve_docs(self):
+        # Code review B1 of PR 552, round 5: eligibility applies inside the history walk, so a docs APPROVE no dispatch
+        # recorded leaves the eligible docs REWORK open, code markers do not join docs, and the REWORK decides.
+        comments = [self.post(10, "docs", "REWORK", at="01"), self.post(11, "code", "APPROVE", at="02"),
+                    self.post(12, "docs", "APPROVE", at="03", rulings=(ruling(10),))]
+        ok, lines = self.gate(comments, {10: "codex", 11: "codex"})
+        self.assertFalse(ok, lines)
+        self.assertTrue(any(line.startswith("BLOCK docs review: latest verdict is REWORK") for line in lines), lines)
+        # Once its own dispatch records the docs APPROVE, it retires the finding and passes.
+        self.assertTrue(self.gate(comments, {10: "codex", 11: "codex", 12: "codex"})[0])
+
+    def test_an_author_family_docs_rework_opens_nothing_that_excludes_an_eligible_code_rework(self):
+        # Security review B1 of PR 552, round 5: an author-family docs REWORK opens no docs finding, so the eligible code
+        # REWORK still serves docs and blocks the older docs APPROVE.
+        comments = [self.post(10, "docs", "APPROVE", at="01"), self.post(11, "code", "REWORK", at="02"),
+                    self.post(12, "docs", "REWORK", at="03", reviewer="claude")]
+        ok, lines = self.gate(comments, {10: "codex", 11: "codex", 12: "claude"})
+        self.assertFalse(ok, lines)
+        self.assertTrue(any(line.startswith("BLOCK docs review: latest verdict is REWORK") for line in lines), lines)
+        self.assertEqual([r["cid"] for r in sys.modules[mc.candidates.__module__].kind_history(
+            comments, lambda who: who in WRITERS, "docs", eligible=lambda r, kind, head: r["cid"] != 12)[0]
+            if r.get("refused")], [12])
+
 
 if __name__ == "__main__":
     unittest.main()

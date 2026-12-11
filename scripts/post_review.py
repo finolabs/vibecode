@@ -348,7 +348,7 @@ def gh_call(executable, args, body=None, not_found=None):
 
 def view(executable, pr, repo):
     try:
-        result = gh_call(executable, ["pr", "view", str(pr), "--repo", repo, "--json", "headRefOid,comments"])
+        result = gh_call(executable, ["pr", "view", str(pr), "--repo", repo, "--json", "headRefOid,baseRefOid,comments"])
         if len(result.encode()) > 4 * 1024 * 1024:
             raise ValueError("oversized view")
         data = json.loads(result)
@@ -418,6 +418,19 @@ def dispatch_start(dispatch):
     if len(found) != 1 or found[0].get("kind") != "review":
         raise ValueError("no review dispatch")
     return found[0]
+
+
+def history_eligibility(checkout, base, head):
+    """The merge check's tie for the history walk (`review_route.history_eligibility`), from the local ledger read
+    only; None when the ledger, the base or the author families cannot be read."""
+    try:
+        import review_route
+        ledger = review_route.local_ledger()
+        if ledger is None or not isinstance(base, str) or not re.fullmatch(r"[0-9a-f]{40}", base):
+            return None
+        return review_route.history_eligibility(checkout, ledger, base, head)
+    except Exception:  # noqa: BLE001 - unreadable evidence is handled by the conservative rule in `post_locked`
+        return None
 
 
 def check_relay(body, relay):
@@ -591,7 +604,7 @@ def post(pr, path, checkout, relay=None, dispatch=None):
         # Held from the first read of the comments through the last verification.
         shared = hold_report(repo, pr, sections)
         try:
-            return post_locked(pr, path, repo, sections, several, relayed)
+            return post_locked(pr, path, repo, sections, several, relayed, checkout)
         finally:
             for fd in shared:
                 os.close(fd)
@@ -599,7 +612,7 @@ def post(pr, path, checkout, relay=None, dispatch=None):
         os.close(lock)
 
 
-def post_locked(pr, path, repo, sections, several, relayed):
+def post_locked(pr, path, repo, sections, several, relayed, checkout=None):
     body = "".join(sections)
     executable = trusted_gh()
     current = view(executable, pr, repo)
@@ -617,9 +630,16 @@ def post_locked(pr, path, repo, sections, several, relayed):
     if len(current["comments"]) + len(pending) > review_pr.PAGE:
         raise Refused(f"{review_pr.PAGE} or more comments; an earlier report may be cut off")
     can_write = writer_check(executable, repo)
+    # The open ids come from the merge check's own tie, so an ineligible REWORK opens none (owner decision,
+    # 11/12/2026). Without it, a kind with an earlier REWORK is refused: its open ids could differ from the merge check's.
+    walk = history_eligibility(checkout or Path.cwd(), current.get("baseRefOid"), head)
 
     def validate(section, comments):
-        problem = review_pr.report_problem(section, comments, can_write)
+        kind = MARKER.fullmatch(marker_line(section))[1]
+        if walk is None and any(item["verdict"] == "REWORK" for item in review_pr.reports(comments, can_write, kind)):
+            raise Refused("the local ledger or the author families cannot be read to tell which earlier REWORKs "
+                          "count; post from the pull request's checkout")
+        problem = review_pr.report_problem(section, comments, can_write, walk)
         if problem:
             raise Refused(problem)
         check_exception(executable, section, comments)

@@ -1363,6 +1363,46 @@ def marker_tied(reviews, cid, family, second):
     return not (named and recorded != named)
 
 
+def history_eligibility(checkout, ledger, base, head):
+    """`eligible(report, literal kind, named head)` for `review_pr`'s history walk: the tie `merge_check.py
+    --independent` applies (its `eligibility` without a fallback family), so the open ids a reviewer is told to rule
+    on are the ones the merge check requires (owner decision, 11/12/2026). True for an owner exception marker, or a
+    marker its reviewer family's accepted dispatch at the named head recorded, with its model, routed for the kind,
+    with no owner exception, by a non-author family or a higher model; "pending" with no such dispatch; else False.
+    An unreadable record is left eligible, as there. None when the ledger or the author families cannot be read."""
+    try:
+        authors, ranks = author_evidence(checkout, ledger, base=base, head=head)
+    except Exception:  # noqa: BLE001 - no author evidence, no filter; the caller decides what that means
+        return None
+    at = {}
+
+    def eligible(report, literal, named):
+        try:
+            second = marker_second(report)
+            if review_pr.exception_field(second) != (None, None):
+                return True
+            family = marker_family(second)
+            fallback = f"Reviewer: {family} (same family as the author; no other family reachable)"
+            if family is None or second == fallback or second.startswith(fallback + " "):
+                return False
+            reviews = at[named] if named in at else at.setdefault(named, posted_reviews(named, ledger))
+            record = reviews.get((report["cid"], family)) if report["cid"] is not None else None
+            if record is None:
+                return "pending"
+            if (not marker_tied(reviews, report["cid"], family, second)
+                    or not review_pr.routed_for(dispatch_kinds(record[1], ledger), literal)
+                    or dispatch_exception(record[1], ledger) is not None):
+                return False
+            if family in authors:
+                model = (MODEL_FIELD.findall(second) or [""])[0].casefold()
+                return bool(model and higher_model(family, model, ranks)
+                            and isinstance(record[0], str) and record[0].casefold() == model)
+            return True
+        except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+            return True
+    return eligible
+
+
 def local_ledger():
     """The local ledger's text, None when there is none; a ledger that does not parse raises."""
     try:
@@ -1440,12 +1480,14 @@ def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True)
     round before it can be the baseline. The baseline is the marker `review_pr.decide` selects at that earlier head,
     as the merge check does, after filtering out every marker today's ledger tie does not qualify (a family that did
     not write that head, a dispatch routed for its kind, no owner exception); a REWORK no dispatch recorded yet still
-    decides and leaves the round whole. `fetch=False` (the read-only
+    decides and leaves the round whole. The open ids and the baseline's history walk use the merge check's own tie
+    (`history_eligibility`), unfiltered when it cannot be read. `fetch=False` (the read-only
     brief) never fetches a missing object; the round is then whole."""
+    walk = history_eligibility(checkout, ledger, tip, h1) if ledger is not None else None
     history = review_pr.attempts(comments, can_write, kind)
     rounds = review_pr.review_rounds(comments, can_write, kind)
     earlier = rounds[:rounds.index(h1)] if h1 in rounds else rounds
-    state = review_pr.kind_state(comments, can_write, kind)
+    state = review_pr.kind_state(comments, can_write, kind, walk)
     view = {"next": len(earlier) + 1, "latest": history[-1]["head"] if history else None,
             "count": history[-1]["count"] if history else None, "known": bool(history), "baseline": None,
             "base": None, "diff": None, "open": sorted(state["open"]),
@@ -1499,7 +1541,7 @@ def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True)
             if not review_pr.routed_for(routed, literal):  # the report's own literal kind
                 return False
             return family not in authored()[2]
-        marker = review_pr.decide(comments, can_write, kind, [h0], eligible)
+        marker = review_pr.decide(comments, can_write, kind, [h0], eligible, walk or (lambda *_: True))
         if marker is None or not marker["survived"] or eligible(marker, marker["kind"], h0) is not True:
             raise Whole("no-baseline")
         base, diff, _ = authored()

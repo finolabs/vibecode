@@ -497,11 +497,19 @@ def apply_reconciliations(state, reconciled, before=None):
             state["open"].update({(cid, k): head for k in ids})
 
 
-def kind_history(comments, can_write, kind, reconciled=None):
+def admitted(eligible, report, kind):
+    """Whether `eligible(report, literal kind, head)` lets the report count: True, or "pending" (no dispatch recorded
+    yet) for a REWORK, which keeps blocking. Without `eligible`, every report is admitted."""
+    answer = True if eligible is None else eligible(report, kind, report["head"])
+    return answer is True or (answer == "pending" and report["verdict"] == "REWORK")
+
+
+def kind_history(comments, can_write, kind, reconciled=None, eligible=None):
     """Walk one marker kind's counted reports in creation order (`reports`). Each report gets `counted` (an APPROVE only when its
     structure is valid and its rulings retire exactly the open ids) and `ids` it opened; returns (reports, final
     state). State: {"open": {(cid, k): source head}, "unresolved": {cid: source head}}. An owner's enumeration takes
-    effect at its own place in that order (`apply_reconciliations`)."""
+    effect at its own place in that order (`apply_reconciliations`). A report `eligible` refuses (`admitted`) gets
+    `counted` False and `refused` True and opens or retires nothing (owner decision, 11/12/2026)."""
     reconciled = reconciliations(comments, can_write) if reconciled is None else reconciled
     state = {"open": {}, "unresolved": {}}
     found = reports(comments, can_write, kind)
@@ -511,6 +519,9 @@ def kind_history(comments, can_write, kind, reconciled=None):
         if report["verdict"] == "APPROVE":
             matched = matched and report["count"] == 0
         report["counted"] = report["verdict"] == "REWORK" or matched
+        if report["counted"] and not admitted(eligible, report, kind):
+            report["counted"], report["refused"] = False, True
+            continue
         if matched:
             kept = still_blocking(rulings(report["body"]))
             state = {"open": {key: head for key, head in state["open"].items() if key in kept}, "unresolved": {}}
@@ -527,27 +538,27 @@ def kind_history(comments, can_write, kind, reconciled=None):
     return found, state
 
 
-def kind_state(comments, can_write, kind):
+def kind_state(comments, can_write, kind, eligible=None):
     """The open ids and unresolved sources a new report of marker kind `kind` must rule on now."""
-    return kind_history(comments, can_write, kind)[1]
+    return kind_history(comments, can_write, kind, eligible=eligible)[1]
 
 
-def report_problem(body, comments, can_write):
+def report_problem(body, comments, can_write, eligible=None):
     """Why posting `body` (marker first line) on a pull request with `comments` breaks the round rules, or None."""
     match = MARKER.fullmatch(body_lines(body)[0])
     if not match:
         return "the first line is not a review marker"
     problem = structure_problem(match[3], body)
-    return problem or rulings_problem(body, match[2], kind_state(comments, can_write, match[1]), match[3])
+    return problem or rulings_problem(body, match[2], kind_state(comments, can_write, match[1], eligible), match[3])
 
 
-def uncounted_approvals(comments, can_write):
+def uncounted_approvals(comments, can_write, eligible=None):
     """Indexes into `comments` of eligible APPROVE markers that do not count: malformed, or not ruling exactly the
     open ids of their marker kind at their position."""
     reconciled = reconciliations(comments, can_write)
     skipped = set()
     for kind in ("code", "security", "docs", "ui"):
-        found, _ = kind_history(comments, can_write, kind, reconciled)
+        found, _ = kind_history(comments, can_write, kind, reconciled, eligible)
         skipped.update(report["index"] for report in found if not report["counted"])
     return skipped
 
@@ -558,34 +569,38 @@ def code_serves_docs(state):
     return not state["open"] and not state["unresolved"]
 
 
-def attempts(comments, can_write, kind):
+def attempts(comments, can_write, kind, eligible=None):
     """Counted attempts of a review kind (docs: docs markers, and code markers when `code_serves_docs`), ordered by
     creation time then comment order: [{kind, cid, head, verdict, created, count}] with count None when unknown."""
     reconciled = reconciliations(comments, can_write)
     found, marker_kinds = [], (kind,)
     if kind == "docs":
-        docs, state = kind_history(comments, can_write, "docs", reconciled)
+        docs, state = kind_history(comments, can_write, "docs", reconciled, eligible)
         found.extend(report for report in docs if report["counted"])
         marker_kinds = ("code",) if code_serves_docs(state) else ()
     for marker_kind in marker_kinds:
-        found.extend(report for report in kind_history(comments, can_write, marker_kind, reconciled)[0]
+        found.extend(report for report in kind_history(comments, can_write, marker_kind, reconciled, eligible)[0]
                      if report["counted"])
     return sorted(found, key=lambda report: (report["created"], report["index"]))
 
 
-def candidates(comments, can_write, kind, heads, eligible=None):
+def candidates(comments, can_write, kind, heads, eligible=None, walk=None):
     """(kept, refused): every counted report that may decide `kind` at a head in `heads` (newest first), each a copy
     with `steps`, its head's place in `heads`, filtered by every eligibility rule before any choice (owner decisions,
     11/12/2026). Counted means a writer's marker whose structure and rulings hold (`kind_history`); for docs, code
     markers join while code may serve docs (`code_serves_docs`), each keeping its literal `kind`. A marker that names an
     owner exception is refused at a carried head. `eligible(report, literal kind, head)` answers True, False or
     "pending" (no dispatch recorded yet); a pending REWORK is kept and blocks, a pending or ineligible APPROVE and an
-    ineligible REWORK are refused, so none displaces, retires or stops the carry of an eligible one."""
+    ineligible REWORK are refused, so none displaces, retires or stops the carry of an eligible one. `walk` (default
+    `eligible`) filters inside the history walk (`kind_history`), so a refused report opens and retires nothing, the
+    docs state that admits code markers included; a different `eligible` then filters only the choice."""
+    walk = eligible if walk is None else walk
     reconciled = reconciliations(comments, can_write)
-    history, state = kind_history(comments, can_write, kind, reconciled)
-    found = [report for report in history if report["counted"]]
+    history, state = kind_history(comments, can_write, kind, reconciled, walk)
+    found = [report for report in history if report["counted"] or report.get("refused")]
     if kind == "docs" and code_serves_docs(state):
-        found += [report for report in kind_history(comments, can_write, "code", reconciled)[0] if report["counted"]]
+        found += [report for report in kind_history(comments, can_write, "code", reconciled, walk)[0]
+                  if report["counted"] or report.get("refused")]
     place = {}
     for steps, head in enumerate(heads):
         place.setdefault(head, steps)
@@ -597,10 +612,10 @@ def candidates(comments, can_write, kind, heads, eligible=None):
         report = {**report, "steps": place[report["head"]]}
         second = (body_lines(report["body"]) + [""])[1]
         if report["steps"] and exception_field(second) != (None, None):
-            answer = False  # an owner exception counts only at its own head (docs/specs/review-scope.md D1 rule 5)
+            keep = False  # an owner exception counts only at its own head (docs/specs/review-scope.md D1 rule 5)
         else:
-            answer = True if eligible is None else eligible(report, report["kind"], report["head"])
-        if answer is True or (answer == "pending" and report["verdict"] == "REWORK"):
+            keep = not report.get("refused") and (walk is eligible or admitted(eligible, report, report["kind"]))
+        if keep:
             kept.append(report)
         else:
             refused.append(report)
@@ -618,11 +633,11 @@ def latest(found):
                key=lambda report: (report["created"], report["verdict"] == "REWORK"))
 
 
-def decide(comments, can_write, kind, heads, eligible=None):
+def decide(comments, can_write, kind, heads, eligible=None, walk=None):
     """The report that decides `kind` over `heads` (newest first): the latest of `candidates`' kept reports, with
     `survived` True; when none survives, the latest refused one with `survived` False, so its refusal is reported as
     before. None when no counted report names a head in `heads`. Without `eligible`, every report is eligible."""
-    kept, refused = candidates(comments, can_write, kind, heads, eligible)
+    kept, refused = candidates(comments, can_write, kind, heads, eligible, walk)
     chosen = latest(kept)
     if chosen is not None:
         return {**chosen, "survived": True}
