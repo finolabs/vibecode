@@ -1138,6 +1138,7 @@ def cmd_purge(args):
     except Exception:
         incomplete.append("purge: events in the state folder not fully purged; run purge again")
     for purge, line in ((fm.purge_tickets, "purge: ticket folder not fully purged; run purge again"),
+                        (fm.purge_test_runs, "purge: kept test batches not fully purged; run purge again"),
                         (fm.purge_canonical,
                          "purge: events in the default state folder not fully purged; run purge again")):
         try:

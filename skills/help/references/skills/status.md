@@ -14,4 +14,4 @@ Typed by the user only.
 - Overview compares first recorded review-to-merge with latest approval-to-merge. Its throughput pane compares measured waits and rounds for matched cohorts in two calendar windows. Missing measurements read unknown. Review/rework tokens, where complete, exclude other development spend and are separate from estimated loading cost and quota.
 - Leave the page open: while its tab is visible it reloads its data every 5 seconds.
 - Run it inside a repository to add that repository to the page by name.
-- `purge` asks before deleting usage events and heavy-job tickets, and reports any unfinished cleanup. Stopping the recording is a separate question.
+- `purge` asks before deleting usage events, heavy-job tickets and kept test batches and baselines, and reports any unfinished cleanup. Stopping the recording is a separate question.

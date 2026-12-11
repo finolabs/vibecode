@@ -192,18 +192,32 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   when the record cannot be written even then, the wrapper keeps the lock until that group is gone).
   A module whose group outlives it stops the batch with its record kept. Output on stdout: per module one line
   `=== <module> rc=<n> <seconds>s <OK|FAILED (failures=a, errors=b)|FAILED (no unittest summary)|FAILED (could not
-  start)|TIMEOUT|STOPPED (memory ceiling)|STOPPED (setup failed)>`, followed by that module's last 200 lines of
-  stdout and stderr only when it did not pass (at most 64 KiB is kept in memory), a
-  `=== <module> NOT RUN` line for each module never started, and one summary line `=== batch: <n> modules, <a> OK,
-  <b> FAILED, <c> TIMEOUT, <d> NOT RUN; tests ran <t>, failures <f>, errors <e>; <seconds>s[; stopped: <reason>]`.
-  Exit 0 when every module passed, 128 + the signal number after a forwarded signal, else 1; the entry and admission
+  start)|TIMEOUT|STOPPED (memory ceiling)|STOPPED (setup failed)>`, a `=== <module> NOT RUN` line for each module
+  never started, and one summary line `=== batch: <n> modules, <a> OK, <b> FAILED, <c> TIMEOUT, <d> NOT RUN; tests
+  ran <t>, failures <f>, errors <e>; <seconds>s[; stopped: <reason>]`.
+  The raw output is never printed (unit S3 of `docs/specs/review-scope.md` part I, I4, replacing the last 200 lines of
+  a module that did not pass): at most the last 64 KiB of its stdout and stderr is kept in memory, and after the
+  summary line come, when a module did not pass or a baseline was used, the failure summary of `test_summary.py` (a
+  count line, per new failure `<test id> <exception class> <file:line of the top frame inside the repository> <first
+  message line, at most 160 characters>`, a `<module> <result>: no failure details` line for a module whose failures
+  could not be read, then `cluster <n>: <k> tests at <file:line>: <normalized message>` with `  tests:` and `  rerun:`
+  lines, failures being one cluster when their top repository frame and their message with numbers, paths and hex ids
+  replaced are equal, and a `baseline:` line listing the baseline failures by id only). In a repository the batch is
+  kept under `<data root>/state/test-batches/<repository code>/<batch id>/` (folders 0700, files 0600): `batch.json`,
+  a metadata receipt (head, checkout identity digest, clean before and after, baseline commit, time, and per module
+  its result, exit code, counts and failing test ids split into new and baseline ones), and `<n>.out`, the kept output
+  of each module that did not pass; a line `=== kept as batch <id>; test_summary.py <id> prints this again` names it.
+  A batch is kept for 14 days or among the 20 newest of its repository, whichever is fewer, pruned when the next is
+  kept; `status purge` removes the folder. When it cannot be kept (no repository, an unsafe data root, the shared
+  sandbox), one stderr line says so and the summary on stdout is all there is.
+  Exit 0 when every module passed or failed only tests in the baseline (a module whose every counted failure was read
+  and is in the baseline), 128 + the signal number after a forwarded signal, else 1; the entry and admission
   exits (2, 64, 75, 77, 78) are unchanged. The counts and the test receipt come from the last 8 KiB of the module's
   stderr alone, through the same strict summary parser as a single run; a missing, ambiguous or malformed summary
-  counts as unavailable and never stops the batch. The batch's own output (the `===` lines, the failing output and
+  counts as unavailable and never stops the batch. The batch's own output (the `===` lines, the failure summary and
   the waiting reports) is handed to one writer thread that writes to the descriptors directly, so a stalled reader of
   stdout or stderr never keeps the lock and never aborts the wrapper at exit: the lock is released first, then the
-  wrapper waits at most 30 s for the rest. Failing output queued behind a slow sink is capped at 256 KiB for the whole
-  batch; what does not fit is dropped and one `heavy_run: <n> failure tails dropped` line says so. The lock and slot are released when
+  wrapper waits at most 30 s for the rest. The lock and slot are released when
   the list ends, on an error and after a signal, and the batch's signal handlers are put back. In a delegated run each
   module that did not fully pass (a zero exit with a skip, no test or no readable summary included) is one
   test-receipt entry, which stores the module name like any receipt: negative evidence
@@ -211,13 +225,27 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   the dispatch's other runs can be bound to the verifier's own launch; run a module on its own for a reusable pass.
   The entries are written after the lock is released, from the clean-state reading taken at each module's end. Without `--batch` the
   single-command behavior is unchanged.
+- Baseline (unit S3, review-scope I4): `run --batch --baseline <ref>` (refused without `--batch`; `<ref>` a plain
+  branch or commit name, else exit 2) resolves the merge base of `<ref>` and HEAD before admission (none: exit 2) and
+  reads `<data root>/state/test-baselines/<repository code>/<commit>.json`, the failing test ids per module of that
+  commit. Modules the cache lacks run first under the same admission and lock, as `=== baseline <module> ...` lines,
+  in a detached worktree of the commit made with Git hooks off under `<data root>/state/test-baselines/<repository
+  code>/work-<random>`, never inside the repository (code review D6); the worktree and its Git record are removed once
+  their ids are cached, keeping no other file. A module whose baseline run timed out, stopped or could not be read is
+  not cached and counts as having no baseline failures. One line `=== baseline <commit> built|cached: <n> known
+  failures` follows the summary line. A failure whose test id is in the baseline is counted and listed by id only. The
+  cache keeps the 20 newest commits per repository for 14 days. When the worktree cannot be made the line reads
+  `=== baseline unavailable: ...` and every failure counts as new.
+- Hosted annotations (security review D5): not built in unit S3. Reading a hosted run's failure annotations needs the
+  `hosted-ci` project setting of unit S1 and its own scoped exception in `CLAUDE.md`; the call it would use is the
+  fixed read-only `gh api repos/<owner>/<name>/check-runs/<check run id>/annotations` (GET, no log download).
 - Environment: the child and the script's own `vm_stat` launches start with the allowlisted environment of
   `run_env.py` (`run_env.environment()`), the same helper that `verify_claim.py` and `delegate_env.py` use, plus only
   the variable names the caller lists in `--pass-env NAME`; the structural launch-site test in `test_run_hygiene.py`
   covers the new script. The script never prints, logs or stores the environment, the command's arguments beyond a
-  40-character label passed with `--label`, or any output (the batch form prints the module names and the output of
-  a module that did not pass, and stores no output; a delegated run's test receipt stores the module names, as for a
-  single run). Working folder is the caller's, no shell.
+  40-character label passed with `--label`, or any output (the batch form prints the module names and the failure
+  summary, and keeps a module's output only in the private batch folder above; a delegated run's test receipt stores
+  the module names, as for a single run). Working folder is the caller's, no shell.
 - No network, no hook, no background process.
 
 Review findings carried to the implementation, not decided here: a kernel advisory lock on a never-replaced file was

@@ -813,6 +813,61 @@ def purge_canonical():
         return counter[0], False
 
 
+TEST_RUN_FOLDERS = ("test-batches", "test-baselines")
+
+
+def _remove_entries(folder):
+    """Remove everything under an opened folder, descending no-follow (a link is removed, never followed); returns
+    the files and links removed."""
+    count = 0
+    with os.scandir(folder) as entries:
+        names = [(entry.name, entry.is_dir(follow_symlinks=False)) for entry in entries]
+    for name, is_dir in names:
+        if is_dir:
+            child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+            try:
+                count += _remove_entries(child)
+            finally:
+                os.close(child)
+            os.rmdir(name, dir_fd=folder)
+        else:
+            os.unlink(name, dir_fd=folder)
+            count += 1
+    return count
+
+
+def purge_test_runs():
+    """Remove the kept test batches and cached test baselines under <data root>/state (docs/specs/review-scope.md
+    I4). Returns (files removed, complete). A linked, foreign or unsafe folder is refused, never followed."""
+    removed, complete = 0, True
+    try:
+        with dr.data_folder("state") as state:
+            for name in TEST_RUN_FOLDERS:
+                try:
+                    info = os.stat(name, dir_fd=state, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+                    complete = False
+                    continue
+                counter = [0]
+                try:
+                    folder = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=state)
+                    try:
+                        counter[0] = _remove_entries(folder)
+                    finally:
+                        os.close(folder)
+                    os.rmdir(name, dir_fd=state)
+                except OSError:
+                    complete = False
+                removed += counter[0]
+    except FileNotFoundError:
+        return removed, complete
+    except (OSError, ValueError):
+        return removed, False
+    return removed, complete
+
+
 def _ticket_name(name):
     return TICKET.fullmatch(name) is not None and int(name) <= MAX_PID
 
