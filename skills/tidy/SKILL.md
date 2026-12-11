@@ -5,19 +5,19 @@ description: Name and rename sessions, save handovers and write back decisions. 
 
 # Tidy: session hygiene
 
-In a delegated run, do not run this skill; the coordinator does (enforcer: `context_snapshot.py probe`, `quota_probe.py read` and `delegate`'s `handover_state.py write` refuse in worker mode).
+**Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged.
+
+The coordinator runs this skill; a delegated run leaves it to the coordinator (enforcer: `context_snapshot.py probe`, `quota_probe.py read` and `delegate`'s `handover_state.py write` refuse in worker mode).
 
 ## Context pressure
-
-**Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged.
 
 When the compaction nudge fires, context passes about 60%, the host is about to compact, or work hands over to a fresh session or another writer, read [references/context-pressure.md](references/context-pressure.md) and follow it: the context check (`context_steward.py`), the handover before compaction (`handover_state.py`), when to compact or start fresh, and the writeback. The host owns its compaction threshold; the writeback is advisory (agent judgment). A rename alone does not need it.
 
 ## Remember or recall
 
-Corrected-lesson example: on 2026-11-07 a delegated test assertion dumped the process environment into the run log and provider context; retain the rule to use synthetic environments and compare variable names only.
-
 When the user asks to remember something or recall earlier decisions, lessons or project state, load [references/knowledge.md](references/knowledge.md). Use that procedure also when preserving a settled decision or lesson, or resolving a disagreement between notes and the repository. Load it only for this knowledge work; naming a session or preparing a handover with nothing new to remember does not need it.
+
+Corrected-lesson example: on 2026-11-07 a delegated test assertion dumped the process environment into the run log and provider context; retain the rule to use synthetic environments and compare variable names only.
 
 ## Handover content
 Read [references/handover.md](references/handover.md) for saving and continuing a handover; `handoff` Resume points here.

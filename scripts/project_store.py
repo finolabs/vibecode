@@ -41,7 +41,10 @@ SETTINGS_FILE = 'settings.json'
 SETTINGS_LIMIT = 16384
 SETTINGS_APPROVED = 'state/settings-approved'
 SETTING_KEYS = ('ledger', 'tasks', 'parallel', 'parallel-caps', 'label', 'autopilot', 'auto-merge',
-                'decision-matrix')
+                'decision-matrix', 'deferred-tests', 'hosted-ci')
+# The release keys of docs/specs/review-scope.md I8, `on` or `off`, with the value an absent key means in an approved
+# file (or with no file at all); an unreadable or unapproved file means `off` for both.
+RELEASE_DEFAULTS = {'deferred-tests': 'on', 'hosted-ci': 'off'}
 # The project-scoped away keys (docs/specs/autopilot.md "Project scope"), in stored order; every other autopilot
 # key is user scope only, so a project file cannot carry it. Since 0.3.3 (docs/specs/afk-one-mode.md) only
 # LIVE_AUTOPILOT_KEYS are written or read; the others stay valid in an approved file written before, so that file keeps
@@ -429,6 +432,8 @@ def valid_setting(key, value):
         return True
     if key == 'auto-merge':
         return value in ('on', 'off')  # docs/specs/auto-merge.md
+    if key in RELEASE_DEFAULTS:
+        return value in ('on', 'off')  # docs/specs/review-scope.md I8
     if key in ('ledger', 'label'):
         return bool(LABEL.fullmatch(value) and value.strip())
     if key == 'tasks':
@@ -566,6 +571,35 @@ def read_settings(root):
     """This repository's approved settings as a dict of set keys; unset and broken are both empty here, so task-file
     and label readers fall back to off and none. Capacity and ledger readers use `settings_state` to tell them apart."""
     return settings_state(root)[1]
+
+
+def release_settings(root):
+    """The effective release keys (docs/specs/review-scope.md I8) as {key: (value, source)}.
+
+    `repository`: the approved file sets the key. `default`: an approved file without the key, or no settings file
+    and no approval record at all (`deferred-tests` on, `hosted-ci` off). `unapproved`: a settings file nobody approved
+    here (a branch-supplied file or a hand edit). `unreadable`: broken settings, an unsafe folder or no repository.
+    Both of the last two read as `off`, so a failure lands on per-task tests and the local runner. Never authorizes.
+    """
+    def every(value, source):
+        return {key: (value, source) for key in RELEASE_DEFAULTS}
+    if root is None:
+        return every('off', 'unreadable')
+    state, values = settings_state(root)
+    if state == 'approved':
+        return {key: (values[key], 'repository') if key in values else (default, 'default')
+                for key, default in RELEASE_DEFAULTS.items()}
+    if state != 'unset':
+        return every('off', 'unreadable')
+    try:
+        main, _ = layout(root)
+        with project_folder(main) as folder:
+            os.stat(SETTINGS_FILE, dir_fd=folder, follow_symlinks=False)
+    except FileNotFoundError:
+        return {key: (default, 'default') for key, default in RELEASE_DEFAULTS.items()}
+    except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
+        return every('off', 'unreadable')
+    return every('off', 'unapproved')
 
 
 def _write_approval(folder, code, raw, binding):

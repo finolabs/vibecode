@@ -80,6 +80,7 @@ The skill folders and their purposes match the README.
 | Save which checks a repository runs before a push (read from its CI, `package.json`, `pyproject.toml` or `Makefile`) | `/setup verify` (reads the files, runs nothing, saves after a yes) | |
 | Assign review families, the rework limit or posting setup (the judge is always the small host model) | `/setup roles` | |
 | Let a pull request that passes `merge_check.py` merge without asking you | `/setup auto-merge` (off by default; user scope or this repository, which wins) | |
+| Record where this repository's tests will run: deferred to the ready point and a release branch's full suite (the default), or each task's own tests; hosted CI as a runner | `/setup release` (two project keys, each after a yes; `project_progress.py settings --show release` prints them; until the test points ship, `verify`'s checkpoint tests still apply) | |
 | Set concurrent-run total and optional family caps, or the assignment matrix | `/setup delegation` | |
 | Read how much quota each agent has left before routing, or stop using one install before its week runs out | `/setup quota` (opt-in, off by default; `--weekly-floor` per install) | |
 | Turn usage metrics, project progress or the running-agent snapshot on or off | `/setup metrics` (each needs its own consent) | |
@@ -216,6 +217,7 @@ Paths below are relative to the full plugin root. There are two agent definition
 | `skills/setup/scripts/settings_setup.py` | Previews and applies conversion of the machine sections of `host.md` into `settings.json`, manual area updates and rollback, each after a digest-bound yes with backups in `state/settings/backups/`; `show` and `check` print sources and classes. |
 | `skills/setup/scripts/settings_writer.py` | The locked transaction behind `settings_setup.py` and the feature setup writers: one preview token binds the outputs, and a stale preview is refused. |
 | `skills/setup/scripts/setup_features.py` | Shows/records/clears declined features; a decline is not a consent. |
+| `skills/setup/scripts/uptodate_doctor.py` | Read-only, on request: whether a branch requires pull requests to be up to date before merging (`strict: on`, `off` or `unknown`), from the effective rules and branch protection through the user's own `gh api` login. |
 | `skills/status/scripts/refresh.py` | Rebuilds/opens local dashboard data, including consent-gated PR throughput, purges usage events and heavy-job tickets, and manages consent and the separately approved Antigravity metrics hook. |
 | `skills/ui-review-gate/scripts/contrast.js` | Read-only page snippet: text and UI-component contrast against the computed background, with the WCAG 2.2 threshold that applies; uncertain readings marked for a check by eye. Returns JSON; no network, storage or navigation. |
 | `skills/ui-review-gate/scripts/targets.js` | Read-only page snippet: interactive elements below 24 by 24 CSS px (blocking unless the 2.5.8 spacing or inline exception applies) and from 24 to 43 px (low). Returns JSON. |

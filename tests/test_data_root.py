@@ -734,7 +734,24 @@ class DataRootCopiesTest(unittest.TestCase):
                     if (isinstance(node, ast.FunctionDef) and node.name == "carried_heads"
                             or isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names)):
                         allowed.update(range(node.lineno, node.end_lineno + 1))
+            scratch = set()
+            if path.relative_to(ROOT).as_posix() == "skills/verify/scripts/checks.py":
+                # The merged tree is materialized in isolated scratch that holds no plugin data
+                # (review-merge-throughput.md D and Q3). Only the import and that one TemporaryDirectory call may name
+                # tempfile; both data-path rules stay in force everywhere in the file.
+                for node in ast.parse(source).body:
+                    if isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names):
+                        scratch.update(range(node.lineno, node.end_lineno + 1))
+                    if isinstance(node, ast.FunctionDef) and node.name == "merge_tree_run":
+                        for inner in ast.walk(node):
+                            if (isinstance(inner, ast.Call) and isinstance(inner.func, ast.Attribute)
+                                    and inner.func.attr == "TemporaryDirectory"
+                                    and isinstance(inner.func.value, ast.Name) and inner.func.value.id == "tempfile"):
+                                scratch.update(range(inner.lineno, inner.end_lineno + 1))
             for line, text in enumerate(source.splitlines(), 1):
-                if re.search(r"\.finolabs/vibecode|FNL_STATE_DIR|\btempfile\b", text) and line not in allowed:
+                if line in allowed:
+                    continue
+                if (re.search(r"\.finolabs/vibecode|FNL_STATE_DIR", text)
+                        or re.search(r"\btempfile\b", text) and line not in scratch):
                     bad.append((str(path.relative_to(ROOT)), line))
         self.assertEqual(bad, [])
