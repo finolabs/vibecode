@@ -145,7 +145,8 @@ else:
             return self.main(argv)
 
     def run_folders(self):
-        return sorted(p.name for p in (dr.consent_root() / post.ROOT).iterdir())
+        # Run folders only: the shared posting locks live beside them (`post.LOCKS`).
+        return sorted(p.name for p in (dr.consent_root() / post.ROOT).iterdir() if post.RUN.fullmatch(p.name))
 
     def test_body_on_stdin_posts_through_a_private_run_without_a_file_outside_the_workspace(self):
         """Antigravity cannot write outside its workspace, so the body may come on stdin (owner, 28/11/2026)."""
@@ -669,6 +670,34 @@ else:
         finally:
             os.close(fd)
         self.assertEqual(self.calls(), [])
+
+    def test_two_runs_of_one_report_through_separate_staging_never_both_post(self):
+        # Code review B2 of PR 552 round 4: two `--body-brief` (or `--body-stdin`) runs of the same report each stage
+        # their own private draft, so the draft lock cannot pair them; one lock per target and report identity does.
+        report = self.several("code", "docs", between="Reviewer: codex\nNo findings.\n")
+        brief = self.checkout / ".finolabs/briefs"
+        brief.mkdir(parents=True)
+        (brief / "report.md").write_text(report)
+        (brief / "report.md").chmod(0o600)
+        second = []
+
+        def interleave(args, calls, run):
+            # The first run has just read the comments; the second enters through its own staging copy before the
+            # first writes. Without the shared lock both would post every section.
+            answer = run()
+            if args[:2] == ["pr", "view"] and not second:
+                second.append(None)
+                second[0] = self.stdin_main(["31", "--body-stdin"], report.encode())
+            return answer
+        with self.flaky(interleave):
+            code, output, _ = self.main(["31", "--body-brief", "report.md"])
+        self.assertEqual((code, output), (0, "posted\n"))
+        self.assertEqual(second[0][0], 2)
+        self.assertIn("another run is posting this report", second[0][2])
+        self.assertEqual(self.posted_kinds(), ["kind=code", "kind=docs"])
+        # A later run of the same report finds both comments and posts nothing more.
+        self.assertEqual(self.stdin_main(["31", "--body-stdin"], report.encode())[:2], (0, "posted\n"))
+        self.assertEqual(self.posted_kinds(), ["kind=code", "kind=docs"])
 
     def test_an_owner_exception_never_rides_in_a_batch(self):
         # Code review B3 of PR 552: refused before any gh call, with or without a dispatch id.

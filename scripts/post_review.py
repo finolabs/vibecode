@@ -528,6 +528,40 @@ def hold(path):
     return fd
 
 
+LOCKS = ROOT / "locks"
+
+
+def hold_report(repo, pr, sections):
+    """Exclusive locks shared by every run that posts the same review (code review B2 of PR 552 round 4): one per
+    target and report identity (repository, pull request, kind, head) for each section, in the data root's private
+    state, so two drafts of one report (two `--body-brief` or `--body-stdin` runs, each with its own staging copy)
+    never both read the comments before either posts. Refused when another run holds one. The lock files hold
+    nothing; each is named by a digest of its identity."""
+    import fcntl
+    import hashlib
+    keys = sorted({hashlib.sha256(f"{repo}\0{pr}\0{match[1]}\0{match[2]}".encode()).hexdigest()
+                   for match in (MARKER.fullmatch(marker_line(section)) for section in sections)})
+    held = []
+    try:
+        with dr.data_folder(LOCKS, create=True, private=True) as folder:
+            for key in keys:
+                fd = os.open(key + ".lock", os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600,
+                             dir_fd=folder)
+                held.append(fd)
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+                    raise ValueError("unsafe posting lock")
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    raise Refused("another run is posting this report") from None
+    except BaseException:
+        for fd in held:
+            os.close(fd)
+        raise
+    return held
+
+
 def post(pr, path, checkout, relay=None, dispatch=None):
     repo = checkout_remote(checkout)
     body = read_body(path)
@@ -554,7 +588,13 @@ def post(pr, path, checkout, relay=None, dispatch=None):
             raise Refused(problem)
     lock = hold(path)
     try:
-        return post_locked(pr, path, repo, sections, several, relayed)
+        # Held from the first read of the comments through the last verification.
+        shared = hold_report(repo, pr, sections)
+        try:
+            return post_locked(pr, path, repo, sections, several, relayed)
+        finally:
+            for fd in shared:
+                os.close(fd)
     finally:
         os.close(lock)
 
