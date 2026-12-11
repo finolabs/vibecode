@@ -64,6 +64,18 @@ clone lacks, a failed check, or a missing, stale or mismatched receipt prints
 advances after this check, or a merge outside the plugin, is not covered. The
 gate applies in every mode except --ci-context.
 
+Deferred tests (docs/specs/review-scope.md I2, I4.4): when the current checkout's `origin` names `--repo` and its
+project settings leave `deferred-tests` on (absent means on; an unreadable or unapproved file means off), the checks
+line takes the newest batch receipt `heavy_run.py run --batch` kept for this repository at the pull request head. It
+matches when the checkout was clean before and after, every module ran, every failure is in the baseline (a baseline
+that masks one must be the pull request's merge base), and its modules cover those `select_tests.py` picks for the
+changed files at the head (every test module for a head branch `dev/vX.Y.Z`); the line then reads
+`checks: batch <id> (<head>)` and lists the baseline-masked test ids after `baseline-masked:`. A present hosted check
+that failed blocks whatever `hosted-ci` says, and one still running holds the line; without a matching receipt,
+hosted checks stand in only where `hosted-ci` is on. A carried review takes the receipt at the final head the same
+way; --auto-merge still needs a hosted SUCCESS; a required local receipt must still match. --ci-context reads no
+receipt, so the hosted rule stands there.
+
 With --independent during a live away lease, MERGE OK also writes a receipt
 (repository, number, head, time) to the lease's private state folder. Since
 0.3.3 afk has one mode and `afk.py check` no longer reads it
@@ -905,6 +917,115 @@ def merge_tree_receipt(base, head, repo):
         return False, "merge-tree receipt could not be checked"
 
 
+RELEASE_BRANCH = re.compile(r"dev/v[0-9]+\.[0-9]+\.[0-9]+")
+TEST_ID = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", re.ASCII)
+BATCH_RESULTS = {"passed", "failed", "timeout", "stopped", "not-run"}
+
+
+def deferred_receipt(pr, repo, files, merge_base):
+    """The deferred checks line's evidence (docs/specs/review-scope.md I2, I4.4): None when deferred tests are off for
+    the current checkout's repository (`project_store.release_settings`), when its `origin` is not `repo`, or when it
+    cannot be read, so the hosted rule stands; else (hosted CI on, matched, reason, baseline-masked test ids).
+
+    The newest batch `heavy_run.py run --batch` kept for this repository at the pull request head decides. It
+    matches when the checkout was clean before and after, every module ran (passed or failed), every failure is in
+    the baseline, a baseline that masks a failure is the pull request's merge base, and its modules cover those
+    `select_tests.selected_at` picks for `files` at the head (every test module at the head for a release branch
+    `dev/vX.Y.Z`). The receipt is self-reported, like the local receipt."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import project_progress
+        import project_store
+        import test_summary
+        root = project_progress.find_root(Path.cwd())
+        target = tuple(repo.lower().split("/")) if isinstance(repo, str) and re.fullmatch(r"[\w.-]+/[\w.-]+", repo) else None
+        if root is None or target is None or checkout_origin(root) != target:
+            return None
+        release = project_store.release_settings(root)
+        if release["deferred-tests"][0] != "on":
+            return None
+        hosted = release["hosted-ci"][0] == "on"
+        code = test_summary.checkout_code(str(root))
+        if code is None:
+            return None
+    except (ImportError, OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError):
+        return None
+    try:
+        return (hosted, *batch_status(root, code, pr, files, merge_base))
+    except (ImportError, OSError, ValueError, TypeError, KeyError, AttributeError, UnicodeError, RecursionError):
+        return hosted, False, "the batch receipt could not be checked", []
+
+
+def batch_status(root, code, pr, files, merge_base):
+    """(matched, reason, masked ids) for the newest batch receipt at the pull request head."""
+    import select_tests
+    import test_summary
+    head = pr["headRefOid"]
+    receipt = test_summary.batch_at(code, head)
+    if receipt is None:
+        return False, "no batch receipt at this head", []
+    batch = f"batch {receipt['id']}"
+    modules = receipt.get("modules")
+    if not isinstance(modules, list) or not modules or not all(
+            isinstance(m, dict) and isinstance(m.get("name"), str) and TEST_ID.fullmatch(m["name"])
+            and m.get("result") in BATCH_RESULTS for m in modules):
+        return False, f"{batch}: unreadable", []
+    if receipt.get("clean_before") is not True or receipt.get("clean_after") is not True:
+        return False, f"{batch}: the checkout was not clean", []
+    idle = [m["name"] for m in modules if m["result"] not in ("passed", "failed")]
+    if idle:
+        return False, f"{batch}: {', '.join(idle[:3])} did not run", []
+    new = [m["name"] for m in modules if m["result"] == "failed" and (m.get("complete") is not True or m.get("failed_ids"))]
+    if new:
+        return False, f"{batch}: new failures in {', '.join(new[:3])}", []
+    masked = set()
+    for m in modules:
+        known = m.get("known_ids") or []
+        if not isinstance(known, list) or not all(isinstance(t, str) and TEST_ID.fullmatch(t) for t in known):
+            return False, f"{batch}: unreadable", []
+        masked.update(known)
+    if masked and (not isinstance(merge_base, str) or receipt.get("baseline") != merge_base):
+        return False, f"{batch}: its baseline is not the merge base", []
+    if RELEASE_BRANCH.fullmatch(pr.get("headRefName") or ""):
+        wanted = set(select_tests.modules_at(root, head))
+    else:
+        changed = []
+        for entry in files:
+            changed += [name for name in (entry.get("filename"), entry.get("previous_filename")) if isinstance(name, str)]
+        wanted = set(select_tests.selected_at(root, head, changed)[0])
+    missing = sorted(wanted - {m["name"] for m in modules})
+    if missing:
+        return False, f"{batch}: does not cover {', '.join(missing[:3])}" + (
+            f" and {len(missing) - 3} more" if len(missing) > 3 else ""), []
+    return True, batch, sorted(masked)
+
+
+def deferred_checks(pr, found, auto, carried):
+    """(ok, detail) of the checks line while deferred tests are on: a failing or running hosted check blocks; else a
+    matching batch receipt passes (auto-merge still needs a hosted SUCCESS), and without one hosted checks stand in
+    only where hosted CI is on."""
+    hosted, matched, reason, masked = found
+    rollup = pr.get("statusCheckRollup") or []
+    bad = [f"{check.get('name') or check.get('context') or '?'}="
+           f"{check.get('conclusion') or check.get('state') or check.get('status')}"
+           for check in rollup if (check.get("conclusion") or check.get("state") or "").upper() not in CHECK_OK
+           and (check.get("conclusion") or (check.get("status") or check.get("state") or "").upper() not in PENDING)]
+    if bad:
+        return False, ", ".join(bad) + " (a failing hosted check blocks)"
+    if checks_pending(pr):
+        return False, "hosted checks are still running"
+    if matched:
+        if auto:
+            passed, detail = checks(pr, True)
+            if not passed:
+                return False, f"{reason} ({pr['headRefOid'][:12]}); {detail}"
+        return True, f"{reason} ({pr['headRefOid'][:12]})" + (f"; baseline-masked: {' '.join(masked)}" if masked else "")
+    if hosted:
+        passed, detail = checks(pr, auto or carried, carried)
+        return passed, f"{detail}; batch receipt: {reason}"
+    return False, f"batch receipt: {reason} (hosted checks stand in only where hosted CI is on)"
+
+
 def at_head(families, named, head):
     """`families` with the posting records of `named`, the head a counted marker names; none when they cannot be read."""
     if named == head:
@@ -997,7 +1118,7 @@ def history_walk(families, head):
 def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, families=None, local_receipt=None,
              repo=None, fallback_family=None, changed_files=None, blocked_ok=False, ui_adopted=False,
              required=None, reasons=None, need_success=False, carry=None, merge_tree=None,
-             owner_exceptions=None):
+             owner_exceptions=None, deferred=None):
     """Return (ok, lines). `can_write(login)` answers write access; `lane_ok` and `ui_adopted` are read no
     more (the low-risk lane and the UI opt-in became review kinds, docs/specs/review-kinds.md).
     `required` is the floor of review kinds from `required_kinds` (code + security when None, the floor
@@ -1010,7 +1131,10 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     `carry()` gives (the heads a review may name, why the walk stopped); it is asked only when the head lacks a
     verdict the pull request needs (docs/specs/review-carry.md).
     `owner_exceptions()` gives the counted owner exceptions, {comment id: (kind, head, family)}; by default it reads
-    them with the host CLI's login, only when a counted marker names one (docs/specs/review-scope.md D)."""
+    them with the host CLI's login, only when a counted marker names one (docs/specs/review-scope.md D).
+    `deferred(pr)` is `deferred_receipt` bound to the changed files: None leaves the hosted rule, else its answer
+    decides the checks line (`deferred_checks`; docs/specs/review-scope.md I2)."""
+    auto = need_success
     if pr.get("state") != "OPEN":
         raise Unknown(f"pull request is {pr.get('state')}")
     head = pr.get("headRefOid")
@@ -1192,8 +1316,20 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     else:
         ok = False
         lines.append("BLOCK author lacks write access and no owner approved this head")
-    passed, detail = checks(pr, need_success, carried)
-    if carried and not passed:
+    evidence = deferred(pr) if deferred is not None else None
+    if evidence is not None:
+        # Deferred tests (docs/specs/review-scope.md I2): the batch receipt at the head is the test evidence.
+        passed, detail = deferred_checks(pr, evidence, auto, carried)
+        found = local_receipt(head, repo) if local_receipt is not None else None
+        if found is not None and found[0] is not True:
+            passed, detail = False, detail + f"; local receipt: {found[1]}"  # Lightweight CI's receipt stays required
+        elif found is not None and passed:
+            detail += f"; local receipt ({head[:12]})"
+    else:
+        passed, detail = checks(pr, need_success, carried)
+    if evidence is not None:
+        pass
+    elif carried and not passed:
         pass  # hosted checks already block a carried review, and a receipt never stands in for them
     elif not passed and local_receipt is not None and checks_pending(pr):
         detail += "; local receipt: not used while hosted checks are still running"
@@ -1412,7 +1548,7 @@ def main(argv=None):
     pr = None
     can_write = None
     try:
-        pr = read_pull_request(args.number, args.repo, FIELDS + ",baseRefOid,baseRefName", gh)
+        pr = read_pull_request(args.number, args.repo, FIELDS + ",baseRefOid,baseRefName,headRefName", gh)
         if args.ci_context is not None and isinstance(pr.get("statusCheckRollup"), list):
             pr["statusCheckRollup"] = [check for check in pr["statusCheckRollup"] if not isinstance(check, dict)
                                        or (check.get("name") or check.get("context")) != args.ci_context]
@@ -1466,6 +1602,15 @@ def main(argv=None):
             if not walk:
                 walk.append(carry_heads(pr))
             return walk[0]
+        def deferred(data):  # the deferred checks line (docs/specs/review-scope.md I2); None leaves the hosted rule
+            try:
+                files = changed_files()
+            except (Unknown, KeyError, ValueError, TypeError):
+                files = None
+            if files is None:
+                found = deferred_receipt(data, args.repo, [], None)
+                return None if found is None else (found[0], False, "the changed files could not be listed", [])
+            return deferred_receipt(data, args.repo, files, files_cache[0][1])
         # Nothing carries with --fallback-family or for an author without write access, so no merge is left out there.
         families = independent_families(pr, reviewed, carry=carry if args.fallback_family is None
                                         and can_write(login(pr)) else None) if args.independent else None
@@ -1475,7 +1620,8 @@ def main(argv=None):
                              local_receipt=None if args.ci_context is not None else local_receipt,
                              repo=args.repo, fallback_family=args.fallback_family, changed_files=changed_files,
                              blocked_ok=args.ci_context is not None, need_success=args.auto_merge,
-                             carry=carry, merge_tree=None if args.ci_context is not None else merge_tree_receipt)
+                             carry=carry, merge_tree=None if args.ci_context is not None else merge_tree_receipt,
+                             deferred=None if args.ci_context is not None else deferred)
         note = diagram_note(files_cache[0][0]) if files_cache else None
         if note:
             lines.append(note)

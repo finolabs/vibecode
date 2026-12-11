@@ -139,7 +139,31 @@ class ProofNudgeTest(unittest.TestCase):
                 receipt.chmod(0o600)
                 self.assert_nudged(self.run_hook())
 
+    def deferred(self, value):
+        """Record the repository's `deferred-tests` key in its approved project settings (review-scope.md I8)."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("project_store_for_nudge", ROOT / "scripts/project_store.py")
+        store = importlib.util.module_from_spec(spec)
+        sys.path.insert(0, str(ROOT / "scripts"))
+        spec.loader.exec_module(store)
+        store.write_setting(self.repo, "deferred-tests", value)
+
+    def test_deferred_tests_silence_it_on_a_unit_branch_only(self):
+        # review-scope.md I2: silent on a unit's integration or sub-branch while deferred testing is on (the default).
+        self.start_session(at=int(time.time()) - 5)
+        for branch, nudged in (("claude/unit", False), ("dev/v1.2.0", True), ("main", True)):
+            with self.subTest(branch=branch):
+                self.git("checkout", "-q", "-B", branch)
+                self.commit("work on " + branch)
+                out = self.run_hook()
+                self.assert_nudged(out) if nudged else self.assertEqual(out, "")
+        self.deferred("off")
+        self.git("checkout", "-q", "claude/unit")
+        self.commit("more unit work")
+        self.assert_nudged(self.run_hook())
+
     def test_a_linked_worktree_and_packed_refs_are_read(self):
+        self.deferred("off")  # the side branch would otherwise be a unit branch under deferred tests
         self.start_session(at=int(time.time()) - 5)
         linked = self.repo.parent / "linked"
         self.git("worktree", "add", "-q", "-b", "side", str(linked))

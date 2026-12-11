@@ -892,6 +892,12 @@
           "kind": "setup",
           "text": "Deferred testing will run tests at a unit's ready point and a release branch's full suite. To keep per-task tests or use hosted CI in a repository, record it with /setup release.",
           "setup": "/setup release"
+        },
+        {
+          "id": "0.4.0/deferred-checks-line",
+          "kind": "setup",
+          "text": "With deferred tests on (the default), the merge check needs a heavy_run.py run --batch receipt at the head; hosted checks stand in only with hosted CI on. A failing hosted check always blocks.",
+          "setup": "/setup release"
         }
       ]
     }

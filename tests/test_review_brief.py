@@ -295,5 +295,71 @@ class BriefTest(unittest.TestCase):
             self.assertTrue(out.getvalue().startswith("UNKNOWN "))
 
 
+class ImpactTest(unittest.TestCase):
+    """The Impact list (docs/specs/review-scope.md I7): each changed file and the files that consume it, read at the
+    head from local objects."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.repo = Path(temp.name) / "repo"
+        home = Path(temp.name) / "home"
+        home.mkdir()
+        self.env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1"}
+        files = {
+            "scripts/alpha.py": "A = 1\n",
+            "scripts/beta.py": "import alpha\n",
+            "scripts/delta.py": "print('alpha')\n",
+            "skills/x/scripts/alpha.py": "A = 1\n",
+            "skills/x/scripts/gamma.py": "from alpha import A\n",
+            "tests/__init__.py": "",
+            "tests/test_alpha.py": "import alpha\n",
+            "tests/test_other.py": "print('unrelated')\n",
+            "docs/guide.md": "See [alpha](../scripts/alpha.py#top) and `[not](../scripts/beta.py)`.\n",
+            "docs/use.md": "Follow `demo` \"Steps\".\n",
+            "docs/orphan.md": "nobody links here\n",
+            "skills/demo/SKILL.md": "# Demo\n\n## Steps\n",
+        }
+        for relative, text in files.items():
+            (self.repo / relative).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / relative).write_text(text)
+        self.git("init", "-q", "-b", "main")
+        self.git("add", ".")
+        self.git("-c", "user.name=Synthetic", "-c", "user.email=synthetic@example.com", "commit", "-qm", "Start")
+        self.head = self.git("rev-parse", "HEAD").strip()
+
+    def git(self, *argv):
+        return subprocess.run(["git", *argv], cwd=self.repo, env=self.env, capture_output=True, text=True,
+                              check=True).stdout
+
+    def test_tests_importers_links_and_skill_names_are_consumers(self):
+        found = rb.consumers(self.repo, self.head, ["scripts/alpha.py", "skills/demo/SKILL.md", "docs/orphan.md"])
+        self.assertEqual(found, {
+            "scripts/alpha.py": ["docs/guide.md", "scripts/beta.py", "tests/test_alpha.py"],
+            "skills/demo/SKILL.md": ["docs/use.md"],
+            "docs/orphan.md": [],
+        })
+
+    def test_lines_are_data_literals_capped_per_file(self):
+        lines = rb.impact_lines(self.repo, self.head, ["scripts/alpha.py", "docs/orphan.md"])
+        self.assertEqual(lines[0], "### Impact")
+        self.assertIn(f"- {rb.literal('scripts/alpha.py')}: {rb.literal('docs/guide.md')}, "
+                      f"{rb.literal('scripts/beta.py')}, {rb.literal('tests/test_alpha.py')}", lines)
+        self.assertIn(f"- {rb.literal('docs/orphan.md')}: no consumer found", lines)
+        with patch.object(rb, "IMPACT_CAP", 2):
+            lines = rb.impact_lines(self.repo, self.head, ["scripts/alpha.py"])
+        self.assertTrue(lines[-1].endswith(f"{rb.literal('scripts/beta.py')} and 1 more"), lines)
+
+    def test_a_head_the_clone_lacks_is_unknown(self):
+        lines = rb.impact_lines(self.repo, "e" * 40, ["scripts/alpha.py"])
+        self.assertEqual(lines[2:], ["- unknown: the local clone cannot read eeeeeeeeeeee"])
+
+    def test_the_brief_carries_the_impact_list_under_scope(self):
+        code, text = BriefTest().run_brief([CODE_FILE], "code")
+        self.assertEqual(code, 0)
+        scope = text.split("## Scope", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("### Impact", scope)
+
+
 if __name__ == "__main__":
     unittest.main()
