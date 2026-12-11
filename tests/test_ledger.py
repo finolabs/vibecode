@@ -187,7 +187,7 @@ class LedgerTest(unittest.TestCase):
         self.set_mode("manual")
         scripts = Path(self.dir.name) / "scripts"
         scripts.mkdir()
-        for name in ("ledger.py", "data_root.py"):
+        for name in ("ledger.py", "data_root.py", "run_env.py"):
             shutil.copy(LEDGER.parent / name, scripts / name)
         result = subprocess.run([sys.executable, "-I", str(scripts / "ledger.py"), *START],
                                 capture_output=True, text=True, env=self.env)
@@ -874,7 +874,7 @@ else:
                     "includesCreatedEdit": False, "url": f"https://github.com/owner/demo/pull/7#issuecomment-{cid}"}
         argv = [*START, "--kind", "review", "--level", "3", "--author", "antigravity", "--agent", "claude",
                 "--model", "claude-sonnet-5-5"]
-        refused = self.run_ledger(*argv, check=False)
+        refused = self.run_ledger(*argv, "--review-kind", "code", check=False)
         self.assertIn("assigned this review to codex", refused.stderr)  # no exception: as today
         exception = ["--review-kind", "code", "--exception", "301", "--pr", "7", "--repo", "owner/demo"]
         for comments, login, extra, reason in (

@@ -1668,7 +1668,12 @@ def dispatch(ctx, row, cands):
         live = [c for c in slot if c.drop is None]
         for c in slot:
             if c.drop:
-                drops.append((c.install or c.pool, c.drop))
+                reason = c.drop
+                if row == "advisor.choose" and reason == "below level floor" and c.members:
+                    # `choose.md` checks reach, the lease's hosts and the coordinator's family before any level rule,
+                    # so one of those names the drop first (J3 parity); the floor still drops the candidate.
+                    reason = member_drop(ctx, row, c, c.members[0], False, authors=False) or reason
+                drops.append((c.install or c.pool, reason))
         if not live:
             continue
         if len(slot) == 2 and len(live) == 2:

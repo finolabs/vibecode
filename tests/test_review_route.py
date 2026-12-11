@@ -103,7 +103,8 @@ class ReviewConfigTest(unittest.TestCase):
         for name in ("review_route.py", "review_carry.py", "run_choice.py", "review_config.py", "post_review.py", "git_metadata.py"):
             skills = ("delegate", "review-gate") if name != "post_review.py" else ("review-gate",)
             if name == "git_metadata.py":  # project_store's identity resolver needs it beside every copy
-                skills += ("verify", "setup", "status")
+                # handoff, update and tidy (514a307a) and coding-router (d6029dc4) carry it too.
+                skills += ("verify", "setup", "status", "handoff", "update", "tidy", "coding-router")
             if name == "review_config.py":  # the resolver's copy in setup imports it
                 skills += ("setup",)
             copies ={f"scripts/{name}", *[f"skills/{skill}/scripts/{name}" for skill in skills]}
@@ -136,8 +137,13 @@ class ReviewConfigTest(unittest.TestCase):
                     )
                     # Posting intentionally accepts only PR and --body-file,
                     # so --help must stop at its usage parser with exit 2.
-                    expected = 2 if script.name == "post_review.py" else 0
+                    # run_env.py (here since f357103c) is a launcher with no help: it runs `--help` as the
+                    # command, cannot start it and refuses with exit 2.
+                    expected = 2 if script.name in ("post_review.py", "run_env.py") else 0
                     self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                    if script.name == "run_env.py":
+                        self.assertEqual(result.stderr, "run_env: refused\n")
+                        continue
                     if expected == 2:
                         self.assertIn("usage: post_review.py", result.stderr)
                         self.assertIn("the following arguments are required: pr", result.stderr)

@@ -57,6 +57,7 @@ import run_env
 import select_tests
 
 HEAVY = Path(__file__).resolve().parent / 'heavy_run.py'
+RESERVED = (75, 77)  # heavy_run.py's own no-command exits (its RESERVED): the wait cap ended, a pause
 MODULE = re.compile(r'tests\.test_[A-Za-z0-9_]{1,100}')
 DEFAULT_BASE = 'origin/main'
 DISPATCH = re.compile(r'd[0-9]{8}-[0-9]{6}-[0-9a-f]{4}')  # the ids `ledger.py start` prints
@@ -390,7 +391,7 @@ def merge_tree_run(base, head):
         for name, argv in checks:
             print(f'check {name} on the merged tree {tree[:12]}: {cl.check_argv(list(argv))}', flush=True)
             result = run_one(name, argv, candidate)
-            if result in hr.RESERVED:
+            if result in RESERVED:
                 print(f'no merge-tree receipt: check {name} did not run (exit {result}); no test ran')
                 return 1
             if result != 0:
