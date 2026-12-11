@@ -2,7 +2,7 @@
 name: setup
 description: User-run finolabs-vibecode host configuration and instruction files for Claude Code, Codex and Antigravity; a feature by name, instructions, doctor, scan, mode.
 disable-model-invocation: true
-argument-hint: "[afk | auto-merge | companions | compaction | delegation | metrics | project | quota | roles | verify | instructions | convert | doctor | scan | mode [args]]"
+argument-hint: "[afk | auto-merge | companions | compaction | delegation | metrics | project | quota | release | roles | verify | instructions | convert | doctor | scan | mode [args]]"
 ---
 
 # Set up finolabs-vibecode

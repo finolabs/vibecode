@@ -84,7 +84,7 @@ HEAVY_BOUNDS = {"load": (1, 256), "memory_gb": (0, 64), "memory_window_seconds":
 AFK_HOSTS = ("Claude Code", "Codex", "Antigravity")
 AFK_NOTICES = ("strict-removed", "limits-removed")
 SETUP_FEATURES = ("delegation", "roles", "quota", "afk", "metrics", "compaction", "companions", "project", "verify",
-                  "auto-merge")
+                  "auto-merge", "release")
 
 
 def _no_repeat(pairs):
@@ -1223,7 +1223,7 @@ def _legacy_setup_features(text):
     end = headings[index + 1][0] if index + 1 < len(headings) else len(text)
     body = text[headings[index][0]:end].splitlines()[1:]
     lines = [line.rstrip() for line in body if line.strip()]
-    if len(lines) > 10:
+    if len(lines) > len(SETUP_FEATURES):
         return None
     found = []
     for line in lines:

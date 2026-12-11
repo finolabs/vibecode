@@ -13,10 +13,10 @@ The receiving agent starts with **zero context**: the brief is everything it kno
 
 ## Modes
 
-- **Dispatch**: a task goes to another agent now. Everything below applies.
-- **Resume**: the user is stopping or switching and wants the work continued later, by a new session or another agent. You write the handover and launch nothing; see "Resume".
+- **Dispatch**: a task goes to another agent now, with or without a named agent (`delegate` picks the agent when none is named). Everything below applies.
+- **Resume**: the user is stopping or switching and asks to save the state, wrap up, continue later or hand over for later, to a new session or another agent. You write the handover and launch nothing; see "Resume".
 
-Take Resume when the user is stopping or switching and asks to save the state, wrap up, continue later or hand over for later. A request to hand a task over now, with or without a named agent, is Dispatch: `delegate` picks the agent when none is named. When unsure whether the work starts now or later, ask in one line.
+When unsure whether the work starts now or later, ask in one line.
 
 **Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged.
 
@@ -53,4 +53,4 @@ The completion notice brings you back. At the check deadline, judge liveness fro
 
 ## Resume
 
-Load `tidy` "Handover content" and follow its save-and-continue procedure. It is the one home for handover content, storage, read-back and continuation. This mode launches nothing. Requires `tidy`; when it is missing, tell the user to add it (`npx skills add https://github.com/finolabs/vibecode/tree/<release tag> --skill tidy`, or install the whole plugin) and stop.
+Load `tidy` "Handover content" and follow its save-and-continue procedure. It is the one home for handover content, storage, read-back and continuation. Requires `tidy`; when it is missing, tell the user to add it (`npx skills add https://github.com/finolabs/vibecode/tree/<release tag> --skill tidy`, or install the whole plugin) and stop.
