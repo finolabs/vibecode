@@ -328,8 +328,13 @@ def backup(folder, name, raw, *, conversion=False):
         dr.atomic_write(backups, filename, raw)
         if conversion:
             dr.atomic_write(backups, "conversion-host", filename.encode("ascii"))
-        for old in backup_names(backups, name)[:-5]:
-            os.unlink(old, dir_fd=backups)
+        # Overlay file systems cache a descriptor's listing: a new one sees the file just written.
+        fresh = os.open(".", os.O_RDONLY | os.O_DIRECTORY, dir_fd=backups)
+        try:
+            for old in backup_names(fresh, name)[:-5]:
+                os.unlink(old, dir_fd=backups)
+        finally:
+            os.close(fresh)
         os.fsync(backups)
 
 

@@ -1,6 +1,6 @@
 # Release flow: one release branch, one development build in use
 
-Status: in progress (owner decision, 12/12/2026: the full version ships in 0.4.0, built in parallel).
+Status: in progress; owner decision, 12/12/2026: the full version ships in 0.4.0. Real use on this repository is an acceptance criterion.
 
 ## Goal
 

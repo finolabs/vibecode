@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Apply or return from the repository's approved development build on this machine."""
 import argparse
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    raise ImportError("finolabs-vibecode needs POSIX file APIs (pwd, fcntl) and supports macOS and Linux; on Windows run it under WSL.") from None
 import os
 import subprocess
 import sys

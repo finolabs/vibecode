@@ -95,8 +95,16 @@ def depleted(family):
             f"5h 5h: 3% remaining, resets {stamp(current + timedelta(hours=2))}"]
 
 
+def synthetic_home(test):
+    """Keep this machine's own settings and decision matrix out of in-process command tests."""
+    folder = tempfile.TemporaryDirectory()
+    test.addCleanup(folder.cleanup)
+    account(test, Path(folder.name) / "home")
+
+
 class PickTest(unittest.TestCase):
     def setUp(self):
+        synthetic_home(self)
         self.rp = load()
 
     def pick(self, text=None, work_type="frontend", level=3, author=None, quota=()):
@@ -422,6 +430,7 @@ class ModelsTest(unittest.TestCase):
     """docs/specs/matrix-models.md: `--kind`, optional `--type`, the model per dispatch and the quota fallback."""
 
     def setUp(self):
+        synthetic_home(self)
         self.rp = load()
 
     def lines(self, kind="implement", work_type=None, level=3, quota=(), matrix=OWNER):
@@ -820,6 +829,7 @@ class PlanKindTest(unittest.TestCase):
     """docs/specs/plan-kind.md: `--kind plan` puts the `plan` role holder first; the rest keep line order."""
 
     def setUp(self):
+        synthetic_home(self)
         self.rp = load()
 
     def lines(self, kind="plan", level=3, quota=(), matrix=PLAN):

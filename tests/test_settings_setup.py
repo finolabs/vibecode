@@ -513,6 +513,22 @@ class SettingsTransactions(E2aRoot):
         self.assertEqual((self.root / writer.BACKUPS).stat().st_mode & 0o777, 0o700)
         self.assertTrue(all(path.stat().st_mode & 0o777 == 0o600 for path in kept))
 
+    def test_update_keeps_five_backups_when_a_descriptor_caches_its_listing(self):
+        real, seen, close = os.listdir, {}, os.close
+
+        def cached(path='.'):
+            return real(path) if not isinstance(path, int) else seen.setdefault(path, real(path))
+
+        def forget(fd):
+            seen.pop(fd, None)
+            close(fd)
+
+        self.save('convert')
+        with mock.patch.object(writer.os, 'listdir', cached), mock.patch.object(writer.os, 'close', forget):
+            for cap in range(7):
+                self.save('set', area='reviews', value={'fix_now_cap': cap})
+        self.assertEqual(len(self.backups('settings.json')), 5)
+
     def test_ordinary_routing_discards_captured_out_after_real_rebind(self):
         import copy
         import quota_probe as qp
