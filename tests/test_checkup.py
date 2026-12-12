@@ -365,7 +365,7 @@ class CheckupTest(unittest.TestCase):
         self.assertEqual(defaults, {
             "Load limit": {"value": 25, "source": "built-in default"},
             "Memory minimum GB": {"value": 4, "source": "built-in default"},
-            "Unit test memory minimum GB": {"value": 0.5, "source": "built-in default"},
+            "Unit test memory minimum GB": {"value": 1.5, "source": "built-in default"},
             "Unit test memory ceiling GB": {"value": 2, "source": "built-in default"},
             "Wait cap minutes": {"value": 40, "source": "built-in default"},
             "Rework limit": {"value": 4, "source": "built-in default"},

@@ -67,7 +67,7 @@ class HeavyRunBase(unittest.TestCase):
         with stored_settings(self.root, heavy_jobs={"limits": {"load": 31.5, "wait_minutes": 12}}):
             actual = heavy.limits()
             self.assertEqual((actual["load"], actual["wait_minutes"]), (31.5, 12.0))
-            self.assertEqual(actual["unit_test_memory_gb"], 0.5)
+            self.assertEqual(actual["unit_test_memory_gb"], 1.5)
 
     def run_cli(self, *argv, poll='0.02'):
         out, err = io.StringIO(), io.StringIO()
