@@ -239,28 +239,28 @@ Executed after creating and pushing the tag `v0.4.0` on the default branch (`ski
 
 ## Drift review
 
-The drift walk is pending (to be checked at release for every pull request merged between v0.3.7 and v0.4.0 against the current files). One row per surface listed in [CLAUDE.md](../../CLAUDE.md) "Versions" (its paragraph on docs that describe the product):
+The drift walk was completed on 12/12/2026 against `dev/v0.4.0` at `1d910126`, for the 87 pull requests merged into the 0.4.0 line since v0.3.7 (463 to 562, every one of the 62 merged to `main` included), with the release bump in the same change. One row per surface listed in [CLAUDE.md](../../CLAUDE.md) "Versions" (its paragraph on docs that describe the product), plus the diagram sources under its paragraph on diagrams:
 
 | Surface | Result |
 | --- | --- |
-| README install commands | pending |
-| README skill table | pending |
-| README setup table | pending |
-| README release section and documented release | pending |
-| README image alt text | pending |
-| Help pages for affected skills | pending |
-| Other help pages | pending |
-| `skills/help/references/map.md` | pending |
-| `skills/help/references/tips.md` | pending |
-| `skills/help/references/troubleshooting.md` | pending |
-| `skills/setup/references/check.md` | pending |
-| `skills/update/references/upgrades.json` | pending |
-| `PRIVACY.md` | pending |
-| `docs/how-it-compares.md` | pending |
-| `docs/diagrams/` sources | pending |
-| Specs index and linked specs | pending |
-| Changelog | pending |
-| Plugin manifests and catalog | pending |
+| README install commands | Checked the Claude Code and Codex catalog commands and every tag pin; fixed: the Antigravity and skills.sh pins move from `v0.3.7` to `v0.4.0` (five places). The catalog commands are current; the catalog's own ref moves after the tag. |
+| README skill table | Checked against the 20 skill folders (15 model-invoked, 5 user-only by frontmatter), the removals and the `verify` rename (468, 541), `/advisor goal`, grid mode (545), review rounds and multi-kind posting (530, 552), worker mode (535) and the two groups; current. |
+| README setup table | Checked the 11 features against `setup`'s argument hint and `references/features/` (`release` from 553, `verify` from 541); fixed: the setup commands line now names `/setup rollback` beside `/setup convert` (537, 549). |
+| README release section and documented release | Fixed: added the Release 0.4.0 bullets (removals and rename, decision matrix, settings file, review evidence and rounds, tests once per layer, other changes) and set the documented release to 0.4.0 with `main` moving to `0.4.1-dev`. The "Measured in use" subsection is added in a separate change. |
+| README image alt text | Checked every alt text; current except the request-to-merge alt ("picks an agent from the assignment matrix") and the two afk alts (no pre-lease check and interview, 522), which change with their diagrams in the diagram pull request (see the diagram row). |
+| Help pages for affected skills | Checked the pages of every skill a merged pull request changed; fixed: `review-gate.md` now says a review dispatch finishes with `--actual-model` and counts for the reported model (529), and `update.md` names the 0.4.0 settings conversion offer (549). `verify`, `setup`, `ui-review-gate`, `afk`, `advisor`, `status`, `tidy`, `delegate`, `coding-router`, `handoff` and `commit-messages` are current. |
+| Other help pages | Checked `start.md`, `contents.md`, `explain.md`, `plain-language.md` and `plain-terms.md` for removed or renamed names and the setup order; current. |
+| `skills/help/references/map.md` | Checked that every script added since v0.3.7 is listed and that the removed names and their replacements are stated; current. |
+| `skills/help/references/tips.md` | Checked for removed names, the conversion tip and the compaction bands; current. |
+| `skills/help/references/troubleshooting.md` | Checked the settings, decision matrix, navigator retirement and review routing rows; current. |
+| `skills/setup/references/check.md` | Checked the feature list, I14 names, worker mode and the hooks that run on their own; fixed: the auto gate and heavy-job gate reports now read the canonical machine settings (`settings.json` once converted, else `host.md`) instead of `host.md` only (537, 549). |
+| `skills/update/references/upgrades.json` | The 0.4.0 entry was written by the feature pull requests (20 items); fixed: the auto gate note reads the canonical settings, the test level note points to `verify`, and one `0.4.0/stricter-dispatch` note covers enforced routing (493), `--actual-model` review evidence (529) and the worker brief rules (535). 21 items, all parsed; the release scenario stays within its token ceiling. |
+| `PRIVACY.md` | Checked the sections for every new stored file (test batches and baselines, verification receipts, worker mode, hook launch, event drain, UI grid, light slots, settings backups, matrix drift offers); fixed: `checks.py merge-tree`'s private temporary folder and its `merge-<head>.json` receipt are now described (536). |
+| `docs/how-it-compares.md` | Checked against the decision matrix, verify rename and afk start check; fixed: the scheduled runs line names the decision matrix and the machine settings beside the lease and the ledger. |
+| `docs/diagrams/` sources | Open, for the release's diagram pull request (text read only, no render): `request-to-merge` (and its README alt) says the assignment matrix picks the agent, where the resolver over the decision matrix now does (529); `skills-architecture`'s setup box says "add: assignment matrix" and names neither `convert` nor `release` (537, 553); `afk-mechanism` and `away-decision-sequence` (and their alts) omit `/afk start`'s blocker check and interview before the lease (522). `assignment-matrix`, `settings-scopes`, `task-lifecycle`, `session-health`, `delegation-sequence` and `host-vs-vibecode` are current. |
+| Specs index and linked specs | Checked that every spec is indexed with a valid status; fixed: the index rows of the decision matrix, settings file and review scope specs, and the settings file spec's own Status, no longer say "spec only" or "in review". Left: this record's Status stays draft until the tag, and its "Already merged" table covers 463 to 483 only (a scope record, not product drift). |
+| Changelog | Fixed: `Unreleased` moved to `[0.4.0] - 2026-12-12` with an empty `Unreleased` and the compare links; stale entries corrected (the settings rule entry's "no behaviour change", `/setup checks` to `/setup verify`, light slots shown by `heavy_run.py status`, the decision matrix design entry's "spec only", the auto gate reading the canonical machine settings). |
+| Plugin manifests and catalog | Fixed: the three manifests' top-level version is `0.4.0`. Descriptions match the Claude Code catalog entry (15 skills, 5 commands, about 2,300 tokens, checked by `tests.test_manifests`); neither catalog pins a version here, and the `finolabs/plugins` ref moves to `v0.4.0` after the tag. |
 
 ## Owner decisions
 
