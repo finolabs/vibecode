@@ -1,5 +1,7 @@
 import contextlib
 import importlib.util
+import inspect
+import io
 import pathlib
 import re
 import tempfile
@@ -41,25 +43,34 @@ class PartitionTests(unittest.TestCase):
         with unittest.mock.patch.object(ci_shard.unittest.defaultTestLoader, "discover", return_value=unittest.TestSuite()):
             self.assertEqual(ci_shard.main(["1", "1"]), 1)
 
-    def test_failing_tests_are_named_in_annotations_on_ci_only(self):
+    def test_annotations_include_failure_details_on_ci_only(self):
+        locations = {}
+
         class Broken(unittest.TestCase):
             def test_one(self):
                 with self.subTest(value="private text"):
+                    locations["AssertionError"] = inspect.currentframe().f_lineno + 1
                     self.fail("private message")
 
-        for value, expected in (("true", 1), ("", 0)):
+            def test_two(self):
+                locations["RuntimeError"] = inspect.currentframe().f_lineno + 1
+                raise RuntimeError("private message\nFile \"tests/test_fake.py\", line 999\nFakeError: hidden")
+
+        result = unittest.TextTestRunner(stream=io.StringIO(), resultclass=ci_shard.ShardResult).run(
+            unittest.TestLoader().loadTestsFromTestCase(Broken))
+        expected = []
+        for kind, method, error in (("failed", "test_one", "AssertionError"), ("error", "test_two", "RuntimeError")):
+            test_id = Broken(method).id()
+            line = locations[error]
+            expected.append(f"::error file=tests/test_ci_shard.py,line={line},title=Test {kind}::{test_id} ({error})")
+
+        for value, lines in (("true", expected), ("", [])):
             with self.subTest(value=value), tempfile.TemporaryFile("w+") as out, \
                     unittest.mock.patch.dict(ci_shard.os.environ, {"GITHUB_ACTIONS": value}), \
                     contextlib.redirect_stdout(out):
-                result = unittest.TestResult()
-                Broken("test_one").run(result)
                 ci_shard.annotate(result)
                 out.seek(0)
-                lines = out.read().splitlines()
-                self.assertEqual(len(lines), expected)
-                for line in lines:
-                    self.assertTrue(line.startswith("::error title=Test failed::") and line.endswith("Broken.test_one"))
-                    self.assertNotIn("private", line)
+                self.assertEqual(out.read().splitlines(), lines)
 
     def test_bad_arguments_are_refused(self):
         for argv in ([], ["0", "4"], ["5", "4"], ["x", "4"], ["1"]):

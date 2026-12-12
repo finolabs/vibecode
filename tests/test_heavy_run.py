@@ -1322,6 +1322,18 @@ class LightSlotTest(HeavyRunBase):
         with mock.patch.object(heavy.os, 'pread', side_effect=OSError('synthetic read error')):
             self.assertTrue(heavy.heavy_pending(intent))
 
+    def test_linux_pending_mark_checks_the_state_of_an_existing_pid(self):
+        now = time.monotonic_ns()
+        mark = heavy.MARK % (os.getpid(), now + heavy.PENDING_NS)
+        with mock.patch.object(heavy, 'sys', types.SimpleNamespace(platform='linux')):
+            for state, live in ((b'S', True), (b'Z', False), (b'X', False)):
+                with self.subTest(state=state), mock.patch.object(
+                        heavy, 'open', mock.mock_open(read_data=b'123 (name) Z text) ' + state + b' 1 2'), create=True):
+                    self.assertEqual(heavy.mark_live(mark, now), live)
+            with mock.patch.object(heavy, 'open', side_effect=PermissionError, create=True):
+                self.assertTrue(heavy.mark_live(mark, now))
+
+    @mock.patch.object(heavy, 'mark_process_exited', lambda _pid: False)
     def test_a_heavy_waiter_that_leaves_does_not_erase_another_waiters_mark(self):
         # Code B1 (round 4 retry): each waiter writes its own record, so a second waiter that exits or gives up leaves
         # the first one's mark in place.
