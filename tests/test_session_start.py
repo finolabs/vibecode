@@ -688,15 +688,27 @@ class StateBlockTest(SyntheticStateTest):
             'afk lease rules and run afk.py goal for this repository. Run afk.py lease commands alone as python3 -I '
             '<its absolute path> <command> [args]: no shell variable, ;, quote or other shell syntax.\n')
 
+    def lease_checkout(self):
+        checkout = self.root / "repo"
+        (checkout / ".git").mkdir(parents=True, exist_ok=True)
+        return checkout
+
     def write_lease(self, start, expiry):
+        key = hashlib.sha256(str(self.lease_checkout()).encode()).hexdigest()
         self.write("state/autopilot/lease.json", json.dumps({
-            "id": "a" * 32, "start": start, "expiry": expiry, "settings_hash": "b" * 64}))
+            "id": "a" * 32, "start": start, "expiry": expiry, "settings_hash": "b" * 64, "repositories": [key]}))
         (self.root / "state/autopilot").chmod(0o700)
         (self.root / "state").chmod(0o700)
 
     def test_a_live_away_lease_adds_one_fixed_line_after_every_start_source(self):
         current = time.time()
         self.write_lease(current - 60, current + 3600)
+        for cwd in (self.root, self.root / "missing"):
+            with mock.patch("os.getcwd", return_value=str(cwd)):
+                self.assertNotIn(self.AWAY, self.state())
+        patch = mock.patch("os.getcwd", return_value=str(self.lease_checkout()))
+        patch.start()
+        self.addCleanup(patch.stop)
         state = self.state()
         self.assertTrue(state.endswith(self.AWAY), state)
         self.assertEqual(state.count("Away mandate"), 1)
@@ -716,13 +728,17 @@ class StateBlockTest(SyntheticStateTest):
         # 04/12/2026: a Codex review got the coordinator's line, could not read the lease in its sandbox and stopped.
         current = time.time()
         self.write_lease(current - 60, current + 3600)
-        with mock.patch.dict(os.environ, {"FNL_DISPATCH_ID": "d20261204-020002-ad87"}):
+        with mock.patch.dict(os.environ, {"FNL_DISPATCH_ID": "d20261204-020002-ad87"}), \
+                mock.patch("os.getcwd", return_value=str(self.lease_checkout())):
             state = self.state()
         self.assertNotIn(self.AWAY, state)
         self.assertEqual(state.count("Away mandate"), 1)
         self.assertIn("this is a delegated run: follow its brief", state)
 
     def test_no_live_away_lease_adds_nothing(self):
+        patch = mock.patch("os.getcwd", return_value=str(self.lease_checkout()))
+        patch.start()
+        self.addCleanup(patch.stop)
         current = time.time()
         baseline = self.state()
         self.assertNotIn("Away mandate", baseline)

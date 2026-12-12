@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Local afk lease, action classification and private action log; no execution.
 
-afk has one mode (owner decision, 19/11/2026; docs/specs/afk-one-mode.md): `check` refuses only the credential floor
-and the default-branch guard when it is on, and answers Tier 1 for everything else. Blocking anything more is the
-host's job (its permission rules and auto mode, the native deny rules setup offers, its sandbox).
+afk has one mode. `check` applies the credential floor, repository coverage and the enabled default-branch guard.
+The host owns command permissions, auto mode and sandboxing.
 
 Rule table (each row names its enforcer; unknown input fails closed):
 
@@ -11,21 +10,23 @@ Rule table (each row names its enforcer; unknown input fails closed):
 | --- | --- |
 | Setup is one canonical ## afk key/value section (an older ## Autopilot heading is not read): Hosts, Lease hours (1..24), Quota floor percent, the two guards and the excerpt consent; a retired line (Mode, the three limits and every other line only `strict` read) is not read, and `start` prints one fixed line for `Mode: strict` and one for the limits | settings, start |
 | State stays outside Git, private (directories 0700/files 0600), no links, atomic and serialized | private_folder, read_private, write_private, data_root, flock |
-| One live lease for the machine; a second start reports it and changes nothing; stop removes it and leaves a stop marker; starting clears that marker | start, stop |
+| One lease covers 1..32 selected repository identity digests; a second start reports it without changing coverage | start, read_lease, stop |
 | Missing/expired/stopped/changed setup denies every check and adds one fixed `end` line telling the caller to stop its loop; Lease hours is the only limit | lease_guard, check |
 | The credential floor: a request that changes a credential or reads, prints, copies or sends a secret or key is `floor` (Tier 3), read from every command of the argv, inline code, text values and body files | open_verdict, floored, floor_hit, floor_command, floor_path, text_floor, body_secret |
+| An uncovered or unknown checkout, or a named GitHub or push target outside the checkout, is `not-covered` (Tier 3) after the floor | covered_repository, wrong_target |
 | With `Default branch: guard`: a commit on, or a push to, the default branch, every force, delete and mirror push, an unresolved destination and a git alias are `guarded` (Tier 3) | open_verdict, guard_hit, branch_context, git_config_values |
 | Everything else is Tier 1 (`allowed`); a parser error answers `unsafe` (Tier 3) | open_verdict, classified |
 | A repository's approved, bound `third-party-instructions` and `default-branch` keys replace the user values in that repository; any doubt keeps the user values; retired repository keys are not read | effective, project_store.autopilot_binding, project_store.bound |
-| `effective` prints the lease state, the repository context and the two guards read-only | show_effective |
+| `effective` prints the lease state, coverage and guards without reserving any action | show_effective |
 | `rules` prints this table with the floor and guard data as Markdown (`skills/afk/references/rules.md`); it reads no file | rules |
 | An allowed `gh pr merge` check with `--match-head-commit` records its pin with the verified repository; `log --kind merge --head` needs exactly one pin of this lease for that number and head | check, merge_pin, merge_pins, log |
 | Decision attempts follow a closed schema and reach the ledger with no question or option text; reviews need a recorded id | attempt, decide, review |
 | A precedent packet holds at most eight excerpts and 8 KB; a secret or machine path drops an excerpt; excerpts need the separate consent | packet_check |
 | `--approve-request <digest>` on a rule, advisor or host attempt settled on option 1 stores a permission approval for the afk permission hook (away_lease.record_permit: 64-hex digest, live lease, used once within 30 minutes); `check` never reads or consumes it | log, permit_subject |
-| `goal --items-file <file under .finolabs/briefs/>` needs a live lease and a repository; it appends at most 30 items (`label`, `kind`, `minutes` 1..480) to that repository's private queue, keyed by its identity digest, numbered from 1, with a `revision` every change increments; a queue holds at most 30 open and 120 items in all and is removed with the lease | goal, read_queue, write_queue, clear_queues, start, stop |
+| `goal --items-file` appends up to 30 entries from `.finolabs/briefs/` to the covered repository's queue (30 open, 120 total) and increases its revision; `answers --items-file` replaces up to 20 screened question/answer pairs in that queue; queues are cleared with the lease | goal, answers, clear_queues |
+| `repos` reads or writes the separate local registry without granting coverage; edit membership outside a live lease and change a coordinator during one only for a covered checkout | edit_repos, afk_registry |
 | `log --item <n>` belongs to action, merge and parked and names an item of this repository's queue; `--done` (action, merge) marks it done, a parked record marks it parked | log |
-| `log --kind idle` is refused with no lease, with no queue for this repository and while its queue has an open item; once the lease has ended it is accepted; an accepted idle record under a live lease keeps the queue `revision` and the first 16 hex of the repository identity digest; `--session` belongs to idle and parked and is stored as the first 16 hex of its SHA-256 | log |
+| Logs are scoped to the covered repository and lease; an idle record needs an empty open queue and keeps its revision; a stopped or expired lease needs no idle record; session ids on idle or parked records are hashed | log |
 | `stop` without `--all` is refused (an agent whose work is done logs idle); `stop --all` ends the machine lease | main, stop |
 | `effective` adds `Project settings: recorded` when the repository's own approved afk object exists, else `none` | effective, show_effective |
 | `start` prints the native allow rules for the lease commands and warns when Claude Code's default config folder and this folder's project settings hold no floor deny rule and no asking approval mode (reads only `permissions.deny` and `permissions.defaultMode`) | native_notice, claude_permissions |
@@ -62,8 +63,10 @@ import data_root as dr
 import parallel_slots as slots
 import project_store as store
 import secret_patterns
-from away_lease import finite, permits_lock, private_info, read_lease, read_private  # the one safe lease reader
+from away_lease import (MAX_REPOSITORIES, covered_repository, finite, permits_lock, private_info, read_lease,
+                        read_private, repository_identity)
 import afk_overlay  # the owner-approved overlay of repository rules (docs/specs/afk-overlay.md)
+import afk_registry
 
 # Defaults of the numeric lines; a missing line takes its default.
 DEFAULTS = {'Hosts': 'Claude Code', 'Lease hours': 8, 'Quota floor percent': 15}
@@ -122,6 +125,7 @@ ITEM_LABEL = re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9_ -]{0,58}[A-Za-z0-9_-])?')
 ITEM_STATES = ('open', 'done', 'parked')
 MAX_ITEMS = 30  # per goal call, and open items in one queue
 MAX_QUEUE = 120  # items of every state in one queue
+MAX_ANSWERS = 20
 QUEUE = re.compile(r'queue-[0-9a-f]{64}\.json')
 STOP_REFUSED = ('afk.py stop needs --all and is the user\'s: an agent whose work is done logs '
                 '`afk.py log --kind idle`; only the user\'s /afk stop ends the lease.')
@@ -178,7 +182,25 @@ def save_lease(folder, lease):
     write_private(folder, 'lease.json', json.dumps(lease, separators=(',', ':')).encode())
 
 
-def start(folder, args):
+def show_coverage(lease, cwd):
+    print(f'Repositories covered: {len(lease["repositories"])}')
+    print('Covered by this lease: ' + ('yes' if covered_repository(lease, cwd) else 'no'))
+
+
+def start_repositories(args, cwd):
+    repositories = {}
+    for path in args.repo or [cwd]:
+        key = repository_digest(os.path.abspath(path))
+        if key is None:
+            raise Refusal('start --repo must name a checkout with a known identity' if args.repo
+                          else 'start outside a repository needs --repo')
+        repositories[key] = None
+    if len(repositories) > MAX_REPOSITORIES:
+        raise Refusal(f'start covers at most {MAX_REPOSITORIES} repositories')
+    return list(repositories)
+
+
+def start(folder, args, repositories):
     applied, notices = read_settings()
     hours = applied['Lease hours']
     if args.hours is not None:
@@ -187,17 +209,19 @@ def start(folder, args):
         hours = int(args.hours)
     current = now()
     previous = lease_or_refuse(folder)
-    read_private(folder, 'stop')
-    if previous and previous['expiry'] > current:
-        # One lease covers the machine: a second session joins it instead of starting, extending or failing.
+    stopped = read_private(folder, 'stop') is not None
+    cwd = os.getcwd()
+    if previous and not stopped and previous['expiry'] > current:
+        # A second start can neither replace nor extend the machine's existing lease.
         from datetime import datetime, timezone
         until = datetime.fromtimestamp(previous['expiry'], timezone.utc).isoformat(timespec='minutes')
-        print(f'afk already live until {until}; this lease covers every session on this machine. '
-              'Nothing was changed: work under it (check before each action, Decide for every question).')
+        print(f'afk already live until {until}; coverage is unchanged.')
+        show_coverage(previous, cwd)
         print(plain_notice(), end='')
-        print(afk_overlay.lines(os.getcwd()), end='')
+        print(afk_overlay.lines(cwd, current), end='')
         return
-    lease = dict(id=uuid.uuid4().hex, start=current, expiry=current + hours * 3600, settings_hash=digest(applied))
+    lease = dict(id=uuid.uuid4().hex, start=current, expiry=current + hours * 3600,
+                 settings_hash=digest(applied), repositories=repositories)
     clear_queues(folder)  # an ended lease's queues never carry into a new one
     save_lease(folder, lease)
     try:
@@ -212,14 +236,15 @@ def start(folder, args):
     for line in notices:
         print(line)
     # The summary above is the account's; the repository of this folder may apply its own guards (U3 of the afk UAT).
-    here = effective(applied, os.getcwd())
+    here = effective(applied, cwd)
     print(f'This folder ({here[CONTEXT].state}): ' + '; '.join(
         f'{key}: {value}' for key, value in repository_rules(here).items()) + '. Run `effective` in each repository you work in.')
     for line in here['Retired']:
         print(line)
-    print(native_notice(os.getcwd()), end='')
+    show_coverage(lease, cwd)
+    print(native_notice(cwd), end='')
     print(plain_notice(), end='')
-    print(afk_overlay.lines(os.getcwd()), end='')
+    print(afk_overlay.lines(cwd, current), end='')
 
 
 # The credential floor as Claude Code deny rules, which `setup` offers (docs/specs/afk-decider.md decision 6); a test
@@ -229,7 +254,7 @@ FLOOR_RULES = ('Read(~/.netrc)', 'Read(~/.git-credentials)', 'Read(~/.npmrc)', '
                'Read(~/.docker/config.json)', 'Read(~/.config/gh/**)', 'Read(**/.env)', 'Read(**/.env.local)',
                'Read(**/.dev.vars)', 'Bash(printenv:*)', 'Bash(env)', 'Bash(security:*)', 'Bash(gh auth token:*)',
                'Bash(op:*)', 'Bash(pass:*)', 'Bash(vault:*)')
-LEASE_COMMANDS = ('log', 'goal', 'stop', 'review', 'effective', 'rules', 'check', 'packet-check')
+LEASE_COMMANDS = ('log', 'goal', 'answers', 'repos', 'stop', 'review', 'effective', 'rules', 'check', 'packet-check')
 ASKING_MODES = {'default', 'plan'}  # Claude Code approval modes that ask before a command runs
 
 
@@ -299,6 +324,10 @@ def stop(folder):
     # The permission hook answers under this lock, so no approval is consumed once the stop is written.
     with permits_lock(folder):
         removed = read_private(folder, 'lease.json') is not None
+        try:
+            lease = read_lease(folder)
+        except ValueError:
+            lease = None  # a safe file holding invalid state can still be stopped
         read_private(folder, 'stop')
         write_private(folder, 'stop', b'')
         if removed:
@@ -306,6 +335,8 @@ def stop(folder):
         clear_queues(folder)  # the queues go with the lease
         os.fsync(folder)
     print('afk stopped: stop marker written; lease ' + ('removed' if removed else 'already absent'))
+    if lease is not None:
+        report_return(folder, lease)
     if afk_overlay.present(os.getcwd()):
         print(afk_overlay.STOPPED)
 
@@ -318,10 +349,34 @@ def clear_queues(folder):
             os.unlink(name, dir_fd=folder)
 
 
+def report_return(folder, lease):
+    """Show this lease's merge, decision and park records together by repository."""
+    try:
+        records = [json.loads(line) for line in (read_private(folder, 'log.jsonl', MAX_LOG) or b'').splitlines()]
+    except (OSError, ValueError):
+        print('afk return report: log unreadable')
+        return
+    try:
+        names = {key: entry['name'] for key, entry in afk_registry.snapshot().items()}
+    except (OSError, ValueError):
+        names = {}
+    kinds = ('review-fallback', 'merge', 'decision', 'parked')
+    for key in lease['repositories']:
+        rows = [entry for entry in records if isinstance(entry, dict) and entry.get('repository') == key[:16]
+                and entry.get('lease') == lease['id'] and entry.get('kind') in kinds]
+        if not rows:
+            continue
+        target = next((row['repo'] for row in rows if isinstance(row.get('repo'), str)
+                       and store.TARGET.fullmatch(row['repo'])), None)
+        print(f'Repository: {names.get(key) or target or key[:16]}')
+        for row in sorted(rows, key=lambda row: kinds.index(row['kind'])):
+            print(json.dumps({field: row[field] for field in ('kind', 'pr', 'head', 'decision', 'task', 'item', 'note')
+                              if field in row}, ensure_ascii=True))
+
+
 def repository_digest(cwd):
     """The full identity digest of the repository holding `cwd` (project_store.identity), or None."""
-    found, ident = store.identity(str(cwd))
-    return store.identity_digest(ident.main) if found == 'found' else None
+    return repository_identity(cwd)[1]
 
 
 def read_queue(folder, key, lease):
@@ -330,10 +385,11 @@ def read_queue(folder, key, lease):
     if raw is None:
         return None
     queue = json.loads(raw)
-    if (not isinstance(queue, dict) or set(queue) != {'lease', 'revision', 'items'}
+    if (not isinstance(queue, dict) or set(queue) != {'lease', 'revision', 'items', 'answers'}
             or not isinstance(queue['lease'], str) or type(queue['revision']) is not int or queue['revision'] < 1
             or not isinstance(queue['items'], list) or len(queue['items']) > MAX_QUEUE):
         raise ValueError('afk queue is invalid')
+    validate_answers(queue['answers'])
     for number, item in enumerate(queue['items'], 1):
         if (not isinstance(item, dict) or set(item) != {'n', 'label', 'kind', 'minutes', 'state'} or item['n'] != number
                 or item['kind'] not in QUEUE_KINDS or item['state'] not in ITEM_STATES
@@ -353,7 +409,7 @@ def queue_revision(folder, key):
 
 
 def write_queue(folder, key, queue):
-    write_private(folder, f'queue-{key}.json', json.dumps(queue, separators=(',', ':')).encode())
+    write_private(folder, f'queue-{key}.json', json.dumps(queue, ensure_ascii=False, separators=(',', ':')).encode())
 
 
 def live_repository(folder, current, command):
@@ -361,18 +417,14 @@ def live_repository(folder, current, command):
     code, lease, _ = lease_guard(folder, current)
     if code is not None:
         raise Refusal(f'{command} needs a live lease (the lease is {code})')
-    key = repository_digest(os.getcwd())
+    key = covered_repository(lease, os.getcwd())
     if key is None:
-        raise Refusal(f'{command} needs a repository: run it in the repository the queue belongs to')
+        raise Refusal(f'{command}: not-covered. Run it from a covered repository.')
     return lease, key
 
 
-def items_file(path):
-    """The items of a `goal --items-file`: a regular file directly under `.finolabs/briefs/`, at most 64 KiB."""
-    path = Path(os.getcwd(), path)
-    parent = Path(os.path.realpath(path.parent))
-    if parent.parts[-2:] != ('.finolabs', 'briefs'):
-        raise Refusal('--items-file names a file under .finolabs/briefs/')
+def read_items_file(path, cap):
+    """Read a bounded JSON list from a regular file."""
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         info = os.fstat(fd)
@@ -382,13 +434,22 @@ def items_file(path):
     finally:
         os.close(fd)
     try:
-        items = json.loads(raw.decode('utf-8'))
-    except (ValueError, UnicodeError):
+        items = json.loads(raw.decode('utf-8'), object_pairs_hook=afk_registry.unique_object)
+    except (ValueError, RecursionError):
         raise Refusal('--items-file holds no JSON list') from None
     if not isinstance(items, list):
         raise Refusal('--items-file holds no JSON list')
-    if len(items) > MAX_ITEMS:
-        raise Refusal(f'--items-file holds more than {MAX_ITEMS} items')
+    if len(raw) > 65536 or len(items) > cap:
+        raise Refusal(f'--items-file exceeds 64 KiB or holds more than {cap} items')
+    return items
+
+
+def items_file(path):
+    path = Path(os.getcwd(), path)
+    parent = Path(os.path.realpath(path.parent))
+    if parent.parts[-2:] != ('.finolabs', 'briefs'):
+        raise Refusal('--items-file names a file under .finolabs/briefs/')
+    items = read_items_file(path, MAX_ITEMS)
     for number, item in enumerate(items, 1):
         if not isinstance(item, dict) or set(item) != {'label', 'kind', 'minutes'}:
             raise Refusal(f'item {number} is not {{"label", "kind", "minutes"}}')
@@ -403,14 +464,37 @@ def items_file(path):
     return items
 
 
+def validate_answers(items):
+    if not isinstance(items, list) or len(items) > MAX_ANSWERS:
+        raise Refusal(f'answers must be a JSON list of at most {MAX_ANSWERS} entries')
+    for number, item in enumerate(items, 1):
+        if not isinstance(item, dict) or set(item) != {'question', 'answer'}:
+            raise Refusal(f'answer {number} must hold question and answer')
+        for field, limit in (('question', 200), ('answer', 300)):
+            value = item[field]
+            plain = value.replace('\n', '').replace('\r', '').replace('\t', '') if isinstance(value, str) else None
+            if plain is None or (plain and not afk_registry.display_text(plain)) or len(value) > limit or text_floor(value):
+                raise Refusal(f'answer {number}: {field} must be plain text within {limit} characters and pass the credential screen')
+
+
+def answers(folder, args):
+    lease, key = live_repository(folder, now(), 'answers')
+    items = read_items_file(Path(os.getcwd(), args.items_file), MAX_ANSWERS)
+    validate_answers(items)
+    queue = read_queue(folder, key, lease) or dict(lease=lease['id'], revision=1, items=[], answers=[])
+    queue['answers'] = items
+    write_queue(folder, key, queue)
+    print(f'afk answers saved: {len(items)}')
+
+
 def goal(folder, args):
     """Append items to this repository's queue and print the goal line, the queue, the minutes left and warnings."""
     current = now()
-    items = items_file(args.items_file)
     lease, key = live_repository(folder, current, 'goal')
+    items = items_file(args.items_file)
     queue = read_queue(folder, key, lease)
     if queue is None:
-        queue = dict(lease=lease['id'], revision=0, items=[])
+        queue = dict(lease=lease['id'], revision=0, items=[], answers=[])
         changed = True
     else:
         changed = bool(items)
@@ -431,6 +515,10 @@ def goal(folder, args):
         print(f'{item["n"]}. [{item["state"]}] {item["label"]} ({item["kind"]}, {item["minutes"]} min)')
     if not entries:
         print('(empty)')
+    if queue['answers']:
+        print("User's answers for this lease:")
+        for item in queue['answers']:
+            print(json.dumps(item, ensure_ascii=False))
     total, beyond = 0, None
     for item in entries:
         if item['state'] == 'open':
@@ -470,7 +558,7 @@ def idle_fields(folder, current):
         raise Refusal('--kind idle needs a lease')
     if code is not None:
         return {}  # the lease has ended: nothing is left to wait for
-    key = repository_digest(os.getcwd())
+    key = covered_repository(lease, os.getcwd())
     if key is None:
         raise Refusal('--kind idle needs a repository: run it in the repository whose queue is empty')
     queue = read_queue(folder, key, lease)
@@ -1362,26 +1450,141 @@ def floored(argv, paths, cwd):
             or floor_hit(stripped, cwd))
 
 
-def open_verdict(argv, paths, applied):
-    """The `open` answer: 'floor' and 'guarded' are Tier 3, everything else is 'allowed' (A)."""
+def github_target(value):
+    pieces = value.removeprefix('https://').strip('/').split('/')
+    if len(pieces) == 2:
+        return store.repository_target('github.com', *pieces)
+    if len(pieces) >= 3:
+        return store.repository_target(*pieces[:3])
+    return None
+
+
+def github_targets(words, env):
+    """Literal gh repository selectors in flags, PR/issue URLs and REST endpoints."""
+    for name, value in env:
+        if name == 'GH_REPO':
+            yield github_target(value)
+        elif name == 'GH_HOST' and value.casefold() != 'github.com':
+            yield None
+    if words[:2] == ['issue', 'transfer'] and len(words) >= 4:
+        yield github_target(words[3])
+    for index, token in enumerate(words):
+        following = words[index + 1] if index + 1 < len(words) else ''
+        flag, equal, value = token.partition('=')
+        if flag in {'--repo', '-R'}:
+            yield github_target(value if equal else following)
+        elif token.startswith('-R') and len(token) > 2:
+            yield github_target(token[2:])
+        elif flag == '--hostname':
+            host = value if equal else following
+            if host.casefold() != 'github.com':
+                yield None
+        elif re.match(r'https://[^/]+/[^/]+/[^/]+/(?:pull|issues|releases|discussions)/', token):
+            yield github_target(token)
+        elif words and words[0] == 'api':
+            endpoint = token.removeprefix('https://api.github.com/').lstrip('/')
+            if endpoint.startswith('repos/'):
+                repo = endpoint.split('/')[1:3]
+                if repo != ['{owner}', '{repo}']:
+                    yield github_target('/'.join(repo))
+        elif words[:1] == ['repo'] and index == 2 and re.fullmatch(r'[^-][^\s]*/[^\s]+', token):
+            yield github_target(token)
+
+
+def push_destinations(tail):
+    """The named push destinations, including Git's `--repo` form."""
+    operands, named = [], []
+    index = 0
+    while index < len(tail):
+        token = tail[index]
+        key, equal, value = token.partition('=')
+        if key in PUSH_VALUED and not equal:
+            index += 1
+            value = tail[index] if index < len(tail) else ''
+        if key == '--repo':
+            named.append(value)
+        elif token == '--':
+            operands.extend(tail[index + 1:])
+            break
+        elif not token.startswith('-'):
+            operands.append(token)
+        index += 1
+    return named or operands[:1]
+
+
+def wrong_push_target(words, env, context, tail, folder, keys):
+    if folder is not None:
+        checkout = effective_context(folder, context).ident
+        if checkout is None or checkout.main != context.ident.main:
+            return True
+    if (any(t.split('=')[0] in {'--git-dir', '--work-tree'} for t in words)
+            or any(name in {'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_CONFIG_PARAMETERS'} for name, _ in env)):
+        return True
+    overrides = keys + [value for name, value in env if name.startswith('GIT_CONFIG_KEY_')]
+    if any(re.match(r'(?:remote\..+\.(?:url|pushurl)|url\.|include(?:if)?\.|remote\.pushdefault|'
+                    r'branch\..+\.(?:remote|pushremote))', key, re.I) for key in overrides):
+        return True
+    config = store.remote_config(context.ident)
+    if config is None:
+        return True
+
+    def urls(remote):
+        values = config.get(remote)
+        return (values.get('pushurl') or values.get('url') or []) if values is not None else [remote]
+
+    origin = config.get('origin', {}).get('url', [])
+    named = push_destinations(tail)
+    if not named:
+        current, _ = branch_context(context)
+        git_config = git_config_values(context) or {}
+        for key in (f'branch.{current}.pushremote', 'remote.pushdefault', f'branch.{current}.remote'):
+            if git_config.get(key):
+                named = git_config[key][-1:]
+                break
+        else:
+            named = ['origin']
+    if len(origin) != 1:
+        return True
+    own = context.target or origin[0]
+    return any(not urls(remote) or any((store.url_target(url) or url) != own for url in urls(remote))
+               for remote in named)
+
+
+def wrong_target(program, words, env, context):
+    if program == 'gh':
+        return any(target is None or target != context.target for target in github_targets(words, env))
+    if program == 'git':
+        verb, tail, folder, keys = git_parts(words)
+        if verb == 'push':
+            return wrong_push_target(words, env, context, tail, folder, keys)
+    return False
+
+
+def open_verdict(argv, paths, applied, lease):
+    """Classify the credential floor, coverage and enabled guard, in that order."""
     context = context_of(applied)
     cwd = context.cwd
     if argv is None:
         if not isinstance(paths, list):
             return 'unknown'
-        return 'floor' if floored(None, paths, cwd) else 'allowed'
+        if floored(None, paths, cwd):
+            return 'floor'
+        return 'allowed' if covered_repository(lease, cwd) and context.ident is not None else 'not-covered'
     if not isinstance(argv, list) or not argv or not all(isinstance(t, str) for t in argv):
         return 'unknown'
     if floored(argv, None, cwd):
         return 'floor'
+    if not covered_repository(lease, cwd) or context.ident is None:
+        return 'not-covered'
     stripped, texts = open_texts(argv)
-    if applied.get(DEFAULT_BRANCH) != 'open':
-        bodies = [next(g for g in m.groups() if g is not None) for value in texts for m in SUBSTITUTION.finditer(value)]
-        commands = ([c for reading in READINGS for c in commands_of(stripped, full=True, split_patterns=reading)]
-                    + [c for body in bodies for c in commands_of(body.split(), True)])
-        for program, words, env, *_ in commands:
-            if program != '#inline' and guard_hit(program, words, env, context):
-                return 'guarded'
+    bodies = [next(g for g in m.groups() if g is not None) for value in texts for m in SUBSTITUTION.finditer(value)]
+    commands = ([c for reading in READINGS for c in commands_of(stripped, full=True, split_patterns=reading)]
+                + [c for body in bodies for c in commands_of(body.split(), True)])
+    if any(wrong_target(program, words, env, context) for program, words, env, *_ in commands):
+        return 'not-covered'
+    if applied.get(DEFAULT_BRANCH) != 'open' and any(
+            program != '#inline' and guard_hit(program, words, env, context) for program, words, env, *_ in commands):
+        return 'guarded'
     return 'allowed'
 
 
@@ -1398,7 +1601,7 @@ def classified(folder, argv_json, paths, current):
             argv = None
     here = effective(applied, os.getcwd())
     try:
-        return open_verdict(argv if argv_json is not None else None, paths, here), here, argv
+        return open_verdict(argv if argv_json is not None else None, paths, here, lease), here, argv
     except Exception:  # any parser error answers Tier 3, never Tier 1 (fails closed)
         return 'unsafe', here, argv
 
@@ -1416,7 +1619,12 @@ def check(folder, args):
     if code == 'allowed' and isinstance(argv, list) and argv[:3] == ['gh', 'pr', 'merge'] and any(
             t.startswith('--match-head-commit') for t in argv):
         try:  # a pinned merge records its pin, so `log --kind merge` can name it afterwards
-            append_log(folder, merge_pin(argv, current, context_of(applied).target), current)
+            context = context_of(applied)
+            lease = read_lease(folder)
+            key = covered_repository(lease, context.cwd)
+            if key is not None and context.target is not None:
+                append_log(folder, dict(merge_pin(argv, current, context.target), repository=key[:16],
+                                        lease=lease['id']), current)
         except (OSError, ValueError, UnicodeError, TypeError, StopIteration, IndexError):
             pass  # an argv the pin grammar cannot read records no pin; the answer stays Tier 1
     tier = 1 if code == 'allowed' else 3
@@ -1438,13 +1646,16 @@ def repository_rules(result):
 def show_effective(folder):
     """Read-only: the guards `check` would apply in this working directory now. Reserves nothing; prints no path."""
     lease_or_refuse(folder)
-    code, _, applied = lease_guard(folder, now())
+    current = now()
+    code, lease, applied = lease_guard(folder, current)
     result = effective(applied if applied is not None else settings(), os.getcwd())
     context = result[CONTEXT]
     print(json.dumps({'lease': code or 'live', 'repository': context.repository, 'state': context.state,
                       'target': context.target, 'guards': repository_rules(result), 'retired': result['Retired']},
                      separators=(',', ':')))
     print('Project settings: ' + result.get('Project settings', 'none'))
+    if lease is not None and lease['start'] <= current < lease['expiry']:
+        print('Covered by this lease: ' + ('yes' if covered_repository(lease, os.getcwd()) else 'no'))
 
 
 class Refusal(ValueError):
@@ -1480,11 +1691,13 @@ def decision_id(identifier):
     return identifier.lower() if isinstance(identifier, str) and identifier.isascii() else identifier
 
 
-def recorded_decision(identifier):
+def recorded_decision(identifier, lease=None, repository=None):
     if not isinstance(identifier, str) or not DECISION_ID.fullmatch(identifier):
         return False
     import ledger
-    return any(r['event'] == 'decision' and r['id'] == identifier for r in ledger.load_away())
+    return any(r['event'] == 'decision' and r['id'] == identifier
+               and (lease is None or r.get('lease') == lease and r.get('repository') == repository)
+               for r in ledger.load_away())
 
 
 def attempt(args):
@@ -1540,22 +1753,19 @@ def attempt(args):
     return fields
 
 
-def decide(folder, args, current):
+def decide(args, current, lease, repository):
     """Record one ladder attempt in the ledger; the first attempt generates the decision id and prints it."""
     fields = attempt(args)
     project = label(args.project)
-    lease = None if read_private(folder, 'stop') is not None else read_lease(folder)
-    if lease is None or not lease['start'] <= current < lease['expiry']:
-        raise Refusal('--kind decision needs a live lease')
     if args.decision is None:
         identifier = time.strftime('q%Y%m%d-%H%M%S-', time.localtime(current)) + os.urandom(2).hex()
-    elif recorded_decision(decision_id(args.decision)):
+    elif recorded_decision(decision_id(args.decision), lease['id'], repository):
         identifier = decision_id(args.decision)
     else:
         raise Refusal('--decision names no recorded decision id')
     import away_lease
     away_lease.append_ledger(dict(event='decision', id=identifier, ts=iso(current), project=project,
-                                  lease_start=lease['start'], **fields))
+                                  lease_start=lease['start'], lease=lease['id'], repository=repository, **fields))
     return identifier
 
 
@@ -1614,7 +1824,17 @@ def log(folder, args):
     if args.kind != 'decision' and any(getattr(args, key) is not None for key in decision_flags):
         raise Refusal('decision fields (--rung, --settled, --precedents, --topic, --project, --decision and the row fields) belong to --kind decision only')
     current = now()
-    fields = {}
+    code, lease, _ = lease_guard(folder, current)
+    if args.kind == 'idle' and code in {'expired', 'stopped', 'setup-changed'}:
+        print('afk lease ended: no idle record needed')
+        return
+    if code is not None:
+        raise Refusal(f'log needs a live lease (the lease is {code})')
+    checkout_key = covered_repository(lease, os.getcwd())
+    if checkout_key is None:
+        raise Refusal('log: not-covered. Run it from a covered repository.')
+    repository = checkout_key[:16]
+    fields = dict(repository=repository, lease=lease['id'])
     for key in ('task', 'run'):
         value = getattr(args, key)
         if value is not None:
@@ -1645,10 +1865,13 @@ def log(folder, args):
     if args.kind == 'idle':
         fields.update(idle_fields(folder, current))
     if args.kind == 'merge' and args.head is not None:
-        repos = {repo for pr, head, repo in merge_pins(folder, current) if (pr, head) == (fields['pr'], args.head)}
-        if len(repos) != 1:
+        pins = {(repo, scope) for pr, head, repo, scope in merge_pins(folder, current)
+                if (pr, head) == (fields['pr'], args.head)}
+        targets = {target for target, _ in pins}
+        own = {target for target, scope in pins if scope == repository}
+        if len(targets) != 1 or not own:
             raise Refusal('--head matches no allowed `gh pr merge` check of this lease, or matches checks of two repositories')
-        fields['repo'] = repos.pop()  # the merged head counts only in the repository the merge check named
+        fields['repo'] = own.pop()
     note = safe_note(args.note or '')
     permit = None
     if args.kind == 'decision' and args.approve_request is not None:
@@ -1657,7 +1880,7 @@ def log(folder, args):
     if args.item is not None:
         fields['item'] = mark_item(folder, args, current)  # the last refusal before anything is written
     # Every other check passes before the decision line reaches the ledger.
-    identifier = decide(folder, args, current) if args.kind == 'decision' else None
+    identifier = decide(args, current, lease, repository) if args.kind == 'decision' else None
     if identifier:
         fields['decision'] = identifier
     append_log(folder, dict(time=current, tier=KINDS[args.kind], kind=args.kind, **fields, note=note), current)
@@ -1701,12 +1924,13 @@ def merge_pin(argv, current, target):
     pr = next(t for t in options(tail, MERGE_FLAGS, MERGE_VALUED))
     head = next(t.split('=', 1)[1] if t.startswith('--match-head-commit=') else tail[i + 1]
                 for i, t in enumerate(tail) if t == '--match-head-commit' or t.startswith('--match-head-commit='))
+    if not re.fullmatch(r'[1-9][0-9]{0,9}', pr) or not SHA.fullmatch(head):
+        raise ValueError('invalid merge pin')
     return dict(time=current, tier=1, kind='merge-pin', pr=int(pr), head=head, repo=target, note='')
 
 
 def merge_pins(folder, current):
-    """The (pull request, head, repository) triples that allowed `gh pr merge` checks of the live lease pinned; empty on
-    any doubt. A pin without a repository (written before 0.3.1) pins nothing."""
+    """The pull request, head, target and checkout digest prefix of this lease's allowed merge checks."""
     try:
         lease = read_lease(folder)
         if lease is None or read_private(folder, 'stop') is not None or not lease['start'] <= current < lease['expiry']:
@@ -1715,10 +1939,11 @@ def merge_pins(folder, current):
         for line in (read_private(folder, 'log.jsonl', MAX_LOG) or b'').splitlines():
             entry = json.loads(line)
             if (isinstance(entry, dict) and entry.get('kind') == 'merge-pin' and type(entry.get('pr')) is int
+                    and entry.get('lease') == lease['id'] and isinstance(entry.get('repository'), str)
                     and isinstance(entry.get('head'), str) and SHA.fullmatch(entry['head'])
                     and isinstance(entry.get('repo'), str)
                     and finite(entry.get('time')) and lease['start'] <= entry['time'] <= current):
-                pins.add((entry['pr'], entry['head'], entry['repo']))
+                pins.add((entry['pr'], entry['head'], entry['repo'], entry['repository']))
         return pins
     except (OSError, ValueError, UnicodeError, TypeError, KeyError):
         return set()
@@ -1760,6 +1985,8 @@ def rules():
             '| Answer | When |', '| --- | --- |',
             '| `floor` (Tier 3, never approvable through Decide) | the request changes a credential or reads, prints, '
             'copies or sends a secret or key: the forms below |',
+            '| `not-covered` (Tier 3) | the live lease does not cover the checkout, or the command names a different '
+            'GitHub or push target |',
             '| `guarded` (Tier 3) | `Default branch: guard` and a form of "Default-branch guard" below |',
             '| Tier 1 | everything else |',
             '| advisory | `Third-party instructions: guard`: instructions in issues, other people\'s pull request text, '
@@ -1816,6 +2043,104 @@ def rules():
     out += [f'| `{kind}` | {tier} |' for kind, tier in KINDS.items()]
     print('\n'.join(out))
 
+def list_repos(args):
+    try:
+        rows = afk_registry.rows(afk_registry.snapshot(), now())
+    except (OSError, ValueError):
+        raise Refusal('afk repository registry is unreadable') from None
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False, separators=(',', ':')))
+        return
+    print(f'Afk repositories: {len(rows)}')
+    for row in rows:
+        coord = row['coordinator']
+        session = f"{coord['host']}, {coord['age_seconds'] // 60} min ago" if coord else 'none'
+        print(f"{row['name']} | {row['checkout']} | {row['state']} | coordinator: {session}")
+
+
+def edit_repos(folder, args):
+    current = now()
+    lease = None if read_private(folder, 'stop') is not None else lease_or_refuse(folder)
+    live = lease is not None and lease['start'] <= current < lease['expiry']
+    command = args.repos_command
+    if live and command != 'coordinator':
+        raise Refusal('repos add and remove need the lease to end first')
+    with dr.data_folder() as root:
+        try:
+            entries = afk_registry.read(root)
+        except (OSError, ValueError):
+            raise Refusal('afk repository registry is unreadable') from None
+        if command == 'remove' and args.name is not None:
+            matches = [key for key, entry in entries.items() if entry['name'] == args.name]
+            if len(matches) != 1:
+                raise Refusal('repos remove --name needs exactly one registered repository with that name')
+            key = matches[0]
+            if afk_registry.checkout_state(key, entries[key]['checkout']) == 'identity mismatch':
+                raise Refusal('registered checkout identity mismatch')
+        else:
+            path = os.path.abspath(args.repo) if args.repo is not None else os.getcwd()
+            ident, key = repository_identity(path)
+            if key is None and command == 'remove':
+                matches = [recorded for recorded, entry in entries.items() if entry['checkout'] == path]
+                if len(matches) == 1 and afk_registry.checkout_state(matches[0], path) == 'missing checkout':
+                    key = matches[0]
+            if key is None:
+                raise Refusal('repos needs a checkout with a known identity')
+            checkout = str(ident.main) if ident is not None else path
+            if any(entry['checkout'] == checkout and recorded != key for recorded, entry in entries.items()):
+                raise Refusal('registered checkout identity mismatch')
+            if key in entries and ident is not None and afk_registry.checkout_state(key, entries[key]['checkout']) != 'ready':
+                raise Refusal('registered checkout identity mismatch')
+        if live and key not in lease['repositories']:
+            raise Refusal('repos coordinator: not-covered. Run it for a covered repository.')
+        if command == 'add':
+            if key in entries:
+                print('afk repository already registered')
+                return
+            entry = dict(name=ident.main.name, checkout=checkout, coordinator=None)
+            if len(entries) >= MAX_REPOSITORIES or not afk_registry.valid_entry(entry):
+                raise Refusal(f'afk registry needs a valid checkout and holds at most {MAX_REPOSITORIES} repositories')
+            entries[key] = entry
+            message = 'afk repository added'
+        elif key not in entries:
+            raise Refusal('repository is not registered')
+        elif command == 'remove':
+            del entries[key]
+            message = 'afk repository removed'
+        else:
+            previous = entries[key]['coordinator']
+            if args.clear:
+                if args.host is not None:
+                    raise Refusal('repos coordinator --clear takes no --host')
+                coordinator, message = None, 'afk coordinator cleared'
+            else:
+                if not afk_registry.session_valid(args.host, args.session):
+                    raise Refusal('repos coordinator needs --host and a valid host session id, or --clear')
+                coordinator = dict(host=args.host, session=args.session, updated=current)
+                replaced = previous and (previous['host'], previous['session']) != (args.host, args.session)
+                message = 'afk coordinator replaced' if replaced else 'afk coordinator recorded'
+            entries[key]['coordinator'] = coordinator
+        afk_registry.write(root, entries)
+    print(message)
+
+
+def repos_parser(sub):
+    repos = sub.add_parser('repos', allow_abbrev=False)
+    commands = repos.add_subparsers(dest='repos_command', required=True)
+    listing = commands.add_parser('list', allow_abbrev=False)
+    listing.add_argument('--json', action='store_true')
+    commands.add_parser('add', allow_abbrev=False).add_argument('--repo')
+    remove = commands.add_parser('remove', allow_abbrev=False).add_mutually_exclusive_group()
+    remove.add_argument('--repo')
+    remove.add_argument('--name')
+    coord = commands.add_parser('coordinator', allow_abbrev=False)
+    coord.add_argument('--repo')
+    coord.add_argument('--host', choices=sorted(afk_registry.SESSION_IDS))
+    mode = coord.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--session')
+    mode.add_argument('--clear', action='store_true')
+
+
 def main(argv=None):
     from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
     refuse_in_worker_mode()
@@ -1823,10 +2148,13 @@ def main(argv=None):
     sub = parser.add_subparsers(dest='command', required=True)
     begin = sub.add_parser('start', allow_abbrev=False)
     begin.add_argument('--hours')
+    begin.add_argument('--repo', action='append', default=[])
     ending = sub.add_parser('stop', allow_abbrev=False)
     ending.add_argument('--all', action='store_true')
     queued = sub.add_parser('goal', allow_abbrev=False)
     queued.add_argument('--items-file', required=True)
+    sub.add_parser('answers', allow_abbrev=False).add_argument('--items-file', required=True)
+    repos_parser(sub)
     sub.add_parser('effective', allow_abbrev=False)
     sub.add_parser('rules', allow_abbrev=False)
     inspect = sub.add_parser('check', allow_abbrev=False)
@@ -1854,9 +2182,13 @@ def main(argv=None):
         print('afk refused: ' + STOP_REFUSED)  # docs/specs/afk-goals.md E: the lease stays
         return 3
     try:
+        if args.command == 'repos' and args.repos_command == 'list':
+            list_repos(args)
+            return 0
+        repositories = start_repositories(args, os.getcwd()) if args.command == 'start' else None
         with private_folder() as folder:
             if args.command == 'start':
-                start(folder, args)
+                start(folder, args, repositories)
             elif args.command == 'stop':
                 stop(folder)
             elif args.command == 'check':
@@ -1864,6 +2196,10 @@ def main(argv=None):
                 return 0 if check(folder, args) == 1 else 3
             elif args.command == 'goal':
                 goal(folder, args)
+            elif args.command == 'answers':
+                answers(folder, args)
+            elif args.command == 'repos':
+                edit_repos(folder, args)
             elif args.command == 'effective':
                 show_effective(folder)
             elif args.command == 'review':

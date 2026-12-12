@@ -1,5 +1,6 @@
 """The away question gate: actual hook stdout and exits, using only a synthetic account home."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -38,12 +39,16 @@ class AwayGateHookTest(unittest.TestCase):
         self.ledger = self.root / "ledger.jsonl"
         # A synthetic environment: only the switch under test is ever set, and nothing is printed from it.
         self.env = {"PATH": os.defpath}
-        self.payload = json.dumps({"tool_name": "AskUserQuestion", "tool_input": {"questions": [{"question": "Q?"}]}})
+        self.repo = self.home / "checkout"
+        (self.repo / ".git").mkdir(parents=True)
+        self.payload = json.dumps({"tool_name": "AskUserQuestion", "cwd": str(self.repo),
+                                   "tool_input": {"questions": [{"question": "Q?"}]}})
 
     def lease(self, start=None, expiry=None, **change):
         current = time.time()
         value = {"id": "a" * 32, "start": current - 60 if start is None else start,
-                 "expiry": current + 3600 if expiry is None else expiry, "settings_hash": "b" * 64}
+                 "expiry": current + 3600 if expiry is None else expiry, "settings_hash": "b" * 64,
+                 "repositories": [hashlib.sha256(str(self.repo).encode()).hexdigest()]}
         value.update(change)
         path = self.state / "lease.json"
         path.write_text(json.dumps(value))
@@ -120,6 +125,18 @@ class AwayGateHookTest(unittest.TestCase):
         self.state.chmod(0o777)
         self.assertEqual(self.run_hook(), "")
         self.state.chmod(0o700)
+        self.assertEqual(json.loads(self.run_hook()), DENY)
+
+    def test_only_a_covered_repository_denies_questions(self):
+        self.lease()
+        other = self.home / "other"
+        (other / ".git").mkdir(parents=True)
+        unknown = self.home / "unknown"
+        unknown.mkdir()
+        (unknown / ".git").symlink_to(self.repo / ".git")
+        for cwd in (other, unknown, self.home, "relative", None):
+            self.assertEqual(self.run_hook(json.dumps({"tool_name": "AskUserQuestion", "cwd": str(cwd)})), "")
+        self.assertEqual(self.lines(), [])
         self.assertEqual(json.loads(self.run_hook()), DENY)
 
     def test_the_manifest_declares_one_own_group_for_the_question_tool_only(self):
