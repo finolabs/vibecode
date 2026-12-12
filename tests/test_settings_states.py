@@ -30,7 +30,7 @@ BAD_DOCUMENTS = {
 def views(snap):
     return {
         "delegation": settings.delegation(snap),
-        "agent_snapshot": (settings.agent_snapshot("dashboard", snap), settings.agent_snapshot("pause", snap)),
+        "agent_snapshot": settings.agent_snapshot(snap),
         "project_progress": settings.project_progress(snap),
         "compaction_stop": (settings.compaction_stop(snap), settings.nudge_bands(snap)),
         "setup_features": settings.setup_features(snap),
@@ -41,7 +41,7 @@ def views(snap):
 
 OFF_VIEWS = {
     "delegation": {"delegation_mode": "suggest", "routing": "on", "auto_gate": "off"},
-    "agent_snapshot": (False, False),
+    "agent_snapshot": False,
     "project_progress": None,
     "compaction_stop": (None, (85, 95)),
     "setup_features": [],
@@ -50,7 +50,7 @@ OFF_VIEWS = {
 }
 ON_VIEWS = {
     "delegation": {"delegation_mode": "auto", "routing": "off", "auto_gate": "on"},
-    "agent_snapshot": (True, True),
+    "agent_snapshot": True,
     "project_progress": {},
     "compaction_stop": (50000, (70, 88)),
     "setup_features": ["quota"],
@@ -693,7 +693,7 @@ class ConvertedConsentStates(E2aRoot):
             "heavy_jobs.gate.enabled": settings.heavy_gate(snap)[0],
             "heavy_jobs.load_guard.enabled": settings.load_guard(snap) is not None,
             "project_progress.enabled": settings.project_progress(snap) is not None,
-            "agent_snapshot.enabled": settings.agent_snapshot("dashboard", snap),
+            "agent_snapshot.enabled": settings.agent_snapshot(snap),
             "instruction_check.enabled": settings.instruction_check(snap),
             "compaction_stop.enabled": settings.compaction_stop(snap) is not None,
             "quota_probe.enabled": bool(settings.quota_probe(snap, inventory=True)),

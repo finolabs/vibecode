@@ -5,7 +5,7 @@ User scope is the data root; project scope is the same relative path (`PROJECT_F
 A linked worktree shares its main checkout's identity and folder only in the canonical, reciprocal, owner- and
 mode-checked layout `<main>/.git/worktrees/<name>` that `git_metadata.git_dirs` requires. Two readers apply that
 rule: `identity` (authorization: away permissions, their setup writer, branch and remote reads) reports a rejected
-layout as unknown, and `layout` (display, capacity, labels and checks) resolves it to the checkout's own root.
+layout as unknown, and `layout` (display, capacity and checks) resolves it to the checkout's own root.
 `settings.json` there counts only while its exact bytes match the SHA-256
 approved in the private state folder, so a branch cannot raise `parallel` or redirect `tasks`. A file with no
 approval record reads as unset; an approved file that is now missing, invalid, unsafe or changed is broken, which
@@ -40,6 +40,7 @@ PROJECT_FOLDERS = ('.finolabs', 'vibecode')
 SETTINGS_FILE = 'settings.json'
 SETTINGS_LIMIT = 16384
 SETTINGS_APPROVED = 'state/settings-approved'
+# The retired 'label' key is still valid in approved files written before 0.4.0.
 SETTING_KEYS = ('ledger', 'tasks', 'parallel', 'parallel-caps', 'label', 'autopilot', 'auto-merge',
                 'decision-matrix', 'deferred-tests', 'hosted-ci')
 # The release keys of docs/specs/review-scope.md I8, `on` or `off`, with the value an absent key means in an approved
@@ -569,7 +570,7 @@ def preview_token(ident, state, prior, target, value):
 
 def read_settings(root):
     """This repository's approved settings as a dict of set keys; unset and broken are both empty here, so task-file
-    and label readers fall back to off and none. Capacity and ledger readers use `settings_state` to tell them apart."""
+    readers fall back to off and none. Capacity and ledger readers use `settings_state` to tell them apart."""
     return settings_state(root)[1]
 
 
@@ -630,7 +631,7 @@ def write_setting(root, key, value, ident=None, expect=None):
     those two keys is set refuses. Other keys carry the recorded binding forward unchanged.
     The settings file is written before its approval, so an interrupted pair reads as broken.
     """
-    if key not in SETTING_KEYS or value is not None and not valid_setting(key, value):
+    if key == 'label' or key not in SETTING_KEYS or value is not None and not valid_setting(key, value):
         raise ValueError('invalid project setting')
     if key == 'autopilot' and not isinstance(ident, Identity):
         raise ValueError('away settings need a validated repository identity')

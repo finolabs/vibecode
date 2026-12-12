@@ -1073,8 +1073,8 @@ def _legacy_load_guard(text):
         return None, None
 
 
-def _legacy_snapshot_dashboard(text):
-    """agent_processes.py `section` (a fence closes on a marker run even with text after it)."""
+def _legacy_snapshot_old_fence(text):
+    """The retired reader's fence grammar, kept to refuse ambiguous legacy conversions."""
     lines, fence = [], None
     for line in text.splitlines():
         match = re.match(r"^\s*(`{3,}|~{3,})", line)
@@ -1825,19 +1825,15 @@ def load_guard(snap=None):
     return load_guard_reading(snap)[0]
 
 
-def agent_snapshot(view, snap=None):
-    """`dashboard`: agent_processes.py `enabled`; `pause`: pause.py `host_section_on`."""
-    if view not in ("dashboard", "pause"):
-        raise ValueError("view")
-    if view == "dashboard" and os.environ.get("FNL_AGENT_SNAPSHOT", "").lower() == "off":
-        return False
+def agent_snapshot(snap=None):
+    """The opt-in for reading a recent snapshot kept by an older installation."""
     snap = _snap(snap)
     current, area = _area(snap, "agent_snapshot")
     if current == "settings":
         return bool(area.get("enabled", False))
     if current in ("missing", "invalid", "unsupported") or snap.error is not None:
         return False
-    return (_legacy_snapshot_dashboard if view == "dashboard" else _legacy_snapshot_pause)(snap.host())
+    return _legacy_snapshot_pause(snap.host())
 
 
 def project_progress(snap=None):
@@ -2554,7 +2550,7 @@ def _convert_area(area, heading, text, body, today):
         return result
     if area == "agent_snapshot":
         _known_rows(lines, re.compile(r"- Snapshot:"))
-        on = _legacy_snapshot_dashboard(text)
+        on = _legacy_snapshot_old_fence(text)
         if on != _legacy_snapshot_pause(text):
             raise _CannotConvert("views")
         return {"enabled": on} if lines else {}
@@ -2617,7 +2613,7 @@ def build_conversion(host_raw, today, *, coinciding_root=False):
     spans = _conversion_spans(text, issues)
     if has_marker(text):
         issues.setdefault("project_progress", "ambiguous")
-    if _legacy_snapshot_dashboard(text) != _legacy_snapshot_pause(text):
+    if _legacy_snapshot_old_fence(text) != _legacy_snapshot_pause(text):
         issues["agent_snapshot"] = "views"
     date = today.isoformat()
     data = {"schema": SCHEMA, "converted": date}

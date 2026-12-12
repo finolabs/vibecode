@@ -11,9 +11,9 @@ Editable sources are icon.svg and icon-dark.svg. The two PNG files are transpare
 - `icon.png` SHA-256: `c7c9fc217b5bbda53b7af634993c3fe728f63c536f0b7a7e831ff83f2d6b115b`
 - `icon-dark.png` SHA-256: `a38491488b38b234142b5a6b39eb376d1ce2ecae6688d86826f083fcc486d1dd`
 
-## Dashboard screenshots
+## Archived dashboard screenshots
 
-`dashboard-dark.png` and `dashboard-light.png` are screenshots of `skills/status/assets/dashboard.html` filled with the synthetic numbers in `tests/fixtures/status-sample.json`, taken with headless Chrome at 1280 px width and scale 2. They show no real usage data.
+`dashboard-dark.png` and `dashboard-light.png` show the dashboard from before 0.4.0, filled with synthetic numbers and captured with headless Chrome at 1280 px width and scale 2.
 
 ## Social preview
 

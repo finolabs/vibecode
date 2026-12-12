@@ -19,10 +19,10 @@ Choices: "Yes, draft instructions" / "No, leave instructions unchanged".
 | `roles` | user | reviewers, advisor, posting |
 | `quota` | user | AI usage checks |
 | `afk` | user | away-session permissions and limits |
-| `metrics` | user | private counts, progress, running programs |
+| `metrics` | user | usage records, retention, progress switch |
 | `compaction` | user | conversation limits (Claude Code: all repositories or one) |
 | `companions` | user | optional helpers; prints commands only |
-| `project` | project | task counts, display name |
+| `project` | project | ledger mapping, task file |
 | `verify` | project | the repository's check list; runs nothing |
 | `release` | project | test points, hosted CI |
 

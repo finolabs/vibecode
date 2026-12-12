@@ -472,22 +472,6 @@ def bump_errors(error=None):
         pass
 
 
-def errors_last():
-    """The time and exception class of the latest writer failure, or None."""
-    try:
-        text = (state_dir() / "errors.last").read_text(encoding="utf-8").strip()
-    except (OSError, ValueError):
-        return None
-    return text if re.match(r"^\d{4}-\d{2}-\d{2}T[\d:+]+ [A-Za-z_][A-Za-z0-9_]{0,60}\Z", text) else None
-
-
-def errors_count():
-    try:
-        return (state_dir() / "errors.count").stat().st_size
-    except OSError:
-        return 0
-
-
 def append(event_dict):
     folder = ensure_dir(state_dir(), follow=True)
     path = folder / ("events-%s.jsonl" % event_dict["ts"][:7])
@@ -663,29 +647,6 @@ def _open_store():
     return fd
 
 
-def read_events():
-    """(events, skipped): every well-formed event line, oldest first, and the count of lines ignored."""
-    events, skipped = [], 0
-    for path in sorted(state_dir().glob("events-*.jsonl")):
-        if not EVENT_FILE.match(path.name):
-            continue
-        try:
-            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
-            continue
-        for line in lines:
-            try:
-                item = json.loads(line)
-            except ValueError:
-                skipped += 1
-                continue
-            if valid_event(item):
-                events.append(item)
-            else:
-                skipped += 1
-    return events, skipped
-
-
 def _store_state():
     """Whether state_dir() names the canonical <data root>/state: "same" (equal paths, or the same device
     and inode by a no-follow stat of each), "other", or "absent" (no canonical folder, or no data root).
@@ -709,7 +670,7 @@ def _store_state():
 
 
 def purge_store():
-    """Delete the recorded events, the marker files, the error record and the dashboard files. Keeps
+    """Delete the recorded events, the marker files, the error record and the legacy page files. Keeps
     consent.json. Returns files removed.
 
     When state_dir() names the canonical folder by any spelling, everything is removed relative to its
@@ -799,7 +760,7 @@ def _purge_folder(folder, counter):
 def purge_canonical():
     """Also purge the canonical state folder when state_dir() is another folder. Returns (removed, complete).
 
-    Removes what purge_store removes from state_dir(): event files, the error record, the dashboard
+    Removes what purge_store removes from state_dir(): event files, the error record, the legacy page
     files and the marker files; never consent.json, projects.json or another name.
     """
     counter = [0]

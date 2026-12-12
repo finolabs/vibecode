@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
-"""Bounded local task metadata. Project text is transient, never dashboard data."""
+"""Bounded local task metadata. Project text is transient."""
 import argparse
-try:
-    import fcntl
-except ImportError:
-    raise ImportError("finolabs-vibecode needs POSIX file APIs (pwd, fcntl) and supports macOS and Linux; on Windows run it under WSL.") from None
 import json
 import os
 import re
@@ -34,8 +30,6 @@ AGENTS = ('claude', 'claude-session', 'codex', 'antigravity', 'zcode', 'subagent
 HOSTS = ('claude', 'codex', 'antigravity', 'zcode')
 OUTCOMES = ('accepted', 'rejected', 'timeout', 'stalled', 'error', 'blocked', 'needs-permission', 'quota', 'cancelled',
             'deferred')
-NOTICE = ('Project progress now reads this repository\'s task list and the ledger; nothing leaves your machine; '
-          'turn off with Project progress: off in host.md under ## Project progress, or FNL_PROGRESS=off.')
 
 
 def host_section(text, title="Project progress"):
@@ -63,9 +57,6 @@ def host_section(text, title="Project progress"):
     return start, body, end
 
 
-LABEL = re.compile(r'[A-Za-z0-9 ._-]{1,40}')
-
-
 def repository_code(root):
     """The validated identity of `project_store`: a reciprocal linked worktree shares its main checkout's code."""
     return store.repository_code(root)
@@ -86,11 +77,6 @@ def repository_settings(values, root, stored=None):
         if key in settings:
             result[old] = settings[key]
     return result
-
-
-def project_label(root):
-    """This repository's display label from its approved project file, or None."""
-    return store.read_settings(root).get('label')
 
 
 # docs/specs/afk-autonomy.md C: the two guards, the only project-scoped away keys since 0.3.3
@@ -203,53 +189,6 @@ def release_lines(cwd):
     return ['%s: %s (%s)' % (key, *values[key]) for key in store.RELEASE_DEFAULTS]
 
 
-def registered_projects(folder=None):
-    """Read a bounded closed code-to-name map; unsafe or malformed state names nothing."""
-    try:
-        raw = dr.read_file(folder, 'projects.json', 8192) if folder is not None else dr.read_data('state/projects.json', 8192)
-        names = json.loads(raw)
-        if (not isinstance(names, dict) or len(names) > 50 or any(
-                not re.fullmatch(r'[0-9a-f]{8}', code) or not isinstance(name, str)
-                or not LABEL.fullmatch(name) or not name.strip()
-                for code, name in names.items())):
-            return {}
-        return names
-    except (OSError, ValueError, UnicodeError):
-        return {}
-
-
-def register_here(cwd):
-    """Caller requires consent and an explicit status invocation, never a hook."""
-    root = find_root(cwd)
-    if root is None:
-        return
-    name = re.sub(r'[^A-Za-z0-9 ._-]', '-', root.name).strip()[:40].strip()
-    if not name:
-        return
-    code = repository_code(root)
-    try:
-        with dr.data_folder('state', create=True, private=True) as folder:
-            fcntl.flock(folder, fcntl.LOCK_EX)
-            names = registered_projects(folder)
-            if code not in names and len(names) >= 50:
-                return
-            names[code] = name
-            dr.atomic_write(folder, 'projects.json', json.dumps(names, sort_keys=True).encode('ascii'))
-    except (OSError, ValueError):
-        return
-
-
-def set_label(cwd, label):
-    if not isinstance(label, str) or not LABEL.fullmatch(label) or not label.strip():
-        raise ValueError('invalid label')
-    root = find_root(cwd)
-    if root is None:
-        raise ValueError('no repository')
-    store.write_setting(root, 'label', label)
-    store.ensure_excluded(root)
-    return label
-
-
 def reset_settings(cwd):
     """Discard every project setting of this repository (the recovery from broken settings) under the setters'
     lock. Records no usage data, so it needs no metrics consent; the setup text asks the user's yes first."""
@@ -303,7 +242,7 @@ def enabled():
 
 
 def configure(choice, yes=False, dry_run=False, token=None):
-    """Write only the preference in our canonical host section, with the snapshot writer's lock."""
+    """Write only the progress preference in the canonical machine settings."""
     if choice not in ('on', 'off') or (not yes and not dry_run):
         raise ValueError('confirmation required')
     section = '## Project progress\n\n- Project progress: ' + choice + '\n\n'
@@ -341,7 +280,7 @@ class ProgressTimeout(Exception):
 def budget():
     """A real wall timer interrupts even a stalled read; unavailable timers mean no scan.
 
-    Do not replace another caller's alarm. Refresh runs on its CLI's main thread.
+    Do not replace another caller's alarm. The report runs on its CLI's main thread.
     """
     if (not hasattr(signal, 'setitimer') or threading.current_thread() is not threading.main_thread()
             or signal.getitimer(signal.ITIMER_REAL)[0]):
@@ -1002,45 +941,6 @@ def join(features, project, repo, starts, finishes, events, now):
                          'idle': sum((now - r['last']).total_seconds() >= 86400 for r in sessions.values())}}
 
 
-def completion_percent(done, total):
-    """Unfinished work never rounds up to complete."""
-    return min(100 if done == total else 99, done * 100 // total) if total else 0
-
-
-def active_projects(events, repositories, labels, now):
-    """Rebuild bounded repository activity from existing receipts, never keep session ids."""
-    sessions = {}
-    for event in events:
-        repo, sid = event.get('repo'), event.get('sid')
-        if (not isinstance(repo, str) or not re.fullmatch(r'[0-9a-f]{8}', repo)
-                or not isinstance(sid, str) or not IDENT.fullmatch(sid)):
-            continue
-        at = timestamp(event.get('ts'))
-        if at is None or at > now:
-            continue
-        row = sessions.setdefault((repo, sid), {'last': at, 'hosts': set()})
-        row['last'] = max(row['last'], at)
-        if event.get('event') == 'session_start' and event.get('host') in HOSTS:
-            row['hosts'].add(event['host'])
-    projects = {}
-    for (repo, _), session in sessions.items():
-        if not labels.get(repo) or not 0 <= (now - session['last']).total_seconds() < 86400:
-            continue
-        row = projects.setdefault(repo, {'last': session['last'], 'hosts': set(), 'sessions': 0})
-        row['last'] = max(row['last'], session['last'])
-        row['hosts'].update(session['hosts'])
-        row['sessions'] += 1
-    result = []
-    for repo, row in sorted(projects.items(), key=lambda item: (-item[1]['last'].timestamp(), item[0]))[:12]:
-        features = repositories.get(repo, {}).get('features', [])
-        total, done = sum(f['total'] for f in features), sum(f['done'] for f in features)
-        result.append({'repo': repo, 'label': labels[repo],
-                       'hosts': [host for host in HOSTS if host in row['hosts']],
-                       'sessions': row['sessions'], 'last': row['last'].isoformat(),
-                       'percent': completion_percent(done, total) if total > done else None})
-    return result
-
-
 def empty(reason=''):
     return {'features': [], 'reason': reason, 'skipped': [], 'work_records': {'skipped': 0}, 'in_progress': 0}
 
@@ -1055,7 +955,7 @@ def collect(cwd, repo, starts=None, finishes=None, events=(), now=None, records=
             root = find_root(cwd)
             if root is None:
                 return empty('no repository')
-            # One settings read per collection: alias, task path, label and the broken flag all come from it.
+            # One settings read per collection: alias, task path and the broken flag all come from it.
             state, stored = store.settings_state(root)
             settings = repository_settings(settings, root, stored)
             # An approved file that broke keeps no ledger alias: the join is unknown, never the folder name.
@@ -1063,7 +963,6 @@ def collect(cwd, repo, starts=None, finishes=None, events=(), now=None, records=
             result = empty()
             repo = repo_code(cwd) if repo_code else repo
             result['repo'] = repo
-            result['label'] = stored.get('label') or registered_projects().get(repo, '')
             if broken:
                 starts, finishes = {}, {}
                 result['skipped'].append('settings need setup')
@@ -1124,47 +1023,6 @@ def collect(cwd, repo, starts=None, finishes=None, events=(), now=None, records=
         return empty('progress unavailable')
 
 
-def notice(channel, version):
-    """Independent one-time delivery flags for the page and the session-start line."""
-    if channel not in ('dashboard', 'session') or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-dev)?', version):
-        return False
-    try:
-        with dr.data_folder('state', create=True) as folder:
-            fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            try:
-                saved = json.loads(dr.read_file(folder, 'notices.json', 4096))
-            except FileNotFoundError:
-                saved = {}
-            if not isinstance(saved, dict):
-                return False
-            key = 'project_progress_' + channel
-            if saved.get(key) == version or (channel == 'dashboard' and saved.get(key) is True):
-                return False
-            # Closed schema, so unrelated/tampered text cannot be copied forward.
-            saved = {k: v for k, v in saved.items()
-                     if (k == 'project_progress_dashboard' and v is True)
-                     or (k == 'project_progress_session' and isinstance(v, str)
-                         and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-dev)?', v))}
-            saved[key] = True if channel == 'dashboard' else version
-            dr.atomic_write(folder, 'notices.json', (json.dumps(saved) + '\n').encode())
-            return True
-    except (OSError, ValueError, UnicodeError):
-        return False
-
-
-def installed_version():
-    # Only the plugin's own manifest, never the repository being inspected.
-    here = Path(__file__).resolve()
-    for parent in (here.parents[1], here.parents[3]):
-        try:
-            value = json.loads((parent / '.claude-plugin/plugin.json').read_text())['version']
-            if isinstance(value, str) and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-dev)?', value):
-                return value
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
-    return 'unknown'
-
-
 def exclude_note():
     """Say so when the project folder could not be listed in .git/info/exclude; the setting itself is saved."""
     root = find_root(os.getcwd())
@@ -1175,8 +1033,8 @@ def exclude_note():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('choice', choices=('on', 'off', 'label', 'settings'))
-    parser.add_argument('--set', dest='label')
+    parser.add_argument('choice', choices=('on', 'off', 'settings'))
+    parser.add_argument('--set')
     parser.add_argument('--clear', choices=('ledger', 'tasks', 'parallel', 'parallel-caps', 'autopilot', 'auto-merge',
                                                   'decision-matrix', 'deferred-tests', 'hosted-ci'))
     parser.add_argument('--show', choices=('release',))
@@ -1189,7 +1047,7 @@ def main(argv=None):
     try:
         if args.reset:
             # Reset has no preview: a dry run or a pre-given yes must never reach the deletion below.
-            if (args.choice != 'settings' or args.label is not None or args.clear is not None
+            if (args.choice != 'settings' or args.set is not None or args.clear is not None
                     or args.show is not None or args.dry_run or args.yes or args.expect is not None):
                 raise ValueError('reset takes no other option')
             reset_settings(os.getcwd())
@@ -1197,18 +1055,18 @@ def main(argv=None):
             return 0
         if args.show is not None:
             # Read-only: the effective release keys of this repository (docs/specs/review-scope.md I8).
-            if (args.choice != 'settings' or args.label is not None or args.clear is not None
+            if (args.choice != 'settings' or args.set is not None or args.clear is not None
                     or args.dry_run or args.yes or args.expect is not None or args.token is not None):
                 raise ValueError('show takes no other option')
             print('\n'.join(release_lines(os.getcwd())))
             return 0
         if args.choice == 'settings':
-            if bool(args.label is not None) == bool(args.clear is not None):
+            if bool(args.set is not None) == bool(args.clear is not None):
                 raise ValueError('one setting required')
             if args.clear is not None:
                 key, value = args.clear, None
             else:
-                key, separator, value = args.label.partition('=')
+                key, separator, value = args.set.partition('=')
                 if not separator:
                     raise ValueError('setting requires equals')
             if args.dry_run:
@@ -1222,11 +1080,6 @@ def main(argv=None):
             else:
                 changed = set_setting(os.getcwd(), key, value, expect=args.expect)
             print(key + (' changed' if changed else ' not changed'))
-            exclude_note()
-            return 0
-        if args.choice == 'label':
-            set_label(os.getcwd(), args.label)
-            print('Project label saved.')
             exclude_note()
             return 0
         result = configure(args.choice, args.yes, args.dry_run, args.token)

@@ -14,8 +14,6 @@ MECHANICAL = {
     ('instructions_write.py', 'git_top'): ("['git', 'rev-parse', '--show-toplevel']", 'env'),
     ('nav_state.py', 'collect_git_evidence'): ("[git, '-c', 'log.showSignature=false', '-c', 'core.fsmonitor=false', '-C', os.path.abspath(repo_root), 'log', '--no-show-signature', '--no-color', '--no-ext-diff', '--no-textconv', '--format=%H%x09%s', f'--since={since}']", 'env'),
     ('post_review.py', 'gh_call'): ('[executable, *args]', 'gh_environment()'),
-    ('metrics_hook.py', 'refresh_dashboard'): ("[sys.executable, '-I', str(REFRESH), 'run', *extra, *(['--cwd', cwd] if cwd else [])]", None),
-    ('metrics_hook.py', 'start_detached_refresh'): ("[sys.executable, '-I', str(REFRESH), 'run', '--throttle', '10', *(['--cwd', cwd] if cwd else [])]", 'env'),
     ('ledger.py', 'spawn_cleanup'): ("[sys.executable, '-I', str(Path(__file__).resolve()), 'clean-worktrees', '--background', '--checkout', target]", None),
     ('merge_notice_hook.py', 'start_cleanup'): ("[sys.executable, '-I', str(LEDGER), 'clean-worktrees', '--background', '--checkout', cwd]", None),
     # The shadow event drain after a dispatch ends: a fixed worker with an empty environment (docs/specs/advisor-goal-and-verify.md).

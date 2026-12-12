@@ -94,8 +94,7 @@ class LegacyParity(TemporaryRoot):
             ("heavy gate", lambda: b["heavy_gate_hook"].gate_on(), lambda: settings.heavy_gate(snap)),
             ("load guard reading", lambda: b["load_guard_config"].reading(text), lambda: settings.load_guard_reading(snap)),
             ("load guard", lambda: b["load_guard_config"].configuration(), lambda: settings.load_guard(snap)),
-            ("snapshot dashboard", lambda: b["agent_processes"].enabled(), lambda: settings.agent_snapshot("dashboard", snap)),
-            ("snapshot pause", lambda: b["pause"].host_section_on(), lambda: settings.agent_snapshot("pause", snap)),
+            ("snapshot pause", lambda: b["pause"].host_section_on(), lambda: settings.agent_snapshot(snap)),
             ("project progress", lambda: b["project_progress"].config(), lambda: settings.project_progress(snap)),
             ("compaction stop", lambda: b["compact_stop_hook"].limit_bytes(text), lambda: settings.compaction_stop(snap)),
             ("nudge bands", b["compaction_bands"].configured, lambda: settings.nudge_bands(snap)),
@@ -225,7 +224,7 @@ class LegacyOnly(TemporaryRoot):
             self.assertTrue(settings.auto_merge(snap, today))
             self.assertEqual(settings.heavy_gate(snap), (True, [["make", "test"]]))
             self.assertIsNotNone(settings.load_guard(snap))
-            self.assertTrue(settings.agent_snapshot("dashboard", snap))
+            self.assertTrue(settings.agent_snapshot(snap))
             self.assertIsNone(settings.project_progress(snap))
             self.assertEqual(settings.compaction_stop(snap), 400000)
             self.assertTrue(settings.instruction_check(snap))

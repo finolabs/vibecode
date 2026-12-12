@@ -880,7 +880,7 @@ else:
             self.assertEqual(self.relay(), (0, "posted\n", ""))
         self.assertEqual(len(json.loads((self.base / "comments.json").read_text())), 1)
         self.assertFalse(self.body.parent.exists())
-        self.assertEqual(fm.errors_count(), 1)
+        self.assertEqual((fm.state_dir() / "errors.count").read_bytes(), b"x")
         self.assertEqual(self.relay_receipts(), [])
 
     def test_failed_post_leaves_no_receipt(self):

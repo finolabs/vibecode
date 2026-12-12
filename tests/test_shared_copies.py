@@ -54,7 +54,7 @@ class SharedCopiesTest(unittest.TestCase):
 
     def test_machine_settings_writer_is_only_imported_by_setup_commands(self):
         setup_commands = {
-            "afk_setup", "agent_processes", "agent_scan", "compact_setup", "compact_stop_setup",
+            "afk_setup", "agent_scan", "compact_setup", "compact_stop_setup",
             "heavy_gate_setup", "load_guard_setup", "matrix_setup", "mode", "project_progress",
             "quota_setup", "sandbox_setup", "settings_setup", "setup_features",
         }

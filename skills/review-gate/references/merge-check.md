@@ -106,6 +106,6 @@ Limits: advisory (nothing blocks a merge without the check, or a merge after `AU
 
 Only with metrics consent, and metadata only:
 
-- `auto_merge.py merged --repo <owner/name> --pr <number>`, run after a merge on the owner's go from a checkout of that repository, records one `merge` event for the `/status` dashboard: the number and `via=owner`, nothing looked up, exit 0 either way.
+- `auto_merge.py merged --repo <owner/name> --pr <number>`, run after a merge on the owner's go from a checkout of that repository, records one `merge` usage event with metrics consent: the number and `via=owner`, nothing looked up, exit 0 either way.
 - `auto_merge.py record` records the same event with `via=auto`.
 - `merge_check.py`, run from a checkout of `--repo`, records its outcome as a `merge_gate` event: passed, block reasons, review kinds and mode. It records nothing under `--kinds`, `--lane`, `--ci-context` or `--preflight`.
