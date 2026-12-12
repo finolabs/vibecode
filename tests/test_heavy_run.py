@@ -1798,7 +1798,7 @@ class BatchTest(HeavyRunBase):
         answers = [('load 40.0 is above 25.0', 'load'), ('load 40.0 is above 25.0', 'load'), (None, None)]
         held = []
 
-        def recheck(config, deadline=None):
+        def recheck(config, deadline=None, *, unit_test=False):
             held.append(heavy.lock_state())
             return answers.pop(0) if answers else (None, None)
         with mock.patch.object(heavy, 'batch_recheck', recheck):
@@ -1809,13 +1809,20 @@ class BatchTest(HeavyRunBase):
         self.assertIn('batch waiting on load', err)
 
     def test_the_wait_cap_between_modules_ends_the_batch_and_frees_the_lock(self):
-        with mock.patch.object(heavy, 'batch_recheck', lambda config, deadline=None: ('memory pressure is critical', 'memory')):
+        with mock.patch.object(heavy, 'batch_recheck', lambda *_args, **_kwargs: ('memory pressure is critical', 'memory')):
             code, out, _ = self.batch('batch_ok', 'batch_ok', 'batch_ok', options=('--wait-seconds', '0.2'))
         self.assertEqual(code, 1)
         self.assertRegex(out, r'(?m)^=== batch_ok NOT RUN$')
         self.assertRegex(out, r'(?m)^=== batch: 3 modules, 1 OK, 0 FAILED, 0 TIMEOUT, 2 NOT RUN; .*; stopped: the wait '
                               r'cap ended before the next module: memory pressure is critical$')
         self.assertEqual(heavy.lock_state(), 'free')
+
+    def test_batch_of_three_uses_the_unit_test_memory_fallback_between_modules(self):
+        self.classify = lambda argv: False
+        self.pressure = None
+        code, out, _ = self.batch('batch_ok', 'batch_skip', 'batch_ok', options=('--jobs', '1', '--wait-seconds', '1'))
+        self.assertEqual(code, 0, out)
+        self.assertIn('=== batch: 3 modules, 3 OK, 0 FAILED, 0 TIMEOUT, 0 NOT RUN', out)
 
     def test_recheck_reads_load_and_pressure_only(self):
         config = dict(heavy.DEFAULTS, load=10, memory_gb=4)
@@ -1834,6 +1841,20 @@ class BatchTest(HeavyRunBase):
             self.pressure = 'normal'
             heavy.batch_recheck(config)
 
+    def test_the_unit_test_recheck_fallback_keeps_the_other_gates(self):
+        config = dict(heavy.DEFAULTS, load=10, memory_gb=0.5)
+        for load, pressure, free, reason in (
+            (11, None, 8, ('load 11.0 is above 10.0', 'load')),
+            (1, 'critical', 8, ('memory pressure is critical', 'memory')),
+            (1, 'warning', 0.25, ('memory pressure is warning', 'memory')),
+            (1, None, 0.25, ('memory pressure is unreadable', 'memory')),
+            (1, None, None, ('memory pressure is unreadable', 'memory')),
+            (1, None, 0.5, (None, None)),
+        ):
+            with self.subTest(load=load, pressure=pressure, free=free):
+                self.load, self.pressure, self.free = load, pressure, free
+                self.assertEqual(heavy.batch_recheck(config, unit_test=True), reason)
+
     def test_a_pause_between_modules_stops_the_batch(self):
         calls = []
         with mock.patch.object(heavy, 'pause_active', lambda: calls.append(1) or len(calls) > 2):
@@ -1845,7 +1866,7 @@ class BatchTest(HeavyRunBase):
         # Final round B2: the pause is checked during the inter-module wait, not only after a healthy recheck.
         calls, held = [], []
 
-        def recheck(config, deadline=None):
+        def recheck(config, deadline=None, *, unit_test=False):
             held.append(heavy.lock_state())
             return 'load 40.0 is above 25.0', 'load'
 
@@ -1926,7 +1947,7 @@ class BatchTest(HeavyRunBase):
     def test_a_recheck_that_recovers_after_the_batch_end_starts_nothing(self):
         healthy_at = []
 
-        def recheck(config, deadline=None):
+        def recheck(config, deadline=None, *, unit_test=False):
             if not healthy_at:
                 healthy_at.append(time.monotonic() + 1.5)
             return (None, None) if time.monotonic() >= healthy_at[0] else ('load 40.0 is above 25.0', 'load')
@@ -1940,7 +1961,7 @@ class BatchTest(HeavyRunBase):
     def test_a_signal_during_a_successful_recheck_starts_nothing_and_restores_handlers(self):
         before = signal.getsignal(signal.SIGTERM)
 
-        def recheck(config, deadline=None):
+        def recheck(config, deadline=None, *, unit_test=False):
             os.kill(os.getpid(), signal.SIGTERM)  # handled by the batch's own handler in this thread
             return None, None
         with mock.patch.object(heavy, 'batch_recheck', recheck):
@@ -2011,7 +2032,7 @@ class BatchTest(HeavyRunBase):
                 release.wait(10)
                 return super().write(text)
 
-        def recheck(config, deadline=None):
+        def recheck(config, deadline=None, *, unit_test=False):
             os.kill(os.getpid(), signal.SIGTERM)
             return None, None
         start = time.monotonic()
@@ -2047,7 +2068,7 @@ class BatchTest(HeavyRunBase):
             with self.subTest(poll=poll, readings=len(answers)):
                 clock, pending = [0.0], list(answers)
 
-                def recheck(config, deadline=None):
+                def recheck(config, deadline=None, *, unit_test=False):
                     clock[0] += 6  # each reading takes 6 s of fake time
                     return pending.pop(0)
                 fake = types.SimpleNamespace(monotonic=lambda: clock[0],

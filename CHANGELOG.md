@@ -120,6 +120,7 @@ In phase 0 the removals below are breaking, so this release bumps MINOR, and the
 
 ### Fixed
 
+- Batches of plain unittest modules now continue between modules in the shared sandbox when kernel memory pressure is unreadable and the available-memory estimate meets the unit-test minimum.
 - The quota probe reads the usage replies of Claude Code 2.1.346 and Antigravity CLI 1.5.29 again. Claude now prints `day N of 7` before a weekly reset, and both leave out the reset time of a 5-hour window nothing was spent in; the whole reading failed on either change. Such an unused window is skipped and the weekly one is kept.
 - After conversion, `heavy_run.py` read the custom heavy-command patterns from `host.md`, where conversion had removed them, and treated those commands as light; it now reads `heavy_jobs.gate.commands` from `settings.json`, as the heavy-job gate does.
 - A Claude Code run inside the shared sandbox can renew an expired OAuth access token: the policy now allows Claude Code's token host `platform.claude.com` beside `api.anthropic.com`. Before, a run that started after the token expired stopped with HTTP 401.
