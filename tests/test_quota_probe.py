@@ -174,6 +174,36 @@ class ParsersTest(unittest.TestCase):
         with self.assertRaises(qp.ShapeError):
             qp.parse("agy", json.dumps(only), MEASURED)
 
+    def test_claude_day_counter_and_unused_session_are_read(self):
+        # Claude Code 2.1.346 puts `day N of 7` before a weekly reset and prints an unused session with no reset.
+        self.require_claude_zone()
+        data = self.fixture("claude")
+        data["result"] = "\n".join((
+            "Current session: 0% used",
+            "Current week (all models): 65% used \u00b7 day 5 of 7 \u00b7 resets Nov 9 at 6pm (Asia/Saigon)",
+            "Current week (Fable): 0% used \u00b7 resets Nov 9 at 6pm (Asia/Saigon)"))
+        groups = qp.parse("claude", json.dumps(data), MEASURED)
+        self.assertEqual([item["name"] for item in groups], ["week-all", "week-model"])
+        self.assertAlmostEqual(groups[0]["remaining_fraction"], .35)
+        self.assertEqual(groups[0]["reset_time"], "2026-11-09T11:00:00Z")
+        for old, new in (("session: 0% used", "session: 3% used"), ("day 5 of 7", "day five"),
+                         ("(Fable): 0% used \u00b7 resets Nov 9 at 6pm (Asia/Saigon)", "(Fable): 0% used")):
+            bad = {**data, "result": data["result"].replace(old, new)}
+            with self.subTest(line=new), self.assertRaises(qp.ShapeError):
+                qp.parse("claude", json.dumps(bad), MEASURED)
+
+    def test_an_unused_agy_window_without_reset_is_skipped(self):
+        # agy 1.5.29 gives an unused 5-hour window no reset_time: it records no pool, the weekly one still parses.
+        data = self.fixture("agy")
+        buckets = data["command"]["data"]["groups"][0]["buckets"]
+        kept = len([b for g in data["command"]["data"]["groups"] for b in g["buckets"]])
+        buckets.append({"id": "3p-5h", "window": "5h", "remaining_fraction": 1})
+        self.assertEqual(len(qp.parse("agy", json.dumps(data), MEASURED)), kept)
+        for change in ({"remaining_fraction": .9}, {"window": "weekly"}, {"remaining_fraction": True}):
+            buckets[-1] = {"id": "3p-5h", "window": "5h", "remaining_fraction": 1, **change}
+            with self.subTest(change=change), self.assertRaises(qp.ShapeError):
+                qp.parse("agy", json.dumps(data), MEASURED)
+
     def test_unresolvable_zone_is_unverified(self):
         bad = self.fixture("claude")
         bad["result"] = bad["result"].replace("Asia/Saigon", "Invalid/Zone")

@@ -20,7 +20,7 @@ import review_config as config
 # this table must match): kind -> family -> the (model, effort) of each level 1-5. Claude ids are full ids;
 # Antigravity's take the effort as a suffix at print time, except the orchestrators, which set it themselves.
 CLAUDE = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}
-TERRA, SOL, ASTRA, LUNA = "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna"
+TERRA, SOL, ASTRA, LUNA = "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna"
 HYDROGEN, NEON, CARBON = "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"
 ORCHESTRATOR_NEON, ORCHESTRATOR_CARBON = "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator"
 

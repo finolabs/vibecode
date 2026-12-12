@@ -114,19 +114,24 @@
      "tier": "frontier",
      "top": "xhigh",
      "default_effort": "medium"
+    },
+    "gpt-6.3-astra": {
+     "tier": "frontier",
+     "top": "xhigh",
+     "default_effort": "medium"
     }
    },
    "ladder": [
     "gpt-6-luna",
     "gpt-6.1-terra",
     "gpt-6.2-sol",
-    "gpt-6.2-astra"
+    "gpt-6.3-astra"
    ],
    "special": [
     "default"
    ],
    "strong": "gpt-6.2-sol",
-   "frontier": "gpt-6.2-astra"
+   "frontier": "gpt-6.3-astra"
   },
   "antigravity": {
    "words": {
@@ -301,7 +306,7 @@
      "high"
     ],
     [
-     "gpt-6.2-astra",
+     "gpt-6.3-astra",
      "medium"
     ]
    ],
@@ -369,7 +374,7 @@
      "high"
     ],
     [
-     "gpt-6.2-astra",
+     "gpt-6.3-astra",
      "medium"
     ]
    ],
@@ -437,7 +442,7 @@
      "high"
     ],
     [
-     "gpt-6.2-astra",
+     "gpt-6.3-astra",
      "medium"
     ]
    ],
@@ -573,7 +578,7 @@
      "high"
     ],
     [
-     "gpt-6.2-astra",
+     "gpt-6.3-astra",
      "medium"
     ]
    ],
@@ -641,7 +646,7 @@
      "medium"
     ],
     [
-     "gpt-6.2-astra",
+     "gpt-6.3-astra",
      "medium"
     ]
    ],
@@ -709,7 +714,7 @@
      "high"
     ],
     [
-     "gpt-6.2-astra",
+     "gpt-6.3-astra",
      "medium"
     ]
    ],
@@ -809,12 +814,12 @@
  "review_pins": {
   "code-review": {
    "codex": {
-    "5": "gpt-6.2-astra"
+    "5": "gpt-6.3-astra"
    }
   },
   "security-review": {
    "codex": {
-    "5": "gpt-6.2-astra"
+    "5": "gpt-6.3-astra"
    }
   }
  },

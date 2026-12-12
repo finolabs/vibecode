@@ -116,6 +116,12 @@ def bounded_resets(groups, measured):
     return groups
 
 
+def unused_session(window, fraction, has_reset):
+    """A 5-hour window nothing was spent in yet has no reset to report (agy 1.5.29, Claude Code 2.1.346): its
+    pool is skipped. Any other window without a reset stays an unexpected shape."""
+    return window == "5h" and not has_reset and type(fraction) in (int, float) and fraction == 1
+
+
 def parse_agy(data, measured=None):
     groups = data["command"]["data"]["groups"]
     if data.get("status") != "SUCCESS" or not isinstance(groups, list) or not groups:
@@ -134,6 +140,8 @@ def parse_agy(data, measured=None):
                 if bucket["disabled"] is not True:
                     raise ShapeError("disabled")
                 continue
+            if unused_session(bucket["window"], bucket["remaining_fraction"], "reset_time" in bucket):
+                continue
             result.append(group(names.get(pool["name"], "other"), bucket["window"],
                                 bucket["remaining_fraction"], bucket["reset_time"]))
     if not result:
@@ -142,7 +150,7 @@ def parse_agy(data, measured=None):
 
 
 CLAUDE_LINE = re.compile(
-    r"Current (session|week \(([^()\r\n]+)\)): ([0-9]+(?:\.[0-9]+)?)% used · resets "
+    r"Current (session|week \(([^()\r\n]+)\)): ([0-9]+(?:\.[0-9]+)?)% used(?: · day [1-7] of 7)? · resets "
     r"([A-Z][a-z]{2}) ([0-9]{1,2}) at ([0-9]{1,2})(?::([0-9]{2}))?(am|pm) "
     r"\(([A-Za-z_]+(?:/[A-Za-z0-9_+-]+)*)\)")
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
@@ -157,9 +165,12 @@ def parse_claude(data, measured=None):
             raise PromptError("prompt")
     if data.get("is_error") is not False or data.get("subtype") != "success" or data.get("type") != "result":
         raise ShapeError("result")
-    result = []
+    result, unused = [], 0
     for line in data["result"].splitlines():
         if not line.startswith("Current "):
+            continue
+        if line == "Current session: 0% used":
+            unused += 1
             continue
         match = CLAUDE_LINE.fullmatch(line)
         if not match:
@@ -187,10 +198,10 @@ def parse_claude(data, measured=None):
         name = "session" if period == "session" else "week-all" if family == "all models" else "week-model"
         result.append(group(name, "5h" if name == "session" else "weekly",
                             remaining(float(used)), stamp(min(dates))))
-    if not result:
+    if not result and not unused:
         raise NoLimitsError("no-limits")
     names = [item["name"] for item in result]
-    if names.count("session") != 1 or names.count("week-all") != 1 or names.count("week-model") < 1:
+    if names.count("session") + unused != 1 or names.count("week-all") != 1 or names.count("week-model") < 1:
         raise ShapeError("missing line")
     return bounded_resets(result, measured)
 
