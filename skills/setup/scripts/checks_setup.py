@@ -76,6 +76,11 @@ CI_HEADING = 'found in CI, add with --check if you want it'
 PREVIEW_NOTICE = ("Review every array before you approve. These commands run the repository's own code, as cloud CI does; nothing runs now.\nThe refusal of shells, launchers and inline code is a best-effort guard, not a sandbox: an allowed program can still start a shell.\nWhat holds: the plugin never runs an array through a shell itself, and a repository cannot change the stored list: only the bytes you approve here count.")
 PACKAGE_SCRIPTS = ('lint', 'test', 'typecheck', 'build')
 MAKE_TARGETS = ('test', 'lint', 'check')
+# A manifest whose ecosystem has one standard test command. Any other language is declared with --check.
+TEST_COMMANDS = (
+    ('go.mod', 'go-test', ['go', 'test', './...']), ('Cargo.toml', 'cargo-test', ['cargo', 'test']),
+    ('Package.swift', 'swift-test', ['swift', 'test']), ('mix.exs', 'mix-test', ['mix', 'test']),
+    ('pubspec.yaml', 'dart-test', ['dart', 'test']), ('pom.xml', 'maven-test', ['mvn', 'test']))
 LOCKFILES = (('pnpm-lock.yaml', 'pnpm'), ('yarn.lock', 'yarn'), ('bun.lockb', 'bun'), ('bun.lock', 'bun'))
 
 
@@ -1149,6 +1154,16 @@ def detect_makefile(root_fd, sources, checks, skipped):
             checks.append((f'make-{name}', ['make', name]))
 
 
+def detect_language(root_fd, sources, checks, skipped):
+    """The standard test command of a manifest at the root, unless the project already names its own test check."""
+    if any(name.endswith('-test') or name in ('pytest', 'unittest') for name, _ in checks):
+        return
+    for manifest, name, argv in TEST_COMMANDS:
+        if exists(root_fd, manifest):
+            sources.append(manifest)
+            checks.append((name, list(argv)))
+
+
 def detect(root):
     found = pp.find_root(root or os.getcwd())
     if found is None:
@@ -1156,7 +1171,7 @@ def detect(root):
     sources, found_checks, skipped, ci = [], [], [], []
     with pp.open_dir(found) as root_fd:
         detect_workflows(root_fd, sources, ci, skipped)
-        for reader in (detect_package, detect_python, detect_makefile):
+        for reader in (detect_package, detect_python, detect_makefile, detect_language):
             reader(root_fd, sources, found_checks, skipped)
     checks, names, seen = [], set(), []
     for name, argv in found_checks:
@@ -1183,7 +1198,8 @@ def print_detected(result):
     for source in result['sources']:
         print('Source: ' + source)
     if not result['checks']:
-        print('No checks found in the files read.')
+        print('No checks found in the files read. Any test command works in any language: '
+              'add it with preview --check \'<name>=<JSON argument array>\'.')
     for item in result['checks']:
         print(f"Check: {item['name']} = {check_argv(item['argv'])}")
     for item in result['skipped']:
