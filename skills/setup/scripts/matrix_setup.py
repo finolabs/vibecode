@@ -681,7 +681,8 @@ CHANGE_CLASSES = {1: 'review holders now review at every level',
                   3: 'level-5 implement cells plan first',
                   4: 'volume shapes are capped at medium',
                   5: '--retry follows part D5',
-                  6: 'default image row'}
+                  6: 'default image row',
+                  7: 'lists another install for the same model family and model'}
 
 
 class Refusal(Exception):
@@ -988,6 +989,17 @@ def apply_cells(path, value):
     print('decision-matrix.json saved; host.md unchanged; no command was run.')
 
 
+def added_install_only(before, after):
+    def route(entry):
+        phase, rest = entry.split(':', 1)
+        install, model, effort = rest.split(' ', 2)
+        return phase, dm.family_of(install), model, effort
+
+    routes = {route(entry) for entry in before}
+    return len(after) > len(before) and [entry for entry in after if entry in before] == before and all(
+        route(entry) in routes for entry in after if entry not in before)
+
+
 def classify(row, level):
     if row.startswith('review.'):
         return 1
@@ -1040,8 +1052,11 @@ def convert(value=None):
         if row in ('judge', 'committee'):  # the committee keeps its seats (Q5); only its candidates are rows
             continue
         for level in dm.all_levels(row):
-            if entries_of(text, None, 'legacy', row, level) != entries_of(text, data, 'matrix', row, level):
-                changes.setdefault(classify(row, level), []).append(f'{row} {level}')
+            before = entries_of(text, None, 'legacy', row, level)
+            after = entries_of(text, data, 'matrix', row, level)
+            if before != after:
+                change = 7 if added_install_only(before, after) else classify(row, level)
+                changes.setdefault(change, []).append(f'{row} {level}')
     for number in sorted(n for n in changes if n is not None):
         print(f'expected change {number} ({CHANGE_CLASSES[number]}): ' + ', '.join(changes[number]))
     print(f'expected change 5 ({CHANGE_CLASSES[5]}): every row')
