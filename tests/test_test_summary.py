@@ -288,11 +288,13 @@ class BatchAtHeadTest(StoreBase):
         other = 'c' * 40  # two legacy receipts in one second at one head are a genuine tie: no receipt decides
         for name in (second + '-111111', second + '-222222'):
             ts.store_batch('abcd1234', name, dict(self.receipt(name), head=other), {}, now=now)
-        self.assertIsNone(ts.batch_at('abcd1234', other))
+        with self.assertRaises(ts.BatchTie):
+            ts.batch_at('abcd1234', other)
         tied = 'd' * 40  # so are two timed receipts with equal `time_ns`
         for name in (second + '-333333', second + '-444444'):
             ts.store_batch('abcd1234', name, dict(self.receipt(name), head=tied, time_ns=start + 500), {}, now=now)
-        self.assertIsNone(ts.batch_at('abcd1234', tied))
+        with self.assertRaises(ts.BatchTie):
+            ts.batch_at('abcd1234', tied)
 
     def test_a_timed_release_receipt_at_the_cutoff_survives_an_overlapping_legacy_receipt(self):
         # Code and security round 4 B1 of PR 557: the only receipt of a release head, the oldest of the 20 kept, is

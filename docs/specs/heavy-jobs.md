@@ -61,7 +61,7 @@ Two gaps caused it:
   A `critical` reading always blocks. Acceptable pressure and the swap-out rate still have to meet the window.
   A wait that reaches its cap exits 75 with `no test ran:` and the gate that held the start.
 - **Targeted unittest update (2026-12-08):** the exact direct form `python3 -m unittest <module> [<module>]`
-  (dotted names, no flags or discovery), unless the heavy patterns name it, uses `Unit test memory minimum GB` (default 0.5 GiB, bounds 0.125 to 4,
+  (dotted names, no flags or discovery), unless the heavy patterns name it, uses `Unit test memory minimum GB` (default 1.5 GiB, bounds 0.125 to 4,
   at most three decimal places). When macOS pressure is unreadable, only this form can instead use a readable
   free-memory estimate at or above its minimum at each such poll and the same swap-out window. This does not
   infer a pressure level. Critical pressure or unreadable free memory on macOS always blocks. Heavy jobs

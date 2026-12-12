@@ -99,6 +99,19 @@ class InstructionsWriteTest(unittest.TestCase):
         plan = self.plans / (digest + ".json")
         self.assertEqual(stat.S_IMODE(plan.stat().st_mode), 0o600)
 
+    def test_preview_warns_when_a_build_owns_the_target(self):
+        target = self.repo / "AGENTS.md"
+        header = "<!-- GeNeRaTeD FrOm rules/shared.md by build.sh. -->"
+        target.write_text(header + "\n")
+        digest, out = self.preview(target)
+        self.assertIn(header, out)
+        self.assertIn("Edit the source instead", out)
+        self.assertIn("next build", out)
+        self.assertNotEqual(self.apply(digest)[0], 0)
+        self.assertEqual(target.read_text(), header + "\n")
+        target.write_text("\n" * 10 + header + "\n")
+        self.assertNotIn("Edit the source instead", self.preview(target)[1])
+
     def test_apply_writes_new_file_owner_only_without_backup(self):
         target = self.repo / "AGENTS.md"
         digest, _ = self.preview(target)

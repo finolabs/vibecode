@@ -11,7 +11,7 @@ The template counts the four numbers at the top from the cards, so never type a 
 - `todo`: the rest, in working order, each with what it waits on. A later step of the user's own goes here with the owner `you`.
 - `done`: finished tasks. `broken`: one entry per failure known from evidence.
 - `lists`: plain names for work after this release. They are not counted.
-- `notes`: date, source, open pull requests, omitted rows and missing sources.
+- `notes`: date, source, open pull requests, omitted rows and missing sources. Include the `delegation` line from `status_report.py` here and in Markdown. With metrics off, it reads "Delegation, last 7 days: 2 dispatched. Kept count needs usage metrics on." with the observed count.
 
 A card is `[icon, title, description, owner, fact icon, fact, fact tooltip, share, failed]`. A done card needs only the first three. `owner` is `[icon, name, tooltip]`. Use `you` itself for the user's tasks, because the template counts them by that value. Leave `share` out unless something is countable: tasks, test groups, or minutes against a budget, and then the tooltip says what the bar counts. Set `failed` only for a real failure. For unfinished work without evidence, say that the wait is unknown.
 
@@ -41,7 +41,7 @@ todo:["To do",[["tag","Tag the release","Marks the published version",you,"hourg
 done:["Done",[["settings","Setup","Project settings approved"]]],
 broken:[],
 lists:[["After the release",["Update the catalog"]]],
-notes:["12 December 2026. Source: Spec Kit."]
+notes:["12 December 2026. Source: Spec Kit.","Delegation, last 7 days: 3 kept, 2 dispatched."]
 };
 const root=document.getElementById("pr"),add=(p,t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;p.append(e);return e},icon=(p,n)=>add(p,"i","ti ti-"+n).setAttribute("aria-hidden","true"),tip=(e,s)=>{e.dataset.tip=s;e.tabIndex=0;e.setAttribute("aria-label",(e.textContent+". "+s).replace(/^\. /,""))};
 const live=D.running.flatMap(c=>c[1]),now=D.waiting[1],todo=D.todo[1],done=D.done[1],all=live.length+now.length+todo.length+done.length,mine=now.length+todo.filter(c=>c[3]===you).length;
@@ -72,6 +72,8 @@ for(const n of ["pointerover","focusin","click"])root.addEventListener(n,show);r
 Give the same four answers in one line, then one table per board. Leave out empty boards. Escape names as Markdown text and add the notes below.
 
 3 left of 4, 1 running, 2 for you (1 now), nothing known to be failing.
+
+Delegation, last 7 days: 3 kept, 2 dispatched.
 
 ### Running
 

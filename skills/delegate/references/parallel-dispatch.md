@@ -18,6 +18,8 @@ Antigravity also has one machine-wide slot (owner decision, 28/11/2026): the `ag
 
 `ledger.py start` never blocks on capacity. A dispatch older than its hard cap is reported as `stale` by `parallel_slots.py` and not counted (the script enforces that count; its record stays open). Stale open records do not lock the user out; reconcile them through `status` with evidence before closing them, or follow an explicit user override (advisory, agent judgment). Sizing, worktrees and integration: [dispatch.md](dispatch.md) "Parallel dispatch". Nothing here changes permissions, Delegation mode, review independence or quota fallback rules.
 
+Start or wake several sessions one at a time. Let the machine's load settle before the next start (advisory, agent judgment).
+
 ## Choose one install per family
 
 The owner decision of 08/12/2026 replaces quota-based spreading. New runs of a family use the first eligible install the resolver prints for that family. A later install can take new runs when the first is ineligible, for example when it is out of quota or below its weekly floor. Quota remaining above the cutoff and open-run counts do not change install order. Existing runs stay where they started. Role precedence and the hand-off of a depleted holder's role are in the printed order too. Enforcers: `decision_matrix.py resolve` computes the order and drops a later install of a family an earlier line holds, `route_pick.py` offers one install per family, `review_route.py` reads the same answer for review routing, and `ledger.py start` enforces the survivor set and the assigned review family.

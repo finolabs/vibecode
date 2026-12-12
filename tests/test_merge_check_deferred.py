@@ -341,16 +341,18 @@ class DeferredReceiptTest(unittest.TestCase):
             receipt = {"id": batch, "head": self.head, "time_ns": int(now * 10 ** 9), "modules": [module],
                        "clean_before": True, "clean_after": True, "at_top": True, "extra_env": False}
             self.ts.store_batch(self.code, batch, receipt, {})
-        self.assertIsNone(self.ts.batch_at(self.code, self.head))
         for setting in (None, "on"):
             with self.subTest(setting=setting):
                 if setting:
                     project_store.write_setting(self.repo, "deferred-tests", setting)
                 data = dict(pr(), headRefOid=self.head)
+                found = self.found()
+                self.assertIsNone(found[1])
                 ok, lines = mc.evaluate(data, lambda who: who in WRITERS, adopted=False,
-                                        deferred=lambda _pr: self.found(), repo="acme/demo")
+                                        deferred=lambda _pr: found, repo="acme/demo")
                 self.assertFalse(ok, lines)
-                self.assertEqual(line(lines), "BLOCK checks: batch receipt: the newest batch receipts at this head tie")
+                self.assertEqual(line(lines), "BLOCK checks: batch receipt: "
+                                 "two batch receipts share the latest completion time at this head")
 
     def test_a_release_branch_needs_every_test_module(self):
         self.store([self.module("tests.test_alpha")])

@@ -972,16 +972,15 @@ def batch_status(root, code, pr, files, merge_base):
     import select_tests
     import test_summary
     head = pr["headRefOid"]
-    tie = object()
     try:
-        receipt = test_summary.batch_at(code, head, tie=tie)
+        receipt = test_summary.batch_at(code, head)
+    except test_summary.BatchTie:
+        return None, "two batch receipts share the latest completion time at this head", []
     except test_summary.StoreOverflow:
         # An overfull store decides nothing and hosted checks never stand in for it (PR 557, code round 5, B1).
         return None, "the batch store holds more receipts than it keeps; run `heavy_run.py run --batch` at this head", []
     if receipt is None:
         return False, NO_RECEIPT, []
-    if receipt is tie:
-        return None, "the newest batch receipts at this head tie", []
     batch = f"batch {receipt['id']}"
     modules = receipt.get("modules")
     if not isinstance(modules, list) or not modules or not all(
@@ -1728,7 +1727,9 @@ def main(argv=None):
                 files = None
             if files is None:
                 found = deferred_receipt(data, args.repo, [], None)
-                return None if found is None else (found[0], False, "the changed files could not be listed", [])
+                if found is None or found[1] is None:
+                    return found
+                return found[0], False, "the changed files could not be listed", []
             return deferred_receipt(data, args.repo, files, files_cache[0][1])
         # Nothing carries with --fallback-family or for an author without write access, so no merge is left out there.
         families = independent_families(pr, reviewed, carry=carry if args.fallback_family is None

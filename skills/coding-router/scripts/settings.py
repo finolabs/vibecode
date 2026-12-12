@@ -970,7 +970,7 @@ def _legacy_unreachable(text, own=None):
 
 HEAVY_DEFAULTS = {"load": 25.0, "memory_gb": 4.0, "wait_minutes": 40.0, "max_minutes": 90.0,
                   "memory_window_seconds": 60.0, "swapout_mb_per_second": 5.0,
-                  "unit_test_memory_gb": 0.5, "unit_test_ceiling_gb": 2.0, "light_slots": 3, "light_load": 15.0}
+                  "unit_test_memory_gb": 1.5, "unit_test_ceiling_gb": 2.0, "light_slots": 3, "light_load": 15.0}
 HEAVY_KEYS = {"Load limit": "load", "Memory minimum GB": "memory_gb", "Wait cap minutes": "wait_minutes",
               "Max job minutes": "max_minutes", "Memory window seconds": "memory_window_seconds",
               "Swap-out limit MB per second": "swapout_mb_per_second",
