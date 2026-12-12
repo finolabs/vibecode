@@ -1,4 +1,9 @@
-"""The local shared repository registry. It offers repositories at start, with no lease authority."""
+"""The shared local repository registry for afk and handoff. It grants no lease authority."""
+from contextlib import contextmanager
+try:
+    import fcntl
+except ImportError:
+    raise ImportError("finolabs-vibecode needs POSIX file APIs (pwd, fcntl) and supports macOS and Linux; on Windows run it under WSL.") from None
 import json
 import os
 from pathlib import Path
@@ -81,6 +86,29 @@ def snapshot():
         return {}
 
 
+@contextmanager
+def locked_state():
+    """The private lease state and its nonblocking lock, shared by registry and lease writers."""
+    root = dr.consent_root()
+    if root is None:
+        raise ValueError('afk data root is invalid')
+    # The default anchor also must not be inside a repository.
+    with dr.root_folder(create=True):
+        pass
+    with dr.relocated_folder(root):
+        pass
+    with dr.data_folder('state', create=True, private=True) as state:
+        with dr.descend(state, 'autopilot', create=True, private=True) as folder:
+            away_lease.private_info(folder, 'lock')
+            fd = os.open('lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=folder)
+            try:
+                away_lease.private_info(folder, 'lock')
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                yield folder
+            finally:
+                os.close(fd)
+
+
 def checkout_state(key, checkout):
     if store.identity_digest(checkout) != key:
         return 'identity mismatch'
@@ -105,8 +133,29 @@ def rows(entries, current):
 
 
 def write(folder, entries):
-    """Publish a registry while afk holds the lease state lock for the entire edit."""
+    """Publish a registry while the writer holds the lease state lock for the entire edit."""
     raw = json.dumps({'version': 1, 'repositories': entries}, ensure_ascii=False, separators=(',', ':')).encode()
     if len(raw) > CAP:
         raise ValueError('registry exceeds 64 KiB')
     dr.atomic_write(folder, NAME, raw)
+
+
+def record_coordinator(main, key, host, session, current):
+    """Record a repository save or takeover without consulting or modifying lease coverage."""
+    checkout = str(main)
+    with locked_state(), dr.data_folder() as root:
+        entries = read(root)
+        if checkout_state(key, checkout) != 'ready' or any(
+                entry['checkout'] == checkout and key != other for other, entry in entries.items()):
+            raise ValueError('registered checkout identity mismatch')
+        if key not in entries and len(entries) >= away_lease.MAX_REPOSITORIES:
+            raise ValueError('registry is full')
+        entry = dict(name=main.name, checkout=checkout, coordinator=None)
+        if session_valid(host, session):
+            entry['coordinator'] = dict(host=host, session=session, updated=current)
+        elif key in entries:
+            return  # a session-only identifier cannot replace an observed coordinator
+        if not valid_entry(entry):
+            raise ValueError('invalid registry entry')
+        entries[key] = entry
+        write(root, entries)

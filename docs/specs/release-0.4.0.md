@@ -176,7 +176,7 @@ Added by owner decision 08/12/2026, as an exception to "New work found on the wa
 
 ### G. Coordinating host takeover
 
-The owner approved user-directed takeover on 12/12/2026. See [Coordinating host takeover](host-takeover.md) for the repository handover, advisory coordinator record and cached quota warning. Live host verification is pending.
+The owner approved user-directed takeover and multi-repository handoff on 12/12/2026. See [Coordinating host takeover](host-takeover.md) for milestone saves, the advisory holder record, save-all requests and selective takeover. Live host verification is pending.
 
 ## Completion
 
@@ -337,6 +337,7 @@ Reviewed the first-parent changes from `1d910126` through `42cfb29a` (pull reque
 | --- | --- |
 | `session-health` (light and dark) | Open for the diagram pull request. Add milestone and low-quota saves alongside the compaction loop, and show how a replacement host reads the handover and records the takeover. Update the matching README alt text with the renders. |
 | `skills-architecture` (light and dark) | Open for the diagram pull request. Add coordinator takeover to the handoff node. |
+| `session-health` and `skills-architecture` (light and dark), multi-repository handoff | Open for the diagram pull request. Show user-triggered save requests, the shared registry, and the read-only survey and user selection before takeover. |
 
 ### Delegated cleanup drift (12/12/2026)
 

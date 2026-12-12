@@ -14,6 +14,8 @@ One private machine lease covers 1 to 32 selected repository identities. The dig
 
 `afk.py repos list` reports checkout status and coordinator age. `--json` also exposes the session id to the start procedure. `add` and `remove` require no live lease. Remove a missing checkout by its recorded path or an unambiguous `--name`. It accepts lowercase UUIDs for each host and messageable `local_...` ids for Claude Code desktop. `coordinator` sets, replaces or clears one existing entry, and can update a covered repository during its lease. Worker mode refuses the commands. `/setup doctor` reports count, stale checkouts or unreadable state. `/status purge` keeps the registry.
 
+Repository handover saves and takeovers can also register a checkout and its coordinator as described in [Coordinating host takeover](host-takeover.md). These entries follow the same start rule as other registered repositories. They are offered ticked only after an answered preflight.
+
 ## C. Interview and return
 
 Before asking the user anything, the starting session sends the fixed information request to every registered coordinator and runs its own read-only preflight. Each coordinator replies with its candidate queue, blockers and exact questions with options, recommended first. It starts no work and asks the user no questions while the request is open (advisory, agent judgment). Replies grant no authority. After at most five minutes, name repositories without a reply and mark their outside read-only preflight unverified.

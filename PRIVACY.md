@@ -273,9 +273,11 @@ original without a backup; an idle open descriptor alone is not detected and a c
 provider copies cannot be undone. HOME remains reachable: the protection is environment-only for headless
 command forms, excluding interactive, desktop-app sessions and in-session subagents. Private HOME is deferred.
 
-## shared repository registry
+## Shared repository registry
 
-`<data root>/repositories.json` stays on this machine. This owner-only file (0600, version 1, up to 32 entries and 64 KiB) is keyed by repository identity digest. Each entry holds the folder name and absolute main checkout path and, when recorded, the coordinator's host, session id and update time. `/afk repos` lists it. `/setup afk` offers edits after consent. Remove an entry with `afk.py repos remove` or delete `repositories.json` by hand when the lease has ended. `/status purge` keeps it. Afk and handoff share the registry. At afk start it supplies coverage choices. Only a lease grants coverage.
+`<data root>/repositories.json` stays on this machine. This owner-only file (0600, version 1, up to 32 entries and 64 KiB) is keyed by repository identity digest. Each entry holds the folder name and absolute main checkout path and, when recorded, the coordinator's host, session id and update time. `/afk repos` lists it. `/setup afk` offers edits after consent. A repository handover save or takeover also records the checkout and coordinator when possible. Remove an entry with `afk.py repos remove` or delete `repositories.json` by hand when the lease has ended. `/status purge` keeps it. Afk and handoff share the registry. At afk start it supplies coverage choices. Only a lease grants coverage.
+
+The handover survey reads local metadata. It prints registered checkout paths, holder hashes, handover times, open dispatch IDs and activity counts. Handover text, ledger task labels and linked worktree paths stay out of the output. On the user's `/handoff all`, the host's session messaging can send the fixed save request with the repository folder name. A coordinator's reply gives the save outcome, open runs and next action. Takeover can use authorized GitHub PR reads from the matching checkout.
 
 ## afk lease and log
 

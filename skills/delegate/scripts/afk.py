@@ -39,11 +39,6 @@ contents. Setup changes need a new lease. There is no long-lived process. `check
 that a later command runs with the same working directory, metadata or environment.
 """
 import argparse
-from contextlib import contextmanager
-try:
-    import fcntl
-except ImportError:
-    raise ImportError("finolabs-vibecode needs POSIX file APIs (pwd, fcntl) and supports macOS and Linux; on Windows run it under WSL.") from None
 import hashlib
 import json
 import math
@@ -67,6 +62,7 @@ from away_lease import (MAX_REPOSITORIES, covered_repository, finite, permits_lo
                         read_private, repository_identity)
 import afk_overlay  # the owner-approved overlay of repository rules (docs/specs/afk-overlay.md)
 import repo_registry
+from repo_registry import locked_state as private_folder
 
 # Defaults of the numeric lines; a missing line takes its default.
 DEFAULTS = {'Hosts': 'Claude Code', 'Lease hours': 8, 'Quota floor percent': 15}
@@ -154,28 +150,6 @@ def digest(value):
 def write_private(folder, name, raw):
     private_info(folder, name)
     dr.atomic_write(folder, name, raw)
-
-
-@contextmanager
-def private_folder():
-    root = dr.consent_root()
-    if root is None:
-        raise ValueError('afk data root is invalid')
-    # The default anchor also must not be inside a repository.
-    with dr.root_folder(create=True):
-        pass
-    with dr.relocated_folder(root):
-        pass
-    with dr.data_folder('state', create=True, private=True) as state:
-        with dr.descend(state, 'autopilot', create=True, private=True) as folder:
-            private_info(folder, 'lock')
-            fd = os.open('lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=folder)
-            try:
-                private_info(folder, 'lock')
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                yield folder
-            finally:
-                os.close(fd)
 
 
 def save_lease(folder, lease):
@@ -2125,8 +2099,8 @@ def edit_repos(folder, args):
 
 
 def repos_parser(sub):
-    repos = sub.add_parser('repos', allow_abbrev=False,
-                           help='View or edit the shared repository registry for afk and handoff')
+    purpose = 'View or edit the shared repository registry for afk and handoff'
+    repos = sub.add_parser('repos', allow_abbrev=False, help=purpose, description=purpose)
     commands = repos.add_subparsers(dest='repos_command', required=True)
     listing = commands.add_parser('list', allow_abbrev=False)
     listing.add_argument('--json', action='store_true')
