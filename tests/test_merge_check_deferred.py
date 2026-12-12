@@ -288,6 +288,25 @@ class DeferredReceiptTest(unittest.TestCase):
         self.assertFalse(ok, lines)
         self.assertEqual(line(lines), f"BLOCK checks: batch receipt: {reason}")
 
+    def test_an_overfull_batch_store_blocks_with_green_hosted_checks(self):
+        # Code round 5 B1 of PR 557: a store with more batches than the lookup reads decides nothing, and hosted checks
+        # never stand in for it, so a release receipt it might hide can never be skipped.
+        project_store = importlib.import_module("project_store")
+        project_store.write_setting(self.repo, "hosted-ci", "on")
+        self.store([self.module("tests.test_alpha")])
+        folder = self.home / ".finolabs/vibecode/state/test-batches" / self.code
+        now = time.time()
+        for index in range(2 * self.ts.KEEP_COUNT):
+            (folder / self.ts.new_batch_id(now - 7200 + index)).mkdir(mode=0o700)
+        found = self.found()
+        reason = "the batch store holds more receipts than it keeps; run `heavy_run.py run --batch` at this head"
+        self.assertEqual(found[1:], (None, reason, []))
+        data = dict(pr(), headRefOid=HEAD)
+        ok, lines = mc.evaluate(data, lambda who: who in WRITERS, adopted=False, deferred=lambda _pr: found,
+                                repo="acme/demo")
+        self.assertFalse(ok, lines)
+        self.assertEqual(line(lines), f"BLOCK checks: batch receipt: {reason}")
+
     def test_no_receipt_at_the_head(self):
         self.store([self.module("tests.test_alpha")], head=self.base)
         self.assertEqual(self.found(), (False, False, "no batch receipt at this head", []))
