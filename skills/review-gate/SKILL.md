@@ -34,7 +34,7 @@ For a pull request, start the brief from `review_brief.py` ([review-brief.md](re
 
 ## Review scope
 
-Review two rings in order. Leave the rest out of scope.
+Follow [Criteria trace](references/reviewers.md#criteria-trace). Review two rings in order. Leave the rest out of scope.
 1. **The change**: every hunk of the diff read in its full context, meaning the whole function, class or block it sits in, and new files whole. Tests, configuration, migrations and build files in the diff count as change. Done when every changed file has been read; a file judged by its name has not been read.
 2. **The impact set**: consumers, new dependencies, contracts and covering tests of each changed symbol ([reviewers.md](references/reviewers.md) "Impact set"). Follow one hop from each changed symbol. Go further only where the hop passes the change on (a changed return shape handed to the next caller, a widened permission reused elsewhere).
 

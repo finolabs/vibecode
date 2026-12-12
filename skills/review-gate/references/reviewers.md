@@ -45,7 +45,7 @@ Use `review_route.build_packet(checkout, base, head, criteria, decisions, known_
 
 ## Criteria trace
 
-The independent reviewer maps each written acceptance criterion and each specified edge case to its proof: a test, a command result, a code path or a documented check. It lists every criterion or edge case with no proof as a finding, with the criterion quoted. Equivalent proof counts: an existing test, an enforcing script or a verified result that covers the case is accepted, and the reviewer does not ask for a duplicate test. When the packet has no written criteria, say so and trace what the change summary states. Enforcer: advisory (agent judgment) in the independent review; `merge_check.py` still checks only the posted verdict, and the marker format has no field for the trace.
+The independent reviewer maps each written acceptance criterion and each specified edge case to its proof: a test, a command result, a code path or a documented check. It lists every criterion or edge case with no proof as a finding, with the criterion quoted. Accept equivalent proof, including an existing test, an enforcing script or a verified result. When a test in any file proves a criterion or edge case, never flag its file, name or ownership at any severity or suggest a second test of the same case. When the packet has no written criteria, say so and trace what the change summary states. Enforcer: advisory (agent judgment) in the independent review; `merge_check.py` still checks only the posted verdict, and the marker format has no field for the trace.
 
 ## Impact set
 
