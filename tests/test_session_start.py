@@ -99,11 +99,11 @@ class SessionStartTest(SyntheticStateTest):
             self.assertIn(b'apply the delegate skill\'s "Keep or hand off"', out)
             self.assertIn(b"another agent family", out)
         out, _ = self.run_hook(raw, delegation="manual")
-        self.assertNotIn(b"Keep or hand off", out)
+        self.assertNotIn(hook.COMPACT_DELEGATION.encode(), out)
         for source in ("startup", "resume", "clear"):
             startup = json.dumps({"source": source, "session_id": "synthetic"}).encode()
             out, _ = self.run_hook(startup, delegation="auto")
-            self.assertNotIn(b"Keep or hand off", out)
+            self.assertNotIn(hook.COMPACT_DELEGATION.encode(), out)
 
     def test_compact_reminds_to_check_the_title_in_every_mode_and_startup_never_does(self):
         raw = json.dumps({"source": "compact", "session_id": "synthetic"}).encode()

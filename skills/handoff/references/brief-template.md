@@ -7,7 +7,7 @@ Use every heading that applies and write "none" where one is empty. Use `## Disp
 [Imperative description. Task IDs if the project tracks them. When the result is prose, its language and tone.]
 
 ## Checkout
-[Absolute path, branch, base commit SHA. "You are the only writer here. Do not push."]
+[Absolute path, branch, base commit SHA, and the unit's integration branch. Say whether this run opens a pull request (normally no). "You are the only writer here. Do not push."]
 
 ## Context
 [Why this task exists; the decisions it rests on.]

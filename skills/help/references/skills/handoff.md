@@ -12,7 +12,7 @@ Typed by the user, or loaded by `delegate` or on session wrap-up.
 
 - Without `--agent`, `delegate` picks the agent and model.
 - `--worktree`, or any parallel dispatch, gives the run its own worktree on a short branch.
-- The brief keeps your intent: investigate-only says "Do not edit files"; a refactor says "refactor, not rewrite".
+- The brief names the unit’s integration branch and whether the run opens a pull request (normally no). It keeps your intent: investigate-only says "Do not edit files"; a refactor says "refactor, not rewrite".
 - Only multi-unit mechanical batch briefs use `Batch: mechanical`. Before fan-out, `brief_check.py` requires nonempty `Plan acknowledgment:` and `Pilot result and scale decision:` lines in the marked batch brief. Ordinary briefs need neither field.
 - Review and rework briefs carry `## Proportion` with the blocking rule, the rule against adding a layer and the test limits, plus `## Out of scope` with hardening and deferred items. A rework brief also carries `## Dispositions`.
 - A review brief also carries `Round: <n>`, its scope (`Scope: whole (<reason>)`, or `Reviewed head:`, `Shared base:` and `## Delta`) and `## Earlier findings` from `review_route.py --rounds`. `rule_8_scope` and `rule_8_earlier_findings` refuse a brief without them; `warning rule_8_round` does not, and reads it as round 1. A review brief without `## Need` or a test-module count in `## Budget` gets `warning rule_9_need` or `warning rule_9_budget`, never a refusal.
