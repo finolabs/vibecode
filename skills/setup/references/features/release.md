@@ -2,6 +2,8 @@
 
 Needs: a git repository; run it from inside the repository whose test points you set. Optional; it needs no metrics consent, and nothing is stored before a yes.
 
+For release branches and local development builds, follow [release flow](../release-flow.md). The test settings below apply to this repository.
+
 Every question follows [interview.md](../interview.md): native question tool, neutral Yes and No with none preselected or marked recommended, explicit yes; fallback only as stated there (advisory, agent judgment). A default, timeout or auto-selected option never counts as the yes.
 
 What it does, said first in plain words: it saves and reports two settings of this repository, `deferred-tests` and `hosted-ci`, that deferred testing reads (design in the plugin's `docs/specs/review-scope.md` part I). Deferred testing moves tests from each task to test points: before a unit's pull request is marked ready, and once over the whole suite on a release branch.

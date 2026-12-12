@@ -81,6 +81,7 @@ The skill folders and their purposes match the README.
 | Assign review families, the rework limit or posting setup (the judge is always the small host model) | `/setup roles` | |
 | Let a pull request that passes `merge_check.py` merge without asking you | `/setup auto-merge` (off by default; user scope or this repository, which wins) | |
 | Record where this repository's tests will run: deferred to the ready point and a release branch's full suite (the default), or each task's own tests; hosted CI as a runner | `/setup release` (two project keys, each after a yes; `project_progress.py settings --show release` prints them; `verify`'s checkpoint tests still apply, whatever the value) | |
+| Gather units on one release branch or use a local development build | `/setup release` for this repository, or user setup for defaults. `dev_build.py show` reads settings and approvals. | |
 | Set concurrent-run total and optional family caps, or the assignment matrix | `/setup delegation` | |
 | Read how much quota each agent has left before routing, or stop using one install before its week runs out | `/setup quota` (opt-in, off by default; `--weekly-floor` per install) | |
 | Turn usage metrics on or off | `/setup metrics` for consent and `usage.py consent --revoke --yes` to withdraw after confirmation | |

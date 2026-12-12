@@ -11,3 +11,5 @@
 - Status reports need no usage-metrics consent. `FNL_PROGRESS=off` and the saved project progress switch stop task reading. A missing source is reported with its reason.
 - Task counts measure completed checkboxes. The agent adds what unfinished work waits on from the evidence it reads.
 - Ask explicitly for `status purge` and confirm to delete usage events, heavy-job tickets, kept test batches and baselines, and files left by the old page. Stopping recording is a separate question.
+
+- With a recorded development build, the report adds the commit in use, its branch, time and how far it is behind. `dev_build.py status` reads the record. The agent shows the line when a build is recorded (advisory).

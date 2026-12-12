@@ -17,3 +17,5 @@ Typed by the user, or loaded by the agent when the task matches.
 - Between releases, builds report the next version with `-dev` (`0.4.0-dev`).
 - Published tags are never moved, deleted or reused; a bad release is superseded by a new version.
 - When a release is done, the agent runs `tidy`: handover, the release's decisions written back, then a fresh session.
+
+- With release branches on, check `dev/vX.Y.Z` and land its one release pull request before tagging. After the tag, return to stable with `dev_build.py return` or install the release. These steps are advisory (agent judgment). The review gate checks the pull request.
