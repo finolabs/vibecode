@@ -1,10 +1,8 @@
 # Open and stale runs
 
-Detail behind `SKILL.md` step 3. Read it when step 3 reports open dispatches or `stale` lists records.
+Read this when the report lists open dispatches or the stale check lists records.
 
-## Running block
-
-In the `running` block of the generated `data.js` (the `now` tab), the script produces each open dispatch's age against its budget, the half-budget check deadline, an `unverified` liveness marker and family-level snapshot mismatch flags.
+The report shows this repository's open dispatch ids, labels, agents and ages in minutes. Compare age with half the budget for the liveness check in the skill. When a budget is missing, report it as unknown. Use the dispatch's own artifacts to establish liveness (agent judgment).
 
 ## Stale records
 

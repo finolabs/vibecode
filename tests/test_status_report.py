@@ -1,0 +1,136 @@
+"""Status reports read only synthetic project files and local dispatch records."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from tests.data_root_fixture import account
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "skills/status/scripts/status_report.py"
+
+
+class StatusReportTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name).resolve()
+        self.repo = self.folder / "sample"
+        self.repo.mkdir()
+        (self.repo / ".git").mkdir()
+        self.home = account(self, self.folder / "home")
+        self.data = self.home / ".finolabs/vibecode"
+        self.data.mkdir(parents=True)
+        self.host = self.data / "host.md"
+        self.host.write_text("## Project progress\n\n- Project progress: on\n")
+
+    def write(self, name, content):
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+    def run_report(self, *args, script=SCRIPT):
+        result = subprocess.run([sys.executable, "-I", str(script), *args],
+                                cwd=self.repo, env={"PATH": os.defpath}, text=True,
+                                capture_output=True, timeout=8)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def dispatch(self, number, **fields):
+        return dict({"event": "start", "id": f"abc-{number}", "ts": "2020-01-01T00:00:00+00:00",
+                     "project": "sample", "task": "002 T002", "kind": "implement", "grade": "easy",
+                     "agent": "codex", "model": "gpt-6.1-sol", "reason": "routing", "budget_min": 30}, **fields)
+
+    def ledger(self, *records):
+        path = self.data / "ledger.jsonl"
+        path.write_text("".join(json.dumps(row) + "\n" for row in records))
+        path.chmod(0o600)
+
+    def test_speckit_counts_ledger_scope_and_read_only_output(self):
+        self.write("specs/001-completed/tasks.md", "- [x] T001 Example\n")
+        self.write("specs/001-completed/quickstart-results.md", "Pass\n")
+        self.write("specs/002-active/tasks.md", "- [x] T001 Example\n- [ ] T002 Example\n")
+        self.write("specs/003-draft/spec.md", "Status: draft\n")
+        self.ledger(self.dispatch(1), self.dispatch(2, project="other"), self.dispatch(3),
+                    {"event": "finish", "id": "abc-3", "ts": "2020-01-01T00:01:00+00:00",
+                     "outcome": "accepted", "rework_rounds": 0})
+        before = {p: p.read_bytes() for p in self.folder.rglob("*") if p.is_file()}
+        report = json.loads(self.run_report())
+        self.assertRegex(report["date"], r"^\d{4}-\d{2}-\d{2}$")
+        self.assertEqual(report["source"], "speckit")
+        self.assertEqual(report["features"], [
+            {"name": "002-active", "done": 1, "total": 2, "state": "doing"},
+            {"name": "003-draft", "done": 0, "total": None, "state": "no-tasks"},
+            {"name": "001-completed", "done": 1, "total": 1, "state": "done"},
+        ])
+        self.assertEqual(report["totals"], {"features": 3, "done": 2, "total": 3, "open": 1})
+        self.assertEqual(len(report["dispatches"]), 1)
+        run = report["dispatches"][0]
+        self.assertGreater(run.pop("age_min"), 30)
+        self.assertEqual(run, {"id": "abc-1", "label": "002 T002", "agent": "codex", "budget_min": 30})
+        self.assertEqual(before, {p: p.read_bytes() for p in self.folder.rglob("*") if p.is_file()})
+
+    def test_work_record_name_counts_and_table(self):
+        self.write("docs/specs/ignored.md", "Status: draft\n")
+        (self.repo / "docs/specs/unreadable.md").symlink_to("missing.md")
+        self.write("docs/specs/part|one.md",
+                   "Status: in progress\n\n## Plan\nExample\n\n## Tasks\n- [x] Example\n- [ ] Example\n")
+        report = json.loads(self.run_report())
+        self.assertEqual(report["source"], "work-record")
+        self.assertEqual(report["features"], [{"name": "part|one.md", "done": 1, "total": 2, "state": "doing"}])
+        self.assertIn("ledger", report["missing"])
+        self.assertEqual(report["missing"]["tasks"], "work record skipped")
+        self.assertIn(r"part\|one.md | 1/2 | doing", self.run_report("--table"))
+
+    def test_documents_keep_index_order_and_do_not_count_metadata_as_tasks(self):
+        self.write("docs/specs/index.md",
+                   "| Spec | Status |\n| --- | --- |\n| [B](b.md) | in progress |\n| [A](a.md) | released |\n")
+        self.write("docs/specs/a.md", "Status: released\n")
+        self.write("docs/specs/b.md", "Status: in progress\n")
+        report = json.loads(self.run_report())
+        self.assertEqual(report["source"], "documents")
+        self.assertEqual(report["features"], [
+            {"name": "b.md", "done": 0, "total": None, "state": "no-tasks"},
+            {"name": "a.md", "done": 0, "total": None, "state": "done"},
+        ])
+        self.assertNotIn("total", report["totals"])
+
+    def test_standalone_missing_sources_and_progress_off(self):
+        standalone = self.folder / "installed/status/scripts"
+        standalone.mkdir(parents=True)
+        for name in ("status_report", "project_progress", "data_root", "project_store",
+                     "git_metadata", "settings"):
+            shutil.copyfile(SCRIPT.with_name(name + ".py"), standalone / (name + ".py"))
+        report = json.loads(self.run_report(script=standalone / SCRIPT.name))
+        self.assertEqual(report["source"], "none")
+        self.assertIn("reason", report)
+        self.assertIn("delegate", report["missing"]["ledger"])
+        self.assertNotIn("features", report)
+        self.write("specs/001-unit/tasks.md", "- [x] T001 Example\n")
+        self.host.write_text("## Project progress\n\n- Project progress: off\n")
+        report = json.loads(self.run_report())
+        self.assertEqual((report["source"], report["reason"]), ("none", "progress off"))
+        self.assertNotIn("features", report)
+
+    def test_total_row_cap_and_safe_names(self):
+        self.write("specs/001-<tag>\x01" + "x" * 65 + "/tasks.md", "- [ ] T001 Example\n")
+        for number in range(2, 43):
+            self.write(f"specs/{number:03}-unit/tasks.md", "- [ ] T001 Example\n")
+        self.ledger(self.dispatch(1))
+        report = json.loads(self.run_report())
+        self.assertEqual(len(report["features"]) + len(report["dispatches"]), 40)
+        self.assertEqual(report["omitted"], 3)
+        self.assertEqual(report["totals"]["total"], 42)
+        name = report["features"][0]["name"]
+        self.assertEqual(name, ("001-<tag>" + "x" * 65)[:60])
+        self.assertNotIn("<tag>", self.run_report("--table"))
+
+    def test_widget_template_is_compact_and_keeps_names_as_text(self):
+        widget = (ROOT / "skills/status/references/report.md").read_text().split("```html\n")[1].split("```")[0]
+        self.assertLess(len(widget.encode()), 2000)
+        self.assertIn("textContent", widget)
+        self.assertNotIn("innerHTML", widget)
