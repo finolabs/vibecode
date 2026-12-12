@@ -24,7 +24,7 @@ Turn the gate off with `/setup mode auto-gate off` or `FNL_AUTO_GATE=off`.
 
 | Host | What can support the preference | What remains unverified |
 | --- | --- | --- |
-| Claude Code | SessionStart reminds when Routing is on. The auto gate matches file tools and Bash, and skips native Monitor events. | Code Mode remains unverified. The [auto gate spec](../../../docs/specs/auto-gate-start-of-work.md) records the headless Claude Code 2.1.346 checks. |
+| Claude Code | SessionStart reminds when Routing is on. The auto gate matches file tools and Bash, and skips native Monitor events. | Code Mode remains unverified. Headless Claude Code 2.1.346 was checked. |
 | Codex | SessionStart builds the same reminder, after the user trusts plugin hooks | Trust, installed hook execution and continued compliance |
 | Antigravity | Agent judgment; no enforcement hook this pack relies on | Continued compliance; the always-on rule file is static and Routing cannot affect it |
 
