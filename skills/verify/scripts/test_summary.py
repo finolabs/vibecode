@@ -244,6 +244,14 @@ def _batch_time(name):
     return calendar.timegm(time.strptime(name[:16], '%Y%m%dT%H%M%SZ'))
 
 
+def _young(name, now):
+    """Whether a batch's id second is within KEEP_DAYS of `now`; an id whose date is not a calendar date is not."""
+    try:
+        return now - _batch_time(name) < KEEP_DAYS * 86400
+    except (ValueError, OverflowError):
+        return False
+
+
 def _remove_tree(folder, name):
     """Remove one entry of an opened folder, a folder by a walk that never follows a link."""
     info = os.stat(name, dir_fd=folder, follow_symlinks=False)
@@ -277,14 +285,16 @@ def prune(folder, names, now):
     batches = [name for name in names if BATCH_ID.fullmatch(name)]
     orders = {name: _kept_order(folder, name) for name in batches}
     ordered = sorted(batches, key=lambda name: (orders[name], name), reverse=True)
-    keep = {name for name in ordered[:KEEP_COUNT] if now - _batch_time(name) < KEEP_DAYS * 86400}
+    keep = {name for name in ordered[:KEEP_COUNT] if _young(name, now)}
     for name in sorted(batches):
         if name not in keep:
             _remove_tree(folder, name)
 
 
-def store_batch(code, batch, receipt, outputs, now=None):
-    """Keep one batch: `batch.json` (the receipt) and `<index>.out` per module output, then prune that repository."""
+def store_batch(code, batch, receipt, outputs, now=None, evidence=None):
+    """Keep one batch: `batch.json` (the receipt), `<index>.out` per module output (stdout and stderr together) and
+    `<index>.err` per module's stderr evidence, the capture the live batch read its failures from, so a replay reads
+    the same (code review of PR 557, round 2); then prune that repository."""
     _check(CODE, code, 'repository code')
     _check(BATCH_ID, batch, 'batch id')
     now = time.time() if now is None else now
@@ -293,26 +303,30 @@ def store_batch(code, batch, receipt, outputs, now=None):
     with data_root.data_folder('%s/%s/%s' % (BATCHES, code, batch), create=True, private=True) as folder:
         for index, data in outputs.items():
             data_root.atomic_write(folder, '%d.out' % int(index), bytes(data))
+        for index, data in (evidence or {}).items():
+            data_root.atomic_write(folder, '%d.err' % int(index), bytes(data))
         data_root.atomic_write(folder, 'batch.json', json.dumps(receipt, sort_keys=True).encode())
     with data_root.data_folder('%s/%s' % (BATCHES, code), private=True) as folder:
         prune(folder, os.listdir(folder), now)
 
 
-def load_batch(code, batch):
-    """(receipt, {index: output}) of a kept batch; ValueError or OSError when it is not there."""
+def load_batch(code, batch, evidence=False):
+    """(receipt, {index: output}) of a kept batch, with `evidence` also {index: stderr evidence}; ValueError or
+    OSError when it is not there."""
     _check(CODE, code, 'repository code')
     _check(BATCH_ID, batch, 'batch id')
     with data_root.data_folder('%s/%s/%s' % (BATCHES, code, batch), private=True) as folder:
         receipt = json.loads(data_root.read_file(folder, 'batch.json', RECEIPT_LIMIT))
         if not isinstance(receipt, dict) or not isinstance(receipt.get('modules'), list):
             raise ValueError('bad receipt')
-        outputs = {}
+        outputs, errors = {}, {}
         for index in range(len(receipt['modules'])):
-            try:
-                outputs[index] = data_root.read_file(folder, '%d.out' % index, READ_LIMIT)
-            except FileNotFoundError:
-                pass
-        return receipt, outputs
+            for kept, suffix in ((outputs, 'out'), (errors, 'err'))[:2 if evidence else 1]:
+                try:
+                    kept[index] = data_root.read_file(folder, '%d.%s' % (index, suffix), READ_LIMIT)
+                except FileNotFoundError:
+                    pass
+        return (receipt, outputs, errors) if evidence else (receipt, outputs)
 
 
 def _order(receipt, name):
@@ -322,7 +336,10 @@ def _order(receipt, name):
     value = receipt.get('time_ns')
     if isinstance(value, int) and not isinstance(value, bool) and value > 0:
         return 1, value
-    return 0, _batch_time(name) * 10 ** 9
+    try:
+        return 0, _batch_time(name) * 10 ** 9
+    except (ValueError, OverflowError):
+        return 0, -1  # an id whose date is not a calendar date: the oldest order (code review of PR 557, round 5)
 
 
 def batch_at(code, head):
@@ -362,13 +379,15 @@ def batch_at(code, head):
 
 
 def load_baseline(code, commit):
-    """{module: [failing test ids]} cached for the commit; {} when none is cached or it cannot be read."""
+    """{module: [failing test ids]} cached for the commit; {} when none is cached, it cannot be read or it was not
+    built in the standard environment (`env` absent in an entry written before baselines dropped the --pass-env names:
+    security review of PR 557, round 2)."""
     try:
         _check(CODE, code, 'repository code')
         _check(COMMIT, commit, 'commit')
         data = json.loads(data_root.read_data('%s/%s/%s.json' % (BASELINES, code, commit), RECEIPT_LIMIT))
         modules = data['modules']
-        if data['commit'] != commit or not isinstance(modules, dict):
+        if data['commit'] != commit or data.get('env') != 'standard' or not isinstance(modules, dict):
             return {}
         return {name: sorted(ids) for name, ids in modules.items() if MODULE.fullmatch(name)
                 and isinstance(ids, list) and all(isinstance(item, str) and MODULE.fullmatch(item) for item in ids)}
@@ -387,7 +406,8 @@ def save_baseline(code, commit, modules, now=None):
         pass
     with data_root.data_folder('%s/%s' % (BASELINES, code), create=True, private=True) as folder:
         data_root.atomic_write(folder, commit + '.json',
-                               json.dumps({'commit': commit, 'modules': merged, 'time': int(now)}).encode())
+                               json.dumps({'commit': commit, 'env': 'standard', 'modules': merged,
+                                           'time': int(now)}).encode())
         cached = []
         for name in os.listdir(folder):
             if name.endswith('.json') and COMMIT.fullmatch(name[:-5]):
@@ -454,14 +474,14 @@ def remove_baseline_worktree(checkout, path):
 # The command.
 
 def summarize(code, batch, root):
-    receipt, outputs = load_batch(code, batch)
+    receipt, outputs, errors = load_batch(code, batch, evidence=True)
     reports = []
     for index, module in enumerate(receipt['modules']):
         if not isinstance(module, dict) or module.get('result') not in RESULTS:
             raise ValueError('bad receipt')
         known = set(module.get('known_ids') or ())
         reports.append(module_report(module['name'], module.get('exit'), module['result'],
-                                     outputs.get(index, b''), root, known))
+                                     errors.get(index, outputs.get(index, b'')), root, known))
     return reports
 
 

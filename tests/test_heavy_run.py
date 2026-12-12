@@ -744,10 +744,21 @@ class HeavyRunTest(HeavyRunBase):
             'import unittest\nclass Target(unittest.TestCase):\n    def test_runs(self):\n        pass\n')
         cwd = os.getcwd()
         os.chdir(self.home)
-        try:
-            self.assertEqual(self.run_cli('run', '--', 'python3', '-m', 'unittest', 'tests.test_x')[0], 0)
-        finally:
-            os.chdir(cwd)
+        # heavy_run passes the child's stderr to file descriptor 2 itself, past redirect_stderr: capture that
+        # descriptor too, so the inner unittest summary never reaches this run's own stderr and a batch reading it
+        # sees one summary only.
+        saved = os.dup(2)
+        with tempfile.TemporaryFile() as inner:
+            try:
+                os.dup2(inner.fileno(), 2)
+                code = self.run_cli('run', '--', 'python3', '-m', 'unittest', 'tests.test_x')[0]
+            finally:
+                os.dup2(saved, 2)
+                os.close(saved)
+                os.chdir(cwd)
+            inner.seek(0)
+            self.assertEqual(code, 0)
+            self.assertIn(b'Ran 1 test', inner.read())
 
     WORKER = 'd20261209-101500-a1b2'
 
@@ -2284,6 +2295,12 @@ class BatchKeepTest(HeavyRunBase):
         self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
         self.assertIn('=== kept as batch %s; test_summary.py %s prints this again' % (folder.name, folder.name), out)
         self.assertIn('private line', (folder / '0.out').read_text())
+        # The stderr evidence the live batch read its failures from is kept beside it, so a replay reads the same
+        # (code review of PR 557, round 2).
+        evidence = (folder / '0.err').read_text()
+        self.assertIn('FAIL: test_a', evidence)
+        self.assertNotIn('private line', evidence)
+        self.assertEqual(stat.S_IMODE((folder / '0.err').stat().st_mode), 0o600)
         receipt = json.loads((folder / 'batch.json').read_text())
         self.assertEqual(receipt['head'], self.git('rev-parse', 'HEAD'))
         self.assertEqual((receipt['clean_before'], receipt['clean_after'], receipt['baseline']), (True, True, None))
@@ -2314,6 +2331,30 @@ class BatchKeepTest(HeavyRunBase):
         self.assertIn('new failures: 0 in 0 clusters; baseline failures: 1', out)
         receipt = self.newest()
         self.assertEqual((receipt['baseline'], receipt['modules'][0]['known_ids']), (base, ['keep_mod.T.test_a']))
+
+    def test_the_baseline_runs_in_the_standard_environment_and_drops_older_cache_entries(self):
+        # Security review of PR 557, round 2: a baseline built with --pass-env names could be reused by a later
+        # standard-environment run and mask a failure. Baseline modules now run with the standard environment only, and
+        # a cache entry written before that (no `env` field) is rebuilt.
+        self.git('switch', '-q', 'main')
+        self.commit(self.BASE.replace('        pass\n', '        import os\n'
+                                      '        self.assertFalse(os.environ.get("SYNTHETIC_FLAG"))\n'), 'env base')
+        base = self.git('rev-parse', 'main')
+        self.git('switch', '-q', 'topic')
+        self.git('reset', '-q', '--hard', 'main')
+        self.commit(self.HEAD, 'head')
+        cache = self.root / 'state' / 'test-baselines'
+        with mock.patch.dict(os.environ, {'SYNTHETIC_FLAG': '1'}):
+            self.batch('--pass-env', 'SYNTHETIC_FLAG', '--baseline', 'main')
+        [entry] = list(cache.glob('*/*'))
+        self.assertEqual(entry.name, base + '.json')
+        self.assertEqual(json.loads(entry.read_text())['modules'], {'keep_mod': ['keep_mod.T.test_a']})
+        entry.write_text(json.dumps({'commit': base, 'modules': {'keep_mod': ['keep_mod.T.test_a', 'keep_mod.T.test_b']},
+                                     'time': int(time.time())}))
+        code, out, _ = self.batch('--baseline', 'main')
+        self.assertEqual(code, 1, out)
+        self.assertIn('=== baseline %s built: 1 known failure' % base[:12], out)
+        self.assertIn('keep_mod.T.test_b KeyError', out)
 
     def test_a_pass_is_evidence_only_when_a_test_passed(self):
         # Code B1, security B1 of PR 557: a zero exit before any summary is no pass in the receipt.

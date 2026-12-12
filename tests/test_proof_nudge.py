@@ -151,11 +151,23 @@ class ProofNudgeTest(unittest.TestCase):
     def test_deferred_tests_silence_it_on_a_unit_branch_only(self):
         # review-scope.md I2: silent on a unit's integration or sub-branch while deferred testing is on (the default).
         self.start_session(at=int(time.time()) - 5)
-        # A hotfix or maintenance branch keeps its own test point (I1 point 3; code review B7 of PR 557).
-        for branch, nudged in (("claude/unit", False), ("dev/v1.2.0", True), ("main", True), ("hotfix/parser-null", True),
-                               ("release/1.2", True)):
+        self.git("checkout", "-q", "-b", "dev/v1.2.0")
+        self.commit("work on dev/v1.2.0")
+        self.assert_nudged(self.run_hook())
+        self.git("update-ref", "refs/remotes/origin/dev/v1.2.0", "HEAD")
+        # A unit branch is one its reflog shows was cut from a release branch, directly, from a remote's copy or
+        # through a local integration branch (a sub-branch). A hotfix or maintenance branch keeps its own test point
+        # (I1 point 3; code review B7 of PR 557), and so does a standalone branch with no such evidence, such as a fix
+        # cut from main (code review of PR 557, round 2).
+        for branch, base, nudged in (("claude/unit", "dev/v1.2.0", False), ("claude/remote-unit", "origin/dev/v1.2.0", False),
+                                     ("claude/unit-task", "claude/unit", False), ("main", None, True),
+                                     ("hotfix/parser-null", "dev/v1.2.0", True), ("release/1.2", "dev/v1.2.0", True),
+                                     ("fix/parser-null", "main", True)):
             with self.subTest(branch=branch):
-                self.git("checkout", "-q", "-B", branch)
+                if base is None:
+                    self.git("checkout", "-q", branch)
+                else:
+                    self.git("checkout", "-q", "--no-track", "-b", branch, base)
                 self.commit("work on " + branch)
                 out = self.run_hook()
                 self.assert_nudged(out) if nudged else self.assertEqual(out, "")

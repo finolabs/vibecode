@@ -206,7 +206,8 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   kept under `<data root>/state/test-batches/<repository code>/<batch id>/` (folders 0700, files 0600): `batch.json`,
   a metadata receipt (head, checkout identity digest, clean before and after, baseline commit, time, and per module
   its result, exit code, counts and failing test ids split into new and baseline ones), and `<n>.out`, the kept output
-  of each module that did not pass; a line `=== kept as batch <id>; test_summary.py <id> prints this again` names it.
+  of each module that did not pass, with `<n>.err`, its stderr alone, from which `test_summary.py <id>` rebuilds the
+  report as the live batch read it (`<n>.out` only for a batch kept without it); a line `=== kept as batch <id>; test_summary.py <id> prints this again` names it.
   A batch is kept for 14 days or among the 20 newest of its repository, whichever is fewer, pruned when the next is
   kept; `status purge` removes the folder. When it cannot be kept (no repository, an unsafe data root, the shared
   sandbox), one stderr line says so and the summary on stdout is all there is.
@@ -230,7 +231,9 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   reads `<data root>/state/test-baselines/<repository code>/<commit>.json`, the failing test ids per module of that
   commit. Modules the cache lacks run first under the same admission and lock, as `=== baseline <module> ...` lines,
   in a detached worktree of the commit made with Git hooks off under `<data root>/state/test-baselines/<repository
-  code>/work-<random>`, never inside the repository (code review D6); the worktree and its Git record are removed once
+  code>/work-<random>`, never inside the repository (code review D6), always with the standard environment: baseline
+  modules never get the `--pass-env` names, and a cache entry without the `"env": "standard"` marker (one written
+  before this rule) is ignored and rebuilt (security review of PR 557, round 2); the worktree and its Git record are removed once
   their ids are cached, keeping no other file. A module whose baseline run timed out, stopped or could not be read is
   not cached and counts as having no baseline failures. One line `=== baseline <commit> built|cached: <n> known
   failures` follows the summary line. A failure whose test id is in the baseline is counted and listed by id only. The
