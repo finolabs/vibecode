@@ -9,6 +9,7 @@
 | [Compaction threshold](compaction-threshold.md) | implemented; checked setup writer; running-session effect and Codex default unverified. |
 | [Compaction steward](compaction-steward.md) | implemented; option B: local handover storage, threshold decision and compact re-injection; real-host delivery remains unverified. |
 | [Antigravity compaction stop](compaction-stop.md) | implemented; local size-only hook and previewed installer; live user-level hook delivery, TUI behavior and the usefulness of a byte limit remain unverified. |
+| [Status report](status-report.md) | in progress; for 0.4.0; owner decision 12/12/2026: `/status` reports project progress in chat, and the dashboard page is removed. |
 | [Dashboard tabs](dashboard-tabs.md) | implemented; splits the status page into two tabs, Overview and Now. |
 | [Dashboard infographics](dashboard-infographics.md) | implemented; locally: Agents KPI tiles, budget lanes and quota meters; priority-ordered unfinished projects and task cells; bounded Reviews chains and fragment navigation. Targeted fixture checks; coordinator browser screenshots at 1280 and 390 remain required. |
 | [Project progress](project-progress.md) | implemented; for 0.1.10: bounded local reader, exact identifier joins, consent/default notice and the project pane (now inside Now); duplicate task ids leave manual sessions unlinked. The 0.2.0 pipeline extension (Spec Kit stages, work records, repository state, ledger) is implemented with local parser, refresh and page checks; real-host delivery remains unverified. |
