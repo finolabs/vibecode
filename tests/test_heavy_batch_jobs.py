@@ -1,7 +1,9 @@
 """Parallel modules in a light `heavy_run.py run --batch`, and the light tier's start without the memory window."""
+from contextlib import closing
 import fcntl
 import os
 from pathlib import Path
+import select
 import signal
 import sys
 import tempfile
@@ -102,7 +104,32 @@ class ParallelBatchTest(HeavyRunBase):
         self.module('par_one', '(HERE / "first").touch(); self.assertTrue(wait("waiting"))')
         self.module('par_two', 'self.assertTrue((HERE / "heavy").exists())')
         waiter = self.start_heavy_waiter()
-        code, out, _ = self.batch('par_one', 'par_two', options=('--jobs', '1', '--wait-seconds', '10'))
+        take_slot = heavy.take_slot
+
+        def readmit_after_exit(*args):
+            # The next slot attempt must see the exited wrapper before its caller reaps it.
+            if (self.folder / 'first').exists():
+                if sys.platform == 'darwin':
+                    with closing(select.kqueue()) as queue:
+                        watch = select.kevent(waiter.pid, filter=select.KQ_FILTER_PROC, flags=select.KQ_EV_ADD,
+                                              fflags=select.KQ_NOTE_EXIT)
+                        try:
+                            queue.control([watch], 0, 0)
+                        except ProcessLookupError:
+                            pass  # the wrapper already exited
+                        else:
+                            self.assertTrue(queue.control(None, 1, 10), 'the heavy wrapper did not exit')
+                else:
+                    os.waitid(os.P_PID, waiter.pid, os.WEXITED | os.WNOWAIT)
+                os.kill(waiter.pid, 0)  # the exited PID still exists
+                self.assertTrue((self.folder / 'heavy').exists())
+                result = take_slot(*args)
+                self.assertIsNotNone(result[2], result[0])
+                return result
+            return take_slot(*args)
+
+        with mock.patch.object(heavy, 'take_slot', readmit_after_exit):
+            code, out, _ = self.batch('par_one', 'par_two', options=('--jobs', '1', '--wait-seconds', '10'))
         self.assertEqual(waiter.wait(timeout=10), 0)
         self.assertEqual(code, 0, out)
         self.assertEqual(self.names(), [('par_one', 'passed'), ('par_two', 'passed')])

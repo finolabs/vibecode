@@ -50,7 +50,7 @@ and the time (docs/specs/worker-mode.md).
 """
 import argparse
 import base64
-from contextlib import suppress
+from contextlib import closing, suppress
 try:
     import fcntl
 except ImportError:
@@ -2253,6 +2253,26 @@ MARK_LEN = 32
 MARK_RECORDS = 16
 
 
+def mark_process_exited(pid):
+    """A wrapper can exit before its caller reaps it, while kill(pid, 0) still succeeds."""
+    try:
+        if sys.platform == 'linux':
+            with open('/proc/%d/stat' % pid, 'rb') as process:
+                # The command name can contain spaces and parentheses. The state follows its closing parenthesis.
+                return process.read(512).rpartition(b') ')[2][:1] in (b'Z', b'X')
+        if sys.platform == 'darwin':
+            with closing(select.kqueue()) as queue:
+                watch = select.kevent(pid, filter=select.KQ_FILTER_PROC, flags=select.KQ_EV_ADD,
+                                      fflags=select.KQ_NOTE_EXIT)
+                queue.control([watch], 0, 0)  # ESRCH if it already exited, including a zombie
+                return bool(queue.control(None, 1, 0))
+    except ProcessLookupError:
+        return True
+    except OSError:
+        pass  # unavailable probe: keep treating the PID as live
+    return False
+
+
 def mark_live(record, now):
     """True when `record` is one whole mark naming a live pid before its wait cap; None when it is not a whole mark."""
     parts = record[:-1].split(b' ')
@@ -2270,7 +2290,7 @@ def mark_live(record, now):
         return False
     except OSError:
         return True
-    return True
+    return not mark_process_exited(pid)
 
 
 def mark_pending(intent, until=None):
