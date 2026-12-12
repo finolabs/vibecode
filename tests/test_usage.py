@@ -66,7 +66,7 @@ class UsageTest(unittest.TestCase):
             self.event(10, "e", Y, "review", kind="code", verdict="APPROVE", pr=7),
         ])
 
-    AFK_LINE = "purge: kept afk.json (the afk repository registry)"
+    AFK_LINE = "purge: kept repositories.json (the shared repository registry)"
     STATE_LINE = "purge: events in the state folder not fully purged; run purge again"
     TICKET_LINE = "purge: ticket folder not fully purged; run purge again"
     CANONICAL_LINE = "purge: events in the default state folder not fully purged; run purge again"
@@ -111,7 +111,7 @@ class UsageTest(unittest.TestCase):
         self.consent()
         folder = self.tickets("77", "78")
         result = self.usage("purge", "--yes")
-        self.assertEqual(result.stdout, "purge: removed 2 files\npurge: kept afk.json (the afk repository registry)\n")
+        self.assertEqual(result.stdout, "purge: removed 2 files\npurge: kept repositories.json (the shared repository registry)\n")
         self.assertFalse(folder.exists())
 
     def test_purge_removes_kept_test_batches_and_baselines(self):
@@ -124,7 +124,7 @@ class UsageTest(unittest.TestCase):
                      baseline / "work-000000000000" / "m.py"):
             path.write_text("x")
         result = self.usage("purge", "--yes")
-        self.assertEqual(result.stdout, "purge: removed 4 files\npurge: kept afk.json (the afk repository registry)\n")
+        self.assertEqual(result.stdout, "purge: removed 4 files\npurge: kept repositories.json (the shared repository registry)\n")
         self.assertFalse((self.dir / "test-batches").exists())
         self.assertFalse((self.dir / "test-baselines").exists())
         self.assertTrue((self.dir / "consent.json").exists())
@@ -154,12 +154,12 @@ class UsageTest(unittest.TestCase):
 
     def test_purge_with_an_override_also_purges_the_default_state_folder(self):
         override = self.split_store()
-        registry = self.dir.parent / "afk.json"
+        registry = self.dir.parent / "repositories.json"
         registry.write_text('{"version":1,"repositories":{}}')
         outside = sorted(p for p in Path(self.tmp.name).resolve().rglob("*")  # home is resolved (macOS /private)
                          if self.home not in p.parents and override not in p.parents and p != override)
         result = self.usage("purge", "--yes")
-        self.assertEqual(result.stdout, "purge: removed 15 files\npurge: kept afk.json (the afk repository registry)\n")  # 7 per folder and projects.json
+        self.assertEqual(result.stdout, "purge: removed 15 files\npurge: kept repositories.json (the shared repository registry)\n")  # 7 per folder and projects.json
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["consent.json", "markers"])
         self.assertEqual(registry.read_text(), '{"version":1,"repositories":{}}')
         self.assertEqual(sorted(p.name for p in override.iterdir()), ["markers"])

@@ -380,7 +380,7 @@ The data root defaults to `~/.finolabs/vibecode/`, using the account home from t
 | Path under the data root | Holds |
 | --- | --- |
 | `settings.json` | machine settings and opt-ins once you convert through `/setup` (delegation mode, agents, reach, reviews, quota probe, heavy-job limits, sandbox, afk, compaction and the rest), with backups under `state/settings/backups/`; a repository's `.finolabs/vibecode/settings.json` is a different file |
-| `afk.json` | Local registry of afk checkouts and coordinators. Select lease coverage at `/afk start`. |
+| `repositories.json` | Shared registry of local checkouts and coordinators for afk and handoff. Select lease coverage at `/afk start`. |
 | `host.md` | prose for the host agent (machine rules, briefs folder, command forms); until you convert it also holds the machine settings and opt-ins |
 | `decision-matrix.json` | the decision matrix: which install, model and effort take each kind of work and level; written only by `/setup delegation` after a preview, with up to five `decision-matrix.json.bak-*` backups |
 | `ledger.jsonl` | dispatch ledger |

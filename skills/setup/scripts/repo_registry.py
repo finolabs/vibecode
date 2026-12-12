@@ -1,4 +1,4 @@
-"""The local afk repository registry. It offers repositories at start, with no lease authority."""
+"""The local shared repository registry. It offers repositories at start, with no lease authority."""
 import json
 import os
 from pathlib import Path
@@ -10,7 +10,7 @@ import away_lease
 import data_root as dr
 import project_store as store
 
-NAME = 'afk.json'
+NAME = 'repositories.json'
 CAP = 64 * 1024
 UUID = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
 SESSION_IDS = {host: re.compile(pattern) for host, pattern in {

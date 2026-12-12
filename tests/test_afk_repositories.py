@@ -16,7 +16,7 @@ class AfkRepositoriesTest(AfkBase):
         (self.other / '.git').mkdir(parents=True)
         (self.other / '.git/HEAD').write_text('ref: refs/heads/topic\n')
         (self.other / '.git/config').write_text(ORIGIN_CONFIG.replace('/demo.git', '/other.git'))
-        self.registry = self.root / 'afk.json'
+        self.registry = self.root / 'repositories.json'
 
     def ok(self, *args):
         status, output = self.invoke(*args)

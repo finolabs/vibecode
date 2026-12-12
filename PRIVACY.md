@@ -273,9 +273,9 @@ original without a backup; an idle open descriptor alone is not detected and a c
 provider copies cannot be undone. HOME remains reachable: the protection is environment-only for headless
 command forms, excluding interactive, desktop-app sessions and in-session subagents. Private HOME is deferred.
 
-## afk repository registry
+## shared repository registry
 
-`<data root>/afk.json` stays on this machine. This owner-only file (0600, version 1, up to 32 entries and 64 KiB) is keyed by repository identity digest. Each entry holds the folder name and absolute main checkout path and, when recorded, the coordinator's host, session id and update time. `/afk repos` lists it. `/setup afk` offers edits after consent. Remove an entry with `afk.py repos remove` or delete `afk.json` by hand when the lease has ended. `/status purge` keeps it. The registry supplies defaults at start.
+`<data root>/repositories.json` stays on this machine. This owner-only file (0600, version 1, up to 32 entries and 64 KiB) is keyed by repository identity digest. Each entry holds the folder name and absolute main checkout path and, when recorded, the coordinator's host, session id and update time. `/afk repos` lists it. `/setup afk` offers edits after consent. Remove an entry with `afk.py repos remove` or delete `repositories.json` by hand when the lease has ended. `/status purge` keeps it. Afk and handoff share the registry. At afk start it supplies coverage choices. Only a lease grants coverage.
 
 ## afk lease and log
 

@@ -10,7 +10,7 @@ One private machine lease covers 1 to 32 selected repository identities. The dig
 
 ## B. Registry
 
-`<data root>/afk.json` is version 1, mode 0600, owner-checked, single-link, no-follow and at most 64 KiB. Its `repositories` object holds up to 32 digest entries with `name`, absolute main `checkout` and `coordinator` (null or `host`, `session` and `updated`). Writers share the lease lock and publish atomically. Unsafe or invalid files are reported and preserved. The registry is local and independent of machine settings.
+`<data root>/repositories.json` is version 1, mode 0600, owner-checked, single-link, no-follow and at most 64 KiB. Its `repositories` object holds up to 32 digest entries with `name`, absolute main `checkout` and `coordinator` (null or `host`, `session` and `updated`). Writers share the lease lock and publish atomically. Unsafe or invalid files are reported and preserved. The registry is shared by afk and handoff and stays local, independent of machine settings.
 
 `afk.py repos list` reports checkout status and coordinator age. `--json` also exposes the session id to the start procedure. `add` and `remove` require no live lease. Remove a missing checkout by its recorded path or an unambiguous `--name`. It accepts lowercase UUIDs for each host and messageable `local_...` ids for Claude Code desktop. `coordinator` sets, replaces or clears one existing entry, and can update a covered repository during its lease. Worker mode refuses the commands. `/setup doctor` reports count, stale checkouts or unreadable state. `/status purge` keeps the registry.
 
