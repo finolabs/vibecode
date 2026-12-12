@@ -336,25 +336,39 @@ class LedgerTest(unittest.TestCase):
         plain = self.start_kind("review")
         result = self.run_ledger("finish", plain, "--outcome", "accepted", "--head", "b" * 40)
         self.assertIn("ledger: warning: review accepted without --review-url", result.stderr)
+        model_warning = ("ledger: warning: review accepted without --actual-model; merge_check.py will refuse "
+                         "a review marker that names a model")
+        self.assertEqual(result.stderr.splitlines().count(model_warning), 1)
         finish = self.records()[-1]
+        self.assertEqual(finish["evidence_model"], "unknown")
         self.assertEqual((finish["outcome"], finish["reviewed_head"]), ("accepted", "b" * 40))
         self.assertNotIn("review_posted", finish)
         self.assertNotIn("accept_unverified", finish)
         posted = self.start_kind("review")
         result = self.run_ledger("finish", posted, "--outcome", "accepted", "--head", "b" * 40,
                                  "--review-url", self.REVIEW_URL)
-        self.assertNotIn("warning", result.stderr)
+        self.assertEqual(result.stderr.splitlines().count(model_warning), 1)
         finish = self.records()[-1]
         self.assertIs(finish["review_posted"], True)
         self.assertNotIn("issuecomment", self.path.read_text())  # the URL itself is never stored
         # Round-3 review of PR 418: only each comment's number is kept, so each counted marker ties to this dispatch.
         self.assertEqual(finish["review_comments"], [345678])
         both = self.start_kind("review")
-        self.run_ledger("finish", both, "--outcome", "accepted", "--head", "b" * 40, "--review-url", self.REVIEW_URL,
-                        "--review-url", self.REVIEW_URL.replace("345678", "345679"))
+        result = self.run_ledger("finish", both, "--outcome", "accepted", "--head", "b" * 40,
+                                 "--actual-model", "gpt-6.2-sol", "--review-url", self.REVIEW_URL,
+                                 "--review-url", self.REVIEW_URL.replace("345678", "345679"))
+        self.assertNotIn("--actual-model", result.stderr)
         self.assertEqual(self.records()[-1]["review_comments"], [345678, 345679])
         [row] = json.loads(self.run_ledger("summary", "--json").stdout)
         self.assertEqual((row["kind"], row["accepted"], row["accepted_unverified"]), ("review", 1, 0))
+
+    def test_actual_model_warning_only_on_accepted_reviews(self):
+        for kind, outcome in (("review", "rejected"), ("implement", "accepted")):
+            with self.subTest(kind=kind, outcome=outcome):
+                dispatch = self.start_kind(kind)
+                args = ["--accept-unverified"] if outcome == "accepted" else []
+                result = self.run_ledger("finish", dispatch, "--outcome", outcome, "--reason", "Synthetic fixture", *args)
+                self.assertNotIn("--actual-model", result.stderr)
 
     def test_an_unverified_review_accept_still_records_its_posted_review(self):
         # 0.3.6 follow-up folded into 0.3.5: --accept-unverified once dropped --review-url on a review dispatch.

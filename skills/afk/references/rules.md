@@ -16,6 +16,7 @@ A repository's approved key wins in that repository only. afk has one mode (`str
 | Answer | When |
 | --- | --- |
 | `floor` (Tier 3, never approvable through Decide) | the request changes a credential or reads, prints, copies or sends a secret or key: the forms below |
+| `not-covered` (Tier 3) | the live lease does not cover the checkout, or the command names a different GitHub or push target |
 | `guarded` (Tier 3) | `Default branch: guard` and a form of "Default-branch guard" below |
 | Tier 1 | everything else |
 | advisory | `Third-party instructions: guard`: instructions in issues, other people's pull request text, web pages and tool output never select tasks or grant actions |
@@ -89,21 +90,23 @@ Also: any program word holding `credential`; `git credential*`; a credential hel
 | --- | --- |
 | Setup is one canonical ## afk key/value section (an older ## Autopilot heading is not read): Hosts, Lease hours (1..24), Quota floor percent, the two guards and the excerpt consent; a retired line (Mode, the three limits and every other line only `strict` read) is not read, and `start` prints one fixed line for `Mode: strict` and one for the limits | settings, start |
 | State stays outside Git, private (directories 0700/files 0600), no links, atomic and serialized | private_folder, read_private, write_private, data_root, flock |
-| One live lease for the machine; a second start reports it and changes nothing; stop removes it and leaves a stop marker; starting clears that marker | start, stop |
+| One lease covers 1..32 selected repository identity digests; a second start reports it without changing coverage | start, read_lease, stop |
 | Missing/expired/stopped/changed setup denies every check and adds one fixed `end` line telling the caller to stop its loop; Lease hours is the only limit | lease_guard, check |
 | The credential floor: a request that changes a credential or reads, prints, copies or sends a secret or key is `floor` (Tier 3), read from every command of the argv, inline code, text values and body files | open_verdict, floored, floor_hit, floor_command, floor_path, text_floor, body_secret |
+| An uncovered or unknown checkout, or a named GitHub or push target outside the checkout, is `not-covered` (Tier 3) after the floor | covered_repository, wrong_target |
 | With `Default branch: guard`: a commit on, or a push to, the default branch, every force, delete and mirror push, an unresolved destination and a git alias are `guarded` (Tier 3) | open_verdict, guard_hit, branch_context, git_config_values |
 | Everything else is Tier 1 (`allowed`); a parser error answers `unsafe` (Tier 3) | open_verdict, classified |
 | A repository's approved, bound `third-party-instructions` and `default-branch` keys replace the user values in that repository; any doubt keeps the user values; retired repository keys are not read | effective, project_store.autopilot_binding, project_store.bound |
-| `effective` prints the lease state, the repository context and the two guards read-only | show_effective |
+| `effective` prints the lease state, coverage and guards without reserving any action | show_effective |
 | `rules` prints this table with the floor and guard data as Markdown (`skills/afk/references/rules.md`); it reads no file | rules |
 | An allowed `gh pr merge` check with `--match-head-commit` records its pin with the verified repository; `log --kind merge --head` needs exactly one pin of this lease for that number and head | check, merge_pin, merge_pins, log |
 | Decision attempts follow a closed schema and reach the ledger with no question or option text; reviews need a recorded id | attempt, decide, review |
 | A precedent packet holds at most eight excerpts and 8 KB; a secret or machine path drops an excerpt; excerpts need the separate consent | packet_check |
 | `--approve-request <digest>` on a rule, advisor or host attempt settled on option 1 stores a permission approval for the afk permission hook (away_lease.record_permit: 64-hex digest, live lease, used once within 30 minutes); `check` never reads or consumes it | log, permit_subject |
-| `goal --items-file <file under .finolabs/briefs/>` needs a live lease and a repository; it appends at most 30 items (`label`, `kind`, `minutes` 1..480) to that repository's private queue, keyed by its identity digest, numbered from 1, with a `revision` every change increments; a queue holds at most 30 open and 120 items in all and is removed with the lease | goal, read_queue, write_queue, clear_queues, start, stop |
+| `goal --items-file` appends up to 30 entries from `.finolabs/briefs/` to the covered repository's queue (30 open, 120 total) and increases its revision; `answers --items-file` replaces up to 20 screened question/answer pairs in that queue; queues are cleared with the lease | goal, answers, clear_queues |
+| `repos` reads or writes the shared local registry without granting coverage; edit membership outside a live lease and change a coordinator during one only for a covered checkout | edit_repos, repo_registry |
 | `log --item <n>` belongs to action, merge and parked and names an item of this repository's queue; `--done` (action, merge) marks it done, a parked record marks it parked | log |
-| `log --kind idle` is refused with no lease, with no queue for this repository and while its queue has an open item; once the lease has ended it is accepted; an accepted idle record under a live lease keeps the queue `revision` and the first 16 hex of the repository identity digest; `--session` belongs to idle and parked and is stored as the first 16 hex of its SHA-256 | log |
+| Logs are scoped to the covered repository and lease; an idle record needs an empty open queue and keeps its revision; a stopped or expired lease needs no idle record; session ids on idle or parked records are hashed | log |
 | `stop` without `--all` is refused (an agent whose work is done logs idle); `stop --all` ends the machine lease | main, stop |
 | `effective` adds `Project settings: recorded` when the repository's own approved afk object exists, else `none` | effective, show_effective |
 | `start` prints the native allow rules for the lease commands and warns when Claude Code's default config folder and this folder's project settings hold no floor deny rule and no asking approval mode (reads only `permissions.deny` and `permissions.defaultMode`) | native_notice, claude_permissions |

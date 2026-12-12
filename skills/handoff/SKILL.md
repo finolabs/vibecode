@@ -1,8 +1,8 @@
 ---
 name: handoff
-description: Write a brief and dispatch one task under a hard time budget, restart stalled or timed-out runs, send findings for a fix, or save a handover to resume later. Use when asked to take over, continue from the other agent, or when Claude is out of quota. Agent choice is delegate.
+description: Give one task to an agent, wrap up or save to resume later, or take over from another coordinator. Write a brief and dispatch under a hard time budget, restart a stalled or timed-out run, send findings for a fix, or take over when the current host runs out of quota. Agent choice is delegate.
 user-invocable: true
-argument-hint: "[--agent claude|codex|antigravity|zcode] [--model <id>] [--worktree] <task> | takeover"
+argument-hint: "[--agent claude|codex|antigravity|zcode] [--model <id>] [--worktree] <task> | all | takeover [all]"
 ---
 
 # Handoff
@@ -16,7 +16,8 @@ The receiving agent starts with **zero context**: the brief is everything it kno
 - **Dispatch**: a task goes to another agent now, with or without a named agent (`delegate` picks the agent when none is named). Everything below applies.
 - **Resume**: the user is stopping or switching and asks to save the state, wrap up, continue later or hand over for later, to a new session or another agent. You write the handover and launch nothing; see "Resume".
 
-- **Take over**: on a takeover request or `/handoff takeover`, follow `tidy`’s `references/takeover.md`.
+- **Save all**: for `/handoff all` and its fixed coordinator messages, follow `tidy`'s `references/handoff-all.md`.
+- **Take over**: on `/handoff takeover` or `/handoff takeover all`, follow `tidy`'s `references/takeover.md`.
 
 When unsure whether the work starts now or later, ask in one line.
 
@@ -55,4 +56,4 @@ The completion notice brings you back. At the check deadline, judge liveness fro
 
 ## Resume
 
-Load `tidy` "Handover content" and follow its save-and-continue procedure. It is the one home for handover content, storage, read-back and continuation. Requires `tidy`; when it is missing, tell the user to add it (`npx skills add https://github.com/finolabs/vibecode/tree/<release tag> --skill tidy`, or install the whole plugin) and stop.
+Save the handover through `tidy` "Handover content" and write back any new decisions and lessons through `tidy` "Remember or recall". It is the one home for handover content, storage, read-back and continuation. Requires `tidy`; when it is missing, tell the user to add it (`npx skills add https://github.com/finolabs/vibecode/tree/<release tag> --skill tidy`, or install the whole plugin) and stop.

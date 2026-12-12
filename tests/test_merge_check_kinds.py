@@ -4,7 +4,7 @@ import json
 import unittest
 
 from tests.merge_check_fixture import (
-    OLD, ROUTED, WRITERS, comment, files, kinds_of, marker, mc, no_read, pr, regular, run_cli)
+    ADOPTED, OLD, ROUTED, WRITERS, comment, files, kinds_of, marker, mc, no_read, pr, regular, run_cli)
 
 
 class ReviewKindsTest(unittest.TestCase):
@@ -247,6 +247,31 @@ class ReviewKindsTest(unittest.TestCase):
         self.assertEqual(noted[1].splitlines()[-1], plain[1].splitlines()[-1])
         renamed = [{"filename": "docs/old.md", "previous_filename": "docs/diagrams/flow.html", "status": "renamed"}]
         self.assertIsNotNone(mc.diagram_note(renamed))
+
+    def test_one_pr_per_unit_note_preserves_merge_result(self):
+        note = "note  one unit takes one pull request"
+        current = {"number": 7, "isDraft": False, "baseRefName": "main", "state": "OPEN",
+                   "author": {"login": "owner"}}
+        same_base = dict(current, number=8)
+        unrelated = [current, dict(current, number=9, isDraft=True),
+                     dict(current, number=10, baseRefName="other"),
+                     dict(current, number=11, author={"login": "someone"}),
+                     dict(current, number=12, state="CLOSED")]
+        for comments, verdict, code in (([comment(marker("docs", "APPROVE"))], "MERGE OK", 0),
+                                        ([], "MERGE BLOCKED", 1)):
+            data = dict(pr(comments=comments, body=ROUTED), baseRefName="main")
+            baseline = run_cli(data, base_files={"CLAUDE.md": ADOPTED}, open_prs=unrelated)
+            self.assertEqual(baseline.returncode, code, baseline.stdout)
+            self.assertIn(verdict, baseline.stdout)
+            self.assertNotIn(note, baseline.stdout)
+            failed = run_cli(data, base_files={"CLAUDE.md": ADOPTED})
+            self.assertEqual((failed.returncode, failed.stdout), (code, baseline.stdout))
+            result = run_cli(data, base_files={"CLAUDE.md": ADOPTED},
+                             open_prs=[same_base, dict(same_base, number=13), *unrelated])
+            self.assertEqual(result.returncode, code, result.stdout)
+            note_lines = [line for line in result.stdout.splitlines() if line.startswith(note)]
+            self.assertEqual(len(note_lines), 1, result.stdout)
+            self.assertEqual(result.stdout.replace(note_lines[0] + "\n", ""), baseline.stdout)
 
     def test_cli_kinds_and_the_lane_alias(self):
         result = run_cli(pr(), "--kinds", files="CHANGELOG.md,docs/a.md")

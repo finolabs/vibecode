@@ -59,9 +59,8 @@ def load(name, path):
 
 class ChecksRunTest(unittest.TestCase):
     def setUp(self):
-        scratch = ROOT / '.finolabs/tmp'  # git-ignored; keeps test files inside the checkout
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temp = tempfile.TemporaryDirectory(dir=scratch)
+        # Keep synthetic Git config and hooks in the run's temporary area.
+        self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         base = Path(self.temp.name).resolve()
         self.home = account(self, base / 'home')
@@ -1127,9 +1126,8 @@ class UsageTest(unittest.TestCase):
     """checks.py usage: minutes from a run list the agent produced; no network call and no process."""
 
     def setUp(self):
-        scratch = ROOT / '.finolabs/tmp'
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temp = tempfile.TemporaryDirectory(dir=scratch)
+        # Keep synthetic Git config and hooks in the run's temporary area.
+        self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name).resolve()
 

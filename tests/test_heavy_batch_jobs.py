@@ -79,6 +79,121 @@ class ParallelBatchTest(HeavyRunBase):
         self.assertEqual(self.batch('par_one', 'par_two', options=('--jobs', '1'))[0], 0)
         self.assertEqual(self.launched, [])
 
+    def start_heavy_waiter(self):
+        first = self.folder / 'first'
+        waiting = self.folder / 'waiting'
+        ran = self.folder / 'heavy'
+        setup = ('import time; from pathlib import Path\n'
+                 'for _ in range(500):\n'
+                 '    if Path(%r).exists():\n'
+                 '        break\n'
+                 '    time.sleep(0.02)\n'
+                 'else:\n'
+                 '    raise SystemExit("the first module did not start")\n'
+                 'announce = h.announce_waiting\n'
+                 'def waiting(intent, until):\n'
+                 '    announce(intent, until)\n'
+                 '    Path(%r).touch()\n'
+                 'h.announce_waiting = waiting\n' % (str(first), str(waiting)))
+        return self.spawn('run', '--wait-seconds', '10', '--', sys.executable, '-c',
+                          'from pathlib import Path; Path(%r).touch()' % str(ran), wait_held=False, setup=setup)
+
+    def test_a_waiting_heavy_job_runs_before_the_next_light_module(self):
+        self.module('par_one', '(HERE / "first").touch(); self.assertTrue(wait("waiting"))')
+        self.module('par_two', 'self.assertTrue((HERE / "heavy").exists())')
+        waiter = self.start_heavy_waiter()
+        code, out, _ = self.batch('par_one', 'par_two', options=('--jobs', '1', '--wait-seconds', '10'))
+        self.assertEqual(waiter.wait(timeout=10), 0)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.names(), [('par_one', 'passed'), ('par_two', 'passed')])
+
+    def test_an_extra_worker_yields_and_hands_its_remaining_module_back(self):
+        self.module('par_first', 'self.assertTrue(wait("extra")); (HERE / "first").touch(); '
+                    'self.assertTrue(wait("waiting"))')
+        self.module('par_extra', '(HERE / "extra").touch(); self.assertTrue(wait("waiting"))')
+        for name in ('par_second', 'par_returned'):
+            self.module(name, 'self.assertTrue((HERE / "heavy").exists())')
+        waiter = self.start_heavy_waiter()
+        modules = ('par_first', 'par_extra', 'par_second', 'par_returned')
+        with mock.patch.object(heavy, 'supervise', wraps=heavy.supervise) as local:
+            code, out, _ = self.batch(*modules, options=('--jobs', '2', '--wait-seconds', '10'))
+        self.assertEqual(waiter.wait(timeout=10), 0)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(local.call_count, 3)  # the first worker ran its two modules and the returned one
+        self.assertEqual(self.names(), [(module, 'passed') for module in modules])
+
+    def blocked_readmission(self, interrupt, *, mark, options=(), initial_wait=lambda: None):
+        self.module('par_one', 'pass')
+        self.module('par_two', 'self.fail("started while a heavy job was waiting")')
+        intent = heavy.open_lock(heavy.INTENT_NAME)
+        attempts = []
+        supervise, take_slot = heavy.supervise, heavy.take_slot
+
+        def register(*args):
+            result = supervise(*args)
+            if mark:
+                self.assertTrue(heavy.mark_pending(intent))  # a waiter has written its mark but has yet to flock
+            else:
+                fcntl.flock(intent, fcntl.LOCK_SH | fcntl.LOCK_NB)  # the lock is enough if a mark could not be written
+            return result
+
+        def attempt(*args):
+            attempts.append(1)
+            if len(attempts) == 1:
+                initial_wait()
+                return take_slot(*args)
+            self.assertFalse(heavy.slot_held(1))
+            lock = heavy.open_lock()
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(lock)
+            result = take_slot(*args)
+            self.assertEqual(result, ('a heavy job is waiting for the lock', 'lock', None))
+            interrupt()
+            return result
+
+        try:
+            with mock.patch.object(heavy, 'supervise', register), mock.patch.object(heavy, 'take_slot', attempt):
+                code, out, _ = self.batch('par_one', 'par_two', options=('--jobs', '1', *options))
+        finally:
+            os.close(intent)
+        self.assertEqual(len(attempts), 2)
+        self.assertIn('=== par_two NOT RUN', out)
+        self.assertEqual(self.names(), [('par_one', 'passed'), ('par_two', 'not-run')])
+        self.assertFalse(heavy.slot_held(1))
+        return code, out
+
+    def test_the_wait_budget_can_end_after_releasing_a_light_slot(self):
+        monotonic, elapsed = time.monotonic, [0]
+
+        def advance(seconds):
+            elapsed[0] += seconds
+
+        with mock.patch.object(heavy.time, 'monotonic', lambda: monotonic() + elapsed[0]):
+            code, out = self.blocked_readmission(lambda: advance(3), mark=True, options=('--wait-seconds', '10'),
+                                                initial_wait=lambda: advance(8))
+        self.assertEqual(code, 1)
+        self.assertIn('stopped: the wait cap ended before the next module: a heavy job is waiting for the lock', out)
+
+    def test_the_batch_time_limit_applies_while_queued_again(self):
+        monotonic, elapsed = time.monotonic, [0]
+
+        def expire():
+            elapsed[0] = 20
+
+        with mock.patch.object(heavy.time, 'monotonic', lambda: monotonic() + elapsed[0]):
+            code, out = self.blocked_readmission(expire, mark=True, options=('--max-minutes', '0.25'))
+        self.assertEqual(code, 1)
+        self.assertIn('stopped: the batch reached its maximum run time', out)
+
+    def test_a_signal_while_queued_again_stops_the_batch(self):
+        previous = signal.getsignal(signal.SIGTERM)
+        code, out = self.blocked_readmission(lambda: signal.raise_signal(signal.SIGTERM), mark=False)
+        self.assertEqual(code, 128 + signal.SIGTERM)
+        self.assertIn('stopped: a signal stopped the batch', out)
+        self.assertEqual(signal.getsignal(signal.SIGTERM), previous)
+
     def test_jobs_never_exceed_the_light_slots(self):
         for index in range(5):
             self.module('par_%d' % index, 'pass')

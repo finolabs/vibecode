@@ -19,7 +19,7 @@ Loaded by the agent when coding work starts; you can also type it.
 - Before changing what a view shows, map the data to the existing model and renderer in five lines. Reuse the renderer. For a requested effect, ask what it should express before building.
 - Use the smallest workflow that handles the observed failures. Keep deterministic validation in code.
 - Before adopting an orchestration layer, compare it with the current simple route on the same observable outcome tied to an acceptance criterion. Defer it without a baseline and observed improvement (advisory, agent judgment).
-- A coordinator-opened task session loads this skill before deciding whether to keep or hand off the work.
-- Under Delegation mode `auto`, the router receipt adds one line that sends you to `delegate` "Keep or hand off" right after the depth, before you read code: context you build by reading is not a reason to keep.
+- Under Delegation mode `auto`, every coordinating session applies `delegate` "Keep or hand off" to each implementation task before any write (including shell writes) or creating its branch or worktree. The router receipt points there before code reads.
+- Before branching or opening a pull request, identify the unit (a spec phase or the workflow equivalent). Join its open integration branch or open one draft pull request for the unit.
 - A request that is only a review goes to `review-gate`.
 - In a Spec Kit repository, a `specify workflow run` drives the phases under the same rules: the depth gate still decides whether `tasks` runs (the direct path is taken by hand after `plan`), each review gate verdict is yours to give, planning phases can route to the `plan` role, and each agent a run starts is recorded and reviewed like a delegated run.

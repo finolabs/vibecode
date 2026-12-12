@@ -40,8 +40,8 @@ Two gaps caused it:
   out-of-range value uses the default. The artificial-load refusal stays first for both classes.
 - **Batch mode (owner, 2026-12-10):** measured, 61 test modules run as one wrapper call each took 7,698 s of wall
   time for 886 s of test time; the admission readings (load, memory pressure, the swap-out window) took most of the
-  rest. `run --batch` admits a module list once and runs each module as its own child under that one admission and
-  lock (part A, "Batch"). The limit of two modules per command applies to the plain form; the batch form runs one
+  rest. `run --batch` runs each module as its own child and normally reuses admission and the lock between modules
+  (part A, "Batch"). The limit of two modules per command applies to the plain form; the batch form runs one
   module per child, so it is the way to run a longer list.
 - **Enforcement (owner, 2026-11-08):** script and rules, plus the opt-in `PreToolUse` gate on Claude Code (part D). The
   gate is the fifth scoped exception in `CLAUDE.md`, recorded in the same pull request as this spec, and no gate code
@@ -175,9 +175,10 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   look-alike program is never run. The batch is classified as its modules would be one by one, in both the form
   `python3 -m unittest <module>` and the argv it launches, so a host rule for the wrapper's own interpreter applies:
   heavy when any of them is heavy, else light, and the unit test memory tier and RSS
-  ceiling apply when every one is the plain unit test form. It goes through the same entry checks and the same one
-  admission (wait, lock or light slot, second pause check), then runs the modules in order, one child each, holding
-  the lock or slot throughout. Before every module after the first it rechecks only the one-minute load (against the
+  ceiling apply when every one is the plain unit test form. It goes through the same entry checks and admission
+  (wait, lock or light slot, second pause check), then runs the modules in order, one child each. Heavy batches keep
+  the exclusive lock. Light workers keep their slot and shared lock between modules unless a heavy job is waiting
+  (part F). Before every module after the first under a continuous admission it rechecks the one-minute load (against the
   limit of its tier) and, where the memory gates exist, the pressure level (critical or unreadable waits; warning waits
   below the memory minimum), with no swap-out window; a failed recheck polls with the lock held up to the wait cap or
   the batch's end, whichever comes first (no reading or probe starts past that cap, each probe's timeout ends at it,
@@ -331,6 +332,7 @@ The owner asked to split tests so they run in parallel and to keep only tests th
 3. `--together a,b` keeps modules that share state or an order in one worker, in that order. Which modules depend on each other is the caller's judgment (advisory); a group that names a module outside the batch, or one twice, is refused.
 4. One receipt lists every module in the order given, with the worktree state read before the first worker starts and after the last one ends, so `merge_check.py` reads it as before. A worker that ends without its results fails the batch.
 5. A batch that still has to build a baseline runs serially; the next one finds it cached.
+6. Before each later module, including during the resource recheck, a light worker checks the heavy intent lock and pending marks. It yields its slot and shared lock after the preceding module's process group has ended. The first worker queues for ordinary light admission with the time left from its initial admission wait budget, minus any time spent rejoining the queue, and at most until the batch's `--max-minutes` limit. This admission reads load and memory again and checks for a pause. An extra worker returns its completed results so the first worker can run its remaining modules. A pause, signal, expired wait budget or maximum run time can leave modules `NOT RUN`; a receipt with such modules cannot pass.
 
 Limits: shares are dealt out in turn, not by duration, so one long module can outlast the rest. When the wrapper is killed with SIGKILL, an extra worker finishes its share under its own slot and its results are lost.
 
@@ -365,7 +367,8 @@ Limits: shares are dealt out in turn, not by duration, so one long module can ou
 15. `status` shows the light slots in use and a waiting heavy job; its heavy lines are unchanged.
 16. A command that exits 75 or 77 makes `run` exit 1 with the fixed reserved-code line; the wait cap still exits 75
     with `no test ran:` and a pause 77.
-17. `run --batch` admits once (one memory watch, one light slot for light modules) and runs each module as its own
+17. `run --batch` reuses its admission (one memory watch, one light slot per light worker) until a heavy waiter
+    makes a light worker yield, and runs each module as its own
     child; a failing module prints its bounded output and the next one runs; a module past its own cap is stopped and
     reported as `TIMEOUT`; a failed recheck waits with the lock held and, at the cap, ends the batch with `NOT RUN`
     lines and a free lock; a pause between modules stops it; a command that is not a module list exits 2. The gate

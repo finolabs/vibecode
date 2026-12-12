@@ -131,7 +131,7 @@ In worker mode these refuse with one fixed message, `coordinator-only; report to
 - `route_pick.py`, `review_route.py`, `merge_check.py`, `auto_merge.py`;
 - `quota_probe.py read`;
 - `context_snapshot.py probe`;
-- `handover_state.py write`;
+- `handover_state.py write`, `take` and `survey`;
 - `afk.py`.
 
 One helper beside `worker_mode()` in every `run_env.py` copy, `refuse_in_worker_mode()`, prints the message and exits; each script calls it once at its command-line entry (`main()` or the subcommand it refuses), never at import time, so a module another script imports keeps working. `ledger.py`'s other subcommands (`open`, `summary` and the rest), `quota_probe.py status`, `context_snapshot.py record` and `handover_state.py read` keep working in worker mode. `review-gate` and `tidy` gain a `run_env.py` copy, identical to the others and in the same CI copy group.

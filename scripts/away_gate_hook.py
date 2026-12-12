@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Claude Code PreToolUse question gate for the away mandate; every failure allows silently with exit 0.
 
-It denies only the AskUserQuestion tool, only while a valid, unexpired away lease exists, with one fixed
+It denies only AskUserQuestion, only while a live lease covers the working repository, with one fixed
 message. It never reads the question, and it appends one ledger line holding the time and the lease's start.
 """
 
@@ -30,7 +30,7 @@ def main():
         if len(raw) == 64 * 1024:
             return 0
         event = json.loads(raw)
-        # Only the tool name is read; the question itself is never inspected.
+        # Only the tool name and working folder are read; the question itself is never inspected.
         if not isinstance(event, dict) or event.get("tool_name") != "AskUserQuestion":
             return 0
 
@@ -39,7 +39,7 @@ def main():
         import away_lease
 
         current = time.time()
-        lease = away_lease.live_lease(current)
+        lease = away_lease.covered_lease(event.get('cwd'), current)
         if lease is None:
             return 0
         away_lease.append_ledger({"event": "question_denied",

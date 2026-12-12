@@ -831,7 +831,7 @@ else:
         self.assertTrue((fm.state_dir() / "markers" / (run + ".relay")).is_file())  # named by the posting run
         self.body = post.create_run_folder()
         options = ("--relay-reviewer", "antigravity", "--relayed-by", "codex", "--relay-authority", "lease-security")
-        with mock.patch.object(post.away_lease, "live_lease", return_value={"id": "0" * 32}):
+        with mock.patch.object(post.away_lease, "covered_lease", return_value={"id": "0" * 32}):
             self.assertEqual(self.relay("security", options=options)[0], 0)
         self.assertEqual(sorted(self.relay_receipts(), key=lambda r: r["kind"]), [
             dict(reviewer="codex", kind="code", by="claude", authority="standing-code"),
@@ -868,7 +868,7 @@ else:
         import fnl_metrics as fm
         fm.write_consent(30)
         options = ("--relay-reviewer", "antigravity", "--relayed-by", "codex", "--relay-authority", "lease-security")
-        with mock.patch.object(post.away_lease, "live_lease", return_value=None):
+        with mock.patch.object(post.away_lease, "covered_lease", return_value=None):
             self.assertEqual(self.relay("security", options=options)[0], 2)
         self.assertEqual(self.calls(), [])
         self.assertEqual(self.relay_receipts(), [])

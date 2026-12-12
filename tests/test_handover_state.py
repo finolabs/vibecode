@@ -3,6 +3,7 @@ import contextlib
 import hashlib
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import stat
@@ -46,7 +47,7 @@ def setup_store(test):
     return home / ".finolabs/vibecode"
 
 
-class HandoverStateTest(unittest.TestCase):
+class HandoverFixture(unittest.TestCase):
     def setUp(self):
         self.root = setup_store(self)
         self.folder = self.root / "state/handover"
@@ -92,6 +93,193 @@ class HandoverStateTest(unittest.TestCase):
                             "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "Test", "GIT_COMMITTER_NAME": "Test",
                             "GIT_AUTHOR_EMAIL": "test@example.com", "GIT_COMMITTER_EMAIL": "test@example.com"})
 
+
+class HandoverRepositoriesTest(HandoverFixture):
+    FIRST = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    SECOND = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    RUN = "d20261212-120000-abcd"
+    FINISHED = "d20261212-120001-abcd"
+
+    def register(self, action, repo, session=FIRST, host="claude", raw=b"Private next action\n"):
+        return self.cli(action, "--repo", repo, "--session", session, "--host", host, raw=raw)
+
+    def survey(self):
+        code, output, error = self.cli("survey", "--json")
+        self.assertEqual((code, error), (0, ""))
+        self.assertNotIn("Private next action", output)
+        return json.loads(output)
+
+    def test_desktop_save_and_take_keep_the_holder_id_and_reachable_coordinator(self):
+        repo = self.repository()
+        key = hs.repository_key(repo)
+        from repo_registry import snapshot
+
+        desktop = "local_" + self.SECOND
+        env = {"CLAUDE_CODE_SESSION_ID": self.FIRST, "CLAUDE_CODE_HOST_SESSION_ID": desktop}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(self.register("write", repo), (0, "", ""))
+            self.assertEqual(snapshot()[key]["coordinator"]["session"], desktop)
+            self.assertEqual(self.register("take", repo), (0, "", ""))
+            self.assertEqual(self.register("write", repo), (0, "", ""))
+        recorded = snapshot()[key]["coordinator"]
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(self.register("write", repo), (0, "", ""))
+            self.assertEqual(self.cli("holder", "--repo", repo, "--session", self.FIRST)[1], "mine\n")
+            self.assertIn("Private next action", self.cli("read", "--session", self.FIRST)[1])
+            coord = snapshot()[key]["coordinator"]
+            self.assertEqual(coord, recorded)
+            self.assertEqual(set(coord), {"host", "install", "session", "updated"})
+            self.assertEqual((coord["install"], coord["session"]), ("claude", desktop))
+            row, = self.survey()
+            self.assertEqual(row["coordinator"], {"host": "claude-code", "install": "claude"})
+            self.assertEqual(row["holder"]["session"], hs.session_digest(self.FIRST))
+            self.assertIn("coordinator claude-code (claude)", self.cli("survey")[1])
+            self.assertIn("host=claude", self.register("take", repo, self.SECOND)[1])
+            self.assertEqual(snapshot()[key]["coordinator"]["session"], self.SECOND)
+            self.assertEqual(self.cli("holder", "--repo", repo, "--session", self.SECOND)[1], "mine\n")
+
+    def test_desktop_session_variables_must_match_and_be_valid(self):
+        from repo_registry import snapshot
+
+        values = ((self.SECOND, "local_" + self.SECOND),
+                  (self.FIRST, "local_A123456789012345"),
+                  ("bad", "local_" + self.SECOND))
+        for index, (cli, desktop) in enumerate(values):
+            repo = self.repository(f"example-{index}")
+            with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": cli,
+                                              "CLAUDE_CODE_HOST_SESSION_ID": desktop}, clear=True):
+                self.assertEqual(self.register("write", repo), (0, "", ""))
+            self.assertEqual(snapshot()[hs.repository_key(repo)]["coordinator"]["session"], self.FIRST)
+
+    def test_take_resolves_the_named_install_or_records_unknown(self):
+        from repo_registry import snapshot
+
+        repo = self.repository()
+        key = hs.repository_key(repo)
+        home = self.root.parents[1]
+        default, alt = home / ".codex", home / "codex-alt"
+        default.mkdir()
+        alt.mkdir()
+        config = self.root / "host.md"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text("## Quota probe\n- Quota probe: on\n- Date: 2026-11-01\n"
+                          f"- Agents: codex\n- Codex home: default: {default}\n- Codex home: alt: {alt}\n")
+        config.chmod(0o600)
+        for folder, install in ((alt, "codexalt"), (home / "unlisted", None)):
+            with mock.patch.dict(os.environ, {"CODEX_HOME": str(folder)}, clear=True):
+                self.assertEqual(self.register("take", repo, host="codex")[0], 0)
+            self.assertEqual(snapshot()[key]["coordinator"]["install"], install)
+        self.assertNotIn(str(alt), (self.root / "repositories.json").read_text())
+
+    def test_register_write_take_and_displaced_save_share_main_checkout(self):
+        from away_lease import covered_repository, live_lease
+
+        repo = self.repository()
+        worktree = str(Path(repo).with_name("sample-linked"))
+        self.git(repo, "worktree", "add", "-q", "--detach", worktree)
+        self.assertEqual(self.register("write", worktree), (0, "", ""))
+        from repo_registry import snapshot
+        key = hs.repository_key(repo)
+        entry = snapshot()[key]
+        self.assertEqual((entry["checkout"], entry["coordinator"]["session"], entry["coordinator"]["host"]),
+                         (repo, self.FIRST, "claude-code"))
+        self.assertEqual((self.root / "repositories.json").stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.register("take", repo, self.SECOND, "codex"), (0, "", ""))
+        self.assertIn("session's handover only", self.register("write", worktree)[1])
+        self.assertEqual(set(snapshot()), {key})
+        self.assertEqual(snapshot()[key]["coordinator"]["session"], self.SECOND)
+        self.assertIsNone(live_lease(time.time()))
+        self.assertIsNone(covered_repository({"repositories": ["0" * 64]}, repo))
+
+    def test_registry_failure_does_not_fail_save_or_take(self):
+        repo = self.repository()
+        registry = self.root / "repositories.json"
+        registry.parent.mkdir(parents=True, exist_ok=True)
+        registry.write_bytes(b"unsafe registry")
+        registry.chmod(0o600)
+        self.assertEqual(self.register("write", repo), (0, "", ""))
+        self.assertIn("Private next action", self.cli("latest", "--repo", repo)[1])
+        self.assertEqual(self.register("take", repo, self.SECOND, "codex"), (0, "", ""))
+        self.assertEqual(self.cli("holder", "--repo", repo, "--session", self.SECOND)[1], "mine\n")
+        self.assertEqual(registry.read_bytes(), b"unsafe registry")
+        self.assertNotEqual(self.cli("survey", "--json")[0], 0)
+
+    def test_survey_fresh_stale_missing_other_holder_and_broken_checkout(self):
+        fresh, stale, missing, broken = map(self.repository, ("fresh", "stale", "missing", "broken"))
+        unregistered = self.repository("ignored")
+        for repo in (fresh, stale):
+            self.assertEqual(self.register("write", repo), (0, "", ""))
+        for repo in (missing, broken):
+            self.assertEqual(self.register("take", repo, self.SECOND, "codex"), (0, "", ""))
+        key = hs.repository_key(stale)
+        saved, = self.folder.glob(f"*-{key}-*.md")
+        old = time.time() - 8 * 86400
+        os.utime(saved, (old, old))
+        self.git(stale, "commit", "-q", "--allow-empty", "-m", "Later")
+        self.git(stale, "update-ref", "refs/remotes/origin/main", "HEAD^")
+        linked = str(Path(stale).with_name("stale-linked"))
+        self.git(stale, "worktree", "add", "-q", "--detach", linked)
+        (Path(linked) / "dirty.txt").touch()
+        Path(broken, ".git").rename(Path(broken, "broken-git"))
+        records = [
+            dict(event="start", id=run, project="stale", checkout_id=hs.session_digest(linked),
+                 ts=hs.utc(old + 60), task="Private ledger task", kind="implement", grade=1,
+                 agent="codex", model="test", reason="test")
+            for run in (self.RUN, self.FINISHED)
+        ]
+        records.append(dict(event="finish", id=self.FINISHED, ts=hs.utc(old + 120),
+                            outcome="accepted", rework_rounds=0))
+        journal = self.root / "ledger.jsonl"
+        journal.write_text("".join(json.dumps(record) + "\n" for record in records))
+        before = {path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}
+        rows = self.survey()
+        self.assertEqual({row["checkout"] for row in rows}, {fresh, stale, missing, broken})
+        by_name = {row["name"]: row for row in rows}
+        self.assertTrue(by_name["fresh"]["handover"]["available"])
+        self.assertEqual(by_name["fresh"]["commits_after_handover"], 0)
+        self.assertFalse(by_name["stale"]["handover"]["available"])
+        self.assertGreaterEqual(by_name["stale"]["handover"]["age_seconds"], 8 * 86400)
+        self.assertEqual(by_name["stale"]["commits_after_handover"], 2)
+        self.assertEqual(by_name["stale"]["ledger_records_after_handover"], 3)
+        self.assertEqual(by_name["stale"]["open_runs"], [self.RUN])
+        self.assertEqual(by_name["stale"]["worktrees"], {"total": 2, "dirty": 1, "unpushed": 2, "unknown": 0})
+        self.assertIsNone(by_name["missing"]["handover"])
+        self.assertEqual(by_name["missing"]["holder"]["host"], "codex")
+        self.assertEqual(by_name["missing"]["holder"]["session"], hs.session_digest(self.SECOND))
+        self.assertEqual(by_name["broken"]["checkout_state"], "identity mismatch")
+        self.assertIsNone(by_name["broken"]["worktrees"])
+        code, output, error = self.cli("survey")
+        self.assertEqual((code, error), (0, ""))
+        self.assertEqual(len(output.splitlines()), 4)
+        for private in (linked, unregistered, "Private next action", "Private ledger task", self.SECOND):
+            self.assertNotIn(private, output + json.dumps(rows))
+        self.assertEqual({path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}, before)
+
+    def test_survey_bounds_and_configured_helpers_are_local_to_each_row(self):
+        bounded = self.repository("bounded")
+        healthy = self.repository("healthy")
+        filtered = self.repository("filtered")
+        for repo in (bounded, healthy, filtered):
+            self.assertEqual(self.register("take", repo), (0, "", ""))
+        self.git(bounded, "worktree", "add", "-q", "--detach", str(Path(bounded).with_name("linked")))
+        self.git(filtered, "config", "filter.example.clean", "exit 99")
+        self.git(healthy, "config", "core.fsmonitor", "exit 99")
+        with mock.patch("handover_survey.MAX_WORKTREES", 1):
+            rows = {row["name"]: row for row in self.survey()}
+        self.assertIsNone(rows["bounded"]["worktrees"])
+        self.assertEqual(rows["healthy"]["worktrees"]["unknown"], 0)
+        self.assertIsNone(rows["filtered"]["worktrees"]["dirty"])
+        self.assertEqual(rows["filtered"]["worktrees"]["unknown"], 1)
+
+    def test_worker_cannot_survey(self):
+        with mock.patch.dict(os.environ, {"FNL_RUN_ROLE": "worker", "FNL_DISPATCH_ID": self.RUN}):
+            with self.assertRaises(SystemExit) as caught:
+                self.cli("survey", "--json")
+        self.assertEqual(caught.exception.code, 125)
+        self.assertFalse(self.folder.exists())
+
+
+class HandoverStateTest(HandoverFixture):
     def test_takeover_across_hosts_and_worktrees_preserves_new_hosts_state(self):
         repo = self.repository()
         worktree = str(Path(repo).with_name("sample-worktree"))

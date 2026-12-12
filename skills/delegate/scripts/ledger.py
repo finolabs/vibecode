@@ -17,6 +17,8 @@ import math
 import os
 import re
 import secrets
+import shutil
+import stat
 import statistics
 import subprocess
 import sys
@@ -814,6 +816,9 @@ def finish_locked(args, status, thread=None):
         **({"quota_finish": snapshot} if snapshot is not None else {}),
         **evidence,
     })
+    if args.actual_model is None and (args.review_url is not None or (kind == "review" and args.outcome == "accepted")):
+        print("ledger: warning: review accepted without --actual-model; merge_check.py will refuse "
+              "a review marker that names a model", file=sys.stderr)
 
 
 def finish_evidence(start, actual):
@@ -2011,11 +2016,14 @@ def claim_name(moved):
     return CLAIM + hashlib.sha256(os.fsencode(moved)).hexdigest()
 
 
-def write_claim(moved, instance):
+def write_claim(moved, instance, archive_name=None):
     with dr.data_folder("state", create=True, private=True) as state:
         fd = os.open(claim_name(moved), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600, dir_fd=state)
         try:
-            os.write(fd, instance.encode("ascii"))
+            payload = instance.encode("ascii")
+            if archive_name is not None:
+                payload += b"\n" + os.fsencode(archive_name)
+            os.write(fd, payload)
         finally:
             os.close(fd)
 
@@ -2028,21 +2036,25 @@ def drop_claim(moved):
         pass
 
 
-def has_claim(moved):
-    """The instance this cleanup's claim record names when it is the worktree now at `moved` (same new path and
-    same instance), else None. Callers keep this value: a later read could see a worktree swapped in meanwhile."""
-    instance = checkout_instance(moved)
-    if instance is None:
-        return None
+def read_claim(moved):
+    """The claimed instance and original folder name. Older claims only record the instance."""
     with dr.data_folder("state", create=True, private=True) as state:
         try:
             fd = os.open(claim_name(moved), os.O_RDONLY | os.O_NOFOLLOW, dir_fd=state)
         except FileNotFoundError:
-            return None
+            return None, None
         try:
-            return instance if os.read(fd, 128).decode("ascii", "replace") == instance else None
+            raw, _, name = os.read(fd, 512).partition(b"\n")
+            return raw.decode("ascii", "replace"), os.fsdecode(name) or None
         finally:
             os.close(fd)
+
+
+def has_claim(moved):
+    """The claimed instance when it still occupies this path."""
+    instance = checkout_instance(moved)
+    claimed, _ = read_claim(moved) if instance else (None, None)
+    return instance if instance == claimed else None
 
 
 @contextmanager
@@ -2067,13 +2079,50 @@ def cleaner_lock(wait):
             os.close(fd)
 
 
+def on_remote_base(sweep, path, head, ref):
+    """Require an exact remote-tracking ref and check ancestry using the repository's commits."""
+    base = sweep.git_out(path, "show-ref", "--verify", "--hash", ref) if ref else None
+    return bool(base and sweep.git(path, "--no-replace-objects", "merge-base", "--is-ancestor",
+                                   head, base).returncode == 0)
+
+
+def merge_status(sweep, path, head, bases, forge):
+    for ref in bases:
+        if on_remote_base(sweep, path, head, ref):
+            return "yes", ref
+    if not forge:
+        return "unknown", None
+    import project_store
+    _, ident = project_store.identity(path)
+    target = project_store.origin_target(ident)
+    if not target:
+        return "unknown", None
+    repo = target.removeprefix("github.com/")
+    try:
+        result = sweep.run_gh(
+            ["api", "--hostname", "github.com", f"repos/{repo}/commits/{head}/pulls", "--paginate", "--jq",
+             ".[] | select(.merged_at != null) | [.head.sha, .base.ref, .base.repo.full_name] | @json"], path)
+        if result.returncode:
+            return "unknown", None
+        for line in result.stdout.splitlines():
+            oid, branch, owner_repo = json.loads(line)
+            if (oid == head and isinstance(owner_repo, str) and owner_repo.casefold() == repo
+                    and isinstance(branch, str) and branch):
+                ref = f"refs/remotes/origin/{branch}"
+                if on_remote_base(sweep, path, head, ref):
+                    return "yes", ref
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+        return "unknown", None
+    return "no", None
+
+
 def inspect(sweep, entry, default, forge):
     """The sweep's facts for one worktree, read from the worktree now; the disk size is left for later."""
     path = entry["path"]
     head = sweep.git_out(path, "rev-parse", "--verify", "HEAD^{commit}")
     ref = sweep.git_out(path, "symbolic-ref", "--quiet", "HEAD") or ""
     info = {"path": path, "branch": ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else "",
-            "head": head, "locked": "locked" in entry, "forge_head": False, "size": (0, True),
+            "head": head, "locked": "locked" in entry, "size": (0, True),
             "missing": "prunable" in entry or not os.path.isdir(path), "state": "unknown",
             "unpushed": (None, False), "merged": "unknown"}
     if info["missing"] or not head:
@@ -2082,11 +2131,16 @@ def inspect(sweep, entry, default, forge):
     if info["state"] != "clean":
         return info
     info["unpushed"] = sweep.unpushed(path)
-    info["merged"], proof = sweep.merged(path, head, info["branch"], default, forge)
-    count, upstream = info["unpushed"]
-    if proof == "forge" and not upstream and count:
-        info["unpushed"], info["forge_head"] = (0, False), True  # as the sweep's describe()
+    bases = default if isinstance(default, tuple) else (default,)
+    info["merged"], info["merge_ref"] = merge_status(sweep, path, head, bases, forge)
     return info
+
+
+def keep_reason(sweep, info, place, cwd):
+    # The read-only sweep's manual commands require a branch to delete. Here a
+    # detached review checkout goes through the same checks, with no branch deletion.
+    return sweep.reason_not_candidate(
+        info if info["branch"] else {**info, "branch": "(detached)"}, place, cwd)
 
 
 @contextmanager
@@ -2103,22 +2157,20 @@ def place_now(sweep, path, main_checkout):
     return sweep.nesting(path, main_checkout, [entry["path"] for entry in entries[1:]])
 
 
-def unchanged(sweep, info, path, default, main_checkout, cwd):
+def unchanged(sweep, info, path, main_checkout, cwd):
     """None when the worktree at `path` still has the head, branch and state that proved it a candidate, and no
     worktree registered since lies inside it or around it."""
     place = place_now(sweep, path, main_checkout)
     if place:
         return place
-    fresh = inspect(sweep, {"path": path, **({"locked": ""} if info["locked"] else {})}, default, forge=False)
+    fresh = inspect(sweep, {"path": path, **({"locked": ""} if info["locked"] else {})},
+                    info.get("merge_ref"), forge=False)
     if fresh["head"] != info["head"] or fresh["branch"] != info["branch"]:
         return "its HEAD moved"
-    fresh["merged"], fresh["forge_head"] = info["merged"], info["forge_head"]
-    if info["forge_head"]:
-        fresh["unpushed"] = (0, False)  # the forge proved this very head merged
-    return sweep.reason_not_candidate(fresh, place, cwd)
+    return keep_reason(sweep, fresh, place, cwd)
 
 
-def claim(sweep, info, default, place, cwd, main_checkout):
+def claim(sweep, info, cwd, main_checkout):
     """(None, moved path) when the worktree was claimed, else (the reason it stays, None).
 
     Under the ledger finish lock and afk's state lock: the lease and the open dispatches are read again, the
@@ -2128,7 +2180,7 @@ def claim(sweep, info, default, place, cwd, main_checkout):
     from record import checkout_identity
     path = info["path"]
     resumed = retiring_name(path)
-    reason = unchanged(sweep, info, path, default, main_checkout, cwd)  # the slow reads, before any lock
+    reason = unchanged(sweep, info, path, main_checkout, cwd)  # the slow reads, before any lock
     if reason:
         return reason, None
     with finish_lock():
@@ -2143,14 +2195,19 @@ def claim(sweep, info, default, place, cwd, main_checkout):
                 if claimed is None:
                     return "no claim of this cleanup names it", None
                 info["instance"] = claimed  # the instance the claim names, never a fresh read
+                recorded, name = read_claim(path)
+                info["archive_name"] = name if recorded == claimed else None
                 return None, path  # renamed by an earlier run that stopped before removing it
             if sweep.git_out(path, "rev-parse", "--verify", "HEAD^{commit}") != info["head"]:
                 return "its HEAD moved", None
             instance = checkout_instance(path)  # ownership read again under the lock
-            if instance is None or instance not in finished_instances().get(checkout_identity(path), ()):
+            if instance is None or instance != info.get("instance", instance):
+                return "it is not the worktree inspected for removal", None
+            if not info.get("named") and instance not in finished_instances().get(checkout_identity(path), ()):
                 return "it is not the worktree a finished dispatch named", None
             target = os.path.join(os.path.dirname(path), RETIRING + secrets.token_hex(6))
-            write_claim(target, instance)
+            info["archive_name"] = os.path.basename(path)
+            write_claim(target, instance, info["archive_name"])
             try:
                 moved = sweep.git(main_checkout, "worktree", "move", "--", path, target).returncode == 0
             except Exception:
@@ -2200,59 +2257,187 @@ def undo_move(sweep, main_checkout, original, target, instance):
         return False
 
 
-def clean_worktrees(checkout=".", forge=True, deadline=CLEAN_DEADLINE):
-    """Remove the linked worktrees of finished dispatches whose branch merged; return (lines, failed).
+@contextmanager
+def result_folder(parent, parts, *, create=False, private=None):
+    fd = os.dup(parent)
+    try:
+        for part in parts:
+            if part in {"", ".", ".."} or "/" in part:
+                raise ValueError("unsafe result folder")
+            if create:
+                try:
+                    os.mkdir(part, 0o700, dir_fd=fd)
+                    os.fsync(fd)
+                except FileExistsError:
+                    pass
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = child
+            if private is not None:
+                info = os.fstat(fd)
+                forbidden = 0o077 if private else 0o022
+                if info.st_uid != os.getuid() or info.st_mode & forbidden:
+                    raise ValueError("unsafe retirement folder")
+        yield fd
+    finally:
+        os.close(fd)
 
-    A worktree is examined only when its identity (`record.checkout_identity`, the digest `start` stored) is the
-    checkout_id of no open dispatch and of a finished one that started after git registered this worktree (so a
-    worktree cut later at the same path is not taken for it), or when this cleanup's own claim record names it
-    after an earlier run renamed it and stopped. Cheap facts come first: worktrees whose merge local ancestry proves are taken before those that
-    need the forge, and those are shuffled, so repeated runs get past a slow one. A candidate is claimed and
-    renamed (`claim`), checked again in its new place, then removed with `git worktree remove` (never forced)
-    and `git branch -d`. Nothing is claimed under a live away lease. Stores only one claim record per renamed worktree, a digest
-    of its new path in the private state folder, deleted when that worktree is removed or put back."""
+
+def result_version(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def copy_result(source, dest, name, dry_run):
+    """Publish a complete private copy exclusively. A retry can reuse an identical copy."""
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+    with os.fdopen(os.open(name, flags, dir_fd=source), "rb") as data:
+        before = os.fstat(data.fileno())
+        if not stat.S_ISREG(before.st_mode):
+            raise ValueError("result changed during retirement")
+        try:
+            existing = os.open(name, flags, dir_fd=dest)
+        except FileNotFoundError:
+            existing = None
+        if existing is not None:
+            with os.fdopen(existing, "rb") as saved:
+                info = os.fstat(saved.fileno())
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+                        or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size != before.st_size):
+                    raise ValueError("result already exists")
+                for chunk in iter(lambda: data.read(65536), b""):
+                    if chunk != saved.read(len(chunk)):
+                        raise ValueError("result already exists")
+        elif not dry_run:
+            temp = ".fnl-copy-" + secrets.token_hex(12)
+            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dest)
+            try:
+                with os.fdopen(fd, "wb") as saved:
+                    shutil.copyfileobj(data, saved)
+                    saved.flush()
+                    os.fsync(saved.fileno())
+                if result_version(os.fstat(data.fileno())) != result_version(before):
+                    raise ValueError("result changed during retirement")
+                os.link(temp, name, src_dir_fd=dest, dst_dir_fd=dest, follow_symlinks=False)
+            finally:
+                os.unlink(temp, dir_fd=dest)
+            os.fsync(dest)
+        if result_version(os.fstat(data.fileno())) != result_version(before):
+            raise ValueError("result changed during retirement")
+
+
+def preserve_results(sweep, path, main_checkout, archive_name, *, dry_run=False):
+    """Save only Git-ignored regular files in the two result folders, without following links."""
+    from git_metadata import opened
+    excludes = sweep.excludes_file()
+    settings = (f"core.excludesFile={excludes}",) if excludes else ()
+    result = sweep.git(path, "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--",
+                       ".finolabs/", "evals/results/", config=settings)
+    if result.returncode != 0:
+        raise ValueError("ignored results are unreadable")
+    files = result.stdout.split("\0")[:-1]
+    if not files:
+        return False
+    with opened(path, directory=True) as src, opened(main_checkout, directory=True) as main:
+        for file in files:
+            *parts, name = file.split("/")
+            with result_folder(src, parts) as source:
+                if not stat.S_ISREG(os.stat(name, dir_fd=source, follow_symlinks=False).st_mode):
+                    continue
+                # A pre-upgrade claim cannot tell us where to archive these results.
+                if not archive_name:
+                    raise ValueError("original worktree name is unavailable")
+                try:
+                    with result_folder(main, [".finolabs"], create=not dry_run, private=False) as storage, \
+                            result_folder(storage, ["retired", archive_name, *parts],
+                                          create=not dry_run, private=True) as dest:
+                        copy_result(source, dest, name, dry_run)
+                except FileNotFoundError:
+                    if not dry_run:
+                        raise
+    return True
+
+
+def clean_worktrees(checkout=".", forge=True, deadline=CLEAN_DEADLINE, *, worktrees=(), dry_run=False):
+    """Retire merged linked worktrees named by finished dispatches or explicitly selected.
+
+    Local ancestry is checked first. The forge lookup can prove a merge into another remote base.
+    The removal path claims the instance, preserves ignored results, then rechecks it before asking
+    Git to remove it. A dry run follows the read path without taking a claim or writing results."""
     if cleanup_mode() == "off":
         return [], False
-    if lease_live():
+    away = lease_live()
+    if away and not dry_run:
         return ["ledger: worktree cleanup skipped under an away lease; the afk merge gate removes them"], False
     lines, failed, removed = [], False, 0
     try:
         import random
         import worktree_sweep as sweep
         from record import checkout_identity
-        _, running = open_checkouts()
-        finished = finished_instances()
+        from project_store import read_settings, RELEASE_BASE
         entries = sweep.worktrees(checkout)
         main_checkout = entries[0]["path"]
-        default = sweep.default_ref(main_checkout)
+        if away:
+            return ([f"ledger: kept worktree {ascii(entry['path'])[1:-1]} (away lease is live)"
+                     for entry in entries[1:]] +
+                    [f"ledger: worktree cleanup: 0 would remove, {len(entries) - 1} kept"], False)
+        _, running = open_checkouts()
+        finished = finished_instances()
+        default = sweep.default_ref(main_checkout), read_settings(main_checkout).get(RELEASE_BASE)
         linked = [entry["path"] for entry in entries[1:]]
         cwd = sweep.spellings(os.getcwd())
     except Exception as error:
         return ["ledger: worktree cleanup failed: " + type(error).__name__], True
     end = time.monotonic() + deadline
+    named = set()
+    registered = {os.path.realpath(path): path for path in linked}
+    for path in worktrees:
+        match = registered.get(os.path.realpath(path))
+        if match is None:
+            shown = path.encode("unicode_escape").decode("ascii")
+            lines.append(f"ledger: kept worktree {shown} (not a linked worktree of this repository)")
+            failed = True
+        else:
+            named.add(match)
+
     local, forge_needed = [], []
     for entry in entries[1:]:
-        shown = entry["path"].encode("unicode_escape").decode("ascii")
+        path = entry["path"]
+        shown = path.encode("unicode_escape").decode("ascii")
         try:
-            if not os.path.isdir(entry["path"]):
-                continue
-            if retiring_name(entry["path"]):
-                if not has_claim(entry["path"]):
-                    continue  # a folder name alone authorizes nothing
+            reason = None
+            instance = None
+            if not os.path.isdir(path):
+                reason = "its folder is missing"
             else:
-                identity = checkout_identity(entry["path"])
-                if identity in running or checkout_instance(entry["path"]) not in finished.get(identity, ()):
-                    continue  # a worktree cut later at a finished dispatch's path has another instance
+                identity = checkout_identity(path)
+                if identity in running:
+                    reason = "open dispatch"
+                elif retiring_name(path):
+                    instance = has_claim(path)
+                    if not instance:
+                        reason = "no claim of this cleanup names it"
+                else:
+                    instance = checkout_instance(path)
+                    if path not in named and instance not in finished.get(identity, ()):
+                        reason = "no finished dispatch names this worktree instance"
+                if reason is None:
+                    common = sweep.git_out(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+                    if not common or os.path.realpath(common) != os.path.realpath(os.path.join(main_checkout, ".git")):
+                        reason = "not a linked worktree of this repository"
+            if reason:
+                if dry_run or path in named or reason == "open dispatch":
+                    lines.append(f"ledger: kept worktree {shown} ({reason})")
+                continue
             info = inspect(sweep, entry, default, forge=False)
+            info.update(instance=instance, named=path in named)
             place = sweep.nesting(info["path"], main_checkout, linked)
-            reason = sweep.reason_not_candidate(info, place, cwd)
-            pruned = reason and reason.startswith("unpushed=") and not info["unpushed"][1]
-            if forge and (reason == "merged=unknown" or pruned):  # a pruned squash merge: only the forge knows
-                forge_needed.append((entry, shown, place))
+            reason = keep_reason(sweep, info, place, cwd)
+            if forge and reason == "merged=unknown":
+                forge_needed.append((info, shown, place))
             elif reason:
                 lines.append(f"ledger: kept worktree {shown} ({reason})")
             else:
-                local.append((info, shown, place))
+                local.append((info, shown))
         except Exception as error:
             failed = True
             lines.append(f"ledger: worktree cleanup failed at {shown}: {type(error).__name__}")
@@ -2260,21 +2445,39 @@ def clean_worktrees(checkout=".", forge=True, deadline=CLEAN_DEADLINE):
 
     def candidates():
         yield from local
-        for entry, shown, place in forge_needed:
-            info = inspect(sweep, entry, default, forge=True)
-            reason = sweep.reason_not_candidate(info, place, cwd)
+        for info, shown, place in forge_needed:
+            if time.monotonic() > end:
+                lines.append(f"ledger: kept worktree {shown} (cleanup reached its time limit)")
+                continue
+            info["merged"], info["merge_ref"] = merge_status(sweep, info["path"], info["head"], (), forge=True)
+            reason = keep_reason(sweep, info, place, cwd)
             if reason:
                 lines.append(f"ledger: kept worktree {shown} ({reason})")
                 continue
-            yield info, shown, place
+            yield info, shown
 
     try:
-        for info, shown, place in candidates():
+        for info, shown in candidates():
             if time.monotonic() > end:
-                lines.append("ledger: worktree cleanup reached its time limit; run ledger.py clean-worktrees")
-                break
+                lines.append(f"ledger: kept worktree {shown} (cleanup reached its time limit)")
+                continue
+            if dry_run:
+                path = info["path"]
+                reason = holds_checkout(path)
+                if reason is None:
+                    name = read_claim(path)[1] if retiring_name(path) else os.path.basename(path)
+                    try:
+                        preserve_results(sweep, path, main_checkout, name, dry_run=True)
+                    except (OSError, ValueError, subprocess.SubprocessError, UnicodeError):
+                        reason = "could not preserve ignored results"
+                if reason is None:
+                    lines.append(f"ledger: would remove worktree {shown}")
+                    removed += 1
+                else:
+                    lines.append(f"ledger: kept worktree {shown} ({reason})")
+                continue
             try:
-                reason, moved = claim(sweep, info, default, place, cwd, main_checkout)
+                reason, moved = claim(sweep, info, cwd, main_checkout)
             except SystemExit:
                 failed = True
                 lines.append(f"ledger: kept worktree {shown} (the ledger stayed busy)")
@@ -2293,8 +2496,17 @@ def clean_worktrees(checkout=".", forge=True, deadline=CLEAN_DEADLINE):
                 inner = holds_checkout(moved)
                 # The last checks before the removal: the claimed instance is still the one at this path, and its
                 # HEAD, branch, state and the worktrees around it are what made it a candidate.
-                reason = replaced if checkout_instance(moved) != info.get("instance") else inner or \
-                    unchanged(sweep, info, moved, default, main_checkout, cwd)
+                reason = replaced if checkout_instance(moved) != info.get("instance") else inner
+                if reason is None:
+                    try:
+                        if preserve_results(sweep, moved, main_checkout, info["archive_name"]):
+                            reason = holds_checkout(moved)  # the copy may have taken time
+                    except (OSError, ValueError, subprocess.SubprocessError, UnicodeError):
+                        reason = "could not preserve ignored results"
+                if reason is None:
+                    reason = unchanged(sweep, info, moved, main_checkout, cwd)
+                if reason is None and checkout_instance(moved) != info["instance"]:
+                    reason = replaced
                 if reason is None:
                     done = sweep.git(main_checkout, "worktree", "remove", "--", moved)
                     reason = None if done.returncode == 0 else "git refused the removal"
@@ -2322,17 +2534,21 @@ def clean_worktrees(checkout=".", forge=True, deadline=CLEAN_DEADLINE):
             drop_claim(moved)
             removed += 1
             branch = info["branch"].encode("unicode_escape").decode("ascii")
-            lines.append(f"ledger: removed worktree {shown} ({size}), branch {branch}")
-            try:
-                if sweep.git(main_checkout, "branch", "-d", "--", info["branch"]).returncode != 0:
-                    lines.append(f"ledger: git kept branch {branch}")
-            except Exception as error:
-                failed = True
-                lines.append(f"ledger: branch deletion failed for {branch}: {type(error).__name__}")
+            suffix = f", branch {branch}" if branch else ", detached HEAD"
+            lines.append(f"ledger: removed worktree {shown} ({size}){suffix}")
+            if branch:
+                try:
+                    if sweep.git(main_checkout, "branch", "-d", "--", info["branch"]).returncode != 0:
+                        lines.append(f"ledger: git kept branch {branch}")
+                except Exception as error:
+                    failed = True
+                    lines.append(f"ledger: branch deletion failed for {branch}: {type(error).__name__}")
     except Exception as error:
         failed = True
         lines.append("ledger: worktree cleanup failed: " + type(error).__name__)
-    lines.append(f"ledger: worktree cleanup: {removed} removed")
+    kept = sum(line.startswith("ledger: kept worktree ") for line in lines)
+    summary = f"{removed} would remove" if dry_run else f"{removed} removed"
+    lines.append(f"ledger: worktree cleanup: {summary}, {kept} kept")
     return lines, failed
 
 
@@ -2423,7 +2639,19 @@ def spawn_cleanup(checkout="."):
 
 
 def cmd_clean_worktrees(args):
+    if cleanup_mode() == "off":
+        return
+    if args.checkout != ".":
+        import worktree_sweep as sweep
+        here = sweep.git_out(".", "rev-parse", "--path-format=absolute", "--git-common-dir")
+        there = sweep.git_out(args.checkout, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        if not here or not there or os.path.realpath(here) != os.path.realpath(there):
+            if not args.background:
+                sys.exit("ledger: --checkout must belong to the current repository")
+            return
     if args.background:
+        if args.dry_run or args.worktree:
+            sys.exit("ledger: --background cannot be used with --dry-run or --worktree")
         try:
             with open(os.devnull, "w") as quiet:
                 sys.stderr = quiet  # silent even when the ledger has malformed lines
@@ -2435,11 +2663,14 @@ def cmd_clean_worktrees(args):
         finally:
             sys.stderr = sys.__stderr__
         return
-    with cleaner_lock(CLEAN_LOCK_WAIT) as held:
-        if not held:
-            print("ledger: another worktree cleanup is running; try again shortly", file=sys.stderr)
-            sys.exit(1)
-        lines, failed = clean_worktrees(args.checkout)
+    if args.dry_run:
+        lines, failed = clean_worktrees(args.checkout, worktrees=args.worktree, dry_run=True)
+    else:
+        with cleaner_lock(CLEAN_LOCK_WAIT) as held:
+            if not held:
+                print("ledger: another worktree cleanup is running; try again shortly", file=sys.stderr)
+                sys.exit(1)
+            lines, failed = clean_worktrees(args.checkout, worktrees=args.worktree)
     for line in lines:
         print(line, file=sys.stderr)
     if failed:
@@ -2568,10 +2799,12 @@ def build_parser():
     t.add_argument("--dispatch", action="append", help="only this dispatch id (repeatable)")
     t.set_defaults(func=cmd_codex_threads)
 
-    c = sub.add_parser("clean-worktrees", help="remove the merged, clean worktrees of finished dispatches "
+    c = sub.add_parser("clean-worktrees", help="remove merged, clean linked worktrees of finished dispatches "
                                                "(start and finish also start it in the background; "
                                                "FNL_WORKTREE_CLEAN=manual or off)")
-    c.add_argument("--checkout", default=".", help="any checkout of the repository")
+    c.add_argument("--checkout", default=".", help="a checkout of the current repository")
+    c.add_argument("--worktree", action="append", default=[], help="also consider this linked worktree (repeatable)")
+    c.add_argument("--dry-run", action="store_true", help="report would-remove and kept worktrees without changes")
     c.add_argument("--background", action="store_true", help="a detached run: one at a time, prints nothing")
     c.set_defaults(func=cmd_clean_worktrees)
     return p

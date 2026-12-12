@@ -47,9 +47,17 @@ STARTUP_HOOKS = {
     "proof_nudge.py start stdout (Claude Code)": ("proof_nudge.py", ("start",), False),
 }
 HOST_STARTUP = {
-    ".claude-plugin": ["session_start.py stdout", "update_check.py stdout",
-                       "metrics_hook.py startup stdout (Claude Code)", "proof_nudge.py start stdout (Claude Code)"],
-    ".codex-plugin": ["session_start.py stdout", "update_check.py stdout", "metrics_hook.py --host codex startup stdout"],
+    ".claude-plugin": [
+        ("session_start.py stdout", "startup|resume|clear|compact"),
+        ("update_check.py stdout", "startup"),
+        ("metrics_hook.py startup stdout (Claude Code)", None),
+        ("proof_nudge.py start stdout (Claude Code)", None),
+    ],
+    ".codex-plugin": [
+        ("session_start.py stdout", None),
+        ("update_check.py stdout", "startup"),
+        ("metrics_hook.py --host codex startup stdout", None),
+    ],
     ".antigravity-plugin": [],
 }
 
@@ -152,17 +160,17 @@ CONDITIONAL_CEILINGS = {
 }
 
 # The spec's isolated startup profile: an empty home as working folder and as the password database's home,
-# a literal environment, `{}` on stdin, and update_check.py's detached fetch replaced with a no-op.
+# a literal environment, `{}` on stdin, and an installed version fixture with no detached fetch.
 CHILD = (
-    "import importlib, pwd, runpy, sys\n"
+    "import importlib, os, pwd, runpy, sys\n"
     "home, scripts, script = sys.argv[1:4]\n"
-    "real = pwd.getpwuid\n"
-    "pwd.getpwuid = lambda uid: pwd.struct_passwd((*real(uid)[:5], home, real(uid)[6]))\n"
+    "pwd.getpwuid = lambda uid: pwd.struct_passwd(('demo', '', uid, os.getgid(), '', home, '/bin/sh'))\n"
     "sys.path.insert(0, scripts)\n"
     "sys.argv = [script, *sys.argv[4:]]\n"
     "if script.endswith('/update_check.py'):\n"
     "    module = importlib.import_module('update_check')\n"
     "    module.start_fetch = lambda: None\n"
+    "    module.installed_version = lambda: '0.4.0'\n"
     "    sys.exit(module.main(sys.argv[1:]))\n"
     "runpy.run_path(script, run_name='__main__')\n"
 )
@@ -205,7 +213,7 @@ def checkout_free_base(candidates=None):
 def hook_stdout(script, *args, expect_output=False):
     with tempfile.TemporaryDirectory(dir=checkout_free_base()) as home:
         env = {"HOME": home, "PATH": "/usr/bin:/bin", "CLAUDE_PLUGIN_ROOT": str(ROOT)}
-        done = subprocess.run([sys.executable, "-I", "-c", CHILD, home, str(SCRIPTS), str(SCRIPTS / script), *args],
+        done = subprocess.run([sys.executable, "-I", "-S", "-c", CHILD, home, str(SCRIPTS), str(SCRIPTS / script), *args],
                               input="{}", capture_output=True, text=True, env=env, cwd=home, timeout=30)
     if done.returncode != 0:
         raise AssertionError(f"{script} exited {done.returncode}")
@@ -247,19 +255,20 @@ def manifest_startup_calls(folder):
     """(script, arguments) of every SessionStart handler a host manifest names."""
     manifest = json.loads((ROOT / folder / "plugin.json").read_text(encoding="utf-8"))
     if "hooks" not in manifest:
-        return set()
+        return []
     hooks = json.loads((ROOT / manifest["hooks"]).read_text(encoding="utf-8"))["hooks"]
-    calls = set()
+    calls = []
     for group in hooks.get("SessionStart", []):
         for hook in group["hooks"]:
             if "args" in hook:
                 script, *args = hook["args"]
-                calls.add((Path(script).name, tuple(args)))
+                calls.append((Path(script).name, tuple(args), group.get("matcher")))
                 continue
             match = re.search(r'/scripts/([\w.]+\.py)"([^;]*)', hook["command"])
             if not match:
                 raise AssertionError(f"{folder}: unreadable startup command")
-            calls.add((match[1], tuple(arg for arg in match[2].split() if ">" not in arg)))
+            args = tuple(arg for arg in match[2].split() if ">" not in arg)
+            calls.append((match[1], args, group.get("matcher")))
     return calls
 
 
@@ -312,18 +321,21 @@ class TokenBudgetTest(unittest.TestCase):
 
     def test_startup_handlers_match_the_host_manifests(self):
         for folder, rows in HOST_STARTUP.items():
-            self.assertEqual(manifest_startup_calls(folder), {STARTUP_HOOKS[row][:2] for row in rows}, folder)
+            expected = [(*STARTUP_HOOKS[row][:2], matcher) for row, matcher in rows]
+            self.assertCountEqual(manifest_startup_calls(folder), expected, folder)
 
     def test_per_prompt_and_per_tool_hook_messages_stay_within_their_ceilings(self):
         self.check(measure_hooks(), HOOK_CEILINGS)
 
     def test_task_scenarios_stay_within_their_ceilings(self):
+        required("task scenarios", SCENARIOS)
         totals = {name: sum(skill_file(p) for p in required(name, paths)) for name, (_, paths) in SCENARIOS.items()}
         for name, (_, paths) in SCENARIOS.items():
             self.assertEqual(len(set(paths)), len(paths), f"{name}: a file is counted twice")
         self.check(totals, {name: limit for name, (limit, _) in SCENARIOS.items()})
 
     def test_conditional_scenario_files_stay_within_their_ceilings(self):
+        required("conditional ceilings", CONDITIONAL_CEILINGS)
         self.check({p: skill_file(p) for p in CONDITIONAL_CEILINGS}, CONDITIONAL_CEILINGS)
 
 
