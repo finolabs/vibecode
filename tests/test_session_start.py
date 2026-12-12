@@ -325,7 +325,6 @@ class SessionStartTest(SyntheticStateTest):
                 (None, 'compact_nudge.py', [], 5, False),
             ],
             "Stop": [
-                (None, 'metrics_hook.py', [], 10, True),
                 (None, 'proof_nudge.py', [], 5, False),
                 (None, 'afk_stop_hook.py', [], 5, False),
             ],

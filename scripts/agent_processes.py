@@ -1,92 +1,16 @@
 #!/usr/bin/env python3
-"""Read bounded process snapshots for the dashboard and load guard."""
-import argparse
-try:
-    import fcntl
-except ImportError:
-    raise ImportError("finolabs-vibecode needs POSIX file APIs (pwd, fcntl) and supports macOS and Linux; on Windows run it under WSL.") from None
-import json
+"""Read bounded process-group CPU usage for the load guard."""
 import math
 import os
-import re
 import selectors
-import shutil
 import signal
 import stat
 import subprocess
-import sys
 import time
-from collections import Counter, defaultdict, deque
-from datetime import datetime, timezone
-from pathlib import Path
+from collections import defaultdict
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import data_root as dr
-
-ROOTS = ('claude', 'codex', 'agy')
-APPS = ('Claude', 'Codex', 'Antigravity')
-CHILDREN = frozenset(('node', 'python', 'python3', 'bash', 'zsh', 'sh', 'git', 'npm', 'pnpm',
-                      'npx', 'pytest', 'cargo', 'go', 'make', 'docker', 'ssh', 'rg', 'grep'))
 LIMIT = 256 * 1024
 SECONDS = 2
-
-
-def enabled():
-    from settings import agent_snapshot
-    return agent_snapshot("dashboard")
-
-
-def empty(reason='', at=None):
-    return {'time': at or datetime.now(timezone.utc).isoformat(timespec='seconds'),
-            'processes': [], 'apps': {}, 'reason': reason}
-
-
-def elapsed(value):
-    match = re.fullmatch(r'(?:(\d+)-)?(?:(\d+):)?(\d{1,2}):(\d{2})', value)
-    if not match:
-        raise ValueError('elapsed')
-    days, hours, minutes, seconds = (int(n or 0) for n in match.groups())
-    if minutes >= 60 or seconds >= 60 or (days and hours >= 24):
-        raise ValueError('elapsed')
-    return days * 86400 + hours * 3600 + minutes * 60 + seconds
-
-
-def parse(raw, uid, at):
-    result = empty(at=at)
-    rows, children = {}, defaultdict(list)
-    # Only the last field may contain spaces. Never expose it, even on errors.
-    for line in raw.splitlines():
-        parts = line.split(None, 4)
-        if len(parts) != 5:
-            continue
-        try:
-            owner, pid, parent = (int(n) for n in parts[:3])
-            age = elapsed(parts[3])
-        except ValueError:
-            continue
-        if owner != uid or pid <= 0 or parent < 0 or pid in rows:
-            continue
-        name = parts[4].rsplit('/', 1)[-1]
-        rows[pid] = (parent, age, name)
-        children[parent].append(pid)
-    apps = Counter(row[2] for row in rows.values() if row[2] in APPS)
-    result['apps'] = dict(apps)
-    for pid, (_, age, name) in rows.items():
-        if name not in ROOTS:
-            continue
-        counts, seen = Counter(), {pid}
-        queue = deque((child, 1) for child in children[pid])
-        while queue and len(seen) <= 500:
-            child, depth = queue.popleft()
-            if child in seen:
-                continue
-            seen.add(child)
-            child_name = rows[child][2]
-            counts[child_name if child_name in CHILDREN else 'other'] += 1
-            if depth < 6:
-                queue.extend((c, depth + 1) for c in children[child])
-        result['processes'].append({'family': name, 'elapsed_seconds': age, 'descendants': dict(counts)})
-    return result
 
 
 def resolve_ps():
@@ -101,18 +25,6 @@ def resolve_ps():
     return None
 
 
-def execute(path):
-    """Bound pipe reads as well as wall time; never buffer unlimited communicate() output."""
-    name = 'process-' + os.urandom(16).hex()
-    with dr.data_folder('tmp', create=True, private=True) as parent:
-        os.mkdir(name, 0o700, dir_fd=parent)
-        folder = str(dr.consent_root() / 'tmp' / name)
-        try:
-            return _run(path, folder)
-        finally:
-            shutil.rmtree(name, dir_fd=parent)
-
-
 def group_load(group):
     """Return the child's group CPU (None if gone) and the largest other group CPU."""
     path = resolve_ps()
@@ -120,7 +32,7 @@ def group_load(group):
         raise OSError('ps unavailable')
     totals = defaultdict(float)
     live = False
-    for row in _run(path, '/', group_cpu=True).splitlines():
+    for row in _run(path).splitlines():
         pgid, cpu, state = row.split()
         ident, amount = int(pgid), float(cpu)
         if ident < 0 or not math.isfinite(amount) or amount < 0:
@@ -134,13 +46,12 @@ def group_load(group):
     return own if live else None, max(totals.values(), default=0)
 
 
-def _run(path, folder, *, group_cpu=False):
+def _run(path):
     # Separate -o options keep the empty headers unambiguous on macOS and Linux.
-    args = ('-ax', '-o', 'pgid=', '-o', 'pcpu=', '-o', 'state=') if group_cpu else (
-        '-axo', 'uid=,pid=,ppid=,etime=,comm=')
+    args = ('-ax', '-o', 'pgid=', '-o', 'pcpu=', '-o', 'state=')
     process = subprocess.Popen([path, *args],
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                               env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}, cwd=folder,
+                               env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}, cwd='/',
                                start_new_session=True)
     deadline, output = time.monotonic() + SECONDS, bytearray()
     try:
@@ -172,93 +83,3 @@ def _run(path, folder, *, group_cpu=False):
             pass
         process.stdout.close()
         process.wait()
-
-
-def snapshot():
-    path = resolve_ps()
-    if path is None:
-        return empty('ps unavailable')
-    try:
-        return parse(execute(path).decode('utf-8', errors='replace'), os.getuid(), empty()['time'])
-    except TimeoutError:
-        return empty('ps timed out')
-    except ValueError:
-        return empty('ps output too large')
-    except OSError:
-        return empty('ps failed')
-
-
-def configure(choice, yes=False, dry_run=False, token=None):
-    """Replace only our section in canonical host.md, preserving all other bytes."""
-    if choice not in ('on', 'off') or (not yes and not dry_run):
-        raise ValueError('confirmation required')
-    if dr.consent_root() is None:
-        raise ValueError('root')
-    section_text = '## Agent snapshot\n\n- Snapshot: ' + choice + '\n\n'
-    from settings_writer import simple_feature
-
-    def legacy(raw):
-        text = raw.decode()
-        headings, fence, offset = [], None, 0
-        for line in text.splitlines(keepends=True):
-            match = re.match(r'^\s*(`{3,}|~{3,})', line)
-            if match:
-                token = match[1]
-                if fence is None:
-                    fence = token
-                elif token[0] == fence[0] and len(token) >= len(fence):
-                    fence = None
-            elif fence is None and re.match(r'^#{1,2} ', line):
-                headings.append((offset, line.strip()))
-            offset += len(line)
-        indexes = [i for i, (_, heading) in enumerate(headings) if heading == '## Agent snapshot']
-        if len(indexes) > 1 or fence is not None:
-            raise ValueError('ambiguous host')
-        newline = '\r\n' if '\r\n' in text else '\n'
-        replacement = section_text.replace('\n', newline)
-        if indexes:
-            index = indexes[0]
-            end = headings[index+1][0] if index+1 < len(headings) else len(text)
-            text = text[:headings[index][0]] + replacement + text[end:]
-        else:
-            text += (newline * 2 if text and not text.endswith(newline) else newline if text and not text.endswith(newline * 2) else '') + replacement
-        return text.encode(), section_text
-
-    return simple_feature("agent_snapshot", lambda old: {**old, "enabled": choice == "on"}, legacy,
-                          dry_run=dry_run, token=token, approvals=["agent_snapshot.enabled"])
-
-
-def metrics_enabled():
-    if os.environ.get('FNL_METRICS', '').lower() == 'off':
-        return False
-    try:
-        consent = json.loads(dr.read_data('state/consent.json', 4096))
-        return (isinstance(consent, dict) and consent.get('retention_days') in (30, 90, 365)
-                and isinstance(consent.get('date'), str))
-    except (OSError, ValueError, UnicodeError):
-        return False
-
-
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('choice', nargs='?', choices=('on', 'off'))
-    parser.add_argument('--yes', action='store_true')
-    parser.add_argument('--token')
-    parser.add_argument('--dry-run', action='store_true')
-    args = parser.parse_args(argv)
-    if args.choice:
-        try:
-            result = configure(args.choice, args.yes, args.dry_run, args.token)
-            print(result if args.dry_run else 'Agent snapshot preference saved; no command was run.')
-            return 0
-        except (OSError, ValueError, UnicodeError) as error:
-            from settings_writer import diagnostic
-            print(diagnostic(error) or 'Agent snapshot setup refused; no preference saved.', file=sys.stderr)
-            return 1
-    result = snapshot() if metrics_enabled() and enabled() else empty('snapshot off')
-    print(json.dumps(result, separators=(',', ':')))
-    return 0
-
-
-if __name__ == '__main__':
-    sys.exit(main())

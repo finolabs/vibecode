@@ -386,8 +386,7 @@ class ChecksSetupTest(unittest.TestCase):
         self.assertEqual(json.loads((self.repo / '.finolabs/vibecode/settings.json').read_text()),
                          {'version': 1, 'parallel': '5'})
         self.assertEqual(self.module().checks_for(code_, root=self.repo), ([], 'no entry'))
-        for path in (ROOT / 'skills/delegate/scripts/parallel_slots.py', ROOT / 'scripts/parallel_slots.py',
-                     ROOT / 'skills/status/scripts/parallel_slots.py'):
+        for path in (ROOT / 'skills/delegate/scripts/parallel_slots.py', ROOT / 'scripts/parallel_slots.py'):
             with self.subTest(path=str(path.relative_to(ROOT))):
                 reader = load('settings_reader_' + path.parent.parent.name + path.stem, path)
                 self.assertEqual(reader.parse_config('', self.repo)['limit'], 5)
