@@ -338,6 +338,12 @@ Reviewed the first-parent changes from `1d910126` through `42cfb29a` (pull reque
 | `session-health` (light and dark) | Open for the diagram pull request. Add milestone and low-quota saves alongside the compaction loop, and show how a replacement host reads the handover and records the takeover. Update the matching README alt text with the renders. |
 | `skills-architecture` (light and dark) | Open for the diagram pull request. Add coordinator takeover to the handoff node. |
 
+### Delegated cleanup drift (12/12/2026)
+
+| Surface | Result |
+| --- | --- |
+| `delegation-sequence` (light and dark) | Open for the diagram pull request. Show the coordinator following `tidy` cleanup after merge. `ledger.py` checks and removes eligible worktrees, and the coordinator archives eligible sessions and reports what stayed. Update the matching README alt text with the renders. |
+
 ## Owner decisions
 
 - 08/12/2026: Version 0.4.0: The next release is 0.4.0, not 0.3.8, because breaking removals in `Unreleased` require a MINOR bump under phase-0 SemVer; the release ships complete pillars with nothing half-shipped.

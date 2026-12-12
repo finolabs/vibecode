@@ -6,6 +6,8 @@ From a checkout, `dev_build.py show` (in the `verify` skill) reads both effectiv
 
 For each switch, preview the old and new value at the selected location. At user scope change only that field of `release_flow` in the data root's `settings.json` with `settings_setup.py set release_flow` as in the core conversion procedure. It uses booleans and requires conversion. Start with both off when the area is absent.
 
+For worktree cleanup on a release branch, set its exact remote-tracking ref with `project_progress.py settings --set release-base=refs/remotes/origin/<branch>` from the repository. Clear it with `settings --clear release-base` when the release ends. This approved project setting is separate from the release-flow toggles.
+
 At project scope use `project_progress.py settings --set <key>=<on|off>` inside the repository. It writes the approved `.finolabs/vibecode/settings.json` of the main checkout. These writers enforce the settings and their approval rules. Apply a change only after its own explicit yes. For a switch already on, preview off and ask to turn it off instead.
 
 1. Preview `release_branch` (user) or `release-branch` (project). Ask: "Gather a version's pull requests on one release branch?"

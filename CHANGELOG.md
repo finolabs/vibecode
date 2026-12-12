@@ -25,6 +25,7 @@ In phase 0 the removals below are breaking, so this release bumps MINOR, and the
 
 - `handoff` handles requests to wrap up, save or resume later. It uses `tidy` to save the handover and write back new decisions and lessons. `tidy` continues to save handovers proactively at milestones and under context or quota pressure.
 
+- `tidy` owns delegated cleanup. The cleaner accepts a recorded release base or a forge-proved merge with remote base ancestry, includes detached review and explicitly named worktrees, and previews removals with `--dry-run`. It preserves ignored results locally before removing worktrees.
 - Decision matrix setup and conversion previews show the old and new candidates for each cell whose routing changes.
 
 - Delegation and verify add advisory rules to record outcomes after reading output in a separate command, stagger session starts and check claims before asking the user to act.
