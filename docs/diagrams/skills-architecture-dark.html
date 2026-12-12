@@ -24,7 +24,7 @@ svg { width: 100%; min-width: 900px; display: block; }
 <p class="sub">Setup is one skill with Quick, Advanced and subcommands. The hook points the agent at the router; the router hands work to delegation (parallel pools), gates, and session and git skills; the commands you type keep the machine's config and logs current or start an away lease.</p>
 <svg viewBox="0 0 1280 1152" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="skills-architecture-dark-title skills-architecture-dark-desc">
 <title id="skills-architecture-dark-title">How the finolabs-vibecode skills work together</title>
-<desc id="skills-architecture-dark-desc">Architecture of the skill set for release 0.4.0: a session-start hook reminds the agent to use the coding router, which sends an open idea to shape to settle its decisions before building and hands work to delegation (route_pick over the assignment matrix, parallel pools, log_scan, the advisor's choose mode), gates (verify_claim with judge, review_route, post_review, merge_check, and the security and UI review gates), and session and git skills (context snapshots, navigator). The commands you type manage configuration and logs on the user machine: setup (with the assignment matrix in add delegation), status, help, update and afk for the away lease and its decision ladder, beside advisor, shape, tidy, handoff and brief-review, which agents also load on their own. The aliases and the restore-point and pause skills were removed in 0.4.0.</desc>
+<desc id="skills-architecture-dark-desc">Architecture of the skill set for release 0.4.0: a session-start hook reminds the agent to use the coding router, which sends an open idea to shape to settle its decisions before building and hands work to delegation (route_pick over the assignment matrix, parallel pools, log_scan, the advisor's choose mode), gates (verify_claim with judge, review_route, post_review, merge_check, and the security and UI review gates), and session and git skills (context snapshots, the advisor goal check). The commands you type manage configuration and logs on the user machine: setup (with the assignment matrix in add delegation), status, help, update and afk for the away lease and its decision ladder, beside advisor, shape, tidy, handoff and brief-review, which agents also load on their own.</desc>
 <defs>
 <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#BCBCD0"/></marker>
 <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#87D3E1"/></marker>
@@ -121,7 +121,7 @@ svg { width: 100%; min-width: 900px; display: block; }
 <text x="324.0" y="420" fill="#BCBCD0" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">opinion · committee · choose</text>
 <rect x="480" y="252" width="304" height="72" rx="8" fill="#050510"/>
 <rect x="480" y="252" width="304" height="72" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
-<text x="632.0" y="284" fill="#FFFFFF" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">checks</text>
+<text x="632.0" y="284" fill="#FFFFFF" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">verify</text>
 <text x="632.0" y="301" fill="#BCBCD0" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">verify_claim.py · judge (small host model)</text>
 <text x="632.0" y="314" fill="#BCBCD0" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">receipts gate ledger acceptance</text>
 <rect x="480" y="364" width="304" height="72" rx="8" fill="#050510"/>
@@ -152,8 +152,8 @@ svg { width: 100%; min-width: 900px; display: block; }
 <rect x="864" y="476" width="352" height="72" rx="8" fill="#050510"/>
 <rect x="864" y="476" width="352" height="72" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
 <rect x="872" y="482" width="38" height="12" rx="2" fill="none" stroke="#BCBCD0" stroke-opacity="0.5" stroke-width="0.8"/>
-<text x="891.0" y="491" fill="#BCBCD0" font-size="8" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">AGENT</text>
-<text x="1040.0" y="508" fill="#FFFFFF" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">navigator</text>
+<text x="891.0" y="491" fill="#BCBCD0" font-size="8" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">MODE</text>
+<text x="1040.0" y="508" fill="#FFFFFF" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">advisor goal</text>
 <text x="1040.0" y="524" fill="#BCBCD0" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">course check vs anchors · nav_state.py</text>
 <text x="1040.0" y="537" fill="#BCBCD0" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">small model + judge · up to 3 options</text>
 <rect x="64" y="676" width="432" height="72" rx="8" fill="#050510"/>
@@ -161,8 +161,8 @@ svg { width: 100%; min-width: 900px; display: block; }
 <rect x="72" y="682" width="32" height="12" rx="2" fill="none" stroke="#BFF0E3" stroke-opacity="0.5" stroke-width="0.8"/>
 <text x="88.0" y="691" fill="#BFF0E3" font-size="8" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">FILE</text>
 <text x="280.0" y="706" fill="#FFFFFF" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">host config</text>
-<text x="280.0" y="722" fill="#BCBCD0" font-size="9" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">~/.finolabs/vibecode/host.md</text>
-<text x="280.0" y="735" fill="#BCBCD0" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">assignment matrix · roles &amp; judge · quota · afk · mode</text>
+<text x="280.0" y="722" fill="#BCBCD0" font-size="9" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">host.md · settings.json</text>
+<text x="280.0" y="735" fill="#BCBCD0" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">prose · delegation mode · quota · afk · sandbox</text>
 <rect x="520" y="676" width="192" height="72" rx="8" fill="#050510"/>
 <rect x="520" y="676" width="192" height="72" rx="8" fill="rgba(127,226,206,0.14)" stroke="#BFF0E3" stroke-width="1" stroke-opacity="0.75"/>
 <rect x="528" y="682" width="32" height="12" rx="2" fill="none" stroke="#BFF0E3" stroke-opacity="0.5" stroke-width="0.8"/>

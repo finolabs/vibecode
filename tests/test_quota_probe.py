@@ -174,6 +174,36 @@ class ParsersTest(unittest.TestCase):
         with self.assertRaises(qp.ShapeError):
             qp.parse("agy", json.dumps(only), MEASURED)
 
+    def test_claude_day_counter_and_unused_session_are_read(self):
+        # Claude Code 2.1.346 puts `day N of 7` before a weekly reset and prints an unused session with no reset.
+        self.require_claude_zone()
+        data = self.fixture("claude")
+        data["result"] = "\n".join((
+            "Current session: 0% used",
+            "Current week (all models): 65% used \u00b7 day 5 of 7 \u00b7 resets Nov 9 at 6pm (Asia/Saigon)",
+            "Current week (Fable): 0% used \u00b7 resets Nov 9 at 6pm (Asia/Saigon)"))
+        groups = qp.parse("claude", json.dumps(data), MEASURED)
+        self.assertEqual([item["name"] for item in groups], ["week-all", "week-model"])
+        self.assertAlmostEqual(groups[0]["remaining_fraction"], .35)
+        self.assertEqual(groups[0]["reset_time"], "2026-11-09T11:00:00Z")
+        for old, new in (("session: 0% used", "session: 3% used"), ("day 5 of 7", "day five"),
+                         ("(Fable): 0% used \u00b7 resets Nov 9 at 6pm (Asia/Saigon)", "(Fable): 0% used")):
+            bad = {**data, "result": data["result"].replace(old, new)}
+            with self.subTest(line=new), self.assertRaises(qp.ShapeError):
+                qp.parse("claude", json.dumps(bad), MEASURED)
+
+    def test_an_unused_agy_window_without_reset_is_skipped(self):
+        # agy 1.5.29 gives an unused 5-hour window no reset_time: it records no pool, the weekly one still parses.
+        data = self.fixture("agy")
+        buckets = data["command"]["data"]["groups"][0]["buckets"]
+        kept = len([b for g in data["command"]["data"]["groups"] for b in g["buckets"]])
+        buckets.append({"id": "3p-5h", "window": "5h", "remaining_fraction": 1})
+        self.assertEqual(len(qp.parse("agy", json.dumps(data), MEASURED)), kept)
+        for change in ({"remaining_fraction": .9}, {"window": "weekly"}, {"remaining_fraction": True}):
+            buckets[-1] = {"id": "3p-5h", "window": "5h", "remaining_fraction": 1, **change}
+            with self.subTest(change=change), self.assertRaises(qp.ShapeError):
+                qp.parse("agy", json.dumps(data), MEASURED)
+
     def test_unresolvable_zone_is_unverified(self):
         bad = self.fixture("claude")
         bad["result"] = bad["result"].replace("Asia/Saigon", "Invalid/Zone")
@@ -600,7 +630,7 @@ class QuotaTest(unittest.TestCase):
                               "tool_input": {"skill": "setup"}, "tool_response": "x" * 70000}).encode()
         stream = io.BytesIO(payload)
         with mock.patch.object(sys, "stdin", SimpleNamespace(buffer=stream)), \
-             mock.patch.object(qp, "command") as command, mock.patch.object(module, "refresh_if_stale"):
+             mock.patch.object(qp, "command") as command:
             module.main()
         events = [json.loads(line) for path in (self.root / "state").glob("events-*.jsonl")
                   for line in path.read_text().splitlines()]
@@ -638,7 +668,7 @@ class QuotaTest(unittest.TestCase):
         raw = json.dumps(payload).encode()[:65536]
         self.assertNotIn("tool_input", module.bounded_payload(raw))
         with mock.patch.object(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(raw))), \
-             mock.patch.object(qp, "command"), mock.patch.object(module, "refresh_if_stale"):
+             mock.patch.object(qp, "command"):
             module.main()
         events = [json.loads(line) for path in (self.root / "state").glob("events-*.jsonl")
                   for line in path.read_text().splitlines()]
@@ -932,6 +962,61 @@ class QuotaTest(unittest.TestCase):
             data = json.loads(qp.command("claude", entry, "personal"))
             self.assertNotIn("CLAUDE_CONFIG_DIR", data)
 
+    def test_route_pick_resumes_after_quota_setup_rebinds_the_captured_install(self):
+        from tests.test_route_pick import host, load
+        from settings_writer import transact
+
+        setup, picker = self.setup_module(), load()
+        old, new = self.home / "old-config", self.home / "new-config"
+        for folder in (old, new):
+            folder.mkdir(mode=0o700)
+        entry = self.fake("claude")
+        entry["configs"]["claudealt"] = str(old)
+        self.configure({"claude": entry})
+        matrix = "## Assignment matrix\n- Consent: yes (2026-11-09)\n- Judge: host\n- claudealt: levels 1-5\n"
+        dr.write_data("host.md", host(matrix).encode() + dr.read_data("host.md"))
+        transact("convert", token=transact("convert").token)
+        current = qp.now()
+        cache = {"claude": {"claudealt": {"measured": qp.stamp(current), "source": "claude-usage",
+                 "groups": [qp.group("week-all", "weekly", .01, qp.stamp(current + qp.timedelta(days=1)))]}}}
+        with qp.state_folder(create=True, writer=True) as state:
+            qp.write_json(state, "quota.json", cache)
+            qp.write_json(state, "backoff.json", {"claude": {"claudealt": {
+                "error": "", "retry_after": qp.stamp(current + qp.timedelta(minutes=30))}}})
+
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}, clear=True), \
+                mock.patch.object(setup, "excluded"), mock.patch.object(picker, "repository", return_value=None):
+            plan, token = setup.preview(["claude"], {"claudealt": str(new)})
+            self.assertIn(("claudealt", "out of quota"), picker.answer(None, 3).drops)
+            read = qp.read_cache
+
+            def publish_after_read(*args, **kwargs):
+                captured = read(*args, **kwargs)
+                setup.apply(plan, token, True)
+                return captured
+
+            with mock.patch.object(qp, "read_cache", side_effect=publish_after_read):
+                result = picker.answer(None, 3)
+            self.assertIn("claudealt", [install for install, _ in result.survivors])
+            self.assertEqual(qp.config()["claude"]["configs"]["claudealt"], str(new))
+        with qp.state_folder(read_only=True) as state:
+            for name in ("quota.json", "backoff.json"):
+                self.assertNotIn("claudealt", qp.read_json(state, name).get("claude", {}))
+
+    def test_converted_quota_setup_ignores_stale_executable_lines(self):
+        from settings_writer import transact
+
+        setup = self.setup_module()
+        self.configure({"agy": self.fake("agy")})
+        transact("convert", token=transact("convert").token)
+        prose = dr.read_data("host.md") + b"\n## Quota probe\n- Executable agy: /synthetic/stale\n"
+        dr.write_data("host.md", prose)
+        with mock.patch.object(qp, "section", side_effect=AssertionError("parsed stale section")):
+            plan, token = setup.preview([], off=True)
+            setup.apply(plan, token, True)
+        self.assertEqual(qp.config(), {})
+        self.assertEqual(dr.read_data("host.md"), prose)
+
     def test_legacy_record_requires_repreview(self):
         setup = self.setup_module()
         entry = self.fake("agy")
@@ -1171,6 +1256,24 @@ class QuotaTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"FNL_QUOTA_PROBE": "off"}):
             self.assertEqual(qp.weekly_floors(), {})
 
+    def test_settings_state_keeps_the_inventory_executable_and_floor_views(self):
+        settings = qp.machine_settings
+        self.configure({"agy": self.fake("agy")})
+        host = self.root / "host.md"
+        host.write_bytes(host.read_bytes().rstrip() + b"\n- Weekly floor: agy/default=20\n")
+        legacy = (qp.config(), qp.canonical_config(inventory=True), qp.canonical_config(strict=True),
+                  qp.weekly_floors())
+        self.assertEqual(legacy[1], {"agy": {"configs": {"default": None}}})
+        self.assertEqual(legacy[3], {"agy/default": 20})
+        stored, text = settings.build_conversion(host.read_bytes(), settings.datetime.date(2026, 12, 8))
+        host.write_bytes(text)
+        path = self.root / "settings.json"
+        path.write_bytes(stored)
+        path.chmod(0o600)
+        with mock.patch.object(settings, "_TEST_JSON_PATH", True):
+            self.assertEqual((qp.config(), qp.canonical_config(inventory=True), qp.canonical_config(strict=True),
+                              qp.weekly_floors()), legacy)
+
     def test_weekly_floor_refuses_unknown_installs_and_out_of_range_values(self):
         setup = self.setup_module()
         self.fake("agy")
@@ -1201,6 +1304,32 @@ class QuotaTest(unittest.TestCase):
         setup.apply(plan, digest, True)
         self.assertEqual(qp.config(), {})
         self.assertIn("- Quota probe: off", dr.read_data("host.md").decode())
+
+    def test_setup_prefers_the_stable_link_only_when_it_passes_path_checks(self):
+        setup = self.setup_module()
+        path = self.home / "Cellar/codex/1.2.3/bin/codex"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"fake executable")
+        path.chmod(0o700)
+        stable = self.home / "opt/codex"
+        stable.parent.mkdir()
+        stable.symlink_to(path.parents[1])
+        with mock.patch.object(setup.shutil, "which", return_value=str(path)), \
+                mock.patch.object(setup, "excluded"):
+            entry = setup.resolve_executable("codex")
+            self.assertEqual(entry["executable"], str(stable / "bin/codex"))
+            self.assertEqual(entry["resolved"], str(path))
+            checked = qp.checked_executable
+
+            def reject_link(agent, command):
+                if command["executable"] != str(path):
+                    raise ValueError("link refused")
+                return checked(agent, command)
+
+            with mock.patch.object(qp, "checked_executable", side_effect=reject_link):
+                self.assertEqual(setup.resolve_executable("codex")["executable"], str(path))
+            stable.unlink()
+            self.assertEqual(setup.resolve_executable("codex")["executable"], str(path))
 
     def test_setup_refuses_temporary_downloads_repository_wrong_name(self):
         setup = self.setup_module()
@@ -1239,7 +1368,7 @@ class QuotaTest(unittest.TestCase):
         for i in range(count):
             path = self.home / ("codexhome" + str(i))
             path.mkdir(mode=0o700)
-            homes["finos" + str(i)] = str(path)
+            homes["alt" + str(i)] = str(path)
         return homes
 
     def test_setup_codex_homes_count_four_apart_from_claude(self):
@@ -1258,16 +1387,16 @@ class QuotaTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "more than 4 Codex installs"):
                 setup.preview(["claude", "codex"], folders, homes=homes)
             with self.assertRaisesRegex(ValueError, "Codex not selected"):
-                setup.preview(["claude"], folders, homes={"finos0": homes["finos0"]})
-            homes.pop("finos3")
+                setup.preview(["claude"], folders, homes={"alt0": homes["alt0"]})
+            homes.pop("alt3")
             plan, digest = setup.preview(["claude", "codex"], folders, homes=homes)
             self.assertEqual((len(plan["configs"]), len(plan["homes"])), (4, 4))
             self.assertEqual(plan["homes"]["default"], str(self.home / ".codex"))
-            self.assertIn("- Codex home: finos0: " + homes["finos0"], setup.render(plan))
+            self.assertIn("- Codex home: alt0: " + homes["alt0"], setup.render(plan))
             setup.apply(plan, digest, True)
         recorded = qp.config()
         self.assertEqual((len(recorded["claude"]["configs"]), len(recorded["codex"]["configs"])), (4, 4))
-        self.assertEqual(recorded["codex"]["configs"]["finos1"], homes["finos1"])
+        self.assertEqual(recorded["codex"]["configs"]["alt1"], homes["alt1"])
 
     def test_codex_without_homes_keeps_the_default_install(self):
         self.configure({"codex": self.fake("codex")})
@@ -1284,13 +1413,13 @@ class QuotaTest(unittest.TestCase):
             raise OSError("stop")
         with mock.patch.object(qp.subprocess, "Popen", side_effect=spawn), \
                 mock.patch.dict(os.environ, {"CODEX_HOME": "decoy"}, clear=True):
-            for label in ("finos0", "default"):
+            for label in ("alt0", "default"):
                 with self.assertRaises(OSError):
                     qp.command("codex", entry, label)
             with self.assertRaises(OSError):
                 qp.command("codex", dict(entry, configs={"default": None}), "default")
         self.assertEqual([argv for argv, _ in seen], ["app-server"] * 3)
-        self.assertEqual(seen[0][1]["CODEX_HOME"], homes["finos0"])
+        self.assertEqual(seen[0][1]["CODEX_HOME"], homes["alt0"])
         self.assertNotIn("CODEX_HOME", seen[1][1])
         self.assertNotIn("CODEX_HOME", seen[2][1])
         self.assertNotIn("CLAUDE_CONFIG_DIR", seen[0][1])
@@ -1301,14 +1430,14 @@ class QuotaTest(unittest.TestCase):
         entry["configs"] = {"default": str(self.home / ".codex"), **self.homes(1)}
         self.configure({"codex": entry})
         body = dr.read_data("host.md").decode()
-        dr.write_data("host.md", (body + "- Weekly floor: codex/finos0=20\n").encode())
-        self.assertEqual(set(qp.config()["codex"]["configs"]), {"default", "finos0"})
-        self.assertEqual(qp.weekly_floors(), {"codex/finos0": 20})
+        dr.write_data("host.md", (body + "- Weekly floor: codex/alt0=20\n").encode())
+        self.assertEqual(set(qp.config()["codex"]["configs"]), {"default", "alt0"})
+        self.assertEqual(qp.weekly_floors(), {"codex/alt0": 20})
         group = {"name": "codex", "window": "weekly", "remaining_fraction": 0.5, "reset_time": qp.stamp(MEASURED + qp.timedelta(days=1))}
         reading = {"measured": qp.stamp(MEASURED), "source": qp.SOURCES["codex"], "groups": [group]}
         with qp.state_folder(create=True) as folder:
-            qp.write_json(folder, "quota.json", {"codex": {"default": reading, "finos0": reading}})
-            self.assertEqual(set(qp.read_cache(folder)["codex"]), {"default", "finos0"})
+            qp.write_json(folder, "quota.json", {"codex": {"default": reading, "alt0": reading}})
+            self.assertEqual(set(qp.read_cache(folder)["codex"]), {"default", "alt0"})
             qp.write_json(folder, "quota.json", {"agy": {"other": dict(reading, source=qp.SOURCES["agy"])}})
             self.assertEqual(qp.read_cache(folder), {})
 
@@ -1332,29 +1461,29 @@ class QuotaTest(unittest.TestCase):
         self.configure({"codex": entry})
         self.ready()
         lines = qp.read_family("codex")
-        self.assertEqual([line.split(":")[0] for line in lines], ["Quota codex/default", "Quota codex/finos0"])
+        self.assertEqual([line.split(":")[0] for line in lines], ["Quota codex/default", "Quota codex/alt0"])
         self.assertTrue(all(": read;" in line for line in lines), lines)
         with qp.state_folder(read_only=True) as folder:
             cache = qp.read_cache(folder)["codex"]
         remaining = {label: round(reading["groups"][0]["remaining_fraction"], 2) for label, reading in cache.items()}
-        self.assertEqual(remaining, {"default": 0.9, "finos0": 0.1})
+        self.assertEqual(remaining, {"default": 0.9, "alt0": 0.1})
 
     def test_one_broken_home_does_not_fail_the_others(self):
         entry = self.codex_server()
         homes = self.homes(2)
-        Path(homes["finos1"]).chmod(0o777)
+        Path(homes["alt1"]).chmod(0o777)
         entry["configs"] = {"default": str(self.home / ".codex"), **homes}
         self.configure({"codex": entry})
         self.ready()
         states = {line.split(":")[0]: line.split(": ")[1].split(";")[0] for line in qp.read_family("codex")}
-        self.assertEqual(states, {"Quota codex/default": "read", "Quota codex/finos0": "read",
-                                  "Quota codex/finos1": "unverified"})
+        self.assertEqual(states, {"Quota codex/default": "read", "Quota codex/alt0": "read",
+                                  "Quota codex/alt1": "unverified"})
         with qp.state_folder(read_only=True) as folder:
             delays = qp.read_json(folder, "backoff.json")["codex"]
-            self.assertEqual(set(qp.read_cache(folder)["codex"]), {"default", "finos0"})
+            self.assertEqual(set(qp.read_cache(folder)["codex"]), {"default", "alt0"})
         self.assertEqual({label: value["error"] for label, value in delays.items()},
-                         {"default": "", "finos0": "", "finos1": "execution"})
-        self.assertGreater(qp.timestamp(delays["finos1"]["retry_after"]), qp.now() + qp.timedelta(minutes=25))
+                         {"default": "", "alt0": "", "alt1": "execution"})
+        self.assertGreater(qp.timestamp(delays["alt1"]["retry_after"]), qp.now() + qp.timedelta(minutes=25))
 
     def test_a_missing_default_home_leaves_the_extras_readable(self):
         entry = self.codex_server()
@@ -1364,22 +1493,22 @@ class QuotaTest(unittest.TestCase):
         self.ready()
         (self.home / ".codex").rmdir()
         states = {line.split(":")[0]: line.split(": ")[1].split(";")[0] for line in qp.read_family("codex")}
-        self.assertEqual(states, {"Quota codex/default": "unverified", "Quota codex/finos0": "read"})
+        self.assertEqual(states, {"Quota codex/default": "unverified", "Quota codex/alt0": "read"})
 
     def test_a_symlinked_default_or_a_second_spelling_is_refused(self):
         entry = self.codex_server()
         homes = self.homes(1)
         (self.home / ".codex").rmdir()
-        (self.home / ".codex").symlink_to(homes["finos0"])
+        (self.home / ".codex").symlink_to(homes["alt0"])
         entry["configs"] = {"default": str(self.home / ".codex"), **homes}
         with self.assertRaises((OSError, ValueError)):
             qp.command("codex", entry, "default")  # the no-follow walk refuses the symlink itself
         with self.assertRaises(ValueError):
-            qp.command("codex", entry, "finos0")  # the same folder as the default home, under another label
+            qp.command("codex", entry, "alt0")  # the same folder as the default home, under another label
         (self.home / ".codex").unlink()
         (self.home / ".codex").mkdir(mode=0o700)
         twice = dict(entry, configs={"default": str(self.home / ".codex"), **homes,
-                                     "again": homes["finos0"] + "/."})
+                                     "again": homes["alt0"] + "/."})
         with self.assertRaisesRegex(ValueError, "listed twice"):
             qp.command("codex", twice, "again")
 
@@ -1396,9 +1525,9 @@ class QuotaTest(unittest.TestCase):
         seen = []
         def command(agent, entry, label, admit=None):
             if not seen:
-                # A concurrent setup rebinds finos0 while the first child runs.
+                # A concurrent setup rebinds alt0 while the first child runs.
                 with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
-                    setup.apply(*setup.preview(["codex"], homes={"finos0": str(moved)}), True)
+                    setup.apply(*setup.preview(["codex"], homes={"alt0": str(moved)}), True)
                 with qp.state_folder(read_only=True) as folder:
                     seen.append(qp.read_json(folder, "inflight.json"))
             return original(agent, entry, label, admit)
@@ -1419,7 +1548,7 @@ class QuotaTest(unittest.TestCase):
             before = dr.read_data("host.md")
             moved = self.home / "codexmoved"
             moved.mkdir(mode=0o700)
-            plan = setup.preview(["codex"], homes={"finos0": str(moved)})
+            plan = setup.preview(["codex"], homes={"alt0": str(moved)})
             with mock.patch.object(setup, "invalidate", side_effect=OSError("disk")), self.assertRaises(OSError):
                 setup.apply(*plan, True)
         self.assertEqual(dr.read_data("host.md"), before)
@@ -1464,12 +1593,12 @@ class QuotaTest(unittest.TestCase):
         homes = self.homes(1)
         setup = self.setup_codex(homes)
         self.ready()
-        lines, started = self.apply_during_launch(setup, [{}])  # finos0 removed: the default home alone
+        lines, started = self.apply_during_launch(setup, [{}])  # alt0 removed: the default home alone
         self.assertEqual(started, 0)
         self.assertTrue(all(": off;" in line for line in lines), lines)
         with qp.state_folder(read_only=True) as folder:
             self.assertNotIn("codex", qp.read_cache(folder))
-            self.assertNotIn("finos0", qp.read_json(folder, "backoff.json").get("codex", {}))
+            self.assertNotIn("alt0", qp.read_json(folder, "backoff.json").get("codex", {}))
 
     def test_a_change_then_restore_reads_the_restored_home(self):
         self.codex_server()
@@ -1478,10 +1607,10 @@ class QuotaTest(unittest.TestCase):
         self.ready()
         moved = self.home / "codexmoved"
         moved.mkdir(mode=0o700)
-        lines, started = self.apply_during_launch(setup, [{"finos0": str(moved)}, homes])
+        lines, started = self.apply_during_launch(setup, [{"alt0": str(moved)}, homes])
         self.assertEqual(started, 2)  # the recorded installs equal the reading's again: both homes are read
         with qp.state_folder(read_only=True) as folder:
-            self.assertEqual(set(qp.read_cache(folder)["codex"]), {"default", "finos0"})
+            self.assertEqual(set(qp.read_cache(folder)["codex"]), {"default", "alt0"})
 
     def test_a_renamed_home_at_the_cap_keeps_the_other_families(self):
         entry = self.codex_server()
@@ -1497,7 +1626,7 @@ class QuotaTest(unittest.TestCase):
                                                  "claude": {"default": claude}})
             qp.write_json(folder, "backoff.json", {})
         renamed = dict(entry["configs"])
-        renamed["finos9"] = renamed.pop("finos2")
+        renamed["alt9"] = renamed.pop("alt2")
         self.configure({"codex": dict(entry, configs=renamed), "claude": self.fake("claude")})
         qp.read_family("codex")
         with qp.state_folder(read_only=True) as folder:
@@ -1505,7 +1634,7 @@ class QuotaTest(unittest.TestCase):
             delays = qp.read_json(folder, "backoff.json")
         self.assertEqual(set(cache["codex"]), set(renamed))
         self.assertIn("claude", cache)
-        self.assertNotIn("finos2", delays.get("codex", {}))
+        self.assertNotIn("alt2", delays.get("codex", {}))
 
     def test_status_speaks_only_for_recorded_installs(self):
         entry = self.codex_server()
@@ -1518,11 +1647,11 @@ class QuotaTest(unittest.TestCase):
             qp.write_json(folder, "quota.json", {"codex": {"default": reading, "gone": reading}})
         lines = qp.status_lines()
         configured = qp.configured_labels()
-        self.assertEqual(configured["codex"], {"default", "finos0"})
+        self.assertEqual(configured["codex"], {"default", "alt0"})
         # The resolver counts only recorded installs: the depleted `gone` reading never decides the family, and the
-        # recorded `finos0` with no reading keeps Codex from reading as out.
+        # recorded `alt0` with no reading keeps Codex from reading as out.
         self.assertEqual(qp.quota_state(lines, "codex", configured=configured["codex"]), "unknown")
-        self.assertEqual(qp.quota_state(lines, "codex", labels=("finos0",), configured=configured["codex"]),
+        self.assertEqual(qp.quota_state(lines, "codex", labels=("alt0",), configured=configured["codex"]),
                          "unknown")
         self.assertTrue(any(line.startswith("Quota codex/default: measured") for line in lines), lines)
 
@@ -1530,7 +1659,7 @@ class QuotaTest(unittest.TestCase):
         setup = self.setup_module()
         self.fake("codex")
         (self.home / ".codex").mkdir(mode=0o700)
-        other = self.homes(1)["finos0"]
+        other = self.homes(1)["alt0"]
         link = self.home / "codexlink"
         link.symlink_to(self.home / ".codex")
         with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
@@ -1538,7 +1667,7 @@ class QuotaTest(unittest.TestCase):
                 with self.subTest(homes=homes), self.assertRaises(ValueError):
                     setup.preview(["codex"], homes=homes)
         entry = self.fake("codex")
-        entry["configs"] = {"default": other, "finos0": str(self.home / ".codex")}
+        entry["configs"] = {"default": other, "alt0": str(self.home / ".codex")}
         self.configure({"codex": entry})
         self.assertEqual(qp.config(), {})
 
@@ -1564,16 +1693,16 @@ class QuotaTest(unittest.TestCase):
             reading = {"measured": qp.stamp(qp.now()), "source": qp.SOURCES["codex"], "groups": [group]}
             retry = {"retry_after": qp.stamp(qp.now()), "error": ""}
             with qp.state_folder(create=True) as folder:
-                qp.write_json(folder, "quota.json", {"codex": {label: reading for label in ("default", "finos0", "finos1")}})
-                qp.write_json(folder, "backoff.json", {"codex": {label: retry for label in ("default", "finos0", "finos1")}})
+                qp.write_json(folder, "quota.json", {"codex": {label: reading for label in ("default", "alt0", "alt1")}})
+                qp.write_json(folder, "backoff.json", {"codex": {label: retry for label in ("default", "alt0", "alt1")}})
                 qp.write_json(folder, "inflight.json", {"token": "0" * 48, "started": qp.stamp(qp.now())})
             moved = self.home / "codexmoved"
             moved.mkdir(mode=0o700)
-            setup.apply(*setup.preview(["codex"], homes={"finos0": str(moved)}), True)
+            setup.apply(*setup.preview(["codex"], homes={"alt0": str(moved)}), True)
         with qp.state_folder(read_only=True) as folder:
             self.assertEqual(set(qp.read_cache(folder)["codex"]), {"default"})
             self.assertEqual(set(qp.read_json(folder, "backoff.json")["codex"]), {"default"})
-            # A reading in flight keeps its reservation until its child exits; it publishes nothing for finos0.
+            # A reading in flight keeps its reservation until its child exits; it publishes nothing for alt0.
             self.assertEqual(set(qp.read_json(folder, "inflight.json")), {"token", "started"})
         self.assertIsNotNone(entry)
 

@@ -22,8 +22,27 @@ Two gaps caused it:
 - Test scope is a rule: run only the tests covering the changed code and its traced consumers, never batch more than two modules in one
   command. **Owner decision, 2026-12-08:** manual test runs use the wrapper, which holds the machine-wide lock
   and admits load at or below the one-minute limit. A running review or delegated run does not by itself block
-  admission. F2 tracks stored light checks in `skills/checks/scripts/checks.py`
-  (`run_light`) and the unittest examples in `CONTRIBUTING.md`. Both currently run outside the wrapper.
+  admission. Since F2 of 0.4.0 (`release-0.4.0.md`), every local test goes through the wrapper: a stored light
+  check in `skills/verify/scripts/checks.py` and each brief test `verify_claim.py` runs wait for the lock like any
+  other job. The delegate's single run and its matching receipt are the acceptance evidence; the coordinator does not
+  rerun the delegate's tests, and a spec's integrated check runs once after its last pull request. The lock covers
+  local runs only; the hosted CI command is unchanged.
+- **Light slots (owner, 2026-12-09, replacing the 2026-12-08 rule that every manual test run serialises on the
+  machine-wide lock):** tests still run only through the wrapper, at most two modules per command; only the
+  serialisation of light runs changes. A command is heavy when the part B patterns mark it heavy (the gate's own
+  matcher in `heavy_gate_hook.py`, copied unchanged into the `delegate` and `verify` script folders; with no host config or no `Heavy command:`
+  line it uses the built-in list, and a `Heavy command:` line that is empty or that `shlex` cannot split makes every
+  command heavy, so an unreadable user list fails closed); every other command is light. Heavy runs keep the exclusive lock and every gate.
+  Up to `Light slots` light runs (default 3, accepted 1 to 6) share the machine; each starts only at a one-minute load
+  at or below `Light load` (default 15, any positive number), never above `Load limit`, with the memory gates of its tier, and never while a heavy
+  job holds the lock or waits for it. A waiting heavy job blocks every new light start, waits for the running light
+  runs to drain and then starts alone. Both values are optional lines under `## Heavy jobs`; an invalid or
+  out-of-range value uses the default. The artificial-load refusal stays first for both classes.
+- **Batch mode (owner, 2026-12-10):** measured, 61 test modules run as one wrapper call each took 7,698 s of wall
+  time for 886 s of test time; the admission readings (load, memory pressure, the swap-out window) took most of the
+  rest. `run --batch` runs each module as its own child and normally reuses admission and the lock between modules
+  (part A, "Batch"). The limit of two modules per command applies to the plain form; the batch form runs one
+  module per child, so it is the way to run a longer list.
 - **Enforcement (owner, 2026-11-08):** script and rules, plus the opt-in `PreToolUse` gate on Claude Code (part D). The
   gate is the fifth scoped exception in `CLAUDE.md`, recorded in the same pull request as this spec, and no gate code
   lands before that rule is merged. It never covers Codex or Antigravity.
@@ -42,7 +61,7 @@ Two gaps caused it:
   A `critical` reading always blocks. Acceptable pressure and the swap-out rate still have to meet the window.
   A wait that reaches its cap exits 75 with `no test ran:` and the gate that held the start.
 - **Targeted unittest update (2026-12-08):** the exact direct form `python3 -m unittest <module> [<module>]`
-  (dotted names, no flags or discovery) uses `Unit test memory minimum GB` (default 0.5 GiB, bounds 0.125 to 4,
+  (dotted names, no flags or discovery), unless the heavy patterns name it, uses `Unit test memory minimum GB` (default 1.5 GiB, bounds 0.125 to 4,
   at most three decimal places). When macOS pressure is unreadable, only this form can instead use a readable
   free-memory estimate at or above its minimum at each such poll and the same swap-out window. This does not
   infer a pressure level. Critical pressure or unreadable free memory on macOS always blocks. Heavy jobs
@@ -64,14 +83,15 @@ Two gaps caused it:
 `skills/delegate/scripts/heavy_run.py` runs one command while holding the machine-wide lock. This part states what
 must hold. How the lock is kept is an implementation choice, settled in the code pull request and reviewed there.
 
-- Accountability: the holder records, in the lock file, its label, repository code and folder name, dispatch id, the program name
+- Accountability: the holder records, in the lock file (a light run in its own slot file, never the lock file), its label, repository code and folder name, dispatch id, the program name
   (never arguments, paths or environment values), pids, start time and deadline, so that `status` can say which repository
   and which dispatch started the job. A job past its maximum run time (default 90 minutes, `Max job minutes`) is stopped
   with SIGTERM then SIGKILL and the wrapper exits 124.
 - Usage: `heavy_run.py run -- <command> [args...]` and `status` (whether the lock is held, the holder's label and age
-  only when they are known to belong to the current holder, load, free memory).
-- Exclusion: at any moment at most one protected job runs on the machine, across every repository and every agent that
-  uses the script. A waiter that gives up never disturbs the holder. A holder that dies leaves no state that a later run
+  only when they are known to belong to the current holder, load, free memory; also the light slots in use with
+  the same record fields, and whether a heavy job is waiting).
+- Exclusion: at any moment at most one heavy job runs on the machine, across every repository and every agent that
+  uses the script, and never beside a light run; at most `Light slots` light runs run together. A waiter that gives up never disturbs the holder. A holder that dies leaves no state that a later run
   must repair by guesswork, and no cleanup step may race with an acquisition.
 - Lifetime: protection lasts until the protected job's whole foreground lifecycle ends, including descendants that the
   command started and left running. Work the script cannot see (a container owned by the Docker daemon) is outside it,
@@ -84,16 +104,152 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   names the holder's label and age when known. Load and memory come from `os.getloadavg()` and `vm_stat`, run once per
   poll as fixed argv with no shell; on a platform without `vm_stat` only load is checked and `status` says so. The
   memory gates above add `sysctl -n kern.memorystatus_vm_pressure_level` and the `vm_stat` Swapouts count to each poll.
+  A light run checks the lower of `Light load` and `Load limit` instead of `Load limit` alone, and waits while a heavy job holds or waits for the lock or
+  every light slot is taken; at the cap it exits 75 the same way, naming the gate that held it.
+- Light slots (mechanism, 2026-12-09; kernel locks only, so a killed process leaves nothing to clean up): a heavy run
+  holds a shared `flock` on a separate intent file from its first poll until it starts or gives up (a try that
+  collides with a light admission is retried at once, in short pauses, until held or the wait cap ends; before each
+  try it writes into its own record of the intent file (one of 16) a mark, its own pid and the system-wide monotonic
+  time of its wait cap, which needs no lock, and reads it back; when the mark cannot be written it retries with no
+  pause),
+  so every waiting heavy run is represented at once, then takes the main lock exclusively, so it waits
+  for every shared holder. A light run takes the intent file exclusively without blocking and holds it across its
+  whole admission (a shared `flock` on the main lock, then an exclusive one on one of `Light slots` slot files, all
+  non-blocking; a slot above a lowered `Light slots` that is still in use counts against the new limit), then
+  releases it; holding the intent file, it refuses while a current mark is there, so no light run passes a heavy
+  run during the pause between its tries (a mark counts, whatever other records hold, while its pid lives and its wait cap has not passed, so a
+  heavy run that gave up or ended holds light runs back no longer; an intent file that cannot be read, or one written
+  in the last five seconds that holds no whole mark, also counts, fail closed): no light run is admitted while any heavy
+  run waits, and a heavy run that arrives
+  during a light admission registers right after it. Each lock and slot file is opened twice (owner decision,
+  2026-12-10): a writable descriptor that writes the holder record and never takes a lock, and a separate read-only
+  open file description (`O_RDONLY | O_NOFOLLOW`, the same safety checks, the same file) on which the wrapper takes
+  every admitting `flock` (the main lock shared for light, exclusive for heavy; the slot exclusive). The child starts
+  with `close_fds` and only those read-only descriptors passed (`pass_fds`), so it shares the open file description
+  that already holds the lock: there is no hand-over and no instant between the launch and the holder record in which
+  the lock is free. The child never gets a writable lock or slot descriptor and never the intent descriptor. The
+  wrapper keeps the lock until the command and its process group have ended; a killed wrapper leaves the lock held
+  for as long as the command, or any process that kept the inherited descriptor, runs. Protection then also rests
+  on the holder record, written right after the command starts, which covers group members that closed the inherited
+  descriptor: a light run whose slot records a live process group
+  of a stopped wrapper takes another slot; a light run waits while the main lock records such a heavy group; and a
+  heavy run waits while the main lock or any slot file records one; a slot file that exists but cannot be opened
+  read-only or read safely counts as such a record (fail closed), and so does a nonempty record that cannot be
+  decoded or validated (an interrupted publication), unless the complete `child` field it still shows names a group
+  that is gone; a missing or empty one is free, and publication writes the rest after a short write. `status` counts
+  a slot whose kernel lock is free but whose record names a live group as in use, held by a stopped wrapper's live
+  group, and reports a heavy job waiting only for a shared holder of the intent file, not for a light admission.
+  One start instant, taken right before the launch, sets both the enforced maximum run time and the recorded start
+  and deadline. The intent lock works
+  without metrics consent; the queue tickets stay a metrics count only. When a slot or intent file's location is
+  refused (a link, a foreign owner), a light run waits for the main lock alone, one at a time as before light slots,
+  still at or below the lower of `Light load` and `Load limit`.
+  The shared sandbox allows every lock file (owner, 2026-12-10), so a wrapped run is not such a case.
+- Threat model (owner decision, 2026-12-10): the lock prevents accidental overlap between cooperating jobs on this
+  machine. It does not stop tampering by code that runs as the same user: such code can reopen the lock files by name
+  and rewrite or empty a holder record, and `flock` is advisory, so the command can also release the lock it
+  inherited. Keeping lock descriptors from the child is therefore not a protection, and the shared sandbox keeps its
+  scope of the eight named lock files. Accepted limit (owner decision, 2026-12-10): when a command starts a worker that
+  does not keep the inherited lock descriptors and the wrapper is killed before it writes the holder record, nothing
+  holds the lock or records that worker, so a later run can start beside it.
+- Known limitation in 0.4.0 (owner decision, 2026-12-10, "Theo đề xuất"): heavy-waiter priority is not guaranteed.
+  The pending marks in `heavy-intent.lock` are written without a lock, so two heavy waiters can pick the same record
+  and one can overwrite the other's mark and then leave; a failed first write leaves a short unreserved gap too. In
+  either case a new light run can start while a heavy job still waits for the lock (code round 4 of the pull request,
+  blockers B1 to B3, Acceptance 12 and 13). The heavy job still starts once the light runs drain. The redesign, one
+  `fcntl` byte-range lock per waiter record in place of the marks, follows 0.4.0.
 - Detached work: `run` refuses a command that asks for detached work: `-d` or `--detach` as an option of `up` or `run`
   in any Compose spelling (`docker compose`, `docker-compose`) or of `docker run` and `docker container run`; exit 64
   with a fixed message that tells the caller to wrap a foreground script that starts, tests and tears down.
 - Signals: SIGINT and SIGTERM sent to the wrapper reach the child and the lock is kept until the child has exited;
-  a wrapper killed outright with a child alive keeps the lock held.
+  a wrapper killed outright with a child alive leaves the kernel lock held by the child's inherited read-only
+  descriptor, and its holder record keeps every later start waiting while that child's process group is alive.
+- Exit codes: 64 detached work refused, 75 wait cap, 77 pause, 78 unsafe lock location, 124 maximum run time, 125
+  unit test memory ceiling, 2 bad usage; otherwise the command's own status. Exit 75 means the wait cap ended and no
+  command ran; exit 77 means a pause refused the start; a command that itself exits 75 or 77 is reported as 1. In that
+  case `run` prints one fixed stderr line: `heavy_run: the command exited <n>, a code heavy_run reserves; reported as 1`.
+- Batch (owner decision, 2026-12-10): `heavy_run.py run --batch [--max-minutes-each N] -- <python> -m unittest
+  <module>...` accepts only module names after `-m unittest` (no option, no `discover`) and, as the program, a bare
+  `python3` or `python` or a path to the wrapper's own interpreter; anything else exits 2, and `--max-minutes-each`
+  without `--batch` exits 2. Every module runs as `<the wrapper's own interpreter> -m unittest <module>`, so a
+  look-alike program is never run. The batch is classified as its modules would be one by one, in both the form
+  `python3 -m unittest <module>` and the argv it launches, so a host rule for the wrapper's own interpreter applies:
+  heavy when any of them is heavy, else light, and the unit test memory tier and RSS
+  ceiling apply when every one is the plain unit test form. It goes through the same entry checks and admission
+  (wait, lock or light slot, second pause check), then runs the modules in order, one child each. Heavy batches keep
+  the exclusive lock. Light workers keep their slot and shared lock between modules unless a heavy job is waiting
+  (part F). Before every module after the first under a continuous admission it rechecks the one-minute load (against the
+  limit of its tier) and, where the memory gates exist, the pressure level (critical or unreadable waits; warning waits
+  below the memory minimum), with no swap-out window; a failed recheck polls with the lock held up to the wait cap or
+  the batch's end, whichever comes first (no reading or probe starts past that cap, each probe's timeout ends at it,
+  and a healthy reading counts only when it came back within it), and a cap that ends, the batch's end, a pause that began (checked before every reading of
+  that wait, so a pause releases the lock or slot without waiting for a healthy reading) or a forwarded
+  signal stops the batch before the next module. The end and a signal are checked again right before each launch. Each module has its
+  own maximum run time (`--max-minutes-each`, default `Max job minutes`), enforced on its process group as for a single
+  command; `--max-minutes`, when given, caps the whole batch, and no module starts after it. The holder record is
+  rewritten for each module's child. From a successful launch on, each child is supervised; when its setup (the holder
+  record, the output readers or the supervision itself) fails, its group gets SIGTERM, then SIGKILL after 10 s, it is
+  reaped, the module reads `STOPPED (setup failed)` and the batch stops (with the record kept when the group survives;
+  when the record cannot be written even then, the wrapper keeps the lock until that group is gone).
+  A module whose group outlives it stops the batch with its record kept. Output on stdout: per module one line
+  `=== <module> rc=<n> <seconds>s <OK|FAILED (failures=a, errors=b)|FAILED (no unittest summary)|FAILED (could not
+  start)|TIMEOUT|STOPPED (memory ceiling)|STOPPED (setup failed)>`, a `=== <module> NOT RUN` line for each module
+  never started, and one summary line `=== batch: <n> modules, <a> OK, <b> FAILED, <c> TIMEOUT, <d> NOT RUN; tests
+  ran <t>, failures <f>, errors <e>; <seconds>s[; stopped: <reason>]`.
+  The raw output is never printed (unit S3 of `docs/specs/review-scope.md` part I, I4, replacing the last 200 lines of
+  a module that did not pass): at most the last 64 KiB of its stdout and stderr is kept in memory, and after the
+  summary line come, when a module did not pass or a baseline was used, the failure summary of `test_summary.py` (a
+  count line, per new failure `<test id> <exception class> <file:line of the top frame inside the repository> <first
+  message line, at most 160 characters>`, a `<module> <result>: no failure details` line for a module whose failures
+  could not be read, then `cluster <n>: <k> tests at <file:line>: <normalized message>` with `  tests:` and `  rerun:`
+  lines, failures being one cluster when their top repository frame and their message with numbers, paths and hex ids
+  replaced are equal, and a `baseline:` line listing the baseline failures by id only). In a repository the batch is
+  kept under `<data root>/state/test-batches/<repository code>/<batch id>/` (folders 0700, files 0600): `batch.json`,
+  a metadata receipt (head, checkout identity digest, clean before and after, baseline commit, time, and per module
+  its result, exit code, counts and failing test ids split into new and baseline ones), and `<n>.out`, the kept output
+  of each module that did not pass, with `<n>.err`, its stderr alone, from which `test_summary.py <id>` rebuilds the
+  report as the live batch read it (`<n>.out` only for a batch kept without it); a line `=== kept as batch <id>; test_summary.py <id> prints this again` names it.
+  A batch is kept for 14 days or among the 20 newest of its repository, whichever is fewer, pruned when the next is
+  kept; `status purge` removes the folder. When it cannot be kept (no repository, an unsafe data root, the shared
+  sandbox), one stderr line says so and the summary on stdout is all there is.
+  Exit 0 when every module passed or failed only tests in the baseline (a module whose every counted failure was read
+  and is in the baseline), 128 + the signal number after a forwarded signal, else 1; the entry and admission
+  exits (2, 64, 75, 77, 78) are unchanged. The counts and the test receipt come from the last 8 KiB of the module's
+  stderr alone, through the same strict summary parser as a single run; a missing, ambiguous or malformed summary
+  counts as unavailable and never stops the batch. The batch's own output (the `===` lines, the failure summary and
+  the waiting reports) is handed to one writer thread that writes to the descriptors directly, so a stalled reader of
+  stdout or stderr never keeps the lock and never aborts the wrapper at exit: the lock is released first, then the
+  wrapper waits at most 30 s for the rest. The lock and slot are released when
+  the list ends, on an error and after a signal, and the batch's signal handlers are put back. In a delegated run each
+  module that did not fully pass (a zero exit with a skip, no test or no readable summary included) is one
+  test-receipt entry, which stores the module name like any receipt: negative evidence
+  that hides an earlier pass. A pass in a batch records nothing, because neither its interpreter nor its order against
+  the dispatch's other runs can be bound to the verifier's own launch; run a module on its own for a reusable pass.
+  The entries are written after the lock is released, from the clean-state reading taken at each module's end. Without `--batch` the
+  single-command behavior is unchanged.
+- Baseline (unit S3, review-scope I4): `run --batch --baseline <ref>` (refused without `--batch`; `<ref>` a plain
+  branch or commit name, else exit 2) resolves the merge base of `<ref>` and HEAD before admission (none: exit 2) and
+  reads `<data root>/state/test-baselines/<repository code>/<commit>.json`, the failing test ids per module of that
+  commit. Modules the cache lacks run first under the same admission and lock, as `=== baseline <module> ...` lines,
+  in a detached worktree of the commit made with Git hooks off under `<data root>/state/test-baselines/<repository
+  code>/work-<random>`, never inside the repository (code review D6), always with the standard environment: baseline
+  modules never get the `--pass-env` names, and a cache entry without the `"env": "standard"` marker (one written
+  before this rule) is ignored and rebuilt (security review of PR 557, round 2); the worktree and its Git record are removed once
+  their ids are cached, keeping no other file. A module whose baseline run timed out, stopped or could not be read is
+  not cached and counts as having no baseline failures. One line `=== baseline <commit> built|cached: <n> known
+  failures` follows the summary line. A failure whose test id is in the baseline is counted and listed by id only. The
+  cache keeps the 20 newest commits per repository for 14 days. When the worktree cannot be made the line reads
+  `=== baseline unavailable: ...` and every failure counts as new.
+- Hosted annotations (security review D5): not built in unit S3. Reading a hosted run's failure annotations needs the
+  `hosted-ci` project setting of unit S1 and its own scoped exception in `CLAUDE.md`; the call it would use is the
+  fixed read-only `gh api repos/<owner>/<name>/check-runs/<check run id>/annotations` (GET, no log download).
 - Environment: the child and the script's own `vm_stat` launches start with the allowlisted environment of
   `run_env.py` (`run_env.environment()`), the same helper that `verify_claim.py` and `delegate_env.py` use, plus only
   the variable names the caller lists in `--pass-env NAME`; the structural launch-site test in `test_run_hygiene.py`
   covers the new script. The script never prints, logs or stores the environment, the command's arguments beyond a
-  40-character label passed with `--label`, or any output. Working folder is the caller's, no shell.
+  40-character label passed with `--label`, or any output (the batch form prints the module names and the failure
+  summary, and keeps a module's output only in the private batch folder above; a delegated run's test receipt stores
+  the module names, as for a single run). Working folder is the caller's, no shell.
 - No network, no hook, no background process.
 
 Review findings carried to the implementation, not decided here: a kernel advisory lock on a never-replaced file was
@@ -144,7 +300,9 @@ A `PreToolUse` hook with a `Bash|Monitor` matcher (it makes no decision for `Mon
   allowlisted environment itself, so no outer `run_env.py` is required; an outer `python3 -I <path>/run_env.py --`
   prefix is also recognised and skipped. The gate recognises a wrapped command by this grammar: after `shlex` splitting,
   an optional `run_env.py --` prefix, then an optional `python3`/`python` word with `-I`, then a word whose basename is
-  `heavy_run.py`, then `run`.
+  `heavy_run.py`, then `run`. The batch form (`run --batch ... -- python3 -m unittest <module>...`, part A) is an
+  option of `run`, so it is wrapped by the same grammar; under the built-in list, the same module list run without the
+  wrapper stays heavy when it names more than two modules (custom patterns replace that list).
 - The command is split into simple commands at `;`, `&`, `&&`, `|`, `||` and newlines, and each is matched on its own,
   so `cd app && docker compose up` is denied and `heavy_run.py run -- docker compose up` is not. A command holding a
   here-document, a subshell, command or process substitution, a comment (`#`), a backslash or an unclosed quote is not
@@ -165,6 +323,19 @@ A `PreToolUse` hook with a `Bash|Monitor` matcher (it makes no decision for `Mon
   bound leaves the same deny bytes. A month file that is a symlink, a FIFO, a hard link (two links), another owner's file or of a
   mode other than 0600 is left unwritten, with the same deny bytes and exit 0.
 
+## F. Parallel light batches (owner decision, 2026-12-12)
+
+The owner asked to split tests so they run in parallel and to keep only tests that depend on each other in one runner. On one machine, 3,323 recorded runs (1 November to 12 December 2026) waited 178 hours to run 49, and the 2,686 that ran for at most a minute waited 118 hours to run 7: each start first read memory for a full window of 60 seconds.
+
+1. A plain targeted unit test starts at the first poll that reads `normal` pressure, a readable swap-out count, free memory at or above its floor and load at or below its limit. Any other pressure, and every heavy job, keeps the window. When pressure is unreadable, a plain targeted unit test can use the available-memory estimate at admission and between modules of a batch. The unit test's own memory ceiling still stops a group that grows.
+2. `run --batch --jobs N|auto` (default `auto`) shares a light batch's modules out to as many workers as the machine has light slots, at most N. The first worker is the batch itself. Each other one is a `run --batch` of its own over its share, so admission, the lock, its slot record, limits, signals and reaping are the serial ones. It gives up on a slot after 5 seconds, and the first worker then runs its modules. A heavy batch runs one module at a time.
+3. `--together a,b` keeps modules that share state or an order in one worker, in that order. Which modules depend on each other is the caller's judgment (advisory); a group that names a module outside the batch, or one twice, is refused.
+4. One receipt lists every module in the order given, with the worktree state read before the first worker starts and after the last one ends, so `merge_check.py` reads it as before. A worker that ends without its results fails the batch.
+5. A batch that still has to build a baseline runs serially; the next one finds it cached.
+6. Before each later module, including during the resource recheck, a light worker checks the heavy intent lock and pending marks. It yields its slot and shared lock after the preceding module's process group has ended. The first worker queues for ordinary light admission with the time left from its initial admission wait budget, minus any time spent rejoining the queue, and at most until the batch's `--max-minutes` limit. This admission reads load and memory again and checks for a pause. An extra worker returns its completed results so the first worker can run its remaining modules. A pause, signal, expired wait budget or maximum run time can leave modules `NOT RUN`; a receipt with such modules cannot pass.
+
+Limits: shares are dealt out in turn, not by duration, so one long module can outlast the rest. When the wrapper is killed with SIGKILL, an extra worker finishes its share under its own slot and its results are lost.
+
 ## Acceptance (behavior; tests use synthetic commands and fake readers, no real heavy work)
 
 1. With a job holding the lock, a second `run` waits and exits 75 when the cap ends without starting its command; the
@@ -172,7 +343,11 @@ A `PreToolUse` hook with a `Bash|Monitor` matcher (it makes no decision for `Mon
 2. With load above or free memory below its limit, `run` waits. Equality is allowed. Tests inject the readings.
 3. Two processes racing for a free lock: exactly one starts its command.
 4. A signal sent to the wrapper reaches the child; the lock stays until the child exits. A wrapper killed while a child
-   or grandchild runs leaves the lock held, and the next `run` can start only after they end, with no manual cleanup.
+   or grandchild runs leaves a holder record, and the next `run` can start only after they end, with no manual cleanup.
+   A wrapper killed between the launch and the holder record leaves the lock (a light run's slot too) held by the
+   command's group, so the next heavy and light starts wait until it ends. A child holds only the read-only
+   descriptors of the main lock and, for a light run, its slot, never a writable lock or slot descriptor or the intent
+   descriptor.
 5. Relocating the data root while a job holds the lock does not admit a second job.
 6. `status` prints held or free, load and free memory, and a label or age only when tied to the current holder;
    otherwise "held, owner unknown". It prints nothing from the environment or the command.
@@ -183,6 +358,21 @@ A `PreToolUse` hook with a `Bash|Monitor` matcher (it makes no decision for `Mon
    `docker-compose up -d`, `docker compose run -d SERVICE` and `docker run --detach IMAGE`.
 10. The record carries the repository, dispatch id and program name and nothing path-like; a command past its maximum run time is stopped (exit 124) and the lock is freed.
 11. The test module finishes in seconds and starts no Docker or other heavy work.
+12. Light runs start beside each other up to `Light slots`; the next one waits and exits 75 at the cap naming the
+    slot gate. A light run waits while load is above `Light load`, memory pressure is not normal, or a heavy job holds
+    or waits for the lock.
+13. A heavy run waits while any light slot is held and starts alone when they drain; a heavy run never runs beside a
+    light run or another heavy run.
+14. `Light slots` and `Light load` come from the canonical host config; invalid values use 3 and 15.
+15. `status` shows the light slots in use and a waiting heavy job; its heavy lines are unchanged.
+16. A command that exits 75 or 77 makes `run` exit 1 with the fixed reserved-code line; the wait cap still exits 75
+    with `no test ran:` and a pause 77.
+17. `run --batch` reuses its admission (one memory watch, one light slot per light worker) until a heavy waiter
+    makes a light worker yield, and runs each module as its own
+    child; a failing module prints its bounded output and the next one runs; a module past its own cap is stopped and
+    reported as `TIMEOUT`; a failed recheck waits with the lock held and, at the cap, ends the batch with `NOT RUN`
+    lines and a free lock; a pause between modules stops it; a command that is not a module list exits 2. The gate
+    allows the wrapped batch form.
 
 ## Out of scope
 

@@ -93,8 +93,8 @@ class NotesSchemaTest(unittest.TestCase):
             '0.2.3/away-decisions': ('setup', '/setup afk', [state, 'afk-decisions']),
             '0.2.3/question-gate-trust': ('hook', None, None),
             '0.2.3/codex-hook-trust': ('hook', None, None),
-            '0.2.4/checks-setup': ('setup', '/setup checks', [state, 'repo-checks']),
-            '0.2.5/checks-store': ('setup', '/setup checks', [state, 'no-checks-section']),
+            '0.2.4/checks-setup': ('setup', '/setup verify', [state, 'repo-checks']),
+            '0.2.5/checks-store': ('setup', '/setup verify', [state, 'no-checks-section']),
             '0.2.5/parallel-settings': ('setup', '/setup delegation', [state, 'no-project-settings']),
             '0.2.5/project-settings': ('setup', '/setup project', [state, 'no-project-settings', 'no-global-lines']),
             '0.2.5/project-labels': ('setup', '/setup project', [state, 'no-project-labels']),
@@ -116,6 +116,8 @@ class NotesSchemaTest(unittest.TestCase):
             '0.3.2/fnl-aliases-removed': ('removed', None, None),
             '0.3.3/coordinator-threshold': ('setup', '/setup compaction', None),
             '0.3.3/per-model-threshold': ('setup', '/setup compaction', None),
+            '0.4.0/settings-file': ('setup', '/setup convert', [state, 'settings-file']),
+            '0.4.0/deferred-tests': ('setup', '/setup release', None),
         }
         for ident, (kind, setup, check) in expected.items():
             with self.subTest(item=ident):
@@ -160,7 +162,7 @@ class NotesSchemaTest(unittest.TestCase):
         self.assertEqual([item['kind'] for item in parsed[1]['items']][:5], ['setup', 'setup', 'setup', 'setup', 'rename'])
         store = parsed[1]['items'][0]
         self.assertEqual(store['id'], '0.2.5/checks-store')
-        self.assertEqual(store['setup'], '/setup checks')
+        self.assertEqual(store['setup'], '/setup verify')
         for phrase in ('0.2.4', 'no longer read', 'each repository', '## Checks', 'host.md', 'by hand'):
             self.assertIn(phrase, store['text'])
         # Parallel limits and caps are set again before the old section is deleted.
@@ -219,6 +221,17 @@ class NotesSchemaTest(unittest.TestCase):
         for phrase in ('git -c core.hooksPath=/dev/null update-ref -d', 'configured hooks', 'only the reference',
                        'objects', 'mirror clones and bundles', 'metrics purge', 'Never push `refs/finolabs/*`'):
             self.assertIn(phrase, privacy)
+
+    def test_040_renamed_checks_names_verify_and_the_broken_paths(self):
+        items = {item['id']: item for entry in u.parse_notes(json.loads(NOTES.read_text()))
+                 for item in entry['items']}
+        renamed = items['0.4.0/renamed-checks']
+        self.assertEqual(renamed['kind'], 'rename')
+        self.assertNotIn('setup', renamed)
+        for phrase in ('verify', 'no alias', '/setup verify', 'skills/checks/scripts/', 'breaks', '/setup doctor'):
+            self.assertIn(phrase, renamed['text'])
+        # Every setup step names the current feature; /setup checks is gone.
+        self.assertFalse([ident for ident, item in items.items() if item.get('setup') == '/setup checks'])
 
     def test_031_names_the_agent_levels_retirement_and_its_conversion(self):
         items = {item['id']: item for entry in u.parse_notes(json.loads(NOTES.read_text()))

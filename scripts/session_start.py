@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Read-only SessionStart reminder for Claude Code and Codex; fail open, exit 0.
 
+In worker mode (a run `delegate_env.py` launched; docs/specs/worker-mode.md) it prints one fixed line and nothing else.
 After the reminder it prints the plugin's state from local files only: the
 delegation mode, roles and posting state, cached quota and this project's open ledger
 dispatches (per-family words only for the families the host config lists as present), a fixed warning when the repository's main checkout is off its default
-branch and, when available, this session's fresh context counts. Every value
-printed is a fixed word or a capped integer, never text read from a file, because the hook also runs in untrusted repositories.
+branch and, when available, this session's fresh context counts. The coordinator advisory prints a validated host and
+UTC timestamp for another session's holder record. The state summary uses fixed words and capped integers because
+the hook also runs in untrusted repositories.
 One scoped exception: while an away lease is live, the afk overlay the owner approved for this repository (its bytes
 must match the recorded digest; see `afk_overlay.py`).
 The one exception is the host's own session id, printed only when it is a lowercase UUID, so the agent can run the
@@ -32,7 +34,7 @@ OPEN_CAP = 99
 
 
 # The skills marked `disable-model-invocation: true` (tests/test_session_start.py keeps this list equal to the folders).
-USER_ONLY = ("help", "setup", "status", "afk", "update")
+USER_ONLY = ("help", "setup", "afk", "update")
 USER_ONLY_LINE = (
     "User-only skills (" + ", ".join(USER_ONLY) + ") are for the user to type; never call them "
     "with the Skill tool. Answer questions about this plugin by reading the help skill's references{route}; "
@@ -49,11 +51,11 @@ COMPACT_TITLE = (
     "rename it in the session-start title format if it is stale, then continue from the handover.\n")
 
 COMPACT_DELEGATION = (
-    "\nDelegation after compaction (advisory, agent judgment): before the first of two or more independent "
-    "tasks, apply the delegate skill's \"Keep or hand off\" (under auto, before reading code); send reviews and "
-    "parallel work to another agent family when one is present, not yourself or a session of your own family; "
-    "start each run in the host's background mode, never `( … ) &` or nohup; "
-    "name it with the label `ledger.py start` prints; re-read the delegate skill if its steps are not in context.\n")
+    "\nDelegation after compaction (advisory, agent judgment): under auto, apply the delegate skill's "
+    "\"Keep or hand off\" to each implementation task before reading code, any write, or creating its branch or "
+    "worktree. In suggest, apply it before starting multiple independent tasks. Send reviews and parallel work "
+    "to another agent family when present. Start runs in the host's background mode, never `( … ) &` or nohup; "
+    "use the label from `ledger.py start`. Re-read delegate if needed.\n")
 
 
 def delegation_word():
@@ -65,36 +67,38 @@ def delegation_word():
         return "unknown"
 
 
-def present_families():
-    """The families a usable assignment matrix or `## Agents on this machine` lists as present, in fixed order.
+def present_families(text=None):
+    """The families the resolver's source lines (`decision_matrix.py summary`) or `## Agents on this machine` lists as
+    present, in fixed order.
 
     All four when neither lists one, or on any error, so a missing or broken config hides nothing.
     """
     try:
-        import assignments
+        import decision_matrix
         import review_config as config
-        text = config.host_text()
+        if text is None:
+            text = config.host_text()
         if not isinstance(text, str):
             raise ValueError("host")
         found = set(config.present_families(text))
-        matrix = assignments.parse(text)
-        if config.usable(matrix):
-            for name in matrix.agents:
-                found.add("claude" if name.startswith("claude") else "zcode" if name.startswith("zcode") else name)
+        facts, _ = config.facts(text, decision_matrix.load_source(text))
+        found |= facts["lined"]
         return tuple(family for family in ALL_FAMILIES if family in found) or ALL_FAMILIES
     except Exception:
         return ALL_FAMILIES
 
 
-def roles_words(families=ALL_FAMILIES):
+def roles_words(families=ALL_FAMILIES, text=None):
     """Read canonical roles once; render only closed enumerations, never config text."""
-    keys = ("code review", "security review", "navigator", "judge")
+    keys = ("code review", "security review", "judge")
     try:
         import review_config as config
-        text = config.host_text()
+        if text is None:
+            text = config.host_text()
         if not isinstance(text, str):
             raise ValueError("host")
-        roles, posting = config.read_roles(text), config.read_posting(text)
+        import decision_matrix
+        roles, posting = config.read_roles(text, decision_matrix.load_source(text)), config.read_posting(text)
         parts = []
         for key in keys:
             allowed = ("host", "jev") if key == "judge" else ALL_FAMILIES
@@ -113,18 +117,26 @@ def roles_words(families=ALL_FAMILIES):
             value = posting.get(family, "unverified")
             word = value if isinstance(value, str) and value in ("yes", "no", "unverified") else "unknown"
             posts.append(f"{family} {word}")
+        # A matrix line that still names the retired navigator role is read as advisor (0.4.0) and named once here; an
+        # invalid matrix sets no role, so it names none.
+        import assignments
+        matrix = assignments.parse(text)
+        if matrix.state == 'valid' and matrix.retired:
+            parts.append("navigator retired, read as advisor")
         return "; ".join(parts) + "; posting " + ", ".join(posts)
     except Exception:
-        return ("code review unknown; security review unknown; navigator unknown; judge unknown; "
+        return ("code review unknown; security review unknown; judge unknown; "
                 "posting claude unknown, codex unknown, antigravity unknown, zcode unknown")
 
 
-def assignments_line():
-    """One fixed line with a count only, and only when the assignment matrix is valid with its own yes consent."""
+def assignments_line(text=None):
+    """One fixed line with a count only, and only while the resolver's source routes (`decision_matrix.py summary`)."""
     try:
         import review_config as config
-        text = config.host_text()
-        count = config.matrix_agents(text) if isinstance(text, str) else None
+        if text is None:
+            text = config.host_text()
+        import decision_matrix
+        count = config.matrix_agents(text, decision_matrix.load_source(text)) if isinstance(text, str) else None
         if type(count) is int and 0 <= count <= 8:
             return f"Assignments: {count} agents set; dispatch with route_pick.py's model and effort\n"
     except Exception:
@@ -226,11 +238,11 @@ AWAY_RUN_LINE = ('Away mandate active, and this is a delegated run: follow its b
 
 
 def away_line():
-    """The fixed away line, or the one for a delegated run, only while a valid, unexpired lease exists; it reads nothing else and prints no content."""
+    """The fixed away line only when a live lease covers this working repository."""
     try:
         import time
         import away_lease
-        if away_lease.live_lease(time.time()) is None:
+        if away_lease.covered_lease(os.getcwd(), time.time()) is None:
             return ""
         return AWAY_RUN_LINE if os.environ.get("FNL_DISPATCH_ID") else AWAY_LINE
     except Exception:
@@ -244,10 +256,6 @@ def overlay_lines():
     local, untracked `AGENTS.afk.md` whose SHA-256 equals the trust anchor the owner approved. Any error prints nothing.
     """
     try:
-        import time
-        import away_lease
-        if away_lease.live_lease(time.time()) is None:
-            return ""
         import afk_overlay
         return afk_overlay.lines(os.getcwd())
     except Exception:
@@ -277,18 +285,52 @@ def checkout_line():
         return ""
 
 
+def release_flow_line():
+    """Read settings only, and print fixed words when either release preference is on."""
+    try:
+        from project_progress import find_root, release_flow
+        flow = release_flow(find_root(os.getcwd()))
+        release, build = flow['release-branch'][0], flow['dev-build'][0]
+        if 'on' in (release, build):
+            return f"Release flow: release branch {release}, dev build {build}\n"
+    except (OSError, ValueError, ImportError):
+        pass
+    return ""
+
+
 def state_block():
-    families = present_families()
+    # Read the host text once; when the reader is unavailable each line falls back to its own fixed words.
+    try:
+        import review_config
+        text = review_config.host_text()
+    except Exception:
+        text = None
+    families = present_families(text)
     return ("\nPlugin state (local files; fixed words and counts only)\n"
             f"Delegation mode: {delegation_word()}\n"
-            f"Roles: {roles_words(families)}\n"
-            f"{assignments_line()}"
+            f"Roles: {roles_words(families, text)}\n"
+            f"{assignments_line(text)}"
             f"Quota (cached): {quota_words(families)}\n"
             f"Open ledger dispatches: {open_dispatches()}\n"
             f"Parallel slots: {parallel_words(families)}\n"
             f"{away_line()}"
             f"{overlay_lines()}"
+            f"{release_flow_line()}"
             f"{checkout_line()}")
+
+
+WORKER_LINE = ("Delegated run: follow the brief; skip coding-router; do not run merge_check.py or gh pr; "
+               "the coordinator owns gates and reviews. In a delegated run, run every command in the foreground. "
+               "Never start a background command or end your turn while one runs. Commit before you report.\n")
+
+
+def worker():
+    """Worker mode (docs/specs/worker-mode.md): a valid FNL_DISPATCH_ID and FNL_RUN_ROLE=worker; any error is not."""
+    try:
+        from run_env import worker_mode
+        return worker_mode() is True
+    except Exception:
+        return False
 
 
 def main():
@@ -296,8 +338,18 @@ def main():
     try:
         sys.dont_write_bytecode = True
         sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
+    except Exception:
+        pass
+    if worker():
+        # A delegated run gets this one line and nothing else: never the id, state, router or handover text.
+        try:
+            print(WORKER_LINE, end="")
+        except (OSError, UnicodeError):
+            pass
+        return 0
+    try:
         from mode import effective
-        routing = effective()["routing"]
+        routing = effective(keys=("routing",))["routing"]
     except Exception:
         pass  # an unavailable reader must keep the default reminder
     try:
@@ -332,6 +384,14 @@ def main():
             event = json.loads(raw.decode("utf-8"))
             if isinstance(event, dict) and isinstance(event.get("session_id"), str) and SESSION_ID.fullmatch(event["session_id"]):
                 print(f"Session id: {event['session_id']}")
+            if isinstance(event, dict) and isinstance(event.get("session_id"), str) and event["session_id"]:
+                try:
+                    from handover_state import holder
+                    status = holder(os.getcwd(), event["session_id"])
+                    if status.startswith("other "):
+                        print(f"Another session coordinates this repository ({status[6:]}). Ask the user before writing.")
+                except Exception:
+                    pass
             if (isinstance(event, dict) and event.get("source") != "compact"
                     and isinstance(event.get("session_id"), str) and event["session_id"]):
                 try:

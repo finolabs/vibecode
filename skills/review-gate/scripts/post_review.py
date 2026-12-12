@@ -13,10 +13,18 @@ none; its second line must say it was relayed. No repository argument, browser,
 editing or generic gh command is allowed.
 The repository comes only from the checkout's origin remote.
 
+One report may carry several kinds (docs/specs/review-scope.md I6): every line that is exactly a review marker starts
+the next comment, so a report of code, security and docs reviews posts as one comment per kind, each with its own
+marker, all at one head; ui posts alone, and so does a relay. Every comment is checked before the first is posted.
+In worker mode, and with --dispatch ID, each marker's kind must be one the review dispatch was routed for (its
+`ledger.py start --review-kind`); without a dispatch id that check is left to merge_check.py.
+
 Beyond the first line, only the review-round structure is read (docs/specs/review-rounds.md 4.3, 5.3, grammar in
 review_pr.py): a REWORK's count line and blocker ids, an APPROVE's lack of both, and the rulings under
 `### Earlier findings`, which must be exactly the open earlier ids of the kind on this pull request (read from its
-comments by writers, whose access is looked up with `gh api`). A refusal prints one fixed reason naming the rule and
+comments by writers, whose access is looked up with `gh api`). A second line naming `exception=<comment id>` posts only
+when that comment is a counted owner exception for this kind, head and reviewer family by the login `gh api user`
+reports (docs/specs/review-scope.md part D). A refusal prints one fixed reason naming the rule and
 exits 2. A comment in a public repository
 is public. This wrapper narrows commands, not the credential's underlying powers;
 it never reads, stores or searches for a token. Credential injection belongs to
@@ -310,7 +318,7 @@ def trusted_gh():
 
 
 def gh_call(executable, args, body=None, not_found=None):
-    """Only the three fixed call sites below supply argv; never a shell. With `not_found`, GitHub's 404 returns it."""
+    """Only the four fixed call sites in this file supply argv; never a shell. With `not_found`, a 404 returns it."""
     try:
         result = subprocess.run([executable, *args], input=body, text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -340,7 +348,7 @@ def gh_call(executable, args, body=None, not_found=None):
 
 def view(executable, pr, repo):
     try:
-        result = gh_call(executable, ["pr", "view", str(pr), "--repo", repo, "--json", "headRefOid,comments"])
+        result = gh_call(executable, ["pr", "view", str(pr), "--repo", repo, "--json", "headRefOid,baseRefOid,comments"])
         if len(result.encode()) > 4 * 1024 * 1024:
             raise ValueError("oversized view")
         data = json.loads(result)
@@ -378,7 +386,54 @@ def writer_check(executable, repo):
     return can_write
 
 
-def check_relay(body, relay):
+def split_report(body):
+    """The report's comments, in order: each starts at a line that is exactly a review marker; text between two of them
+    belongs to the earlier one, without its trailing newlines but one. One section keeps the body byte for byte. Raises
+    ValueError when the kinds repeat, the heads differ, or ui shares the report with another kind."""
+    lines, starts, offset = body.split("\n"), [], 0
+    for line in lines:
+        if MARKER.fullmatch(line):
+            starts.append(offset)
+        offset += len(line) + 1
+    if not starts or starts[0] != 0:
+        raise ValueError("invalid marker")
+    if len(starts) == 1:
+        return [body]
+    sections = [body[start:end].rstrip("\n") + "\n" for start, end in zip(starts, starts[1:])] + [body[starts[-1]:]]
+    markers = [MARKER.fullmatch(marker_line(section)) for section in sections]
+    kinds = [marker[1] for marker in markers]
+    if len(set(kinds)) != len(kinds) or "ui" in kinds or len({marker[2] for marker in markers}) != 1:
+        raise ValueError("one report posts distinct code, security and docs reviews of one head")
+    return sections
+
+
+def dispatch_start(dispatch):
+    """The one start record of a review dispatch, read only from the local ledger."""
+    found = []
+    for line in dr.read_data("ledger.jsonl", 16 * 1024 * 1024).decode("utf-8").split("\n"):
+        if line.strip():
+            rec = json.loads(line)
+            if isinstance(rec, dict) and rec.get("id") == dispatch and rec.get("event") == "start":
+                found.append(rec)
+    if len(found) != 1 or found[0].get("kind") != "review":
+        raise ValueError("no review dispatch")
+    return found[0]
+
+
+def history_eligibility(checkout, base, head):
+    """The merge check's tie for the history walk (`review_route.history_eligibility`), from the local ledger read
+    only; None when the ledger or the base cannot be read."""
+    try:
+        import review_route
+        ledger = review_route.local_ledger()
+        if ledger is None or not isinstance(base, str) or not re.fullmatch(r"[0-9a-f]{40}", base):
+            return None
+        return review_route.history_eligibility(checkout, ledger, base, head)
+    except Exception:  # noqa: BLE001 - unreadable evidence is handled by the conservative rule in `post_locked`
+        return None
+
+
+def check_relay(body, relay, checkout, repo):
     """The relay receipt's fields, refused when they or the record do not fit this body's review kind; None when not relayed."""
     if relay is None:
         return None
@@ -390,44 +445,253 @@ def check_relay(body, relay):
         raise ValueError("invalid relay")
     # The one record this script can check: a lease relay needs a live away lease. The standing record and
     # the owner's yes are labels the coordinator declares, not proof (agent-roles.md part D).
-    if authority == "lease-security" and away_lease.live_lease(time.time()) is None:
-        raise ValueError("no live away lease")
+    if authority == "lease-security" and away_lease.covered_lease(checkout, time.time(), repo.casefold()) is None:
+        raise ValueError("no live away lease covering this repository")
     return fields
 
 
-def post(pr, path, checkout, relay=None):
+def check_exception(executable, body, comments):
+    """A second line naming `exception=<comment id>` posts only when that comment is a counted owner exception for this
+    kind, head and reviewer family, written by the login the host CLI reports (docs/specs/review-scope.md D1 rule 4)."""
+    second = (body.split("\n") + ["", ""])[1]
+    cid, problem = review_pr.exception_field(second)
+    if problem:
+        raise Refused(problem)
+    if cid is None:
+        return
+
+    def read_login():
+        try:
+            answer = gh_call(executable, ["api", "user", "--jq", ".login"]).strip()
+        except CannotPost:
+            return None
+        return answer if LOGIN.fullmatch(answer) and not answer.endswith("[bot]") else None
+    marker = MARKER.fullmatch(marker_line(body))
+    reviewer = re.match(r"Reviewer: (claude|codex|antigravity|zcode)(?=$|[ ;,(])", second)
+    granted = review_pr.counted_exceptions(comments, read_login).get(cid)
+    if granted is None or granted != (marker[1], marker[2], reviewer[1] if reviewer else None):
+        raise Refused(f"exception {cid} is no owner exception for this kind, head and reviewer by the host CLI's login")
+
+
+class PartlyPosted(Exception):
+    """A several-kind report stopped after some of its comments were verified (code review B2 of PR 552): `done` holds
+    (kind, comment id or None) of each verified comment, `unverified` the kind whose write may have landed, `pending`
+    the kinds not sent, and `error` the CannotPost or Refused that stopped it. The draft stays; a rerun of the same
+    command skips every comment already on the pull request, so nothing is posted twice."""
+
+    def __init__(self, error, done, unverified, pending):
+        super().__init__(str(error))
+        self.error, self.done, self.unverified, self.pending = error, done, unverified, pending
+
+    def status(self):
+        parts = ["posted " + ", ".join(kind + (f" (comment {cid})" if cid else "") for kind, cid in self.done)
+                 if self.done else "posted nothing"]
+        if self.unverified:
+            parts.append(f"{self.unverified} sent but not verified")
+        if self.pending:
+            parts.append("not posted " + ", ".join(self.pending))
+        return "; ".join(parts) + "; rerun the same command: comments already posted are skipped"
+
+
+def second_line(section):
+    return (section.split("\n") + ["", ""])[1]
+
+
+def find_posted(comments, section, login, cid=None):
+    """(True, comment id) when an unedited comment by the posting `login`, with a comment id (`cid` when given), holds
+    exactly `section`; else (False, None). A comment by another account never stands in for a post (code review B2 and
+    security review B1 of PR 552)."""
+    for comment in comments:
+        found = review_pr.comment_id(comment) if isinstance(comment, dict) else None
+        author = comment.get("author") if isinstance(comment, dict) else None
+        if (found is not None and (cid is None or found == cid) and isinstance(author, dict)
+                and author.get("login") == login and comment.get("body") == section
+                and comment.get("includesCreatedEdit") is False):
+            return True, found
+    return False, None
+
+
+def posting_login(executable):
+    """The login the host CLI posts as; without it no post's provenance can be established, so nothing is posted."""
+    try:
+        answer = gh_call(executable, ["api", "user", "--jq", ".login"]).strip()
+    except CannotPost:
+        raise CannotPost("no-auth") from None
+    if not LOGIN.fullmatch(answer):
+        raise CannotPost("no-auth")
+    return answer
+
+
+def written_id(output):
+    """The comment id in the URL `gh pr comment` prints, or None."""
+    lines = output.strip().split("\n") if isinstance(output, str) else []
+    match = review_pr.COMMENT_URL.fullmatch(lines[-1].strip()) if lines else None
+    return int(match[1]) if match else None
+
+
+def hold(path):
+    """An exclusive lock on the draft, so two runs of one report never post it at once; refused when held."""
+    import fcntl
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        raise Refused("another run is posting this report") from None
+    return fd
+
+
+LOCKS = ROOT / "locks"
+
+
+def hold_report(repo, pr, sections):
+    """Exclusive locks shared by every run that posts the same review (code review B2 of PR 552 round 4): one per
+    target and report identity (repository, pull request, kind, head) for each section, in the data root's private
+    state, so two drafts of one report (two `--body-brief` or `--body-stdin` runs, each with its own staging copy)
+    never both read the comments before either posts. Refused when another run holds one. The lock files hold
+    nothing; each is named by a digest of its identity."""
+    import fcntl
+    import hashlib
+    keys = sorted({hashlib.sha256(f"{repo}\0{pr}\0{match[1]}\0{match[2]}".encode()).hexdigest()
+                   for match in (MARKER.fullmatch(marker_line(section)) for section in sections)})
+    held = []
+    try:
+        with dr.data_folder(LOCKS, create=True, private=True) as folder:
+            for key in keys:
+                fd = os.open(key + ".lock", os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600,
+                             dir_fd=folder)
+                held.append(fd)
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+                    raise ValueError("unsafe posting lock")
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    raise Refused("another run is posting this report") from None
+    except BaseException:
+        for fd in held:
+            os.close(fd)
+        raise
+    return held
+
+
+def post(pr, path, checkout, relay=None, dispatch=None):
     repo = checkout_remote(checkout)
     body = read_body(path)
-    marker = marker_line(body)
-    relayed = check_relay(body, relay)
-    problem = review_pr.structure_problem(MARKER.fullmatch(marker)[3], body)
-    if problem:
-        raise Refused(problem)
+    sections = split_report(body)
+    several = len(sections) > 1
+    if relay is not None and several:
+        raise ValueError("a relay posts one kind")
+    relayed = check_relay(body, relay, checkout, repo)
+    # An owner exception covers one kind at one head (docs/specs/review-scope.md D1): it never rides in a batch.
+    if several and any(review_pr.exception_field(second_line(section)) != (None, None) for section in sections):
+        raise Refused("a review under an owner exception posts its one kind alone")
+    start = dispatch_start(dispatch) if dispatch is not None else None
+    for section in sections:
+        marker = MARKER.fullmatch(marker_line(section))
+        if start is not None:
+            if not review_pr.routed_for(review_pr.routed_kinds(start), marker[1]):
+                raise Refused(f"the review dispatch was not routed for {marker[1]}")
+            recorded = start.get("exception") if type(start.get("exception")) is int else None
+            named, _ = review_pr.exception_field(second_line(section))
+            if recorded != named:
+                raise Refused("the marker must name exactly the owner exception its review dispatch recorded")
+        problem = review_pr.structure_problem(marker[3], section)
+        if problem:
+            raise Refused(problem)
+    lock = hold(path)
+    try:
+        # Held from the first read of the comments through the last verification.
+        shared = hold_report(repo, pr, sections)
+        try:
+            return post_locked(pr, path, repo, sections, several, relayed, checkout)
+        finally:
+            for fd in shared:
+                os.close(fd)
+    finally:
+        os.close(lock)
+
+
+def post_locked(pr, path, repo, sections, several, relayed, checkout=None):
+    body = "".join(sections)
     executable = trusted_gh()
-    before = view(executable, pr, repo)
-    if MARKER.fullmatch(marker)[2] != before["headRefOid"]:
+    current = view(executable, pr, repo)
+    head = current["headRefOid"]
+    if MARKER.fullmatch(marker_line(body))[2] != head:
         raise ValueError("reviewed head changed")
-    if len(before["comments"]) >= review_pr.PAGE:
+    login = posting_login(executable)
+
+    def kinds(items):
+        return [MARKER.fullmatch(marker_line(section))[1] for section in items]
+    done, pending = [], []
+    for section in sections:
+        found, cid = find_posted(current["comments"], section, login)
+        (done.append((kinds([section])[0], cid)) if found else pending.append(section))
+    if len(current["comments"]) + len(pending) > review_pr.PAGE:
         raise Refused(f"{review_pr.PAGE} or more comments; an earlier report may be cut off")
-    problem = review_pr.report_problem(body, before["comments"], writer_check(executable, repo))
-    if problem:
-        raise Refused(problem)
-    # Supply the already verified bytes on stdin, so gh never reopens a swapped
-    # body pathname. Beyond the round structure checked above, the body is opaque.
-    gh_call(executable, ["pr", "comment", str(pr), "--repo", repo, "--body-file", "-"], body)
-    after = view(executable, pr, repo)
-    if after["headRefOid"] != before["headRefOid"]:
-        raise CannotPost("other")
-    if not any(isinstance(c, dict) and c.get("body") == body for c in after["comments"]):
-        raise CannotPost("other")
-    # Delete only this validated run's draft, after observing the exact post.
+    can_write = writer_check(executable, repo)
+    # The open ids come from the merge check's own history walk, so a REWORK no dispatch tied opens none (owner
+    # decision, 11/12/2026). Without it, a kind with an earlier REWORK is refused: its open ids could differ from the merge check's.
+    walk = history_eligibility(checkout or Path.cwd(), current.get("baseRefOid"), head)
+
+    def validate(section, comments):
+        kind = MARKER.fullmatch(marker_line(section))[1]
+        if walk is None and any(item["verdict"] == "REWORK" for item in review_pr.reports(comments, can_write, kind)):
+            raise Refused("the local ledger cannot be read to tell which earlier REWORKs "
+                          "count; post from the pull request's checkout")
+        problem = review_pr.report_problem(section, comments, can_write, walk)
+        if problem:
+            raise Refused(problem)
+        check_exception(executable, section, comments)
+    for section in pending:  # every comment is checked before the first write
+        validate(section, current["comments"])
+    sent = 0
+
+    def stop(error, index, unverified=None):
+        if not several:
+            raise error
+        raise PartlyPosted(error, done, unverified, kinds(pending[index + (unverified is not None):])) from None
+    for index, section in enumerate(pending):
+        kind = kinds([section])[0]
+        if index:
+            # Reconcile with the latest read first: a section another attempt already posted is not sent again.
+            found, cid = find_posted(current["comments"], section, login)
+            if found:
+                done.append((kind, cid))
+                continue
+            # Revalidate against the refreshed head and round history the last read returned.
+            try:
+                validate(section, current["comments"])
+            except (Refused, CannotPost) as error:
+                stop(error, index)
+        # Supply the already verified bytes on stdin, so gh never reopens a swapped
+        # body pathname. Beyond the round structure checked above, the body is opaque.
+        try:
+            written = written_id(gh_call(executable, ["pr", "comment", str(pr), "--repo", repo, "--body-file", "-"],
+                                         section))
+            failed = None
+        except CannotPost as error:
+            written, failed = None, error  # the write may have landed: reconcile with one read before reporting
+        sent += 1
+        try:
+            after = view(executable, pr, repo)
+        except CannotPost as error:
+            stop(failed or error, index, kind)  # unverified; a rerun finds it if it landed
+        found, cid = find_posted(after["comments"], section, login, written)
+        if failed is not None and not found:
+            stop(failed, index)
+        if after["headRefOid"] != head or not found:
+            stop(CannotPost("other"), index, kind)
+        done.append((kind, cid))
+        current = after
+    # Delete only this validated run's draft, after observing every comment.
     root = dr.consent_root()
     relative = Path(os.path.abspath(path)).relative_to(root / ROOT)
     with dr.data_folder(ROOT, private=True) as parent:
         with dr.descend(parent, relative.parts[0], private=True) as folder:
             os.unlink("body.md", dir_fd=folder)
         os.rmdir(relative.parts[0], dir_fd=parent)
-    if relayed:
+    if relayed and sent:
         try:
             return record.write_relay(relative.parts[0][len("post-"):], **relayed)
         except Exception as error:
@@ -442,7 +706,31 @@ def positive_pr(value):
     return int(value)
 
 
+def review_dispatch(dispatch):
+    """True when the dispatch has exactly one ledger start record, of kind `review`, and no finish: an open review
+    dispatch (docs/specs/worker-mode.md B1); read only."""
+    kinds, finishes = [], 0
+    for line in dr.read_data("ledger.jsonl", 16 * 1024 * 1024).decode("utf-8").split("\n"):
+        if line.strip():
+            rec = json.loads(line)
+            if isinstance(rec, dict) and rec.get("id") == dispatch:
+                if rec.get("event") == "start":
+                    kinds.append(rec.get("kind"))
+                finishes += rec.get("event") == "finish"
+    return kinds == ["review"] and finishes == 0
+
+
 def main(argv=None):
+    import run_env  # docs/specs/worker-mode.md B1: in worker mode only a review dispatch posts
+    dispatch = None
+    if run_env.worker_mode():
+        dispatch = os.environ.get("FNL_DISPATCH_ID")
+        try:
+            allowed = review_dispatch(os.environ["FNL_DISPATCH_ID"])
+        except Exception:
+            allowed = False
+        if not allowed:
+            run_env.refuse_in_worker_mode()
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False, add_help=False)
     parser.add_argument("pr", type=positive_pr)
     parser.add_argument("--body-file")
@@ -451,7 +739,12 @@ def main(argv=None):
     parser.add_argument("--relay-reviewer")
     parser.add_argument("--relayed-by")
     parser.add_argument("--relay-authority")
+    parser.add_argument("--dispatch", metavar="ID", help="the review dispatch whose routed kinds each marker must match")
     args = parser.parse_args(argv)
+    if args.dispatch is not None:
+        if not run_env.DISPATCH_ID.fullmatch(args.dispatch) or dispatch not in (None, args.dispatch):
+            parser.error("--dispatch needs this run's dispatch id")
+        dispatch = args.dispatch
     relay = (args.relay_reviewer, args.relayed_by, args.relay_authority)
     if any(value is not None for value in relay) and (not all(relay) or args.body_file is None):
         parser.error("a relay needs --body-file and all three relay options")
@@ -461,15 +754,22 @@ def main(argv=None):
         if args.body_stdin or args.body_brief is not None:
             body = (body_from_data(sys.stdin.buffer.read(CAP + 1)) if args.body_stdin
                     else body_from_brief(Path.cwd(), args.body_brief))
-            receipt = post(args.pr, body, Path.cwd())
+            receipt = post(args.pr, body, Path.cwd(), dispatch=dispatch)
             print("posted" + ("; relay receipt recorded" if receipt else ""))
         elif args.body_file is None:
             checkout_remote(Path.cwd())
             print(create_run_folder())
         else:
-            receipt = post(args.pr, args.body_file, Path.cwd(), relay if all(relay) else None)
+            receipt = post(args.pr, args.body_file, Path.cwd(), relay if all(relay) else None, dispatch=dispatch)
             print("posted" + ("; relay receipt recorded" if receipt else ""))
         return 0
+    except PartlyPosted as partly:
+        print(partly.status())
+        if isinstance(partly.error, CannotPost):
+            print("cannot-post: " + partly.error.reason)
+            return 1
+        print("refused: " + str(partly.error), file=sys.stderr)
+        return 2
     except CannotPost as error:
         print("cannot-post: " + error.reason)
         return 1

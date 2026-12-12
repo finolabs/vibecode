@@ -36,10 +36,10 @@ class InstructionStandardTests(unittest.TestCase):
         self.assertIn("ignores `CODEX_HOME`", hosts)
         self.assertIn("account-derived", hosts)
 
-    def test_check_lists_exactly_twenty_items_with_types(self):
+    def test_check_lists_exactly_twenty_one_items_with_types(self):
         check = text("setup", "references", "check.md")
         rows = re.findall(r"^\| (I\d+) \| [^|]+ \| ([SJ]) \|", check, re.M)
-        self.assertEqual([r[0] for r in rows], ["I%d" % n for n in range(1, 21)])
+        self.assertEqual([r[0] for r in rows], ["I%d" % n for n in range(1, 22)])
         self.assertEqual({r[1] for r in rows}, {"S", "J"})
 
     def test_judge_order_and_separate_consent(self):
@@ -51,8 +51,8 @@ class InstructionStandardTests(unittest.TestCase):
         self.assertIn("separate question", judge)
         self.assertIn("does not follow from any other answer", judge)
         template = text("delegate", "references", "host-template.md")
-        self.assertIn("Instruction check: <on | off>", template)
-        self.assertIn("Default off", template)
+        self.assertNotIn("Instruction check:", template)
+        self.assertIn("instruction check", template)
 
     def test_route_judgment_exception_is_scoped(self):
         judgment = text("delegate", "references", "route-judgment.md")

@@ -89,9 +89,11 @@ A constraint it cannot prove is reported as unverified, never as kept.
 - `contrast.js`: text and UI-component contrast against the computed background, with the threshold that applies;
 - `targets.js`: interactive elements smaller than 24 by 24 px, and those under 44 px;
 - `overflow.js`: whether `scrollWidth` exceeds `clientWidth` on the document and which elements cause it;
-- `fields.js`: the ordered form fields with their name, type, `autocomplete`, label and required state.
+- `fields.js`: the ordered form fields with their name, type, `autocomplete`, label and required state;
+- `clearance.js`: emphasis fills closer than 8 px to a rule, divider or neighbouring fill;
+- `grid.js`: boxes, spacing, line-heights, text edges, icons and chart parts off the grid profile ([UI review grid](ui-review-grid.md)).
 
-The snippets read the page only: no network call, no storage write, no navigation.
+The snippets read the page only: no network call, no storage write, no navigation. Grid mode adds two tools apart from them: `grid-overlay.js`, which adds and removes one `data-fnl-grid` element (owner decision Q3, 09/12/2026), and `grid_pixels.py`, a local screenshot analyser that reads a PNG capture with the Python standard library only.
 
 axe-core runs only when both hold: the repository declares `axe-core`, and the exact command that runs it is one the user already authorized for this repository (a test command recorded in the host config or the repository's settings, or the user's yes to that exact command in this session). A declaration alone authorizes neither running nor installing anything, since a repository's own scripts run whatever code they contain. Its violations join the findings, marked by source. Without both, the axe pass is reported as skipped, with the reason.
 

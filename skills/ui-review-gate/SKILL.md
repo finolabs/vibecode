@@ -9,13 +9,13 @@ Works beside `review-gate`, which holds the pull request protocol, reviewer inde
 
 Enforcer: agent judgment, advisory, for every rule below. The run's result on a pull request is posted through `post_review.py` as a `kind=ui` marker, and `merge_check.py` blocks a pull request that changes UI files (`review-gate` rule 7), or whose router marker adds `ui`, until that marker approves the head (script). Naming `ui-review-gate` in `## Agent skills` is no longer an opt-in; the changed files decide.
 
-Who runs it: `review_route.py --kind ui` names the family that owns the `ui-review` role of the assignment matrix, when that family is present, available and not the author, or is the author's with a higher model pinned for `ui-review` (pass `--level`); otherwise it routes the UI review as a code review (script; owner decisions, 28/11/2026 and 04/12/2026). On a pull request, route it in one call with the other kinds (`--kind code,security,ui`). The user assigns the role in `/setup roles`. A `models` rule `for ui-review` chooses that family's model, and `route_pick.py --kind ui-review` takes it too.
+Who runs it: `review_route.py --kind ui` names the family that owns the `ui-review` role of the assignment matrix, when that family is present, available and not the author, or is the author's with a higher model pinned for `ui-review` (pass `--level`); otherwise it routes the UI review as a code review (script). On a pull request, route it in one call with the other kinds (`--kind code,security,ui`). The user assigns the role in `/setup roles`. A `models` rule `for ui-review` chooses that family's model, and `route_pick.py --kind ui-review` takes it too.
 
 **Advisory (agent judgment):** Assign the role to a family with a model strong at interpreting images. Confirm the routed reviewer can open the captures, including on the code-review fallback. A source-only reviewer cannot give a visual verdict.
 
 **Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged.
 
-Ask the user's decisions (axe-core, the audit's colour system) through the host's native question tool, the recommended option first; a plain yes or no is neutral.
+Use native questions for axe-core and audit colour. Put the recommendation first and keep plain yes/no neutral.
 
 ## When it runs
 
@@ -31,11 +31,12 @@ Report only, like `review-gate`: findings with severity, screenshots and an Issu
 
 ## Steps
 
-1. **Pick the modes** from the diff and name them in the report. Every UI change runs **responsive** and **accessibility**; a change with a form also runs **forms**; a new page or a change to design tokens also runs **audit**. A mode the user names runs as well. Each mode's rules are in its own file; read each mode file you run:
+1. **Pick the modes** from the diff and name them in the report. Every UI change runs **responsive** and **accessibility**; a change with a form also runs **forms**; a new page or a change to design tokens also runs **audit**; a slide, artifact or chart with a fixed canvas, or a web change whose design tokens declare a spacing base, also runs **grid**. A mode the user names runs as well. Each mode's rules are in its own file; read each mode file you run:
    - [references/audit.md](references/audit.md)
    - [references/forms.md](references/forms.md)
    - [references/responsive.md](references/responsive.md)
    - [references/accessibility.md](references/accessibility.md) (the WCAG 2.2 AA criteria list)
+   - [references/grid.md](references/grid.md) (the grid profile, the overlay, the code and pixel measurements, and how they combine; design and review with the grid on, the owner's final look with it off)
 2. **Open the images.** Follow [visual evidence](references/visual-evidence.md) for every surface. Open the actual captures at the sizes that matter before scoring or weighing linter results. Use the optional spec for constraints and moodboard for direction. Inspect the source to locate findings and verify claims. Missing or wrong images leave the visual verdict **BLOCKED**, never PASS. Report what source alone shows separately.
 3. **Write the constraint list** before any fix, from the modes, the user's words and the change's own goal (see "Constraints and evidence"), and take the "before" evidence for each constraint.
 4. **Measure** with the snippets in "Measurements", at each width the modes need, and decide the axe pass (see "axe-core"). With no browser available for the web checks, the run is **BLOCKED**, never PASS. On other surfaces, mark browser-only checks that do not apply as not applicable, with the reason. An applicable check that cannot run stays unverified.
@@ -60,14 +61,18 @@ A constraint the gate cannot prove is reported as **unverified**, never as kept.
 
 ## Measurements
 
-`scripts/` holds four read-only JavaScript snippets. Each file is one expression: pass its whole text to the host's page-evaluation tool and read the JSON it returns. They read the page only: no network call, no storage write, no navigation, no change to the DOM.
+`scripts/` holds six read-only JavaScript snippets. Each file is one expression: pass its whole text to the host's page-evaluation tool and read the JSON it returns. They read the page only: no network call, no storage write, no navigation, no change to the DOM.
 
 | Snippet | Returns |
 | --- | --- |
 | `scripts/contrast.js` | Text and UI-component contrast against the computed background, with the threshold that applies (4.5:1 normal text, 3:1 large text and UI components) and a pass or fail |
 | `scripts/targets.js` | Interactive elements with their size and class: `blocking` below 24 by 24 CSS px (2.5.8) unless the spacing or inline exception applies (an inline exception is a heuristic reading, marked uncertain to confirm by eye), `low` from 24 to 43 px, else `ok` |
 | `scripts/overflow.js` | Whether the document's `scrollWidth` exceeds its `clientWidth`, and the elements that reach past the viewport |
+| `scripts/clearance.js` | Each emphasis fill (a highlight, tile, badge or emphasised row whose own background differs from what is behind it) whose facing edge is closer than 8 CSS px to a rule or divider (a visible border side, `<hr>`, a thin filled bar) or to a neighbouring fill; a gap of 0 means it touches or crosses |
 | `scripts/fields.js` | The ordered form fields with name, type, `inputmode`, `autocomplete`, label and required state |
+| `scripts/grid.js` | Painted boxes, spacing, line-heights, start-aligned text edges, icon frames and chart parts off the grid profile, each with its rule, severity and nearest grid value, plus the boxes and text edges the pixel analyser cross-checks |
+
+In grid mode, see the [grid tool reference](references/grid.md#grid-tool-reference).
 
 The snippets return evidence, not verdicts on their own: a background image, a gradient, a transparent layer or a transform makes a contrast or size reading uncertain, and the snippet marks it `"uncertain": true`. Check every uncertain reading by eye and say so.
 
@@ -100,7 +105,7 @@ Severity is `blocking`, `high`, `medium` or `low`. After stays empty in a report
 **Receipt.** In a pull request, the gate's comment or the pull request body carries one receipt line:
 
 ```
-ui-review-gate: modes=<list> widths=<list> browser=<kind> axe=<ran|skipped: reason> blocking=<n> high=<n> medium=<n> low=<n>
+ui-review-gate: modes=<list> widths=<list> browser=<kind> axe=<ran|skipped: reason> grid=<on|pixels-only|unverified|n/a> blocking=<n> high=<n> medium=<n> low=<n>
 ```
 
 Verify and give every finding a disposition under `review-gate` "Findings". Apply its blocking rule to the merge verdict at every severity. Put Deferrable findings under `### Deferrable` and approve when only those remain. Re-check fixes on the delta, with a regression check where behavior changes.

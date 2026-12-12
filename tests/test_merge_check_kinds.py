@@ -4,7 +4,7 @@ import json
 import unittest
 
 from tests.merge_check_fixture import (
-    OLD, ROUTED, WRITERS, comment, files, kinds_of, marker, mc, no_read, pr, regular, run_cli)
+    ADOPTED, OLD, ROUTED, WRITERS, comment, files, kinds_of, marker, mc, no_read, pr, regular, run_cli)
 
 
 class ReviewKindsTest(unittest.TestCase):
@@ -221,6 +221,57 @@ class ReviewKindsTest(unittest.TestCase):
                     comment(marker("ui", "APPROVE")), comment(marker("docs", "APPROVE"))]
         found = mc.head_markers(pr(comments=comments), lambda who: who in WRITERS)
         self.assertEqual([len(found[k]) for k in ("code", "security", "ui", "docs")], [1, 1, 1, 1])
+
+    def test_a_diagram_change_outside_the_release_diagram_pull_request_prints_a_note(self):
+        # docs/specs/review-scope.md Q5: a note, never a gate, in --kinds and in the deciding modes.
+        note = "note  this pull request changes docs/diagrams/"
+        for names, noted in (("docs/diagrams/flow.html,skills/demo/SKILL.md", True),
+                             ("docs/diagrams/flow.html,assets/flow-dark.png,README.md,docs/specs/release-0.4.0.md", False),
+                             ("skills/demo/SKILL.md", False)):
+            with self.subTest(names=names):
+                result = run_cli(pr(), "--kinds", files=names)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(note in result.stdout, noted, result.stdout)
+                self.assertEqual(mc.diagram_note(files(*names.split(","))) is not None, noted)
+        # The same pull request with and without the note: same exit status and verdict line.
+        from unittest.mock import patch
+        from tests.test_merge_check_auto import AutoMergeFlagTest
+        changed = files("docs/diagrams/flow.html", "skills/demo/SKILL.md")
+        compare = lambda repo, base, head: (changed, OLD)  # noqa: E731
+        noted = AutoMergeFlagTest.main(self, pr(), compare=compare)
+        with patch.object(mc, "diagram_note", return_value=None):
+            plain = AutoMergeFlagTest.main(self, pr(), compare=compare)
+        self.assertIn(note, noted[1])
+        self.assertNotIn(note, plain[1])
+        self.assertEqual(noted[0], plain[0])
+        self.assertEqual(noted[1].splitlines()[-1], plain[1].splitlines()[-1])
+        renamed = [{"filename": "docs/old.md", "previous_filename": "docs/diagrams/flow.html", "status": "renamed"}]
+        self.assertIsNotNone(mc.diagram_note(renamed))
+
+    def test_one_pr_per_unit_note_preserves_merge_result(self):
+        note = "note  one unit takes one pull request"
+        current = {"number": 7, "isDraft": False, "baseRefName": "main", "state": "OPEN",
+                   "author": {"login": "owner"}}
+        same_base = dict(current, number=8)
+        unrelated = [current, dict(current, number=9, isDraft=True),
+                     dict(current, number=10, baseRefName="other"),
+                     dict(current, number=11, author={"login": "someone"}),
+                     dict(current, number=12, state="CLOSED")]
+        for comments, verdict, code in (([comment(marker("docs", "APPROVE"))], "MERGE OK", 0),
+                                        ([], "MERGE BLOCKED", 1)):
+            data = dict(pr(comments=comments, body=ROUTED), baseRefName="main")
+            baseline = run_cli(data, base_files={"CLAUDE.md": ADOPTED}, open_prs=unrelated)
+            self.assertEqual(baseline.returncode, code, baseline.stdout)
+            self.assertIn(verdict, baseline.stdout)
+            self.assertNotIn(note, baseline.stdout)
+            failed = run_cli(data, base_files={"CLAUDE.md": ADOPTED})
+            self.assertEqual((failed.returncode, failed.stdout), (code, baseline.stdout))
+            result = run_cli(data, base_files={"CLAUDE.md": ADOPTED},
+                             open_prs=[same_base, dict(same_base, number=13), *unrelated])
+            self.assertEqual(result.returncode, code, result.stdout)
+            note_lines = [line for line in result.stdout.splitlines() if line.startswith(note)]
+            self.assertEqual(len(note_lines), 1, result.stdout)
+            self.assertEqual(result.stdout.replace(note_lines[0] + "\n", ""), baseline.stdout)
 
     def test_cli_kinds_and_the_lane_alias(self):
         result = run_cli(pr(), "--kinds", files="CHANGELOG.md,docs/a.md")

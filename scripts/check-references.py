@@ -38,7 +38,8 @@ RETIRED = {"fnl-" + old: new for old, new in (
 # Historical specs and released entries retain these names; current callers use the replacements.
 RETIRED_AGENTS = {"fnl-" + old: new for old, new in (
     ("verifier", "verification"), ("steward", "tidy"),
-    # Renamed without the prefix in 0.3.2 (owner decision, 16/11/2026).
+    # Renamed without the prefix in 0.3.2 (owner decision, 16/11/2026). The third agent of that rename was retired in
+    # 0.4.0 (folded into `/advisor goal`); its pair stays only so the released 0.3.2 changelog entry still reads.
     ("reviewer", "reviewer"), ("security-reviewer", "security-reviewer"), ("navigator", "navigator"))}
 # Setup commands were folded into one skill in 0.2.0. Keep the original
 # decisions in these specs; current surfaces must use the replacement commands.
@@ -53,6 +54,12 @@ REMOVED_ALLOWED = ("CHANGELOG.md", "skills/update/references/upgrades.json")
 REMOVED_NAMES = "(" + "|".join(re.escape(name) for name in REMOVED_SKILLS) + ")"
 REMOVED_USE = re.compile(r"(?:`|(?<![\w.-])[/$]|skills/|finolabs-vibecode:)" + REMOVED_NAMES + r"(?:`|(?![\w-]|\.\w))"
                          r"|references/skills/" + REMOVED_NAMES + r"\.md")
+# `checks` was renamed `verify` in 0.4.0 with no alias (owner decisions 4 and 6, 05/12/2026; same spec). The old name
+# stays only where removed names may, and on a line saying it was renamed; the plain word, `checks.py`, `checks.json`
+# and the `checks-*` state folders are not the skill.
+RENAMED_SKILLS = {"checks": "verify"}
+RENAMED_USE = re.compile(r"`checks`|(?:(?<![\w.-])[/$]|skills/|finolabs-vibecode:|/setup )checks(?![\w-]|\.\w)"
+                         r"|references/(?:skills|features)/checks\.md")
 SETUP_HISTORY = {
     "docs/specs/agent-roles.md", "docs/specs/agent-scan-and-consolidation.md",
     "docs/specs/release-0.1.8.md", "docs/specs/setup-restructure.md",
@@ -220,7 +227,7 @@ def check_flag(options, sub, flag, value, where, problems, extra=()):
         problems.append(f"{where}: ledger.py {sub} takes no option --{flag}")
         return
     choices = options[sub][flag] if sub else merged[flag]
-    if value and choices and value not in choices:
+    if value and choices and value not in {str(c) for c in choices}:
         problems.append(f"{where}: --{flag} {value} is not one of {sorted(choices)}")
 
 
@@ -314,6 +321,9 @@ def check_skill_inventory(root, problems):
     for name in REMOVED_SKILLS:
         if (root / "skills" / name).exists():
             problems.append(f"skills/{name}: removed in 0.4.0; no skill or alias of that name ships")
+    for name, new in RENAMED_SKILLS.items():
+        if (root / "skills" / name).exists():
+            problems.append(f"skills/{name}: renamed {new} in 0.4.0; no skill or alias of that name ships")
     for relative in ("README.md", "skills/help/references/map.md"):
         path = root / relative
         # The canonical skill table lives under Skills, before the next heading.
@@ -332,10 +342,13 @@ def check_skill_inventory(root, problems):
         return
     for relative in result.stdout.decode().split("\0"):
         path = root / relative
-        if not relative or not path.is_file():
-            continue  # a tracked deletion in the working tree
+        if not relative or not path.is_file() or "__pycache__" in Path(relative).parts:
+            continue  # a tracked deletion in the working tree, or byte-compiled output
+        data = path.read_bytes()
+        if b"\0" in data:
+            continue  # binary
         version = heading = ""
-        for n, line in enumerate(path.read_bytes().decode("utf-8", errors="replace").splitlines(), 1):
+        for n, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
             if line.startswith("## "):
                 version, heading = line, ""
             elif line.startswith("### "):
@@ -346,6 +359,8 @@ def check_skill_inventory(root, problems):
                     and relative not in REMOVED_ALLOWED):
                 for found in ([] if "removed in 0.4.0" in line else REMOVED_USE.finditer(line)):
                     problems.append(f"{relative}:{n}: removed skill name {found.group(1) or found.group(2)}")
+                for found in ([] if "renamed `verify`" in line else RENAMED_USE.finditer(line)):
+                    problems.append(f"{relative}:{n}: renamed skill name checks; use verify")
             if not relative.startswith("tests/"):
                 for old, new in SETUP_RETIRED.items():
                     if not re.search(r"(?<![\w-])" + re.escape(old) + r"(?![\w-])", line):

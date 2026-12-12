@@ -58,6 +58,18 @@ class InstructionsWriteTest(unittest.TestCase):
         self.addCleanup(os.chdir, cwd)
         self.plans = self.home / ".finolabs/vibecode/state/instructions"
 
+    def test_other_existing_installs_are_targets_and_links_or_new_folders_are_not(self):
+        for name in (".claude-alt", ".codex-alt"):
+            (self.home / name).mkdir()
+        draft = self.home / "draft.md"
+        draft.write_text("text\n")
+        (self.home / ".codex-link").symlink_to(self.home / ".codex-alt")
+        for target, code in ((".claude-alt/CLAUDE.md", 0), (".codex-alt/AGENTS.md", 0), (".codex-alt/config.toml", 1),
+                             (".claude-alt/AGENTS.md", 1), (".codex-link/AGENTS.md", 1), (".claude-new/CLAUDE.md", 1)):
+            with self.subTest(target=target):
+                self.assertEqual(self.run_cli("preview", "--target", str(self.home / target),
+                                              "--content-file", str(draft))[0], code)
+
     def run_cli(self, *args):
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(sys, "argv", [str(SCRIPT), *args]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -86,6 +98,19 @@ class InstructionsWriteTest(unittest.TestCase):
         self.assertFalse(target.exists())
         plan = self.plans / (digest + ".json")
         self.assertEqual(stat.S_IMODE(plan.stat().st_mode), 0o600)
+
+    def test_preview_warns_when_a_build_owns_the_target(self):
+        target = self.repo / "AGENTS.md"
+        header = "<!-- GeNeRaTeD FrOm rules/shared.md by build.sh. -->"
+        target.write_text(header + "\n")
+        digest, out = self.preview(target)
+        self.assertIn(header, out)
+        self.assertIn("Edit the source instead", out)
+        self.assertIn("next build", out)
+        self.assertNotEqual(self.apply(digest)[0], 0)
+        self.assertEqual(target.read_text(), header + "\n")
+        target.write_text("\n" * 10 + header + "\n")
+        self.assertNotIn("Edit the source instead", self.preview(target)[1])
 
     def test_apply_writes_new_file_owner_only_without_backup(self):
         target = self.repo / "AGENTS.md"

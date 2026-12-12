@@ -36,6 +36,10 @@ MERGE_VIA = ("auto", "owner")
 HEAVY_OUTCOMES = ("ran", "gave-up-memory", "gave-up-timeout", "denied")
 HEAVY_RESULTS = ("ok", "failed", "stopped", "start-failed", "detached", "paused", "unsafe-lock", "gate", "none")
 HEAVY_WAITS = ("none", "lock", "load", "memory", "orphan", "cap")
+RECEIPT_PROOFS = ("head", "merge-tree", "none")
+BUDGET_STATES = ("checked", "stale", "refused", "passed")
+SLOT_WAIT_CAUSES = ("none", "family-cap", "global-cap", "load", "priority", "unknown")
+MAX_REVIEW_ATTEMPTS = 99
 # Events that scripts write through record_command, never the metrics hook: no session, one fixed session id.
 COMMAND_EVENTS = ("merge_gate", "merge", "heavy_job")
 COMMAND_SID = "cli"
@@ -65,17 +69,20 @@ TASK_ID = re.compile(r"^T[0-9]{1,4}\Z")
 NAME = re.compile(r"^fnl-[a-z][a-z-]{0,39}\Z")  # skill names stored before 0.2.5, agent names stored before 0.3.2
 # The plugin's skill names: a closed set, so a name from another plugin is never recorded.
 # An older `fnl-` name (an alias until 0.3.2), typed or in a stored line, is recorded under the name here.
-SKILLS = ("advisor", "afk", "brief-review", "checks", "coding-router",
+SKILLS = ("advisor", "afk", "brief-review", "coding-router",
           "commit-messages", "delegate", "handoff", "help", "open-source-review",
           "plugin-packaging",
           "review-gate", "security-review-gate", "setup", "shape", "status", "tidy",
-          "ui-review-gate", "update", "versioning")
-# Skills renamed in 0.2.5 after the prefix drop (and the verification alias removed in 0.3.1): the older name, typed, called or in a stored line, counts as the new one.
-RENAMED = {"autopilot": "afk", "session-hygiene": "tidy", "verification": "checks"}
+          "ui-review-gate", "update", "verify", "versioning")
+# Skills renamed in 0.2.5 after the prefix drop (and the verification alias removed in 0.3.1), and `checks`, renamed `verify` in 0.4.0:
+# the older name, typed, called or in a stored line, counts as the new one.
+RENAMED = {"autopilot": "afk", "session-hygiene": "tidy", "verification": "verify", "checks": "verify"}
 # Skills and aliases removed in 0.4.0: a new line never holds one; a line stored before then keeps its own name.
 RETIRED = ("ask", "brb", "gtg", "pause", "restore-point")
 # The plugin's agent names: a closed set. They lost the `fnl-` prefix in 0.3.2; a stored older name counts as the new one.
-AGENTS = ("navigator", "reviewer", "security-reviewer")
+AGENTS = ("reviewer", "security-reviewer")
+# Agents retired in 0.4.0 (navigator, folded into `/advisor goal`): a new line never holds one; a stored line keeps it.
+RETIRED_AGENTS = ("navigator",)
 REPO = re.compile(r"^[0-9a-f]{8}\Z")
 TS = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}\+00:00\Z")
 EVENT_FILE = re.compile(r"^events-(\d{4})-(\d{2})\.jsonl\Z")
@@ -113,8 +120,8 @@ def agent_name(v):
 
 
 def _agent(v):
-    # A current agent name, or an older `fnl-` agent name in a line stored before 0.3.2.
-    return agent_name(v) == v or _name(v)
+    # A current agent name, a retired one in a line stored before 0.4.0, or an older `fnl-` name stored before 0.3.2.
+    return agent_name(v) == v or v in RETIRED_AGENTS or _name(v)
 
 
 def _skill(v):
@@ -152,16 +159,25 @@ SCHEMA = {
     "agent": {"name": _agent},
     "first_edit": {},
     "commit": {},
-    "review": {"kind": lambda v: v in KINDS, "verdict": lambda v: v in VERDICTS, "pr": _pr},
+    "review": {"kind": lambda v: v in KINDS, "verdict": lambda v: v in VERDICTS, "pr": _pr,
+               "slot_wait_s": lambda v: _count(v, 86400), "slot_wait_cause": lambda v: v in SLOT_WAIT_CAUSES,
+               "review_attempt": lambda v: _count(v, MAX_REVIEW_ATTEMPTS) and v > 0,
+               "review_tokens": lambda v: _count(v, 100_000_000)},
     "merge_gate": {"pr": _pr, "passed": _bool,
                    "reasons": lambda v: _ordered_subset(v, BLOCK_REASONS, 9),
                    "kinds": lambda v: _ordered_subset(v, MERGE_KINDS, 4),
-                   "mode": lambda v: v in GATE_MODES, "rounds": lambda v: _count(v, 20)},
-    "merge": {"pr": _pr, "via": lambda v: v in MERGE_VIA},
+                   "mode": lambda v: v in GATE_MODES, "rounds": lambda v: _count(v, 20),
+                   "splits": lambda v: isinstance(v, dict) and 0 < len(v) <= len(MERGE_KINDS)
+                   and all(kind in MERGE_KINDS and _count(count, 20) for kind, count in v.items()),
+                   "receipt_proof": lambda v: v in RECEIPT_PROOFS,
+                   "budget_state": lambda v: v in BUDGET_STATES, "budget_s": lambda v: _count(v, 86400),
+                   "strict_base": lambda v: v in ("strict", "disabled"), "behind": _bool},
+    "merge": {"pr": _pr, "via": lambda v: v in MERGE_VIA,
+              "review_attempts": lambda v: _count(v, MAX_REVIEW_ATTEMPTS) and v > 0},
     "heavy_job": {"outcome": lambda v: v in HEAVY_OUTCOMES, "result": lambda v: v in HEAVY_RESULTS,
                   "last_wait": lambda v: v in HEAVY_WAITS, "wait_s": lambda v: _count(v, 86400),
                   "run_s": lambda v: v is None or _count(v, 86400),
-                  "queue": lambda v: v is None or _count(v, 99)},
+                  "queue": lambda v: v is None or _count(v, 99), "pr": _pr},
     "task": {"id": lambda v: isinstance(v, str) and TASK_ID.fullmatch(v) is not None},
     "router": {"depth": lambda v: v in DEPTHS, "trigger": lambda v: v in TRIGGERS},
     "judge": {"site": lambda v: v in JUDGE_SITES, "grader": lambda v: v in JUDGE_GRADERS,
@@ -170,6 +186,33 @@ SCHEMA = {
               "by": lambda v: v in FAMILIES, "authority": lambda v: v in RELAY_AUTHORITIES},
     "kept": {"tasks": _tasks, "reason": lambda v: v in KEPT_REASONS, "route_by": lambda v: v in ROUTE_BY},
 }
+
+# Part F extends existing lines, not their producers. Missing fields mean unknown, not zero.
+OPTIONAL_FIELDS = {
+    "review": {"slot_wait_s", "slot_wait_cause", "review_attempt", "review_tokens"},
+    "merge_gate": {"splits", "receipt_proof", "budget_state", "budget_s", "strict_base", "behind"},
+    "merge": {"review_attempts"},
+    "heavy_job": {"pr"},
+}
+
+
+def event_schema(event, fields, stored=False):
+    schema = SCHEMA.get(event)
+    if schema is None:
+        return None
+    optional = OPTIONAL_FIELDS.get(event, set())
+    if stored and event == "merge_gate":
+        optional = optional | {"rounds"}  # pre-rounds lines still read
+    return {key: check for key, check in schema.items() if key not in optional or key in fields}
+
+
+def valid_throughput_pairs(event, fields):
+    if event == "review":
+        return (("slot_wait_s" in fields) == ("slot_wait_cause" in fields)
+                and ("review_tokens" not in fields or "review_attempt" in fields))
+    if event == "merge_gate":
+        return ("budget_state" in fields) == ("budget_s" in fields)
+    return True
 
 
 def valid_judge_pairs(fields):
@@ -216,7 +259,7 @@ def valid_command_binding(event, sid, repo, fields):
     if event != "heavy_job":
         return True
     if fields["result"] == "gate":
-        return repo == NEUTRAL_REPO and fields["queue"] is None
+        return repo == NEUTRAL_REPO and fields["queue"] is None and "pr" not in fields
     return repo != NEUTRAL_REPO
 
 
@@ -351,7 +394,7 @@ def repo_code(cwd):
 
 def build_event(event, sid, repo, fields):
     """A checked event dict. Raises ValueError for an unknown event, field or value."""
-    schema = SCHEMA.get(event)
+    schema = event_schema(event, fields)
     if schema is None:
         raise ValueError("unknown event")
     if set(fields) != set(schema):
@@ -381,6 +424,8 @@ def build_event(event, sid, repo, fields):
         raise ValueError("invalid merge gate field pair")
     if event == "heavy_job" and not valid_heavy_pairs(fields):
         raise ValueError("invalid heavy job field pair")
+    if not valid_throughput_pairs(event, fields):
+        raise ValueError("invalid throughput field pair")
     if not valid_command_binding(event, sid, repo, fields):
         raise ValueError("invalid command event session id or repository code")
     return {"ts": now().isoformat(timespec="milliseconds"), "sid": sid, "repo": repo, "event": event, **fields}
@@ -388,9 +433,7 @@ def build_event(event, sid, repo, fields):
 
 def valid_event(item):
     """True for a stored line with the allowed fields and values, including older merge gates without rounds."""
-    schema = SCHEMA.get(item.get("event")) if isinstance(item, dict) else None
-    if schema is not None and item["event"] == "merge_gate" and "rounds" not in item:
-        schema = {key: check for key, check in schema.items() if key != "rounds"}
+    schema = event_schema(item.get("event"), item, stored=True) if isinstance(item, dict) else None
     if schema is None or set(item) != {"ts", "sid", "repo", "event", *schema}:
         return False
     if not (isinstance(item["ts"], str) and TS.match(item["ts"]) and valid_id(item["sid"])
@@ -405,6 +448,7 @@ def valid_event(item):
             and (item["event"] != "relay" or valid_relay_pairs(item))
             and (item["event"] != "merge_gate" or valid_gate_pairs(item))
             and (item["event"] != "heavy_job" or valid_heavy_pairs(item))
+            and valid_throughput_pairs(item["event"], item)
             and valid_command_binding(item["event"], item["sid"], item["repo"], item))
 
 
@@ -426,22 +470,6 @@ def bump_errors(error=None):
             atomic_write(folder / "errors.last", "%s %s\n" % (now().isoformat(timespec="seconds"), type(error).__name__))
     except Exception:
         pass
-
-
-def errors_last():
-    """The time and exception class of the latest writer failure, or None."""
-    try:
-        text = (state_dir() / "errors.last").read_text(encoding="utf-8").strip()
-    except (OSError, ValueError):
-        return None
-    return text if re.match(r"^\d{4}-\d{2}-\d{2}T[\d:+]+ [A-Za-z_][A-Za-z0-9_]{0,60}\Z", text) else None
-
-
-def errors_count():
-    try:
-        return (state_dir() / "errors.count").stat().st_size
-    except OSError:
-        return 0
 
 
 def append(event_dict):
@@ -619,29 +647,6 @@ def _open_store():
     return fd
 
 
-def read_events():
-    """(events, skipped): every well-formed event line, oldest first, and the count of lines ignored."""
-    events, skipped = [], 0
-    for path in sorted(state_dir().glob("events-*.jsonl")):
-        if not EVENT_FILE.match(path.name):
-            continue
-        try:
-            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
-            continue
-        for line in lines:
-            try:
-                item = json.loads(line)
-            except ValueError:
-                skipped += 1
-                continue
-            if valid_event(item):
-                events.append(item)
-            else:
-                skipped += 1
-    return events, skipped
-
-
 def _store_state():
     """Whether state_dir() names the canonical <data root>/state: "same" (equal paths, or the same device
     and inode by a no-follow stat of each), "other", or "absent" (no canonical folder, or no data root).
@@ -665,7 +670,7 @@ def _store_state():
 
 
 def purge_store():
-    """Delete the recorded events, the marker files, the error record and the dashboard files. Keeps
+    """Delete the recorded events, the marker files, the error record and the legacy page files. Keeps
     consent.json. Returns files removed.
 
     When state_dir() names the canonical folder by any spelling, everything is removed relative to its
@@ -755,7 +760,7 @@ def _purge_folder(folder, counter):
 def purge_canonical():
     """Also purge the canonical state folder when state_dir() is another folder. Returns (removed, complete).
 
-    Removes what purge_store removes from state_dir(): event files, the error record, the dashboard
+    Removes what purge_store removes from state_dir(): event files, the error record, the legacy page
     files and the marker files; never consent.json, projects.json or another name.
     """
     counter = [0]
@@ -767,6 +772,61 @@ def purge_canonical():
         return counter[0], complete
     except Exception:
         return counter[0], False
+
+
+TEST_RUN_FOLDERS = ("test-batches", "test-baselines")
+
+
+def _remove_entries(folder):
+    """Remove everything under an opened folder, descending no-follow (a link is removed, never followed); returns
+    the files and links removed."""
+    count = 0
+    with os.scandir(folder) as entries:
+        names = [(entry.name, entry.is_dir(follow_symlinks=False)) for entry in entries]
+    for name, is_dir in names:
+        if is_dir:
+            child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+            try:
+                count += _remove_entries(child)
+            finally:
+                os.close(child)
+            os.rmdir(name, dir_fd=folder)
+        else:
+            os.unlink(name, dir_fd=folder)
+            count += 1
+    return count
+
+
+def purge_test_runs():
+    """Remove the kept test batches and cached test baselines under <data root>/state (docs/specs/review-scope.md
+    I4). Returns (files removed, complete). A linked, foreign or unsafe folder is refused, never followed."""
+    removed, complete = 0, True
+    try:
+        with dr.data_folder("state") as state:
+            for name in TEST_RUN_FOLDERS:
+                try:
+                    info = os.stat(name, dir_fd=state, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+                    complete = False
+                    continue
+                counter = [0]
+                try:
+                    folder = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=state)
+                    try:
+                        counter[0] = _remove_entries(folder)
+                    finally:
+                        os.close(folder)
+                    os.rmdir(name, dir_fd=state)
+                except OSError:
+                    complete = False
+                removed += counter[0]
+    except FileNotFoundError:
+        return removed, complete
+    except (OSError, ValueError):
+        return removed, False
+    return removed, complete
 
 
 def _ticket_name(name):

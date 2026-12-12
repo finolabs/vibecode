@@ -128,6 +128,22 @@ class MergeCheckTest(unittest.TestCase):
     def test_a_branch_behind_its_base_blocks(self):
         self.assertBlocked(pr(merge_state="BEHIND"), "merge state: BEHIND")
 
+    def test_behind_explains_and_points_to_the_doctor_without_claiming_strictness(self):
+        ok, lines = run(pr(merge_state="BEHIND"))
+        self.assertFalse(ok, lines)
+        notes = [line for line in lines if line.startswith("note  BEHIND")]
+        self.assertEqual(len(notes), 1, lines)
+        self.assertIn("uptodate_doctor.py", notes[0])
+        self.assertIn("does not prove a strict", notes[0])
+        self.assertEqual(mc.gate_reasons(lines), ["merge-state"])
+        self.assertFalse(any(line.startswith("note  BEHIND") for line in run(pr(merge_state="DIRTY"))[1]))
+
+    def test_behind_observation_uses_only_the_supplied_merge_state(self):
+        with patch.object(mc, "gh", side_effect=AssertionError("unexpected network call")):
+            for state, expected in (("BEHIND", True), ("CLEAN", False), ("UNKNOWN", None), (None, None)):
+                self.assertIs(mc.behind_observation(pr(merge_state=state)), expected)
+            self.assertFalse(run(pr(merge_state="BEHIND"))[0])
+
     def test_a_closed_pull_request_is_unknown(self):
         data = pr()
         data["state"] = "MERGED"
@@ -292,6 +308,53 @@ class MergeCheckTest(unittest.TestCase):
                     self.assertIn(verdict[1][0], out.getvalue())
                 record.assert_not_called()
                 receipt.assert_not_called()
+
+    def test_the_plain_check_filters_the_history_walk_as_posting_does(self):
+        # Code review B3 of PR 557: with the ledger, a recorded REWORK stays open past an unrecorded APPROVE.
+        import review_route
+        rework = comment(report("code", "REWORK", OLD), cid=301)
+        approve = comment(report("code", "APPROVE", rulings=[ruling(301)]), cid=302, at="2026-11-02T03:00:00Z")
+        data = pr(comments=[rework, approve], body="")
+        walk = review_route.history_eligibility(None, None, None, None, reviews_at=lambda named: {
+            (301, "codex"): ("synthetic", "d-codex-301")} if named == OLD else {})
+        ok, lines = mc.evaluate(data, lambda who: who in WRITERS, adopted=False, required={"code"}, history=walk)
+        self.assertFalse(ok, lines)
+        ok, _ = mc.evaluate(data, lambda who: who in WRITERS, adopted=False, required={"code"})
+        self.assertTrue(ok)  # without a readable ledger the walk stays unfiltered, as before
+        for flags, expected in (([], "walk"), (["--independent"], None)):
+            with self.subTest(flags=flags), \
+                 patch.object(mc, "read_pull_request", return_value=dict(pr(), baseRefOid=BASE)), \
+                 patch.object(mc, "writer_check", return_value=lambda who: True), \
+                 patch.object(mc, "adoption_at", return_value=(False, False)), \
+                 patch.object(mc, "compare", side_effect=mc.Unknown("unavailable")), \
+                 patch.object(mc, "independent_families"), patch.object(mc, "ledger_walk", return_value="walk"), \
+                 patch.object(mc, "evaluate", return_value=(True, ["ok    checks"])) as evaluate, \
+                 patch("sys.stdout", io.StringIO()):
+                mc.main(["7", "--repo", "owner/demo", "--preflight", *flags])
+                self.assertEqual(evaluate.call_args.kwargs["history"], expected)
+
+    def test_the_plain_check_counts_a_standalone_approval_that_closes_nothing(self):
+        # Security review of PR 557, round 2: the ledger walk still decides which approvals close earlier blockers, but a
+        # reviewer outside the plugin, posting with no review dispatch (merge-check.md rule 6), decides when its
+        # APPROVE has nothing to close. One that a dispatch of another model recorded still does not count.
+        import review_route
+        approve = comment(report("code", "APPROVE"), cid=302, at="2026-11-02T03:00:00Z")
+
+        def walk(records):
+            return review_route.history_eligibility(None, None, None, None, reviews_at=lambda named: records)
+        ok, lines = mc.evaluate(pr(comments=[approve], body=""), lambda who: who in WRITERS, adopted=False,
+                                required={"code"}, history=walk({}))
+        self.assertTrue(ok, lines)
+        rework = comment(report("code", "REWORK", HEAD), cid=301)
+        closing = comment(report("code", "APPROVE", rulings=[ruling(301)]), cid=303, at="2026-11-02T04:00:00Z")
+        ok, lines = mc.evaluate(pr(comments=[rework, closing], body=""), lambda who: who in WRITERS, adopted=False,
+                                required={"code"}, history=walk({}))
+        self.assertFalse(ok, lines)  # a standalone APPROVE never closes an earlier REWORK in the walk
+        tied = comment(report("code", "APPROVE").replace("model=synthetic", "model=gpt-other"),
+                       cid=302, at="2026-11-02T03:00:00Z")
+        ok, lines = mc.evaluate(pr(comments=[tied], body=""), lambda who: who in WRITERS, adopted=False,
+                                required={"code"}, history=walk({(302, "codex"): ("synthetic", "d-codex-302")}))
+        self.assertFalse(ok, lines)
 
     def test_preflight_rejects_other_modes_before_reading_a_pull_request(self):
         for flags in (["--lane"], ["--kinds"], ["--ci-context", "merge-check"],

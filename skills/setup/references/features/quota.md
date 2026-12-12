@@ -5,7 +5,7 @@ Needs: the agent scan (`scan.md`), asked as its own consent; declining it ends t
 Every question follows [interview.md](../interview.md): native question tool, neutral approvals, explicit yes; fallback only as stated there (advisory, agent judgment).
 
 Ask as a separate consent, with neutral Yes and No, none preselected or recommended: "Let this plugin check your AI usage limits before sharing work with helpers?"
-Yes: After separate path approval, save the local host.md opt-in. When about to hand off work, read limits older than 15 minutes using agy, claude or codex; those programs contact their providers with your accounts. The plugin sends nothing about you.
+Yes: After separate path approval, save the local quota opt-in. When about to hand off work, read limits older than 15 minutes using agy, claude or codex; those programs contact their providers with your accounts. The plugin sends nothing about you.
 No: Leave usage checks off; ask later.
 Undo: Preview --off and approve it, or use FNL_QUOTA_PROBE=off.
 Choices: "Yes, enable usage checks" / "No, leave checks off".
@@ -16,7 +16,7 @@ After interest, run `python3 -I <this skill folder>/scripts/quota_setup.py previ
 
 The default Codex home is `~/.codex` itself under the label `default`, never another label, and `default` names no other folder; the label of `codexalt`'s home is `alt`, so routing reads `Quota codex/alt`; `codexdefault` is reserved and never a helper. A default home that does not exist yet is recorded and left unchecked, so its own reading fails without touching the others.
 Applying a new section drops the cached readings and backoff of every install whose label it removes or points at another folder. Show the section with every confirmed executable path, its resolved target, interpreter and config folder, then ask: "Use the programs at the locations shown to check your AI usage limits?"
-Yes: Apply the stored plan to local host.md, saving the checked program locations. Saving runs no usage command; later checks contact their providers.
+Yes: Apply the stored plan to the canonical quota configuration, saving the checked program locations. Saving runs no usage command; later checks contact their providers.
 No: Leave the saved settings unchanged; ask later with a new plan.
 Undo: Preview --off and approve it.
 Choices: "Yes, use these programs" / "No, leave settings unchanged".

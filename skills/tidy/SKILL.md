@@ -1,24 +1,29 @@
 ---
 name: tidy
-description: Name and rename sessions, save handovers and write back decisions. Use at a session's first task, after a compaction, on a task or phase change or stale title, on a request to rename, wrap up, save, hand over or resume later, past 60% context, on a writer change, or to remember or recall decisions, lessons or state.
+description: Name and rename sessions, clean up delegated work, save handovers at milestones and low quota, and remember or recall decisions, lessons and state. Use at a session's first task, at compaction or context pressure, on a task, phase or writer change, or when a title is stale or the user asks to rename.
 ---
 
 # Tidy: session hygiene
 
-## Context pressure
-
 **Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged.
+
+The coordinator runs this skill (enforcer: `context_snapshot.py probe`, `quota_probe.py read` and `delegate`'s `handover_state.py write`, `take` and `survey` refuse in worker mode).
+
+## Context pressure
 
 When the compaction nudge fires, context passes about 60%, the host is about to compact, or work hands over to a fresh session or another writer, read [references/context-pressure.md](references/context-pressure.md) and follow it: the context check (`context_steward.py`), the handover before compaction (`handover_state.py`), when to compact or start fresh, and the writeback. The host owns its compaction threshold; the writeback is advisory (agent judgment). A rename alone does not need it.
 
 ## Remember or recall
 
-Corrected-lesson example: on 2026-11-07 a delegated test assertion dumped the process environment into the run log and provider context; retain the rule to use synthetic environments and compare variable names only.
-
 When the user asks to remember something or recall earlier decisions, lessons or project state, load [references/knowledge.md](references/knowledge.md). Use that procedure also when preserving a settled decision or lesson, or resolving a disagreement between notes and the repository. Load it only for this knowledge work; naming a session or preparing a handover with nothing new to remember does not need it.
+
+Corrected-lesson example: on 2026-11-07 a delegated test assertion dumped the process environment into the run log and provider context; retain the rule to use synthetic environments and compare variable names only.
 
 ## Handover content
 Read [references/handover.md](references/handover.md) for saving and continuing a handover; `handoff` Resume points here.
+
+## Cleanup
+Follow [references/cleanup.md](references/cleanup.md) after a delegated merge, at a spec or release end, at the compaction nudge, or on request.
 
 ## Titles
 
@@ -43,8 +48,6 @@ Whose: rename only this session and sessions you started; a session someone else
 description field for the run (`ledger.py start` prints it), the log file names (as the slug form of `references/titles.md`) and the one line you tell the user at dispatch. The label is plain words you write yourself, never copied from an issue or pull request title, and it is passed to a command only as a quoted argument, never through a shell expansion. The enforcer is agent judgment, so this is advisory: no hook renames a tool call.
 
 Titles carry no secrets, customer data or private history. Use the host's supported mechanism ([references/titles.md](references/titles.md)); where a host offers none, say so in one line and carry the name in the handover and log file names instead. Pin the active session and unpin retired ones only where the host supports it and the user allows it. Session stores and app databases are never edited by hand.
-
-Before archiving a session, turn off its remote access where the host keeps a switch for it; the host steps are in [references/titles.md](references/titles.md) "Archiving". A coordinator keeps the sessions it starts from piling up: a desktop session started for a task that ends in a pull request gets the pull request monitor's auto-archive, and a linked session that is idle and whose pull request merged is archived; a one-shot delegated run saves no session at all (`delegate`). Archive, never delete: a deleted session or transcript cannot be brought back. Advisory (agent judgment).
 
 ## Writers and checkouts
 

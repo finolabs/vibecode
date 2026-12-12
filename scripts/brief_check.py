@@ -7,19 +7,31 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import secret_patterns as sp
-from review_limits import fix_now_cap, host_text
+from review_limits import fix_now_cap
 
 HEADINGS = ('Task', 'Checkout', 'Context', 'Relevant files', 'Current state', 'What was tried',
             'Acceptance criteria', 'Tests to run', 'Constraints', 'Budget', 'Report')
 ENV_RULE = ('never print, dump, log or assert on the process environment or any credential; '
             'tests build a synthetic environment and compare only variable names')
+# The worker rule (docs/specs/worker-mode.md A3), matched with case and backticks ignored; the template's
+# "unless the brief says otherwise" lets a review brief keep the line and say otherwise in its task.
+WORKER_RULE = ('a delegated run does not run merge_check.py, gh pr or post reviews; '
+               'pushing and gates stay with the coordinator')
+# The foreground rule (docs/specs/worker-mode.md A3), matched the same way: a headless run that ends its turn with a
+# background command running exits, and the command and the uncommitted work die with it.
+FOREGROUND_RULE = ('in a delegated run, run every command in the foreground. never start a background command or '
+                   'end your turn while one runs. commit before you report.')
 HEADING = re.compile(r'^#{1,6}[ \t]+')
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
+PLACEHOLDER = re.compile(r'(?<![\w\\\]])\[([A-Za-z][^\s\[\]]*[ \t]+[^\s\[\]][^\[\]]*)\](?![(:\[])')
 REVIEW = re.compile(r'(?<![a-z0-9])review(?![a-z0-9])', re.I)
+ADVICE = re.compile(r'(?<![a-z0-9])advi(?:ce|sor)(?![a-z0-9])', re.I)
 DISPOSITION = re.compile(r'^(?:#{3,6}[ \t]+)?(?:\*\*)?(fix[ -]now|defer|reject):?(?:\*\*)?:?$', re.I)
 # Reported, never refused: a brief written before 0.4.0 has no level line (docs/specs/review-convergence.md), and one
-# from an older coordinator has no round line (docs/specs/review-rounds.md 5.4).
-WARNINGS = {'rule_7_test_level', 'rule_8_round'}
+# from an older coordinator has no round line (docs/specs/review-rounds.md 5.4); a review brief without the generated
+# brief's Need section or a test-module count in its budget warns (docs/specs/review-scope.md E2).
+WARNINGS = {'rule_7_test_level', 'rule_8_round', 'rule_9_need', 'rule_9_budget'}
+MODULE_COUNT = re.compile(r'\b[0-9]+ test modules?\b', re.I)
 LIST_ITEM = re.compile(r'^( {0,3})(?:[-+*]|[0-9]+[.)])[ \t]+\S')
 
 
@@ -57,11 +69,7 @@ def fix_now_count(lines):
 
 def test_level_ok(lines):
     """One `Level: 0` to `Level: 4` line in "Tests to run"; levels 3 and 4 also say why, at what cost and until when."""
-    section = []
-    for line in lines[lines.index('## Tests to run') + 1:]:
-        if re.match(r'#{1,2}[ \t]', line):
-            break
-        section.append(line)
+    section = tests_section(lines)
     levels = [line[len('Level:'):].strip() for line in section if line.startswith('Level:')]
     if len(levels) != 1 or levels[0] not in ('0', '1', '2', '3', '4'):
         return False
@@ -69,14 +77,68 @@ def test_level_ok(lines):
                                   for name in ('Question', 'Cost', 'Stop'))
 
 
-def review_round_errors(lines):
-    """Rule 8 for a review brief (docs/specs/review-rounds.md 5.4): one `Round: <n>` line (missing or invalid warns and
-    reads as round 1); either one `Scope: whole (<reason>)` line, or, from round 2, `Reviewed head:` and `Shared base:`
-    with 40-hex SHAs and a `## Delta` section; and `## Earlier findings` in both shapes (it may say none)."""
+def tests_section(lines):
+    section = []
+    for line in lines[lines.index('## Tests to run') + 1:]:
+        if re.match(r'#{1,2}[ \t]', line):
+            break
+        section.append(line)
+    return section
+
+
+# The final step (docs/specs/worker-mode.md A3): a clause that runs verify_claim.py, with no negation before the mention.
+RUN_WORD = re.compile(r'\b(?:run|runs|python3?(?:\.[0-9]+)?)\b', re.I)
+NEGATION = re.compile(r"\b(?:not|never|no|don't|without|skip|instead)\b", re.I)
+CLAUSE = re.compile(r'[.;:,!?](?:\s|$)')
+
+
+def runs_verify(line, fenced):
+    """A line that runs verify_claim.py: a command in a fenced block, or a clause outside one that says to run it."""
+    text = line.replace('`', '')
+    at = text.find('verify_claim.py')
+    if at < 0:
+        return False
+    if fenced:
+        return not text.lstrip().startswith('#')
+    clause = CLAUSE.split(text[:at])[-1]
+    return RUN_WORD.search(clause) is not None and NEGATION.search(clause) is None
+
+
+def final_verify_ok(lines, raw):
+    """The worker's last step runs verify_claim.py (docs/specs/worker-mode.md A3); level 0 and a section that starts
+    with `None.` need none. `lines` are the visible lines, `raw` the same lines with fenced blocks kept."""
+    start = lines.index('## Tests to run') + 1
+    end = start + len(tests_section(lines))
+    first = next((line.strip() for line in raw[start:end] if line.strip()), '')
+    if first.startswith('None.') or any(line.strip() == 'Level: 0' for line in lines[start:end]):
+        return True
+    return any(runs_verify(raw[i], lines[i] != raw[i]) for i in range(start, end))
+
+
+KIND_HEADING = re.compile(r'###[ \t]+(code|security|docs|ui)[ \t]*')
+
+
+def record_keys(lines):
+    """Per line, (its `#`/`##` section, the kind of the `### <kind>` heading it sits under or None). A generated brief
+    keeps one round record per kind this way (docs/specs/review-scope.md E1); a heading of another kind ends it."""
+    section, kind, keys = None, None, []
+    for line in lines:
+        if re.match(r'#{1,2}[ \t]', line):
+            section, kind = line.rstrip(), None
+        elif HEADING.match(line):
+            match = KIND_HEADING.fullmatch(line.rstrip())
+            kind = match[1] if match else None
+        keys.append((section, kind))
+    return keys
+
+
+def round_record_errors(lines, keep, delta, delta_line):
+    """Rule 8 for one round record: the lines `keep(index)` selects, with or without its delta section."""
     errors = []
 
     def fields(label):
-        return [(i, line[len(label):].strip()) for i, line in enumerate(lines, 1) if line.startswith(label)]
+        return [(i, line[len(label):].strip()) for i, line in enumerate(lines, 1)
+                if keep(i - 1) and line.startswith(label)]
 
     rounds = fields('Round:')
     if len(rounds) != 1 or not re.fullmatch(r'[1-9][0-9]{0,3}', rounds[0][1]):
@@ -86,7 +148,6 @@ def review_round_errors(lines):
         number = int(rounds[0][1])
     scopes = fields('Scope:')
     narrowed = fields('Reviewed head:') + fields('Shared base:')
-    delta = '## Delta' in lines
     if scopes:
         reason = re.fullmatch(r'whole \((.+)\)', scopes[0][1])
         whole = len(scopes) == 1 and reason and reason[1].strip()
@@ -96,24 +157,75 @@ def review_round_errors(lines):
         complete = (delta and all(len(fields(label)) == 1 for label in ('Reviewed head:', 'Shared base:'))
                     and all(re.fullmatch(r'[0-9a-f]{40}', value) for _, value in narrowed))
         if not complete or number < 2:
-            errors.append(('rule_8_scope', narrowed[0][0] if narrowed else lines.index('## Delta') + 1))
+            errors.append(('rule_8_scope', narrowed[0][0] if narrowed else delta_line))
     else:
         errors.append(('rule_8_scope', 1))
+    return errors
+
+
+def review_round_errors(lines):
+    """Rule 8 for a review brief (docs/specs/review-rounds.md 5.4): one `Round: <n>` line (missing or invalid warns and
+    reads as round 1); either one `Scope: whole (<reason>)` line, or, from round 2, `Reviewed head:` and `Shared base:`
+    with 40-hex SHAs and a `## Delta` section; and `## Earlier findings` in both shapes (it may say none). A brief whose
+    record lines sit under `### <kind>` headings (the generated brief, one record per kind) is checked per kind, its
+    delta being that kind's `### <kind>` under `## Delta`; a brief without them keeps the single-record check."""
+    keys = record_keys(lines)
+    labels = ('Round:', 'Scope:', 'Reviewed head:', 'Shared base:')
+    kinds = {keys[i][1] for i, line in enumerate(lines) if line.startswith(labels)}
+    if not kinds - {None}:
+        delta_line = lines.index('## Delta') + 1 if '## Delta' in lines else 1
+        errors = round_record_errors(lines, lambda i: True, '## Delta' in lines, delta_line)
+    else:
+        errors = []
+        if None in kinds:
+            errors.append(('rule_8_scope', next(i for i, line in enumerate(lines, 1)
+                                                if line.startswith(labels) and keys[i - 1][1] is None)))
+        for kind in sorted(kinds - {None}):
+            deltas = [i for i, line in enumerate(lines, 1) if keys[i - 1] == ('## Delta', kind)
+                      and KIND_HEADING.fullmatch(line.rstrip())]
+            errors += round_record_errors(lines, lambda i, kind=kind: keys[i][1] == kind, bool(deltas),
+                                          deltas[0] if deltas else 1)
     if '## Earlier findings' not in lines:
         errors.append(('rule_8_earlier_findings', 1))
     return errors
+
+
+def review_brief_warnings(lines):
+    """Rule 9 (warnings only): a review brief has a `## Need` section and a `## Budget` section naming a test-module
+    count (docs/specs/review-scope.md E2)."""
+    warnings = []
+    if '## Need' not in lines:
+        warnings.append(('rule_9_need', 1))
+    budget = []
+    if '## Budget' in lines:
+        for line in lines[lines.index('## Budget') + 1:]:
+            if re.match(r'#{1,2}[ \t]', line):
+                break
+            budget.append(line)
+    if not any(MODULE_COUNT.search(line) for line in budget):
+        warnings.append(('rule_9_budget', lines.index('## Budget') + 1 if '## Budget' in lines else 1))
+    return warnings
 
 
 def lint(text, filename=''):
     hits = sp.findings(text)
     text = text.removeprefix('\ufeff')
     lines = text.splitlines()
+    raw, lines = lines, list(visible_lines(lines))
+    text = '\n'.join(lines)
     errors = [('rule_1_heading', 1) for name in HEADINGS if '## ' + name not in lines]
     constraints = text.split('## Constraints\n', 1)[-1].split('\n## ', 1)[0] if '## Constraints\n' in text else ''
     if ENV_RULE not in ' '.join(constraints.split()):
         errors.append(('rule_1_environment', next((i for i, line in enumerate(lines, 1)
                                                   if line == '## Constraints'), 1)))
-    lines = list(visible_lines(lines))
+    flat = ' '.join(constraints.replace('`', '').lower().split())
+    at = next((i for i, line in enumerate(lines, 1) if line == '## Constraints'), 1)
+    errors.extend((rule, at) for rule, text in (('rule_1_worker', WORKER_RULE), ('rule_1_foreground', FOREGROUND_RULE))
+                  if text not in flat)
+    references = {' '.join(m[1].casefold().split()) for line in lines
+                  if (m := re.match(r'^ {0,3}\[([^\[\]]+)\]:[ \t]*\S', line))}
+    errors.extend(('rule_1_placeholder', i) for i, line in enumerate(lines, 1)
+                  if any(' '.join(m[1].casefold().split()) not in references for m in PLACEHOLDER.finditer(line)))
     title = next((line for line in lines if HEADING.match(line)), '')
     rework = 'rework' in title.lower() or 'rework' in filename.lower()
     if rework:
@@ -121,14 +233,18 @@ def lint(text, filename=''):
             errors.append(('rule_5_dispositions', 1))
         else:
             index = lines.index('## Dispositions') + 1
-            if fix_now_count(lines[index:]) > fix_now_cap(host_text()):
+            if fix_now_count(lines[index:]) > fix_now_cap():
                 errors.append(('rule_5_dispositions', index))
     if (rework or REVIEW.search(title) or REVIEW.search(filename)) and '## Proportion' not in lines:
         errors.append(('rule_6_proportion', 1))
     if not rework and (REVIEW.search(title) or REVIEW.search(filename)):
         errors.extend(review_round_errors(lines))
+        errors.extend(review_brief_warnings(lines))
     if '## Tests to run' in lines and not test_level_ok(lines):
         errors.append(('rule_7_test_level', lines.index('## Tests to run') + 1))
+    advice_or_review = not rework and any(p.search(t) for p in (REVIEW, ADVICE) for t in (title, filename))
+    if '## Tests to run' in lines and not advice_or_review and not final_verify_ok(lines, raw):
+        errors.append(('rule_8_final_verify', lines.index('## Tests to run') + 1))
     batch_line = next((i for i, line in enumerate(lines, 1) if line.rstrip() == 'Batch: mechanical'), None)
     if batch_line is not None:
         for label, rule in (('Plan acknowledgment:', 'rule_b3_plan_acknowledgment'),

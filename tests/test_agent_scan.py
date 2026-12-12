@@ -1,6 +1,9 @@
 """Fixed-executable inventory, consent and section boundaries with fake CLIs only."""
 
+import contextlib
 import datetime
+import io
+import json
 import importlib.util
 import os
 import re
@@ -75,7 +78,8 @@ class AgentScanTest(unittest.TestCase):
         self.config.unlink()
         self.config.parent.rmdir()
         self.config.parent.symlink_to(self.bin, target_is_directory=True)
-        self.assertIn("unsafe path", self.run_scan("--host", "claude", "--yes"))
+        # A symlinked data root is refused with the writer's bounded diagnostic (settings_writer.diagnostic).
+        self.assertIn("invalid data root", self.run_scan("--host", "claude", "--yes"))
         self.assertFalse((self.bin / "host.md").exists())
 
     def test_timeout_untrusted_version_and_fixed_commands(self):
@@ -214,6 +218,56 @@ class AgentScanTest(unittest.TestCase):
         digest = re.search(r"Digest: ([0-9a-f]+)", refresh)[1]
         self.run_scan("--host", "codex", "--refresh-models", "--yes", "--digest", digest)
         self.assertIn(f"| Codex | yes | fake 1.0 | {seeded} |", self.config.read_text())
+
+    def test_converted_scan_keeps_confirmed_models_and_checked_from_one_snapshot(self):
+        today = datetime.date.today()
+        recent = (today - datetime.timedelta(days=3)).isoformat()
+        legacy = ("## Agents on this machine\n\nCoordinator: Codex\n\n"
+                  "| Agent | Present | Version | Allowed models (confirmed by user) | Checked |\n"
+                  "| --- | --- | --- | --- | --- |\n"
+                  f"| Codex | yes | fake 1.0 | custom-one, custom-two | {recent} |\n")
+        stored, converted = scan.settings.build_conversion(legacy.encode(), today)
+        self.config.write_bytes(converted + b"\n" + legacy.replace("custom-one, custom-two", "stale-model").encode())
+        settings_path = self.config.with_name("settings.json")
+        settings_path.write_bytes(stored)
+        settings_path.chmod(0o600)
+        before = self.config.read_bytes()
+        output = io.StringIO()
+        snapshots = []
+        load = scan.settings.load
+
+        def capture(*args, **kwargs):
+            snap = load(*args, **kwargs)
+            snapshots.append(snap)
+            return snap
+
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(sys, "argv", [str(SCRIPT), "--host", "codex"]), \
+                mock.patch.object(scan.settings, "_TEST_JSON_PATH", True), \
+                mock.patch.object(scan.settings, "load", side_effect=capture), \
+                mock.patch.object(scan.settings, "agents", wraps=scan.settings.agents) as getter, \
+                mock.patch("quota_probe.status_lines", return_value=[]), contextlib.redirect_stdout(output):
+            self.assertEqual(scan.main(), 0)
+        self.assertEqual(len(snapshots), 1)
+        self.assertEqual(snapshots[0].state("agents"), "settings")
+        getter.assert_called_once_with(snapshots[0], inventory=True)
+        self.assertIn(f"| Codex | yes | fake 1.0 | custom-one, custom-two | {recent} |", output.getvalue())
+        self.assertNotIn("stale-model", output.getvalue())
+        self.assertNotIn("Proposed from the plugin tier table for Codex", output.getvalue())
+        self.assertEqual(self.config.read_bytes(), before)
+        self.assertEqual(settings_path.read_bytes(), stored)
+        token = re.search(r"Digest: ([0-9a-f]{64})", output.getvalue())[1]
+        output = io.StringIO()
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(sys, "argv", [str(SCRIPT), "--host", "codex", "--yes", "--digest", token]), \
+                mock.patch.object(scan.settings, "_TEST_JSON_PATH", True), \
+                mock.patch("quota_probe.status_lines", return_value=[]), contextlib.redirect_stdout(output):
+            scan.main()
+        self.assertIn("Updated Agents", output.getvalue())
+        row = json.loads(settings_path.read_bytes())["agents"]["inventory"]["codex"]
+        self.assertEqual((row["allowed_models"], row["checked"]), ("custom-one, custom-two", recent))
+        self.assertEqual(self.config.read_bytes(), before)
+
 
     def write_table(self, text, base=None):
         base = base or self.home / "skills"

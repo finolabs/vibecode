@@ -7,14 +7,18 @@ nothing. `proof_nudge.py` (Stop) prints one fixed line as the Stop hook's non-bl
 HEAD is the new commit of a `commit`, `cherry-pick` or `revert` entry in that checkout's HEAD reflog written at or
 after the session's start; no `checks` receipt (`state/checks-receipts/<code>/<head>.json` or the legacy file)
 and no `verify_claim.py` or
-`checks.py --dispatch` receipt (`state/verification/<id>.json`) names that head; the hook input's
+`checks.py --dispatch` receipt (`state/verification/<id>.json`) names that head; HEAD is not a unit's branch while
+deferred tests are on (a named branch other than `main`, `dev/vX.Y.Z`, `hotfix/...` and `release/...` whose own
+reflog, or that of a local branch it was cut from, shows it was cut from a release branch, with the project settings'
+`deferred-tests` key on, absent meaning on: docs/specs/review-scope.md I2, the ready point runs the tests); the hook input's
 `stop_hook_active` is not true; and the mark does not already hold this head. The new mark (start time and a
 16-hex hash of the head) is written atomically, mode 0600, under `<data root>/state/proof-nudge/` before printing;
 when it cannot be written nothing is printed.
 
-It reads only git refs (HEAD, one ref file or packed-refs), the last 64 KiB of the HEAD reflog, keeping each
-entry's new commit id, time and action word and discarding the subject, the two receipt folders' head fields and
-its own mark. It never denies or blocks anything (never `decision: block`), records no metrics event, sends nothing
+It reads only git refs (HEAD, one ref file or packed-refs), the last 64 KiB of the HEAD reflog, the first line of at
+most three branch reflogs (their start point only), keeping each
+entry's new commit id, time and action word and discarding the subject, the repository's approved project settings
+through `project_store.release_settings`, the two receipt folders' head fields and its own mark. It never denies or blocks anything (never `decision: block`), records no metrics event, sends nothing
 anywhere, prints nothing on any error and always exits 0. `FNL_PROOF_NUDGE=off` disables it.
 See docs/specs/proof-nudge.md.
 """
@@ -104,6 +108,67 @@ def resolve_head(gm, gitdir, common):
         if len(parts) == 2 and parts[1] == ref and sha.fullmatch(parts[0]):
             return parts[0]
     return None
+
+
+def head_branch(gm, gitdir):
+    """The branch name HEAD points at (`refs/heads/` dropped), or None for a detached or unreadable HEAD."""
+    line = gm.bounded(gitdir / "HEAD", 4096).decode("ascii").strip()
+    return line[len("ref: refs/heads/"):] if line.startswith("ref: refs/heads/") else None
+
+
+RELEASE = r"dev/v[0-9]+\.[0-9]+\.[0-9]+"
+CREATED_HOPS = 3
+
+
+def created_from(gm, common, branch):
+    """The start point named by the first entry of a branch's own reflog (`branch: Created from <name>`), or None."""
+    import re
+    if not re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", branch) or ".." in branch or "//" in branch:
+        return None
+    with gm.opened(common / "logs" / "refs" / "heads" / branch) as fd:
+        first = os.read(fd, 4096).split(b"\n", 1)[0]
+    match = re.search(rb"\tbranch: Created from ([A-Za-z0-9._/-]{1,200})$", first)
+    return match.group(1).decode("ascii") if match else None
+
+
+def cut_from_release(gm, common, branch):
+    """True when the branch, or a local branch it was cut from (at most three reflogs read), was cut from a release branch
+    `dev/vX.Y.Z` or a remote's copy of one, as the branches' own reflogs record it: the evidence that the branch is
+    a unit's integration or sub-branch (code review of PR 557, round 2). Anything else, including an unreadable or
+    missing reflog, is no evidence."""
+    import re
+    seen = {branch}
+    for _ in range(CREATED_HOPS):
+        try:
+            start = created_from(gm, common, branch)
+        except (OSError, ValueError):
+            return False
+        if start is None:
+            return False
+        if re.fullmatch(r"(?:refs/remotes/)?(?:[A-Za-z0-9._-]+/)?" + RELEASE, start):
+            return True
+        start = start[len("refs/heads/"):] if start.startswith("refs/heads/") else start
+        if start in seen:
+            return False
+        seen.add(start)
+        branch = start
+    return False
+
+
+def unit_branch_deferred(gm, gitdir, common, store, root):
+    """True on a unit's integration or sub-branch while deferred tests are on for the repository
+    (docs/specs/review-scope.md I2): a named branch other than `main`, a release branch `dev/vX.Y.Z` and a hotfix or
+    maintenance branch (`hotfix/...`, `release/...`), which keep their own test point (I1 point 3; code review B7 of
+    PR 557), that its reflog shows was cut from a release branch, with the project settings' `deferred-tests` key on
+    (absent means on; unreadable or unapproved means off). A standalone branch such as `fix/...` keeps the nudge."""
+    import re
+    branch = head_branch(gm, gitdir)
+    if (branch is None or branch == "main" or re.fullmatch(RELEASE, branch)
+            or branch.startswith(("hotfix/", "release/"))):
+        return False
+    if not cut_from_release(gm, common, branch):
+        return False
+    return store.release_settings(root)["deferred-tests"][0] == "on"
 
 
 def reflog_commits(gm, gitdir):
@@ -219,6 +284,8 @@ def main(argv=()):
             return 0
         head_hash = hashlib.sha256(head.encode("ascii")).hexdigest()[:16]
         if head_hash == nudged:
+            return 0
+        if unit_branch_deferred(gm, gitdir, common, store, root):
             return 0
         if has_receipt(dr, store.repository_code(root), head):
             return 0

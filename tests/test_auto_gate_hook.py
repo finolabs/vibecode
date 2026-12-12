@@ -9,11 +9,12 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from time import monotonic
 
 ROOT = Path(__file__).resolve().parents[1]
 HOOK = ROOT / "scripts/auto_gate_hook.py"
 # Run the shipped script under -I, replacing only the account lookup. No production
-# state-path override exists; settings are resolved by the shipped mode.py.
+# state-path override exists; settings are resolved by the shipped settings.py.
 BOOT = '''import pwd, runpy, sys
 from types import SimpleNamespace
 account_home = sys.argv.pop(1)
@@ -172,6 +173,61 @@ class AutoGateHookTest(unittest.TestCase):
                 self.env.update(env)
                 self.assertEqual(self.run_hook(), "")
                 self.assertFalse(self.folder.exists())
+
+    def test_auto_gate_uses_one_legacy_snapshot_during_an_interleaved_write(self):
+        before = "## Delegation mode\nmanual\n## Auto gate\non\n"
+        after = "## Delegation mode\nauto\n## Auto gate\noff\n"
+        self.config.write_text(before)
+        setup = self.setup + f"""
+import settings
+from pathlib import Path
+from time import monotonic
+real_load = settings.load
+real_delegation = settings.delegation
+reads = []
+
+def load(*args, **kwargs):
+    reads.append(None)
+    if len(reads) != 1:
+        print("auto gate loaded a second snapshot", file=sys.stderr)
+    return real_load(*args, **kwargs)
+
+def delegation(*args, **kwargs):
+    answer = real_delegation(*args, **kwargs)
+    if kwargs.get("keys") == ("auto_gate",):
+        Path({str(self.config)!r}).write_text({after!r})
+    return answer
+
+settings.load = load
+settings.delegation = delegation
+"""
+        self.assertEqual(self.run_hook(setup=setup), "")
+        self.assertEqual(self.config.read_text(), after)
+        self.assertFalse(self.folder.exists())
+
+    def test_auto_gate_uses_one_converted_snapshot_during_an_interleaved_write(self):
+        path = self.config.with_name("settings.json")
+        doc = {"schema": 1, "converted": "2026-11-01", "delegation": {"auto_gate": "on", "mode": "manual"}}
+        self.config.write_text("## Machine settings\n")
+        path.write_text(json.dumps(doc))
+        path.chmod(0o600)
+        doc["delegation"] = {"auto_gate": "off", "mode": "auto"}
+        setup = self.setup + f"""
+import settings
+from pathlib import Path
+from time import monotonic
+settings._TEST_JSON_PATH = True
+real_delegation = settings.delegation
+def interleave(snap, **options):
+    result = real_delegation(snap, **options)
+    if options.get("keys") == ("auto_gate",):
+        Path({str(path)!r}).write_text({json.dumps(doc)!r})
+    return result
+settings.delegation = interleave
+"""
+        self.assertEqual(self.run_hook(setup=setup), "")
+        self.assertEqual(json.loads(path.read_text()), doc)
+        self.assertFalse(self.folder.exists())
 
     def test_unsafe_canonical_config_allows_without_state(self):
         # Give the dispatch a readable, matrix-free routing input. The hook and
@@ -358,7 +414,19 @@ auto_gate.fcntl.flock = contend
                         "git switch --create x; git status", "cd 'r' && git checkout -b feature/x ;",
                         '"g"it switch -c x', "git worktree add --reason='a b' -f p main",
                         "git switch -c 'a&&b' origin/main;", "cd r; git checkout -q -b x", "git switch --create=x",
-                        "git worktree add --detach p"):
+                        "git worktree add --detach p", "git status\ngit checkout -b x",
+                        "git checkout -b x 2>&1 | tail -1", "git switch -c x 2>/dev/null",
+                        'git -C r -C "$DIR" worktree add p', "git -C r worktree add p",
+                        "git checkout -b x || true", "git checkout -b x # comment",
+                        ">out git worktree <in add p", "git switch \\\n-c x",
+                        "true &\\\n& git worktree add p",
+                        'git checkout -b "$(printf x)" "$(printf main)"',
+                        'git worktree add "$(case x in x) echo p;; esac)"',
+                        'git switch --create="${BRANCH:-x}" -q',
+                        "cat <<'EOF'; git checkout -b x\ngit checkout -B ignored\nEOF",
+                        "git checkout -b x <<EOF\nbody\nEOF",
+                        "cat <<EOF\nbody\nEOF\ngit checkout -b x",
+                        "echo hi; git switch -c x\necho 'unterminated"):
             with self.subTest(command=command):
                 self.state.unlink(missing_ok=True)
                 self.assertFalse(self.state.exists())
@@ -368,28 +436,40 @@ auto_gate.fcntl.flock = contend
                 self.assert_no_command_text(command)
 
     def test_bash_other_commands_allow_without_state(self):
-        for command in ("git -C r worktree add p", "sh -c 'git checkout -b x'", "git status", "echo git worktree add",
-                        "git worktree list", "git switch main", "git checkout -- -b", "git checkout x -- -b",
-                        "eval git checkout -b x", "A=b git checkout -b x", "$GIT checkout -b x",
-                        "(git checkout -b x)", "git checkout -b x | cat", "git checkout -b x || true",
-                        "git checkout -b x 2>&1", "git checkout -b x &", "git checkout -b $(date)",
-                        "git checkout -b `date`", "git status\ngit checkout -b x", "git checkout -b 'x",
-                        "&& git checkout -b x", "git status ;; git checkout -b x", "git checkout -b x # c",
-                        "/usr/bin/git checkout -b x", "git wt add p", 'echo "&&" git checkout -b x',
-                        "git checkout -b x\\ y", "",
-                        # Help forms and options the grammar cannot place.
-                        "git worktree add -h", "git worktree add --help", "git switch --help -c x", "git checkout -b x -h",
-                        "git help worktree", "git worktree help add", "git checkout -b", "git switch -c",
-                        "git checkout -b -q", "git checkout -b ''", "git checkout -b x -- f", "git worktree add -- p",
-                        "git switch --orphan x", "git checkout -qb x", "git checkout -bx", "git worktree add",
-                        "git worktree add p main extra", "git switch -c x a b", "git checkout -b x -B y",
-                        "git worktree add --unknown p", "git worktree add -b x", "git switch -c x -",
-                        # Compound commands and the lexical contract.
-                        "if true; then git switch -c x; fi", "{ git switch -c x; }", "! git switch -c x",
-                        "time git switch -c x", "while git switch -c x; do :; done", "git checkout -b x\r",
-                        "git switch -c $B", "git switch -c x*", "git switch -c {a,b}", "git switch -c x? ",
-                        "git checkout -b x\t#c", "git checkout -b x\x0b", "cd r && f() { git switch -c x; }",
-                        "git switch -c x >/dev/null", "git switch -c x && ", "; git switch -c x"):
+        for command in (
+            "git commit -m \"git worktree add x\"", "echo 'git checkout -b x'",
+            "echo git worktree add", 'echo "&&" git checkout -b x',
+            "cat <<EOF\ngit switch -c x\nEOF", "cat <<'EOF'\n'\n; git switch -c x\nEOF",
+            "cat <<-EOF\n\tgit switch -c x\n\tEOF",
+            "cat <<A <<'B'\nA\ngit switch -c x\nB",
+            "cat <\\\n<EOF\ngit switch -c x\nEOF",
+            "cat <<EOF\ncontinued \\\nEOF\ngit switch -c x\nEOF",
+            "# git switch -c x", "echo x # ; git switch -c x",
+            "eval git checkout -b x", "sh -c 'git checkout -b x'", "bash -lc 'git checkout -b x'",
+            "A=b git checkout -b x", "$GIT worktree add p", 'git "$verb" add p', 'git switch "-$flag" x',
+            "git worktree $(printf add) p", "git worktree add p --$OPT",
+            "/usr/bin/git checkout -b x", "git wt add p", "git worktree list", "git status",
+            "git switch main", "git checkout main", "git checkout -- file", "git checkout x -- -b",
+            "git -C --help worktree add p", "git -C '' worktree add p", "git -C r -c k=v worktree add p",
+            "git worktree add -h", "git worktree add --help", "git switch --help -c x", "git checkout -b x -h",
+            "git help worktree", "git worktree help add", "git checkout -b", "git switch -c",
+            "git checkout -b -q", "git checkout -b ''", "git checkout -b x -- f", "git worktree add -- p",
+            "git switch --orphan x", "git checkout -qb x", "git checkout -bx", "git worktree add",
+            "git worktree add p main extra", "git switch -c x a b", "git checkout -b x -B y",
+            "git worktree add --unknown p", "git worktree add -b x", "git switch -c x -",
+            "if true; then git switch -c x; fi", "if if true; then :; fi; then git switch -c x; fi",
+            "i\\\nf true; then git switch -c x; fi",
+            "for x in one two; do git switch -c x; done", "while git switch -c x; do :; done",
+            "{ git switch -c x; }", "(git switch -c x)", "echo $(git switch -c x)",
+            'echo "$(true; git switch -c x)"', "echo `true; git switch -c x`",
+            "echo $(cat <<EOF\n)\ngit switch -c x\nEOF\n)",
+            "f() { true; git switch -c x; }", "function f { true; git switch -c x; }",
+            "coproc name { true; git switch -c x; }", "case x in x) true; git switch -c x;; esac",
+            "! git switch -c x", "time git switch -c x", "git checkout -b x &",
+            "git checkout -b x\r", "git checkout -b x\x0b", "git checkout -b 'x",
+            "echo 'unterminated\ngit switch -c x", "git switch -c x <<EOF\nbody",
+            "cat <<EOF\ngit switch -c x", "",
+        ):
             with self.subTest(command=command):
                 self.assertEqual(self.run_hook(self.bash(command)), "")
                 self.assertFalse(self.folder.exists())
@@ -474,29 +554,38 @@ auto_gate.fcntl.flock = contend
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
         self.assertFalse(self.folder.exists())
 
-    def test_bash_double_quoted_expansion_and_empty_operands_allow(self):
+    def test_bash_operands_allow_expansion_but_not_empty_literals(self):
         for command in ('git switch -c "$B"', 'git checkout -b "x$y"', 'git worktree add "$P"',
-                        'git worktree add -b x "${P}"', 'git worktree add ""', "git worktree add -b x ''",
+                        'git worktree add -b x "${P}"', "git switch -c 'a$b'", "git switch -c $B"):
+            with self.subTest(command=command):
+                self.state.unlink(missing_ok=True)
+                self.assert_deny(self.run_hook(self.bash(command)))
+        self.state.unlink()
+        for command in ('git worktree add ""', "git worktree add -b x ''",
                         'git worktree add p ""', 'git switch -c x ""', "git checkout -b x ''"):
             with self.subTest(command=command):
                 self.assertEqual(self.run_hook(self.bash(command)), "")
-                self.assertFalse(self.folder.exists())
-        # A single-quoted `$` is literal, so the link is still a start of work.
-        self.assert_deny(self.run_hook(self.bash("git switch -c 'a$b'")))
+                self.assertFalse(self.state.exists())
 
-    def test_bash_unsupported_link_beside_a_start_allows(self):
+    def test_bash_unsupported_link_beside_a_start_denies(self):
         for command in ("git switch --orphan y && git switch -c x", "git checkout -b x -h; git switch -c y",
-                        "git -C r status && git switch -c x", "eval true && git switch -c x",
-                        "sh -c 'true'; git checkout -b x", "A=b true && git switch -c x",
-                        "/usr/bin/git status && git switch -c x", "git checkout -- f && git switch -c x",
-                        "env true; git switch -c x", "sudo true && git checkout -b x",
-                        "git switch -c x && git checkout -qb y", "git worktree -h; git switch -c x",
-                        'git switch -c x && git worktree add ""', "git switch -c x && git switch -c y z w",
-                        "command git status; git switch -c x", "bash -c true && git switch -c x",
-                        "git --git-dir=d status && git switch -c x", "exec true; git switch -c x"):
+                        "eval true && git switch -c x", "sh -c 'true'; git checkout -b x",
+                        "$GIT checkout -b x || git switch -c y", "git checkout -- f && git switch -c x",
+                        "git switch -c x && git checkout -qb y", "git worktree -h | git switch -c x",
+                        "if true; then git switch -c inside; fi; git switch -c outside",
+                        "f() { true; git switch -c inside; }; git switch -c outside",
+                        "case y in y) git switch -c inside;; esac\ngit switch -c outside"):
             with self.subTest(command=command):
-                self.assertEqual(self.run_hook(self.bash(command)), "")
-                self.assertFalse(self.folder.exists())
+                self.state.unlink(missing_ok=True)
+                self.assert_deny(self.run_hook(self.bash(command)))
+
+    def test_large_hostile_commands_finish_within_script_limit(self):
+        from scripts.auto_gate_hook import starts_work
+
+        for command in ("'" * (60 * 1024), ";" * (60 * 1024), "<<" * (30 * 1024)):
+            start = monotonic()
+            self.assertFalse(starts_work(command))
+            self.assertLess(monotonic() - start, 2)
 
     def test_bash_ordinary_link_beside_a_start_denies(self):
         for command in ("cd r && git status && git switch -c x", "echo hi; git checkout -b x",
@@ -507,7 +596,12 @@ auto_gate.fcntl.flock = contend
                 self.assert_deny(self.run_hook(self.bash(command)))
 
     def test_bash_event_with_keys_outside_the_bash_tool_allows(self):
-        # A Monitor command reaches a Bash matcher on some hosts; only the Bash tool's own keys are read.
+        # Native Monitor input is never classified, even if the command would start work.
+        monitor = json.loads(self.bash("git worktree add p"))
+        monitor["tool_name"] = "Monitor"
+        for tool_input in ({"command": "git worktree add p"}, {"command": "git worktree add p", "timeout_ms": 1000}):
+            self.assertEqual(self.run_hook(json.dumps(dict(monitor, tool_input=tool_input))), "")
+            self.assertFalse(self.state.exists())
         for extra in ({"timeout_ms": 1000}, {"persistent": True}, {"ws": {"url": "ws://h"}}, {"other": 1}):
             with self.subTest(extra=extra):
                 payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(self.repo),
@@ -518,15 +612,14 @@ auto_gate.fcntl.flock = contend
             "command": "git switch -c x", "description": "d", "timeout": 1000, "run_in_background": False}})
         self.assert_deny(self.run_hook(payload))
 
-    def test_manifest_keeps_bash_out_until_the_shared_launch_lands(self):
-        # docs/specs/auto-gate-start-of-work.md, "Hook entry and launch": no Bash payload reaches the hook yet.
+    def test_manifest_matches_bash_and_native_monitor_and_continues_on_failure(self):
         manifest = json.loads((ROOT / ".claude-plugin/hooks.json").read_text())["hooks"]
         entries = [(event, group) for event, groups in manifest.items() for group in groups
                    if any("auto_gate_hook.py" in hook.get("command", "") + json.dumps(hook.get("args", []))
                           for hook in group["hooks"])]
         self.assertEqual(len(entries), 1)
         event, group = entries[0]
-        self.assertEqual((event, group["matcher"]), ("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit"))
+        self.assertEqual((event, group["matcher"]), ("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor"))
         self.assertEqual([hook.get("onFailure") for hook in group["hooks"]], ["continue"])
 
     def manifest_hook(self):
@@ -729,7 +822,7 @@ auto_gate.fcntl.flock = contend
         sys.path.insert(0, str(ROOT / "skills/delegate/scripts"))
         self.addCleanup(sys.path.remove, str(ROOT / "skills/delegate/scripts"))
         import route_pick
-        for skill in ("delegate", "coding-router", "checks", "review-gate"):
+        for skill in ("delegate", "coding-router", "verify", "review-gate"):
             spec = importlib.util.spec_from_file_location("record_" + skill.replace("-", "_"),
                                                           ROOT / "skills" / skill / "scripts/record.py")
             module = importlib.util.module_from_spec(spec)
@@ -754,7 +847,7 @@ auto_gate.fcntl.flock = contend
         self.config.write_text("## Delegation mode\nsuggest\n")
         self.assertEqual(self.router("coding-router").stdout, receipt)
         self.config.write_text("## Delegation mode\nauto\n")
-        for skill in ("checks", "review-gate"):  # no mode.py in these folders: nothing extra
+        for skill in ("verify", "review-gate"):  # no mode.py in these folders: nothing extra
             with self.subTest(skill=skill):
                 result = self.router(skill)
                 self.assertEqual((result.returncode, result.stdout, result.stderr), (0, receipt, ""))
@@ -771,7 +864,7 @@ auto_gate.fcntl.flock = contend
         if kind == "review":
             from tests.test_route_pick import MACHINE
             self.config.write_text(self.config.read_text() + "\n" + MACHINE)
-            args += ["--author", "codex"]
+            args += ["--author", "codex", "--review-kind", "code"]
         setup = 'sys.path.insert(0, ' + repr(str(folder)) + ')\n' + setup
         result = subprocess.run([sys.executable, "-I", "-c", BOOT.format(setup=setup),
                                  str(self.home), str(script), *args], cwd=self.repo,

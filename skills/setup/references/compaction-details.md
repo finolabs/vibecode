@@ -1,10 +1,10 @@
 # Compaction implementation details
 
-Read the matching section before preparing or applying that feature's change. Approval questions stay in [features/compaction.md](features/compaction.md).
+For each change read the matching procedure. Approval questions are in [features/compaction.md](features/compaction.md).
 
 ## Recommended threshold
 
-Suggested token counts are advisory (agent judgment), never a default. Before asking, show the matching row and reason. Preview only the user’s answer. Claude Code can compact about 33000 tokens below the saved number (`/context` on 2.1.334, 03/12/2026). With a 400000-token threshold, the default reminders fall at 340000 and 380000, and compaction may happen near 367000, before the second reminder. Compare the chosen bands against that buffer.
+Suggested token counts are advisory (agent judgment), never a default. Before asking, show the matching row and reason. Preview only the user’s answer. Claude Code can compact about 33000 tokens below the saved number (`/context` on 2.1.334). At 400000, reminders fall at 340000 and 380000 by default, but compaction may occur near 367000. Check the chosen bands against that buffer.
 
 | Session kind | Suggested threshold | Reason |
 | --- | --- | --- |
@@ -12,11 +12,11 @@ Suggested token counts are advisory (agent judgment), never a default. Before as
 | Single-task implementation on a 1M-window model | later, about 600000 to 800000, with a fresh session per story | One task's context stays relevant longer; `tidy` advises a fresh session per story over a compaction. |
 | A smaller window (for example 200000 tokens, or a Codex model) | about 70% to 80% of the window | Leaves room for a handover at the chosen first band; on Claude Code hand over at about 60% yourself (minimum 100000). |
 
-Settings cannot tell a coordinator from a task session, so save the task row; a Claude Code coordinator opens with `CLAUDE_CODE_AUTO_COMPACT_WINDOW=<tokens> claude`, not `--autocompact`, which hooks miss, so the nudge would come late (2.1.325, 17/11/2026). Desktop-app sessions get the saved value. Setup never sets it (advisory).
+Save the task row for both roles. A Claude Code coordinator opens with `CLAUDE_CODE_AUTO_COMPACT_WINDOW=<tokens> claude`, not `--autocompact`, which hooks miss and would nudge late (2.1.325). Desktop-app sessions get the saved value. Setup never sets it (advisory).
 
 ## Native threshold preview
 
-Run `python3 -I <this skill folder>/scripts/compact_setup.py preview --host <claude|codex> --tokens <chosen value> --bands <first> <second>`. Claude defaults to the account home's `.claude/settings.json`; pass chosen folders as `--folder <absolute config folder>` (at most four, replacing the default). Codex uses an absolute `CODEX_HOME`, else the account home's `.codex/config.toml`. For this repository only (Claude Code), pass `--project <absolute repository root>` instead of `--folder`: the target is `<root>/.claude/settings.local.json`. The script refuses a path that is not the checkout root or a file in Git's index, creates `.claude` (0700) only when applying and never changes Git files; if `git status` lists the new file, say it can go in `.git/info/exclude`. For per-model `autoCompactWindow` overrides, offer `--clear-model-overrides` to remove them in the same write. `--model <id>` saves it for that model only (`modelSettings.<id>.autoCompactWindow`, like `/autocompact`); other models' values are only counted. Show the native targets and the user-wide `Nudge bands: <first> <second>` line in canonical `host.md`, even for a repository-only threshold. Show scope, existence, changes, backups, warnings and `Digest:` before the save question.
+Run `python3 -I <this skill folder>/scripts/compact_setup.py preview --host <claude|codex> --tokens <chosen value> --bands <first> <second>`. Claude defaults to the account home's `.claude/settings.json`; pass chosen folders as `--folder <absolute config folder>` (at most four, replacing the default). Codex uses an absolute `CODEX_HOME`, else the account home's `.codex/config.toml`. For this repository only (Claude Code), pass `--project <absolute repository root>` instead of `--folder`: the target is `<root>/.claude/settings.local.json`. The script refuses a path that is not the checkout root or a file in Git's index, creates `.claude` (0700) only when applying and never changes Git files; if `git status` lists the new file, say it can go in `.git/info/exclude`. For per-model `autoCompactWindow` overrides, offer `--clear-model-overrides` to remove them in the same write. `--model <id>` saves it for that model only (`modelSettings.<id>.autoCompactWindow`, like `/autocompact`); other models' values are only counted. Show the native targets and the user-wide nudge bands in canonical `host.md` or, after conversion, `compaction_stop.nudge_bands` in the data root's `settings.json`, even for a repository-only threshold. Show scope, existence, changes, backups, warnings and `Digest:` before the save question.
 
 ## Native threshold apply and enforcers
 

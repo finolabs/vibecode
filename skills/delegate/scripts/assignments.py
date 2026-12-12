@@ -12,7 +12,9 @@ TYPES = ('frontend', 'design', 'video', 'three-d', 'image-generation', 'transcri
 # ui-review owns `ui-review-gate` reviews (owner decision, 28/11/2026); docs-review owns docs reviews
 # (docs/specs/review-kinds.md, owner decision 29/11/2026); plan owns the Spec Kit planning phases
 # (owner decision, 30/11/2026; docs/specs/plan-kind.md).
-ROLES = ('code-review', 'security-review', 'navigator', 'advisor', 'ui-review', 'docs-review', 'plan')
+ROLES = ('code-review', 'security-review', 'advisor', 'ui-review', 'docs-review', 'plan')
+# Retired role names, read as their replacement and reported once (docs/specs/advisor-goal-and-verify.md D).
+RETIRED_ROLES = {'navigator': 'advisor'}
 # Kinds of work a `models` rule can name: the role names plus `implement` (docs/specs/matrix-models.md).
 KINDS = ('implement',) + ROLES
 NAME = re.compile(r'claude|codex|antigravity|zcode|claude[a-z0-9]{1,24}|codex(?!default$)[a-z0-9]{1,20}|zcode[a-z0-9]{1,24}')
@@ -155,6 +157,8 @@ class Matrix:
         self.agents = {}
         self.roles = {}
         self.problems = []
+        # Retired role names the section still holds, in order; a reader reports them once.
+        self.retired = []
 
     def to_values(self):
         return {'consent': self.consent, 'date': self.date, 'judge': self.judge,
@@ -165,8 +169,9 @@ class Matrix:
                            for name, entry in self.agents.items()}}
 
 
-def parse_rules(text, problem):
+def parse_rules(text, problem, retired=None):
     """Rules of one `models` field; every problem invalidates the whole matrix."""
+    retired = [] if retired is None else retired
     rules = []
     items = text.split(' | ')
     if len(items) > MAX_RULES:
@@ -187,6 +192,10 @@ def parse_rules(text, problem):
             problem('bad model')
             continue
         selectors = tail.split(', ')
+        for name in selectors:
+            if name in RETIRED_ROLES and name not in retired:
+                retired.append(name)
+        selectors = [RETIRED_ROLES.get(name, name) for name in selectors]
         good = True
         for selector in selectors:
             if not selector.strip():
@@ -225,17 +234,18 @@ def choose_model(entry, kind='implement', work_type=None, level=None):
 
 
 def pool(model):
-    """The cached Antigravity quota pool (`quota_probe.parse_agy`) a model id reads."""
-    if model.startswith('gemini-4-argon-'):
-        return 'argon'
+    """The cached Antigravity quota pool (`quota_probe.parse_agy`) a model id reads. An Argon variant, named by the
+    word after the version, has a pool of its own; no model id is restated here (decision matrix part G4)."""
     if model.startswith('gemini-'):
-        return 'gemini'
+        words = model.split('-')
+        return 'argon' if len(words) > 3 and words[2] == 'argon' else 'gemini'
     if model.startswith(('claude-', 'gpt-')):
         return 'claude-gpt'
     return 'other'
 
 
-def agent_fields(rest, problem):
+def agent_fields(rest, problem, retired=None):
+    retired = [] if retired is None else retired
     entry = {'levels': (1, 5), 'works': [], 'model': None, 'models': [], 'roles': []}
     parts = rest.split('; ')
     match = LEVELS.fullmatch(parts[0])
@@ -277,11 +287,16 @@ def agent_fields(rest, problem):
             else:
                 problem('bad model')
         elif number == 3:
-            entry['models'] = parse_rules(part[7:], problem)
+            entry['models'] = parse_rules(part[7:], problem, retired)
         else:
             items = [] if part[6:] == 'none' else part[6:].split(', ')
+            # A retired name is kept apart; parse() reads it as its replacement when no line names that.
+            entry['retired'] = [item for item in items if item in RETIRED_ROLES]
+            for name in entry['retired']:
+                if name not in retired:
+                    retired.append(name)
             for item in items:
-                if item not in ROLES:
+                if item not in ROLES and item not in RETIRED_ROLES:
                     problem('unknown role')
             if len(set(items)) != len(items):
                 problem('duplicate role')
@@ -348,7 +363,7 @@ def parse(text):
                 if len(matrix.agents) >= MAX_AGENTS:
                     problem('too many agents')
                     continue
-                matrix.agents[key] = agent_fields(rest, problem)
+                matrix.agents[key] = agent_fields(rest, problem, matrix.retired)
             else:
                 problem('unknown agent' if WORD.fullmatch(key) else 'unknown key')
         if not consent_seen:
@@ -363,6 +378,18 @@ def parse(text):
                 if role in roles:
                     problem('duplicate role')
                 roles[role] = name
+        holders = {}
+        for name, entry in matrix.agents.items():
+            for old in entry.pop('retired', []):
+                if old in holders:
+                    problem('duplicate role')
+                holders[old] = name
+        for old, name in holders.items():
+            # The replacement goes to the retired name's agent only when no line names the replacement itself.
+            new = RETIRED_ROLES[old]
+            if new not in roles:
+                matrix.agents[name]['roles'].append(new)
+                roles[new] = name
         if matrix.problems:
             matrix.judge = None
             return matrix

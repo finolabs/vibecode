@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 from tests.data_root_fixture import account
@@ -18,6 +19,26 @@ sys.path.insert(0, str(SCRIPTS))
 spec = importlib.util.spec_from_file_location('package_verify', SCRIPTS / 'verify_claim.py')
 verify = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(verify)
+LEDGER = ROOT / 'skills/delegate/scripts/ledger.py'
+
+# heavy_run.py with the load and memory gates read as healthy, so only the machine-wide lock decides a start.
+GATES_OPEN = ('import sys\nsys.path.insert(0, %r)\nimport heavy_run as h\n'
+              'h.memory_gates_available = lambda: False\nh.read_load = lambda: 1.0\nh.read_free_gb = lambda: 8.0\n'
+              'sys.exit(h.main())\n')
+# A command-line run of a verify_claim.py copy that launches its tests through that wrapper.
+CLI = ('import importlib.util, sys\nfrom pathlib import Path\n'
+       'spec = importlib.util.spec_from_file_location("verify_cli", sys.argv[1])\n'
+       'module = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(module)\n'
+       'module.HEAVY = Path(%r)\nsys.argv = sys.argv[1:]\nsys.exit(module.main())\n')
+# A brief test that logs its label and whether the heavy-job lock was held for it while it ran: exclusively, or, for
+# a light command since the light slots (4ad7f5e4), shared through a light slot that records the label.
+HELD = ('import os, sys\nsys.path.insert(0, %r)\nimport heavy_run\nfd = heavy_run.open_lock()\n'
+        'who = heavy_run.read_record(fd)\nos.close(fd)\n'
+        'held = heavy_run.lock_state() == "held" and bool(who) and who["label"] == sys.argv[2]\n'
+        'slots = [heavy_run.holder(heavy_run.SLOT_NAME %% i) for i in range(1, heavy_run.SLOT_MAX + 1)\n'
+        '         if heavy_run.slot_held(i)]\n'
+        'held = held or any(who and who["label"] == sys.argv[2] for who in slots)\n'
+        'open(sys.argv[1], "a").write("%%s %%s\\n" %% (sys.argv[2], held))\n')
 
 
 class VerificationTest(unittest.TestCase):
@@ -42,6 +63,18 @@ class VerificationTest(unittest.TestCase):
         self.brief = {'scope': ['target.txt'], 'tests': [[sys.executable, '-c', 'print("one test passed")']],
                       'criteria': [{'id': 'C1', 'question': 'The change adds a guard.'}]}
         self.output = io.StringIO()
+        self.heavy = self.root / 'gates_open_heavy_run.py'
+        self.heavy.write_text(GATES_OPEN % str(SCRIPTS))
+        self.cli_launcher = self.root / 'verify_cli.py'
+        self.cli_launcher.write_text(CLI % str(self.heavy))
+        patch = mock.patch.object(verify, 'HEAVY', self.heavy)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def cli(self, script, *args):
+        """Run a verify_claim.py copy from the command line, its tests launched through the gates-open wrapper."""
+        return subprocess.run([sys.executable, '-I', str(self.cli_launcher), str(script), *args],
+                              capture_output=True, text=True)
 
     def git(self, *argv):
         return subprocess.run(['git', '-C', str(self.checkout), *argv], capture_output=True, text=True, check=True).stdout.strip()
@@ -73,6 +106,100 @@ class VerificationTest(unittest.TestCase):
         answer.update(answer='yes', quote='one test passed')
         self.run_verify(answers={'C1': answer})
         self.assertEqual(self.receipt()['criteria'][0]['answer'], 'yes')
+
+    def heavy_receipt(self, *runs, dispatch=None, writer=None):
+        """A test receipt as heavy_run.py writes it, through the shared writer, plus an open ledger start."""
+        import record
+        dispatch = dispatch or self.dispatch
+        for run in runs:
+            record.append_test_run(dispatch, {'head': self.head, 'checkout_id': record.checkout_identity(self.checkout),
+                                              'at_top': True, 'extra_env': False,
+                                              'clean_before': True, 'clean_after': True,
+                                              'modules': ['tests.test_a'], 'exit': 0, 'passed': 3, 'failed': 0,
+                                              'skipped': 0, 'time': 1765274100, **run})
+        if writer:
+            path = self.home / '.finolabs/vibecode/state/test-receipts' / (dispatch + '.json')
+            path.write_text(path.read_text().replace('"heavy_run"', json.dumps(writer)))
+        self.ledger_records({'event': 'start', 'id': self.dispatch, 'agent': 'codex'})
+
+    def ledger_records(self, *records):
+        path = self.home / '.finolabs/vibecode/ledger.jsonl'
+        path.write_text(''.join(json.dumps(r) + '\n' for r in records))
+        path.chmod(0o600)
+
+    def verify_with_receipt(self):
+        with mock.patch.object(verify, 'run_test', return_value=(True, 'ran\n', '0')) as rerun:
+            passed, _ = self.run_verify()
+        return passed, rerun.called
+
+    def test_a_matching_passing_test_receipt_replaces_the_rerun(self):
+        # docs/specs/worker-mode.md A4: nothing reruns, and the normal verification receipt is written.
+        self.brief['tests'] = [['python3', '-m', 'unittest', 'tests.test_a'],
+                               ['python3', '-m', 'unittest', 'tests.test_b']]
+        self.heavy_receipt({}, {'modules': ['tests.test_b', 'tests.test_c']})
+        self.assertEqual(self.verify_with_receipt(), (True, False))
+        self.assertIn('PASS test 2: exit=0 receipt', self.output.getvalue())
+        self.assertEqual((self.receipt()['tests'], self.receipt()['mechanical']), ('passed', 'passed'))
+
+    def test_a_receipt_of_another_dispatch_is_never_carried_forward(self):
+        # A misplaced receipt naming another dispatch starts a fresh one on the next append (worker-mode.md A4).
+        import record
+        other = 'd20261107-000000-ffff'
+        self.heavy_receipt({}, dispatch=other)
+        folder = self.home / '.finolabs/vibecode/state/test-receipts'
+        target = folder / (self.dispatch + '.json')
+        target.write_bytes((folder / (other + '.json')).read_bytes())
+        target.chmod(0o600)
+        self.heavy_receipt({'modules': ['tests.test_b']})
+        runs = record.read_test_receipt(self.dispatch)['runs']
+        self.assertEqual([run['modules'] for run in runs], [['tests.test_b']])
+
+    def test_any_failed_receipt_condition_reruns_the_tests(self):
+        self.brief['tests'] = [['python3', '-m', 'unittest', 'tests.test_a']]
+        other = 'd20261107-000000-ffff'
+        start = {'event': 'start', 'id': self.dispatch, 'agent': 'codex'}
+        for name, prepare in [
+            ('moved head', lambda: self.heavy_receipt({'head': self.base})),
+            ('dirty tree', lambda: (self.heavy_receipt({}), (self.checkout / 'new.txt').write_text('x'))),
+            ('dirty run', lambda: self.heavy_receipt({'clean_after': False})),
+            ('failed run', lambda: self.heavy_receipt({'exit': 1, 'failed': 1})),
+            ('later failed run', lambda: self.heavy_receipt({}, {'exit': 1, 'failed': 1})),
+            ('missing module', lambda: self.heavy_receipt({'modules': ['tests.test_b']})),
+            ('wrong dispatch', lambda: self.heavy_receipt({}, dispatch=other)),
+            ('no open start', lambda: (self.heavy_receipt({}), self.ledger_records(start, {'event': 'finish', 'id': self.dispatch}))),
+            ('no start', lambda: (self.heavy_receipt({}), self.ledger_records({'event': 'start', 'id': other}))),
+            ('other writer', lambda: self.heavy_receipt({}, writer='verify_claim')),
+            ('unreadable command', lambda: (self.heavy_receipt({}), self.brief.update(
+                tests=[['python3', '-m', 'unittest', '-v', 'tests.test_a']]))),
+            # Review round 1 of pull request 535: only a full pass of the exact recorded form in this checkout counts.
+            ('all skipped', lambda: self.heavy_receipt({'passed': 0, 'skipped': 3})),
+            ('some skipped', lambda: self.heavy_receipt({'passed': 2, 'skipped': 1})),
+            ('no test ran', lambda: self.heavy_receipt({'passed': 0})),
+            ('later unparsed run', lambda: self.heavy_receipt({}, {'exit': 1, 'passed': 0, 'failed': 1})),
+            # Final round B1 of pull request 551: a later zero-exit run that skipped or ran nothing hides a pass.
+            ('later zero-exit skip', lambda: self.heavy_receipt({}, {'passed': 2, 'skipped': 1})),
+            ('later zero-exit empty run', lambda: self.heavy_receipt({}, {'passed': 0})),
+            ('other checkout', lambda: self.heavy_receipt({'checkout_id': 'f' * 64})),
+            # Review round 2 of pull request 535: only an invocation at the top level with the base environment.
+            ('nested folder', lambda: self.heavy_receipt({'at_top': False})),
+            ('extra environment', lambda: self.heavy_receipt({'extra_env': True})),
+            ('isolated command', lambda: (self.heavy_receipt({}), self.brief.update(
+                tests=[['python3', '-I', '-m', 'unittest', 'tests.test_a']]))),
+            ('other interpreter', lambda: (self.heavy_receipt({}), self.brief.update(
+                tests=[['/opt/synthetic/bin/python3', '-m', 'unittest', 'tests.test_a']]))),
+            ('versioned interpreter', lambda: (self.heavy_receipt({}), self.brief.update(
+                tests=[['python3.12', '-m', 'unittest', 'tests.test_a']]))),
+        ]:
+            with self.subTest(name):
+                for folder in ('state/test-receipts', 'state/verification'):
+                    target = self.home / '.finolabs/vibecode' / folder
+                    for item in target.glob('*.json') if target.exists() else ():
+                        item.unlink()
+                (self.checkout / 'new.txt').unlink(missing_ok=True)
+                self.brief['tests'] = [['python3', '-m', 'unittest', 'tests.test_a']]
+                prepare()
+                self.assertTrue(self.verify_with_receipt()[1])
+                self.assertNotIn('exit=0 receipt', self.output.getvalue())
 
     def test_a_retired_jev_source_is_judged_by_the_host_with_no_fallback(self):
         self.run_verify(source='jev')
@@ -116,15 +243,223 @@ class VerificationTest(unittest.TestCase):
         self.assertEqual(self.receipt()['criteria'][-1]['answer'], 'no')
 
     def test_timeout_output_limit_and_no_extra_command(self):
-        for code in ['import time; time.sleep(5)', 'print("a"*70000)']:
+        # heavy_run.py stops a test at its maximum run time (exit 124); verify_claim stops one past the output cap.
+        for code, expected in [('import time; time.sleep(5)', '124'), ('print("a"*70000)', 'limit')]:
             with self.subTest(code=code):
                 passed, _, reason = verify.run_test([sys.executable, '-c', code], self.checkout, .2)
                 self.assertFalse(passed)
-                self.assertEqual(reason, 'limit')
+                self.assertEqual(reason, expected)
         marker = self.root / 'marker'
         passed, _, _ = verify.run_test([sys.executable, '-c', 'import sys; print(sys.argv[1])', f'; touch {marker}'], self.checkout, 5)
         self.assertTrue(passed)
         self.assertFalse(marker.exists())
+
+    # The delegate's one run is the acceptance evidence (docs/specs/release-0.4.0.md, F2)
+
+    def test_each_copy_launches_its_tests_through_the_sibling_heavy_run(self):
+        for script in (SCRIPTS / 'verify_claim.py', ROOT / 'skills/verify/scripts/verify_claim.py'):
+            with self.subTest(script=script):
+                fresh_spec = importlib.util.spec_from_file_location('fresh_verify', script)
+                fresh = importlib.util.module_from_spec(fresh_spec)
+                fresh_spec.loader.exec_module(fresh)
+                self.assertEqual(fresh.HEAVY, script.parent / 'heavy_run.py')
+                self.assertTrue(fresh.HEAVY.is_file())
+
+    def ledger(self, *args):
+        return subprocess.run([sys.executable, '-I', str(LEDGER), *args], capture_output=True, text=True,
+                              env={'PATH': os.defpath, 'FNL_WORKTREE_CLEAN': 'manual'})
+
+    def start(self, checkout=None):
+        done = self.ledger('start', '--project', 'demo', '--task', 'add guard', '--kind', 'implement', '--grade',
+                           'medium', '--agent', 'codex', '--model', 'm1', '--budget', '40', '--level', '2',
+                           '--checkout', str(checkout or self.checkout))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip()
+
+    def accept(self, ident, checkout=None):
+        return self.ledger('finish', ident, '--outcome', 'accepted', '--checkout', str(checkout or self.checkout))
+
+    def test_a_brief_test_naming_heavy_run_is_refused_and_never_launched(self):
+        # The verifier adds the heavy-job lock itself; it never strips a wrapper whose program or options it cannot
+        # vouch for, so a brief lists the bare command.
+        launched = self.root / 'launched'
+        tail = ['--', sys.executable, '-c', 'open(%r, "w").write("ran")' % str(launched)]
+        for argv in ([sys.executable, '-I', str(SCRIPTS / 'heavy_run.py'), 'run'] + tail,
+                     ['python3', '-I', 'scripts/heavy_run.py', 'run', '--label', 'x', '--pass-env', 'NAME'] + tail,
+                     [str(SCRIPTS / 'heavy_run.py'), 'run'] + tail,
+                     ['env', 'python3', str(self.root / 'heavy_run.py'), 'run', '--secret-option'] + tail):
+            with self.subTest(argv=argv[:3]):
+                self.output = io.StringIO()
+                self.brief['tests'] = [argv]
+                passed, _ = self.run_verify()
+                self.assertFalse(passed)
+                self.assertEqual(self.receipt()['tests'], 'failed')
+                self.assertIn('Test names heavy_run.py; list the bare command; refused', self.output.getvalue())
+                self.assertNotIn('--secret-option', self.output.getvalue())
+                self.assertFalse(launched.exists())
+
+    def test_a_lock_wait_cap_prints_wait_and_records_not_run_unless_a_test_failed(self):
+        stub = self.root / 'waiting_heavy_run.py'
+        stub.write_text('import subprocess, sys\ncommand = sys.argv[sys.argv.index("--") + 1:]\n'
+                        'if command[-1] == "WAIT":\n'
+                        '    print("no test ran: another heavy job holds the lock", file=sys.stderr)\n    sys.exit(75)\n'
+                        'sys.exit(subprocess.call(command))\n')
+        waiting = [sys.executable, '-c', 'pass', 'WAIT']
+        with mock.patch.object(verify, 'HEAVY', stub):
+            self.brief['tests'] = [waiting, [sys.executable, '-c', 'pass']]
+            passed, _ = self.run_verify()
+            self.assertFalse(passed)
+            self.assertIn('WAIT test 1: no test ran (heavy-job lock wait cap)', self.output.getvalue())
+            self.assertNotIn('FAIL test 1', self.output.getvalue())
+            self.assertEqual(self.receipt()['tests'], 'not-run')
+            self.assertEqual(self.receipt()['mechanical'], 'failed')
+            self.brief['tests'] = [waiting, [sys.executable, '-c', 'raise SystemExit(1)']]
+            self.run_verify()
+            self.assertEqual(self.receipt()['tests'], 'failed')
+
+    def test_a_pause_prints_wait_and_records_not_run(self):
+        stub = self.root / 'paused_heavy_run.py'
+        stub.write_text('import sys\nprint("heavy_run: paused", file=sys.stderr)\nsys.exit(77)\n')
+        with mock.patch.object(verify, 'HEAVY', stub):
+            self.brief['tests'] = [[sys.executable, '-c', 'pass']]
+            passed, _ = self.run_verify()
+        self.assertFalse(passed)
+        self.assertIn('WAIT test 1: no test ran (a pause is active)', self.output.getvalue())
+        self.assertNotIn('FAIL test 1', self.output.getvalue())
+        self.assertEqual(self.receipt()['tests'], 'not-run')
+
+    def test_a_test_that_itself_exits_75_or_77_fails_and_is_never_a_wait(self):
+        # heavy_run.py reserves 75 and 77 for its own refusals and reports a command's own 75 or 77 as 1.
+        for code in ('raise SystemExit(75)', 'import sys; print("no test ran"); sys.exit(75)', 'raise SystemExit(77)'):
+            with self.subTest(code=code):
+                self.output = io.StringIO()
+                self.brief['tests'] = [[sys.executable, '-c', code]]
+                passed, _ = self.run_verify()
+                self.assertFalse(passed)
+                self.assertIn('FAIL test 1: exit=1', self.output.getvalue())
+                self.assertNotIn('WAIT', self.output.getvalue())
+                self.assertEqual(self.receipt()['tests'], 'failed')
+
+    def timed_run(self, code):
+        start = time.monotonic()
+        with mock.patch.object(verify, 'GRACE', .3):
+            result = verify.run_test([sys.executable, '-c', code], self.checkout, 5)
+        return result, time.monotonic() - start
+
+    def test_a_test_ignoring_term_past_the_output_cap_ends_under_its_wrapper(self):
+        # heavy_run.py forwards the TERM and stays the test's supervisor: the verifier waits for it, not past it.
+        code = ('import signal, sys, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
+                'sys.stdout.write("a" * 70000)\nsys.stdout.flush()\ntime.sleep(1)\n')
+        (passed, _, reason), elapsed = self.timed_run(code)
+        self.assertFalse(passed)
+        self.assertEqual(reason, 'limit')
+        self.assertLess(elapsed, 5)
+
+    def fake_wrapper(self, body):
+        """A stand-in for heavy_run.py: `body` runs with `command` (the test argv) and `deadline` (its seconds)."""
+        wrapper = self.root / 'fake_heavy_run.py'
+        wrapper.write_text('import os, signal, subprocess, sys, time\n'
+                           'command = sys.argv[sys.argv.index("--") + 1:]\n'
+                           'deadline = float(sys.argv[sys.argv.index("--max-minutes") + 1]) * 60\n' + body)
+        return mock.patch.object(verify, 'HEAVY', wrapper)
+
+    def test_past_the_output_cap_the_verifier_leaves_the_wrapper_its_deadline(self):
+        # The test ignores TERM; only its supervisor's deadline stops it. Killing the supervisor first would orphan it.
+        done = self.root / 'supervised'
+        body = ('child = subprocess.Popen(command, start_new_session=True)\n'
+                'signal.signal(signal.SIGTERM, lambda number, _: os.killpg(child.pid, number))\n'
+                'limit = time.monotonic() + deadline\n'
+                'while child.poll() is None and time.monotonic() < limit:\n    time.sleep(0.02)\n'
+                'if child.poll() is None:\n    os.killpg(child.pid, signal.SIGKILL)\n    child.wait()\n'
+                'open(%r, "w").write(str(child.pid))\nsys.exit(124)\n' % str(done))
+        test = ('import signal, sys, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
+                'sys.stdout.write("a" * 70000)\nsys.stdout.flush()\ntime.sleep(30)\n')
+        start = time.monotonic()
+        with self.fake_wrapper(body), mock.patch.object(verify, 'GRACE', .3), \
+                mock.patch.object(verify, 'HEAVY_GRACE', 1):
+            passed, _, reason = verify.run_test([sys.executable, '-c', test], self.checkout, 1.5)
+        elapsed = time.monotonic() - start
+        self.assertEqual((passed, reason), (False, 'limit'))
+        self.assertTrue(done.exists(), 'the verifier returned before the wrapper ended the test')
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(done.read_text()), 0)
+        self.assertGreaterEqual(elapsed, 1.2)  # it waited for the wrapper's deadline
+        self.assertLess(elapsed, 1.5 + 1 + .3 + 2)
+
+    def test_an_early_overflow_sends_no_signal_that_could_end_the_wrapper_before_its_handler(self):
+        # The wrapper has no TERM handler yet: a TERM would end it and orphan the test. The verifier sends none.
+        done = self.root / 'supervised'
+        body = ('child = subprocess.Popen(command, start_new_session=True)\nchild.wait()\n'
+                'open(%r, "w").write("ended")\nsys.exit(child.returncode)\n' % str(done))
+        test = 'import sys, time\nsys.stdout.write("a" * 70000)\nsys.stdout.flush()\ntime.sleep(.5)\n'
+        with self.fake_wrapper(body), mock.patch.object(verify, 'GRACE', .3):
+            passed, _, reason = verify.run_test([sys.executable, '-c', test], self.checkout, 5)
+        self.assertEqual((passed, reason), (False, 'limit'))
+        self.assertEqual(done.read_text(), 'ended')
+
+    def test_a_wrapper_outliving_its_own_deadline_handling_is_killed_within_the_bound(self):
+        body = ('signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
+                'sys.stdout.write("a" * 70000)\nsys.stdout.flush()\ntime.sleep(60)\n')
+        start = time.monotonic()
+        with self.fake_wrapper(body), mock.patch.object(verify, 'GRACE', .3), \
+                mock.patch.object(verify, 'HEAVY_GRACE', .5):
+            passed, _, reason = verify.run_test([sys.executable, '-c', 'pass'], self.checkout, .5)
+        elapsed = time.monotonic() - start
+        self.assertEqual((passed, reason), (False, 'limit'))
+        self.assertGreaterEqual(elapsed, .5 + .5 + .3)
+        self.assertLess(elapsed, 4)
+
+    def test_a_descendant_holding_the_pipe_does_not_hang_the_verifier(self):
+        code = ('import subprocess, sys\nsubprocess.Popen([sys.executable, "-c", "import time; time.sleep(3)"],'
+                ' start_new_session=True)\nprint("parent done")\n')
+        (passed, output, reason), elapsed = self.timed_run(code)
+        self.assertTrue(passed, output)
+        self.assertEqual(reason, '0')
+        self.assertIn('parent done', output)
+        self.assertLess(elapsed, 2.5)
+
+    def test_a_refused_replacement_brief_leaves_no_earlier_receipt(self):
+        self.dispatch = self.start()
+        passed, _ = self.run_verify()
+        self.assertTrue(passed, self.output.getvalue())
+        self.assertEqual(self.receipt()['tests'], 'passed')
+        brief = self.root / 'brief.json'
+        brief.write_text(json.dumps({**self.brief, 'tests': [['sh', '-c', 'true']]}))
+        done = self.cli(SCRIPTS / 'verify_claim.py', '--brief', str(brief), '--base', self.base, '--head', self.head,
+                        '--ledger-id', self.dispatch, '--checkout', str(self.checkout))
+        self.assertEqual(done.returncode, 2)
+        self.assertFalse((self.home / '.finolabs/vibecode/state/verification' / (self.dispatch + '.json')).exists())
+        self.assertNotEqual(self.accept(self.dispatch).returncode, 0)
+
+    def test_one_delegate_run_launches_each_brief_test_under_the_lock_and_the_ledger_accepts_it(self):
+        held, log = self.root / 'held.py', self.root / 'launches.log'
+        held.write_text(HELD % str(SCRIPTS))
+        self.brief['tests'] = [[sys.executable, '-I', str(held), str(log), label]
+                               for label in ('verify test 1', 'verify test 2')]
+        launches = lambda: log.read_text().splitlines() if log.exists() else []
+        self.dispatch = self.start()
+        self.assertNotEqual(self.accept(self.dispatch).returncode, 0)  # no receipt yet
+        passed, _ = self.run_verify()
+        self.assertTrue(passed, self.output.getvalue())
+        self.assertEqual(launches(), ['verify test 1 True', 'verify test 2 True'])  # one launch each, lock held
+        receipt = self.receipt()
+        other = self.start()
+        stored = self.home / '.finolabs/vibecode/state/verification'
+        (stored / (other + '.json')).write_bytes((stored / (self.dispatch + '.json')).read_bytes())
+        os.chmod(stored / (other + '.json'), 0o600)
+        self.assertNotEqual(self.accept(other).returncode, 0)  # a receipt of another dispatch
+        tree = self.root / 'linked'
+        self.git('worktree', 'add', '-q', '--detach', str(tree), self.head)
+        self.assertNotEqual(self.accept(self.dispatch, tree).returncode, 0)  # another checkout at the same head
+        (self.checkout / 'target.txt').write_text('edited after the run\n')
+        self.assertNotEqual(self.accept(self.dispatch).returncode, 0)  # the checkout changed since the run
+        self.git('commit', '-qam', 'Edit after the run')
+        self.assertNotEqual(self.accept(self.dispatch).returncode, 0)  # the receipt names an older head
+        self.git('reset', '-q', '--hard', self.head)
+        self.assertEqual(self.receipt(), receipt)
+        done = self.accept(self.dispatch)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(len(launches()), 2)  # acceptance launched no test
 
     def test_test_process_receives_only_allowlisted_environment(self):
         injected = {'TYPESAFE_API_KEY': 'synthetic-key', 'GIT_DIR': '/' + 'synthetic/git',
@@ -207,12 +542,10 @@ class VerificationTest(unittest.TestCase):
         self.assertEqual([c['answer'] for c in receipt['criteria']], ['insufficient'] * 3)
         brief = self.root / 'brief.json'
         brief.write_text(json.dumps(self.brief))
-        for script in (SCRIPTS / 'verify_claim.py', ROOT / 'skills/checks/scripts/verify_claim.py'):
+        for script in (SCRIPTS / 'verify_claim.py', ROOT / 'skills/verify/scripts/verify_claim.py'):
             with self.subTest(script=script):
-                done = subprocess.run([sys.executable, '-I', str(script), '--brief', str(brief),
-                                       '--base', self.base, '--head', self.head, '--ledger-id', self.dispatch,
-                                       '--checkout', str(self.checkout), '--judge', 'host'],
-                                      capture_output=True, text=True)
+                done = self.cli(script, '--brief', str(brief), '--base', self.base, '--head', self.head,
+                                '--ledger-id', self.dispatch, '--checkout', str(self.checkout), '--judge', 'host')
                 self.assertEqual(done.returncode, 1, done.stderr)
                 self.assertEqual(self.receipt()['mechanical'], 'failed')
                 self.assertEqual([c['answer'] for c in self.receipt()['criteria']], ['insufficient'] * 3)
@@ -313,6 +646,105 @@ class VerificationTest(unittest.TestCase):
         with self.assertRaises(OSError):
             self.run_verify()
 
+    def test_a_sandboxed_run_writes_only_its_own_receipt_without_folder_write(self):
+        record = verify.record
+        self.dispatch, other = self.start(), self.start()
+        stored = self.home / '.finolabs/vibecode/state/verification'
+        stored.mkdir(parents=True)
+        stored.chmod(0o700)  # made by the wrapper before launch
+        granted, real_open = self.dispatch + '.json', os.open
+
+        def sandboxed(path, flags, mode=0o777, *, dir_fd=None):
+            # The shared sandbox grants this one file: creating any other name in the folder is denied.
+            if (flags & os.O_CREAT and dir_fd is not None and os.path.samestat(os.fstat(dir_fd), stored.stat())
+                    and path != granted):
+                raise PermissionError(1, 'Operation not permitted', path)
+            return real_open(path, flags, mode, dir_fd=dir_fd)
+
+        def write(ident, tests='passed'):
+            with mock.patch('os.open', sandboxed), mock.patch('os.replace', side_effect=PermissionError(1, 'denied')):
+                return record.write_verification(ident, self.head, tests, 'passed', [], self.checkout)
+
+        write(self.dispatch, 'failed')
+        write(self.dispatch)  # a later run truncates its own receipt
+        path = stored / granted
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.receipt()['tests'], 'passed')
+        self.assertEqual(sorted(item.name for item in stored.iterdir()), [granted])
+        done = self.accept(self.dispatch)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        with self.assertRaises(PermissionError):
+            write(other)
+        self.assertFalse((stored / (other + '.json')).exists())
+        # A link or any other non-regular file at the granted name is refused and left as it was.
+        target = self.root / 'elsewhere'
+        target.write_text('kept')
+        path.unlink()
+        path.symlink_to(target)
+        with self.assertRaises(OSError):
+            write(self.dispatch)
+        self.assertEqual(target.read_text(), 'kept')
+        path.unlink()
+        os.mkfifo(path, 0o600)
+        with self.assertRaises((OSError, ValueError)):
+            write(self.dispatch)
+        path.unlink()
+        path.write_text('{}')
+        path.chmod(0o644)
+        with self.assertRaises(ValueError):
+            write(self.dispatch)  # not owner-only
+
+    def test_retire_empties_the_own_receipt_where_unlink_is_denied_and_an_empty_one_is_no_receipt(self):
+        self.dispatch = self.start()
+        passed, _ = self.run_verify()
+        self.assertTrue(passed, self.output.getvalue())
+        stored = self.home / '.finolabs/vibecode/state/verification'
+        path = stored / (self.dispatch + '.json')
+        # The shared sandbox keeps the folder 0700 but denies removing entries: the receipt cannot be unlinked.
+        unlink_denied = mock.patch('os.unlink', side_effect=PermissionError(1, 'Operation not permitted'))
+        with unlink_denied:
+            verify.retire(self.dispatch)
+        self.assertEqual(path.read_bytes(), b'')
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        with self.assertRaises(FileNotFoundError):
+            verify.record.read_verification(self.dispatch)
+        done = self.accept(self.dispatch)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('acceptance refused: current checkout head needs a passing verify receipt', done.stderr)
+        self.assertNotIn('Traceback', done.stderr)
+        # The same checks as the in-place writer: a link at the name is refused and its target left alone.
+        target = self.root / 'elsewhere'
+        target.write_text('kept')
+        path.unlink()
+        path.symlink_to(target)
+        with unlink_denied, self.assertRaises(OSError):
+            verify.retire(self.dispatch)
+        self.assertEqual(target.read_text(), 'kept')
+
+    def test_a_parser_refusal_still_retires_the_earlier_receipt(self):
+        self.dispatch = self.start()
+        passed, _ = self.run_verify()
+        self.assertTrue(passed, self.output.getvalue())
+        path = self.home / '.finolabs/vibecode/state/verification' / (self.dispatch + '.json')
+        self.assertTrue(path.exists())
+        # A refusal of any kind, a completion's included, leaves no earlier receipt of the dispatch it names.
+        for argv in (['--ledger-id', self.dispatch, '--no-such-option'],
+                     ['--ledger-id=' + self.dispatch, '--complete-host', 'packet.json', '--no-such-option'],
+                     ['--ledger-id', self.dispatch, '--complete-host', str(self.root / 'missing.json'),
+                      '--host-answers', str(self.root / 'missing.json'), '--head', self.head]):
+            with self.subTest(argv=argv):
+                passed, _ = self.run_verify()
+                self.assertTrue(passed, self.output.getvalue())
+                self.assertTrue(path.exists())
+                with mock.patch.object(sys, 'argv', ['verify_claim.py'] + argv), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    try:
+                        code = verify.main()
+                    except SystemExit as refused:
+                        code = refused.code
+                self.assertEqual(code, 2)
+                self.assertFalse(path.exists())
+
     def test_complete_host_uses_exact_saved_run(self):
         passed, requests = self.run_verify()
         packet = requests['C1']
@@ -349,11 +781,10 @@ class VerificationTest(unittest.TestCase):
         brief = self.root / 'brief.json'
         brief.write_text(json.dumps(self.brief))
         requests = self.root / 'requests.json'
-        command = [sys.executable, '-I', str(ROOT / 'skills/checks/scripts/verify_claim.py'),
-                   '--brief', str(brief), '--base', self.base, '--head', self.head,
-                   '--ledger-id', self.dispatch, '--checkout', str(self.checkout),
-                   '--judge', 'host', '--requests-out', str(requests)]
-        done = subprocess.run(command, capture_output=True, text=True)
+        done = self.cli(ROOT / 'skills/verify/scripts/verify_claim.py',
+                        '--brief', str(brief), '--base', self.base, '--head', self.head,
+                        '--ledger-id', self.dispatch, '--checkout', str(self.checkout),
+                        '--judge', 'host', '--requests-out', str(requests))
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(requests.stat().st_mode & 0o777, 0o600)
         packets = json.loads(requests.read_text())
@@ -367,8 +798,8 @@ class VerificationTest(unittest.TestCase):
                     capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.receipt()['criteria'][0]['answer'], 'yes')
-        for name, skills in [('judge.py', ['delegate', 'checks', 'tidy']),
-                             ('verify_claim.py', ['checks'])]:
+        for name, skills in [('judge.py', ['delegate', 'verify', 'tidy']),
+                             ('verify_claim.py', ['verify'])]:
             for skill in skills:
                 self.assertEqual((ROOT / 'skills' / skill / 'scripts' / name).read_bytes(),
                                  (SCRIPTS / name).read_bytes())
@@ -376,7 +807,7 @@ class VerificationTest(unittest.TestCase):
     def test_record_cli_and_copies(self):
         metadata = self.root / 'criteria.json'
         metadata.write_text('[]')
-        for path in [SCRIPTS / 'record.py', ROOT / 'skills/checks/scripts/record.py',
+        for path in [SCRIPTS / 'record.py', ROOT / 'skills/verify/scripts/record.py',
                      ROOT / 'skills/delegate/scripts/record.py', ROOT / 'skills/coding-router/scripts/record.py',
                      ROOT / 'skills/review-gate/scripts/record.py']:
             self.assertEqual(path.read_bytes(), (SCRIPTS / 'record.py').read_bytes())

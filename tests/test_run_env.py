@@ -93,15 +93,18 @@ class RunEnvironmentTest(unittest.TestCase):
                 delegate_env.names_from_host(text, 'codex')
 
     def test_child_sees_only_allowlisted_names_from_synthetic_source(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        account(self, Path(tmp.name))  # never this machine's own converted settings
         source = {'PATH': os.defpath, 'HOME': '/' + 'synthetic', 'LANG': 'C',
-                  'TMPDIR': tempfile.gettempdir(), 'FNL_DISPATCH_ID': 'synthetic',
+                  'TMPDIR': tempfile.gettempdir(), 'FNL_DISPATCH_ID': 'synthetic', 'FNL_RUN_ROLE': 'synthetic',
                   'EXTRA': 'synthetic', 'BUILD_MODE': 'synthetic', 'ACCOUNT_TOKEN': 'synthetic'}
         host = '## Delegate environment\n- codex: BUILD_MODE\n'
         env = delegate_env.environment('codex', source, host)
         self.assertEqual(set(env), {*run_env.BASE_NAMES, 'BUILD_MODE'})
         # Python may add locale/runtime names; no values are emitted or compared.
         code = ('import os,sys; allowed={"PATH","HOME","LANG","TMPDIR","FNL_DISPATCH_ID",'
-                '"BUILD_MODE","LC_CTYPE","__CF_USER_TEXT_ENCODING"}; '
+                '"FNL_RUN_ROLE","BUILD_MODE","LC_CTYPE","__CF_USER_TEXT_ENCODING"}; '
                 'sys.exit(0 if set(os.environ) <= allowed and "BUILD_MODE" in os.environ else 1)')
         child = subprocess.run([sys.executable, '-I', '-c', code], env=env, capture_output=True)
         self.assertEqual(child.returncode, 0)
@@ -127,7 +130,7 @@ class RunEnvironmentTest(unittest.TestCase):
             source = {name: 'synthetic' for name in ('FNL_DISPATCH_ID', 'EXTRA', 'BUILD_MODE', 'ACCOUNT_TOKEN')}
             source.update(PATH=os.defpath, HOME=str(home), LANG='C', TMPDIR=str(root))
             code = ('import os,sys; expected={"PATH","HOME","LANG","TMPDIR","FNL_DISPATCH_ID",'
-                    '"BUILD_MODE","LC_CTYPE","__CF_USER_TEXT_ENCODING"}; '
+                    '"FNL_RUN_ROLE","BUILD_MODE","LC_CTYPE","__CF_USER_TEXT_ENCODING"}; '
                     'sys.exit(0 if set(os.environ) <= expected and "BUILD_MODE" in os.environ else 1)')
             argv = ['delegate_env.py', '--family', 'codex', '--', sys.executable, '-I', '-c', code]
             with mock.patch.object(delegate_env, 'validate_dispatch'), \
@@ -195,6 +198,9 @@ class RunEnvironmentTest(unittest.TestCase):
 
     def test_child_exit_is_distinct_from_wrapper_refusal(self):
         # Keep host sandbox and load-guard settings out of this mocked launch.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        account(self, Path(tmp.name))  # never this machine's own converted settings
         for child, expected in ((0, 0), (2, 2), (125, 1), (-9, 1)):
             output = io.StringIO()
             with mock.patch.object(delegate_env, 'validate_dispatch'), \
@@ -276,7 +282,7 @@ class MetricsSwitchTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             marker = Path(folder) / 'ran'
             done = subprocess.run(
-                [sys.executable, '-I', str(ROOT / 'skills/checks/scripts/heavy_run.py'), 'run', '--pass-env',
+                [sys.executable, '-I', str(ROOT / 'skills/verify/scripts/heavy_run.py'), 'run', '--pass-env',
                  'FNL_STATE_DIR', '--', sys.executable, '-c', 'open(%r, "w").close()' % str(marker)],
                 env={'PATH': os.environ.get('PATH', ''), 'FNL_STATE_DIR': folder}, capture_output=True, text=True,
                 timeout=30)
@@ -297,6 +303,6 @@ class MetricsSwitchTest(unittest.TestCase):
 
     def test_the_five_copies_stay_equal(self):
         original = (ROOT / 'scripts/run_env.py').read_bytes()
-        for skill in ('checks', 'delegate', 'setup', 'update'):
+        for skill in ('verify', 'delegate', 'setup', 'update'):
             with self.subTest(skill=skill):
                 self.assertEqual((ROOT / 'skills' / skill / 'scripts/run_env.py').read_bytes(), original)

@@ -11,6 +11,7 @@ status, the ledger's open dispatches and, with `--repo`, the repository's approv
 program, makes no network call, writes nothing and never prints a path or the text of a rejected file.
 """
 import argparse
+import copy
 import fnmatch
 import hashlib
 import json
@@ -31,7 +32,8 @@ MATRIX_FILE = "decision-matrix.json"
 SIZE_CAP = 65536
 SCHEMA = 1
 MAX_CANDIDATES = 8  # up to 8 from `convert` (P9); `apply` writes at most 4 and enforces that itself
-NO_PREFERENCE = "no preference: use the strength table"
+NO_ELIGIBLE = "no eligible candidate"
+LEGACY_INVALID = "matrix invalid; no route, run /setup delegation"
 
 
 def load_defaults(path=None):
@@ -64,7 +66,7 @@ VOLUME = ("implement.mechanical", "implement.migrate", "mechanical")
 LEGACY_KIND = {f"implement.{shape}": "implement" for shape in SHAPES}
 LEGACY_KIND.update({"plan": "plan", "review.code": "code-review", "review.security": "security-review",
                     "review.docs": "docs-review", "review.ui": "ui-review", "advisor": "advisor",
-                    "advisor.goal": "navigator", "advisor.choose": "advisor", "committee": "advisor",
+                    "advisor.goal": "advisor", "advisor.choose": "advisor", "committee": "advisor",
                     "mechanical": "mechanical"})
 ADVICE = ("advisor", "advisor.choose")
 TYPES = am.TYPES
@@ -121,8 +123,16 @@ def model_family(quota, model, gateway=False):
     return "unknown"
 
 
+def catalog_family(quota, model):
+    """Part E8 on the credit path: the family the catalog lists for `model` on an install of `quota`, else `unknown`.
+    Only a catalog entry is evidence; an id that merely fits a family's id grammar is not (security review B2 of PR 529)."""
+    info = FAM.get(quota, {}).get("models", {}).get(base_model(quota, model)) if isinstance(model, str) else None
+    return info.get("family", quota) if info else "unknown"
+
+
 def model_rank(family, model):
-    """The rank of a full model id inside its family (the ladder of `review_route.MODEL_RANKS`), or None."""
+    """The rank of a full model id inside its family on the catalog's ladder, or None; `review_route` ranks through
+    this function and keeps no ladder of its own."""
     info = FAM.get(family, {})
     pattern = info.get("id")
     match = re.fullmatch(pattern, model) if pattern and isinstance(model, str) else None
@@ -178,12 +188,16 @@ def capped(effort, level, retry, top):
 def legacy_choice(agent, model, kind, level, work_type=None, retry=False):
     """`run_choice.choice`: (model, effort, why, reason required) for one candidate."""
     name = family_of(agent)
-    if model == "app":
+    # No review runs on the desktop transport (owner decision 09/12/2026, spec decision 39): an `app` pin on a review
+    # kind is replaced by the table's model, which the headless command line names.
+    review = kind.endswith("-review")
+    if model == "app" and not review:
         return "app", "app", "matrix-model,app-effort", False
     if model == "default" and name == "antigravity":
         return "default", "none", "matrix-model,no-effort-flag", False
     easy = name == "claude" and below_floor(model, level)
-    excluded = easy or bool(model) and bool(UNAVAILABLE.search(model) or (model == LUNA and kind != "mechanical"))
+    excluded = easy or bool(model) and bool(UNAVAILABLE.search(model) or (model == LUNA and kind != "mechanical")
+                                            or model == "app")
     found = legacy_cell(name, kind, work_type, level)
     if found is None:
         if excluded:
@@ -227,12 +241,19 @@ class Run:
 
     def __init__(self, agent):
         self.agent, self.family = agent, family_of(agent)
-        self.listed = self.model = self.effort = self.why = self.state = self.drop = None
-        self.reason_required = self.fell_back = self.pinned = self.handed = False
+        self.listed = self.model = self.effort = self.why = self.pool = self.state = self.drop = None
+        self.reason_required = self.fell_back = self.pinned = False
 
 
 def legacy_options(agent, entry, kind, level, work_type=None, retry=False):
-    if entry.get("models"):
+    """`run_choice.options`: the runs one line offers, in order."""
+    if kind == "base-merge":
+        # Part F: a base merge takes the lowest mechanical cell the install serves, never a pin or a retry step.
+        kind, level = "mechanical", entry["levels"][0]
+        if legacy_cell(family_of(agent), kind, work_type, level) is None:
+            return []
+        first, fallback = None, None
+    elif entry.get("models"):
         first, fallback, _ = am.choose_model(entry, kind, work_type, level)
     else:
         first, fallback = entry.get("model"), None
@@ -278,31 +299,11 @@ DISPLAY = {"Claude Code": "claude", "Codex": "codex", "Antigravity": "antigravit
 
 
 def host_coordinator(text):
-    for line in config.section(text, "Agents on this machine", 30) or []:
-        match = re.fullmatch(r"Coordinator: (.+?)\s*", line)
-        if match:
-            name = match[1]
-            return DISPLAY.get(name, name if name in config.FAMILIES else None)
-    return None
+    return config.settings.coordinator(config.settings.snapshot_for(text))
 
 
 def unreachable(text, own=None):
-    own = own or host_coordinator(text)
-    lines = config.section(text, "Coordinators and reach", 30)
-    if own is None or lines is None:
-        return own, set()
-    rows = [[c.strip() for c in line.strip().strip("|").split("|")] for line in lines if line.strip().startswith("|")]
-    if not rows or rows[0][:1] != ["Coordinator"]:
-        return own, set()
-    columns = [DISPLAY.get(c) for c in rows[0]]
-    blocked = set()
-    for cells in rows[1:]:
-        if DISPLAY.get(cells[0]) != own or len(cells) != len(columns):
-            continue
-        for name, cell in zip(columns[1:], cells[1:]):
-            if name and re.match(r"no\b", cell.lower()):
-                blocked.add(name)
-    return own, blocked
+    return config.settings.reach(config.settings.snapshot_for(text), own)
 
 
 def line_of(entry):
@@ -387,56 +388,35 @@ def spread_key(lines, counts, order):
     return key
 
 
-def legacy_spread(found, matrix, kind, lines, open_runs):
-    """`run_choice.spread`, unchanged."""
-    order = list(matrix.agents)
-    holder = matrix.roles.get(kind) if kind == "plan" or kind.endswith("-review") else None
-    left_runs = [run for run in found if run.drop is None]
-    names = [run.agent for run in left_runs]
-    groups = {}
-    for agent in names:
-        groups.setdefault((family_of(agent), line_of(matrix.agents[agent])), []).append(agent)
-    out = any(run.agent == holder and run.drop in ("out of quota", "below weekly floor") for run in found)
-    if not names or (not out and not any(len(group) > 1 for group in groups.values())):
-        return found
-    key = spread_key(lines, open_runs() or {}, order)
-    by_agent = {run.agent: run for run in left_runs}
-    fixed = names[0] if names[0] == holder and (kind == "plan" or by_agent[holder].pinned) else None
-    ordered = list(names)
-    for group in groups.values():
-        members = [agent for agent in group if agent != fixed]
-        slots = [index for index, agent in enumerate(names) if agent in members]
-        for index, agent in zip(slots, sorted(members, key=key)):
-            ordered[index] = agent
-    if out:
-        twins = [agent for agent in ordered if family_of(agent) == family_of(holder)
-                 and line_of(matrix.agents[agent]) == line_of(matrix.agents[holder])
-                 and (kind == "plan" or by_agent[agent].pinned)]
-        if twins:
-            ordered.remove(twins[0])
-            ordered.insert(0, twins[0])
-            by_agent[twins[0]].handed = True
-    return [by_agent[agent] for agent in ordered] + [run for run in found if run.drop is not None]
-
-
 def legacy_runs(text, lines, kind, level, work_type=None, dispatcher=None, retry=False, configured=None,
-                open_runs=dict, reach=True):
-    """`run_choice.runs`, unchanged; `reach=False` skips the reachability rule (for `configured`)."""
+                reach=True, author=None):
+    """`run_choice.runs`, unchanged: matrix order, the runnable plan holder or pinned review holder first, and a holder
+    out of quota or below its weekly floor handing off to the first eligible matching line of its family. No spread
+    (owner decision, 08/12/2026). `reach=False` skips the reachability rule (for `configured`)."""
+    base_merge = kind == "base-merge"
+    if base_merge and author not in config.FAMILIES:
+        raise ValueError("base-merge requires --author")
     matrix = am.parse(text)
     if not config.usable(matrix):
         return []
     own, unreached = unreachable(text, dispatcher) if reach else (None, set())
     found = []
     for agent, entry in matrix.agents.items():
-        if work_type is not None and work_type not in entry["works"]:
-            continue
         run, (low, high) = Run(agent), entry["levels"]
-        if not low <= level <= high:
+        if base_merge and run.family != author:
+            run.drop = "not the author family"
+        elif work_type is not None and work_type not in entry["works"]:
+            continue
+        elif not base_merge and not low <= level <= high:
             run.drop = f"level {level} outside {low}-{high}"
         elif run.family in unreached:
             run.drop = f"unreachable from {own}"
         else:
             offered = legacy_options(agent, entry, kind, level, work_type, retry)
+            if not offered:
+                run.drop = "no mechanical matrix cell"
+                found.append(run)
+                continue
             for option in offered:
                 option.state = quota_of(lines, agent, option.model, (configured or {}).get(option.family))
             left = [option for option in offered if option.state not in ("out", "reserve")]
@@ -447,7 +427,33 @@ def legacy_runs(text, lines, kind, level, work_type=None, dispatcher=None, retry
         found.append(run)
     holder = matrix.roles.get(kind) if kind == "plan" or kind.endswith("-review") else None
     found.sort(key=lambda run: not (run.agent == holder and run.drop is None and (kind == "plan" or run.pinned)))
-    return legacy_spread(found, matrix, kind, lines, open_runs)
+    if any(run.agent == holder and run.drop in ("out of quota", "below weekly floor") for run in found):
+        twin = next((run for run in found if run.drop is None and run.family == family_of(holder)
+                     and line_of(matrix.agents[run.agent]) == line_of(matrix.agents[holder])
+                     and (kind == "plan" or run.pinned)), None)
+        if twin is not None:
+            found.remove(twin)
+            found.insert(0, twin)
+    return found
+
+
+def legacy_review_installs(text, kind, level=None):
+    """The legacy reader's review installs per family for `review_route.review_states` (part J1, line levels kept,
+    decision B11): {family: [(install, model or None)]}. Antigravity's line gives each model its options offer for
+    `kind` at `level`; a Claude or Codex family gives its lines that fit the level (all lines without one), judged on
+    the install, so a family whose lines none fit is listed with none; any other family is absent."""
+    matrix = am.parse(text)
+    entries = matrix.agents if config.usable(matrix) else {}
+    found = {}
+    if "antigravity" in entries:
+        found["antigravity"] = [("antigravity", option.model)
+                                for option in legacy_options("antigravity", entries["antigravity"], kind, level)]
+    for family in ("claude", "codex"):
+        lines = [agent for agent in entries if family_of(agent) == family]
+        if lines:
+            found[family] = [(agent, None) for agent in lines
+                             if level is None or entries[agent]["levels"][0] <= level <= entries[agent]["levels"][1]]
+    return found
 
 
 class Entry:
@@ -460,6 +466,8 @@ class Entry:
         self.needs_yes = False
         self.capped = None
         self.gateway = False
+        self.listed = None  # the legacy line's own model, before the cell and the rules (`route_pick` survivors)
+        self.dispatcher = None  # the coordinator `answer` resolved this entry for
 
     @property
     def quota(self):
@@ -491,46 +499,82 @@ def legacy_author_drop(run_family, model, kind, authors):
 
 
 def legacy_pick(text, kind, level, work_type=None, authors=None, lines=(), dispatcher=None, retry=False,
-                open_runs=dict, reach=True):
-    """route_pick.pick, unchanged apart from taking several author families: (state, entries, drops, line limit)."""
+                reach=True, author=None, configured=None, independent=False):
+    """`route_pick.pick`, unchanged apart from taking several author families, each with its own author model:
+    (state, entries, drops). Reviews spend a weekly reserve only when no ordinary install of that family is left, and
+    only the first eligible install of each family survives (owner decision, 08/12/2026)."""
     matrix = am.parse(text)
     state = "absent" if matrix.state == "absent" else "valid" if config.usable(matrix) else "invalid"
     if state != "valid":
-        return state, [], [], PICK_LINES
-    entries, drops, handed = [], [], False
-    for run in legacy_runs(text, list(lines), kind, level, work_type, dispatcher, retry, open_runs=open_runs,
-                           reach=reach):
-        if run.drop is None and legacy_author_drop(run.family, run.model, kind, authors):
+        return state, [], []
+    review = kind.endswith("-review")
+    entries, drops, families = [], [], set()
+    runs = legacy_runs(text, list(lines), kind, level, work_type, dispatcher, retry, configured, reach=reach,
+                       author=author)
+    if review:
+        runs.sort(key=lambda run: run.state == "reserve")
+    allowed = host_allowed(text) if independent else None
+    for run in runs:
+        reserve = review and run.state == "reserve"
+        if reserve:
+            run.drop = None
+        if kind != "base-merge" and run.drop is None and (
+                reserve and run.family in (authors or {}) or legacy_author_drop(run.family, run.model, kind, authors)):
             run.drop = "author family"
+        if independent and run.drop is None:
+            model = base_model(run.family, run.model)
+            if model_family(run.family, run.model) in set(authors) | {"unknown"}:
+                run.drop = "no independent model family"
+            elif not serves(None, run.agent, model, run.effort, allowed) or not effort_ok(run.agent, model, run.effort):
+                run.drop = "model not served"
+        if run.drop is None and run.family in families:
+            run.drop = "earlier eligible install of the same family"
         if run.drop is not None:
             drops.append((run.agent, run.drop))
             continue
-        handed = handed or (run.handed and not entries)
+        families.add(run.family)
         entries.append(Entry(run.agent, run.model, run.effort, run.why, run.reason_required,
                              "explicit" if run.pinned else "default", fell_back=run.fell_back))
+        entries[-1].listed = run.listed
     order = list(matrix.agents)
-    limit = PICK_LINES
-    ranked = sorted((entry.install for entry in entries), key=order.index)
-    if (kind.endswith("-review") or handed) and ranked and ranked.index(entries[0].install) >= PICK_LINES:
-        limit += 1  # the holder takes no line from an install that was listed before it moved
     drops.sort(key=lambda drop: order.index(drop[0]))
-    return state, entries, drops, limit
+    return state, entries, drops
 
 
-PICK_LINES = 5  # `route_pick.py pick` prints at most five lines (six when a moved holder was beyond the fifth)
+PICK_LINES = 5  # `route_pick.py pick` prints at most five lines, except for base merges
+NO_SURVIVORS = "no eligible runner"
 
 
-def pick_lines(ctx, row, level, work_type=None, retry=False):
-    """The lines `route_pick.py pick` prints for a row in the legacy reader, with its line bound (part G1 keeps that
-    command's format; pull request 2 makes it a caller of this resolver)."""
-    state, entries, drops, limit = legacy_pick(ctx.text, LEGACY_KIND[row], level, work_type, ctx.authors, ctx.lines,
-                                               ctx.coordinator, retry, ctx.open_runs)
+def pick_lines(ctx, row, level, work_type=None, retry=False, coordinator_install=None):
+    """The lines `route_pick.py pick` prints for a row in the legacy reader, with its line bound and the `self` marker
+    on the exact coordinator install (by default the coordinator family's default install)."""
+    kind = "base-merge" if row == "base-merge" else LEGACY_KIND[row]
+    me = coordinator_install or ctx.coordinator
+    if ctx.state == "none" and kind != "base-merge":
+        return none_pick_lines(ctx, row, level, work_type, me)
+    author = next(iter(ctx.authors or {}), None) if kind == "base-merge" else None
+    state, entries, drops = legacy_pick(ctx.text, kind, level, work_type, ctx.authors, ctx.lines, ctx.coordinator,
+                                        retry, author=author)
     answer = [f"{e.install} {e.model} effort={e.effort} why={e.why}" + (" reason-required" if e.reason else "")
-              + (" quota-fallback" if e.fell_back else "") for e in entries] or [NO_PREFERENCE]
+              + (" quota-fallback" if e.fell_back else "") + (" self" if e.install == me else "") for e in entries]
     if state == "invalid":
-        answer.append("matrix invalid")
+        return [LEGACY_INVALID]
+    answer = answer or [NO_SURVIVORS]
     answer += [f"drop {install}: {reason}" for install, reason in drops]
-    return answer[:limit]
+    return answer if kind == "base-merge" else answer[:PICK_LINES]
+
+
+def none_pick_lines(ctx, row, level, work_type, me):
+    """Part E7 state `none` in `route_pick.py pick`'s shape: the default rows' first answer (`resolve`), each install
+    once, then the drops, within the line bound."""
+    if ctx.data is None:
+        ctx.data = default_data(ctx.text)
+    phases, drops = matrix_answer(ctx, row, level, work_type)
+    answer = [f"{e.install} {e.model} effort={e.effort} why={e.why}" + (" reason-required" if e.reason else "")
+              + (" quota-fallback" if e.fell_back else "") + (" self" if e.install == me else "")
+              for _, entries, _ in phases for e in entries]
+    answer = (answer or [NO_SURVIVORS]) + [f"drop {install}: {reason}" for install, reason in drops]
+    return answer[:PICK_LINES]
 
 
 def present(text):
@@ -544,11 +588,17 @@ def contrast_installs(text, coordinator):
 
 
 def choose_tuple(family, level):
-    """Part J2: the family's ordinary `advisor` default at the level at `medium`, at level 5 its frontier at `high`."""
+    """Part J2: the family's ordinary `advisor` default at the level at `medium`, at level 5 its frontier at `high`,
+    or at the model's own default effort where the catalog states one (Astra and Fable, spec decision 41)."""
     found = legacy_cell(family, "advisor", None, level)
     if found is None:
         return "default", "none"
-    return (found[0], "high") if level == 5 else (found[0], "medium")
+    return (found[0], default_effort(family, found[0], "high")) if level == 5 else (found[0], "medium")
+
+
+def default_effort(family, model, otherwise):
+    """The catalog's default effort for a model wherever the product defaults pick it, else `otherwise`."""
+    return FAM.get(family, {}).get("models", {}).get(model, {}).get("default_effort", otherwise)
 
 
 def choose_eligible(install, model, effort, level, served=None):
@@ -631,16 +681,13 @@ def parse_range(key, axis):
 
 def host_allowed(text):
     """{family: [patterns] or None}: the confirmed allowed models per family; None when not recorded as patterns."""
+    snap = config.settings.snapshot_for(text)
+    patterns = config.settings.model_cells(snap)
     found = {}
-    for line in config.section(text or "", "Agents on this machine", 30) or []:
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) != 5 or cells[0] not in DISPLAY:
-            continue
-        items = [item.strip() for item in cells[3].split(",")]
-        if cells[3] in ("", "unverified") or not all(ALLOWED_ITEM.fullmatch(item) for item in items):
-            found[DISPLAY[cells[0]]] = None
-        else:
-            found[DISPLAY[cells[0]]] = items
+    for family, cell in patterns.items():
+        items = [item.strip() for item in cell.split(",")]
+        found[family] = items if cell not in ("", "unverified") and all(
+            ALLOWED_ITEM.fullmatch(item) for item in items) else None
     return found
 
 
@@ -689,7 +736,7 @@ class Checker:
     """Part E7's `check` over one parsed file. Raises Refused with the first class found; collects thin lists."""
 
     def __init__(self, data, text, today):
-        self.data, self.text, self.today = data, text or "", today
+        self.data, self.text, self.today = data, text if text is not None else "", today
         self.allowed = host_allowed(self.text)
 
     def run(self):
@@ -1002,6 +1049,14 @@ class Source:
         self.thin = list(thin)
 
 
+def default_data(text):
+    """Part E7 state `none`: the default rows over the present families' own programs at levels 1-5, every work type
+    allowed (no section filters by type), in the catalog's family order."""
+    families = present(text)
+    return {"schema": SCHEMA, "installs": {family: {"levels": [1, 5], "works_on": list(am.TYPES)}
+                                           for family in FAMILY_ORDER if family in families}, "pools": {}, "rows": {}}
+
+
 def source_state(text, raw, today=None, unsafe=False, refused=None):
     """Part E7 over one snapshot. `raw` is the file's bytes or None when there is no file; `refused` the class
     `read_snapshot` gave a file it would not read (`unsafe` is `refused="unsafe file"`)."""
@@ -1102,8 +1157,8 @@ class Context:
     """What one resolution reads: the host text, the source, the dispatch inputs."""
 
     def __init__(self, text, data, state, coordinator=None, lines=(), open_runs=dict, lease_hosts=None, authors=None,
-                 named=None, third=False, outs=(), override=None):
-        self.text, self.data, self.state = text or "", data, state
+                 named=None, third=False, outs=(), override=None, configured=None):
+        self.text, self.data, self.state = text if text is not None else "", data, state
         self.own, self.unreached = unreachable(self.text, coordinator)
         self.coordinator = coordinator or self.own
         self.lines, self.open_runs = list(lines), open_runs
@@ -1111,6 +1166,7 @@ class Context:
         self.outs = list(outs)
         self.allowed = host_allowed(self.text)
         self.override = override
+        self.configured = configured or {}
         self._counts = None
 
     def counts(self):
@@ -1158,6 +1214,11 @@ def default_cands(ctx, row, level, work_type):
             model, effort = cell if cell else ("default", "none")
             if effort is None:
                 effort = "planner"
+        # A default cell the owner marked as a review pin counts as `pin=explicit` for the role-pin rule (owner
+        # decision 10/12/2026, spec decision 37, part E8). The mark lives only in the defaults file, never in `check`'s
+        # schema, so a user's own file cannot forge it.
+        marked = D["review_pins"].get(kind, {}).get(family, {}).get(str(level)) == model
+        pin = "explicit" if marked else "default"
         pool = pool_of(data, install)
         if pool:
             if pool in pools_seen:
@@ -1165,9 +1226,9 @@ def default_cands(ctx, row, level, work_type):
             pools_seen.add(pool)
             members = [m for m in data["pools"][pool] if installs[m]["levels"][0] <= level <= installs[m]["levels"][1]
                        and (work_type is None or not implement or work_type in installs[m].get("works_on", []))]
-            found.append(Cand(pool=pool, model=model, effort=effort, pin="default", members=members))
+            found.append(Cand(pool=pool, model=model, effort=effort, pin=pin, members=members))
         else:
-            found.append(Cand(install, model=model, effort=effort, pin="default"))
+            found.append(Cand(install, model=model, effort=effort, pin=pin))
     return found, drops
 
 
@@ -1301,6 +1362,8 @@ def product_rules(ctx, row, level, cand, first=True):
         cand.drop = "below level floor"
     elif cand.effort in FAM[family].get("never", []):
         cand.drop = "effort never routed"
+    elif model == "app" and row.startswith("review."):
+        cand.drop = "no desktop review"  # owner decision 09/12/2026, spec decision 39
     if cand.drop:
         return
     if row in VOLUME and cand.effort in SCALE and SCALE.index(cand.effort) > SCALE.index("medium"):
@@ -1542,7 +1605,7 @@ def author_drop(ctx, row, cand, member, first_explicit):
 
 
 def quota_state(ctx, member, cand):
-    return quota_of(ctx.lines, member, printed(member, cand.model, cand.effort))
+    return quota_of(ctx.lines, member, printed(member, cand.model, cand.effort), ctx.configured.get(family_of(member)))
 
 
 def first_explicits(cands):
@@ -1561,9 +1624,39 @@ def is_first_explicit(firsts, cand, member, model, effort):
     return firsts.get(model_family(family_of(member), printed(member, model, effort))) is cand
 
 
+def reserve_member(ctx, row, cand, member, fell_back, reserved, drops):
+    """Review rows spend a weekly reserve only after every ordinary candidate (`route_pick.pick`); an author family's
+    reserve never reviews, and the rest of the author rule still applies."""
+    shown = printed(member, cand.model, cand.effort)
+    if {family_of(member), model_family(family_of(member), shown, gateway(ctx.data, member))} & set(ctx.authors or {}):
+        drops.append((member, "author family"))
+        return
+    reason = author_drop(ctx, row, cand, member, False)
+    if reason:
+        drops.append((member, reason))
+    else:
+        reserved.append((cand, member, fell_back))
+
+
+def first_per_family(runnable, data=None):
+    """Part F: new runs use the first eligible install of each family; an install of a family an earlier candidate
+    already holds is dropped (owner decision, 08/12/2026). A repeated install is not another install, the members of
+    one pool candidate stay in their spread order, and gateway installs count apart from the family's own program."""
+    kept, drops, first = [], [], {}
+    for item in runnable:
+        cand, member = item[0], item[1]
+        holder = first.setdefault((family_of(member), gateway(data, member)), (cand, member))
+        if holder[1] != member and not (cand.pool and holder[0] is cand):
+            drops.append((member, "earlier eligible install of the same family"))
+            continue
+        kept.append(item)
+    return kept, drops
+
+
 def dispatch(ctx, row, cands):
     """Step 6 over one list: (runnable (cand, member, fell_back) in order, drops)."""
-    runnable, drops = [], []
+    runnable, drops, reserved = [], [], []
+    review = bool(row) and row.startswith("review.")
     firsts = first_explicits(cands)
     index = 0
     while index < len(cands):
@@ -1575,7 +1668,12 @@ def dispatch(ctx, row, cands):
         live = [c for c in slot if c.drop is None]
         for c in slot:
             if c.drop:
-                drops.append((c.install or c.pool, c.drop))
+                reason = c.drop
+                if row == "advisor.choose" and reason == "below level floor" and c.members:
+                    # `choose.md` checks reach, the lease's hosts and the coordinator's family before any level rule,
+                    # so one of those names the drop first (J3 parity); the floor still drops the candidate.
+                    reason = member_drop(ctx, row, c, c.members[0], False, authors=False) or reason
+                drops.append((c.install or c.pool, reason))
         if not live:
             continue
         if len(slot) == 2 and len(live) == 2:
@@ -1605,6 +1703,10 @@ def dispatch(ctx, row, cands):
             if blocked and len(blocked) == 2:
                 drops.append((member, blocked[0]))
                 continue
+            if review and "reserve" in states:
+                held = states.index("reserve")
+                reserve_member(ctx, row, slot[held], member, held == 1, reserved, drops)
+                continue
             drops.append((member, "out of quota" if "out" in states else "below weekly floor"))
             continue
         cand = live[0]
@@ -1612,7 +1714,9 @@ def dispatch(ctx, row, cands):
         for member in cand.members:
             first_explicit = firsts.get(model_family(family_of(member), printed(member, cand.model, cand.effort))) is cand
             reason = member_drop(ctx, row, cand, member, first_explicit, quota=True)
-            if reason:
+            if review and reason == "below weekly floor":
+                reserve_member(ctx, row, cand, member, False, reserved, drops)
+            elif reason:
                 drops.append((member, reason))
             else:
                 ready.append(member)
@@ -1622,7 +1726,7 @@ def dispatch(ctx, row, cands):
             cand.why.append("pool-spread")
         for member in ready:
             runnable.append((cand, member, False))
-    return runnable, drops
+    return runnable + reserved, drops
 
 
 def dispatch_advice(ctx, row, cands, level_drops):
@@ -1635,6 +1739,8 @@ def dispatch_advice(ctx, row, cands, level_drops):
     picks = [cand for cand in cands if "pick" in cand.why]
     # The independent pick sees levels, reach and quota. Only its surviving lines enter the advice family filter.
     picked, pick_drops = dispatch(ctx, None, picks)
+    picked, family_drops = first_per_family(picked, ctx.data)
+    pick_drops += family_drops
     for cand, member, fell_back in picked:
         if member in seen:
             continue
@@ -1777,11 +1883,20 @@ def step_entry(ctx, row, phase_step, member, level):
 
 
 def retry_answer(ctx, row, level, work_type, ui, origin_now, retry_from):
+    """The printed lines of `resolve --retry-from` (part D5), from `retry_result`."""
+    notes, entry, drops = retry_result(ctx, row, level, work_type, ui, origin_now, retry_from)
+    body = [format_entry(entry)] if entry else []
+    return notes + body + ([f"drop {i}: {r}" for i, r in dedupe_drops(drops)] if drops is not None else [])
+
+
+def retry_result(ctx, row, level, work_type, ui, origin_now, retry_from):
+    """(note lines, the next step's Entry or None, drops or None when no drop line prints) of `--retry-from`: the one
+    retry answer `resolve` prints and `ledger.py start --retry-from` accepts."""
     origin, step, install, model, effort = retry_from
     phase = step.split(".")[0] if re.fullmatch(r"(plan|run|check)\.c\d+\.m\d+\.e\d+", step) else None
     phases = {name: cands for name, cands, _ in configured_phases(ctx, row, level, work_type, ui)}
     if phase is None or phase not in phases:
-        return ["retry origin changed; restart"]
+        return ["retry origin changed; restart"], None, None
     steps = sequence(ctx, row, level, phase, phases[phase])
     lines = []
     position = None
@@ -1799,7 +1914,7 @@ def retry_answer(ctx, row, level, work_type, ui, origin_now, retry_from):
         remaining = steps[position + 1:]
         fresh = False
     if not remaining:
-        return lines + ["retry exhausted"]
+        return lines + ["retry exhausted"], None, None
     drops = []
     failed = steps[position] if position is not None else None
     firsts = first_explicits(phases[phase])
@@ -1821,8 +1936,8 @@ def retry_answer(ctx, row, level, work_type, ui, origin_now, retry_from):
                 cap = model_cap(family, failed[2], row in VOLUME)[0] if failed[3] in SCALE else failed[3]
                 if failed[3] == cap or failed[5] == "mechanical":
                     entry.capped = failed[5]
-            return lines + [format_entry(entry)] + [f"drop {i}: {r}" for i, r in dedupe_drops(drops)]
-    return lines + ["no eligible candidate"] + [f"drop {i}: {r}" for i, r in dedupe_drops(drops)]
+            return lines, entry, drops
+    return lines + ["no eligible candidate"], None, drops
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -1851,8 +1966,8 @@ def legacy_entries(ctx, row, level, work_type, retry=False, reach=True):
                    for agent in matrix.agents if family_of(agent) == "codex"]
         return entries, [], None
     kind = LEGACY_KIND[row]
-    state, entries, drops, _ = legacy_pick(text, kind, level, work_type, ctx.authors, ctx.lines, ctx.coordinator,
-                                           retry, ctx.open_runs, reach)
+    state, entries, drops = legacy_pick(text, kind, level, work_type, ctx.authors, ctx.lines, ctx.coordinator,
+                                        retry, reach)
     return entries, drops, "matrix invalid" if state == "invalid" else None
 
 
@@ -1896,8 +2011,7 @@ def legacy_advice(ctx, row, level, retry=False, reach=True):
     holder = matrix.roles.get("advisor") if usable else None
     order = ([("named", ctx.named)] if ctx.named else []) + ([("holder", holder)] if holder else [])
     if not choose and usable:  # choose mode goes from the holder straight to contrast (`choose.md`)
-        _, picks, pick_drops, _ = legacy_pick(text, "advisor", level, None, None, ctx.lines, coordinator, retry,
-                                              ctx.open_runs, reach)
+        _, picks, pick_drops = legacy_pick(text, "advisor", level, None, None, ctx.lines, coordinator, retry, reach)
         order += [("pick", entry) for entry in picks] + [("pick-drop", drop) for drop in pick_drops]
     order += [("contrast", family) for family in contrast_installs(text, coordinator)]
     seen, entries, drops = set(), [], []
@@ -1958,7 +2072,7 @@ def coordinator_seat(family, level):
     model = FAM.get(family, {}).get(seat)
     if not model:
         return None
-    return model, "high" if seat == "frontier" else "medium"
+    return model, default_effort(family, model, "high") if seat == "frontier" else "medium"
 
 
 def default_seats(ctx, level, others, retry=False):
@@ -1986,7 +2100,7 @@ def default_seats(ctx, level, others, retry=False):
             model, effort, why, reason = legacy_choice(family, None, "advisor", level, None, retry)
             if family in ctx.unreached or quota_drop(ctx.lines, family, model):
                 continue
-            if ctx.state == "matrix":
+            if ctx.state in ("matrix", "none"):
                 base = base_model(family, model)
                 if out_reason(ctx, family, base, effort) or not serves(ctx.data, family, base, effort, ctx.allowed):
                     continue
@@ -2074,29 +2188,50 @@ def matrix_committee(ctx, level):
     return entries, dedupe_drops(drops)
 
 
+def selection_row(ctx, source, row, level):
+    """(context, row) to select with. `advisor.goal` is an advisor run (`docs/specs/advisor-goal-and-verify.md` C.3):
+    it selects exactly as `advisor` does (named install, the advisor holder, the legacy path and the coordinator-family
+    filter). A confirmed matrix that states its own non-default `advisor.goal` cell at the level keeps that cell
+    (`docs/specs/decision-matrix.md` B3, B10): the row's cells stand in for the advisor row's, with no holder, so the
+    named install and the coordinator-family filter still apply. A goal cell that aliases `advisor` resolves in this one
+    step to the advisor row itself, so the substitution never makes the advisor row alias itself."""
+    if row != "advisor.goal":
+        return ctx, row
+    cell = None
+    if source.state == "matrix" and level is not None:
+        _, cell = row_cell(ctx.data, row, level)
+    if cell is not None and cell != {"default": True} and cell != {"as": "advisor"}:
+        stated = {key: value for key, value in ctx.data["rows"][row].items() if key != "holder"}
+        ctx = copy.copy(ctx)
+        ctx.data = dict(ctx.data, rows=dict(ctx.data["rows"], advisor=stated))
+    return ctx, "advisor"
+
+
 def resolve_lines(ctx, source, row, level, work_type=None, ui=False, retry_from=None):
     """The printed answer of `resolve` (part G1)."""
     if row == "judge":
         return [f"host-managed source={source.state} judge: the host's small model sets the model and effort"]
-    if source.state == "none":
-        return [f"runnable source=none origin={origin_of(row, level, ui, work_type, ctx, source, D['version'])}",
-                NO_PREFERENCE]
+    if source.state == "none" and ctx.data is None:
+        ctx.data = default_data(ctx.text)  # part E7: the default rows take the strength table's place
     if source.state in ("invalid", "unsupported") and not source.legacy:
         return [f"runnable source={source.state}", source.note]
     origin = origin_of(row, level, ui, work_type, ctx, source, D["version"])
     head = [f"runnable source={source.state} origin={origin}"]
+    ctx, row = selection_row(ctx, source, row, level)
     if source.note:
         head.append(source.note)
-    if source.state != "matrix":
+    if source.state not in ("matrix", "none"):
         entries, drops, note = legacy_entries(ctx, row, level, work_type, retry=retry_from is not None)
         for index, entry in enumerate(entries, 1):
             entry.step = entry.step or f"run.c{index}.m0.e{1 if retry_from else 0}"
         body = [format_entry(entry) for entry in entries]
         if row == "committee" and not any(e.seat == "other" for e in entries):
             body = ["committee unavailable: one family"] + body
-        # After a rejected file (part E7) an empty answer is an explicit no-route, never the strength table, which
-        # would drop the file's exclusions and gateway constraints.
-        body = body or ["no eligible candidate" if source.state in ("invalid", "unsupported") else NO_PREFERENCE]
+        # An empty answer is an explicit no-route, never the strength table, which would drop a rejected file's
+        # exclusions and gateway constraints (part E7); an unusable section is one no-route line.
+        if note == "matrix invalid" and not body:
+            return head + [LEGACY_INVALID]
+        body = body or [NO_ELIGIBLE]
         if note:
             body.append(note)
         return head + body + [f"drop {install}: {reason}" for install, reason in drops]
@@ -2134,6 +2269,9 @@ def matrix_answer(ctx, row, level, work_type=None, ui=False):
             staged = True
         else:
             runnable, more = dispatch(ctx, row, cands)
+            if row not in ADVICE:
+                runnable, family_drops = first_per_family(runnable, ctx.data)
+                more += family_drops
             phase_drops = install_order(ctx, dedupe_drops(level_drops + more))
         drops += phase_drops
         steps = step_ids(ctx, row, level, phase, cands)
@@ -2157,8 +2295,29 @@ def matrix_answer(ctx, row, level, work_type=None, ui=False):
     return body, drops if staged else install_order(ctx, dedupe_drops(drops))
 
 
+def answer(ctx, source, row, level, work_type=None, ui=False, retry_from=None):
+    """The one routing answer of a confirmed matrix or the default rows (states `matrix` and `none`, part G1): (every
+    runnable Entry in printed order, drops). Each entry carries its install, model, effort, phase, step (the resolver
+    step: the first answer's, or with `retry_from` the next step of part D5), committee seat and `dispatcher`, the
+    coordinator it was resolved for. `resolve` prints it, and `route_pick.pick`, `review_route.route` and
+    `ledger.py start` read it, so no consumer derives a tuple of its own."""
+    if row == "committee":
+        entries, drops = matrix_committee(ctx, level)
+    elif retry_from:
+        origin = origin_of(row, level, ui, work_type, ctx, source, D["version"])
+        _, entry, drops = retry_result(ctx, row, level or 1, work_type, ui, origin, retry_from)
+        entries, drops = [entry] if entry else [], list(drops or ())
+    else:
+        phases, drops = matrix_answer(ctx, row, level, work_type, ui)
+        entries = [entry for _, found, _ in phases for entry in found]
+    for entry in entries:
+        entry.dispatcher = ctx.coordinator
+    return entries, drops
+
+
 def configured_entries(ctx, source, row, level, work_type=None, ui=False):
     """`configured`: (entries, drops) before the dispatch filters."""
+    ctx, row = selection_row(ctx, source, row, level)
     if source.state == "matrix":
         configured_row = row
         if row == "committee":
@@ -2199,6 +2358,214 @@ def configured_entries(ctx, source, row, level, work_type=None, ui=False):
 def all_levels(row):
     axis = ROWS[row]
     return [1] if axis is None else list(range(axis[0], axis[1] + 1))
+
+
+def model_state(lines, family, model=None, current=None, labels=None, configured=None):
+    """`quota_probe.quota_state` for one family's run of `model`: the one quota decision (routing-resolver.md)."""
+    return quota_probe.quota_state(lines, family, pool=quota_pool(family, model), labels=labels,
+                                   configured=configured, current=current)
+
+
+def review_candidates(text, source, kind, level=None):
+    """A confirmed matrix's configured candidates of `review.<kind>` (`code`, `security`, ...) at `level`, or at every
+    level without one (`decision_matrix.py configured`): the entries, each with its install, model, effort, `quota`,
+    `family` and `pin` (part E8)."""
+    ctx = Context(text, source.data, source.state)
+    found = []
+    for at in [level] if level else all_levels(f"review.{kind}"):
+        found += configured_entries(ctx, source, f"review.{kind}", at)[0]
+    return found
+
+
+def role_family(text, source, kind, level=None):
+    """The family holding a review kind's role: in a confirmed matrix the install family of the row's first candidate
+    at `level` (a review role holder reviews at every level, decision B14), else the legacy role holder's family."""
+    if source.state != "matrix":
+        return config.read_roles(text, source).get(kind + " review")
+    found = review_candidates(text, source, kind, level or 1)
+    return found[0].quota if found else None
+
+
+def review_states(text, lines, kind, level=None, current=None, configured=None, source=None):
+    """{family: state} for one review kind (`code-review`, `security-review`, ...): routing and the merge check's
+    fallback evidence both read this (routing-resolver.md decisions 5 and 6).
+
+    In a confirmed matrix a family reviews only through its candidates in the resolver's review row at `level` (every
+    level without one): it is the best state of those installs and models, and out without one. In the legacy reader,
+    Antigravity is judged on the model its review would print for that kind at `level` (its line's rule, else `then`,
+    else the matrix cell); every other case is the whole-family reading."""
+    configured = configured or {}
+    source = source or source_state(text, None)
+    if source.state == "matrix":
+        found = {}
+        for entry in review_candidates(text, source, ROLE_ROWS[kind].split(".", 1)[1], level):
+            found.setdefault(entry.quota, []).append(
+                model_state(lines, entry.quota, entry.model, current, labels=install_labels(entry.install),
+                            configured=configured.get(entry.quota)))
+        return {family: min(found[family], key=quota_probe.STATES.index) if family in found else "out"
+                for family in config.FAMILIES}
+    lined = legacy_review_installs(text, kind, level)
+    states = {}
+    for family in config.FAMILIES:
+        if family in lined:
+            # With a matrix in force a family reviews only through its own matrix lines the resolver lists for the
+            # level: none fits, it is out; else it is the best state of those installs (an unassigned default install
+            # never makes the family available). Codex-installs review round 3.
+            found = [model_state(lines, family, model, current, configured=configured.get(family)) if model is not None
+                     or family == "antigravity" else
+                     model_state(lines, family, None, current, labels=install_labels(install),
+                                 configured=configured.get(family)) for install, model in lined[family]]
+            states[family] = min(found, key=quota_probe.STATES.index) if found else "out"
+        else:
+            states[family] = model_state(lines, family, None, current, configured=configured.get(family))
+    return states
+
+
+def matrix_review_entries(ctx, row, level):
+    """The first runnable seat of each quota family, in confirmed row order (B22). Ordinary seats precede reserves.
+    With `ctx.authors` the resolver applies the author rule of part E8 while it selects among each family's entries."""
+    phases, drops = matrix_answer(ctx, row, level)
+    seats = {}
+    for entry in phases[0][1]:
+        seats.setdefault(entry.quota, entry)
+    return seats, drops
+
+
+def effective_kind(text, lines, kind, authors, level=None, current=None, configured=None, source=None, *,
+                   dispatcher=None, open_runs=dict):
+    """The kind whose route a review of `kind` takes (routing-resolver.md decision 6): a ui or docs review goes to its
+    role's owner when that family is present, none of `authors` and neither out nor reserve for that kind, else it is
+    routed as a code review. Routing and the merge check's fallback evidence both read this."""
+    if kind not in ("ui", "docs"):
+        return kind
+    source = source or source_state(text, None)
+    owner = role_family(text, source, kind, level)
+    if owner is None or owner in authors or owner not in config.review_families(text, source):
+        return "code"
+    if review_states(text, lines, kind + "-review", level, current, configured, source).get(owner) in ("out", "reserve"):
+        return "code"
+    if source.state == "matrix" and level is not None:
+        ctx = Context(text, source.data, source.state, dispatcher, lines, open_runs, authors=dict.fromkeys(authors),
+                      configured=configured)
+        seats, _ = matrix_review_entries(ctx, "review." + kind, level)
+        seat = seats.get(owner)
+        if seat is None or seat.family in set(authors) | {"unknown"}:
+            return "code"
+        if quota_of(lines, seat.install, seat.model, ctx.configured.get(owner)) == "reserve":
+            return "code"
+    return kind
+
+
+class ReviewCell:
+    """A runnable independent review of the effective row at one approved level."""
+
+    def __init__(self, row, requested, selected, entry, reason, drops):
+        self.row, self.requested, self.selected = row, requested, selected
+        self.entry, self.reason, self.drops = entry, reason, drops
+
+    @property
+    def borrowed(self):
+        return self.selected != self.requested
+
+
+def independent_review(ctx, source, row, level, *, retry=False):
+    """Resolve the actual row first, then each distance in turn. Never search defaults without an approved source."""
+    authors = set(ctx.authors or ())
+    if not row.startswith("review.") or row not in ROWS or not authors or authors - set(config.FAMILIES):
+        raise ValueError("invalid review query")
+    if source.state != "matrix" and not source.legacy:
+        return None
+    kind = LEGACY_KIND[row]
+    legacy = am.parse(ctx.text) if source.legacy else None
+    if legacy and (not config.usable(legacy) or kind not in legacy.roles):
+        return None
+    present_families = config.present_families(ctx.text)
+    posting = config.read_posting(ctx.text)
+    # A rejected file may leave a usable legacy section. Preserve its in-level route only.
+    radius = 0 if source.state in ("invalid", "unsupported") else max(level - 1, 5 - level)
+    for distance in range(radius + 1):
+        choices = []
+        for at in all_levels(row):
+            if abs(at - level) != distance:
+                continue
+            if source.legacy:
+                _, entries, drops = legacy_pick(ctx.text, kind, at, authors=ctx.authors, lines=ctx.lines,
+                                                dispatcher=ctx.coordinator, retry=retry, configured=ctx.configured,
+                                                independent=bool(distance))
+                holder = family_of(legacy.roles[kind])
+            else:
+                if retry:
+                    return None  # A confirmed matrix retry requires its step cursor.
+                # The resolver applies the author rule while it selects each family's seat (part E8).
+                seats, drops = matrix_review_entries(ctx, row, at)
+                entries = seats.values()
+                listed, _ = configured_entries(ctx, source, row, at)
+                holder = listed[0].quota if listed else None
+            for entry in entries:
+                if entry.quota not in present_families or entry.quota in authors:
+                    continue
+                # The legacy in-level review has always used the install family. A borrowed cell, like a
+                # confirmed matrix cell, needs a known independent model family as well.
+                if (distance or not source.legacy) and entry.family in authors | {"unknown"}:
+                    continue
+                state = quota_of(ctx.lines, entry.install, entry.model, ctx.configured.get(entry.quota))
+                if state == "out":
+                    continue
+                reserve = state == "reserve"
+                reason = "weekly-reserve" if reserve else "assigned" if entry.quota == holder else "capability"
+                order = (reserve, at)
+                # Confirmed rows already encode role and fallback order. A docs/UI owner keeps its
+                # effective row. Legacy roles and their in-level posting tie-break remain explicit.
+                if source.legacy or kind in ("docs-review", "ui-review"):
+                    order += (entry.quota != holder,)
+                if source.legacy and not distance:
+                    order += (posting.get(entry.quota) != "yes", config.FAMILIES.index(entry.quota))
+                choices.append((order, ReviewCell(row, level, at, entry, reason, drops)))
+        if choices:
+            return min(choices, key=lambda choice: choice[0])[1]  # stable within role and matrix order
+    return None
+
+
+def review_gaps(text, source, lines, configured=None, open_runs=dict):
+    """Preview independent routes for each possible single author; the doctor has no diff or author-model evidence."""
+    gaps = []
+    for author in sorted(config.review_families(text, source)):
+        ctx = Context(text, source.data, source.state, lines=lines, open_runs=open_runs, authors={author: None},
+                      configured=configured)
+        for level in range(1, 6):
+            kinds = {}
+            for kind in ("code", "security", "docs", "ui"):
+                effective = effective_kind(text, lines, kind, {author}, level, configured=configured, source=source,
+                                           open_runs=open_runs)
+                kinds.setdefault(effective, []).append(kind)
+            for effective, requested in kinds.items():
+                cell = independent_review(ctx, source, "review." + effective, level)
+                if cell is None or cell.borrowed:
+                    route = "no independent cell" if cell is None else (
+                        f"L{cell.selected} {cell.entry.install} {cell.entry.model} effort={cell.entry.effort}")
+                    gaps.append(f"author={author} {'/'.join(requested)} L{level} -> {route}")
+    return gaps
+
+
+def review_alternatives_out(ctx, source, row, families, configured=None):
+    """Positive cached depletion for each alternative family. An empty row or a reach drop is no quota reading."""
+    if not families:
+        return True
+    models = {family: set() for family in families}
+    for at in all_levels(row):
+        if source.state == "matrix":
+            entries, _ = configured_entries(ctx, source, row, at)
+            for entry in entries:
+                if entry.quota in models:
+                    models[entry.quota].add((entry.install, entry.model))
+        else:
+            for install, line in am.parse(ctx.text).agents.items():
+                family = family_of(install)
+                if family in models and line["levels"][0] <= at <= line["levels"][1]:
+                    models[family].update((install, run.model) for run in
+                                          legacy_options(install, line, LEGACY_KIND[row], at))
+    return all(entries and all(quota_of(ctx.lines, install, model, (configured or {}).get(family)) == "out"
+                               for install, model in entries) for family, entries in models.items())
 
 
 def configured_models(ctx, source):
@@ -2254,10 +2621,43 @@ def rank_of(ctx, source, row, level, install, model, effort):
     return 0, f"{install} not listed for {row}"
 
 
+# The legacy role words and the row each one holds (part J1); `read_roles` keys them by the word with a space.
+ROLE_ROWS = {"code-review": "review.code", "security-review": "review.security", "ui-review": "review.ui",
+             "docs-review": "review.docs", "navigator": "advisor.goal", "advisor": "advisor", "plan": "plan"}
+
+
+def closed_facts(ctx, source):
+    """The closed facts `summary` gives the review-config and session-start readers (part G1; coordinator decision
+    09/12/2026): `routes` (whether the source routes at all: a confirmed file or a usable legacy section), `agents`
+    (the number of agent lines, or of the file's installs; None when nothing routes), `lined` (the families with such
+    a line or install), `roles` (row -> the install family of its first candidate; in the legacy reader the role
+    holder's family, only for a role a line holds) and `judge` (the legacy section's word, else `host`)."""
+    facts = {"routes": False, "agents": None, "lined": set(), "roles": {}, "judge": "host"}
+    if source.state == "matrix":
+        installs = list(source.data["installs"])
+        facts.update(routes=True, agents=len(installs), lined={family_of(i) for i in installs})
+        for row in ROLE_ROWS.values():
+            entries, _ = configured_entries(ctx, source, row, 1)
+            if entries:
+                facts["roles"][row] = entries[0].quota
+        return facts
+    matrix = am.parse(ctx.text)
+    if source.legacy and config.usable(matrix):
+        facts.update(routes=True, agents=len(matrix.agents), lined={family_of(a) for a in matrix.agents},
+                     judge=matrix.judge)
+        facts["roles"] = {ROLE_ROWS[role]: family_of(agent) for role, agent in matrix.roles.items()}
+    return facts
+
+
 def summary_lines(ctx, source):
     lines = [f"source={source.state}"]
     if source.note:
         lines.append(source.note)
+    facts = closed_facts(ctx, source)
+    lines.append(f"agents {facts['agents'] if facts['routes'] else 'none'}")
+    lines.append("lined " + (",".join(f for f in config.FAMILIES if f in facts["lined"]) or "none"))
+    lines += [f"role {row} {facts['roles'][row]}" for row in ROLE_ROWS.values() if row in facts["roles"]]
+    lines.append(f"judge {facts['judge']}")
     families = set()
     firsts = []
     for row in ROWS:
@@ -2311,6 +2711,83 @@ def defaults_lines():
     return lines
 
 
+# Part G3: the generated block of `delegate` `references/models.md`, between these two fixed lines.
+MODELS_BEGIN = "<!-- BEGIN render-models: generated by decision_matrix.py render-models; do not edit by hand -->"
+MODELS_END = "<!-- END render-models -->"
+ENCODING = {"flag": "`--effort <word>`", "config": "`-c model_reasoning_effort=<word>`",
+            "suffix": "the model id's suffix `-<word>`", "none": "no effort setting"}
+
+
+def render_models():
+    """The generated part of `models.md` (part G3): lineups, tiers, efforts and the built-in default cells, from the
+    catalog of `matrix_defaults.json`. The prose around it says to run `resolve` and use what it prints."""
+    def code(items):
+        return ", ".join(f"`{item}`" for item in items) or "none"
+    headings = {"claude": "Claude Code", "codex": "Codex", "antigravity": "Antigravity", "zcode": "ZCode"}
+    out = [MODELS_BEGIN, "", "### Tiers", "",
+           "| Tier | " + " | ".join(headings[f] for f in FAMILY_ORDER) + " |",
+           "| --- | " + " | ".join("---" for _ in FAMILY_ORDER) + " |"]
+    for tier in reversed(TIERS):
+        cells = []
+        for family in FAMILY_ORDER:
+            info = FAM[family]
+            own = [m for m, i in info["models"].items() if i.get("tier") == tier and not i.get("family")
+                   and not i.get("orchestrator")]
+            # The family's named model of the tier first, mechanical-only models last, else catalog order.
+            own.sort(key=lambda m: (m != info.get(tier), bool(info["models"][m].get("mechanical_only"))))
+            wild = "-*" if info["encoding"] == "suffix" else ""
+            cells.append(", ".join(f"`{m}{wild}`" for m in own) or ("unverified" if not info["models"] else "none"))
+        out.append(f"| {tier} | " + " | ".join(cells) + " |")
+    out += ["", "| Model | Served by | Notes |", "| --- | --- | --- |"]
+    for family in FAMILY_ORDER:
+        for model, info in FAM[family]["models"].items():
+            notes = [f"{info['family']} model family, {info['tier']} tier" if info.get("family") else None,
+                     f"orchestrator, {info['tier']} tier, sets its own effort" if info.get("orchestrator") else None,
+                     "mechanical work only" if info.get("mechanical_only") else None,
+                     f"top effort `{info['top']}`" if info.get("top") and info["top"] != TOP.get(family) else None]
+            notes = [note for note in notes if note]
+            if notes:
+                out.append(f"| `{model}` | {family} | {'; '.join(notes)} |")
+    out += ["", "Ladders, low to high (the higher-model rule of `review-gate`): " +
+            "; ".join(f"{family} " + " < ".join(f"`{m}`" for m in FAM[family]["ladder"])
+                      for family in FAMILY_ORDER if FAM[family]["ladder"]) + ".", "",
+            "Special model words: " + "; ".join(f"{family} {code(FAM[family]['special'])}"
+                                                for family in FAMILY_ORDER if FAM[family]["special"]) + ".", ""]
+    out += ["### Efforts", "", "| Family | Words (common scale) | Passed as | Never routed |",
+            "| --- | --- | --- | --- |"]
+    for family in FAMILY_ORDER:
+        words = ", ".join(f"`{word}`" + (f" ({scale})" if scale and scale != word else "")
+                          for word, scale in FAM[family]["words"].items() if scale)
+        out.append(f"| {family} | {words or 'none'} | {ENCODING[FAM[family]['encoding']]} | "
+                   f"{code(FAM[family]['never'])} |")
+    out += ["", f"Common scale: {code(SCALE)}. First-dispatch ceiling of default cells, by level: " +
+            ", ".join(f"{level} `{effort}`" for level, effort in sorted(D["ceiling"].items())) + ".", "",
+            "Level floors on Claude installs: " +
+            ", ".join(f"`{model}` from level {LEVEL_FLOOR[name]}" for name in LEVEL_FLOOR
+                      for model in FAM["claude"]["ladder"] if f"-{name}-" in model) + ".", "",
+            f"Unavailable (never routed): ids matching `{D['unavailable']}`.", ""]
+    out += ["### Built-in default cells", "",
+            "Model and effort per family where no matrix states a row, before the ceiling and the product rules "
+            "that `resolve` applies.", "", "| Row | Level | " + " | ".join(FAMILY_ORDER[:3]) + " |",
+            "| --- | --- | " + " | ".join("---" for _ in FAMILY_ORDER[:3]) + " |"]
+    for row in ROWS:
+        if row in ("judge", "committee", "image", "advisor.choose"):
+            continue
+        for level in all_levels(row):
+            cells = []
+            for family in FAMILY_ORDER[:3]:
+                cell = legacy_cell(family, LEGACY_KIND[row], None, level)
+                cells.append(f"`{cell[0]}` {cell[1] or 'planner'}" if cell else "none")
+            out.append(f"| {row} | {level} | " + " | ".join(cells) + " |")
+    image = D["image"]["codex"]
+    out += ["", f"`image`: codex `{image[0]}` {image[1]}. Visual work types ({', '.join(VISUAL['types'])}) on "
+            f"{VISUAL['family']} at level {', '.join(map(str, VISUAL['levels']))}: `{VISUAL['model']}` "
+            f"{VISUAL['effort']}. Transcription on {TRANSCRIPTION['family']}: " +
+            "; ".join(f"levels {low}-{high} `{model}` {effort}" for low, high, model, effort in TRANSCRIPTION["cells"])
+            + ".", "", MODELS_END]
+    return out
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # Conversion of the legacy section (part J2), compiled without live quota. Used by the parity proof; the writer
 # (`matrix_setup.py convert`) lands later.
@@ -2340,20 +2817,14 @@ def convert_legacy(text, today=None):
         installs[name] = {"levels": list(entry["levels"])}
         if entry["works"]:
             installs[name]["works_on"] = list(entry["works"])
-    groups = {}
-    for name, entry in matrix.agents.items():
-        groups.setdefault((family_of(name), line_of(entry)), []).append(name)
+    # Part E2: a pool only where today's picker spreads installs, which it does nowhere since the owner decision of
+    # 08/12/2026 (first eligible install per family), so conversion writes no pool (coordinator decision 09/12/2026
+    # under B11; the owner may override).
     pools = {}
     roles = {kind: agent for kind, agent in matrix.roles.items() if kind == "plan" or kind.endswith("-review")}
-    for (family, _), members in groups.items():
-        if len(members) < 2:
-            continue
-        indexes = [names.index(m) for m in members]
-        if indexes != list(range(indexes[0], indexes[0] + len(indexes))):
-            problems.append("not converted: pool order")
-        if any(agent in members for agent in roles.values()):
-            problems.append("not converted: pool holder")
-        pools[f"{family}-twins-{len(pools) + 1}"] = members
+    twins = {holder: [name for name in names if name != holder and family_of(name) == family_of(holder)
+                      and line_of(matrix.agents[name]) == line_of(matrix.agents[holder])]
+             for holder in set(roles.values())}
     for entry in matrix.agents.values():
         for model in [entry["model"]] + [m for r in entry.get("models", []) for m in (r["model"], r["then"])]:
             if model and SUFFIX.search(model) and not model.startswith("gemini-"):
@@ -2366,7 +2837,9 @@ def convert_legacy(text, today=None):
 
     def compiled(kind, level, work_type, holder):
         items, seen_pools = [], set()
-        order = ([holder] if holder else []) + [n for n in names if n != holder]
+        followers = twins.get(holder, ()) if kind in roles else ()
+        preferred = [holder, *followers] if holder else []
+        order = preferred + [n for n in names if n not in preferred]
         for name in order:
             entry = matrix.agents[name]
             if name != holder:
@@ -2383,13 +2856,28 @@ def convert_legacy(text, today=None):
             if kind == "advisor" and not within(entry, level):
                 options = options[:1]  # Only direct attempts can reach this line, and they take its primary.
             for run in options:
-                item = candidate_of(run, not run.pinned)
+                item = candidate_of(run, not run.pinned or (kind.endswith("-review") and name in followers))
                 if pool:
                     seen_pools.add(pool)
                     del item["install"]
                     item = dict({"pool": pool}, **item)
                 items.append(item)
         return items
+
+    def check_review_twin_order(row, holder, items):
+        allowed = host_allowed(text)
+        # Only the holder and its twins: the holder's place among the other installs is an expected change (part J2).
+        group = [holder, *twins[holder]]
+        order = list(dict.fromkeys(item["install"] for item in items if item.get("install") in group
+                                   and serves(None, item["install"], item["model"], item["effort"], allowed)))
+        original = [name for name in names if name in order]
+        # A ready, pinned review promotes the holder or its first ready twin. The reserve keeps assignment order.
+        # An unpinned review keeps assignment order even when ready.
+        reserve = {name for name in order if family_of(name) in ("claude", "codex", "antigravity")}
+        if (items[0].get("pin") == "default" and order != original
+                or [name for name in order if name in reserve] != [name for name in original if name in reserve]):
+            problems.append(f"not converted: role twin order ({', '.join(group)}) for {row}. "
+                            "Put the holder first and its twins directly after it in the assignment matrix.")
 
     def pinned(kind, level, work_type=None):
         for name, entry in matrix.agents.items():
@@ -2404,7 +2892,9 @@ def convert_legacy(text, today=None):
 
     rows = {}
     for row, axis in ROWS.items():
-        if axis is None or row == "advisor.choose":
+        # `advisor.goal` selects as `advisor` (part C.3 of docs/specs/advisor-goal-and-verify.md), so conversion
+        # states no cell of its own for it: only a user's own `advisor.goal` cell differs from the advisor row.
+        if axis is None or row in ("advisor.choose", "advisor.goal"):
             continue
         kind = LEGACY_KIND[row]
         holder = roles.get(kind) if kind == "plan" or kind.endswith("-review") else None
@@ -2429,6 +2919,8 @@ def convert_legacy(text, today=None):
                         del cell["types"]["*"]
                 else:
                     cell = compiled(kind, level, None, here)
+                    if row.startswith("review.") and twins.get(here) and within(matrix.agents[here], level):
+                        check_review_twin_order(row, here, cell)
                 if not cell or isinstance(cell, dict) and not cell["types"]:
                     cell = {"default": True}
             else:
@@ -2559,58 +3051,15 @@ def host_text():
 def snapshot_floors(text):
     """The weekly floors recorded in the canonical host config's `## Quota probe`, read whatever the process
     environment says: an off switch for the probe stops readings, never the reserve a cached reading is judged by."""
-    try:
-        value = None
-        for line in quota_probe.section(text or "").splitlines():
-            if line.startswith("- Weekly floor: "):
-                value = line[len("- Weekly floor: "):]
-        if value is None:
-            return {}
-        recorded = quota_probe.canonical_config()
-        if not recorded:
-            return {}
-        return quota_probe.parse_floors(value, list(recorded), recorded.get("claude", {}).get("configs", {}),
-                                        recorded.get("codex", {}).get("configs", {}))
-    except (OSError, ValueError, KeyError, TypeError, UnicodeError):
-        return {}
+    return config.settings.weekly_floors(config.settings.snapshot_for(text), environment=False)
 
 
 def quota_lines(text=""):
-    """The status lines of the cached quota state, built here from the cache, the rate-limit markers and the recorded
-    floors, in the probe's own status line format, so routing reads no process environment, directly or through
-    the probe's switch. Any unreadable state reads as no reading."""
-    q = quota_probe
-    try:
-        with q.state_folder(read_only=True) as folder:
-            cache = q.read_cache(folder)
-            limits = q.limit_markers(folder)
-            unlimited = q.no_limits(folder)
-            try:
-                backoffs = q.read_json(folder, "backoff.json") if limits else {}
-            except FileNotFoundError:
-                backoffs = {}
-            except (OSError, ValueError, OverflowError):
-                backoffs = {}
-        lines = [f"Quota claude/{label}: no plan limits (no reading)" for label in sorted(unlimited)]
-        for agent, marked in limits.items():
-            end = q.limited_until(agent, marked, cache, q.now(), backoffs)
-            if end:
-                lines.append(f"Quota {agent}: rate-limit marker {marked}; out of quota until {q.stamp(end)} (advisory)")
-        floors = snapshot_floors(text)
-        for agent, labels in cache.items():
-            for label, entry in labels.items():
-                current = q.now()
-                pools = "; ".join(f"{g['name']} {g['window']}: " +
-                                  (f"reset passed at {g['reset_time']}" if q.timestamp(g['reset_time']) <= current else
-                                   f"{q.percent_text(g['remaining_fraction'])} remaining, resets {g['reset_time']}")
-                                  for g in entry["groups"])
-                floor = floors.get(f"{agent}/{label}")
-                lines.append(f"Quota {agent}/{label}: measured {entry['measured']}; {pools}" +
-                             (f"; weekly floor {floor}%" if floor else "") +
-                             (" (unverified: reset passed or future measurement)" if not q.fresh(entry, current) else ""))
-        return lines
-    except (OSError, ValueError, TypeError, KeyError, OverflowError):
-        return []
+    """Read cached evidence for a stable binding, using the canonical weekly floors. Only a `RoutingText` carries
+    its snapshot here; plain text (or none) reads this machine's own canonical settings, as the CLI caller wants."""
+    snap = config.settings.snapshot_for(text) if isinstance(text, config.settings.RoutingText) else None
+    lines, _ = quota_probe.routing_evidence(environment=False, snap=snap)
+    return [] if lines == ["Quota: unverified (no reading)."] else lines
 
 
 def load_source(text, today=None):
@@ -2671,13 +3120,29 @@ def build_parser():
     p = sub.add_parser("show", allow_abbrev=False)
     p.add_argument("--repo")
     sub.add_parser("defaults", allow_abbrev=False)
+    sub.add_parser("render-models", allow_abbrev=False)
     return parser
+
+
+def recorded_installs(text, source):
+    """The installs `host.md` records: the matrix file's columns, the legacy section's lines and the present families'
+    own programs."""
+    found = set(present(text))
+    matrix = am.parse(text)
+    if config.usable(matrix):
+        found.update(matrix.agents)
+    if source.state == "matrix":
+        found.update(source.data["installs"])
+    return found
 
 
 def main(argv=None, today=None):
     args = build_parser().parse_args(argv)
     if args.cmd == "defaults":
         print("\n".join(defaults_lines()))
+        return 0
+    if args.cmd == "render-models":
+        print("\n".join(render_models()))
         return 0
     text = host_text()
     source = load_source(text, today)
@@ -2729,6 +3194,9 @@ def main(argv=None, today=None):
         return 2
     if ROWS[args.row] is not None and args.level is None and args.row != "judge":
         print("--level is required for this row")
+        return 2
+    if args.named and args.named not in recorded_installs(text, source):
+        print("--named names an install this machine has not recorded")
         return 2
     hosts = None if args.lease_hosts is None else {h for h in args.lease_hosts.split(",") if h}
     ctx = Context(text, source.data, source.state, args.coordinator, quota_lines(text), ledger_counts, hosts,

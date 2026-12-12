@@ -13,11 +13,13 @@ Loaded by the agent when coding work starts; you can also type it.
 - Depth sets the ceremony: MIN for a bounded, reversible seam; DEEP for sensitive boundaries, unknown consumers or irreversible effects.
 - A pull request body carries one marker line with the depth and trigger and, when an extra review is needed, `add=<kind>`; a repository that adopted `review-gate` blocks the merge without it.
 - After two failed corrections of the same invariant it stops before a third and runs a read-only architecture checkpoint.
+- On an over signal (planning with no new evidence, hunks or follow-ups no criterion needs, redundant tests) the agent stops adding work and asks `/advisor goal` whether the next step is needed for a criterion; the answer is `continue`, `narrow` or `stop`, and you choose. Before calling a story, spec or release done, it asks the completeness question and checks each planned item against evidence or a dated deferral.
+- A coordinator action matrix says what the agent does without asking, what it proposes and waits on, what it hands off and what it does not do; all advisory.
 - A spike proves feasibility. Hardening gets its own task unless an acceptance criterion calls for it.
 - Before changing what a view shows, map the data to the existing model and renderer in five lines. Reuse the renderer. For a requested effect, ask what it should express before building.
 - Use the smallest workflow that handles the observed failures. Keep deterministic validation in code.
 - Before adopting an orchestration layer, compare it with the current simple route on the same observable outcome tied to an acceptance criterion. Defer it without a baseline and observed improvement (advisory, agent judgment).
-- A coordinator-opened task session loads this skill before deciding whether to keep or hand off the work.
-- Under Delegation mode `auto`, the router receipt adds one line that sends you to `delegate` "Keep or hand off" right after the depth, before you read code: context you build by reading is not a reason to keep.
+- Under Delegation mode `auto`, every coordinating session applies `delegate` "Keep or hand off" to each implementation task before any write (including shell writes) or creating its branch or worktree. The router receipt points there before code reads.
+- Before branching or opening a pull request, identify the unit (a spec phase or the workflow equivalent). Join its open integration branch or open one draft pull request for the unit.
 - A request that is only a review goes to `review-gate`.
 - In a Spec Kit repository, a `specify workflow run` drives the phases under the same rules: the depth gate still decides whether `tasks` runs (the direct path is taken by hand after `plan`), each review gate verdict is yours to give, planning phases can route to the `plan` role, and each agent a run starts is recorded and reviewed like a delegated run.

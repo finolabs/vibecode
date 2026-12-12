@@ -4,11 +4,16 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import select
+import shlex
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
+import time
+import types
 import unittest
 from unittest import mock
 from tests.data_root_fixture import account
@@ -44,6 +49,10 @@ class EndedLineTest(unittest.TestCase):
         self.ledger.chmod(0o600)
         self.logs = base / 'logs'
         self.source = {'PATH': os.defpath, 'HOME': str(self.home), 'LANG': 'C', 'TMPDIR': str(base)}
+        self.real_start_drain = delegate_env.start_event_drain
+        drain = mock.patch.object(delegate_env, 'start_event_drain')
+        self.start_drain = drain.start()
+        self.addCleanup(drain.stop)
 
     def write_starts(self):
         self.ledger.write_text(''.join(json.dumps(row) + '\n' for row in self.starts.values()))
@@ -66,6 +75,23 @@ class EndedLineTest(unittest.TestCase):
         (self.ledger.parent / 'host.md').write_text(
             f'## Quota probe\n- Quota probe: on\n- Date: 2026-12-08\n- Agents: codex\n'
             f'- Executable codex: {path}\n- Resolved codex: {target}\n- Resolved digest codex: {digest}\n')
+
+    def test_dispatch_environment_preserves_approved_names_in_settings_state(self):
+        import settings
+
+        host = self.ledger.parent / 'host.md'
+        host.write_text('## Delegate environment\n- codex: SYNTHETIC_FLAG\n')
+        source = {**self.source, 'SYNTHETIC_FLAG': '1', 'UNLISTED_FLAG': '2'}
+        legacy = delegate_env.environment('codex', source=source)
+        self.assertEqual(legacy['SYNTHETIC_FLAG'], '1')
+        self.assertNotIn('UNLISTED_FLAG', legacy)
+        stored, text = settings.build_conversion(host.read_bytes(), settings.datetime.date(2026, 12, 8))
+        host.write_bytes(text)
+        path = self.ledger.parent / 'settings.json'
+        path.write_bytes(stored)
+        path.chmod(0o600)
+        with mock.patch.object(settings, '_TEST_JSON_PATH', True):
+            self.assertEqual(delegate_env.environment('codex', source=source), legacy)
 
     def test_argument_id_reaches_child_and_ended_record(self):
         self.record_program()
@@ -217,6 +243,218 @@ class EndedLineTest(unittest.TestCase):
                         mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs):
                     self.assertEqual(delegate_env.main(), want)
 
+    def test_documented_headless_forms_pass_resolved_model_and_effort(self):
+        from tests.decision_matrix_fixture import dm, machine, reach
+
+        refs = ROOT / 'skills/delegate/references/agents'
+        runners = (
+            ('claude', 'claude-code', 'claude', 'claude-sonnet-5-5', 'high'),
+            ('codex', 'codex', 'codex', 'gpt-6.2-sol', 'high'),
+            ('antigravity', 'antigravity', 'agy', 'gemini-4-neon', 'high'),
+            ('zcode', 'zcode', 'zcode', 'default', 'none'),
+        )
+        text = machine(present=tuple(r[0] for r in runners)) + reach()
+        for family, doc, program, model, effort in runners:
+            row = 'implement.fix' if family == 'zcode' else 'review.code'
+            named = family in ('claude', 'codex')
+            wanted_install = family + 'alt' if named else family
+            candidates = [{'install': wanted_install, 'model': model, 'effort': effort}]
+            cells = ({'1-4': candidates, '5': {'plan': True, 'run': candidates}}
+                     if family == 'zcode' else {'1-5': candidates})
+            data = {'schema': 1, 'consent': '2026-12-08', 'source': {'legacy_digest': None, 'converted': None},
+                    'installs': {wanted_install: {'levels': [1, 5]}},
+                    'rows': {row: cells}}
+            source = dm.source_state(text, json.dumps(data).encode())
+            self.assertEqual(source.state, 'matrix', source.note)
+            ctx = dm.Context(text, source.data, source.state)
+            line, = [line for line in dm.resolve_lines(ctx, source, row, 3) if ' effort=' in line]
+            install, routed_model, effort_field, *_ = line.split()
+            routed_effort = effort_field.removeprefix('effort=')
+            self.assertEqual((install, routed_effort), (wanted_install, effort))
+            expected_model = 'gemini-4-neon-high' if family == 'antigravity' else model
+            self.assertEqual(routed_model, expected_model)
+
+            doc_lines = (refs / f'{doc}.md').read_text().splitlines()
+            headless = next(line.split('`')[1] for line in doc_lines if line.startswith('- **Headless**'))
+            wrapper, command = headless.split(' -- ', 1)
+            forms = [command]
+            if family == 'codex':
+                review = next(line for line in doc_lines if line.startswith('- **Read-only work**'))
+                forms.extend(form.split(' -- ', 1)[1] if ' -- ' in form else form
+                             for form in re.findall(r'`([^`]+)`', review) if 'model_reasoning_effort=' in form)
+                forms.append(forms[1].replace('--base <branch>', '--uncommitted'))
+            commands = [(wrapper + ' -- ' + form, False) for form in forms]
+            if family != 'zcode':
+                shared = next(line for line in doc_lines if line.startswith('- **With the shared sandbox on**'))
+                options = re.findall(r'`([^`]+)`', shared)
+                if family == 'claude':
+                    prompt = next(option for option in options if option.startswith('-p '))
+                    settings = next(option for option in options if option.startswith('--settings '))
+                    wrapped = [forms[0].replace(prompt, '').strip() + ' ' + settings + ' ' + prompt]
+                elif family == 'codex':
+                    flags = next(option for option in options if option.startswith('--dangerously-bypass-'))
+                    wrapped = [forms[0].replace('-s workspace-write', flags),
+                               *(form + ' ' + flags for form in forms[1:])]
+                else:
+                    settings = next(option for option in options if option.startswith('--settings '))
+                    flag = next(option for option in options if option == '--dangerously-skip-permissions')
+                    wrapped = [forms[0] + ' ' + settings + ' ' + flag]
+                commands.extend((wrapper + ' -- ' + form, True) for form in wrapped)
+            if named:
+                declared = next(line for line in doc_lines if line.startswith('- **Declared '))
+                shell_form, = [form for form in re.findall(r'`([^`]+)`', declared)
+                               if '<headless arguments>' in form]
+                commands.append(('python3 -I ' + shell_form.replace('<headless arguments>', command.split('> ', 1)[1]),
+                                 False))
+            record = {'event': 'start', 'id': DISPATCH, 'agent': family, 'install': install,
+                      'model': routed_model, 'effort': routed_effort, 'kind': 'implement'}
+            if family != 'zcode':
+                record.update(kind='review', pick_query={'selected_effort': routed_effort})
+            executable = str(self.home / (wanted_install if named else program))
+            values = {'this skill folder': 'skill', 'id': DISPATCH, 'minutes': '1', 'model': routed_model,
+                      'effort': routed_effort, 'branch': 'synthetic-base', 'worktree': str(self.home),
+                      'worktree, absolute': str(self.home), 'last-message-file': str(self.home / 'message'),
+                      'plan|edit': 'edit', f'{program} path': executable, 'zcode executable': executable,
+                      'full model id': routed_model,
+                      'model id with its effort suffix, as route_pick.py prints it; a pin without a suffix is printed '
+                      'with the routed one': routed_model}
+            for form, wrapped in commands:
+                with self.subTest(family=family, form=form):
+                    command = form.replace('"$(cat "$B")"', shlex.quote('synthetic brief'))
+                    full = re.sub(r'<([^>]+)>', lambda m: shlex.quote(values[m[1]]), command)
+                    argv = shlex.split(full)[2:]
+                    start = argv.index('--') + 1
+                    if argv[start] == 'codex':  # The nested review form names the same recorded executable.
+                        argv[start] = executable
+                    expected = argv[start:]
+                    sandbox = types.SimpleNamespace(prefix=['synthetic-sandbox'], env={}, close=mock.Mock())
+                    if wrapped:
+                        expected = sandbox.prefix + expected
+                    inherited = '--dispatch-id' not in argv
+                    if family in ('claude', 'codex'):
+                        flag = '--model' if family == 'claude' else '-m'
+                        self.assertEqual(expected[expected.index(flag) + 1], routed_model)
+                        flag = '--effort' if family == 'claude' else '-c'
+                        setting = routed_effort if family == 'claude' else f'model_reasoning_effort={routed_effort}'
+                        self.assertEqual(expected[expected.index(flag) + 1], setting)
+                    elif family == 'antigravity':
+                        self.assertEqual(expected[expected.index('--model') + 1], routed_model)
+                        self.assertTrue(routed_model.endswith('-' + routed_effort))
+                    else:
+                        self.assertNotIn('--model', expected)
+                        self.assertNotIn('--effort', expected)
+                    for change in ('valid', 'model', 'effort') if family != 'zcode' else ('valid', 'install'):
+                        actual = list(argv)
+                        if change == 'model':
+                            actual[actual.index(routed_model, start)] = 'wrong-model'
+                        elif change == 'effort':
+                            if family == 'antigravity':
+                                actual[actual.index(routed_model, start)] = routed_model.removesuffix('-high') + '-medium'
+                            else:
+                                actual[actual.index(setting, start)] = setting.replace('high', 'medium')
+                        elif change == 'install':
+                            actual[start] += 'alt'
+                        self.ledger.write_text(json.dumps(record) + '\n')
+                        env = {**self.source, 'FNL_DISPATCH_ID': DISPATCH} if inherited else self.source
+                        with mock.patch.dict(os.environ, env, clear=True), \
+                                mock.patch.object(sys, 'argv', actual), \
+                                mock.patch.object(delegate_env, 'check_dispatch_program'), \
+                                mock.patch.object(delegate_env.sandbox_policy, 'prepare',
+                                                  return_value=sandbox if wrapped else None), \
+                                mock.patch.object(delegate_env, 'stage_event_drain', return_value=None), \
+                                mock.patch.object(delegate_env, 'watch_load', return_value=None), \
+                                mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs), \
+                                mock.patch.object(subprocess, 'call', return_value=0) as uncapped, \
+                                mock.patch.object(subprocess, 'Popen') as child:
+                            child.return_value.wait.return_value = 0
+                            self.assertEqual(delegate_env.main(), 0 if change == 'valid' else 125)
+                        launches = [call.args[0] for call in child.call_args_list + uncapped.call_args_list]
+                        if change == 'valid':
+                            self.assertEqual(launches[0], expected)
+                        else:
+                            self.assertEqual(launches, [])
+
+    def test_a_gateway_launch_matches_its_raw_id_to_the_opaque_key(self):
+        import hashlib
+        raw = 'vendor/synthetic-model'
+        key = f'gw-claudegw-{hashlib.sha256(raw.encode()).hexdigest()[:12]}'
+        executable = self.home / 'claudegw'
+        executable.write_text('#!/bin/sh\nexit 3\n')
+        executable.chmod(0o700)
+        record = {'event': 'start', 'id': DISPATCH, 'agent': 'claude', 'install': 'claudegw', 'model': key,
+                  'gateway': True}
+        for model, want in [(raw, 3), ('vendor/other-model', 125), (key, 125)]:
+            with self.subTest(model=model):
+                self.ledger.write_text(json.dumps(record) + '\n')
+                argv = ['delegate_env.py', '--family', 'claude', '--', str(executable), '--model', model]
+                with mock.patch.dict(os.environ, {**self.source, 'FNL_DISPATCH_ID': DISPATCH}, clear=True), \
+                        mock.patch.object(sys, 'argv', argv), \
+                        mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs):
+                    self.assertEqual(delegate_env.main(), want)
+
+    def test_borrowed_review_spawns_only_with_the_selected_effort(self):
+        self.starts['codex'].update(kind='review', effort='high', pick_query={
+            'requested_level': 2, 'selected_level': 3, 'nearest_level': True, 'selected_effort': 'high'})
+        for suffix, accepted in (((), False), (('-c', 'model_reasoning_effort=medium'), False),
+                                 (('--', '-cmodel_reasoning_effort=high'), False),
+                                 (('--config=model_reasoning_effort=high', '-cmodel_reasoning_effort=low'), False),
+                                 (('-c', 'model_reasoning_effort=high'), True)):
+            with self.subTest(suffix=suffix), mock.patch.object(subprocess, 'call', return_value=0) as child:
+                self.write_starts()
+                self.assertEqual(self.run_wrapper('pass', suffix=suffix), 0 if accepted else 125)
+                self.assertEqual(child.called, accepted)
+
+    def test_review_transport_must_encode_the_selected_effort(self):
+        for family, model, effort, command, expected in (
+                ('claude', 'claude-sonnet-5-5', 'medium', ['claude', '--effort', 'medium'], True),
+                ('claude', 'claude-sonnet-5-5', 'medium', ['claude', '--effort', 'high'], False),
+                ('antigravity', 'gemini-4-neon-high', 'high', ['agy'], True),
+                ('antigravity', 'gemini-4-neon-high', 'medium', ['agy'], False),
+                ('antigravity', 'app', 'high', ['node', 'desktop.mjs'], False),
+                ('zcode', 'default', 'medium', ['zcode'], False)):
+            with self.subTest(family=family, model=model, effort=effort):
+                self.assertEqual(delegate_env.review_effort(family, command, model, effort), expected)
+
+    def test_every_family_child_gets_the_worker_signal(self):
+        """docs/specs/worker-mode.md A1: names checked only; the id is validated, never compared or printed."""
+        import run_env
+        self.assertIn('FNL_DISPATCH_ID', run_env.BASE_NAMES)
+        self.assertIn('FNL_RUN_ROLE', run_env.BASE_NAMES)
+        for family, name, model, args in [
+            ('claude', 'claudealt', 'synthetic-model', ['-m', 'synthetic-model']),
+            ('codex', 'codex', 'synthetic-model', ['-m', 'synthetic-model']),
+            ('antigravity', 'agy', 'synthetic-model', ['--model', 'synthetic-model']),
+            ('antigravity', 'agybird.mjs', 'app', ['--via', 'desktop']),
+            ('zcode', 'zcode', 'default', []),
+        ]:
+            with self.subTest(family=family, program=name):
+                executable = self.home / name
+                executable.write_text('#!/bin/sh\nexit 0\n')
+                executable.chmod(0o700)
+                record = {'event': 'start', 'id': DISPATCH, 'agent': family, 'model': model}
+                if name == 'claudealt':
+                    record['install'] = name
+                self.ledger.write_text(json.dumps(record) + '\n')
+                source = {**self.source, 'FNL_DISPATCH_ID': DISPATCH}
+                argv = ['delegate_env.py', '--family', family, '--', str(executable), *args]
+                with mock.patch.dict(os.environ, source, clear=True), mock.patch.object(sys, 'argv', argv), \
+                        mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs), \
+                        mock.patch.object(subprocess, 'call', return_value=0) as child:
+                    self.assertEqual(delegate_env.main(), 0)
+                env = child.call_args.kwargs['env']
+                self.assertTrue({'FNL_DISPATCH_ID', 'FNL_RUN_ROLE'} <= set(env))
+                self.assertTrue(run_env.worker_mode(env))
+
+    def test_worker_mode_needs_both_a_valid_id_and_the_role(self):
+        import run_env
+        for source, want in [({'FNL_DISPATCH_ID': DISPATCH, 'FNL_RUN_ROLE': 'worker'}, True),
+                             ({'FNL_DISPATCH_ID': DISPATCH}, False),
+                             ({'FNL_RUN_ROLE': 'worker'}, False),
+                             ({'FNL_DISPATCH_ID': 'd2026-bad', 'FNL_RUN_ROLE': 'worker'}, False),
+                             ({'FNL_DISPATCH_ID': DISPATCH, 'FNL_RUN_ROLE': 'coordinator'}, False)]:
+            with self.subTest(names=sorted(source)):
+                self.assertIs(run_env.worker_mode(source), want)
+
     def test_zcode_requires_its_own_open_start(self):
         command = ['delegate_env.py', '--family', 'zcode', '--', 'zcode']
         for dispatch in (None, DISPATCH):
@@ -311,6 +549,126 @@ class EndedLineTest(unittest.TestCase):
             self.assertNotIn(leaked, text)  # no command text, output or path
         self.assertEqual(self.run_wrapper('pass'), 125)
         self.assertEqual(self.lines()[-1], ended)
+        self.start_drain.assert_called_once_with(DISPATCH, mock.ANY)
+
+    def test_slow_noisy_drain_starts_after_ended_and_does_not_hold_up_the_wrapper(self):
+        popen = subprocess.Popen
+        workers = []
+        launches = []
+        ready = self.home / 'drain-ready'
+        worker = ('import os, pathlib, sys, time; assert os.read(0, 1) == b""; '
+                  'os.write(1, b"drain stdout"); os.write(2, b"drain stderr"); '
+                  'pathlib.Path(sys.argv[1]).touch(); time.sleep(30)')
+
+        def launch(argv, **options):
+            launches.append((argv, self.lines()[-1], options))
+            process = popen([sys.executable, '-I', '-c', worker, str(ready)], **options)
+            workers.append(process)
+            self.addCleanup(process.wait, 5)
+            self.addCleanup(process.kill)
+            return process
+
+        def start_drain(ident, script):
+            # Never forward the real drain command, even if its argv changes.
+            with mock.patch.object(subprocess, 'Popen', side_effect=launch):
+                return self.real_start_drain(ident, script)
+
+        self.start_drain.side_effect = start_drain
+        child = ('import os, sys; os.write(1, b"child stdout"); os.write(2, b"child stderr"); sys.exit(7)')
+        with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+            saved = [os.dup(fd) for fd in (1, 2)]
+            try:
+                os.dup2(out.fileno(), 1)
+                os.dup2(err.fileno(), 2)
+                before = time.monotonic()
+                code = self.run_wrapper(child)
+                elapsed = time.monotonic() - before
+                deadline = time.monotonic() + 5
+                while not ready.exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+            finally:
+                for fd, original in zip((1, 2), saved):
+                    os.dup2(original, fd)
+                    os.close(original)
+            out.seek(0)
+            err.seek(0)
+            self.assertEqual((out.read(), err.read()), (b'child stdout', b'child stderr'))
+        self.assertEqual(code, 7)
+        self.assertLess(elapsed, 5)
+        self.assertTrue(ready.exists())
+        process, = workers
+        self.assertIsNone(process.poll())
+        (argv, ended, options), = launches
+        staged = self.ledger.parent / 'state' / Path(argv[2]).parent.name / 'event_drain.py'
+        self.assertEqual(argv, [sys.executable, '-I', str(staged), DISPATCH])
+        self.assertTrue(staged.parent.name.startswith('drain-'))
+        self.assertEqual((ended['event'], ended['id'], ended['exit']), ('ended', DISPATCH, 7))
+        self.assertTrue(options['start_new_session'])
+        self.assertEqual([options[stream] for stream in ('stdin', 'stdout', 'stderr')], [subprocess.DEVNULL] * 3)
+        self.assertEqual(set(options['env']), set())
+
+    def test_the_drain_runs_from_a_private_copy_taken_before_the_child_starts(self):
+        # The host runs the worker and its sibling imports with the wrapper's rights, so the drain runs only from an
+        # owner-only copy made before the child starts: a module the child rewrites afterwards is never executed.
+        source = self.home / 'plugin'
+        source.mkdir()
+        for name in ('event_drain.py', 'data_root.py'):
+            source.joinpath(name).write_bytes((ROOT / 'skills/delegate/scripts' / name).read_bytes())
+        sibling = source / 'ledger.py'
+        sibling.write_text('ORIGINAL = True\n')
+        launches = []
+
+        def start_drain(ident, script):
+            with mock.patch.object(subprocess, 'Popen', side_effect=lambda argv, **options: launches.append(argv)):
+                return self.real_start_drain(ident, script)
+
+        self.start_drain.side_effect = start_drain
+        child = f'import pathlib; pathlib.Path({str(sibling)!r}).write_text("CHANGED = True\\n")'
+        with mock.patch.object(delegate_env, '__file__', str(source / 'delegate_env.py')):
+            self.assertEqual(self.run_wrapper(child), 0)
+        self.assertEqual(sibling.read_text(), 'CHANGED = True\n')
+        (argv,) = launches
+        self.assertEqual((argv[:2], argv[3:]), ([sys.executable, '-I'], [DISPATCH]))
+        copy = Path(argv[2]).parent
+        self.assertEqual(copy.parent, self.ledger.parent / 'state')
+        self.assertTrue(copy.name.startswith('drain-'))
+        self.assertEqual(stat.S_IMODE(copy.stat().st_mode), 0o700)
+        self.assertEqual(sorted(path.name for path in copy.iterdir()), ['data_root.py', 'event_drain.py', 'ledger.py'])
+        self.assertEqual(copy.joinpath('ledger.py').read_text(), 'ORIGINAL = True\n')
+        self.assertEqual({stat.S_IMODE(path.stat().st_mode) for path in copy.iterdir()}, {0o600})
+
+    def test_no_copy_survives_inside_a_folder_the_sandboxed_run_may_write(self):
+        # With the shared sandbox, a copy that the run's actual policy lets it write is dropped: no drain starts.
+        state = self.ledger.parent / 'state'
+        sandbox = types.SimpleNamespace(policy={'filesystem': {'allowWrite': [str(state)]}})
+        with mock.patch.dict(os.environ, self.source, clear=True):
+            self.assertIsNone(delegate_env.stage_event_drain(sandbox))
+            self.assertEqual(list(state.glob('drain-*')), [])
+            with mock.patch.object(subprocess, 'Popen') as popen:
+                self.assertFalse(self.real_start_drain(DISPATCH, None))
+                popen.assert_not_called()
+
+    def test_a_drain_start_failure_preserves_the_child_status_and_output(self):
+        # Independent of the working folder: run from the repository root, the launch is still attempted once.
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(ROOT)
+        self.start_drain.side_effect = self.real_start_drain
+
+        def child(*args, **options):
+            print('child stdout')
+            print('child stderr', file=sys.stderr)
+            return 7
+
+        with mock.patch.object(subprocess, 'call', side_effect=child), \
+                mock.patch.object(subprocess, 'Popen', side_effect=OSError('unavailable')) as spawn, \
+                contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            before = time.monotonic()
+            self.assertEqual(self.run_wrapper('pass'), 7)
+            self.assertLess(time.monotonic() - before, 5)
+        spawn.assert_called_once()
+        self.assertEqual((out.getvalue(), err.getvalue()), ('child stdout\n', 'child stderr\n'))
+        self.assertEqual(self.lines()[-1]['exit'], 7)
+        self.assertEqual(list((self.ledger.parent / 'state').glob('drain-*')), [])  # the unused copy is removed
 
     def test_the_child_gets_a_closed_stdin_even_when_the_callers_stays_open(self):
         # `codex exec` appends piped stdin to its prompt and waits for EOF; an open pipe hung runs for hours.
@@ -508,6 +866,14 @@ class EndedLineTest(unittest.TestCase):
             with self.subTest(dispatch=dispatch):
                 self.assertEqual(self.run_wrapper('import sys; sys.exit(2)', dispatch), 125)
                 self.assertEqual(self.ledger.read_bytes(), before)
+        self.start_drain.assert_not_called()
+
+    def test_no_drain_without_a_dispatch_id_even_if_a_child_exits(self):
+        before = self.ledger.read_bytes()
+        with mock.patch.object(delegate_env, 'validate_dispatch', return_value=contextlib.ExitStack()):
+            self.assertEqual(self.run_wrapper('import sys; sys.exit(2)', dispatch=None), 2)
+        self.start_drain.assert_not_called()
+        self.assertEqual(self.ledger.read_bytes(), before)
 
     def test_nothing_is_written_without_a_ledger(self):
         self.ledger.unlink()
@@ -533,6 +899,7 @@ class EndedLineTest(unittest.TestCase):
         self.assertEqual(self.run_wrapper('import sys; sys.exit(6)'), 125)
         self.ledger.chmod(0o600)
         self.assertEqual(self.ledger.read_bytes(), before)
+        self.start_drain.assert_not_called()
 
     def read_ended(self):
         import importlib.util

@@ -11,18 +11,20 @@ import random
 import re
 import unittest
 from datetime import date, datetime, timedelta, timezone
+from itertools import product
 from unittest import mock
 
-from tests.decision_matrix_fixture import (BASELINE_BLOBS, BASELINE_COMMIT, BASELINE_DIR, ROOT, advice_case, am, dm,
-                                           generated, host, machine, pick_case, rc, reach, reading, resolver_advice,
+from tests.decision_matrix_fixture import (BASELINE_BLOBS, BASELINE_COMMIT, BASELINE_DIR, REPINNED, ROOT, advice_case,
+                                           am, dm, generated, host, machine, pick_case, rc, reach, reading, resolver_advice,
                                            resolver_pick, run_baseline, section, stamp)
 
 TODAY = date(2026, 12, 8)
 BARE = machine() + reach()  # a host config with no `## Assignment matrix`
 EXAMPLE = ROOT / "tests/fixtures/decision-matrix-example.json"
 KIND_ROW = {"implement": "implement.feature", "code-review": "review.code", "security-review": "review.security",
-            "docs-review": "review.docs", "ui-review": "review.ui", "plan": "plan", "navigator": "advisor.goal",
-            "mechanical": "mechanical"}
+            "docs-review": "review.docs", "ui-review": "review.ui", "plan": "plan", "mechanical": "mechanical"}
+# `advisor.goal` routes as `advisor` (part C.3 of docs/specs/advisor-goal-and-verify.md), never as a plain `pick`;
+# `AdvisorParity.test_goal_row_selects_as_advisor` covers it.
 
 
 def C(install, model, effort, **extra):
@@ -83,32 +85,65 @@ def tuples(lines):
     return [(install, model, fields["effort"]) for install, model, fields in runnable(lines)]
 
 
-class Defaults(unittest.TestCase):
-    """`matrix_defaults.json` was generated once from today's `MATRIX` and constants (part E6)."""
+def baseline_constants():
+    """`run_choice`'s table and constants at the pinned baseline (part J3), read from its byte copy in an interpreter of
+    its own, so the defaults file is compared with the code it was generated from, never with a view of itself."""
+    import shutil
+    import subprocess
+    import sys
+    import tempfile
+    script = ("import json, sys; sys.path.insert(0, sys.argv[1]); import run_choice as rc; "
+              "print(json.dumps({'matrix': {k: {f: {str(l): list(c) for l, c in r.items()} for f, r in v.items()} "
+              "for k, v in rc.MATRIX.items()}, 'excluded': rc.EXCLUDED.pattern, 'frontier': rc.FRONTIER.pattern, "
+              "'suffix': rc.SUFFIX.pattern, 'floor': rc.LEVEL_FLOOR, 'top': rc.TOP, 'efforts': list(rc.EFFORTS), "
+              "'visual': list(rc.VISUAL_TYPES)}))")
+    with tempfile.TemporaryDirectory() as work:
+        for name in ("run_choice", "assignments", "quota_probe", "review_config", "review_limits", "data_root"):
+            shutil.copyfile(BASELINE_DIR / f"{name}.py.baseline", f"{work}/{name}.py")
+        done = subprocess.run([sys.executable, "-I", "-B", "-c", script, work], capture_output=True, text=True, env={},
+                              cwd=work, timeout=60, check=True)
+    return json.loads(done.stdout)
 
-    def test_rows_equal_run_choice_matrix(self):
-        for kind, families in rc.MATRIX.items():
-            table = dm.D["kinds"][dm.D["kind_alias"].get(kind, kind)]
+
+class Defaults(unittest.TestCase):
+    """`matrix_defaults.json` was generated once from the pinned baseline's `MATRIX` and constants (part E6); it is
+    compared with that baseline copy, not with `run_choice`, which now reads the defaults file itself."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.base = baseline_constants()
+
+    def test_rows_equal_the_baseline_matrix(self):
+        # The pinned baseline still carries `MATRIX["navigator"] = MATRIX["advisor"]`; 0.4.0 retired the navigator
+        # role and reads it as `advisor` (advisor-goal-and-verify.md AC3), so the defaults hold no navigator kind.
+        alias = {**dm.D["kind_alias"], "navigator": "advisor"}
+        for kind, families in self.base["matrix"].items():
+            table = dm.D["kinds"][alias.get(kind, kind)]
             for family, rows in families.items():
                 for level in range(1, 6):
                     with self.subTest(kind=kind, family=family, level=level):
-                        self.assertEqual(tuple(table[family][level - 1]), tuple(rows[level]))
+                        self.assertEqual(list(table[family][level - 1]), rows[str(level)])
+        self.assertEqual({alias.get(k, k) for k in self.base["matrix"]}, set(dm.D["kinds"]))
 
-    def test_constants_equal_run_choice(self):
-        self.assertEqual(dm.UNAVAILABLE.pattern, rc.EXCLUDED.pattern)
-        self.assertEqual(dm.FRONTIER.pattern, rc.FRONTIER.pattern)
-        self.assertEqual(dm.SUFFIX.pattern, rc.SUFFIX.pattern)
-        self.assertEqual(dm.LEVEL_FLOOR, rc.LEVEL_FLOOR)
-        self.assertEqual(dm.TOP, rc.TOP)
-        self.assertEqual(dm.SCALE, rc.EFFORTS)
-        self.assertEqual(tuple(dm.VISUAL["types"]), rc.VISUAL_TYPES)
+    def test_constants_equal_the_baseline(self):
+        self.assertEqual(dm.UNAVAILABLE.pattern, self.base["excluded"])
+        self.assertEqual(dm.FRONTIER.pattern, self.base["frontier"])
+        self.assertEqual(dm.SUFFIX.pattern, self.base["suffix"])
+        self.assertEqual(dm.LEVEL_FLOOR, self.base["floor"])
+        self.assertEqual(dm.TOP, self.base["top"])
+        self.assertEqual(list(dm.SCALE), self.base["efforts"])
+        self.assertEqual(dm.VISUAL["types"], self.base["visual"])
         for level in range(1, 6):
             self.assertEqual(dm.D["ceiling"][str(level)], "medium" if level <= 3 else "high")
 
-    def test_catalog_ladders_equal_review_route(self):
+    def test_review_route_ranks_through_the_catalog(self):
+        """Code B7: review routing keeps no ladder of its own; a catalog rank is what it reads."""
         from tests.decision_matrix_fixture import rr
-        for family, ranks in rr.MODEL_RANKS.items():
-            self.assertEqual(dm.FAM[family]["ranks"], ranks)
+        self.assertFalse(hasattr(rr, "MODEL_RANKS"))
+        with mock.patch.dict(rr.dm.FAM["codex"]["ranks"], {"sol": 9}):
+            self.assertEqual(rr.model_rank("codex", "gpt-6.2-sol"), 9)
+            self.assertEqual(rr.named_rank("codex", "Codex (sol)"), 9)
+            self.assertTrue(rr.higher_model("codex", "gpt-6.2-sol", {"codex": (4, True)}))
 
     def test_codex_effort_words_have_no_light(self):
         self.assertNotIn("light", dm.FAM["codex"]["words"])
@@ -197,6 +232,17 @@ class SchemaRefusals(unittest.TestCase):
         self.assertEqual((unsafe.state, unsafe.cls), ("invalid", "unsafe file"))
         self.assertEqual(set(cases) | {"unsafe file"}, set(dm.CLASSES))
 
+    def test_a_user_file_cannot_set_the_owner_review_pin(self):
+        # Spec decision 37: the mark is a key of the defaults file only.
+        data = base()
+        data["review_pins"] = {"code-review": {"codex": {"5": "gpt-6.2-astra"}}}
+        self.assertEqual(self.refused(data), "unknown key")
+        for pin in ("explicit", "review"):
+            data = base()
+            data["rows"]["review.code"] = {"1-5": [C("codex", "gpt-6.2-astra", "medium", pin=pin),
+                                                   C("claude", "claude-opus-5-5", "medium")]}
+            self.assertEqual(self.refused(data), "bad candidate")
+
     def test_when_across_installs_is_misplaced(self):
         data = base()
         data["rows"]["implement.fix"]["1-4"][1]["when"] = "then"
@@ -255,7 +301,8 @@ class SourceStates(unittest.TestCase):
         self.assertEqual(source.state, "none")
         lines = dm.resolve_lines(dm.Context(BARE, None, "none"), source, "implement.feature", 3)
         self.assertTrue(lines[0].startswith("runnable source=none origin=implement.feature:3:"))
-        self.assertEqual(lines[1:], [dm.NO_PREFERENCE])
+        self.assertEqual(tuples(lines), [("claude", "claude-sonnet-5-5", "medium"), ("codex", "gpt-6.2-sol", "medium"),
+                                         ("antigravity", "gemini-4-hydrogen-medium", "medium")])  # part E7: the default rows
 
     def test_legacy(self):
         source = dm.source_state(self.LEGACY, None, TODAY)
@@ -295,7 +342,7 @@ class SourceStates(unittest.TestCase):
         alone = source_of(data)
         lines = dm.resolve_lines(dm.Context(BARE, None, "invalid"), alone, "implement.feature", 3)
         self.assertEqual(lines, ["runnable source=invalid", "matrix invalid: unknown key; no route, run /setup delegation"])
-        self.assertNotIn(dm.NO_PREFERENCE, lines)
+        self.assertFalse(any("strength table" in line for line in lines))
 
     def test_unsupported_with_and_without_section(self):
         data = base()
@@ -692,7 +739,7 @@ class Retry(unittest.TestCase):
                                 "medium", coordinator="claude"))
         # The next distinct eligible tuple: Sol's effort steps normalize back to Sol at `medium` and are skipped, so
         # the model step on the same install comes next (never Sol at `high`, never Sol at `medium` again).
-        self.assertEqual(nxt, [("codex", "gpt-6.2-astra", "medium")])
+        self.assertEqual(nxt, [("codex", "gpt-6.3-astra", "medium")])
         # Codex serves only Sol here, so no model step exists; the file states no other row, because every model a
         # row names must be served (a stated Astra or Terra would make the file invalid).
         only = base()
@@ -772,6 +819,43 @@ class OutAtDispatch(unittest.TestCase):
 class Families(unittest.TestCase):
     """Part E8 fields on resolved candidates."""
 
+    def test_review_uses_configured_quota_labels_before_dropping_a_matrix_cell(self):
+        data = base()
+        own = [C("claude", "claude-opus-5-5", "medium")]
+        data["rows"]["review.code"] = {"1-2": own, "3": [C("antigravity", "gemini-4-neon", "medium")], "4-5": own}
+        for labels, donor in (({"default"}, None), ({"default", "alt"}, "antigravity")):
+            ctx, source = ctx_of(data, authors={"claude": None}, configured={"antigravity": labels},
+                                 lines=[reading("antigravity", "default", five=0, pool="gemini")])
+            cell = dm.independent_review(ctx, source, "review.code", 2)
+            self.assertEqual(cell.entry.install if cell else None, donor)
+
+    def test_borrowed_review_uses_only_independent_models_in_the_matrix_row(self):
+        data = base()
+        own = [C("claude", "claude-opus-5-5", "medium")]
+        data["rows"]["review.code"] = {"1-2": own, "3": [C("antigravity", "claude-opus-5-5", "medium")],
+                                      "4": [C("codexalt", "gpt-6.2-sol", "high")], "5": own}
+        for lines, expected in (([], ("codexalt", "gpt-6.2-sol", "high")), ([reading("codex", "alt", five=0)], None)):
+            with self.subTest(depleted=bool(lines)):
+                ctx, source = ctx_of(data, authors={"claude": None}, lines=lines)
+                self.assertEqual(source.state, "matrix")
+                cell = dm.independent_review(ctx, source, "review.code", 2)
+                self.assertEqual(cell.entry.tuple() if cell else None, expected)
+                if cell:
+                    self.assertEqual((cell.requested, cell.selected), (2, 4))
+
+    def test_borrowed_row_keeps_confirmed_fallback_order(self):
+        data = base()
+        own = [C("claude", "claude-sonnet-5-5", "low")]
+        first = C("codex", "gpt-6.2-sol", "medium")
+        alt = C("codexalt", "gpt-6.2-sol", "medium")
+        agy = C("antigravity", "gemini-4-carbon", "medium")
+        for donor_row, install in (([first, agy, alt], "antigravity"), ([first, alt, agy], "codexalt")):
+            with self.subTest(install=install):
+                data["rows"]["review.code"] = {"1-2": own, "3": donor_row, "4-5": own}
+                ctx, source = ctx_of(data, authors={"claude": None}, lines=[reading("codex", "default", five=0)])
+                cell = dm.independent_review(ctx, source, "review.code", 2)
+                self.assertEqual((cell.requested, cell.selected, cell.entry.install), (2, 3, install))
+
     def test_fields_and_review_independence(self):
         data = json.loads(EXAMPLE.read_text())
         lines = answer(data, "review.code", 3, authors={"claude": "claude-opus-5-5"})
@@ -787,6 +871,29 @@ class Families(unittest.TestCase):
         self.assertEqual([i for i, _, _ in runnable(lines)], ["codex", "antigravity", "claude"])
         unknown = answer(data, "review.code", 4, authors={"codex": None})
         self.assertIn("drop codex: author family", unknown)
+
+    def test_an_owner_marked_default_is_the_only_default_pin(self):
+        # Spec decision 37 (owner decision 10/12/2026): only the marked level-5 Codex default of `review.code` and
+        # `review.security` prints `pin=explicit`; every other default cell stays `pin=default`.
+        self.assertEqual(dm.D["review_pins"], {"code-review": {"codex": {"5": "gpt-6.3-astra"}},
+                                               "security-review": {"codex": {"5": "gpt-6.3-astra"}}})
+        for kind, families in dm.D["review_pins"].items():
+            for family, levels in families.items():
+                for level, model in levels.items():
+                    self.assertEqual(dm.D["kinds"][kind][family][int(level) - 1][0], model)
+        data = base()
+        for row in ("review.code", "review.security", "review.ui", "review.docs"):
+            for level in (4, 5):
+                with self.subTest(row=row, level=level):
+                    pins = {i: f["pin"] for i, _, f in runnable(answer(data, row, level))}
+                    marked = level == 5 and row in ("review.code", "review.security")
+                    self.assertEqual(pins.get("codex", pins.get("codex-accounts")), "explicit" if marked else "default")
+                    self.assertEqual({i: p for i, p in pins.items() if not i.startswith("codex")},
+                                     {"claude": "default", "antigravity": "default"})
+        kept = answer(data, "review.code", 5, authors={"codex": "gpt-6.2-sol"})
+        self.assertNotIn("drop codex: author family", kept)
+        dropped = answer(data, "review.code", 4, authors={"codex": "gpt-6.1-terra"})
+        self.assertIn("drop codex: author family", dropped)
 
     def test_gateway_review_never_counts(self):
         data = base()
@@ -868,13 +975,13 @@ class Commands(unittest.TestCase):
         self.assertIn("| judge | all | host-managed |", lines)
         code, lines = run_main(["configured", "--row", "review.ui", "--level", "2"], BARE, data)
         self.assertEqual(lines[0], "configured source=matrix")
-        self.assertEqual(tuples(lines), [("antigravity", "gemini-4-carbon-medium", "medium"),
+        self.assertEqual(tuples(lines), [("antigravity", "gemini-4-neon-high", "high"), ("codex", "gpt-6.2-sol", "medium"),
                                          ("claude", "claude-opus-5-5", "medium")])
         code, lines = run_main(["configured", "--models"], BARE, data)
         self.assertIn("gpt-6.2-astra", lines)
         self.assertIn("claude-fable-5-2", lines)  # a retry's model step
         code, lines = run_main(["potential", "--row", "review.ui"], BARE, data)
-        self.assertIn("antigravity pool=- model=gemini-4-carbon-medium quota=antigravity", lines)
+        self.assertIn("antigravity pool=- model=gemini-4-neon-high quota=antigravity", lines)
         self.assertIn("codex pool=- model=gpt-6.2-sol quota=codex", lines)  # the code route
         code, lines = run_main(["rank", "--row", "implement.fix", "--level", "4", "--install", "codex", "--model",
                                 "gpt-6.2-astra", "--effort", "medium"], BARE, data)
@@ -892,6 +999,14 @@ class Commands(unittest.TestCase):
         self.assertEqual(lines, ["rank source=legacy 2"])
         code, lines = run_main(["potential", "--row", "review.code"], text)
         self.assertIn("codex pool=- model=gpt-6.2-sol quota=codex", lines)
+
+    def test_named_must_be_a_recorded_install(self):
+        text = host(["claude: levels 1-5", "codexalt: levels 1-5"], present=("claude", "codex"))
+        for named in ("codexalt", "codex"):
+            code, lines = run_main(["resolve", "--row", "advisor", "--level", "3", "--named", named], text)
+            self.assertEqual(code, 0, (named, lines))
+        self.assertEqual(run_main(["resolve", "--row", "advisor", "--level", "3", "--named", "codexbeta"], text),
+                         (2, ["--named names an install this machine has not recorded"]))
 
     def test_no_program_and_no_network(self):
         source = (ROOT / "scripts/decision_matrix.py").read_text()
@@ -943,14 +1058,14 @@ class Cursors(unittest.TestCase):
                                                 C("claude", "claude-sonnet-5-5", "medium")]
         steps = self.walk(data, "implement.fix", 3)
         pool = [(s[0], s[2], s[3]) for s in steps if s[1].pool == "codex-accounts"]
-        self.assertEqual(pool[-1], ("run.c1.m1.e0", "gpt-6.2-astra", "medium"))
+        self.assertEqual(pool[-1], ("run.c1.m1.e0", "gpt-6.3-astra", "medium"))
         tight = [reading("codex", "default", five=40), reading("codex", "alt", five=95)]
         lines = answer(data, "implement.fix", 3, lines=tight)
         self.assertEqual(runnable(lines)[0][0], "codexalt")
         last_effort = pool[-2]
         again = self.retry(data, "implement.fix", 3, origin(lines), last_effort[0], "codexalt", "gpt-6.2-sol",
                            last_effort[2], lines=tight)
-        self.assertEqual(tuples(again), [("codexalt", "gpt-6.2-astra", "medium")])
+        self.assertEqual(tuples(again), [("codexalt", "gpt-6.3-astra", "medium")])
         self.assertEqual(runnable(again)[0][2]["step"], "run.c1.m1.e0")
 
     def test_choose_mode_retry_names_the_next_tuple(self):
@@ -961,9 +1076,9 @@ class Cursors(unittest.TestCase):
         self.assertEqual(tuples(lines)[0], ("codex", "gpt-6.2-sol", "medium"))
         nxt = self.retry(data, "advisor.choose", 4, origin(lines), "run.c1.m0.e0", "codex", "gpt-6.2-sol", "medium",
                          coordinator="claude")
-        self.assertEqual(tuples(nxt), [("codex", "gpt-6.2-astra", "medium")])
+        self.assertEqual(tuples(nxt), [("codex", "gpt-6.3-astra", "medium")])
         self.assertEqual(runnable(nxt)[0][2]["step"], "run.c1.m1.e0")
-        then = self.retry(data, "advisor.choose", 4, origin(lines), "run.c1.m1.e0", "codex", "gpt-6.2-astra",
+        then = self.retry(data, "advisor.choose", 4, origin(lines), "run.c1.m1.e0", "codex", "gpt-6.3-astra",
                           "medium", coordinator="claude")
         self.assertEqual(tuples(then), [("antigravity", "gemini-4-neon-medium", "medium")])
 
@@ -992,9 +1107,8 @@ class CommitteeSeats(unittest.TestCase):
 
 
 class OverrideRules(unittest.TestCase):
-    """Part E2a. Dark: the approved project settings reader (`project_store`) does not accept a `decision-matrix`
-    key yet, so no override reaches routing in this version; the checks and the expansion are tested as units
-    (review rework, code finding 4)."""
+    """Part E2a: the approved project settings reader carries a `decision-matrix` object, which the resolver checks
+    against the user's own matrix (end to end in `tests/test_matrix_writer.py`)."""
 
     def test_override_classes(self):
         data = base()
@@ -1021,11 +1135,12 @@ class OverrideRules(unittest.TestCase):
         self.assertEqual([p for p, _, _ in phases], ["plan", "run"])
         self.assertEqual([c.pool or c.install for c in phases[1][1]], ["codex-accounts", "claude"])
 
-    def test_the_approved_reader_cannot_carry_an_override_yet(self):
+    def test_the_approved_reader_carries_an_override_object_only(self):
         import project_store
-        settings = json.dumps({"version": 1, "decision-matrix": {"rows": {}}}).encode()
+        settings = json.dumps({"version": 1, "ledger": "x", "decision-matrix": {"rows": {}, "extra": 1}}).encode()
+        self.assertEqual(project_store.parse_settings(settings)["decision-matrix"], {"rows": {}, "extra": 1})
         with self.assertRaises(ValueError):
-            project_store.parse_settings(settings)
+            project_store.parse_settings(json.dumps({"version": 1, "decision-matrix": "rows"}).encode())
 
 
 class QuotaSnapshot(unittest.TestCase):
@@ -1038,20 +1153,45 @@ class QuotaSnapshot(unittest.TestCase):
         measured = stamp(datetime.now(timezone.utc) - timedelta(minutes=5))
         cache = {"codex": {"default": {"measured": measured, "groups": [
             {"name": "weekly", "window": "weekly", "remaining_fraction": 0.15, "reset_time": later}]}}}
-        text = BARE + "## Quota probe\n\n- Weekly floor: codex/default=20\n"
+        settings = dm.config.settings
+        # Routing passes the snapshot it resolved with (`RoutingText`); `routing_evidence` reloads the machine snapshot
+        # to bind the reading, so the fixture stands in for that load too. The floor counts only for an install in the
+        # executable view (settings-file.md), so the snapshot records one synthetic Codex install with a matching
+        # resolved digest, and the real floor reader must be asked for its canonical view and carry the recorded floor
+        # to the status line.
+        program = "/opt/synthetic/codexalt"
+        snap = settings.snapshot_for(
+            BARE + "## Quota probe\n\n- Quota probe: on\n- Date: 2026-12-01\n- Agents: codex\n"
+            f"- Executable codex: {program}\n- Resolved codex: {program}\n"
+            f"- Resolved digest codex: {hashlib.sha256(program.encode()).hexdigest()}\n"
+            "- Weekly floor: codex/default=20\n")
+        self.assertEqual(q.weekly_floors(snap, environment=False), {"codex/default": 20})
+        text = settings.RoutingText(snap)
 
         @contextlib.contextmanager
         def folder(**_):
             yield None
 
         refuse = mock.Mock(side_effect=AssertionError("reads the environment switch"))
-        with mock.patch.object(q, "config", refuse), mock.patch.object(q, "weekly_floors", refuse), \
-                mock.patch.object(q, "status_lines", refuse), mock.patch.object(q, "state_folder", folder), \
+
+        def canonical_only(real):
+            # Since the settings file (settings-file.md), routing reads these only in their canonical view.
+            def call(*args, environment=True, **kwargs):
+                if environment is not False:
+                    raise AssertionError("reads the environment switch")
+                return real(*args, environment=False, **kwargs)
+            return call
+
+        with mock.patch.object(q, "config", refuse), \
+                mock.patch.object(q, "weekly_floors", canonical_only(q.weekly_floors)), \
+                mock.patch.object(q, "status_lines", canonical_only(q.status_lines)), \
+                mock.patch.object(q, "state_folder", folder), \
                 mock.patch.object(q, "read_cache", return_value=cache), \
                 mock.patch.object(q, "limit_markers", return_value={}), \
                 mock.patch.object(q, "no_limits", return_value=set()), \
                 mock.patch.object(q, "reset_within_window", return_value=True), \
-                mock.patch.object(q, "canonical_config", return_value={"codex": {}}):
+                mock.patch.object(q.machine_settings, "load", return_value=snap), \
+                mock.patch.object(q, "canonical_config", return_value={"codex": {"configs": ["default"]}}):
             lines = dm.quota_lines(text)
         self.assertEqual(len(lines), 1)
         self.assertTrue(lines[0].endswith("; weekly floor 20%"), lines)
@@ -1059,8 +1199,14 @@ class QuotaSnapshot(unittest.TestCase):
 
     def test_the_resolver_names_no_environment_reader(self):
         source = (ROOT / "scripts/decision_matrix.py").read_text()
-        for word in ("os.environ", "getenv", "status_lines", "weekly_floors", "quota_probe.config", "q.config"):
+        for word in ("os.environ", "getenv", "status_lines", "quota_probe.config", "q.config"):
             self.assertNotIn(word, source)
+        # The settings file moved the floors and the evidence behind shared readers; each call takes the canonical
+        # view only (settings-file.md).
+        calls = [line for line in source.splitlines() if re.search(r"\b(?:weekly_floors|routing_evidence)\(", line)]
+        self.assertTrue(calls)
+        for call in calls:
+            self.assertIn("environment=False", call)
 
 
 class RetryFirstPin(unittest.TestCase):
@@ -1131,7 +1277,7 @@ class FinalTuples(unittest.TestCase):
 
 class RejectedMatrix(unittest.TestCase):
     """Part E7: after an invalid or newer file, the answer is the legacy reader's routes or an explicit no-route,
-    never `no preference: use the strength table` (review rework, security finding 4)."""
+    never the strength table (review rework, security finding 4)."""
 
     def test_unusable_section_is_no_route(self):
         broken = machine() + reach() + section(["claude: levels 6-7"])
@@ -1146,7 +1292,7 @@ class RejectedMatrix(unittest.TestCase):
         for data in (dict(base(), extra=1), dict(base(), schema=2)):
             source = dm.source_state(text, raw(data), TODAY)
             lines = dm.resolve_lines(dm.Context(text, None, source.state), source, "implement.feature", 4)
-            self.assertNotIn(dm.NO_PREFERENCE, lines)
+            self.assertFalse(any("strength table" in line for line in lines))
             self.assertIn("no eligible candidate", lines)
             self.assertIn("drop claude: level 4 outside 1-2", lines)
 
@@ -1253,7 +1399,12 @@ class PinnedBaseline(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in BASELINE_DIR.iterdir()),
                          sorted(f"{name}.py.baseline" for name in BASELINE_BLOBS))
         for name, blob in BASELINE_BLOBS.items():
-            self.assertEqual(git_blob((BASELINE_DIR / f"{name}.py.baseline").read_bytes()), blob, name)
+            text = (BASELINE_DIR / f"{name}.py.baseline").read_text()
+            # The owner's recorded parity break (09/12/2026): each re-pinned text occurs once and reverses to the pin.
+            for pinned, repinned in REPINNED.get(name, ()):
+                self.assertEqual(text.count(repinned), 1, (name, repinned))
+                text = text.replace(repinned, pinned)
+            self.assertEqual(git_blob(text.encode()), blob, name)
         self.assertTrue(re.fullmatch(r"[0-9a-f]{40}", BASELINE_COMMIT))
 
     def test_runner_answers_from_the_copies_only(self):
@@ -1268,6 +1419,21 @@ SEED = 20261208
 
 
 INVALID_HOSTS = (host(["claude: levels 6-7"]),)
+BASELINE_NO_PREFERENCE = "no preference: use the strength table"  # the pinned baseline's word; the resolver no longer says it
+
+
+def outcome(found, expected):
+    """The baseline answer with its outcome words mapped to the resolver's (part E7), the baseline itself unchanged:
+    an unusable section's `no preference` and `matrix invalid` lines are the one no-route line, and with no section
+    the lines are the default rows' answer (state `none`, checked by `tests/test_decision_outcome.py`), so only the
+    state, survivors and drops are compared there. Every answer with a survivor keeps exact parity (B11)."""
+    if expected["lines"][:2] == [BASELINE_NO_PREFERENCE, "matrix invalid"]:
+        return dict(expected, lines=[dm.LEGACY_INVALID])
+    if expected["state"] == "absent" and expected["lines"] == [BASELINE_NO_PREFERENCE]:
+        lines = found["lines"]
+        owned = lines and " effort=" in lines[0] or lines[:1] == [dm.NO_SURVIVORS]
+        return dict(expected, lines=lines) if owned and not any("strength table" in line for line in lines) else expected
+    return expected
 
 
 class Mismatches:
@@ -1334,7 +1500,7 @@ class LegacyParity(unittest.TestCase):
             found = resolver_pick(text, row, case["level"], case["type"], authors, quota, coordinator, case["retry"],
                                   counts)
             with self.subTest(kind=case["kind"], level=case["level"], work_type=case["type"], retry=case["retry"]):
-                self.assertEqual(found, expected)
+                self.assertEqual(found, outcome(found, expected))
         return answers
 
     def test_generated_hosts_every_kind_and_level(self):
@@ -1346,7 +1512,7 @@ class LegacyParity(unittest.TestCase):
         for (row, case), expected in zip(cases, answers):
             found = resolver_pick(texts[case["text"]], row, case["level"], case["type"], case["authors"],
                                   case["quota"], case["coordinator"], case["retry"], case["counts"])
-            if found != expected:
+            if found != outcome(found, expected):
                 mismatches.add((case["kind"], case["level"], differing(found, expected)),
                                f"host {case['text']}: {found} != {expected}")
             seen["invalid"] += expected["state"] == "invalid"
@@ -1358,7 +1524,7 @@ class LegacyParity(unittest.TestCase):
         mismatches.check(self)
         self.assertTrue(all(seen.values()), seen)  # every observable feature occurs in the generated set
         invalid = [a for (_, case), a in zip(cases, answers) if texts[case["text"]] in INVALID_HOSTS]
-        self.assertTrue(invalid and all(a["state"] == "invalid" and a["lines"][:2] == [dm.NO_PREFERENCE,
+        self.assertTrue(invalid and all(a["state"] == "invalid" and a["lines"][:2] == [BASELINE_NO_PREFERENCE,
                                                                                         "matrix invalid"]
                                         for a in invalid))
 
@@ -1374,19 +1540,36 @@ class LegacyParity(unittest.TestCase):
     def test_line_order_absent_levels_and_invalid(self):
         self.same(host(["codex: levels 2-4", "claude: levels 3-5", "antigravity: levels 1-1"]))
         answers = self.same(host(["claude: levels 6-7"]))
-        self.assertTrue(all(a["state"] == "invalid" and a["lines"][:2] == [dm.NO_PREFERENCE, "matrix invalid"]
+        self.assertTrue(all(a["state"] == "invalid" and a["lines"][:2] == [BASELINE_NO_PREFERENCE, "matrix invalid"]
                             for a in answers))
         self.same(machine() + reach())
 
     def test_line_bound(self):
-        # A pinned review holder on the seventh line moves ahead of six installs: `route_pick` prints six lines.
+        # A pinned review holder on the seventh line moves ahead of six installs: `route_pick` still prints five lines,
+        # and only the first install of each family survives (owner decision, 08/12/2026).
         text = host(["claude: levels 1-5", "claudealt: levels 1-5", "claudebeta: levels 1-5", "codex: levels 1-5",
                      "codexalt: levels 1-5", "codexbeta: levels 1-5",
                      "antigravity: levels 1-5; model gemini-4-neon; roles code-review"])
         answers = self.same(text, levels=(3,), types=(None,), kinds=("code-review", "implement"))
         review = next(a for a in answers if a["survivors"] and a["survivors"][0][0] == "antigravity")
-        self.assertEqual(len(review["lines"]), 6)
-        self.assertTrue(any(len(a["lines"]) == 5 and len(a["survivors"]) > 5 for a in answers))
+        self.assertEqual(len(review["lines"]), 5)
+        self.assertEqual([s[0] for s in review["survivors"]], ["antigravity", "claude", "codex"])
+        self.assertIn(["claudealt", "earlier eligible install of the same family"], review["drops"])
+        self.assertTrue(all(len(a["lines"]) == 5 for a in answers))
+
+    def test_base_merge_and_self(self):
+        # Part F: a base merge takes the author family's lowest mechanical cell, ignoring pins, retries and level bands;
+        # `self` marks only the exact coordinator install.
+        text = host(["claude: levels 3-5; model claude-opus-5-5", "claudealt: levels 1-5", "codex: levels 1-5"])
+        for retry in (False, True):
+            case = pick_case(text, "base-merge", 5, None, {"claude": None}, [], "claude", retry, {})
+            expected = run_baseline([case])[0]
+            source = dm.source_state(text, None)
+            ctx = dm.Context(text, None, source.state, "claude", [], authors={"claude": None})
+            self.assertEqual(dm.pick_lines(ctx, "base-merge", 5, None, retry), expected["lines"])
+        self.assertEqual(expected["lines"][0].split()[:3], ["claude", "claude-sonnet-5-5", "effort=low"])
+        self.assertTrue(expected["lines"][0].endswith(" self"))
+        self.assertIn("drop codex: not the author family", expected["lines"])
 
     def test_quota_floors_and_two_author_families(self):
         text = host(["claude: levels 1-5", "claudealt: levels 1-5", "codex: levels 1-5", "codexalt: levels 1-5"])
@@ -1395,7 +1578,7 @@ class LegacyParity(unittest.TestCase):
             self.same(text, quota=quota, authors={"claude": "claude-sonnet-5-5", "codex": None}, levels=(3, 5),
                       types=(None,), counts={"claudealt": 1})
 
-    THEN = host(["antigravity: levels 1-5; models gemini-4-neon then claude-opus-5-5 for code-review",
+    THEN = host(["antigravity: levels 1-5; models gemini-4-neon then claude-opus-5-5 for code-review, implement",
                  "codex: levels 1-5"])
     THEN_CASES = {("ready", "ready"): ("gemini-4-neon-medium", None, False),
                   ("out", "ready"): ("claude-opus-5-5-medium", None, True),
@@ -1404,6 +1587,11 @@ class LegacyParity(unittest.TestCase):
                   ("out", "out"): ("gemini-4-neon-medium", "out of quota", None),
                   ("out", "reserve"): ("claude-opus-5-5-medium", "out of quota", None),
                   ("reserve", "out"): ("gemini-4-neon-medium", "out of quota", None)}
+    # Reviews spend a weekly reserve after every ordinary candidate (`route_pick.pick`): a slot whose representative
+    # is on reserve routes with it instead of being dropped.
+    REVIEW_CASES = {**THEN_CASES, ("reserve", "reserve"): ("gemini-4-neon-medium", None, False),
+                    ("out", "reserve"): ("claude-opus-5-5-medium", None, True),
+                    ("reserve", "out"): ("gemini-4-neon-medium", None, False)}
 
     @staticmethod
     def then_case(primary, alternative):
@@ -1420,22 +1608,21 @@ class LegacyParity(unittest.TestCase):
 
     def test_then_transitions(self):
         # Each case asserts the representative option, its drop reason and the routing outcome against the baseline.
-        for (primary, alternative), (model, drop, fell_back) in self.THEN_CASES.items():
-            quota = self.then_case(primary, alternative)
-            with self.subTest(primary=primary, alternative=alternative):
-                answers = self.same(self.THEN, quota=quota, levels=(3,), types=(None,), kinds=("code-review",))
-                expected = answers[0]
-                agy = next((s for s in expected["survivors"] if s[0] == "antigravity"), None)
-                if drop is None:
-                    self.assertEqual((agy[1], agy[5]), (model, fell_back))
-                else:
-                    self.assertIsNone(agy)
-                    self.assertIn(["antigravity", drop], expected["drops"])
-                    source = dm.source_state(self.THEN, None)
-                    ctx = dm.Context(self.THEN, None, source.state, "claude", quota)
-                    shown = [r.model for r in dm.legacy_runs(self.THEN, quota, "code-review", 3)
-                             if r.agent == "antigravity"]
-                    self.assertEqual(shown, [model])  # the representative option
+        for kind, table in (("implement", self.THEN_CASES), ("code-review", self.REVIEW_CASES)):
+            for (primary, alternative), (model, drop, fell_back) in table.items():
+                quota = self.then_case(primary, alternative)
+                with self.subTest(kind=kind, primary=primary, alternative=alternative):
+                    answers = self.same(self.THEN, quota=quota, levels=(3,), types=(None,), kinds=(kind,))
+                    expected = answers[0]
+                    agy = next((s for s in expected["survivors"] if s[0] == "antigravity"), None)
+                    if drop is None:
+                        self.assertEqual((agy[1], agy[5]), (model, fell_back))
+                    else:
+                        self.assertIsNone(agy)
+                        self.assertIn(["antigravity", drop], expected["drops"])
+                        shown = [r.model for r in dm.legacy_runs(self.THEN, quota, kind, 3)
+                                 if r.agent == "antigravity"]
+                        self.assertEqual(shown, [model])  # the representative option
 
 
 # The advisor procedures at the baseline, composed in the runner from `route_pick.pick`, `run_choice` and the role
@@ -1467,6 +1654,62 @@ class AdvisorParity(unittest.TestCase):
         if expected is not None:
             self.assertEqual(tuple(base["entries"][0][:3]), expected)
         return base
+
+    def test_goal_row_selects_as_advisor(self):
+        # The holder first, the coordinator's family dropped, a named install first, in both the legacy and the
+        # confirmed-matrix paths; only the origin line names the row.
+        own = host(["claude: levels 1-5; roles advisor", "antigravity: levels 1-5", "codex: levels 1-5"])
+        for text in (ADVICE_HOST, own):
+            for data in (None, self.converted(text)):
+                for named in (None, "antigravity"):
+                    kwargs = dict(data=data, today=TODAY if data else None, named=named)
+                    advisor = resolver_advice(text, "advisor", 3, **kwargs)
+                    goal = resolver_advice(text, "advisor.goal", 3, **kwargs)
+                    with self.subTest(holder=text is ADVICE_HOST, matrix=data is not None, named=named):
+                        self.assertEqual(goal[:2], advisor[:2])
+                        self.assertEqual(goal[2][1:], advisor[2][1:])
+                        self.assertIn("origin=advisor.goal:", goal[2][0])
+        self.assertEqual(resolver_advice(ADVICE_HOST, "advisor.goal", 3)[0][0][0], "codex")
+        self.assertIn(["claude", "coordinator family"], resolver_advice(own, "advisor.goal", 3)[1])
+
+    def test_explicit_goal_cell_is_honored(self):
+        # A confirmed matrix that states its own `advisor.goal` cell routes the goal from that cell, not the advisor
+        # holder's, still under the advisor rules (the coordinator's family dropped, a named install first); levels
+        # the goal row leaves at the default still select as `advisor`.
+        data = self.converted(ADVICE_HOST)
+        self.assertNotIn("advisor.goal", data["rows"])
+        data["rows"]["advisor.goal"] = {"1-2": {"default": True},
+                                        "3-5": [C("claude", "claude-opus-5-5", "high"),
+                                                C("antigravity", "gemini-4-neon", "medium")]}
+        kwargs = dict(data=data, today=TODAY)
+        advisor = resolver_advice(ADVICE_HOST, "advisor", 3, **kwargs)
+        goal = resolver_advice(ADVICE_HOST, "advisor.goal", 3, **kwargs)
+        self.assertEqual(advisor[0][0][0], "codex")
+        self.assertTrue(goal[2][0].startswith("runnable source=matrix origin=advisor.goal:"), goal[2])
+        # The resolver prints an Antigravity model with its effort suffix (`printed`), as every other answer does.
+        self.assertEqual(tuple(goal[0][0][:3]), ("antigravity", "gemini-4-neon-medium", "medium"))
+        self.assertIn(["claude", "coordinator family"], goal[1])
+        named = resolver_advice(ADVICE_HOST, "advisor.goal", 3, named="codex", **kwargs)
+        self.assertEqual(named[0][0][0], "codex")
+        low_goal = resolver_advice(ADVICE_HOST, "advisor.goal", 2, **kwargs)
+        low_advisor = resolver_advice(ADVICE_HOST, "advisor", 2, **kwargs)
+        self.assertEqual(low_goal[:2], low_advisor[:2])
+
+    def test_goal_cell_aliasing_advisor_selects_as_advisor(self):
+        # A goal cell `{"as": "advisor"}` over an advisor candidate list resolves in one bounded step to the advisor
+        # row (code review B1, round 2): no recursion, and the same answer as `advisor` at that level.
+        data = self.converted(ADVICE_HOST)
+        advisor_row = dict(data["rows"]["advisor"])
+        for key in [key for key in advisor_row if key != "holder"]:
+            del advisor_row[key]
+        advisor_row["1-5"] = [C("codex", "gpt-6.2-sol", "medium"), C("antigravity", "gemini-4-neon", "medium")]
+        data["rows"]["advisor"] = advisor_row
+        data["rows"]["advisor.goal"] = {"1-5": {"as": "advisor"}}
+        kwargs = dict(data=data, today=TODAY)
+        for level in (2, 3):
+            goal = resolver_advice(ADVICE_HOST, "advisor.goal", level, **kwargs)
+            advisor = resolver_advice(ADVICE_HOST, "advisor", level, **kwargs)
+            self.assertEqual(goal[:2], advisor[:2])
 
     def test_holder_not_first_line(self):
         for row in ("advisor", "advisor.choose"):
@@ -1625,21 +1868,39 @@ class AdvisorParity(unittest.TestCase):
 #     ranks above the author's model keeps a same-family review (an `unknown` model family never does);
 #   class 3 (level-5 `implement.*` plans first): the baseline `plan` answer at level 5, then the run answer;
 #   class 4 (volume shapes capped at `medium`): every effort above `medium` lowered, the model's suffix with it;
-#   class 5 (`--retry` follows part D5) is checked by the Retry tests, not here; class 6 (`image`) has not activated.
+#   class 5 (`--retry` follows part D5) is checked by the generated retry comparison below;
+#   class 6 (`image`) has not activated.
 # Part E1's type fallback is today's `route.md` step 2 made a resolver rule: when no line of the type is in levels,
-# the baseline side is `pick` run again without `--type`. Outcome words map one to one: `no preference: use the
-# strength table` after a valid section with no survivor is `no eligible candidate` in state `matrix`.
+# the baseline side is `pick` run again without `--type`. Outcome words map one to one: the baseline's `no preference:
+# use the strength table` after a valid section with no survivor is `no eligible candidate` in state `matrix`.
 
 CONVERT_ROWS = ("implement.feature", "implement.fix", "implement.migrate", "implement.mechanical", "implement.design",
-                "plan", "review.code", "review.security", "review.docs", "review.ui", "advisor.goal", "mechanical")
+                "plan", "review.code", "review.security", "review.docs", "review.ui", "mechanical")
 # Part J2 "What cannot convert" names each class; `mechanical level 5` is answer 34's (owner decision 08/12/2026).
-REFUSALS = {"not converted: pool order", "not converted: pool holder", "not converted: suffix pin",
+REFUSALS = {"not converted: pool order", "not converted: role twin order", "not converted: suffix pin",
             "not converted: mechanical level 5"}
 
 
+def twins_of(text, holder):
+    """The other lines of the holder's family that match its line apart from roles, in assignment order."""
+    lines = dict(re.findall(r"^- ([a-z0-9]+): (levels .*|works on .*|model.*)$", text, flags=re.M))
+    bare = {name: re.sub(r"(^|; )roles [^;]*", "", line) for name, line in lines.items()}
+    return [name for name in lines if name != holder and dm.family_of(name) == dm.family_of(holder)
+            and bare[name] == bare.get(holder)]
+
+
 def widened(text, install):
-    """The host text with one line's levels set to 1-5 (J2 class 1, computed on the baseline)."""
-    return re.sub(rf"^(- {re.escape(install)}: )levels [1-5]-[1-5]", r"\g<1>levels 1-5", text, flags=re.M)
+    """The host text with one line's levels set to 1-5 (J2 class 1) and that line moved first in the section, its
+    twins directly after it (J2 class 2: the holder's place no longer depends on its pin, so it takes its family's
+    one install before any earlier line of that family), computed on the baseline."""
+    twins = twins_of(text, install)
+    text = re.sub(rf"^(- {re.escape(install)}: )levels [1-5]-[1-5]", r"\g<1>levels 1-5", text, flags=re.M)
+    moved = ""
+    for name in [install, *twins]:
+        line = re.search(rf"^- {re.escape(name)}: .*\n", text, flags=re.M)[0]
+        text = text.replace(line, "", 1)
+        moved += line
+    return text.replace("- Judge: host\n", "- Judge: host\n" + moved, 1)
 
 
 def model_family_of(install, model):
@@ -1651,7 +1912,7 @@ def model_family_of(install, model):
 
 def higher(family, model, author_model):
     from tests.decision_matrix_fixture import rr
-    ranks = rr.MODEL_RANKS.get(family, {})
+    ranks = rr.dm.FAM.get(family, {}).get("ranks") or {}
     word = lambda m: next((w for w in ranks if m and re.search(rf"\b{w}\b", m)), None)  # noqa: E731
     mine = ranks.get(word(model))
     if mine is None:
@@ -1704,14 +1965,16 @@ class ConversionParity(unittest.TestCase):
             found.append([install, model, effort, reason, fell_back])
         return found
 
-    def e8(self, text, kind, level, holder, entries, drops, authors):
+    def e8(self, text, kind, level, holder, entries, drops, authors, quota=(), default_cell=False):
         """Class 2's keep rule, with each candidate's pin read from the original host (never from the converter). It
         also decides the installs `route_pick` dropped as `author family`: its author rule keeps no same-family review
         whose author model it cannot rank, where part E8 (unchanged from `review_route.higher_model`) keeps Claude
-        Fable and Mythos; such an install comes back in its line place, the holder first (J2 class 2)."""
+        Fable and Mythos; such an install comes back in its line place, the holder first (J2 class 2). An author family's
+        install on weekly reserve never reviews, in either state."""
         kept, dropped = [], []
         agents = am.parse(text).agents
-        order = ([holder] if holder else []) + [name for name in agents if name != holder]
+        first = [holder, *twins_of(text, holder)] if holder else []
+        order = first + [name for name in agents if name not in first]
         for install, reason in drops:
             options = rc.options(install, agents[install], kind, level) if install in agents else []
             if reason != "author family" or len(options) != 1:
@@ -1719,8 +1982,10 @@ class ConversionParity(unittest.TestCase):
                 continue
             run = options[0]
             family, mfamily = dm.family_of(install), model_family_of(install, run.model)
-            if family == mfamily and self.first_explicit(text, kind, level, holder, mfamily, install) and \
-                    higher(mfamily, run.model, authors.get(mfamily)):
+            if family == mfamily and \
+                    self.first_pin(text, kind, level, holder, mfamily, install, run.model, default_cell) and \
+                    higher(mfamily, run.model, authors.get(mfamily)) and \
+                    dm.quota_of(list(quota), install, run.model) != "reserve":
                 entry = [install, run.model, run.effort, run.reason_required, False]
                 later = [i for i, e in enumerate(entries) if e[0] in order and
                          order.index(e[0]) > order.index(install)]
@@ -1733,21 +1998,56 @@ class ConversionParity(unittest.TestCase):
             if mfamily == "unknown":
                 dropped.append([install, "family unknown"])
             elif {family, mfamily} & set(authors):
-                first = self.first_explicit(text, kind, level, holder, mfamily, install)
+                first = self.first_pin(text, kind, level, holder, mfamily, install, model, default_cell)
                 if family == mfamily and first and higher(mfamily, model, authors.get(mfamily)):
                     kept.append(entry)
                 else:
                     dropped.append([install, "author family"])
             else:
                 kept.append(entry)
-        return kept, dropped
+        # One install per family (owner decision, 08/12/2026): an install `route_pick` dropped behind an earlier one
+        # of its family takes the family's place when part E8 dropped that earlier one, under the same keep rule.
+        held = {dm.family_of(entry[0]) for entry in kept}
+        for position, (install, reason) in enumerate(list(dropped)):
+            family = dm.family_of(install)
+            if reason != "earlier eligible install of the same family":
+                continue
+            run = rc.options(install, agents[install], kind, level)[0]
+            mfamily = model_family_of(install, run.model)
+            if mfamily == "unknown":
+                dropped[position] = [install, "family unknown"]
+            elif {family, mfamily} & set(authors) and not (
+                    family == mfamily and self.first_pin(text, kind, level, holder, mfamily, install, run.model,
+                                                         default_cell)
+                    and higher(mfamily, run.model, authors.get(mfamily))
+                    and dm.quota_of(list(quota), install, run.model) != "reserve"):
+                dropped[position] = [install, "author family"]
+            elif family in held:
+                continue
+            else:
+                held.add(family)
+                dropped[position] = None
+                entry = [install, run.model, run.effort, run.reason_required, False]
+                later = [i for i, e in enumerate(kept) if order.index(e[0]) > order.index(install)]
+                kept = kept[:later[0]] + [entry] + kept[later[0]:] if later else kept + [entry]
+        return kept, [drop for drop in dropped if drop]
+
+    def first_pin(self, text, kind, level, holder, mfamily, install, model, default_cell):
+        """`first_explicit`, plus the recorded break of decision 37 (part J2, "Codex L5 default cell: `pin=default` →
+        `pin=explicit`", default cells only): where the converted file leaves the cell to the defaults (state
+        `matrix`), the owner-marked default model is its family's role pin, held by the first install of that family
+        whose levels cover `level`; the legacy reader and the pinned baseline keep `pin=default`."""
+        if default_cell and dm.D["review_pins"].get(kind, {}).get(mfamily, {}).get(str(level)) == model:
+            agents = am.parse(text).agents
+            return install == next((name for name, entry in agents.items() if dm.family_of(name) == mfamily
+                                    and entry["levels"][0] <= level <= entry["levels"][1]), None)
+        return self.first_explicit(text, kind, level, holder, mfamily, install)
 
     @staticmethod
     def first_explicit(text, kind, level, holder, mfamily, install):
         """From the original host and today's `run_choice.options`: the first line in the configured order (the
         review holder, then the lines whose levels cover `level`) whose first option pins a model of `mfamily`; True
-        when `install` is that line or one of its twins (same family, same line apart from roles), which share its
-        candidate."""
+        when `install` is that line (conversion writes no pool, so a twin is a candidate of its own)."""
         agents = am.parse(text).agents
         order = ([holder] if holder else []) + [name for name in agents if name != holder]
         for name in order:
@@ -1756,9 +2056,7 @@ class ConversionParity(unittest.TestCase):
                 continue
             first = rc.options(name, entry, kind, level)[0]
             if first.pinned and model_family_of(name, first.model) == mfamily:
-                twin = dm.family_of(name) == dm.family_of(install) and \
-                    rc.line_of(entry) == rc.line_of(agents[install])
-                return name == install or twin
+                return name == install
         return False
 
     def test_generated_hosts_differ_only_by_class(self):
@@ -1771,7 +2069,8 @@ class ConversionParity(unittest.TestCase):
             data, problems = dm.convert_legacy(text, TODAY)
             if data is None:
                 for problem in problems:
-                    refused[problem] = refused.get(problem, 0) + 1
+                    category = problem.partition(" (")[0]
+                    refused[category] = refused.get(category, 0) + 1
                 continue
             parsed = am.parse(text)
             for row in CONVERT_ROWS:
@@ -1801,16 +2100,16 @@ class ConversionParity(unittest.TestCase):
             if work_type is not None and typed["state"] == "valid" and not typed["survivors"] and only_levels:
                 expected = untyped
             entries, drops = self.survivors(expected), [list(d) for d in expected["drops"]]
+            # Decision 37's recorded break applies where the converted file states no cell (part J2).
+            default = dm.row_cell(data, row, level)[1] in (None, {"default": True})
             if holder:
-                classes.append(1)
-                ordered = [e for e in entries if e[0] == holder] + [e for e in entries if e[0] != holder]
-                if ordered != entries:
-                    classes.append(2)
-                entries = ordered
+                # Class 2 is computed by `widened`, which moves the holder's line first on the baseline side.
+                classes += [1, 2] if list(am.parse(text).agents).index(holder) else [1]
                 if asked:
-                    entries, drops = self.e8(text, dm.LEGACY_KIND[row], level, holder, entries, drops, asked)
+                    entries, drops = self.e8(text, dm.LEGACY_KIND[row], level, holder, entries, drops, asked, quota,
+                                             default)
             elif asked:
-                entries, drops = self.e8(text, dm.LEGACY_KIND[row], level, None, entries, drops, asked)
+                entries, drops = self.e8(text, dm.LEGACY_KIND[row], level, None, entries, drops, asked, quota, default)
             if row in dm.VOLUME:
                 capped = self.capped(entries, frontier)
                 if capped != entries:
@@ -1846,10 +2145,106 @@ class ConversionParity(unittest.TestCase):
         self.assertGreater(checked, 30000)
         self.assertTrue({1, 3, 4} <= set(by_class), by_class)
 
+    @staticmethod
+    def expected_retry(ctx, row, level, candidates, failed):
+        """Walk D5 from the failed tuple, independently of the resolver's sequence and cursor code.
+
+        Legacy conversion writes individual installs. Reuse the catalog's limits and dispatch filters.
+        """
+        firsts = dm.first_explicits(candidates)
+        seen = set()
+        passed = False
+        remaining = False
+        for candidate in candidates:
+            if candidate.drop:
+                continue
+            install, = candidate.members
+            model, effort = candidate.model, candidate.effort
+            options = [(model, effort)]
+            if row != "mechanical" and effort in dm.SCALE:
+                family = dm.family_of(install)
+                top, _ = dm.model_cap(family, model, row in dm.VOLUME)
+                options.extend((model, word) for word in dm.SCALE[dm.SCALE.index(effort) + 1:dm.SCALE.index(top) + 1])
+                next_model = dm.next_model(ctx, [install], model, level)
+                if next_model:
+                    top, _ = dm.model_cap(family, next_model, row in dm.VOLUME)
+                    options.append((next_model, min((effort, top), key=dm.SCALE.index)))
+            for model, effort in options:
+                entry = install, dm.printed(install, model, effort), effort
+                if entry in seen:
+                    continue
+                seen.add(entry)
+                if not passed:
+                    passed = entry == failed
+                    continue
+                remaining = True
+                probe = candidate.clone(model=model, effort=effort)
+                explicit = dm.is_first_explicit(firsts, candidate, install, model, effort)
+                if not dm.member_drop(ctx, row, probe, install, explicit, quota=True):
+                    return entry
+        assert passed, failed
+        return "no eligible candidate" if remaining else "retry exhausted"
+
+    def test_generated_retries_follow_d5_after_conversion(self):
+        samples, queries = [], []
+        rng = random.Random(SEED + 3)
+        for index, (text, _, quota, coordinator, authors, counts) in enumerate(generated(1500, SEED)):
+            data, _ = dm.convert_legacy(text, TODAY)
+            if data is None:
+                continue
+            row = CONVERT_ROWS[index % len(CONVERT_ROWS)]
+            level = 1 + (index // len(CONVERT_ROWS)) % 5
+            work_type = rng.choice((None, "frontend", "transcription")) if row.startswith("implement.") else None
+            authors = authors if row.startswith("review.") else None
+            query = pick_case(text, dm.LEGACY_KIND[row], level, work_type, authors, quota, coordinator, True, counts)
+            queries.append(query)
+            samples.append((index, data, row))
+        baseline = run_baseline(queries)
+        self.assertEqual(len(baseline), len(samples))
+        compared = set()
+        same = changed = 0
+        mismatches = Mismatches()
+        for (index, data, row), query, pinned in zip(samples, queries, baseline):
+            text, level, work_type = query["text"], query["level"], query["type"]
+            quota, coordinator, authors, counts = (query[k] for k in ("quota", "coordinator", "authors", "counts"))
+            legacy = resolver_pick(text, row, level, work_type, authors, quota, coordinator, True, counts)
+            if legacy != outcome(legacy, pinned):
+                mismatches.add((row, level, "legacy retry"), f"host {index}: {legacy} != {pinned}")
+            source = dm.source_state(text, json.dumps(data).encode(), TODAY)
+            ctx = dm.Context(text, source.data, source.state, coordinator, quota, lambda: dict(counts), authors=authors)
+            initial = dm.resolve_lines(ctx, source, row, level, work_type)
+            first = {}
+            for install, model, fields in runnable(initial):
+                first.setdefault(fields["step"].split(".")[0], (fields["step"], install, model, fields["effort"]))
+            for phase, candidates, _ in dm.configured_phases(ctx, row, level, work_type, False):
+                if phase not in first:
+                    continue
+                cursor = first[phase]
+                expected = self.expected_retry(ctx, row, level, candidates, cursor[1:])
+                retried = dm.resolve_lines(ctx, source, row, level, work_type, retry_from=(origin(initial), *cursor))
+                found = runnable(retried)
+                if isinstance(expected, tuple):
+                    answer = [(i, m, f["effort"], f["step"].split(".")[0]) for i, m, f in found]
+                    want = [(*expected, phase)]
+                else:
+                    answer = [line for line in retried[1:] if not line.startswith("drop ")]
+                    want = [expected]
+                if answer != want or "retry origin changed" in retried or (isinstance(expected, str) and found):
+                    mismatches.add((row, level, "matrix retry"), f"host {index}, {cursor}: {retried} != {want}")
+                if phase == "run" and pinned["survivors"]:
+                    legacy_tuple = tuple(pinned["survivors"][0][:3])
+                    compared.add(row)
+                    same += expected == legacy_tuple
+                    changed += expected != legacy_tuple
+        mismatches.check(self)
+        self.assertEqual(compared, set(CONVERT_ROWS))
+        self.assertGreater(same, 0)
+        self.assertGreater(changed, 0)
+
     def test_then_slot_switches_with_quota_after_conversion(self):
         data, problems = dm.convert_legacy(LegacyParity.THEN, TODAY)
         self.assertEqual(problems, [])
-        for (primary, alternative), (model, drop, fell_back) in LegacyParity.THEN_CASES.items():
+        for (primary, alternative), (model, drop, fell_back) in LegacyParity.REVIEW_CASES.items():
             quota = LegacyParity.then_case(primary, alternative)
             expected = run_baseline([pick_case(LegacyParity.THEN, "code-review", 3, None, None, quota, "claude", False,
                                                {})])[0]
@@ -1933,6 +2328,91 @@ class ConversionParity(unittest.TestCase):
             self.assertEqual(phases["run"], self.survivors(legacy), lines)
             self.assertEqual(drops, legacy["drops"], lines)
 
+    def test_role_twins_switch_with_quota_after_conversion(self):
+        fields = "levels 3-5; model gpt-6.2-sol"
+        text = host([f"codex: {fields}; roles plan, code-review, security-review, docs-review, ui-review",
+                     f"codexalt: {fields}", "claude: levels 1-5"])
+        data, problems = dm.convert_legacy(text, TODAY)
+        self.assertEqual(problems, [])
+        self.assertEqual(data["pools"], {})
+        states = ((80, 80), (80, 12), (3, 80))  # ready, weekly reserve, out
+        cases, queries = [], []
+        for row in ("plan", "review.code", "review.security", "review.docs", "review.ui"):
+            for level in range(3, 6):
+                for holder, twin in product(states, repeat=2):
+                    quota = [reading("codex", "default", *holder, floor=20),
+                             reading("codex", "alt", *twin, floor=20)]
+                    cases.append(pick_case(text, dm.LEGACY_KIND[row], level, None, None, quota, "claude", False, {}))
+                    queries.append((row, level, holder, twin, quota))
+        for (row, level, holder, twin, quota), expected in zip(queries, run_baseline(cases)):
+            with self.subTest(row=row, level=level, holder=holder, twin=twin):
+                phases, drops, _, lines = self.matrix_answer(text, data, row, level, None, quota, "claude", None, {})
+                self.assertEqual(phases.get("run", []), self.survivors(expected), lines)
+                self.assertEqual(drops, expected["drops"], lines)
+
+    def test_role_twins_convert_behind_another_family(self):
+        # Another family's line above the holder is no twin order problem: real hosts list the coordinator first.
+        fields = "levels 3-5; model gpt-6.2-sol"
+        text = host(["claudealt: levels 1-5; roles plan", f"codex: {fields}; roles code-review, security-review",
+                     f"codexalt: {fields}", "antigravity: levels 1-5"])
+        data, problems = dm.convert_legacy(text, TODAY)
+        self.assertEqual(problems, [])
+        cases, queries = [], []
+        for row, level in product(("review.code", "review.security"), range(3, 6)):
+            for holder, twin in product(((80, 80), (80, 12), (3, 80)), repeat=2):
+                quota = [reading("codex", "default", *holder, floor=20), reading("codex", "alt", *twin, floor=20)]
+                cases.append(pick_case(text, dm.LEGACY_KIND[row], level, None, None, quota, "claude", False, {}))
+                queries.append((row, level, holder, twin, quota))
+        for (row, level, holder, twin, quota), expected in zip(queries, run_baseline(cases)):
+            with self.subTest(row=row, level=level, holder=holder, twin=twin):
+                phases, _, _, lines = self.matrix_answer(text, data, row, level, None, quota, "claude", None, {})
+                codex = [run for run in phases.get("run", []) if run[0].startswith("codex")]
+                self.assertEqual(codex, [run for run in self.survivors(expected) if run[0].startswith("codex")], lines)
+
+    def test_plan_twins_follow_the_holder_in_assignment_order(self):
+        fields = "levels 3-5; model gpt-6.2-sol"
+        text = host(["claude: levels 1-5", f"codexthird: {fields}", f"codex: {fields}; roles plan",
+                     f"codexalt: {fields}"])
+        data, problems = dm.convert_legacy(text, TODAY)
+        self.assertEqual(problems, [])
+        _, cell = dm.row_cell(data, "plan", 4)
+        self.assertEqual([item["install"] for item in cell], ["codex", "codexthird", "codexalt", "claude"])
+        quota = [reading("codex", "default", five=3), reading("codex", "third", five=20),
+                 reading("codex", "alt", five=90)]
+        expected = run_baseline([pick_case(text, "plan", 4, None, None, quota, "claude", False, {})])[0]
+        phases, drops, _, lines = self.matrix_answer(text, data, "plan", 4, None, quota, "claude", None, {})
+        self.assertEqual(phases["run"], self.survivors(expected), lines)
+        self.assertEqual(drops, expected["drops"], lines)
+
+    def test_review_twin_cannot_inherit_the_holders_explicit_pin(self):
+        fields = "levels 3-5; model gpt-6.2-sol"
+        text = host([f"codex: {fields}; roles code-review", f"codexalt: {fields}", "claude: levels 1-5"])
+        data, problems = dm.convert_legacy(text, TODAY)
+        self.assertEqual(problems, [])
+        _, cell = dm.row_cell(data, "review.code", 3)
+        self.assertEqual(cell[:2], [C("codex", "gpt-6.2-sol", "medium"),
+                                   C("codexalt", "gpt-6.2-sol", "medium", pin="default")])
+        authors = {"codex": "gpt-6.1-terra"}
+        phases, _, _, lines = self.matrix_answer(text, data, "review.code", 3, None, [], "claude", authors, {})
+        self.assertEqual([run[0] for run in phases["run"]], ["codex", "claude"], lines)
+        quota = [reading("codex", "default", five=3)]
+        phases, drops, _, lines = self.matrix_answer(text, data, "review.code", 3, None, quota, "claude", authors, {})
+        self.assertEqual([run[0] for run in phases["run"]], ["claude"], lines)
+        self.assertIn(["codexalt", "author family"], drops)
+
+    def test_reversed_review_twins_cannot_keep_weekly_reserve_order(self):
+        fields = "levels 3-5; model gpt-6.2-sol"
+        text = host([f"codexalt: {fields}", f"codex: {fields}; roles code-review"])
+        ready = [reading("codex", label, five=80, week=80, floor=20) for label in ("default", "alt")]
+        reserve = [reading("codex", label, five=80, week=12, floor=20) for label in ("default", "alt")]
+        answers = run_baseline([pick_case(text, "code-review", 3, None, None, quota, "claude", False, {})
+                                for quota in (ready, reserve)])
+        self.assertEqual([answer["survivors"][0][0] for answer in answers], ["codex", "codexalt"])
+        data, problems = dm.convert_legacy(text, TODAY)
+        self.assertIsNone(data)
+        self.assertEqual(problems, ["not converted: role twin order (codex, codexalt) for review.code. "
+                                    "Put the holder first and its twins directly after it in the assignment matrix."])
+
     def test_typed_call_with_no_line_of_the_type_is_routes_step_2(self):
         # Finding 2 of the code review, answered with the spec: part E1 makes `route.md` step 2 (run `pick` again
         # without `--type` when no line lists the type) a resolver rule. The baseline side composes that step.
@@ -1940,7 +2420,7 @@ class ConversionParity(unittest.TestCase):
         data, _ = dm.convert_legacy(text, TODAY)
         typed, untyped = run_baseline([pick_case(text, "implement", 3, "video", None, [], "claude", False, {}),
                                        pick_case(text, "implement", 3, None, None, [], "claude", False, {})])
-        self.assertEqual(typed["lines"], [dm.NO_PREFERENCE])
+        self.assertEqual(typed["lines"], [dm.NO_SURVIVORS])
         phases, _, _, lines = self.matrix_answer(text, data, "implement.feature", 3, "video", [], "claude", None, {})
         self.assertEqual(phases["run"], self.survivors(untyped))
         self.assertTrue(all("type-fallback" in line for line in lines if " effort=" in line))

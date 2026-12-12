@@ -5,6 +5,7 @@ import datetime
 import json
 import os
 import re
+import shlex
 import stat
 import sys
 from pathlib import Path
@@ -20,15 +21,16 @@ PLUGIN = "finolabs-vibecode"
 PRINCIPLE = "A file that says something is on is not proof that it runs."
 # Required sections; Effort preference, Delegation mode, Routing and ZCode are optional, and the `## Limits` section
 # retired in 0.2.5 (nothing reads it) is optional too, so a host config that dropped it stays complete.
-HEADINGS = {"Briefs folder", "Coordinators and reach", "Instruction check",
-            "Dispatch marker", "Claude Code", "Codex", "Antigravity",
-            "Review posting", "Delegate environment"}
+# Machine sections are not required (settings-file spec parts 5 and 8.2): absent, their areas read as defaults, so a
+# prose-only host config is complete; the machine settings row reports each area's state.
+HEADINGS = {"Briefs folder", "Dispatch marker", "Claude Code", "Codex", "Antigravity"}
+MACHINE_HEADINGS = {"Coordinators and reach", "Instruction check", "Review posting", "Delegate environment"}
 MAX_BYTES = 262144
 # Skills that lost the fnl- prefix in 0.2.5; the old names were removed in 0.3.2 and no longer load at all.
 # Each maps to the name files must use.
 RENAMED = {"fnl-" + name: target for name, target in (
     ("advisor", "advisor"), ("afk", "afk"), ("ask", "help"), ("autopilot", "afk"), ("brb", "afk"),
-    ("checks", "checks"), ("coding-router", "coding-router"), ("commit-messages", "commit-messages"),
+    ("checks", "verify"), ("coding-router", "coding-router"), ("commit-messages", "commit-messages"),
     ("delegate", "delegate"), ("gtg", "pause"), ("handoff", "handoff"), ("help", "help"),
     ("open-source-review", "open-source-review"), ("pause", "pause"), ("plugin-packaging", "plugin-packaging"),
     ("restore-point", "restore-point"), ("review-gate", "review-gate"),
@@ -38,7 +40,9 @@ RENAMED = {"fnl-" + name: target for name, target in (
 # so it and its fnl- name no longer load at all.
 RENAMED.update({"autopilot": "afk"})
 # The agents lost the prefix in 0.3.2; a brief or instruction file naming an old one points at nothing.
-RENAMED.update({"fnl-" + name: name for name in ("reviewer", "security-reviewer", "navigator")})
+RENAMED.update({"fnl-" + name: name for name in ("reviewer", "security-reviewer")})
+# The navigator agent and role were retired in 0.4.0; the course check is the advisor's goal mode (`/advisor goal`).
+RENAMED.update({name: "advisor" for name in ("navigator", "fnl-navigator")})
 # The aliases removed in 0.4.0: the plain `ask` stays out (see below); brb and session-hygiene name their skill.
 RENAMED.update({"brb": "afk", "session-hygiene": "tidy"})
 # Skills removed in 0.4.0 with no successor: a file naming one, or its fnl- name, points at nothing. The plain
@@ -50,21 +54,55 @@ RENAMED.update({name: GONE for name, target in RENAMED.items() if target in ("pa
 # flag most instruction files; their fnl- forms above are mapped.
 # `ask` and `pause` count only as an explicit command: `/name`, `$name` or the plugin-qualified form, not inside a
 # path, a URL or a longer word.
-COMMANDS = {"ask": "help", "pause": GONE}
+# `checks`, renamed `verify` in 0.4.0 with no alias, is an ordinary word too: it counts as an explicit command, as
+# the skill name in backticks, or in a path `skills/checks/` (a recorded script path such as
+# `skills/checks/scripts/checks.py` breaks).
+# The setup step `/setup checks` became `/setup verify` with the skill.
+COMMANDS = {"ask": "help", "pause": GONE, "checks": "verify", "setup checks": "/setup verify"}
 COMMAND_USE = re.compile(r"(?:(?<![\w./$:-])[/$](?:finolabs-vibecode:)?|(?<![\w./$:-])finolabs-vibecode:)("
                          + "|".join(COMMANDS) + r")(?![\w-]|\.\w)")
+CHECKS_USE = re.compile(r"`(checks)`|(?<![\w.-])skills/(checks)/")
 
 
 def successor(name):
     return RENAMED[name] if name in RENAMED else COMMANDS[name]
 
 
+RETIRED = {"fnl-" + suffix for suffix in ("committee", "coordinator-sessions", "knowledge",
+                                        "setup-instructions", "scan-agents", "set-mode")}
+SKILL_USE = re.compile(r"(?:^\s*(?:[-*>]\s*|\d+\.\s*)?|[.;:,]\s+)"
+                       r"(?:(?:then|always|please)\s+)?(?:use|run|invoke|load|call|type|follow)\b", re.I)
+SKILL_COMMAND = re.compile(r"^\s*(?:[-*>]\s*)?(?:then\s+)?`?[/$](?:finolabs-vibecode:)?[\w-]+(?![\w/-])", re.I)
+SKILL_HISTORY = re.compile(r"^\s*(?:[-*>]\s*)?(?:\[)?\d{4}-\d{2}-\d{2}\b|"
+                           r"\breplaced by\b|\b(?:used|ran|invoked|retired|renamed)\b", re.I)
+
+
+def instruction_use(line):
+    return not SKILL_HISTORY.search(line) and (
+        SKILL_USE.search(line) or SKILL_COMMAND.match(line))
+
+
+def skill_names(line, names):
+    if not instruction_use(line):
+        return []
+    return sorted(name for name in names
+                  if re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", line))
+
+
 def renamed_in(line):
-    found = [name for name in RENAMED if re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", line)]
-    return found + sorted({match.group(1) for match in COMMAND_USE.finditer(line)})
+    if not instruction_use(line):
+        return []
+    return skill_names(line, RENAMED) + sorted({match.group(1) for match in COMMAND_USE.finditer(line)}
+                                              | {match.group(1) or match.group(2)
+                                                 for match in CHECKS_USE.finditer(line)})
 
 
-def open_safe(path, directory=False):
+def names_router(text):
+    """Whether the text names the current skill: the retired `fnl-coding-router` points at nothing."""
+    return re.search(r"(?<![\w-])coding-router(?![\w-])", text) is not None
+
+
+def open_safe(path, directory=False, shared=None):
     """Open every component without following symlinks, including parent folders."""
     path = Path(os.path.abspath(path))
     if any(p.lower().startswith((".env", "credentials", "secrets")) or
@@ -80,15 +118,19 @@ def open_safe(path, directory=False):
             child = os.open(part, flags, dir_fd=fd)
             os.close(fd)
             fd = child
+            if shared is not None and index == len(shared.parts) - 2:
+                info = os.fstat(fd)
+                if info.st_uid != os.getuid() or info.st_mode & 0o022:
+                    raise PermissionError("unsafe shared plugin folder")
         return fd
     except BaseException:
         os.close(fd)
         raise
 
 
-def read(path):
+def read(path, shared=None):
     try:
-        fd = open_safe(path)
+        fd = open_safe(path, shared=shared) if shared is not None else open_safe(path)
         with os.fdopen(fd, "rb") as stream:
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_BYTES:
@@ -103,8 +145,8 @@ def read(path):
         return "unverified", ""
 
 
-def read_json(path):
-    status, text = read(path)
+def read_json(path, shared=None):
+    status, text = read(path, shared)
     if status != "ok":
         return status, {}
     try:
@@ -114,7 +156,7 @@ def read_json(path):
         return "unverified", {}
 
 
-def folders(path):
+def folders(path, links=False):
     """Bounded metadata discovery only; never traverse directory links."""
     try:
         fd = open_safe(path, directory=True)
@@ -124,7 +166,7 @@ def folders(path):
                 for index, entry in enumerate(entries):
                     if index >= 128:
                         break
-                    if entry.is_dir(follow_symlinks=False):
+                    if entry.is_dir(follow_symlinks=False) or (links and entry.is_symlink()):
                         names.append(entry.name)
                 return sorted(names)
         finally:
@@ -165,6 +207,32 @@ def version(manifest):
     return value if isinstance(value, str) and re.fullmatch(r"[\w.+-]{1,64}", value) else "unknown"
 
 
+def plugin_file(root, relative):
+    """Follow a link at the plugin folder only; keep no-follow reads below its target."""
+    shared = None
+    linked = False
+    try:
+        fd = open_safe(root.parent, directory=True)
+        try:
+            linked = stat.S_ISLNK(os.stat(root.name, dir_fd=fd, follow_symlinks=False).st_mode)
+            if linked:
+                target = os.readlink(root.name, dir_fd=fd)
+                shared = (root.parent / target).resolve(strict=True)
+        finally:
+            os.close(fd)
+    except (OSError, RuntimeError, ValueError):
+        return ("link refused" if linked else "unverified"), {}
+    if shared is not None:
+        try:
+            if shared == Path(shared.anchor):
+                raise ValueError("root directory")
+            fd = open_safe(shared, directory=True, shared=shared)
+            os.close(fd)
+        except (OSError, ValueError):
+            return "link refused", {}
+    return read_json((shared or root) / relative, shared)
+
+
 def folder_install(base, markets):
     """The manifest of a directory marketplace the plugin is installed from, if readable."""
     status, known = read_json(base / "known_marketplaces.json")
@@ -178,7 +246,7 @@ def folder_install(base, markets):
                 not isinstance(kind, dict) or kind.get("source") != "directory":
             continue
         root = Path(os.path.abspath(location))
-        state, manifest = read_json(root / ".claude-plugin" / "plugin.json")
+        state, manifest = plugin_file(root, ".claude-plugin/plugin.json")
         if state == "ok" and manifest.get("name") == PLUGIN:
             return root, manifest
     return None
@@ -215,36 +283,49 @@ def plugin_evidence(host, home):
         cache = base / "cache"
         for vendor in folders(cache):
             package = cache / vendor / PLUGIN
-            roots.extend(package / v for v in folders(package)[:16])
+            if package.is_symlink():
+                roots.append(package)
+            else:
+                roots.extend(package / v for v in folders(package, links=True)[:16])
         # Some hosts keep a direct plugin folder rather than a version cache.
         roots.append(base / PLUGIN)
+        if host == "agy":
+            roots.insert(0, home / "config/plugins" / PLUGIN)
     metadata = {"claude": ".claude-plugin", "codex": ".codex-plugin",
                 "agy": ".antigravity-plugin"}[host]
     found = []
+    link_refused = False
     for root in roots[:32]:
-        status, manifest = read_json(root / metadata / "plugin.json")
+        status, manifest = plugin_file(root, metadata + "/plugin.json")
+        link_refused |= status == "link refused"
         if status == "ok" and manifest.get("name") == PLUGIN:
             found.append((root, manifest))
-    if not found:
+    live = folder_install(base, markets) if registered else None
+    if not found and not live:
+        if link_refused:
+            reason = ("install recorded; manifest unreadable or absent" if registered else
+                      "no readable install record or recognized manifest")
+            return item("plugin", "unverified", reason + "; plugin folder link refused"), []
         if registered:
             return item("plugin", "unverified", "install recorded; manifest unreadable or absent"), []
         if host == "claude" and registry_status == "ok":
             return item("plugin", "missing", "no install record or readable manifest"), []
         return item("plugin", "unverified", "no readable install record or recognized manifest"), []
     versions = ",".join(sorted({version(m) for _, m in found}))[:100]
-    live = folder_install(base, markets) if registered else None
+    note = "; plugin folder link refused" if link_refused else ""
     if live:
         # A directory marketplace may load the plugin in place while the registry keeps an old snapshot.
         # The files show what the folder declares, not what the running host loaded.
         live_version = version(live[1])
-        if live_version == versions:
-            return item("plugin", "ok", "install recorded; version " + live_version), [live]
+        if live_version == versions or not found:
+            return item("plugin", "unverified" if link_refused else "ok",
+                        "install recorded; version " + live_version + note), [live]
         return item("plugin", "unverified",
                     "folder marketplace declares version " + live_version + "; registry records " + versions +
-                    "; the host's own plugin list shows which loads"), [live]
+                    "; the host's own plugin list shows which loads" + note), [live]
     status = "ok" if registered and len(found) == len(roots) and "unknown" not in versions else "unverified"
     return item("plugin", status, ("install recorded" if status == "ok" else "files only; activation unknown") +
-                "; version " + versions), found
+                "; version " + versions + note), found
 
 
 def hooks_evidence(host, home, found):
@@ -260,7 +341,9 @@ def hooks_evidence(host, home, found):
         path = Path(os.path.abspath(root / location))
         if not path.is_relative_to(root) or path.name != "hooks.json":
             return item("hooks", "unverified", "hook path outside inspected metadata")
-        status, data = read_json(path)
+        status, data = plugin_file(root, path.relative_to(root))
+        if status == "link refused":
+            status = "unverified"
         hooks = data.get("hooks", {})
         source = "plugin hook file" if root.is_relative_to(home / "plugins") else "folder hook file"
     else:
@@ -293,24 +376,18 @@ def text_check(name, paths, predicate, present, absent, reader=read):
     return item(name, status, "file unreadable or symlink refused" if status == "unverified" else absent)
 
 
-def agents_evidence(status, text):
-    if status == "unverified":
+def agents_evidence(status, text, snap=None):
+    import settings
+    if snap is None:
+        snap = settings.snapshot_for(text)
+    if snap.source is None and status == "unverified":
         return item("agents inventory", "unverified", "host config unreadable or symlink refused")
-    sections = re.findall(r"^## Agents on this machine[ \t]*\r?$.*?(?=^#{1,2} |\Z)", text, re.M | re.S)
-    if not sections:
-        return item("agents inventory", "missing", "section absent; run /setup scan")
-    if len(sections) != 1:
-        return item("agents inventory", "unverified", "duplicate section; run /setup scan")
-    rows = {}
-    for line in sections[0].splitlines():
-        cells = [v.strip() for v in line.strip().strip("|").split("|")]
-        if len(cells) == 5 and cells[0] in {"Claude Code", "Codex", "Antigravity", "ZCode"}:
-            if cells[0] in rows:
-                return item("agents inventory", "unverified", "duplicate agent row")
-            rows[cells[0]] = cells[-1]
+    rows, problem = settings.doctor_agent_dates(text, snap)
+    if problem:
+        return item("agents inventory", "missing" if problem.startswith("section absent") else "unverified", problem)
     try:
         # The three original rows are required; a ZCode row is optional, so older inventories stay valid.
-        if not {"Claude Code", "Codex", "Antigravity"} <= set(rows):
+        if not {"claude", "codex", "antigravity"} <= set(rows):
             raise ValueError("incomplete rows")
         dates = [datetime.date.fromisoformat(value) for value in rows.values()]
         today = datetime.date.today()
@@ -323,13 +400,15 @@ def agents_evidence(status, text):
     return item("agents inventory", "ok", "recent file inventory only; live access unverified")
 
 
-def canonical_matrix():
-    """The readers take roles and judge from the canonical host config only, never from an override."""
+def canonical_matrix(snap=None):
+    """Use the canonical machine inventory and the assignment matrix text from the same read."""
     import assignments
-    try:
-        text = dr.read_data("host.md", MAX_BYTES).decode("utf-8")
-    except (OSError, ValueError, UnicodeError):
-        return "unverified", assignments.parse(""), ""
+    import settings
+    if snap is None:
+        snap = settings.load(canonical_only=True)
+    text = settings.RoutingText(snap)
+    if snap.error is not None and not (snap.converted and isinstance(snap.error, FileNotFoundError)):
+        return "unverified", assignments.parse(""), text
     return "ok", assignments.parse(text), text
 
 
@@ -351,6 +430,8 @@ def assignments_evidence(status, matrix, text):
     from assignments import ROLES
     if status != "ok":
         return None
+    if json_matrix_in_force(text):
+        return "ok", "decision-matrix.json in force; the assignment matrix and its roles are not read"
     # A leftover Agent roles or Agent levels section beside a matrix is named in the legacy host settings row instead.
     unset = "roles and judge unset, reviews not routed, judge falls to the host model"
     if matrix.state == "absent":
@@ -369,17 +450,103 @@ def assignments_evidence(status, matrix, text):
     roles = [role for role in ROLES if role in matrix.roles]
     # Jev was retired (owner decision, 26/11/2026): `judge.py` reads `Judge: jev` as host, and so does this row.
     judge = "host (jev retired)" if matrix.judge == "jev" else matrix.judge
+    # The navigator role was retired in 0.4.0: a line naming it is read as advisor, and this row says so once.
+    retired = "; navigator retired, read as advisor" if matrix.retired else ""
     return "ok", (f"matrix valid; {len(matrix.agents)} agents; judge {judge}; roles assigned: "
-                  + (", ".join(roles) or "none"))
+                  + (", ".join(roles) or "none") + retired)
+
+
+def json_matrix_in_force(text):
+    """True when the resolver routes from `decision-matrix.json` (source state `matrix`, part E7)."""
+    import decision_matrix as dm
+    try:
+        raw, refused = dm.read_file()
+        return dm.source_state(text, raw, refused=refused).state == "matrix"
+    except (OSError, ValueError):
+        return False
+
+
+def decision_matrix_evidence(status, text, root=None):
+    """The `decision-matrix.json` row (part E7): source state, refusal class, thin rows, a leftover assignment matrix
+    and the repository's project override, in fixed words only; never a value from either file. None when the
+    canonical host config cannot be read."""
+    if status != "ok":
+        return None
+    import decision_matrix as dm
+    raw, refused = dm.read_file()
+    source = dm.source_state(text, raw, refused=refused)
+    fix = "fix: /setup delegation"
+    if source.state == "none":
+        return item("decision matrix", "ok", "source=none; no matrix file and no assignment matrix; defaults route")
+    if source.state == "legacy":
+        return item("decision matrix", "ok", "source=legacy; routing reads the assignment matrix as before; "
+                                              "/setup delegation converts it (matrix_setup.py convert)")
+    if source.state == "legacy-newer":
+        return item("decision matrix", "missing", "source=legacy-newer; " + source.note +
+                    "; routing reads the assignment matrix; /setup delegation converts again")
+    if source.state == "unsupported":
+        return item("decision matrix", "missing", "source=unsupported; matrix written by a newer version; "
+                    + ("routing reads the assignment matrix; " if source.legacy else "no route; ") + "update the plugin")
+    if source.state == "invalid":
+        return item("decision matrix", "missing", f"source=invalid; refusal class {source.cls}; "
+                    + ("routing reads the assignment matrix; " if source.legacy else "no route; ")
+                    + fix + " or matrix_setup.py rollback")
+    reason = f"source=matrix; thin rows {len(source.thin)}" + (f" ({fix})" if source.thin else "")
+    if dm.legacy_digest(text) is not None:
+        reason += ("; leftover ## Assignment matrix beside the matrix, not read while it matches "
+                   "(information; cleanup is offered in a later release)")
+    status = "ok"
+    if root is not None:
+        override, note = dm.read_override(str(root), source.data, text)
+        if note:
+            status, reason = "missing", reason + "; this repository: " + note + " (ignored; fix its project settings)"
+        elif override:
+            reason += "; this repository: project override in force"
+    return item("decision matrix", status, reason + "; grid: checkup.py --grid")
+
+
+def review_gap_rows(status, text):
+    import decision_matrix as dm
+    if status != "ok":
+        return []
+    source = dm.load_source(text)
+    if source.state not in ("matrix", "legacy", "legacy-newer") or not dm.config.matrix_agents(text, source):
+        return []
+    if not dm.config.review_families(text, source):
+        return [item("review level gaps", "unverified", "no present review family")]
+    # One quota binding for the lines and the labels, read through the settings snapshot (Pillar E).
+    snap = dm.config.settings.snapshot_for(text) if isinstance(text, dm.config.settings.RoutingText) else None
+    lines, labels = dm.quota_probe.routing_evidence(snap=snap)
+    gaps = dm.review_gaps(text, source, lines, labels, dm.ledger_counts)
+    return [item("review level gaps", "ok", "single-author preview: " + (" | ".join(gaps) or "no gaps"))]
+
+
+def repository_of(root):
+    """The repository root that holds the working folder, or None outside a repository."""
+    return root if os.path.lexists(root / ".git") else None
+
+
+def decision_matrix_grid(root=None):
+    """The effective grid for this repository (decision B24), rendered by the resolver's `show`."""
+    import decision_matrix as dm
+    text = canonical_matrix()[2]
+    raw, refused = dm.read_file()
+    source = dm.source_state(text, raw, refused=refused)
+    ctx = dm.Context(text, source.data, source.state)
+    lines = []
+    if root is not None and source.state == "matrix":
+        ctx.override, note = dm.read_override(str(root), source.data, text)
+        if note:
+            lines.append(note)
+    if source.note:
+        lines.append(source.note)
+    return lines + dm.show_lines(ctx, source)
 
 
 def retired_evidence(paths, reader=read):
-    # Construct the historical names so the repository's retired-name rule still applies.
-    names = ["fnl-" + suffix for suffix in ("committee", "coordinator-sessions", "knowledge",
-                                         "setup-instructions", "scan-agents", "set-mode")]
     evidence = [reader(path) for path in paths]
     found = sorted({name for status, text in evidence if status == "ok"
-                    for name in names if re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", text)})
+                    for line in text.splitlines() if len(line) <= 2000 for name in skill_names(line, RETIRED)})
     unknown = any(status == "unverified" for status, _ in evidence)
     if found:
         return item("retired skill pointers", "missing", "references found: " + ", ".join(found) +
@@ -443,26 +610,17 @@ def unfenced(text):
             yield number, line
 
 
-def instruction_consent(text):
-    sections, active = [], None
-    text = re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S)
-    for _, line in unfenced(text):
-        if re.match(r"^#{1,2} ", line):
-            active = [] if line.strip() == "## Instruction check" else None
-            if active is not None:
-                sections.append(active)
-        elif active is not None:
-            active.append(line)
-    if len(sections) != 1:
-        return False
-    values = [line.strip() for line in sections[0] if re.match(r"^- Instruction check:", line)]
-    return len(values) == 1 and bool(re.fullmatch(r"- Instruction check: on(?:[ .].*)?", values[0]))
+def instruction_consent(text=None):
+    from settings import Snapshot, instruction_check
+    return instruction_check(Snapshot(text) if text is not None else None)
 
 
 def instruction_scan(home, codex, root, cwd, git, common_git=None, claude=None):
     files, cache, results, visited = {}, {}, [], set()
     limited = directory_limited = backup_limited = False
     result_keys = set()
+    from host_limits import heavy_limits
+    load_limit = heavy_limits()[0]["load"]
 
     def label(path):
         if path is None:
@@ -736,10 +894,11 @@ def instruction_scan(home, codex, root, cwd, git, common_git=None, claude=None):
                 in_comment = True
             if "-->" in visible:
                 in_comment = False
-            for suffix in ("committee", "coordinator-sessions", "knowledge",
-                           "setup-instructions", "scan-agents", "set-mode"):
-                if re.search(r"(?<![\w-])fnl-" + suffix + r"(?![\w-])", line):
-                    add("I14", "warn", path, number, "retired-skill", "retired skill pointer")
+            if skill_names(line, RETIRED):
+                add("I14", "warn", path, number, "retired-skill", "retired skill pointer")
+            stated = re.search(r"\bload average\b[^.;\n]{0,40}?\b(\d+(?:\.\d+)?)\b", visible, re.I)
+            if stated and abs(float(stated.group(1)) - load_limit) >= 0.5:
+                add("I21", "warn", path, number, "load-limit", "differs from the host config's limit, which scripts enforce")
             for name in renamed_in(line):
                 add("I14", "warn", path, number, "old-skill-name", name + (": " if successor(name) == GONE else ": use ") + successor(name))
         try:
@@ -1031,33 +1190,30 @@ def load_wrappers(root):
     return warnings
 
 
-def effective_limits(root):
+def effective_limits(root, snap=None):
     import parallel_slots as slots
-    from host_limits import heavy_limits
-    from load_guard_config import reading as load_guard_reading
-    from review_limits import review_settings
+    import settings
 
-    try:
-        text = dr.read_data("host.md").decode("utf-8")
-    except (OSError, ValueError):
-        text = ""
-    heavy, heavy_lines = heavy_limits(text)
-    reviews, review_lines = review_settings(text)
-    guard, guard_line = load_guard_reading(text)
-    guard_values = {"Load guard": "off" if guard is None else "on"}
-    guard_lines = {} if guard_line is None else {"Load guard": guard_line}
+    if snap is None:
+        snap = settings.load(canonical_only=True)
+    heavy, _ = settings.heavy_limits(snap)
+    reviews, _ = settings.review_settings(snap)
+    guard, _ = settings.load_guard_reading(snap)
     values = {}
-    for label, key, readings, lines in (
-            ("Load limit", "load", heavy, heavy_lines),
-            ("Memory minimum GB", "memory_gb", heavy, heavy_lines),
-            ("Unit test memory minimum GB", "unit_test_memory_gb", heavy, heavy_lines),
-            ("Unit test memory ceiling GB", "unit_test_ceiling_gb", heavy, heavy_lines),
-            ("Wait cap minutes", "wait_minutes", heavy, heavy_lines),
-            ("Rework limit", "Rework limit", reviews, review_lines),
-            ("Fix-now cap", "Fix-now cap", reviews, review_lines),
-            ("Load guard", "Load guard", guard_values, guard_lines)):
-        source = f"host config line {lines[key]}" if key in lines else "built-in default"
-        values[label] = {"value": readings[key], "source": source}
+    for label, key, area, readings in (
+            ("Load limit", "load", "heavy_jobs", heavy),
+            ("Memory minimum GB", "memory_gb", "heavy_jobs", heavy),
+            ("Unit test memory minimum GB", "unit_test_memory_gb", "heavy_jobs", heavy),
+            ("Unit test memory ceiling GB", "unit_test_ceiling_gb", "heavy_jobs", heavy),
+            ("Wait cap minutes", "wait_minutes", "heavy_jobs", heavy),
+            ("Light slots", "light_slots", "heavy_jobs", heavy),
+            ("Light load", "light_load", "heavy_jobs", heavy),
+            ("Rework limit", "Rework limit", "reviews", reviews),
+            ("Fix-now cap", "Fix-now cap", "reviews", reviews),
+            ("Review test modules", "Review test modules", "reviews", reviews),
+            ("PR size limit", "PR size limit", "reviews", reviews),
+            ("Load guard", "Load guard", "heavy_jobs", {"Load guard": "off" if guard is None else "on"})):
+        values[label] = {"value": readings[key], "source": settings.provenance(area, key, snap)}
     try:
         parallel = slots.config(root)
         project_file = Path(*slots.store.PROJECT_FOLDERS, slots.store.SETTINGS_FILE).as_posix()
@@ -1082,13 +1238,13 @@ def limit_lines(block):
     return lines
 
 
-def project_tracking(text, root):
+def project_tracking(text, root, snap=None):
     """Diagnose the ledger join from the repository's approved settings file without exporting values."""
     import project_progress as pp
+    from settings import project_progress_ambiguous
+
     rows = []
-    try:
-        pp.host_section(text)
-    except ValueError:
+    if project_progress_ambiguous(snap, legacy_text=text):
         rows.append(item('project progress', 'unverified', 'invalid Project progress section'))
     state, stored = pp.store.settings_state(root)
     if state != 'unset' and state != 'approved':
@@ -1124,7 +1280,7 @@ def legacy_evidence(status, text):
     from upgrade_state import headings, legacy
     import assignments
     found = legacy(text) if status == "ok" else []
-    fixes = ["set again per repository (/setup project, /setup checks), then delete by hand"] if found else []
+    fixes = ["set again per repository (/setup project, /setup verify), then delete by hand"] if found else []
     # Without a matrix the host config row reports Agent roles and Agent levels with their conversion instead.
     if status == "ok" and has_agent_roles(text) and assignments.parse(text).state != "absent":
         found.append("## Agent roles beside the matrix")
@@ -1144,27 +1300,30 @@ def legacy_evidence(status, text):
 def quota_config():
     """(reason, broken) for the recorded quota programs, checked without running any; None when not set up."""
     import quota_probe as qp
+    from quota_setup import package_opt
+    import settings as machine_settings
     try:
-        text = dr.read_data("host.md", MAX_BYTES).decode("utf-8")
-    except FileNotFoundError:
-        return None
+        snap = machine_settings.load(canonical_only=True)
+        agents = machine_settings.quota_doctor(snap)
     except (OSError, ValueError, UnicodeError):
         return "config: unreadable; run /setup quota again", True
-    values = dict(re.findall(r"^- ([A-Za-z ]+): (.+?)\s*$", qp.section(text), re.M))
-    if values.get("Quota probe") != "on":
+    if agents is None:
         return None
-    agents = [name for name in values.get("Agents", "").split(", ") if name in qp.SOURCES]
     if not agents:
         return "config: no recorded program; run /setup quota again", True
-    entries, rows, changed = qp.canonical_config(), [], False
+    entries, rows, changed, broken = qp.canonical_config(snap=snap), [], False, False
+    tied = []
     for agent in agents:
         problem = None
-        change = qp.program_change(entries[agent]) if agent in entries else None
+        entry = entries.get(agent, {})
+        if any(package_opt(entry[key]) for key in ("executable", "interpreter") if entry.get(key)):
+            tied.append(agent)
+        change = qp.program_change(entry) if entry else None
         if agent not in entries:
             problem = "confirmation missing"
         elif change:
             rows.append(qp.changed_line(agent, change).split(";")[0])
-            changed = True
+            changed = broken = True
             continue
         else:
             try:
@@ -1176,27 +1335,35 @@ def quota_config():
             except OSError:
                 problem = "executable unreadable"
         rows.append(agent + " " + (problem or "ok"))
-    broken = any(not row.endswith(" ok") for row in rows)
+        broken |= problem is not None
+    if tied:
+        rows.append(", ".join(tied) + " tied to one package version")
+
     fix = "; run /setup quota to re-confirm the new path" if changed else "; run /setup quota again"
-    return "config: " + ", ".join(rows) + (fix if broken else ""), broken
+    return "config: " + ", ".join(rows) + (fix if broken or tied else ""), broken
 
 
 def sandbox_evidence():
     """(on or off, its row) for the shared sandbox; path checks only, so `srt` does not run here."""
     import sandbox_policy as sp
-    settings = sp.configuration()
+    from quota_setup import package_opt
+    import settings as machine_settings
+    snap = machine_settings.load(canonical_only=True)
+    settings = machine_settings.sandbox(snap)
     if settings is None:
-        try:
-            text = dr.read_data("host.md", MAX_BYTES).decode("utf-8")
-        except (OSError, ValueError):
-            text = ""
-        return "off", [item("shared sandbox", "missing", "the Sandbox section is not valid, so delegated runs start "
-                            "without it; /setup delegation")] if not sp.switched_off() and sp.malformed(text) else []
+        if not sp.switched_off() and machine_settings.sandbox_malformed(snap):
+            return "off", [item("shared sandbox", "missing", "the Sandbox section is not valid, so delegated runs "
+                                "start without it; /setup delegation")]
+        return "off", []
     if sys.platform not in sp.PLATFORMS:
         return "on", [item("shared sandbox", "missing", "covered delegated runs are refused on this platform; "
                            "/setup delegation removes the section")]
     runs = "real runs: " + ", ".join(f"{family} {sp.RECORDED_RUNS.get(family, 'unverified')}" for family in sp.PROVIDER_HOSTS)
     writable, search = sp.every_writable(settings, dr.account_home(), dr.consent_root()), os.environ.get("PATH", "")
+    tied = [name for name, path in [("srt", settings["srt"]),
+            *zip(("Antigravity desktop Node", "Antigravity desktop runner"), settings["desktop"])]
+            if package_opt(path)]
+    version_note = (f"; {', '.join(tied)} tied to one package version; run /setup delegation again" if tied else "")
     for name, test in (("srt", lambda: sp.check_srt(settings["srt"], writable, search)),
                        ("Antigravity desktop command", lambda: settings["desktop"] and
                         sp.check_desktop(settings["desktop"], writable, search))):
@@ -1204,9 +1371,9 @@ def sandbox_evidence():
             test()
         except (OSError, ValueError):
             return "on", [item("shared sandbox", "missing", f"the recorded {name} is missing or no longer passes its path "
-                               f"checks, so its runs are refused; /setup delegation; {runs}")]
+                               f"checks, so its runs are refused; /setup delegation; {runs}{version_note}")]
     return "on", [item("shared sandbox", "unverified", f"srt {settings['version']} recorded and its path checks pass; not run: "
-                       f"sandbox_setup.py check compares its version and dry-runs the policy; {runs}")]
+                       f"sandbox_setup.py check compares its version and dry-runs the policy; {runs}{version_note}")]
 
 
 def compaction_evidence(claude_home, root):
@@ -1223,7 +1390,7 @@ def compaction_evidence(claude_home, root):
                  "; turn auto-compaction on or remove the window")]
 
 
-def claude_home_names(home):
+def claude_home_names(home, stem=".claude"):
     """Directory names shaped like Claude config homes among up to 4096 entries, no links followed."""
     try:
         fd = open_safe(home, directory=True)
@@ -1234,7 +1401,7 @@ def claude_home_names(home):
                     seen += 1
                     if seen > 4096:
                         return sorted(names), True
-                    if (entry.name == ".claude" or re.fullmatch(r"\.claude-[\w.-]{1,40}", entry.name)) \
+                    if (entry.name == stem or re.fullmatch(re.escape(stem) + r"-[\w.-]{1,40}", entry.name)) \
                             and entry.is_dir(follow_symlinks=False):
                         names.append(entry.name)
                 return sorted(names), False
@@ -1262,6 +1429,133 @@ def other_claude_homes(home, active):
         ("; more homes not shown" if len(rows) > 8 else "")
     return [item("other claude homes", "unverified" if truncated or any("no install" in r for r in rows) else "ok",
                  "; ".join(rows[:8]) + notes + "; launch commands are not inspected")]
+
+
+def version_precedence(value):
+    match = re.fullmatch(r"v?([0-9]+)\.([0-9]+)\.([0-9]+)(-dev)?(?:\+[0-9A-Za-z.-]+)?", value)
+    return (*map(int, match.group(1, 2, 3)), not match[4]) if match else None
+
+
+def install_rows(home, active, snap):
+    """Compare local plugin evidence for recorded homes and discovered plugin copies."""
+    import settings as machine_settings
+
+    def detected(row, found):
+        return bool(found) or row["reason"].startswith("install recorded") or "link refused" in row["reason"]
+
+    installs = {key: (found, key[1].name, detected(row, found))
+                for key, (row, found) in active.items()}
+    for host, stem in (("claude", ".claude"), ("codex", ".codex")):
+        for name in claude_home_names(home, stem)[0]:
+            folder = home / name
+            key = host, folder
+            if key not in installs:
+                row, found = plugin_evidence(host, folder)
+                installs[key] = found, name, detected(row, found)
+    for host, entry in machine_settings.quota_probe(snap, inventory=True).items():
+        for label, path in entry["configs"].items():
+            folder = Path(path) if path else next(folder for kind, folder in active if kind == host)
+            key = host, folder
+            if key not in installs:
+                _, found = plugin_evidence(host, folder) if folder.is_absolute() else ({}, [])
+            else:
+                found = installs[key][0]
+            installs[key] = found, folder.name if label == "default" else label, True
+
+    _, current = read_json(Path(__file__).resolve().parents[3] / ".claude-plugin/plugin.json")
+
+    baseline = version_precedence(version(current))
+    versions, different, gates = [], 0, []
+    for (host, folder), (found, label, recorded) in installs.items():
+        if recorded:
+            declared = sorted({version(manifest) for _, manifest in found})
+            release = version_precedence(declared[0]) if len(declared) == 1 else None
+            state = ("unknown" if baseline is None or release is None else
+                     "behind" if release < baseline else "ahead" if release > baseline else "same")
+            different += state in {"ahead", "behind"}
+            label = re.sub(r"[^\w.-]", "?", label)
+            versions.append(f"{label}: {','.join(declared) or 'unknown'} ({state})")
+        if host == "claude":
+            gates.extend(heavy_gate_evidence(folder, found))
+    result = []
+    if versions:
+        if different == 1:
+            versions.append("1 install differs; run /update in that install")
+        elif different > 1:
+            versions.append(f"{different} installs differ; run /update in each")
+        result.append(item("install versions", "unverified" if any("(unknown)" in v for v in versions) else "ok",
+                           "; ".join(versions)))
+    if gates:
+        result.append(item("heavy-job gate", "missing", "; ".join(gates) +
+                           "; run /setup delegation to reinstall (heavy_gate_setup.py preview --on)"))
+    return result
+
+
+def heavy_gate_evidence(folder, found):
+    import heavy_gate_setup as gate
+
+    _, settings = read_json(folder / "settings.json")
+    hooks = settings.get("hooks")
+    groups = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
+    if not isinstance(groups, list):
+        return []
+    roots = {os.path.realpath(root) for root, _ in found}
+    releases = {version_precedence(version(manifest)) for _, manifest in found} - {None}
+    issues = set()
+    for group in groups:
+        if not gate.ours(group):
+            continue
+        hook = group["hooks"][0]
+        args = hook.get("args")
+        paths = [hook["command"], args[0]] if args else [shlex.split(hook["command"])[2]]
+        if any(not Path(path).is_file() for path in paths):
+            issues.add("file missing")
+        hook_root = Path(paths[-1]).parents[1]
+        release = version_precedence(hook_root.name) if len(hook_root.name) <= 64 else None
+        if releases and release is not None and release not in releases and os.path.realpath(hook_root) not in roots:
+            issues.add("different plugin copy (version mismatch)")
+    name = re.sub(r"[^\w.-]", "?", folder.name)
+    return [f"{name}: {', '.join(sorted(issues))}"] if issues else []
+
+
+def other_home_instructions(home, claude, codex):
+    """Other installs that have this plugin, by folder name, and whether their own user file names coding-router."""
+    names = {".claude": ("CLAUDE.md",), ".codex": ("AGENTS.override.md", "AGENTS.md")}
+    homes = [(stem, home / name) for stem in names for name in claude_home_names(home, stem)[0]]
+    known = {folder / name for stem, folder in homes for name in names[stem]}
+    rows, gaps = [], False
+    for stem, folder in homes:
+        if os.path.abspath(folder) in {os.path.abspath(claude), os.path.abspath(codex)}:
+            continue
+        if stem == ".claude":
+            row, found = plugin_evidence("claude", folder)
+            installed = bool(found) or row["reason"].startswith("install recorded")
+        else:  # the cache entry may be a link to one shared build
+            cache = folder / "plugins/cache"
+            installed = (os.path.lexists(folder / "plugins" / PLUGIN) or
+                         any(os.path.lexists(cache / vendor / PLUGIN) for vendor in folders(cache)))
+        if not installed:
+            continue
+        state = "no user file"
+        for name in names[stem]:
+            path = folder / name
+            if path.is_symlink() and path.resolve() in known:  # one shared file, linked into each install
+                path = path.resolve()
+            status, text = read(path)
+            if status == "missing":
+                continue
+            state = ("unread" if status != "ok"
+                     else "names retired skills" if any(renamed_in(line) for line in text.splitlines()
+                                                        if len(line) <= 4096)
+                     else "ok" if names_router(text) else "no coding-router line")
+            break
+        gaps |= state != "ok"
+        rows.append(folder.name + ": " + state)
+    if not rows:
+        return []
+    return [item("other installs' instructions", "missing" if gaps else "ok", "; ".join(rows[:8]) +
+                 ("; more not shown" if len(rows) > 8 else "") +
+                 ("; write them with /setup instructions" if gaps else ""))]
 
 
 def claude_plugin_enablement(home, active):
@@ -1362,6 +1656,68 @@ def dispatch_rule_evidence(claude_home, sandbox):
     return [item('claude dispatch rules', 'warn' if stale else 'ok', reason)]
 
 
+def heading_check(status, text, snap):
+    import settings
+
+    if snap.source is not None:
+        status = ("ok" if snap.error is None else
+                  "missing" if isinstance(snap.error, FileNotFoundError) else "unverified")
+    present = settings.doctor_headings(text, snap)
+    missing = sorted(HEADINGS - present)
+    # Posting has its own setup step, so only the delegation template's sections show it ran.
+    never = not ((HEADINGS | MACHINE_HEADINGS) - {"Review posting"}) & present
+    return item("host config", status if status != "ok" else ("missing" if missing and not never else "ok"),
+                ("delegation not set up; /setup delegation sets it up" if never else
+                 "required headings present; values not validated" if not missing else
+                 "required headings absent: " + ", ".join(missing)) if status == "ok" else
+                "host config absent or unreadable")
+
+
+def settings_evidence(snap):
+    import settings
+    # A valid file without these two is complete: the snapshot is retired, the other holds only declined features.
+    unused = {"agent_snapshot", "setup_features"} if snap.source == "settings" else set()
+    unused = {area for area in unused | {"release_flow"} if snap.state(area) == "missing"}
+    quiet = {line for area in unused for line in (f"{area} source=missing", f"settings missing: {area}")}
+    lines = [line for line in settings.show(snap) if line not in quiet]
+    states = {snap.state(area) for area in settings.AREAS if area not in unused}
+    if snap.coinciding:
+        lines.append("repository settings at the data root; move the data root through /setup")
+    elif snap.collision == settings.INDETERMINATE:
+        lines.append("data root repository identity unknown; repair the git metadata around the data root")
+    elif snap.source == "missing":
+        # Only the fixed backup filename is evidence here. Doctor never loads a backup's values.
+        from settings_writer import BACKUPS, conversion_backup_name
+        try:
+            with dr.data_folder(BACKUPS, private=True) as folder:
+                name = conversion_backup_name(folder)
+        except (OSError, ValueError):
+            name = None
+        if name:
+            lines.append("host backup: " + name + "; preview rollback through /setup")
+    if states & {"missing", "invalid"}:
+        lines.append("recover through /setup rollback or /setup <feature>")
+    elif "legacy" in states:
+        lines.append("conversion available through /setup")
+    status = "unverified" if states & {"invalid", "unsupported"} else "missing" if "missing" in states else "ok"
+    return item("machine settings", status, " | ".join(lines))
+
+
+def repo_registry_evidence():
+    import repo_registry
+
+    try:
+        entries = repo_registry.snapshot()
+    except (OSError, ValueError):
+        return item("repository registry", "unverified", "repositories.json unreadable; inspect it locally")
+    stale = [f"{entry['name']} ({state})" for key, entry in entries.items()
+             if (state := repo_registry.checkout_state(key, entry["checkout"])) != "ready"]
+    reason = f"{len(entries)} repositories"
+    if stale:
+        reason += "; stale checkouts: " + ", ".join(stale)
+    return item("repository registry", "unverified" if stale else "ok", reason)
+
+
 def collect(payload=False):
     # A local copy keeps this skill usable when installed alone, including under -I.
     sys.dont_write_bytecode = True
@@ -1374,13 +1730,8 @@ def collect(payload=False):
     selected = os.environ.get("CLAUDE_CONFIG_DIR", "")
     claude_home = Path(os.path.abspath(selected)) if os.path.isabs(selected) else home / ".claude"
     config_status, config_text = host_config_text(home)
-    if payload:
-        try:
-            consent_text = dr.read_data("host.md").decode("utf-8")
-        except (OSError, ValueError, UnicodeError):
-            return ""
-        if not instruction_consent(consent_text):
-            return ""
+    if payload and not instruction_consent():
+        return ""
     cwd = Path.cwd()
     root = next((p for p in (cwd, *cwd.parents) if os.path.lexists(p / ".git")), cwd)
     git = root / ".git"
@@ -1396,7 +1747,7 @@ def collect(payload=False):
         return judge_payload(files)
     def context_read(path):
         return cache.get(path, ("unverified", ""))
-    hosts = {}
+    hosts, active_installs = {}, {}
     user_context = []
     for host, folder, instructions in (
         ("claude", claude_home, [claude_home / "CLAUDE.md"]),
@@ -1405,8 +1756,9 @@ def collect(payload=False):
     ):
         user_context.extend(instructions)
         plugin, found = plugin_evidence(host, folder)
+        active_installs[host, folder] = (plugin, found)
         hosts[host] = [cli_present(host), plugin, hooks_evidence(host, folder, found),
-                       text_check("instructions", instructions, lambda t: "coding-router" in t,
+                       text_check("instructions", instructions, names_router,
                                   "user file names coding-router; pointer only",
                                   "user file or coding-router pointer absent", reader=context_read),
                        item("runtime", "unverified", "hook trust/execution and approval policy not exercised"),
@@ -1418,22 +1770,17 @@ def collect(payload=False):
         }[host]
         hosts[host].append(item("mode enforcement", "unverified", enforcement + "; auto is never 100%"))
     status, text = config_status, config_text
-    present = set(re.findall(r"^## (.+?)\s*$", text, re.M))
-    missing = sorted(HEADINGS - present)
-    # Posting has its own setup step, so only the delegation template's sections show it ran.
-    never = not (HEADINGS - {"Review posting"}) & present
-    host_config = item("host config", status if status != "ok" else ("missing" if missing and not never else "ok"),
-                       ("delegation not set up; /setup delegation sets it up" if never else
-                        "required headings present; values not validated" if not missing else
-                        "required headings absent: " + ", ".join(missing)) if status == "ok" else
-                       "host config absent or unreadable")
+    import settings as machine_settings
+    snap = machine_settings.load(canonical_only=True)
+    host_config = heading_check(status, text, snap)
     # Folded into this row so the report stays within forty lines.
-    found = assignments_evidence(*canonical_matrix())
+    matrix_status, _, matrix_text = canonical = canonical_matrix(snap)
+    found = assignments_evidence(*canonical)
     if found:
         if found[0] == "missing" and host_config["status"] == "ok":
             host_config["status"] = "missing"
         host_config["reason"] += "; assignments: " + found[1]
-    inventory = agents_evidence(status, text)
+    inventory = agents_evidence(status, text, snap)
     context = [root / "CLAUDE.md", root / "CLAUDE.local.md", root / "AGENTS.override.md",
                root / "AGENTS.md", root / "GEMINI.md"]
     repository = [
@@ -1447,7 +1794,7 @@ def collect(payload=False):
                    "review-gate adoption line present", "review-gate adoption line absent", reader=context_read),
         item("workflow", "unverified", "files cannot prove agents follow routing or review gates"),
     ]
-    repository.extend(project_tracking(config_text, root))
+    repository.extend(project_tracking(config_text, root, snap))
     data_path, data_source = dr.data_root()
     from quota_probe import status_lines
     quota = item("quota", "unverified", "advisory cache; " + " | ".join(status_lines()))
@@ -1455,17 +1802,36 @@ def collect(payload=False):
     if configured:
         quota["reason"] += " | " + configured[0]
         quota["status"] = "missing" if configured[1] else quota["status"]
+    if matrix_status == "ok":
+        import decision_matrix as dm
+        from quota_probe import canonical_config
+        source = dm.load_source(matrix_text)
+        installs = source.data["installs"] if source.state == "matrix" else dm.recorded_installs(matrix_text, source)
+        configs = canonical_config(inventory=True, snap=snap)
+        missing = []
+        for install in sorted(installs):
+            family = dm.family_of(install)
+            if family in ("claude", "codex") and install != family:
+                folders = configs.get(family, {}).get("configs", {})
+                if not any(folders.get(label) for label in dm.install_labels(install)):
+                    missing.append(install)
+        if missing:
+            quota["status"] = "missing"
+            quota["reason"] += " | no recorded config folder: " + ", ".join(missing) + "; run /setup quota"
     from load_guard_config import configuration as load_guard_configuration
     from compaction_bands import configured as nudge_bands
     first, second = nudge_bands()
     load_guard = "on" if load_guard_configuration() is not None else "off"
     sandbox, sandbox_rows = sandbox_evidence()
     return {"principle": PRINCIPLE, "hosts": hosts, "instructions": instruction_block,
-            "limits": effective_limits(root), "setup": [
-            item("data root", data_source, str(data_path)), host_config, inventory, quota,
+            "limits": effective_limits(root, snap), "setup": [
+            item("data root", data_source, str(data_path)), host_config, settings_evidence(snap), inventory, quota,
+            repo_registry_evidence(),
             *legacy_evidence(config_status, config_text),
-            *sandbox_rows, *compaction_evidence(claude_home, root),
-            *other_claude_homes(home, claude_home),
+            *[row for row in [decision_matrix_evidence(matrix_status, matrix_text, repository_of(root))] if row],
+            *review_gap_rows(matrix_status, matrix_text),
+            *install_rows(home, active_installs, snap), *sandbox_rows, *compaction_evidence(claude_home, root),
+            *other_claude_homes(home, claude_home), *other_home_instructions(home, claude_home, codex),
             *claude_plugin_enablement(home, claude_home),
             *posting_rule_evidence(home), *dispatch_rule_evidence(claude_home, sandbox),
             retired_evidence([*user_context, *context], reader=context_read),
@@ -1478,9 +1844,14 @@ def collect(payload=False):
 
 def main():
     try:
-        if any(arg not in {"--json", "--judge-payload"} for arg in sys.argv[1:]) or len(sys.argv[1:]) > 1:
+        if any(arg not in {"--json", "--judge-payload", "--grid"} for arg in sys.argv[1:]) or len(sys.argv[1:]) > 1:
             result = {"principle": PRINCIPLE, "hosts": {},
-                      "setup": [item("arguments", "unverified", "usage: checkup.py [--json | --judge-payload]")]}
+                      "setup": [item("arguments", "unverified", "usage: checkup.py [--json | --judge-payload | --grid]")]}
+        elif "--grid" in sys.argv[1:]:
+            cwd = Path.cwd()
+            root = next((p for p in (cwd, *cwd.parents) if os.path.lexists(p / ".git")), None)
+            print("\n".join(decision_matrix_grid(root)))
+            return 0
         else:
             result = collect(payload=True) if "--judge-payload" in sys.argv[1:] else collect()
     except Exception:
@@ -1494,16 +1865,18 @@ def main():
             print(json.dumps(result, ensure_ascii=True))
         else:
             print(result["principle"])
+            printed = 1
             for host, rows in [*result["hosts"].items(), ("setup", result["setup"])]:
                 for row in rows:
                     if host != "setup" and row["check"] in {"runtime", "compaction"}:
                         continue  # Keep the combined report within forty lines.
                     print(f'{host} / {row["check"]}: {row["status"]} - {row["reason"]}')
+                    printed += 1
             limits = limit_lines(result["limits"]) if "limits" in result else []
             for line in limits:
                 print(line)
-            dispatch_rows = sum(row["check"] == "claude dispatch rules" for row in result["setup"])
-            instruction_budget = 12 - len(limits) - dispatch_rows
+            # The instruction block (its header plus at most `budget` lines) gets what is left of forty lines.
+            instruction_budget = max(1, min(12, 40 - printed - len(limits) - 1))
             for line in instruction_lines(result["instructions"], instruction_budget) if "instructions" in result else []:
                 print(line)
     except (OSError, UnicodeError):

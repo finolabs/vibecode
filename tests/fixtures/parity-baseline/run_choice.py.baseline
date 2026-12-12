@@ -2,14 +2,12 @@
 """The one answer to "what would this install really run": model, effort, quota pool and quota state per assignment line.
 
 `route_pick.py` prints `runs`, `review_route.py` routes reviews on it and `merge_check.py`'s fallback evidence reads its
-quota pools, so none of them predicts another (docs/specs/higher-model-reviews.md part F). Pure apart from
-`ledger_counts`: it works on the host text, the cached quota status lines and the ledger counts it is given, reads no
-other file, runs no program and makes no network call.
+quota pools, so none of them predicts another (docs/specs/higher-model-reviews.md part F).
+It uses only the host text and cached quota status lines it is given.
 """
 import json
 import re
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -22,7 +20,7 @@ import review_config as config
 # this table must match): kind -> family -> the (model, effort) of each level 1-5. Claude ids are full ids;
 # Antigravity's take the effort as a suffix at print time, except the orchestrators, which set it themselves.
 CLAUDE = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}
-TERRA, SOL, ASTRA, LUNA = "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna"
+TERRA, SOL, ASTRA, LUNA = "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna"
 HYDROGEN, NEON, CARBON = "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"
 ORCHESTRATOR_NEON, ORCHESTRATOR_CARBON = "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator"
 
@@ -31,23 +29,23 @@ def _row(*cells):
     return dict(enumerate(cells, 1))
 
 
-H, S, O = CLAUDE["haiku"], CLAUDE["sonnet"], CLAUDE["opus"]
+H, S, O, F = CLAUDE["haiku"], CLAUDE["sonnet"], CLAUDE["opus"], "claude-fable-5-2"
 MATRIX = {
     "implement": {
         "claude": _row((H, "low"), (S, "medium"), (S, "medium"), (O, "medium"), (O, "high")),
-        "codex": _row((TERRA, "low"), (SOL, "low"), (SOL, "medium"), (SOL, "high"), (ASTRA, "high")),
+        "codex": _row((TERRA, "low"), (SOL, "low"), (SOL, "medium"), (SOL, "high"), (ASTRA, "medium")),
         "antigravity": _row((HYDROGEN, "low"), (HYDROGEN, "medium"), (HYDROGEN, "medium"),
                             (ORCHESTRATOR_NEON, None), (ORCHESTRATOR_CARBON, None)),
     },
     "code-review": {
-        "claude": _row((S, "low"), (S, "low"), (S, "medium"), (O, "medium"), (O, "high")),
-        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (SOL, "medium"), (SOL, "high"), (ASTRA, "high")),
+        "claude": _row((S, "low"), (S, "low"), (S, "medium"), (F, "medium"), (F, "medium")),
+        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (SOL, "medium"), (SOL, "high"), (ASTRA, "medium")),
         "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "medium"), (NEON, "high"),
                             (CARBON, "high")),
     },
     "security-review": {
-        "claude": _row((S, "medium"), (S, "medium"), (S, "medium"), (O, "medium"), (O, "high")),
-        "codex": _row((SOL, "medium"), (SOL, "medium"), (SOL, "medium"), (SOL, "high"), (ASTRA, "high")),
+        "claude": _row((S, "medium"), (S, "medium"), (S, "medium"), (F, "medium"), (F, "medium")),
+        "codex": _row((SOL, "medium"), (SOL, "medium"), (SOL, "medium"), (SOL, "high"), (ASTRA, "medium")),
         "antigravity": _row((NEON, "medium"), (NEON, "medium"), (NEON, "medium"), (CARBON, "medium"), (CARBON, "high")),
     },
     "docs-review": {
@@ -58,13 +56,13 @@ MATRIX = {
     },
     "ui-review": {
         "claude": _row((S, "medium"), (S, "medium"), (O, "medium"), (O, "high"), (O, "high")),
-        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (TERRA, "medium"), (SOL, "high"), (SOL, "high")),
-        "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "medium"), (CARBON, "high"),
-                            (CARBON, "high")),
+        "codex": _row((SOL, "medium"), (SOL, "medium"), (SOL, "medium"), (SOL, "high"), (ASTRA, "medium")),
+        "antigravity": _row((NEON, "medium"), (NEON, "medium"), (NEON, "medium"), (NEON, "high"),
+                            (NEON, "high")),
     },
     "advisor": {
         "claude": _row((S, "low"), (S, "low"), (S, "medium"), (S, "medium"), (O, "high")),
-        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (SOL, "medium"), (SOL, "medium"), (ASTRA, "high")),
+        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (SOL, "medium"), (SOL, "medium"), (ASTRA, "medium")),
         "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "medium"), (NEON, "high"),
                             (CARBON, "high")),
     },
@@ -72,7 +70,7 @@ MATRIX = {
     # and planning is mostly input tokens.
     "plan": {
         "claude": _row((S, "medium"), (S, "medium"), (O, "medium"), (O, "medium"), (O, "high")),
-        "codex": _row((SOL, "low"), (SOL, "low"), (SOL, "medium"), (SOL, "high"), (ASTRA, "high")),
+        "codex": _row((SOL, "low"), (SOL, "low"), (SOL, "medium"), (SOL, "high"), (ASTRA, "medium")),
         "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "medium"), (NEON, "high"),
                             (CARBON, "high")),
     },
@@ -97,7 +95,7 @@ SUFFIX = re.compile(r"-(low|medium|high|xhigh|max)$")
 # 4-5; `--retry` (the run at the printed effort fell short) steps one level up, and `xhigh` only after `high`.
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 TOP = {"claude": "xhigh", "codex": "xhigh", "antigravity": "xhigh"}
-EXTRA_KINDS = ("mechanical",)
+EXTRA_KINDS = ("mechanical", "base-merge")
 DISPLAY = {"Claude Code": "claude", "Codex": "codex", "Antigravity": "antigravity", "ZCode": "zcode"}
 
 
@@ -192,13 +190,14 @@ def capped(effort, level, retry, top):
 def choice(agent, model, kind, level, work_type=None, retry=False):
     """(model, effort, why, reason required) for one candidate: a matrix pin keeps its model, the cell gives the effort."""
     name = config.family_of(agent)
-    if model == "app":
+    if model == "app" and not kind.endswith("-review"):
         return "app", "app", "matrix-model,app-effort", False
     if model == "default" and name == "antigravity":
         # The host's own default model: no model id to suffix, and its quota is judged like `app` (every pool).
         return "default", "none", "matrix-model,no-effort-flag", False
     easy = name == "claude" and below_floor(model, level)
-    excluded = easy or bool(model) and bool(EXCLUDED.search(model) or (model == LUNA and kind != "mechanical"))
+    excluded = easy or bool(model) and bool(EXCLUDED.search(model) or (model == LUNA and kind != "mechanical")
+                                            or model == "app")
     found = cell(name, kind, work_type, level)
     if found is None:
         if excluded:
@@ -247,13 +246,19 @@ class Run:
     def __init__(self, agent):
         self.agent, self.family = agent, config.family_of(agent)
         self.listed = self.model = self.effort = self.why = self.pool = self.state = self.drop = None
-        self.reason_required = self.fell_back = self.pinned = self.handed = False
+        self.reason_required = self.fell_back = self.pinned = False
 
 
 def options(agent, entry, kind, level, work_type=None, retry=False):
     """The runs one line offers, in order: its rule's or line's model, then a rule's `then` (Antigravity only). With no
     level no level-bound rule matches and a cell reads as level 3; no family's pool depends on a cell's level."""
-    if entry.get("models"):
+    if kind == "base-merge":
+        # Base merges take the lowest mechanical cell, never an assignment pin or a retry escalation.
+        kind, level = "mechanical", entry["levels"][0]
+        if cell(config.family_of(agent), kind, work_type, level) is None:
+            return []
+        first, fallback = None, None
+    elif entry.get("models"):
         first, fallback, _ = am.choose_model(entry, kind, work_type, level)
     else:
         first, fallback = entry.get("model"), None
@@ -283,149 +288,35 @@ def line_of(entry):
     return json.dumps({key: value for key, value in entry.items() if key != "roles"}, sort_keys=True)
 
 
-def five_hours_left(lines, agent):
-    """The lowest 5-hour remaining percent in this install's own fresh cached reading, or None when unknown."""
-    labels, name = install_labels(agent), config.family_of(agent)
-    if labels is None:
-        return None
-    found = None
-    for line in lines:
-        match = quota_probe.READING.fullmatch(line)
-        if not match or match[1] != quota_probe._agent(name) or match[2] not in labels:
-            continue
-        if quota_probe.install_state(match[4], match[3], name) == "unknown":
-            continue  # stale, from the future or unparsable
-        for part in match[4].split("; "):
-            pool = quota_probe.POOL.fullmatch(part)
-            if pool and pool[2] == "5h":
-                found = float(pool[3]) if found is None else min(found, float(pool[3]))
-    return found
-
-
-# The ledger's agent names (`ledger.py` AGENTS) and the install each counts for when a start names none.
-LEDGER_INSTALL = {"claude": "claude", "claude-session": "claude", "subagent": "claude", "codex": "codex",
-                  "antigravity": "antigravity", "zcode": "zcode"}
-
-
-def stale_start(record, now):
-    """A start older than its hard cap (budget plus a third, at least 10 minutes); unknown stays counted. The same rule
-    as `parallel_slots._stale`, copied here so that every copy of this file stands alone."""
-    budget, started = record.get("budget_min"), record.get("ts")
-    if type(budget) is not int or budget <= 0 or not isinstance(started, str):
-        return False
-    try:
-        begun = datetime.fromisoformat(started)
-    except ValueError:
-        return False
-    if begun.tzinfo is None:
-        return False
-    return (now - begun).total_seconds() / 60 > max(budget * 4 / 3, budget + 10)
-
-
-def open_counts(raw, now=None):
-    """Open dispatches per install across every project (an install's quota is shared by all of them) in the ledger's
-    text or bytes: the start's `install`, else its agent's family name; a stale start is left out. {} when unreadable."""
-    now = now or datetime.now(timezone.utc)
-    starts, finished = {}, set()
-    try:
-        for line in (raw.decode("utf-8") if isinstance(raw, bytes) else raw).split("\n"):
-            if not line.strip():
-                continue
-            record = json.loads(line)
-            event = record.get("event")
-            if event == "finish":
-                finished.add(record["id"])
-            elif event == "start":
-                install = record.get("install") or LEDGER_INSTALL[record["agent"]]
-                if not stale_start(record, now):
-                    starts[record["id"]] = install
-    except (ValueError, TypeError, KeyError, AttributeError):
-        return {}
-    counts = {}
-    for identity, install in starts.items():
-        if identity not in finished:
-            counts[install] = counts.get(install, 0) + 1
-    return counts
-
-
-# The ledger bound every routing count reads (`parallel_slots.LEDGER_LIMIT`, copied so every copy of this file stands
-# alone): the picker and review routing must see the same counts, or tied twins split differently (PR 470).
-LEDGER_LIMIT = 4 * 1024 * 1024
-
-
-def ledger_counts():
-    """`open_counts` of the canonical ledger, read once up to `LEDGER_LIMIT`; {} when it is missing, too large or cannot
-    be read, so every install ties on this key. The one routing-count reader of `route_pick.py` and `review_route.py`."""
-    try:
-        import data_root as dr
-        return open_counts(dr.read_data("ledger.jsonl", LEDGER_LIMIT))
-    except (OSError, ValueError):
-        return {}
-
-def spread(found, matrix, kind, lines, open_runs):
-    """Reorder twins (same family, same line apart from roles) among the slots they already hold: most 5-hour quota
-    left first, unknown after known, then fewer open dispatches (`open_runs()`, read only when needed), then line
-    order. The first run stays when it is the role's holder that `runs` moved up; when that holder is out of quota or
-    below its weekly floor, its first twin that could hold the role moves up instead and is marked `handed`. The
-    dropped runs follow the others in line order."""
-    order = list(matrix.agents)
-    holder = matrix.roles.get(kind) if kind == "plan" or kind.endswith("-review") else None
-    left_runs = [run for run in found if run.drop is None]
-    names = [run.agent for run in left_runs]
-    groups = {}
-    for agent in names:
-        groups.setdefault((config.family_of(agent), line_of(matrix.agents[agent])), []).append(agent)
-    out = any(run.agent == holder and run.drop in ("out of quota", "below weekly floor") for run in found)
-    if not names or (not out and not any(len(group) > 1 for group in groups.values())):
-        return found  # nothing to spread: the ledger is not read
-    counts = open_runs() or {}
-    left = {agent: five_hours_left(lines, agent) for agent in names}
-
-    def key(agent):
-        return left[agent] is None, -(left[agent] or 0), counts.get(agent, 0), order.index(agent)
-
-    by_agent = {run.agent: run for run in left_runs}
-    fixed = names[0] if names[0] == holder and (kind == "plan" or by_agent[holder].pinned) else None
-    ordered = list(names)
-    for group in groups.values():
-        members = [agent for agent in group if agent != fixed]
-        slots = [index for index, agent in enumerate(names) if agent in members]
-        for index, agent in zip(slots, sorted(members, key=key)):
-            ordered[index] = agent
-    if out:
-        twins = [agent for agent in ordered if config.family_of(agent) == config.family_of(holder)
-                 and line_of(matrix.agents[agent]) == line_of(matrix.agents[holder])
-                 and (kind == "plan" or by_agent[agent].pinned)]
-        if twins:
-            ordered.remove(twins[0])
-            ordered.insert(0, twins[0])
-            by_agent[twins[0]].handed = True
-    return [by_agent[agent] for agent in ordered] + [run for run in found if run.drop is not None]
-
-
-def runs(text, lines, kind, level, work_type=None, dispatcher=None, retry=False, configured=None, open_runs=dict):
-    """One `Run` per assignment line (those that list `work_type`, when given), in preference order: the order of the
-    lines, except that the holder of the `plan` role goes first for `plan`, and the holder of a review role goes first
-    for that review when its line pins the model the review runs; installs of one family whose lines match apart from
-    their roles then share the work, and an out holder hands its role to a twin (`spread`; owner decision, 07/12/2026).
-    When it reorders, the runs that cannot take the work follow the others. `open_runs` returns the open dispatches per install
-    (`open_counts`). The picker and review routing both read this order. [] without a usable matrix."""
+def runs(text, lines, kind, level, work_type=None, dispatcher=None, retry=False, configured=None, *, author=None):
+    """Return assignment lines in matrix order, with the runnable plan holder or pinned review holder first.
+    A holder out of quota or below its weekly floor hands off to the first eligible matching line of its family.
+    Remaining quota above the cutoff and open-run counts never reorder installs (owner decision, 08/12/2026)."""
+    base_merge = kind == "base-merge"
+    if base_merge and author not in config.FAMILIES:
+        raise ValueError("base-merge requires --author")
     matrix = am.parse(text)
     if not config.usable(matrix):
         return []
     own, unreached = unreachable(text, dispatcher)
     found = []
     for agent, entry in matrix.agents.items():
-        if work_type is not None and work_type not in entry["works"]:
-            continue
         run, (low, high) = Run(agent), entry["levels"]
-        if not low <= level <= high:
+        if base_merge and run.family != author:
+            run.drop = "not the author family"
+        elif work_type is not None and work_type not in entry["works"]:
+            continue
+        elif not base_merge and not low <= level <= high:
             run.drop = f"level {level} outside {low}-{high}"
         elif run.family in unreached:
             run.drop = f"unreachable from {own}"
         else:
             # Quota is judged on the model the run would print, after an excluded pin is replaced and the cell chosen.
             offered = options(agent, entry, kind, level, work_type, retry)
+            if not offered:
+                run.drop = "no mechanical matrix cell"
+                found.append(run)
+                continue
             for option in offered:
                 option.state = option_state(lines, option, (configured or {}).get(option.family))
             left = [option for option in offered if option.state not in ("out", "reserve")]
@@ -436,4 +327,11 @@ def runs(text, lines, kind, level, work_type=None, dispatcher=None, retry=False,
         found.append(run)
     holder = matrix.roles.get(kind) if kind == "plan" or kind.endswith("-review") else None
     found.sort(key=lambda run: not (run.agent == holder and run.drop is None and (kind == "plan" or run.pinned)))
-    return spread(found, matrix, kind, lines, open_runs)
+    if any(run.agent == holder and run.drop in ("out of quota", "below weekly floor") for run in found):
+        twin = next((run for run in found if run.drop is None and run.family == config.family_of(holder)
+                     and line_of(matrix.agents[run.agent]) == line_of(matrix.agents[holder])
+                     and (kind == "plan" or run.pinned)), None)
+        if twin is not None:
+            found.remove(twin)
+            found.insert(0, twin)
+    return found

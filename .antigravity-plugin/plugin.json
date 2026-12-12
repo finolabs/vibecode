@@ -2,8 +2,8 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "finolabs-vibecode",
   "displayName": "Finolabs Vibecode",
-  "version": "0.4.0-dev",
-  "description": "Review gates, delegation and verification for AI coding agents: 15 skills the model calls, 5 commands you type, about 2,400 tokens at session start.",
+  "version": "0.4.0",
+  "description": "Review gates, delegation and verification for AI coding agents: 16 skills the model calls, 4 commands you type, about 2,400 tokens at session start.",
   "logo": "assets/icon.svg",
   "author": {
     "name": "FINOLABS",
@@ -24,7 +24,6 @@
   ],
   "suggestedPrompts": [
     "Route this change through the coding router and tell me the depth you chose.",
-    "Use delegate to coordinate this spec with one session per task.",
     "Use /setup scan to refresh my local agent inventory, then /setup mode to show effective settings.",
     "Use /setup to choose Quick or Advanced, then show /setup <feature>, instructions and doctor."
   ]

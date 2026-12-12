@@ -5,36 +5,10 @@ MESSAGE = 'The conversation is large. Run /compact, or start a fresh session wit
 STOP = {'injectSteps': [{'errorMessage': {'userMessage': MESSAGE}}], 'terminationBehavior': 'terminate'}
 
 
-def limit_bytes(text):
-    """Only a single real section and unambiguous opt-in grant consent."""
-    active, seen, fence, lines = False, False, None, []
-    for line in text.splitlines():
-        match = re.match(r'^\s*(`{3,}|~{3,})', line)
-        if match:
-            token = match[1]
-            if fence is None:
-                fence = token
-            elif token[0] == fence[0] and len(token) >= len(fence):
-                fence = None
-            continue
-        if fence:
-            continue
-        if re.match(r'^#{1,2} ', line):
-            active = line.strip() == '## Compaction stop'
-            if active:
-                if seen:
-                    return None
-                seen = True
-        elif active and line.strip():
-            lines.append(line.strip().removeprefix('- '))
-    enabled = [line for line in lines if line.startswith('Enabled:')]
-    limits = [line for line in lines if line.startswith('Limit bytes:')]
-    if enabled != ['Enabled: yes'] or len(limits) != 1:
-        return None
-    match = re.fullmatch(r'Limit bytes: ([0-9]+)', limits[0])
-    if match and 50000 <= int(match[1]) <= 20000000:
-        return int(match[1])
-    return None
+def limit_bytes(text=None):
+    """The effective stop limit, or the legacy view of explicitly supplied host text."""
+    from settings import Snapshot, compaction_stop
+    return compaction_stop(Snapshot(text) if text is not None else None)
 
 
 def read_event():
@@ -68,7 +42,7 @@ def decide(event):
     if (not isinstance(event, dict) or type(event.get('invocationNum')) is not int
             or event['invocationNum'] != 0):
         return {}
-    limit = limit_bytes(dr.read_data('host.md').decode('utf-8'))
+    limit = limit_bytes()
     if limit is None:
         return {}
     session, value = event.get('conversationId'), event.get('transcriptPath')

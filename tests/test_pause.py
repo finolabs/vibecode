@@ -382,6 +382,12 @@ class StatusTest(Base):
         host.write_text('```text\n## Agent snapshot\n- Snapshot: off\n```\n\n## Agent snapshot\n\n- Snapshot: on\n')
         self.assertTrue(pause.host_section_on())
 
+    def test_snapshot_opt_in_from_settings_for_pause(self):
+        from tests.settings_e2a_fixture import stored_settings
+        (self.root / "host.md").write_text("## Agent snapshot\n- Snapshot: off\n")
+        with stored_settings(self.root, agent_snapshot={"enabled": True}):
+            self.assertTrue(pause.host_section_on())
+
     def test_output_has_no_paths_and_pause_runs_no_subprocess_or_network(self):
         out = self.status()
         self.assertNotIn(str(self.home), out)
@@ -439,8 +445,10 @@ class ResumeTest(Base):
 class HeavyRunRefusalTest(Base):
     def setUp(self):
         super().setUp()
+        # No memory gates, as on Linux: on macOS the memory window's first poll is a wait whose queue report would
+        # reach stderr, and these cases are about the pause alone.
         for name, value in (('read_load', lambda: 1.0), ('read_free_gb', lambda: 8.0), ('read_pressure', lambda: 'normal'),
-                            ('read_swapout_bytes', lambda: 0)):
+                            ('read_swapout_bytes', lambda: 0), ('memory_gates_available', lambda: False)):
             patcher = mock.patch.object(heavy, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -512,7 +520,7 @@ class HeavyRunRefusalTest(Base):
 class PackagedCopyRefusalTest(Base):
     """The checks copy of heavy_run, run alone in an isolated interpreter, finds its own pause reader."""
 
-    PACKAGED = ROOT / 'skills' / 'checks' / 'scripts'
+    PACKAGED = ROOT / 'skills' / 'verify' / 'scripts'
     CHILD = '\n'.join((
         'import sys, unittest',
         'from pathlib import Path',

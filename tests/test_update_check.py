@@ -33,7 +33,8 @@ class UpdateTest(unittest.TestCase):
         self.home = account(self, Path(self.tmp.name) / "home")
         self.folder = self.home / ".finolabs/vibecode/state"
         self.folder.mkdir(parents=True)
-        env = mock.patch.dict(os.environ, {'FNL_STATE_DIR': str(self.folder), 'FNL_UPDATE_CHECK': '', 'FNL_METRICS': 'off'})
+        env = mock.patch.dict(os.environ, {'FNL_STATE_DIR': str(self.folder), 'FNL_UPDATE_CHECK': '', 'FNL_METRICS': 'off',
+                                              'FNL_RUN_ROLE': ''})  # never inherit worker mode
         env.start()
         self.addCleanup(env.stop)
         # The status tests assume a fixed installed version, so a version bump never breaks them.
@@ -90,6 +91,15 @@ class UpdateTest(unittest.TestCase):
         with mock.patch.object(u, 'installed_version', return_value='0.1.7'):
             self.cache('v0.1.7')
             self.assertEqual(self.call(), '')  # bootstrap release equals installed
+        self.spawn.assert_not_called()
+        self.transport.assert_not_called()
+
+    def test_worker_mode_prints_no_notice_and_starts_no_fetch(self):
+        # docs/specs/worker-mode.md A2: the session-start notice is silent in a delegated run; status still answers.
+        self.cache('v0.1.8', at=0)
+        with mock.patch.dict(os.environ, {'FNL_DISPATCH_ID': 'd20261209-101500-a1b2', 'FNL_RUN_ROLE': 'worker'}):
+            self.assertEqual(self.call(), '')
+            self.assertTrue(json.loads(self.call('status'))['newer'])
         self.spawn.assert_not_called()
         self.transport.assert_not_called()
 
@@ -306,7 +316,7 @@ class UpdateTest(unittest.TestCase):
                 result = subprocess.run(argv(hook, self.folder), env=env, capture_output=True, timeout=hook['timeout'])
             self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'', b''))
             metric_hooks = [h for groups in data['hooks'].values() for g in groups for h in g['hooks'] if 'metrics_hook.py' in target(h)]
-            self.assertEqual(len(metric_hooks), 4 if host == 'claude' else 3)
+            self.assertEqual(len(metric_hooks), 3 if host == 'claude' else 2)
             self.assertTrue(all(h.get('async') for h in metric_hooks))
 
     def test_hook_import_does_not_load_urllib_request(self):

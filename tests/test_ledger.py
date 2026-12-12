@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import timedelta
 from pathlib import Path
 from tests.data_root_fixture import account
 from unittest import mock
@@ -187,7 +188,7 @@ class LedgerTest(unittest.TestCase):
         self.set_mode("manual")
         scripts = Path(self.dir.name) / "scripts"
         scripts.mkdir()
-        for name in ("ledger.py", "data_root.py"):
+        for name in ("ledger.py", "data_root.py", "run_env.py"):
             shutil.copy(LEDGER.parent / name, scripts / name)
         result = subprocess.run([sys.executable, "-I", str(scripts / "ledger.py"), *START],
                                 capture_output=True, text=True, env=self.env)
@@ -229,8 +230,8 @@ class LedgerTest(unittest.TestCase):
                                      ("codex", None, "codex")):
             family = "claude" if agent == "subagent" else agent
             (self.path.parent / "host.md").write_text(host(present=(family,)))
-            argv = ["start", "--project", "demo", "--task", "PR 7  code review", "--kind", "review", "--grade", "easy",
-                    "--author", "codex" if family == "claude" else "claude",
+            argv = ["start", "--project", "demo", "--task", "PR 7  code review", "--kind", "review", "--review-kind", "code",
+                    "--grade", "easy", "--author", "codex" if family == "claude" else "claude",
                     "--coordinator", "claude", "--agent", agent, "--reason", "routing", "--route-by", "table",
                     "--budget", "5", "--level", "1"] + (["--model", model] if model else [])
             result = self.run_ledger(*argv)
@@ -320,7 +321,7 @@ class LedgerTest(unittest.TestCase):
         if kind == "review":
             from tests.test_route_pick import MACHINE
             (self.path.parent / "host.md").write_text(MACHINE)
-            args += ["--author", "claude"]
+            args += ["--author", "claude", "--review-kind", "code"]
         return self.run_ledger(*args).stdout.strip()
 
     def test_a_task_label_with_unicode_line_separators_still_finishes(self):
@@ -335,25 +336,39 @@ class LedgerTest(unittest.TestCase):
         plain = self.start_kind("review")
         result = self.run_ledger("finish", plain, "--outcome", "accepted", "--head", "b" * 40)
         self.assertIn("ledger: warning: review accepted without --review-url", result.stderr)
+        model_warning = ("ledger: warning: review accepted without --actual-model; merge_check.py will refuse "
+                         "a review marker that names a model")
+        self.assertEqual(result.stderr.splitlines().count(model_warning), 1)
         finish = self.records()[-1]
+        self.assertEqual(finish["evidence_model"], "unknown")
         self.assertEqual((finish["outcome"], finish["reviewed_head"]), ("accepted", "b" * 40))
         self.assertNotIn("review_posted", finish)
         self.assertNotIn("accept_unverified", finish)
         posted = self.start_kind("review")
         result = self.run_ledger("finish", posted, "--outcome", "accepted", "--head", "b" * 40,
                                  "--review-url", self.REVIEW_URL)
-        self.assertNotIn("warning", result.stderr)
+        self.assertEqual(result.stderr.splitlines().count(model_warning), 1)
         finish = self.records()[-1]
         self.assertIs(finish["review_posted"], True)
         self.assertNotIn("issuecomment", self.path.read_text())  # the URL itself is never stored
         # Round-3 review of PR 418: only each comment's number is kept, so each counted marker ties to this dispatch.
         self.assertEqual(finish["review_comments"], [345678])
         both = self.start_kind("review")
-        self.run_ledger("finish", both, "--outcome", "accepted", "--head", "b" * 40, "--review-url", self.REVIEW_URL,
-                        "--review-url", self.REVIEW_URL.replace("345678", "345679"))
+        result = self.run_ledger("finish", both, "--outcome", "accepted", "--head", "b" * 40,
+                                 "--actual-model", "gpt-6.2-sol", "--review-url", self.REVIEW_URL,
+                                 "--review-url", self.REVIEW_URL.replace("345678", "345679"))
+        self.assertNotIn("--actual-model", result.stderr)
         self.assertEqual(self.records()[-1]["review_comments"], [345678, 345679])
         [row] = json.loads(self.run_ledger("summary", "--json").stdout)
         self.assertEqual((row["kind"], row["accepted"], row["accepted_unverified"]), ("review", 1, 0))
+
+    def test_actual_model_warning_only_on_accepted_reviews(self):
+        for kind, outcome in (("review", "rejected"), ("implement", "accepted")):
+            with self.subTest(kind=kind, outcome=outcome):
+                dispatch = self.start_kind(kind)
+                args = ["--accept-unverified"] if outcome == "accepted" else []
+                result = self.run_ledger("finish", dispatch, "--outcome", outcome, "--reason", "Synthetic fixture", *args)
+                self.assertNotIn("--actual-model", result.stderr)
 
     def test_an_unverified_review_accept_still_records_its_posted_review(self):
         # 0.3.6 follow-up folded into 0.3.5: --accept-unverified once dropped --review-url on a review dispatch.
@@ -688,6 +703,17 @@ class LedgerTest(unittest.TestCase):
                 self.assertIn("--level", result.stderr)
         self.assertFalse(self.path.exists())
 
+    def test_every_kind_requires_a_level_with_a_usable_matrix(self):
+        self.write_matrix_host()
+        base = START[:-2]
+        for kind in ("implement", "review", "advise", "committee"):
+            argv = [kind if arg == "implement" else arg for arg in base]
+            with self.subTest(kind=kind):
+                result = self.run_ledger(*argv, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("--level", result.stderr)
+                self.assertFalse(self.path.exists())
+
     def test_user_choice_cannot_override_a_routed_model(self):
         self.write_matrix_host()
         result = self.run_ledger(*START, "--level", "1", "--agent", "claude",
@@ -705,10 +731,118 @@ class LedgerTest(unittest.TestCase):
         self.assertIn("no eligible", result.stderr)
         self.assertFalse(self.path.exists())
 
+    def borrowed_review_matrix(self, selected=3, security_effort="high"):
+        from tests.decision_matrix_fixture import machine
+        (self.path.parent / "host.md").write_text(machine(present=("claude", "codex")))
+        author = [{"install": "claude", "model": "claude-sonnet-5-5", "effort": "low"}]
+        def row(effort):
+            return {f"1-{selected - 1}": author, str(selected): [
+                {"install": "codexalt", "model": "gpt-6.2-sol", "effort": effort}],
+                ("5" if selected == 4 else "4-5"): author}
+        data = {"schema": 1, "consent": "2026-12-07", "installs": {
+            "claude": {"levels": [1, 5]}, "codexalt": {"levels": [selected, selected]}},
+            "rows": {"review.code": row("high"), "review.security": row(security_effort)}}
+        path = self.path.parent / "decision-matrix.json"
+        path.write_text(json.dumps(data))
+        path.chmod(0o600)
+        return [*START, "--kind", "review", "--review-kind", "code", "--pick-kind", "code-review",
+                "--author", "claude", "--selected-level", "3", "--install", "codexalt",
+                "--model", "gpt-6.2-sol", "--effort", "high"]
+
+    def test_borrowed_start_records_exact_confirmed_cell_and_original_level(self):
+        args = self.borrowed_review_matrix()
+        self.run_ledger(*args, "--review-kind", "docs")
+        record, = self.records()
+        self.assertEqual((record["grade"], record["level"], record["install"], record["model"], record["effort"]),
+                         ("medium", 2, "codexalt", "gpt-6.2-sol", "high"))
+        self.assertEqual((record["row"], record["row_rank"], record["pick_rank"], record["pick_result"]),
+                         ("review.code", 1, 1, ["codexalt"]))
+        query = record["pick_query"]
+        self.assertEqual((query["review_kind"], query["kind"], query["author"]), ("docs", "code-review", "claude"))
+        self.assertEqual((query["requested_level"], query["selected_level"], query["nearest_level"],
+                          query["route_reason"]), (2, 3, True, "independence-level-band"))
+
+    def test_borrowed_pick_ranks_the_selected_row_from_one_snapshot(self):
+        argv = self.borrowed_review_matrix()
+        path = self.path.parent / "decision-matrix.json"
+        data = json.loads(path.read_text())
+        row = data["rows"]["review.code"]
+        row["3"] = [*row["1-2"], *row["3"]]  # The first configured tuple is the author's.
+        path.write_text(json.dumps(data))
+        spec = importlib.util.spec_from_file_location("borrowed_ledger", LEDGER)
+        ledger = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ledger)
+        import decision_matrix as dm
+        args = ledger.build_parser().parse_args([*argv, "--checkout", str(self.home)])
+        with mock.patch.object(os, "environ", self.env), \
+                mock.patch.object(dm, "load_source", wraps=dm.load_source) as snapshot, \
+                mock.patch.object(dm, "rank_of", wraps=dm.rank_of) as rank:
+            fields, _ = ledger.pick_fields(args)
+        snapshot.assert_called_once()
+        rank.assert_called_once()
+        self.assertEqual(rank.call_args.args[2:], ("review.code", 3, "codexalt", "gpt-6.2-sol", "high"))
+        self.assertEqual((fields["level"], fields["row_rank"], fields["pick_rank"]), (2, 2, 1))
+
+    def test_borrowed_start_refuses_a_missing_picker_survivor_before_append(self):
+        argv = self.borrowed_review_matrix()
+        spec = importlib.util.spec_from_file_location("refused_ledger", LEDGER)
+        ledger = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ledger)
+        import route_pick
+        args = ledger.build_parser().parse_args([*argv, "--checkout", str(self.home)])
+        empty = route_pick.Pick("valid", None, 3, "code-review")
+        with mock.patch.object(os, "environ", self.env), \
+                mock.patch.object(route_pick, "pick", return_value=empty) as pick, self.assertRaises(SystemExit):
+            args.func(args)
+        self.assertEqual(pick.call_args.args[2], 3)
+        self.assertFalse(self.path.exists())
+
+    def test_wrapper_launches_the_cell_recorded_by_start(self):
+        args = self.borrowed_review_matrix()
+        import delegate_env
+        import log_scan
+        ident = self.run_ledger(*args).stdout.strip()
+        command = ["codexalt", "exec", "-m", "gpt-6.2-sol", "-c", "model_reasoning_effort=high"]
+        argv = ["delegate_env.py", "--family", "codex", "--", *command]
+        logs = self.home / ".finolabs/logs"
+        with mock.patch.object(os, "environ", {**self.env, "FNL_DISPATCH_ID": ident}), \
+                mock.patch.object(sys, "argv", argv), mock.patch.object(log_scan, "run_log_folder", return_value=logs), \
+                mock.patch.object(subprocess, "call", return_value=0) as child:
+            self.assertEqual(delegate_env.main(), 0)
+            self.assertEqual(child.call_args.args[0], command)
+        start, ended = self.records()
+        self.assertEqual((ended["event"], ended["id"], ended["exit"]), ("ended", start["id"], 0))
+
+    def test_forged_or_changed_review_selection_refuses_before_append(self):
+        args = self.borrowed_review_matrix()
+        for flags in (("--agent", "claude"), ("--install", "codex"), ("--model", "gpt-6.2-astra"),
+                      ("--effort", "medium"), ("--selected-level", "1"), ("--pick-kind", "docs-review"),
+                      ("--author", "unknown")):
+            with self.subTest(flags=flags):
+                self.assertNotEqual(self.run_ledger(*args, *flags, check=False).returncode, 0)
+                self.assertFalse(self.path.exists())
+        self.borrowed_review_matrix(selected=4)  # The same tuple is now available only at a different level.
+        self.assertNotEqual(self.run_ledger(*args, check=False).returncode, 0)
+        self.assertFalse(self.path.exists())
+        (self.path.parent / "decision-matrix.json").write_text("{")
+        self.assertNotEqual(self.run_ledger(*args, check=False).returncode, 0)
+        self.assertFalse(self.path.exists())
+
+    def test_borrowed_combined_review_requires_compatible_cells(self):
+        args = [*self.borrowed_review_matrix(), "--review-kind", "both", "--pick-kind", "security-review"]
+        self.borrowed_review_matrix(security_effort="medium")
+        refused = self.run_ledger(*args, check=False)
+        self.assertIn("need separate review dispatches", refused.stderr)
+        self.assertFalse(self.path.exists())
+        self.borrowed_review_matrix()
+        self.run_ledger(*args)
+        query = self.records()[0]["pick_query"]
+        self.assertEqual((query["review_kind"], query["kind"], query["selected_level"]), ("both", "security-review", 3))
+
     def test_review_without_an_explicit_pick_kind_still_routes(self):
         self.write_matrix_host()
         argv = ["review" if arg == "implement" else arg for arg in START]
-        result = self.run_ledger(*argv, "--level", "3", "--author", "claude",
+        result = self.run_ledger(*argv, "--level", "3", "--author", "claude", "--review-kind", "code",
                                  "--model", "gpt-6.2-sol", check=False)
         self.assertEqual(result.returncode, 0)
         record = self.records()[-1]
@@ -719,16 +853,72 @@ class LedgerTest(unittest.TestCase):
         for agent, model, authors in (("codex", "gpt-6.2-sol", []),
                                      ("claude", "claude-sonnet-5-5", ["--author", "antigravity"])):
             with self.subTest(agent=agent):
-                result = self.run_ledger(*START, "--kind", "review", "--level", "3", "--agent", agent,
-                                         "--model", model, *authors, check=False)
+                result = self.run_ledger(*START, "--kind", "review", "--review-kind", "code", "--level", "3",
+                                         "--agent", agent, "--model", model, *authors, check=False)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("assigned this review to codex" if authors else "requires --author", result.stderr)
                 self.assertFalse(self.path.exists())
 
+    def exception_gh(self, comments, login="owner", head="a" * 40):
+        """A fake gh on a synthetic PATH: the pull request view and the host CLI's login (docs/specs/review-scope.md D)."""
+        folder = Path(self.dir.name) / "bin"
+        folder.mkdir(exist_ok=True)
+        state = Path(self.dir.name) / "gh.json"
+        state.write_text(json.dumps({"pr": {"headRefOid": head, "comments": comments}, "login": login}))
+        fake = folder / "gh"
+        fake.write_text(f"#!{sys.executable}\n" + f"""import json, sys
+state = json.load(open({str(state)!r}))
+args = sys.argv[1:]
+if args[:2] == ["pr", "view"] and args[2] == "7" and args[3:5] == ["--repo", "owner/demo"]:
+    print(json.dumps(state["pr"]))
+elif args == ["api", "user", "--jq", ".login"] and state["login"]:
+    print(state["login"])
+else:
+    sys.exit(1)
+""")
+        fake.chmod(0o700)
+        self.env["PATH"] = f"{folder}{os.pathsep}{os.defpath}"
+
+    def test_an_owner_exception_lets_its_family_start_that_review(self):
+        # docs/specs/review-scope.md D3: the route assigns codex; the owner's exception names claude for code.
+        self.write_matrix_host()
+        head = "a" * 40
+
+        def note(cid, reviewer="claude", at=head, who="owner", kind="code"):
+            return {"body": f"<!-- fnl-exception kind={kind} head={at} reviewer={reviewer} -->", "author": {"login": who},
+                    "includesCreatedEdit": False, "url": f"https://github.com/owner/demo/pull/7#issuecomment-{cid}"}
+        argv = [*START, "--kind", "review", "--level", "3", "--author", "antigravity", "--agent", "claude",
+                "--model", "claude-sonnet-5-5"]
+        refused = self.run_ledger(*argv, "--review-kind", "code", check=False)
+        self.assertIn("assigned this review to codex", refused.stderr)  # no exception: as today
+        exception = ["--review-kind", "code", "--exception", "301", "--pr", "7", "--repo", "owner/demo"]
+        for comments, login, extra, reason in (
+            ([note(301, who="org-admin")], "owner", exception, "no owner exception by the host CLI's login"),
+            ([note(301)], None, exception, "no owner exception by the host CLI's login"),
+            ([note(301, at="b" * 40)], "owner", exception, "names kind code, head bbbbbbbbbbbb and family claude"),
+            ([note(301, kind="security")], "owner", exception, "names kind security"),
+            ([note(301)], "owner", exception[:-4], "needs --kind review, one --review-kind, --pr and --repo"),
+            ([note(301)], "owner", ["--review-kind", "both", *exception[2:]], "one --review-kind"),
+        ):
+            with self.subTest(reason=reason, login=login):
+                self.exception_gh(comments, login)
+                result = self.run_ledger(*argv, *extra, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+                self.assertFalse(self.path.exists())
+        self.exception_gh([note(301, reviewer="antigravity")])
+        result = self.run_ledger(*[a if a != "claude" else "antigravity" for a in argv[:-2]], "--model", "default",
+                                 *exception, check=False)
+        self.assertNotIn("names an author family", result.stderr)  # Q7, owner decision 10/12/2026
+        self.exception_gh([note(301)])
+        self.run_ledger(*argv, *exception)
+        record = self.records()[-1]
+        self.assertEqual((record["exception"], record["pick_query"]["review_kind"]), (301, "code"))
+
     def test_a_review_of_two_author_families_routes_to_a_third(self):
         # A pull request with claude and codex commits: neither author family may review it, a third one does.
         self.write_matrix_host()
-        argv = [*START, "--kind", "review", "--level", "3", "--author", "codex", "--author", "claude",
+        argv = [*START, "--kind", "review", "--review-kind", "code", "--level", "3", "--author", "codex", "--author", "claude",
                 "--author", "codex"]
         for agent, model in (("claude", "claude-sonnet-5-5"), ("codex", "gpt-6.2-sol")):
             with self.subTest(agent=agent):
@@ -749,7 +939,8 @@ class LedgerTest(unittest.TestCase):
 
     def test_a_single_author_keeps_the_old_record_and_old_records_still_read(self):
         self.write_matrix_host()
-        argv = [*START, "--kind", "review", "--level", "3", "--agent", "codex", "--model", "gpt-6.2-sol"]
+        argv = [*START, "--kind", "review", "--review-kind", "code", "--level", "3", "--agent", "codex",
+                "--model", "gpt-6.2-sol"]
         self.run_ledger(*argv, "--author", "claude", "--author", "claude")
         query = self.records()[-1]["pick_query"]
         self.assertEqual(query["author"], "claude")
@@ -775,9 +966,27 @@ class LedgerTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.path.exists())
 
-    def test_requested_review_kind_controls_fallback_and_pick(self):
+    def test_a_review_start_requires_a_review_kind_and_records_the_given_one(self):
         self.write_matrix_host()
         args = [*START, "--kind", "review", "--author", "claude", "--level", "3", "--model", "gpt-6.2-sol"]
+        refused = self.run_ledger(*args, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("a review requires --review-kind (code, security, docs, ui, both or a list)", refused.stderr)
+        self.assertFalse(self.path.exists())
+        self.run_ledger(*args, "--review-kind", "code")
+        self.assertEqual(self.records()[-1]["pick_query"]["review_kind"], "code")
+        # The routed kinds are recorded for post_review.py and merge_check.py (docs/specs/review-scope.md I6).
+        self.assertEqual(self.records()[-1]["review_kinds"], ["code"])
+        for value in ("code,ui", "code,code", "lint", "code,"):
+            with self.subTest(value=value):
+                result = self.run_ledger(*args, "--review-kind", value, check=False)
+                self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(self.records()), 1)
+
+    def test_requested_review_kind_controls_fallback_and_pick(self):
+        self.write_matrix_host()
+        args = [*START, "--kind", "review", "--review-kind", "code", "--author", "claude", "--level", "3",
+                "--model", "gpt-6.2-sol"]
         for extra in (["--pick-kind", "docs-review"], ["--review-kind", "security"],
                       ["--review-kind", "docs", "--pick-kind", "docs-review"]):
             with self.subTest(extra=extra):
@@ -794,7 +1003,8 @@ class LedgerTest(unittest.TestCase):
                   "- claude: levels 1-5\n- claudealt: levels 1-5; model claude-fable-5; roles code-review\n"
                   "- codex: levels 1-5\n")
         (self.path.parent / "host.md").write_text(host(matrix))
-        args = [*START, "--kind", "review", "--author", "claude", "--author-model", "claude-opus-5-5",
+        args = [*START, "--kind", "review", "--review-kind", "code", "--author", "claude",
+                "--author-model", "claude-opus-5-5",
                 "--level", "4", "--agent", "claude"]
         for install, model in (("claude", "claude-fable-5"), ("claudealt", "claude-opus-5-5")):
             failed = self.run_ledger(*args, "--install", install, "--model", model, check=False)
@@ -817,6 +1027,37 @@ class LedgerTest(unittest.TestCase):
         refused = self.run_ledger(*args, check=False)
         self.assertIn("need separate review dispatches", refused.stderr)
         self.assertEqual(len(self.records()), 1)
+
+    def test_one_dispatch_carries_every_kind_its_family_reviews_in_one_pass(self):
+        # docs/specs/review-scope.md I6: one dispatch, several kinds, recorded so each marker counts for its kind only.
+        from tests.test_route_pick import host
+        matrix = ("## Assignment matrix\n- Consent: yes (2026-11-09)\n- Judge: host\n"
+                  "- codex: levels 1-5; roles code-review, security-review\n- claude: levels 1-5\n")
+        config = self.path.parent / "host.md"
+        config.write_text(host(matrix))
+        args = [*START, "--kind", "review", "--author", "antigravity", "--model", "gpt-6.2-sol"]
+        self.run_ledger(*args, "--review-kind", "docs,security,code")
+        record = self.records()[-1]
+        self.assertEqual((record["review_kinds"], record["pick_query"]["review_kind"], record["pick_query"]["kind"]),
+                         (["code", "security", "docs"], "docs,security,code", "security-review"))
+        config.write_text(host(matrix.replace(", security-review", "").replace(
+            "claude: levels 1-5", "claude: levels 1-5; roles security-review")))
+        refused = self.run_ledger(*args, "--review-kind", "code,security,docs", check=False)
+        self.assertIn("code and security and docs need separate review dispatches", refused.stderr)
+        self.assertEqual(len(self.records()), 1)
+
+    def test_the_code_and_docs_group_left_beside_a_separate_security_run_starts(self):
+        # Code review B4 of PR 552: the group `review_route.py` emits is one the ledger accepts.
+        from tests.test_route_pick import host
+        matrix = ("## Assignment matrix\n- Consent: yes (2026-11-09)\n- Judge: host\n- claude: levels 1-5\n"
+                  "- codex: levels 1-5; model gpt-6.2-astra; roles security-review\n"
+                  "- codexalt: levels 1-5; model gpt-6.2-sol; roles code-review, docs-review\n")
+        (self.path.parent / "host.md").write_text(host(matrix))
+        args = [*START, "--kind", "review", "--author", "claude", "--install", "codexalt", "--model", "gpt-6.2-sol"]
+        self.run_ledger(*args, "--review-kind", "code,docs")
+        self.assertEqual(self.records()[-1]["review_kinds"], ["code", "docs"])
+        refused = self.run_ledger(*args, "--review-kind", "code,security,docs", check=False)
+        self.assertIn("need separate review dispatches", refused.stderr)
 
     def test_named_install_cannot_stand_in_for_a_different_agent_family(self):
         self.write_matrix_host()
@@ -914,7 +1155,7 @@ class LedgerTest(unittest.TestCase):
                                                  "--grade", "hard", "--agent", "claude", "--budget", "30",
                                                  "--work-type", "frontend", "--level", "3"])
         output = io.StringIO()
-        with mock.patch.object(route_pick, "answer", side_effect=RuntimeError("synthetic")), \
+        with mock.patch.object(route_pick, "pick", side_effect=RuntimeError("synthetic")), \
                 mock.patch.dict(os.environ, self.env, clear=True), contextlib.redirect_stdout(output), \
                 self.assertRaises(SystemExit) as refused:
             args.func(args)
@@ -927,15 +1168,17 @@ class LedgerTest(unittest.TestCase):
         # AC7 (docs/specs/routing-resolver.md decision 11): a review start records its own routing query, author
         # included, and ranks the dispatch within that query's survivors, not within an implement query.
         self.write_matrix_host()
-        argv = ["start", "--project", "demo", "--task", "review 7", "--kind", "review", "--grade", "hard",
-                "--agent", "codex", "--model", "gpt-6.2-sol", "--budget", "30", "--level", "3"]
+        argv = ["start", "--project", "demo", "--task", "review 7", "--kind", "review", "--review-kind", "code",
+                "--grade", "hard", "--agent", "codex", "--model", "gpt-6.2-sol", "--budget", "30", "--level", "3"]
         self.run_ledger(*argv, "--pick-kind", "code-review", "--author", "claude")
         rec = self.records()[-1]
         # No --coordinator: the record says claude, and the query uses route_pick.py's own default, as the
         # coordinator's own `route_pick.py pick` without the option does (code review of PR 418).
         self.assertEqual(rec["coordinator"], "claude")
         self.assertEqual(rec["pick_query"], {"kind": "code-review", "review_kind": "code", "work_type": None, "level": 3, "author": "claude",
-                                             "coordinator": None, "retry": False})
+                                             "coordinator": None, "retry": False, "requested_level": 3,
+                                             "selected_level": 3, "nearest_level": False, "route_reason": "assigned",
+                                             "selected_effort": "medium"})
         self.assertNotIn("claude", rec["pick_result"])
         self.assertIn("codex", rec["pick_result"])
         self.run_ledger(*argv, "--pick-kind", "code-review", "--author", "claude", "--author-model", "claude-haiku-5-5")
@@ -1814,6 +2057,24 @@ class LedgerReviewFixesTest(unittest.TestCase):
                 self.run_ledger("finish", ident, "--outcome", "rejected", "--rework-rounds", str(limit))
                 self.assertEqual(self.records()[-1]["rework_rounds"], limit)
 
+    def test_settings_rework_limit_controls_finish_validation(self):
+        import settings
+
+        (self.path.parent / "host.md").write_text("## Reviews\n- Rework limit: 4\n")
+        path = self.path.parent / "settings.json"
+        path.write_text(json.dumps({"schema": 1, "converted": "2026-12-01", "reviews": {"rework_limit": 2}}))
+        path.chmod(0o600)
+        with mock.patch.object(settings, "_TEST_JSON_PATH", True):
+            self.assertEqual(self.ledger.rework_limit(), 2)
+            for rounds in (2, 3):
+                args = self.ledger.build_parser().parse_args(
+                    ["finish", "d20261110-010000-0000", "--outcome", "rejected", "--rework-rounds", str(rounds)])
+                if rounds == 2:
+                    self.ledger.validate_finish(args)
+                else:
+                    with self.assertRaisesRegex(SystemExit, "above 2 needs a --reason"):
+                        self.ledger.validate_finish(args)
+
     def test_accepted_with_failed_tests_is_refused(self):
         ident = self.run_ledger(*START).stdout.strip()
         refused = self.run_ledger("finish", ident, "--outcome", "accepted", "--tests", "failed",
@@ -1974,6 +2235,32 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         self.assertEqual(len(self.records()), len(fixed) + 1)
 
     # Quota snapshots.
+    def test_start_warns_at_coordinators_lowest_cached_pool_only(self):
+        current = self.qp.now()
+        measured = self.qp.stamp(current - timedelta(minutes=5))
+        reset = self.qp.stamp(current + timedelta(hours=1))
+        warning = "Save the handover now:"
+        self.assertNotIn(warning, self.run_ledger(*START, "--coordinator", "codex").stderr)
+        for fraction in (0.11, 0.10):
+            self.cache({"codex": {"codex": self.entry("codex-rate-limits", [
+                ("codex", "5h", 0.8, reset), ("codex", "weekly", fraction, reset)], measured)}})
+            result = self.run_ledger(*START, "--coordinator", "codex")
+            self.assertEqual(result.stderr.count(warning), int(fraction <= 0.10))
+        self.assertIn("handover_state.py write --repo . --session", result.stderr)
+        self.assertIn("--host codex", result.stderr)
+        self.assertNotIn(warning, self.run_ledger(*START, "--coordinator", "claude").stderr)
+
+    def test_start_warns_for_live_rate_limit_marker_without_quota_reading(self):
+        current = self.qp.now()
+        warning = "Save the handover now:"
+        for age in (90, 5):
+            with self.qp.state_folder(create=True) as folder:
+                self.qp.write_json(folder, "limits.json",
+                                   {"claude": self.qp.stamp(current - timedelta(minutes=age))})
+            result = self.run_ledger(*START, "--coordinator", "claude")
+            self.assertEqual(result.stderr.count(warning), int(age == 5))
+        self.assertNotIn(warning, self.run_ledger(*START, "--coordinator", "codex").stderr)
+
     def test_quota_snapshot_per_family_and_none_where_no_single_reading(self):
         agy = self.entry("agy-usage", [("gemini", "5h", 0.5, "2026-11-10T05:00:00Z"),
                                        ("claude-gpt", "weekly", 0.9, "2026-11-14T00:00:00Z")])
@@ -2060,8 +2347,8 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         self.path.chmod(0o644)
         from tests.test_route_pick import MACHINE
         (self.root / "host.md").write_text(MACHINE)
-        start = ["start", "--project", "demo", "--task", "t", "--kind", "review", "--author", "codex", "--grade", "easy",
-                 "--agent", "claude", "--budget", "10", "--level", "1"]
+        start = ["start", "--project", "demo", "--task", "t", "--kind", "review", "--review-kind", "code",
+                 "--author", "codex", "--grade", "easy", "--agent", "claude", "--budget", "10", "--level", "1"]
         first = self.run_ledger(*start).stdout.strip()
         self.assertEqual(self.records()[-1]["id"], first)
         self.assertNotIn("quota_start", self.records()[-1])
@@ -2133,8 +2420,8 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         self.cache({"claude": {"default": self.claude_entry()}})
         from tests.test_route_pick import MACHINE
         (self.root / "host.md").write_text(MACHINE)
-        start = ["start", "--project", "demo", "--task", "t", "--kind", "review", "--author", "codex", "--grade", "easy",
-                 "--agent", "claude", "--budget", "10", "--level", "1"]
+        start = ["start", "--project", "demo", "--task", "t", "--kind", "review", "--review-kind", "code",
+                 "--author", "codex", "--grade", "easy", "--agent", "claude", "--budget", "10", "--level", "1"]
         first = self.run_ledger(*start).stdout.strip()
         self.assertEqual(self.records()[-1]["quota_start"]["pools"]["session/5h"]["remaining"], 0.62)
         self.run_ledger("finish", first, "--outcome", "rejected")
@@ -2176,7 +2463,9 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
                 self.assertEqual(show(model), shown, model)
         host.assert_not_called()
         cfg.assert_not_called()
-        with mock.patch.dict(sys.modules, {"route_pick": None}):
+        # The catalog's model list, through the resolver (decision-matrix.md part G2); without it, `other`.
+        self.assertEqual(show("claude-fable-5-2"), "claude-fable-5-2")
+        with mock.patch.dict(sys.modules, {"decision_matrix": None}):
             self.assertEqual(show("claude-sonnet-5-5"), "other")
 
     def test_display_runner_is_the_agent_word_never_the_install(self):
@@ -2371,7 +2660,7 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         self.write(measured_pair("m", effort="medium"))
         cards = json.loads(self.run_ledger("summary", "--scorecard", "--json").stdout)
         self.assertEqual(list(cards[0]), ["kind", "level", "runner", "model", "effort", "runs", "first_pass", "rework",
-                                          "escalations", "small"])
+                                          "escalations", "small", "row", "family"])
         quota = json.loads(self.run_ledger("summary", "--quota", "--json").stdout)
         self.assertEqual(set(quota), {"rows", "measured", "unmeasured", "unreadable"})
         self.assertEqual(list(quota["rows"][0]), ["family", "pool", "model", "effort", "pairs", "median_pp", "small"])

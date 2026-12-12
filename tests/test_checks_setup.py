@@ -75,9 +75,8 @@ def load(name, path):
 
 class ChecksSetupTest(unittest.TestCase):
     def setUp(self):
-        scratch = ROOT / '.finolabs/tmp'  # git-ignored; keeps test files inside the checkout
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temp = tempfile.TemporaryDirectory(dir=scratch)
+        # Keep synthetic Git config and hooks in the run's temporary area.
+        self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         base = Path(self.temp.name).resolve()
         self.home = account(self, base / 'home')
@@ -259,10 +258,20 @@ class ChecksSetupTest(unittest.TestCase):
         self.assertEqual(data['sources'], [])
         self.assertEqual({item['where'] for item in data['skipped']}, {'package.json', 'Makefile'})
 
+    def test_detect_proposes_the_standard_test_command_of_a_language(self):
+        (self.repo / 'go.mod').write_text('module example.com/x\n')
+        (self.repo / 'Cargo.toml').write_text('[package]\nname = "x"\n')
+        data = json.loads(self.cli('detect', '--root', str(self.repo), '--json')[1])
+        self.assertEqual([item['argv'] for item in data['checks']], [['go', 'test', './...'], ['cargo', 'test']])
+        (self.repo / 'Makefile').write_text('test:\n\tgo test ./...\n')  # the project's own command wins
+        data = json.loads(self.cli('detect', '--root', str(self.repo), '--json')[1])
+        self.assertEqual([item['argv'] for item in data['checks']], [['make', 'test']])
+
     def test_detect_with_nothing_found(self):
         code, out, _ = self.cli('detect', '--root', str(self.repo))
         self.assertEqual(code, 0)
         self.assertIn('No checks found', out)
+        self.assertIn('any language', out)
 
     # Stored argument form
 
@@ -386,8 +395,7 @@ class ChecksSetupTest(unittest.TestCase):
         self.assertEqual(json.loads((self.repo / '.finolabs/vibecode/settings.json').read_text()),
                          {'version': 1, 'parallel': '5'})
         self.assertEqual(self.module().checks_for(code_, root=self.repo), ([], 'no entry'))
-        for path in (ROOT / 'skills/delegate/scripts/parallel_slots.py', ROOT / 'scripts/parallel_slots.py',
-                     ROOT / 'skills/status/scripts/parallel_slots.py'):
+        for path in (ROOT / 'skills/delegate/scripts/parallel_slots.py', ROOT / 'scripts/parallel_slots.py'):
             with self.subTest(path=str(path.relative_to(ROOT))):
                 reader = load('settings_reader_' + path.parent.parent.name + path.stem, path)
                 self.assertEqual(reader.parse_config('', self.repo)['limit'], 5)
@@ -427,6 +435,35 @@ class ChecksSetupTest(unittest.TestCase):
         code, out, _ = self.cli('receipt', 'off', '--root', str(self.repo))
         self.assertEqual(self.cli('apply', '--yes', '--digest', out.split('Digest: ')[1].splitlines()[0])[0], 0)
         self.assertFalse(reader.receipt_mode(code_, root=self.repo))
+
+    def test_merge_tree_mark_is_its_own_previewed_yes_off_by_default_and_kept_by_later_saves(self):
+        reader = load('checks_list_merge_tree', SCRIPTS / 'checks_list.py')
+        digest = self.preview('budget=["make","budget"]', 'lint=["make","lint"]')
+        self.assertEqual(self.cli('apply', '--yes', '--digest', digest)[0], 0)
+        self.assertEqual(reader.merge_tree_for(self.code(), self.repo), ([], None))
+        code, out, err = self.cli('merge-tree', 'on', '--root', str(self.repo))
+        self.assertEqual(code, 1)
+        self.assertNotIn('Digest', out)
+        code, out, err = self.cli('merge-tree', 'on', '--check', 'nope', '--root', str(self.repo))
+        self.assertEqual(code, 1)
+        code, out, err = self.cli('merge-tree', 'on', '--check', 'budget', '--root', str(self.repo))
+        self.assertEqual(code, 0, err)
+        for phrase in ('budget: ["make", "budget"]', 'once more', 'blocks the merge', 'git 2.38 or later'):
+            self.assertIn(phrase, out)
+        self.assertEqual(reader.merge_tree_for(self.code(), self.repo), ([], None))  # nothing before the yes
+        self.assertEqual(self.cli('apply', '--yes', '--digest', out.split('Digest: ')[1].splitlines()[0])[0], 0)
+        self.assertEqual(reader.merge_tree_for(self.code(), self.repo), ([('budget', ['make', 'budget'])], None))
+        # The receipt mode and a later save keep the mark of a check that stays in the list.
+        _, out, _ = self.cli('receipt', 'on', '--root', str(self.repo))
+        self.cli('apply', '--yes', '--digest', out.split('Digest: ')[1].splitlines()[0])
+        self.assertEqual(reader.merge_tree_for(self.code(), self.repo), ([('budget', ['make', 'budget'])], None))
+        self.assertTrue(reader.receipt_mode(self.code(), root=self.repo))
+        self.cli('apply', '--yes', '--digest', self.preview('budget=["make","budget"]'))
+        self.assertEqual(reader.merge_tree_for(self.code(), self.repo), ([('budget', ['make', 'budget'])], None))
+        code, out, err = self.cli('merge-tree', 'off', '--root', str(self.repo))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.cli('apply', '--yes', '--digest', out.split('Digest: ')[1].splitlines()[0])[0], 0)
+        self.assertEqual(reader.merge_tree_for(self.code(), self.repo), ([], None))
 
     def test_receipt_mode_is_off_by_default_and_needs_a_list(self):
         reader = load('checks_list_default', SCRIPTS / 'checks_list.py')
@@ -786,7 +823,7 @@ class ProjectFileTest(unittest.TestCase):
                 self.assertIsNone(reader.receipt_status(code_, 'a' * 40, root=self.repo))
                 code, out, _ = self.cli('show', '--root', str(self.repo))
                 self.assertIn(CHANGED, out)
-                self.assertIn('/setup checks', out)
+                self.assertIn('/setup verify', out)
 
     def test_receipt_mode_lives_in_the_file(self):
         self.save('test=["make","test"]')
@@ -804,7 +841,7 @@ class ProjectFileTest(unittest.TestCase):
         self.assertFalse(self.reader().receipt_mode(self.code(), root=self.repo))
         self.assertEqual(self.host.read_bytes(), host)
 
-    # Light checks: outside the heavy-job lock, only through the approved file
+    # Light checks: a mark in the approved file only; every check takes the heavy-job lock
 
     def light(self):
         return self.reader().light_for(self.code(), root=self.repo)[1]
@@ -822,10 +859,12 @@ class ProjectFileTest(unittest.TestCase):
                                   '--check', 'unit=["python3","-m","unittest","tests.test_a"]',
                                   '--check', 'e2e=["make","e2e"]')
         self.assertEqual(code, 0, err)
-        self.assertIn('Light (outside the heavy-job lock): unit\n', out)
+        self.assertIn('Light (every check still takes the heavy-job lock): unit\n', out)
         self.assertIn('Heavy (queue for the heavy-job lock): e2e\n', out)
         self.assertIn('"heavy": false', out)
-        self.assertLess(out.index('Light (outside'), out.index('Digest: '))
+        self.assertLess(out.index('Light (every check'), out.index('Digest: '))
+        # The whole preview agrees with itself: no check is said to skip the lock or its gates.
+        self.assertNotRegex((out + err).lower(), r'outside the [a-z -]*lock|bypass|skips? the [a-z -]*(?:lock|gate)')
 
     def test_light_and_heavy_flags_override_the_default(self):
         self.save('unit=["python3","-m","unittest","tests.test_a"]', 'lint=["make","lint"]')
@@ -896,9 +935,8 @@ class HookTest(unittest.TestCase):
     """The optional pre-push hook: resolved hooks folder, preview, digest, backup, no silent overwrite."""
 
     def setUp(self):
-        scratch = ROOT / '.finolabs/tmp'
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temp = tempfile.TemporaryDirectory(dir=scratch)
+        # Keep synthetic Git config and hooks in the run's temporary area.
+        self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         base = Path(self.temp.name).resolve()
         self.home = account(self, base / 'home')
@@ -915,7 +953,7 @@ class HookTest(unittest.TestCase):
         self.git('-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.com', 'commit', '-qm', 'Start')
         self.hooks = Path(self.git('rev-parse', '--absolute-git-dir')).resolve() / 'hooks'
         self.hooks.mkdir(exist_ok=True)
-        self.script = base / 'plugin/skills/checks/scripts/checks.py'
+        self.script = base / 'plugin/skills/verify/scripts/checks.py'
         self.script.parent.mkdir(parents=True)
         self.script.write_text('# synthetic\n')
 

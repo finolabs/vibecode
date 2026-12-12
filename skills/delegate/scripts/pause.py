@@ -28,7 +28,7 @@ LIFETIME = 24 * 3600
 SKEW = 300
 SESSION = re.compile(r'[A-Za-z0-9-]{8,64}')
 DISPATCH = re.compile(r'[A-Za-z0-9-]{1,40}')
-HANDOVER = re.compile(r'[0-9a-f]{16}\.md')
+HANDOVER = re.compile(r'[0-9a-f]{16}(?:-[0-9a-f]{64}-(?:claude|codex|antigravity))?\.md')
 CACHE_LIMIT = 16 * 1024 * 1024
 CACHE_MAX_AGE = 900
 FAMILIES = ('claude', 'codex', 'agy')
@@ -188,39 +188,20 @@ def checkpoint_problem(session, started):
     import handover_state
     if started is None:
         return 'no active pause'
-    if not handover_state.read(session):
+    snapshot = handover_state.session_snapshot(session)
+    if snapshot is None or not snapshot[1]:
         return 'not readable'
-    try:
-        with dr.data_folder('state/handover', private=True) as folder:
-            info = os.stat(handover_state.filename(session), dir_fd=folder, follow_symlinks=False)
-    except (OSError, ValueError):
-        return 'not readable'
-    return None if info.st_mtime > started else 'older than the pause'
+    return None if snapshot[0] > started else 'older than the pause'
 
 
 def host_section_on():
-    """True when the one real `## Agent snapshot` heading holds `- Snapshot: on` (fenced examples ignored)."""
-    try:
-        text = dr.read_data('host.md').decode('utf-8')
-    except (OSError, ValueError, UnicodeError):
-        return False
-    lines, fence = [], None
-    for line in text.splitlines():
-        match = re.match(r'^\s*(`{3,}|~{3,})', line)
-        if match:
-            if fence is None:
-                fence = match[1]
-            elif match[1][0] == fence[0] and len(match[1]) >= len(fence) and line.strip() == match[1]:
-                fence = None  # a line with an info string after the run does not close a fence
-        elif fence is None:
-            lines.append(line)
-    parts = re.split(r'^#{1,2} (.+?)\s*$', '\n'.join(lines), flags=re.M)
-    found = [parts[i + 1].strip() for i in range(1, len(parts), 2) if parts[i] == 'Agent snapshot']
-    return len(found) == 1 and found[0] == '- Snapshot: on'
+    """Whether the pause view of the agent snapshot opt-in is on."""
+    from settings import agent_snapshot
+    return agent_snapshot()
 
 
 def process_counts():
-    """{family: count} from the dashboard's last snapshot, read as data only; None when not observed.
+    """{family: count} from a snapshot kept by an older installation, read as data only; None when not observed.
 
     No collection happens here. Metrics consent, the snapshot setting and both off switches must allow it, and the
     snapshot must be recent and without a failure reason."""

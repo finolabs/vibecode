@@ -156,6 +156,54 @@ class ParallelSlotsTest(unittest.TestCase):
         self.host(32, None)
         self.assertEqual(slots.status()['limit'], 32)
 
+    def test_ready_review_takes_the_next_free_slot_without_preemption(self):
+        """Part E: with caps full nobody is admitted; the freed slot goes to the waiting review, not new work."""
+        self.host(6, 'codex=2')
+        self.ledger(['codex', 'codex'])
+        for kind, waiting in [('implementation', 'review:5'), ('review', 'implementation:5')]:
+            with self.subTest(kind=kind):
+                self.assertEqual(self.command('check', '--family', 'codex', '--kind', kind, '--waiting', waiting),
+                                 (3, 'Parallel slots: full\n'))
+        self.write('ledger.jsonl', ''.join(json.dumps(r) + '\n' for r in [
+            dict(event='start', id='0', agent='codex', project=self.repo.name), dict(event='finish', id='0'),
+            dict(event='start', id='1', agent='codex', project=self.repo.name)]))
+        self.assertEqual(self.command('check', '--family', 'codex', '--kind', 'implementation', '--waited', '20',
+                                      '--waiting', 'review:5'),
+                         (3, 'Parallel slots: wait (a ready review that waited 5 min goes first)\n'))
+        self.assertEqual(self.command('check', '--family', 'codex', '--kind', 'review', '--waited', '5',
+                                      '--waiting', 'implementation:20'), (0, 'Parallel slots: available\n'))
+        self.assertEqual(self.command('check', '--family', 'codex', '--kind', 'review', '--count', '2'),
+                         (3, 'Parallel slots: full\n'))
+
+    def test_waiting_reviews_are_first_in_first_out(self):
+        self.host(6, None)
+        self.assertEqual(self.command('check', '--family', 'claude', '--kind', 'review', '--waited', '3',
+                                      '--waiting', 'review:8', '--waiting', 'review:1'),
+                         (3, 'Parallel slots: wait (a ready review that waited 8 min goes first)\n'))
+        self.assertEqual(self.command('check', '--family', 'claude', '--kind', 'review', '--waited', '8',
+                                      '--waiting', 'review:3', '--waiting', 'review:1'),
+                         (0, 'Parallel slots: available\n'))
+        self.assertEqual(slots.ahead('review', 3, [('review', 1), ('review', 8), ('review', 5)]), ('review', 8))
+
+    def test_implementation_past_the_aging_bound_goes_before_newer_reviews(self):
+        self.host(6, None)
+        bound = slots.AGING_MINUTES
+        self.assertEqual(self.command('check', '--family', 'claude', '--kind', 'implementation',
+                                      '--waited', str(bound - 1), '--waiting', 'review:1'),
+                         (3, 'Parallel slots: wait (a ready review that waited 1 min goes first)\n'))
+        self.assertEqual(self.command('check', '--family', 'claude', '--kind', 'implementation',
+                                      '--waited', str(bound), '--waiting', 'review:1', '--waiting', 'review:2'),
+                         (0, 'Parallel slots: available\n'))
+        self.assertEqual(self.command('check', '--family', 'claude', '--kind', 'review', '--waited', '2',
+                                      '--waiting', f'implementation:{bound}'),
+                         (3, f'Parallel slots: wait (a ready implementation that waited {bound} min goes first)\n'))
+        # Aging admits in turn only; a review that waited longer still goes first, and no cap is raised.
+        self.assertEqual(slots.ahead('implementation', bound, [('review', bound + 5)]), ('review', bound + 5))
+        self.ledger(['claude'] * 6)
+        self.assertEqual(self.command('check', '--family', 'claude', '--kind', 'implementation',
+                                      '--waited', str(bound * 10), '--waiting', 'review:1'),
+                         (3, 'Parallel slots: full\n'))
+
     def test_antigravity_has_one_machine_wide_slot_across_projects(self):
         """agybird 0.4.8 holds one desktop lock per machine (owner decision 4, 28/11/2026)."""
         self.host(6, None)
@@ -387,9 +435,8 @@ class ParallelSlotsTest(unittest.TestCase):
                 mock.patch.object(subprocess, 'Popen', side_effect=AssertionError('process')):
             self.assertEqual(slots.status()['free'], 5)
         self.assertEqual(snapshot(), before)
-        for folder in ('delegate', 'status'):
-            self.assertEqual((ROOT / 'scripts/parallel_slots.py').read_bytes(),
-                             (ROOT / 'skills' / folder / 'scripts/parallel_slots.py').read_bytes())
+        self.assertEqual((ROOT / 'scripts/parallel_slots.py').read_bytes(),
+                         (ROOT / 'skills/delegate/scripts/parallel_slots.py').read_bytes())
 
     def test_environment_paths_cannot_replace_canonical_state(self):
         self.host(8, None)

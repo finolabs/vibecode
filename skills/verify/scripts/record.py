@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""Print a metadata receipt or persist delegated verification.
+
+When the user has turned usage metrics on, the plugin's hook reads this command
+after it runs and records only the receipt's metadata with the session.
+
+The verify command writes private local metadata, never a usage event; so do the test receipts heavy_run.py writes
+through append_test_run in a delegated run (docs/specs/worker-mode.md).
+write_relay, called by post_review.py after it observed a relayed review, leaves one
+pending relay receipt for the metrics hook, only when the user consented to metrics.
+For keep, the command first answers the routing query in process (route_pick, cached quota only): a keep
+that overrides another install's top candidate needs reason needs-context, never-delegated or user-choice
+with --route-by user, else it is refused with exit 2 (docs/specs/auto-gate-start-of-work.md). When the
+auto gate is enabled, an allowed keep also writes its local repository decision file. A routing error or a
+failed decision write never changes the receipt or exit code. Under Delegation mode auto, when that route
+picks another install, a keep of more than one task is refused with exit 2 unless the reason is user-choice with
+--route-by user (owner decision, 08/12/2026). Only the delegate copy holds route_pick.py and mode.py, so only it
+routes a keep; another copy prints the receipt and a warning. The router receipt is followed, only under
+Delegation mode auto, by one fixed line that sends the agent to the keep-or-hand-off step before it reads code.
+"""
+
+import argparse
+import hashlib
+import json
+import subprocess
+import os
+import re
+import stat
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True  # receipts never write import caches
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
+
+DEPTHS = ("MIN", "NORMAL", "DEEP")
+TRIGGERS = ("none", "contract", "security", "privacy", "permission", "migration", "dependency",
+            "uncertainty", "consumers", "irreversible", "calculation", "prediction", "input")
+REASONS = ("needs-context", "brief-costs-more", "hard-grade", "no-delegate", "never-delegated", "user-choice")
+ROUTE_BY = ("table", "judge", "user")
+OVERRIDE_REASONS = ("needs-context", "never-delegated", "user-choice")
+# A copy of route_pick.py's kinds (assignments.KINDS + run_choice.EXTRA_KINDS); a test keeps them equal.
+KEEP_KINDS = ("implement", "code-review", "security-review", "advisor", "ui-review", "docs-review", "plan",
+              "mechanical", "base-merge")
+AUTO_ROUTER_LINE = ("Delegation mode auto: run delegate keep-or-hand-off now, before reading code; "
+                    "context you build by reading is not a reason to keep.")
+
+
+JUDGE_SITES = ("route", "depth", "activity", "instruction")
+JUDGE_GRADERS = ("judge", "agent")
+JUDGE_RESULTS = ("validated", "unverified")
+JUDGE_FOLLOWED = ("yes", "no", "na")
+
+
+def task_count(value):
+    count = int(value)
+    if not 1 <= count <= 999:
+        raise argparse.ArgumentTypeError("a keep receipt holds 1 to 999 tasks")
+    return count
+
+
+def task_id(value):
+    if re.fullmatch(r"T[0-9]{1,4}", value) is None:
+        raise argparse.ArgumentTypeError("task id must match T[0-9]{1,4}")
+    return value
+
+
+
+def dispatch_id(value):
+    if re.fullmatch(r"d[0-9]{8}-[0-9]{6}-[0-9a-f]{4}", value) is None:
+        raise ValueError("invalid dispatch id")
+    return value
+
+
+def child_environment():
+    """Keep coordinator credentials and home/config overrides out of children."""
+    env = {k: os.environ[k] for k in ("PATH", "LANG", "TMPDIR") if k in os.environ}
+    env.setdefault("PATH", os.defpath)
+    return env
+
+
+def git(checkout, *args):
+    done = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+                           "-c", "core.untrackedCache=false", "-C", str(checkout), *args],
+                          capture_output=True, text=True, encoding="utf-8", timeout=15,
+                          check=True, env=child_environment())
+    return done.stdout.strip()
+
+
+def checkout_identity(checkout):
+    root = git(checkout, "rev-parse", "--show-toplevel")
+    return hashlib.sha256(os.fsencode(Path(root).resolve())).hexdigest()
+
+
+def current_head(checkout):
+    return git(checkout, "rev-parse", "--verify", "HEAD^{commit}")
+
+
+def validate_verification(rec):
+    if (not isinstance(rec, dict) or set(rec) !=
+            {"kind", "id", "head", "checkout_id", "tests", "mechanical", "criteria", "evidence_id"}
+            or rec["kind"] != "verify" or dispatch_id(rec["id"]) != rec["id"]
+            or not isinstance(rec["head"], str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", rec["head"])
+            or not isinstance(rec["checkout_id"], str) or not re.fullmatch(r"[0-9a-f]{64}", rec["checkout_id"])
+            or (rec["evidence_id"] is not None and (not isinstance(rec["evidence_id"], str) or not re.fullmatch(r"[0-9a-f]{64}", rec["evidence_id"])))
+            or rec["tests"] not in ("passed", "failed", "not-run")
+            or rec["mechanical"] not in ("passed", "failed")
+            or not isinstance(rec["criteria"], list) or len(rec["criteria"]) > 150):
+        raise ValueError("invalid verification receipt")
+    seen = set()
+    for item in rec["criteria"]:
+        if (not isinstance(item, dict) or set(item) != {"id", "answer", "source", "fallback"}
+                or not isinstance(item["id"], str) or not re.fullmatch(r"C[0-9]{1,4}(?:\.[12])?", item["id"])
+                or item["id"] in seen or item["answer"] not in ("yes", "no", "insufficient")
+                or item["source"] not in ("jev", "host") or type(item["fallback"]) is not bool
+                or (item["fallback"] and item["source"] != "host")):
+            raise ValueError("invalid criterion metadata")
+        seen.add(item["id"])
+    return rec
+
+
+def write_verification(dispatch, head, tests, mechanical, criteria, checkout, evidence_id=None):
+    import data_root as dr
+    rec = validate_verification(dict(kind="verify", id=dispatch, head=head, tests=tests,
+                                    mechanical=mechanical, criteria=criteria, evidence_id=evidence_id,
+                                    checkout_id=checkout_identity(checkout)))
+    if current_head(checkout) != head:
+        raise ValueError("checkout head changed")
+    with dr.data_folder("state/verification", create=True, private=True) as folder:
+        try:
+            dr.atomic_write(folder, dispatch + ".json", json.dumps(rec).encode())
+        except PermissionError:
+            # Inside the shared sandbox a run may write its own receipt file but not rename into the folder.
+            write_own_file(folder, dispatch + ".json", json.dumps(rec).encode())
+    return rec
+
+
+def write_own_file(folder, name, data):
+    """Write `name` in place: no link followed, a regular owner-only file with one link, truncated first."""
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=folder)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+                or stat.S_IMODE(info.st_mode) & 0o077):
+            raise ValueError("unsafe receipt file")
+        os.ftruncate(fd, 0)
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def read_verification(dispatch):
+    import data_root as dr
+    dispatch_id(dispatch)
+    with dr.data_folder("state/verification", private=True) as folder:
+        raw = dr.read_file(folder, dispatch + ".json", 65536)
+    if not raw:
+        # The shared sandbox's wrapper makes the run's receipt empty before launch, and a retired one is emptied
+        # where it cannot be unlinked: an empty file is no receipt.
+        raise FileNotFoundError("no verification receipt")
+    rec = validate_verification(json.loads(raw))
+    if rec["id"] != dispatch:
+        raise ValueError("receipt belongs to another dispatch")
+    return rec
+
+# Test receipts `heavy_run.py` writes for a worker's plain unittest runs (docs/specs/worker-mode.md A4).
+TEST_RECEIPTS = "state/test-receipts"
+TEST_RUN_KEYS = {"head", "checkout_id", "at_top", "extra_env", "clean_before", "clean_after", "modules", "exit", "passed",
+                 "failed", "skipped", "time"}
+TEST_RUNS = 32
+TEST_MODULE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", re.ASCII)
+
+
+def bounded_count(value, high=10 ** 7):
+    return type(value) is int and 0 <= value <= high
+
+
+def validate_test_receipt(rec):
+    """Metadata only: the dispatch, then per run the head, checkout identity, whether it ran at the checkout's top level
+    and with extra environment names, clean state, modules, exit code, counts and time."""
+    if (not isinstance(rec, dict) or set(rec) != {"v", "writer", "id", "runs"} or rec["v"] != 1
+            or rec["writer"] != "heavy_run" or not isinstance(rec["id"], str) or dispatch_id(rec["id"]) != rec["id"]
+            or not isinstance(rec["runs"], list) or not 1 <= len(rec["runs"]) <= TEST_RUNS):
+        raise ValueError("invalid test receipt")
+    for run in rec["runs"]:
+        if (not isinstance(run, dict) or set(run) != TEST_RUN_KEYS
+                or not isinstance(run["head"], str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", run["head"])
+                or not isinstance(run["checkout_id"], str) or not re.fullmatch(r"[0-9a-f]{64}", run["checkout_id"])
+                or type(run["at_top"]) is not bool or type(run["extra_env"]) is not bool
+                or type(run["clean_before"]) is not bool or type(run["clean_after"]) is not bool
+                or not isinstance(run["modules"], list) or not 1 <= len(run["modules"]) <= 50
+                or not all(isinstance(m, str) and len(m) <= 200 and TEST_MODULE.fullmatch(m) for m in run["modules"])
+                or type(run["exit"]) is not int or not -255 <= run["exit"] <= 255
+                or not all(bounded_count(run[key]) for key in ("passed", "failed", "skipped"))
+                or not bounded_count(run["time"], 2 ** 40)):
+            raise ValueError("invalid test run")
+    return rec
+
+
+def append_test_run(dispatch, run):
+    """Add one run to the dispatch's test receipt (newest 32 kept): private folder, folder lock, atomic replace."""
+    import fcntl
+    import data_root as dr
+    dispatch_id(dispatch)
+    with dr.data_folder(TEST_RECEIPTS, create=True, private=True) as folder:
+        fcntl.flock(folder, fcntl.LOCK_EX)  # released when the folder descriptor closes
+        try:
+            old = validate_test_receipt(json.loads(dr.read_file(folder, dispatch + ".json", 65536)))
+            # A receipt that names another dispatch is never carried forward under this one (worker-mode.md A4).
+            runs = old["runs"] if old["id"] == dispatch else []
+        except (FileNotFoundError, ValueError):
+            runs = []  # a missing or invalid receipt starts again; an unsafe one fails the write below
+        rec = validate_test_receipt(dict(v=1, writer="heavy_run", id=dispatch, runs=[*runs, run][-TEST_RUNS:]))
+        dr.atomic_write(folder, dispatch + ".json", json.dumps(rec).encode())
+    return rec
+
+
+def read_test_receipt(dispatch):
+    import data_root as dr
+    dispatch_id(dispatch)
+    with dr.data_folder(TEST_RECEIPTS, private=True) as folder:
+        rec = validate_test_receipt(json.loads(dr.read_file(folder, dispatch + ".json", 65536)))
+    if rec["id"] != dispatch:
+        raise ValueError("receipt belongs to another dispatch")
+    return rec
+
+
+def write_relay(run, reviewer, kind, by, authority):
+    """Leave one pending relay receipt (four enum fields) for the metrics hook; True when written.
+
+    `run` is the 32-hex id of the posting run (its body is post-<run>/body.md), so only the hook of the
+    session whose command named that body claims it. Nothing is written without metrics consent. The
+    hook turns it into one `relay` event of that session and deletes it; an unclaimed receipt goes with
+    the markers after seven days. Raises ValueError for a run id, field or pair outside the schema.
+    """
+    import fnl_metrics as fm
+    fields = {"reviewer": reviewer, "kind": kind, "by": by, "authority": authority}
+    if (not isinstance(run, str) or re.fullmatch(r"[0-9a-f]{32}", run) is None
+            or not all(check(fields[key]) for key, check in fm.SCHEMA["relay"].items())
+            or not fm.valid_relay_pairs(fields)):
+        raise ValueError("invalid relay receipt")
+    if not fm.enabled():
+        return False
+    folder = fm.ensure_dir(fm.ensure_dir(fm.state_dir(), follow=True) / "markers")
+    fm.atomic_write(folder / (run + ".relay"), json.dumps(fields))
+    return True
+
+
+def keep_route(args):
+    """(agent, model, own install) of the top usable candidate, or (None, None, True) when there is none.
+
+    Own means the coordinator's exact install, the one route_pick marks self: --coordinator-install, else the
+    coordinator family's default install. Raises on any routing error, including an unknown coordinator family."""
+    import route_pick
+    result = route_pick.answer(None, args.level, dispatcher=args.coordinator, kind=args.kind)
+    if result.state != "valid" or not result.survivors:
+        return None, None, True
+    agent, _listed = result.survivors[0]
+    model = result.emitted[agent][0]
+    own = result.coordinator
+    if own is None:
+        raise ValueError("coordinator")
+    return agent, model, agent == (args.coordinator_install or own)
+
+
+def delegation_mode():
+    """The effective Delegation mode from mode.py beside this script; raises when it cannot be read."""
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
+    from mode import effective
+    return effective(keys=["delegation_mode"])["delegation_mode"]
+
+
+def gate_enabled():
+    """Whether the auto gate is on for the canonical mode, as auto_gate.py beside this script reads it.
+
+    False when auto_gate.py is absent (copies outside delegate) or on any error."""
+    try:
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
+        from mode import effective
+        from auto_gate import enabled
+        return enabled(effective)
+    except Exception:
+        return False
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    router = sub.add_parser("router", help="print the depth receipt")
+    router.add_argument("--depth", required=True, choices=DEPTHS)
+    router.add_argument("--trigger", required=True, choices=TRIGGERS)
+    task = sub.add_parser("task", help="print the task receipt", allow_abbrev=False)
+    task.add_argument("--id", required=True, type=task_id)
+    keep = sub.add_parser("keep", help="print the keep receipt", allow_abbrev=False)  # the hook reads full flag names
+    keep.add_argument("--tasks", required=True, type=task_count, help="how many tasks you kept for this reason")
+    keep.add_argument("--reason", required=True, choices=REASONS)
+    keep.add_argument("--route-by", default="table", choices=ROUTE_BY)
+    keep.add_argument("--kind", default="implement", choices=KEEP_KINDS, help="the route_pick.py kind of the kept work")
+    keep.add_argument("--level", required=True, type=int, choices=range(1, 6), help="the work's level, as for route_pick.py")
+    keep.add_argument("--coordinator", help="your family; default: the one recorded on this machine")
+    keep.add_argument("--coordinator-install", metavar="LABEL",
+                      help="your exact install, as for route_pick.py; default: your family's default install")
+    judge = sub.add_parser("judge", help="print the judge receipt", allow_abbrev=False)
+    judge.add_argument("--site", required=True, choices=JUDGE_SITES)
+    judge.add_argument("--grader", required=True, choices=JUDGE_GRADERS)
+    judge.add_argument("--result", required=True, choices=JUDGE_RESULTS)
+    judge.add_argument("--followed", required=True, choices=JUDGE_FOLLOWED)
+    verify = sub.add_parser("verify", help="write a local verification receipt", allow_abbrev=False)
+    verify.add_argument("--id", required=True)
+    verify.add_argument("--head", required=True)
+    verify.add_argument("--tests", required=True, choices=("passed", "failed", "not-run"))
+    verify.add_argument("--mechanical", required=True, choices=("passed", "failed"))
+    verify.add_argument("--criteria-file", required=True, help="JSON metadata, never criterion text")
+    verify.add_argument("--checkout", default=".")
+    verify.add_argument("--evidence-id", help="optional SHA-256 of the private host request packet")
+    args = parser.parse_args()
+    if args.command == "verify":
+        try:
+            with open(args.criteria_file, "rb") as stream:
+                raw = stream.read(65537)
+            if len(raw) > 65536:
+                raise ValueError("criteria too large")
+            write_verification(args.id, args.head, args.tests, args.mechanical,
+                               json.loads(raw), args.checkout, args.evidence_id)
+        except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+            parser.exit(2, "record: verification refused\n")
+        print("verify receipt: recorded")
+        return
+    if args.command == "router":
+        print("router receipt: depth=%s trigger=%s" % (args.depth, args.trigger))
+        try:
+            auto = delegation_mode() == "auto"
+        except Exception:
+            auto = False  # the receipt line alone, as before
+        if auto:
+            print(AUTO_ROUTER_LINE)
+        return
+    if args.command == "task":
+        print("task receipt: id=%s" % args.id)
+        return
+    if args.command == "judge":
+        if ((args.grader == "agent" and args.result != "validated")
+                or (args.followed != "na" and (args.grader != "judge" or args.result != "validated"))):
+            parser.error("invalid judge field pair")
+        print("judge receipt: site=%s grader=%s result=%s followed=%s" %
+              (args.site, args.grader, args.result, args.followed))
+        return
+    # One canonical reading decides both the keep cap and whether a keep decision is published,
+    # so a project-level mode override cannot skip the cap and still record the decision.
+    gate_on = gate_enabled()
+    try:
+        route = keep_route(args)
+    except Exception:
+        route = None
+        print("record: keep route unavailable; recorded without the route check", file=sys.stderr)
+    if route is not None:
+        agent, model, own = route
+        if (agent and not own and args.reason not in OVERRIDE_REASONS) or (
+                agent and not own and args.reason == "user-choice" and args.route_by != "user"):
+            parser.exit(2, "record: keep refused: the route picks %s %s; hand off, or keep with needs-context, "
+                           "never-delegated or user-choice --route-by user\n" % (agent, model))
+        if agent and not own and args.tasks > 1 and not (args.reason == "user-choice" and args.route_by == "user"):
+            try:
+                auto = gate_on or delegation_mode() == "auto"
+            except Exception:
+                auto = gate_on
+            if auto:
+                parser.exit(2, "record: keep refused: under Delegation mode auto the route picks another install, "
+                               "so keep at most one task; dispatch the others with ledger.py start\n")
+        print("keep route: %s %s" % (agent, model) if agent else "keep route: none")
+    try:
+        from auto_gate import repository_key, write_decision
+        if gate_on:
+            key = repository_key(os.getcwd())
+            if key:
+                write_decision(key, "keep")
+    except Exception:
+        pass  # gate state must never change this command's output or exit code
+    print("keep receipt: tasks=%d reason=%s route_by=%s" % (args.tasks, args.reason, args.route_by))
+
+
+if __name__ == "__main__":
+    main()

@@ -4,7 +4,6 @@
 Setup alone writes these sections after confirmation. Invalid sections grant no
 roles or posting capability. Dates describe checks, not permission or access.
 """
-import datetime
 import re
 import sys
 from pathlib import Path
@@ -12,10 +11,11 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import assignments as am
+import settings
 from review_limits import host_text
 
 FAMILIES = ("claude", "codex", "antigravity", "zcode")
-ROLES = ("code review", "security review", "navigator", "judge")
+ROLES = ("code review", "security review", "judge")
 AGENTS = {"Claude Code": "claude", "Codex": "codex", "Antigravity": "antigravity", "ZCode": "zcode"}
 
 
@@ -44,35 +44,32 @@ def section(text, heading, maximum=10):
 
 
 def machine_families(text):
-    lines = section(text, "Agents on this machine", 30)
-    if lines is None:
-        return set(), set()
-    seen, present = set(), set()
-    for line in lines:
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if cells[0] not in AGENTS:
-            continue
-        family = AGENTS[cells[0]]
-        if family in seen or len(cells) != 5 or cells[1] not in {"yes", "no", "unverified"}:
-            return set(), set()
-        seen.add(family)
-        if cells[1] == "yes":
-            present.add(family)
-    return seen, present
+    return settings.agents(settings.snapshot_for(text))
 
 
 def present_families(text):
     return machine_families(text)[1]
 
 
-def review_families(text):
-    """Present families that may review: with a usable matrix, only those with an agent line there (an extra command,
-    `claude<suffix>`, `codex<suffix>` or `zcode<suffix>`, is its prefix's family, as in `read_roles`); a present family without a line
-    never reviews. Without a usable matrix, every present family."""
+def facts(text, source=None):
+    """The resolver's closed facts (`decision_matrix.py summary`, part G1) and its source. `source` is the resolver's
+    source state for this host text (`decision_matrix.load_source`); without it, the host text alone decides (no file),
+    so a caller that holds only a synthetic text never reads the data root's matrix file."""
+    import decision_matrix as dm  # the resolver imports this module, so it is loaded on first use
+    source = source or dm.source_state(text, None)
+    return dm.closed_facts(dm.Context(text, source.data, source.state), source), source
+
+
+def review_families(text, source=None):
+    """Present families that may review: while the resolver routes (a confirmed matrix file or a usable legacy
+    section), only those with an install or agent line there (an extra command, `claude<suffix>`, `codex<suffix>` or
+    `zcode<suffix>`, is its prefix's family); a present family without one never reviews. Otherwise every present
+    family."""
     present = present_families(text)
-    if matrix_state(text) != "valid":
+    found, _ = facts(text, source)
+    if not found["routes"]:
         return present
-    return present & {family_of(agent) for agent in am.parse(text).agents}
+    return present & found["lined"]
 
 
 def usable(matrix):
@@ -80,16 +77,17 @@ def usable(matrix):
     return matrix.state == "valid" and matrix.consent == "yes"
 
 
-def matrix_agents(text):
-    """Number of agent lines in a usable matrix; None when the matrix is absent, invalid or without consent."""
-    matrix = am.parse(text)
-    return len(matrix.agents) if usable(matrix) else None
+def matrix_agents(text, source=None):
+    """Number of agent lines (or a confirmed file's installs) while the resolver routes; None otherwise."""
+    found, _ = facts(text, source)
+    return found["agents"] if found["routes"] else None
 
 
-def matrix_state(text):
-    """`absent` leaves roles unset (the no-roles default), `valid` lets the matrix alone decide, `unset` means nothing may be routed."""
-    matrix = am.parse(text)
-    return "absent" if matrix.state == "absent" else "valid" if usable(matrix) else "unset"
+def matrix_state(text, source=None):
+    """`absent` (no file and no section) leaves roles unset (the no-roles default), `valid` lets the resolver's source
+    alone decide, `unset` means nothing may be routed (an unusable section, or a rejected file without a usable one)."""
+    found, source = facts(text, source)
+    return "valid" if found["routes"] else "absent" if source.state == "none" else "unset"
 
 
 def family_of(agent):
@@ -97,80 +95,24 @@ def family_of(agent):
     return next(f for f in FAMILIES if agent.startswith(f))
 
 
-def read_roles(text):
-    """Only a usable matrix sets roles and the judge; the retired `## Agent roles` section is never read."""
-    matrix = am.parse(text)
-    if not usable(matrix):
+def read_roles(text, source=None):
+    """Roles and the judge come only from the resolver's source while it routes: a role is the install family of its
+    row's first candidate, in the legacy reader the role holder's; the retired `## Agent roles` section is never read."""
+    import decision_matrix as dm
+    found, _ = facts(text, source)
+    if not found["routes"]:
         return {"judge": "host"}
-    families = {role.replace("-", " "): family_of(agent) for role, agent in matrix.roles.items()}
-    return {"judge": matrix.judge, **families}
+    rows = {row: role.replace("-", " ") for role, row in dm.ROLE_ROWS.items()}
+    return {"judge": found["judge"], **{rows[row]: family for row, family in found["roles"].items()}}
 
 
 def read_posting(text, today=None):
-    """Grammar: '- <family>: <state> (checked YYYY-MM-DD)'; whole-section fallback."""
-    today = today or datetime.date.today()
-    lines = section(text, "Review posting")
-    result = {}
-    if lines is None:
-        return result
-    for line in lines:
-        match = re.fullmatch(r"- (claude|codex|antigravity|zcode): (yes|no|unverified) \(checked (\d{4}-\d{2}-\d{2})\)", line)
-        if not match or match[1] in result:
-            return {}
-        family, value, checked = match.groups()
-        try:
-            date = datetime.date.fromisoformat(checked)
-        except ValueError:
-            return {}
-        if date > today:
-            return {}
-        result[family] = value
-    return result
-
-
-SECURITY_FALLBACK = re.compile(r"- Same-family security fallback: (yes|no) \((\d{4}-\d{2}-\d{2})\)")
+    return settings.review_posting(settings.snapshot_for(text), today)
 
 
 def security_fallback(text, today=None):
-    """True only when `## Reviews` holds exactly one `- Same-family security fallback: yes (YYYY-MM-DD)` line with a
-    real date not in the future (owner decision 17/11/2026). `no`, a malformed or duplicate line, or no section is False.
-    The choice lets merge_check.py's same-family fallback run outside an away lease; it grants nothing by itself."""
-    today = today or datetime.date.today()
-    lines = section(text, "Reviews", 30)
-    if lines is None:
-        return False
-    found = [line for line in lines if line.startswith("- Same-family security fallback:")]
-    if len(found) != 1:
-        return False
-    match = SECURITY_FALLBACK.fullmatch(found[0].rstrip())
-    if not match:
-        return False
-    try:
-        date = datetime.date.fromisoformat(match[2])
-    except ValueError:
-        return False
-    return match[1] == "yes" and date <= today
-
-
-AUTO_MERGE = re.compile(r"- Auto-merge: (on|off) \((\d{4}-\d{2}-\d{2})\)")
+    return settings.security_fallback(settings.snapshot_for(text), today)
 
 
 def auto_merge(text, today=None):
-    """True only when `## Reviews` holds exactly one `- Auto-merge: on (YYYY-MM-DD)` line with a real date not in the
-    future (owner decisions 30/11/2026, docs/specs/auto-merge.md). `off`, a malformed or duplicate line, or no section
-    is False. The user-scope value only; `auto_merge.py` lets an approved project value override it."""
-    today = today or datetime.date.today()
-    lines = section(text, "Reviews", 30)
-    if lines is None:
-        return False
-    found = [line for line in lines if line.startswith("- Auto-merge:")]
-    if len(found) != 1:
-        return False
-    match = AUTO_MERGE.fullmatch(found[0].rstrip())
-    if not match:
-        return False
-    try:
-        date = datetime.date.fromisoformat(match[2])
-    except ValueError:
-        return False
-    return match[1] == "on" and date <= today
+    return settings.auto_merge(settings.snapshot_for(text), today)

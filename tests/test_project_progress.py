@@ -154,6 +154,79 @@ class ProgressTest(unittest.TestCase):
             self.assertEqual(self.pp.main(['settings', '--clear', 'auto-merge']), 0)
         self.assertNotIn('auto-merge', self.stored())
 
+    def show_release(self):
+        import io
+        with mock.patch('os.getcwd', return_value=str(self.repo)), \
+                mock.patch('sys.stdout', new_callable=io.StringIO) as out:
+            self.assertEqual(self.pp.main(['settings', '--show', 'release']), 0)
+        return out.getvalue()
+
+    def test_release_keys_are_on_or_off_and_need_no_metrics_consent(self):
+        # docs/specs/review-scope.md I8: two project keys, written after a yes, with no metrics consent.
+        for key in ('deferred-tests', 'hosted-ci'):
+            for value in ('on', 'off'):
+                self.assertTrue(self.pp.valid_setting(key, value))
+            for value in ('', 'yes', 'On', 'true', ' on', None, 1):
+                self.assertFalse(self.pp.valid_setting(key, value))
+                if isinstance(value, str):
+                    with self.assertRaises(ValueError):
+                        self.pp.set_setting(self.repo, key, value)
+        self.assertFalse(self.settings_file().exists())
+        self.assertFalse((self.data / 'state/consent.json').exists())
+        self.assertTrue(self.pp.set_setting(self.repo, 'deferred-tests', 'off'))
+        self.assertTrue(self.pp.set_setting(self.repo, 'hosted-ci', 'on'))
+        self.assertEqual(self.stored(), {'version': 1, 'deferred-tests': 'off', 'hosted-ci': 'on'})
+        self.assertEqual(stat.S_IMODE(self.settings_file().stat().st_mode), 0o600)
+        import io
+        with mock.patch('os.getcwd', return_value=str(self.repo)), mock.patch('sys.stdout', new_callable=io.StringIO):
+            self.assertEqual(self.pp.main(['settings', '--clear', 'hosted-ci']), 0)
+            self.assertEqual(self.pp.main(['settings', '--set', 'deferred-tests=on']), 0)
+        self.assertEqual(self.stored(), {'version': 1, 'deferred-tests': 'on'})
+
+    def test_release_keys_effective_values_and_sources(self):
+        # No file and no approval: the defaults, deferred tests on and hosted CI off.
+        self.assertEqual(self.show_release(), 'deferred-tests: on (default)\nhosted-ci: off (default)\n')
+        # An approved file without the keys keeps the defaults; a set key reports the repository.
+        self.assertTrue(self.pp.set_setting(self.repo, 'parallel', '2'))
+        self.assertEqual(self.show_release(), 'deferred-tests: on (default)\nhosted-ci: off (default)\n')
+        self.assertTrue(self.pp.set_setting(self.repo, 'hosted-ci', 'on'))
+        self.assertEqual(self.show_release(), 'deferred-tests: on (default)\nhosted-ci: on (repository)\n')
+        self.assertTrue(self.pp.set_setting(self.repo, 'deferred-tests', 'off'))
+        self.assertEqual(self.pp.store.release_settings(self.repo),
+                         {'deferred-tests': ('off', 'repository'), 'hosted-ci': ('on', 'repository')})
+        # A hand edit breaks the approval: both read off, so a failure lands on per-task tests.
+        raw = self.settings_file().read_bytes().replace(b'"off"', b'"on"')
+        self.settings_file().write_bytes(raw)
+        self.assertEqual(self.show_release(), 'deferred-tests: off (unreadable)\nhosted-ci: off (unreadable)\n')
+        # A file nobody approved here (no approval record) is never read.
+        (self.data / 'state/settings-approved' / (self.pp.repository_code(self.repo) + '.json')).unlink()
+        self.assertEqual(self.show_release(), 'deferred-tests: off (unapproved)\nhosted-ci: off (unapproved)\n')
+        self.assertEqual(self.pp.store.release_settings(None),
+                         {'deferred-tests': ('off', 'unreadable'), 'hosted-ci': ('off', 'unreadable')})
+
+    def test_first_write_over_an_unapproved_file_reads_deferred_tests_on(self):
+        # PR 553 code round 1, B3: an unapproved file is never carried forward, so a first write (here hosted CI)
+        # starts a new approved file in which the absent `deferred-tests` reads on. Setup resolves the unapproved
+        # state and asks the deferred-tests question first; this pins the transition it previews.
+        self.settings_file().parent.mkdir(parents=True, mode=0o700)
+        self.settings_file().write_text(json.dumps({'version': 1, 'deferred-tests': 'off'}))
+        os.chmod(self.settings_file(), 0o600)
+        self.assertEqual(self.show_release(), 'deferred-tests: off (unapproved)\nhosted-ci: off (unapproved)\n')
+        self.assertTrue(self.pp.set_setting(self.repo, 'hosted-ci', 'on'))
+        self.assertEqual(self.stored(), {'version': 1, 'hosted-ci': 'on'})
+        self.assertEqual(self.show_release(), 'deferred-tests: on (default)\nhosted-ci: on (repository)\n')
+
+    def test_show_release_takes_no_other_option(self):
+        import io
+        for extra in (['--yes'], ['--dry-run'], ['--set', 'hosted-ci=on'], ['--clear', 'hosted-ci'],
+                      ['--expect', '0' * 64], ['--token', '0' * 64]):
+            with self.subTest(extra=extra), mock.patch('os.getcwd', return_value=str(self.repo)), \
+                    mock.patch('sys.stdout', new_callable=io.StringIO) as out, \
+                    mock.patch('sys.stderr', new_callable=io.StringIO):
+                self.assertEqual(self.pp.main(['settings', '--show', 'release', *extra]), 1)
+                self.assertEqual(out.getvalue(), '')
+        self.assertFalse(self.settings_file().exists())
+
     def test_parallel_settings_need_no_metrics_consent_but_ledger_and_tasks_do(self):
         self.assertTrue(self.pp.set_setting(self.repo, 'parallel', '4'))
         self.assertEqual(self.stored()['parallel'], '4')
@@ -354,22 +427,6 @@ class ProgressTest(unittest.TestCase):
         self.assertEqual(self.pp.status_line('\n' * 40 + 'Status: released'), '')
         self.assertEqual(self.pp.work_record('Status: draft\n```\n## Plan\n## Tasks\n```\n', 1), None)
 
-    @unittest.skipUnless(shutil.which('node') or Path('/opt/homebrew/bin/node').exists(), 'node is not installed')
-    def test_work_record_amber_dot_renders_with_tooltip(self):
-        from tests.test_dashboard_page import DashboardScriptTest
-        self.record()
-        got = self.collect()
-        data = json.loads((ROOT / 'tests/fixtures/status-sample.json').read_text())
-        data['progress'] = {'repositories': {'aaaaaaaa': got}, 'active': [
-            {'repo': 'aaaaaaaa', 'label': 'Synthetic', 'hosts': ['codex'], 'sessions': 1, 'last': '2026-11-06T10:00:00Z'}]}
-        page = DashboardScriptTest()
-        out = page.render_freshness(data, {'hash': '#now'})
-        marks = page.marks(out, 'pipeline-status-mark')
-        self.assertEqual(len(marks), 1)
-        self.assertIn('status not updated', json.dumps(marks))
-        self.assertNotIn('PRIVATE', json.dumps(out))
-        self.assertNotIn('undefined', ' '.join(m['text'] for m in page.marks(out, 'active-project')))
-
     def test_truncated_flat_specs_listing_cannot_prove_no_numbered_directory(self):
         for i in range(205):
             self.record('draft', directory='specs', name=f'{i:03d}.md')
@@ -412,7 +469,7 @@ class ProgressTest(unittest.TestCase):
             self.assertLess(time.monotonic() - started, 1.5)
 
     # Infographics acceptance 3: new metadata only, same safe reader.
-    def test_priorities_archive_labels_and_finished_project(self):
+    def test_priorities_archive_and_finished_project(self):
         task = self.taskfile(text='- [x] T1 US1\n- [x] T2 US2\n- [x] T3 US3\n')
         task.with_name('spec.md').write_text('## User Story 1 (P1) - private heading\n'
             '### User Story 2 (P9) - <img secret>\n## User Story 3 (P10)\n')
@@ -424,18 +481,9 @@ class ProgressTest(unittest.TestCase):
         self.assertFalse(result['done'])  # checked tasks still need a verify artefact
         task.with_name('quickstart-results.md').write_text('')
         self.assertTrue(self.collect()['done'])
-        self.assertEqual(result['label'], '')
         self.assertNotIn('private', json.dumps(result))
         self.assertNotIn('secret', json.dumps(result))
         self.assertNotIn('<img', json.dumps(result))
-        for bad in ('', 'x' * 41, '<img>', 'a/b', 'a\nlabel', 'x\x01'):
-            with self.subTest(label=bad), self.assertRaises(ValueError):
-                self.pp.set_label(self.repo, bad)
-        before = self.host.read_bytes()
-        self.pp.set_label(self.repo, 'Fino tools-2.0')
-        self.assertEqual(self.host.read_bytes(), before)
-        self.assertEqual(self.stored()['label'], 'Fino tools-2.0')
-        self.assertEqual(self.collect()['label'], 'Fino tools-2.0')
         self.assertIn('- Project progress: on', self.host.read_text())
         # Duplicate metadata is ambiguous, not last-heading-wins.
         task.with_name('spec.md').write_text('## User Story 1 (P2)\n## User Story 1 (P3)\n')
@@ -470,38 +518,6 @@ class ProgressTest(unittest.TestCase):
         self.assertEqual([s['stage'] for s in new['stages']], ['spec'])
         self.assertNotIn('PRIVATE', json.dumps(got))
         self.assertNotIn('synthetic', json.dumps(got))
-
-    @unittest.skipUnless(shutil.which("node") or Path("/opt/homebrew/bin/node").exists(), "node is not installed")
-    def test_collected_artifacts_and_source_b_render_chains_not_text_lanes(self):
-        # Exercise collector output, not a hand-authored stages schema.
-        from tests.test_dashboard_page import DashboardScriptTest
-        task = self.taskfile('015-synthetic', '## Phase 1: User Story 1 - Synthetic (P1)\n- [x] T001\n- [ ] T002\n')
-        for name in ('spec.md', 'plan.md', 'research.md', 'data-model.md', 'quickstart-results-local.md',
-                     'review-code-us1.md', 'review-security-final.md', 'release-notes-1.md'):
-            task.with_name(name).write_text('**Status**: Draft\nPRIVATE NEVER OUTPUT\n')
-        self.document('spec.md', '**Status**: Draft\n', 'specs/016-synthetic')
-        speckit = self.collect()
-        shutil.rmtree(self.repo / 'specs')
-        self.document('index.md', '| Title | Status |\n| --- | --- |\n'
-                      '| [Synthetic](one.md) | In progress |\n| [Synthetic](two.md) | Released |\n')
-        self.document('one.md', '# PRIVATE NEVER OUTPUT\n')
-        self.document('two.md', '# PRIVATE NEVER OUTPUT\n')
-        source_b = self.collect()
-        data = json.loads((ROOT / 'tests/fixtures/status-sample.json').read_text())
-        data['progress'] = {'repositories': {'aaaaaaaa': speckit, 'bbbbbbbb': source_b},
-                            'active': [{'repo': code, 'label': 'Synthetic', 'hosts': ['codex'], 'sessions': 1,
-                                        'last': '2026-11-06T10:00:00Z'} for code in ('aaaaaaaa', 'bbbbbbbb')]}
-        page = DashboardScriptTest()
-        out = page.render_freshness(data, {'hash': '#now'})
-        self.assertEqual(len(page.marks(out, 'pipeline-chain')), 3)
-        self.assertEqual([m['text'] for m in page.marks(out, 'pipeline-ordinal')], ['016', '015', '#1'])
-        self.assertEqual([m['attrs']['data-stage'] for m in page.marks(out, 'pipeline-block')],
-                         ['spec', 'spec', 'plan', 'design', 'tasks', 'verify', 'review', 'ship', 'spec'])
-        self.assertEqual([m['text'] for m in page.marks(out, 'pipeline-finished')], ['✓ 1'])
-        self.assertEqual(len(page.marks(out, 'pipeline-chevron')), 9)
-        pane = ' '.join(m['text'] for m in page.marks(out, 'active-project'))
-        for forbidden in ('undefined', 'untagged', 'PRIVATE', 'Synthetic](one.md)'):
-            self.assertNotIn(forbidden, pane)
 
     def test_speckit_task_completion_needs_verification_and_started_join(self):
         task = self.taskfile(text='- [x] T1 US1\n')
@@ -659,83 +675,7 @@ class ProgressTest(unittest.TestCase):
         got = self.collect(starts=starts)
         self.assertEqual((got['source'], got['features'], got['work'], got['ledger_join']), ('none', [], {}, 'none'))
 
-    def test_completion_percent_exact_cases(self):
-        for done, total, expected in ((408, 410, 99), (56, 57, 98), (1, 3, 33),
-                                      (2, 3, 66), (0, 5, 0), (5, 5, 100)):
-            with self.subTest(done=done, total=total):
-                self.assertEqual(self.pp.completion_percent(done, total), expected)
-
-    def test_active_projects_deduplicate_and_count_24h_with_closed_metadata(self):
-        from datetime import datetime, timedelta
-        now = datetime(2026, 11, 6, 10).astimezone()
-        def event(repo, sid, hours, host=None):
-            row = dict(repo=repo, sid=sid, ts=(now - timedelta(hours=hours)).isoformat(), event='skill', name='private')
-            if host:
-                row.update(event='session_start', host=host)
-            return row
-        events = [event('aaaaaaaa', 'one', 1, 'codex'), event('aaaaaaaa', 'one', .2),
-                  event('aaaaaaaa', 'two', 2, 'claude'), event('aaaaaaaa', 'yesterday', 12, 'antigravity'),
-                  event('bbbbbbbb', 'one', 30, 'antigravity'), event('bbbbbbbb', 'one', 3), event('cccccccc', 'old', 24, 'codex'),
-                  event('dddddddd', 'future', -1, 'codex'), event('eeeeeeee', 'unknown', 1, 'hostile'),
-                  event('ffffffff', 'unnamed', .01, 'codex')]
-        repos = {'aaaaaaaa': dict(features=[dict(done=408, total=410)])}
-        labels = {'aaaaaaaa': 'Tools', 'bbbbbbbb': 'Other', 'eeeeeeee': 'Third'}
-        result = self.pp.active_projects(events, repos, labels, now)
-        self.assertEqual([r['repo'] for r in result], ['aaaaaaaa', 'eeeeeeee', 'bbbbbbbb'])
-        row = result[0]
-        self.assertEqual(set(row), {'repo', 'label', 'hosts', 'sessions', 'last', 'percent'})
-        self.assertEqual(row['label'], 'Tools')
-        self.assertEqual(row['sessions'], 3)
-        self.assertEqual(row['hosts'], ['claude', 'codex', 'antigravity'])
-        self.assertEqual(row['percent'], 99)
-        self.assertEqual(result[1]['hosts'], [])
-        self.assertIsNone(result[-1]['percent'])
-        self.assertEqual(result[-1]['label'], 'Other')
-        self.assertEqual(self.pp.active_projects(events, repos, {}, now), [])
-        repos['aaaaaaaa']['features'][0]['done'] = 410
-        self.assertIsNone(self.pp.active_projects(events, repos, labels, now)[0]['percent'])
-        self.assertNotIn('private', json.dumps(result))
-        many = [event('%08x' % n, 'same', n / 100, 'codex') for n in range(20)]
-        self.assertEqual([r['repo'] for r in self.pp.active_projects(many, {}, {'%08x' % n: 'Named' for n in range(20)}, now)], ['%08x' % n for n in range(12)])
-        self.assertEqual([r['repo'] for r in self.pp.active_projects(many, {}, {'%08x' % n: 'Named' for n in range(5, 20)}, now)], ['%08x' % n for n in range(5, 17)])
-
-    def test_registration_reader_rejects_non_closed_or_unsafe_maps(self):
-        state = self.data / 'state'
-        state.mkdir(mode=0o700)
-        path = state / 'projects.json'
-        for bad in ([], {'not-code': 'Name'}, {'aaaaaaaa': ''}, {'aaaaaaaa': 'x' * 41},
-                    {'aaaaaaaa': '<img>'}, {'aaaaaaaa': {'name': 'Name'}},
-                    {'%08x' % n: 'Name' for n in range(51)}):
-            path.write_text(json.dumps(bad))
-            self.assertEqual(self.pp.registered_projects(), {})
-        path.write_text('{bad json')
-        self.assertEqual(self.pp.registered_projects(), {})
-        path.write_text('{"aaaaaaaa": "Name"}')
-        path.chmod(0o666)
-        self.assertEqual(self.pp.registered_projects(), {})
-        path.chmod(0o600)
-        self.assertEqual(self.pp.registered_projects(), {'aaaaaaaa': 'Name'})
-        path.unlink()
-        target = state / 'other'
-        target.write_text('{"aaaaaaaa": "Name"}')
-        path.symlink_to(target)
-        self.assertEqual(self.pp.registered_projects(), {})
-
-    def test_registration_skips_empty_name_and_serialises_parallel_updates(self):
-        from concurrent.futures import ThreadPoolExecutor
-        blank = self.repo.parent / '   '
-        (blank / '.git').mkdir(parents=True)
-        self.pp.register_here(blank)
-        self.assertFalse((self.data / 'state/projects.json').exists())
-        repos = [self.repo.parent / ('parallel-%d' % n) for n in range(8)]
-        for repo in repos:
-            (repo / '.git').mkdir(parents=True)
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            list(pool.map(self.pp.register_here, repos))
-        self.assertEqual(self.pp.registered_projects(), {self.pp.repository_code(repo): repo.name for repo in repos})
-        self.assertFalse(list((self.data / 'state').glob('.write-*')))
-
-    def test_label_worktree_code_matches_the_metrics_repository_identity(self):
+    def test_worktree_code_matches_the_metrics_repository_identity(self):
         import hashlib
         main = self.repo
         metadata = main / '.git/worktrees/linked'
@@ -747,24 +687,8 @@ class ProgressTest(unittest.TestCase):
         (metadata / 'gitdir').write_text(str(linked / '.git') + '\n')
         expected = hashlib.sha256(str(main).encode()).hexdigest()[:8]
         self.assertEqual(self.pp.repository_code(linked), expected)
-        self.pp.set_label(linked, 'Shared project')
-        self.assertEqual(self.stored()['label'], 'Shared project')
         self.assertFalse((linked / '.finolabs').exists())
-        self.assertEqual(self.pp.project_label(linked), 'Shared project')
         self.assertNotIn('Shared project', self.host.read_text())
-
-    def test_documented_infographics_metadata_and_setup(self):
-        privacy = (ROOT / 'PRIVACY.md').read_text()
-        for word in ('P1', 'P9', 'spec.md', 'specs/archive', 'settings.json', 'priority number'):
-            self.assertIn(word, privacy)
-        setup = (ROOT / 'skills/setup/references/features/project.md').read_text()
-        self.assertIn('project_progress.py label --set', setup)
-        self.assertIn('settings.json', setup)
-        self.assertNotIn('## Project labels', (ROOT / 'skills/delegate/references/host-template.md').read_text())
-        self.assertIn('[Dashboard infographics]', (ROOT / 'docs/specs/index.md').read_text())
-        for doc in ('README.md', 'CHANGELOG.md', 'skills/status/SKILL.md'):
-            for word in ('quota', 'overview', 'now'):
-                self.assertIn(word, (ROOT / doc).read_text())
 
     def test_work_tracking_spec_documents_shipped_reader_limits(self):
         text = (ROOT / 'docs/specs/work-tracking.md').read_text().split('## E.')[1].split('## F.')[0]
@@ -914,6 +838,13 @@ class ProgressTest(unittest.TestCase):
         self.assertEqual(self.pp.label_ids('003 T1-T99')[1], set())
         self.assertEqual(self.pp.label_ids('003 T1 T12')[1], {1, 12})
 
+    def test_project_progress_opt_in_from_settings(self):
+        from tests.settings_e2a_fixture import stored_settings
+        with stored_settings(self.data, project_progress={"enabled": False}):
+            self.assertIsNone(self.pp.config())  # The stale legacy opt-in is ignored.
+        with stored_settings(self.data, project_progress={"enabled": True}):
+            self.assertEqual(self.pp.config(), {})
+
     def test_configured_feature_and_project_alias(self):
         path = self.repo / 'custom/007-private/tasks.md'
         path.parent.mkdir(parents=True)
@@ -946,11 +877,13 @@ class ProgressTest(unittest.TestCase):
             self.assertFalse(self.pp.enabled())
         self.host.write_text('# host\n## Agent snapshot\n- Snapshot: on\n\n## Project progress\n- Task file: custom.md\n- Ledger project: alias\n')
         before = self.host.read_text().split('## Project progress')[0]
-        self.pp.configure('off', yes=True)
+        token = self.pp.configure('off', dry_run=True).split('Token: ')[1]
+        self.pp.configure('off', yes=True, token=token)
         self.assertFalse(self.pp.enabled())
         self.assertTrue(self.host.read_text().startswith(before))
         self.assertIn('Task file: custom.md', self.host.read_text())
-        self.pp.configure('on', yes=True)
+        token = self.pp.configure('on', dry_run=True).split('Token: ')[1]
+        self.pp.configure('on', yes=True, token=token)
         self.assertTrue(self.pp.enabled())
         with mock.patch.dict(os.environ, {'FNL_PROGRESS': 'off'}):
             self.assertFalse(self.pp.enabled())
@@ -973,14 +906,6 @@ class ProgressTest(unittest.TestCase):
             self.assertIn('FNL_PROGRESS=off', (ROOT / name).read_text())
         self.assertIn('<feature> T<id>', (ROOT / 'skills/delegate/references/ledger.md').read_text())
         self.assertIn('implemented', (ROOT / 'docs/specs/index.md').read_text().split('[Project progress]')[1].split('\n')[0])
-
-    def test_notice_channels_once_version_fixed_content_and_no_events(self):
-        for channel in ('dashboard', 'session'):
-            self.assertTrue(self.pp.notice(channel, '0.1.10-dev'))
-            self.assertFalse(self.pp.notice(channel, '0.1.10-dev'))
-            self.assertEqual(self.pp.notice(channel, '0.1.11-dev'), channel == 'session')
-        self.assertTrue((self.data / 'state/notices.json').is_file())
-        self.assertEqual(list((self.data / 'state').glob('events*')), [])
 
 
 class SettingsFileTest(unittest.TestCase):
@@ -1016,17 +941,31 @@ class SettingsFileTest(unittest.TestCase):
     def settings(self, root=None):
         return self.pp.repository_settings({}, root or self.repo)
 
+    def test_an_old_approved_label_does_not_invalidate_live_settings(self):
+        store = self.pp.store
+        raw = b'{"version": 1, "label": "Old display name", "parallel": "4"}\n'
+        with store.project_folder(self.repo, create=True) as folder:
+            store.dr.atomic_write(folder, store.SETTINGS_FILE, raw)
+        with store.dr.data_folder(store.SETTINGS_APPROVED, create=True, private=True) as approvals:
+            store._write_approval(approvals, store.code_of(self.repo), raw,
+                                  {'identity': store.identity_digest(self.repo)})
+        self.assertEqual(self.slots.parse_config('', self.repo)['limit'], 4)
+        self.assertNotIn('label', self.pp.collect(self.repo, store.code_of(self.repo)))
+        with self.assertRaises(ValueError):
+            store.write_setting(self.repo, 'label', 'New display name')
+        self.assertTrue(self.pp.set_setting(self.repo, 'parallel', '3'))
+        self.assertEqual(store.read_settings(self.repo), {'label': 'Old display name', 'parallel': '3'})
+
     def test_setters_write_the_project_file_and_its_approval_and_leave_host_identical(self):
         before = self.host.read_bytes()
         self.assertTrue(self.pp.set_setting(self.repo, 'ledger', 'Alias'))
         self.assertTrue(self.pp.set_setting(self.repo, 'tasks', 'docs/tasks.md'))
         self.assertTrue(self.pp.set_setting(self.repo, 'parallel', '5'))
         self.assertTrue(self.pp.set_setting(self.repo, 'parallel-caps', 'codex=2'))
-        self.pp.set_label(self.repo, 'Synthetic label')
         self.assertEqual(self.host.read_bytes(), before)
         data = json.loads(self.file().read_text())
         self.assertEqual(data, {'version': 1, 'ledger': 'Alias', 'tasks': 'docs/tasks.md', 'parallel': '5',
-                                'parallel-caps': 'codex=2', 'label': 'Synthetic label'})
+                                'parallel-caps': 'codex=2'})
         self.assertEqual(stat.S_IMODE(self.file().stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(self.file().parent.stat().st_mode), 0o700)
         self.assertTrue(self.approval().is_file())
@@ -1037,7 +976,7 @@ class SettingsFileTest(unittest.TestCase):
         for key in ('ledger', 'tasks', 'parallel', 'parallel-caps'):
             self.assertTrue(self.pp.set_setting(self.repo, key, None))
             self.assertEqual(self.host.read_bytes(), before)
-        self.assertEqual(json.loads(self.file().read_text()), {'version': 1, 'label': 'Synthetic label'})
+        self.assertFalse(self.file().exists())
         self.assertEqual(self.host.read_bytes(), before)
         self.assertEqual((self.repo / '.git/info/exclude').read_text().count('.finolabs/'), 1)
         self.assertFalse((self.repo / '.gitignore').exists())
@@ -1115,6 +1054,21 @@ class SettingsFileTest(unittest.TestCase):
         self.assertEqual(set(shown['effective']), {'Third-party instructions', 'Default branch'})
         self.assertEqual(shown['changed'], ['Third-party instructions'])
 
+    def test_away_preview_keeps_user_choices_in_settings_state(self):
+        import settings
+
+        self.host.write_text('## afk\n- Third-party instructions: open\n- Default branch: guard\n')
+        value = json.dumps({'default-branch': 'open'})
+        legacy = self.pp.autopilot_preview(self.repo, value)['effective']
+        self.assertEqual(legacy, {'Third-party instructions': 'open (user)', 'Default branch': 'open (repository)'})
+        stored, text = settings.build_conversion(self.host.read_bytes(), settings.datetime.date(2026, 12, 8))
+        self.host.write_bytes(text)
+        path = self.data / 'settings.json'
+        path.write_bytes(stored)
+        path.chmod(0o600)
+        with mock.patch.object(settings, '_TEST_JSON_PATH', True):
+            self.assertEqual(self.pp.autopilot_preview(self.repo, value)['effective'], legacy)
+
     def test_the_cli_previews_the_autopilot_object_and_writes_it_only_without_dry_run(self):
         import io
         value = 'autopilot=' + json.dumps({'default-branch': 'open'})
@@ -1164,8 +1118,7 @@ class SettingsFileTest(unittest.TestCase):
         with mock.patch('os.getcwd', return_value=str(self.repo)), \
                 mock.patch('sys.stdout', new_callable=io.StringIO) as out:
             self.assertEqual(self.pp.main(['settings', '--set', 'parallel=4']), 0)
-            self.assertEqual(self.pp.main(['label', '--set', 'PRIVATE label']), 0)
-        self.assertNotIn('PRIVATE', out.getvalue())
+        self.assertEqual(out.getvalue(), 'parallel changed\n')
         self.assertEqual(json.loads(self.file().read_text())['parallel'], '4')
         self.assertEqual(self.host.read_bytes(), before)
 
@@ -1213,7 +1166,6 @@ class SettingsFileTest(unittest.TestCase):
         self.assertFalse(hasattr(self.pp, 'project_settings'))
         self.assertFalse(hasattr(self.pp, 'project_labels'))
         result = self.pp.collect(self.repo, code)
-        self.assertEqual(result['label'], '')
         self.assertEqual(result['ledger_join'], 'none')
 
     def test_an_unapproved_or_edited_file_cannot_raise_parallel_or_redirect_tasks(self):
@@ -1287,7 +1239,6 @@ class SettingsFileTest(unittest.TestCase):
         import io
         self.pp.set_setting(self.repo, 'parallel', '1')
         self.pp.set_setting(self.repo, 'parallel-caps', 'codex=1')
-        self.pp.set_label(self.repo, 'Synthetic label')
         self.assertEqual(self.slots.parse_config('', self.repo)['limit'], 1)
         for case in self.broken_cases():
             with self.subTest(case=case):
@@ -1305,7 +1256,6 @@ class SettingsFileTest(unittest.TestCase):
                 self.assertTrue(words.startswith('unknown'), words)
                 self.assertIn('settings need setup again', words)
                 self.assertEqual(self.settings(), {})
-                self.assertIsNone(self.pp.project_label(self.repo))
         self.assertEqual(self.slots.parse_config('', self.repo)['limit'], 1)
 
     def test_an_approved_ledger_alias_that_breaks_never_joins_under_the_folder_name(self):
@@ -1328,7 +1278,6 @@ class SettingsFileTest(unittest.TestCase):
         self.pp.set_setting(self.repo, 'parallel', '1')
         self.pp.set_setting(self.repo, 'parallel-caps', 'codex=1')
         self.pp.set_setting(self.repo, 'ledger', 'Alias')
-        self.pp.set_label(self.repo, 'Synthetic label')
 
     def run_cli(self, argv):
         import io
@@ -1347,14 +1296,13 @@ class SettingsFileTest(unittest.TestCase):
             else:
                 self.file().unlink()
             broken = self.file().read_bytes() if self.file().exists() else None
-            for argv in (['label', '--set', 'Other label'], ['settings', '--set', 'tasks=docs/tasks.md'],
+            for argv in (['settings', '--set', 'tasks=docs/tasks.md'],
                          ['settings', '--set', 'parallel=5'], ['settings', '--clear', 'parallel']):
                 with self.subTest(case=case, argv=argv):
                     code, out, err = self.run_cli(argv)
                     self.assertEqual(code, 1)
                     self.assertEqual(out, '')
                     self.assertIn('settings --reset', err)
-                    self.assertNotIn('Other label', err + out)
                     self.assertEqual(self.file().read_bytes() if self.file().exists() else None, broken)
                     self.assertEqual(self.approval().read_bytes(), record)
                     with self.assertRaises(ValueError):
@@ -1394,7 +1342,7 @@ class SettingsFileTest(unittest.TestCase):
         import fcntl
         self.pp.set_setting(self.repo, 'parallel', '2')
         for argv in (['settings', '--reset', '--set', 'parallel=4'], ['settings', '--reset', '--clear', 'parallel'],
-                     ['label', '--reset'], ['settings', '--reset', '--dry-run'], ['settings', '--reset', '--yes']):
+                     ['settings', '--reset', '--dry-run'], ['settings', '--reset', '--yes']):
             with self.subTest(argv=argv):
                 before = (self.file().read_bytes(), self.approval().read_bytes())
                 self.assertEqual(self.run_cli(argv)[0], 1)
@@ -1411,7 +1359,6 @@ class SettingsFileTest(unittest.TestCase):
 
     def test_collect_reads_the_settings_once(self):
         self.pp.set_setting(self.repo, 'ledger', 'Alias')
-        self.pp.set_label(self.repo, 'Synthetic label')
         good = self.file().read_bytes()
         starts = {'folder': dict(project=self.repo.name, task='T1 folder', ts='2026-11-06T09:00:00Z'),
                   'alias': dict(project='Alias', task='T2 alias', ts='2026-11-06T09:00:00Z')}
@@ -1433,12 +1380,11 @@ class SettingsFileTest(unittest.TestCase):
         self.assertEqual(result['ledger_join'], 'unknown')
         self.assertEqual(result['work'], {})
         self.assertIn('settings need setup', result['skipped'])
-        self.assertNotEqual(result['label'], 'Synthetic label')
-        # Approved on the first read: alias and label come from that one read.
+        # An approved alias comes from that one read.
         with mock.patch.object(self.pp.store, 'settings_state', side_effect=lambda root: calls.append(1) or real(root)):
             result = self.pp.collect(self.repo, code, starts=dict(starts))
         self.assertEqual(calls, ['broken', 1])
-        self.assertEqual((result['ledger_join'], result['label']), ('configured', 'Synthetic label'))
+        self.assertEqual(result['ledger_join'], 'configured')
 
     def test_never_configured_and_unapproved_files_keep_the_defaults(self):
         self.assertEqual(self.pp.store.settings_state(self.repo), ('unset', {}))
@@ -1616,7 +1562,6 @@ class ForeignCommonTest(unittest.TestCase):
         import hashlib
         store = self.pp.store
         store.write_setting(self.a, 'parallel', '1')
-        store.write_setting(self.a, 'label', 'Owner label')
         code_a = store.code_of(self.a)
         raw = self.checks.render_project([['unit', ['make', 'unit']]], True)
         with store.project_folder(self.a) as folder:
@@ -1628,7 +1573,6 @@ class ForeignCommonTest(unittest.TestCase):
         self.assertEqual({self.pp.repository_code(self.b), self.slots.repository_code(self.b),
                           self.checks.code_of(self.checks.layout(self.b)[0])}, {code_b})
         self.assertEqual(store.read_settings(self.b), {})
-        self.assertIsNone(self.pp.project_label(self.b))
         self.assertEqual(self.slots.parse_config('', self.b)['limit'], 3)
         self.assertEqual(self.checks.checks_for(code_b, self.b), ([], 'no entry'))
         self.assertEqual(self.checks.checks_for(code_a, self.b), ([], 'invalid code'))

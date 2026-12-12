@@ -20,20 +20,17 @@ INVENTORY = [
     (1, "Move this plugin’s saved settings and records to another folder?", "core.md"),
     (1, "Copy the saved settings and records to the folder shown?", "core.md"),
     (2, "When should other AI helpers join, and should the coding guide start with each session?", "mode.md"),
-    (3, "Let the lead AI hand independent tasks to other AI helpers without asking each time?", "mode.md"),
-    (3, "Require a handoff decision before the first file edit in a repository?", "mode.md"),
+    (3, "Let the lead AI keep or hand off each task to other AI helpers without asking each time?", "mode.md"),
+    (3, "Require a handoff decision before the first file edit or Bash branch/worktree start in a repository?", "mode.md"),
     (4, "Save this list of AI helpers and models for future tasks?", "scan.md"),
     (5, "Save how this computer starts and shares work with other AI helpers?", "features/delegation.md"),
     (5, "Let Antigravity run this exact test command again in this repository without asking?", "features/delegation.md"),
     (6, "Let this plugin check your AI usage limits before sharing work with helpers?", "features/quota.md"),
     (6, "Use the programs at the locations shown to check your AI usage limits?", "features/quota.md"),
     (8, "Let your AI provider review your saved instructions during setup checks?", "features/roles.md"),
-    (9, "Save which AI helpers review code, check safety and watch project progress?", "features/roles.md"),
+    (9, "Save which AI helpers review changes, give advice and plan work?", "features/roles.md"),
     (9, "Set up this AI helper to post its own review comments on this repository’s pull requests?", "features/roles.md"),
     (10, "Let this plugin keep a private record of how its skills and helpers are used on this computer?", "features/metrics.md"),
-    (11, "Let Antigravity record plugin usage for your private dashboard?", "features/metrics.md"),
-    (12, "Show progress from task lists and work records on your private dashboard?", "features/metrics.md"),
-    (13, "Show how many Claude, Codex and Antigravity programs are running under your account?", "features/metrics.md"),
     (14, "Choose when Claude Code or Codex shortens a long conversation to make room?", "features/compaction.md"),
     (14, "Where should this limit apply?", "features/compaction.md"),
     (14, "How many tokens should the conversation reach before it is shortened?", "features/compaction.md"),
@@ -44,9 +41,6 @@ INVENTORY = [
     (16, "Hide this plugin’s local working files from Git’s untracked-file list?", "core.md"),
     (17, "Save these plugin rules for AI sessions in this repository?", "core.md"),
     (18, "How does this repository keep its building plan and task progress?", "core.md"),
-    (19, "Link this repository’s dashboard progress to the task records named here?", "features/project.md"),
-    (19, "Use this checkbox file to count this repository’s tasks on the dashboard?", "features/project.md"),
-    (20, "Show this name for the repository on your private dashboard?", "features/project.md"),
     (21, "Save these instructions for future AI sessions in the scope shown?", "instructions/procedure.md"),
     (22, "Which kinds of work would you like optional helpers for?", "features/companions.md"),
     (23, "Show how you can install this optional helper yourself?", "features/companions.md"),
@@ -56,7 +50,8 @@ INVENTORY = [
 EXTRA_APPROVALS = [
     ('Save the shown away-session settings?', REFS / "features" / "afk.md"),
     ('Save these away settings for this repository?', REFS / "afk-project.md"),
-    ('Let these afk overlay entries replace the named rules while an away lease is live?', REFS / "afk-project.md"),
+    ('Let these afk overlay entries replace the named rules while an away lease covers this repository?', REFS / "afk-project.md"),
+    ('Save this change to the away repository list?', REFS / "features" / "afk.md"),
     ('Let excerpts of your past decisions go to the judge or another AI provider when agents decide for you?',
      REFS / "afk-decisions.md"),
     ("Start with only the essential setup questions?", SKILL / "SKILL.md"),
@@ -69,7 +64,11 @@ EXTRA_APPROVALS = [
     ("Save the shown command to display and record conversation-space usage?", REFS / "context-reading.md"),
     ("Let <agent family> receive any named runtime settings when it starts?", REFS / "features" / "delegation.md"),
     ("Let <agent family> receive the value of <VARIABLE_NAME> when it starts?", REFS / "features" / "delegation.md"),
-    ("Save this list of checks for this repository?", REFS / "features" / "checks.md"),
+    ("Save this list of checks for this repository?", REFS / "features" / "verify.md"),
+    ("Run each task's own tests in this repository instead of deferring them to the test points?",
+     REFS / "features" / "release.md"),
+    ("Use this repository's hosted CI as a runner at its test points?", REFS / "features" / "release.md"),
+    ("Stop using this repository's hosted CI as a runner at its test points?", REFS / "features" / "release.md"),
     ("Turn on the heavy-job gate, which stops a heavy command in Claude Code unless it runs through heavy_run.py?",
      REFS / "heavy-gate.md"),
 ]
@@ -77,7 +76,7 @@ PREREQUISITES = {
     "delegation": "the agent scan", "quota": "the agent scan", "roles": "the agent scan",
     "metrics": "the plugin's hooks installed", "project": "metrics consent",
     "afk": "nothing", "compaction": "nothing for the native threshold", "companions": "nothing",
-    "checks": "a git repository", "auto-merge": "nothing",
+    "verify": "a git repository", "auto-merge": "nothing", "release": "a git repository",
 }
 
 
@@ -92,7 +91,7 @@ class SizeLimitTests(unittest.TestCase):
         skill = (SKILL / "SKILL.md").read_text()
         self.assertLessEqual(len(skill.splitlines()), 70)
         self.assertLessEqual(len(skill.encode()), 10000)
-        self.assertEqual(len(FEATURES), 10)
+        self.assertEqual(len(FEATURES), 11)
         for path in FEATURES:
             text = path.read_text()
             self.assertLessEqual(len(text.splitlines()), 80, path.name)
@@ -141,15 +140,16 @@ class SizeLimitTests(unittest.TestCase):
             self.assertTrue(path.is_relative_to(SKILL), str(path))
             loaded.add(path)
             text = path.read_text()
+            if path == REFS / "core.md":
+                # Count the offer. Only an accepted conversion, a settings write or rollback loads the procedure.
+                text = re.sub(r"^On acceptance, before preview or apply, read .*machine-settings\.md.*$",
+                              "", text, flags=re.MULTILINE)
             pending += references(text, path.parent)
         for name in ("core.md", "scan.md", "mode.md", "work-tracking.md", "interview.md", "plain-language.md"):
             self.assertIn(REFS / name, loaded)
         total = sum(len(p.read_bytes()) for p in loaded)
-        # 15050: the beginner path and Quick also ask the compaction threshold (owner decision, 17/11/2026).
-        # +50 bytes in 0.3.3 for the UI review option of the Agent skills block.
-        # +200 bytes in 0.3.5: every feature named in argument-hint and the one-line answer to a stray `add`
-        # (owner decision, 28/11/2026).
-        self.assertLessEqual(total, 15300, {str(p.relative_to(SKILL)): p.stat().st_size for p in loaded})
+        # 0.4.0: machine settings source check and conversion offer, measured 16172 bytes.
+        self.assertLessEqual(total, 16200, {str(p.relative_to(SKILL)): p.stat().st_size for p in loaded})
 
 
     def test_beginner_threshold_step_budget(self):
@@ -201,7 +201,9 @@ class ConsentInventoryTests(unittest.TestCase):
             self.assertNotIn("autopilot_setup.py", text, path.name)
         feature = (REFS / "features" / "afk.md").read_text()
         self.assertIn("/setup afk", feature)
-        self.assertIn("Only the `## afk` section changes", feature)
+        # Since 579dd023 a converted install writes the `afk` area of machine settings; a legacy one the section only.
+        self.assertIn("the writer updates the `afk` area in machine settings", feature)
+        self.assertIn("On a legacy install only the `## afk` section changes", feature)
 
     def test_afk_settings_are_separate_and_ask_no_mode(self):
         text = (REFS / "features/afk.md").read_text().split("## Project scope")[0]
@@ -263,8 +265,8 @@ class ConsentInventoryTests(unittest.TestCase):
             self.assertEqual(hits, [REFS / home], "row %d: %r" % (row, sentence))
 
     def test_inventory_covers_every_row(self):
-        # Row 7, the judge question, was removed with Jev (26/11/2026).
-        self.assertEqual({row for row, _, _ in INVENTORY}, set(range(1, 25)) - {7})
+        # This inventory pins verbatim wording for the questions outside the status-report change.
+        self.assertEqual({row for row, _, _ in INVENTORY}, set(range(1, 25)) - {7, 11, 12, 13, 19, 20})
 
     def test_core_read_back_holds_inert_facts_only(self):
         core = (REFS / "core.md").read_text()
@@ -322,12 +324,12 @@ class PrerequisiteTests(unittest.TestCase):
             self.assertIn("declining it ends", (REFS / "features" / (name + ".md")).read_text())
         self.assertIn("declining it ends the dependent feature and never records consent as given",
                       (REFS / "menu.md").read_text())
-        self.assertIn("declining it ends them without recording any", (REFS / "features/metrics.md").read_text())
+        self.assertIn("declining it ends that step without recording any", (REFS / "features/metrics.md").read_text())
         self.assertIn("leaves this feature pending", (REFS / "features/project.md").read_text())
 
     def test_declined_is_recorded_distinctly_and_add_asks_again(self):
         skill = (REFS / "menu.md").read_text()
-        for words in ("setup_features.py decline <feature> --yes", "a bare run does not offer it again",
+        for words in ("setup_features.py decline <feature> --dry-run", "`--yes --token <full token>`", "a bare run does not offer it again",
                       "that record is not a consent", "`/setup <feature>` always asks again"):
             self.assertIn(words, skill)
 
@@ -344,9 +346,10 @@ class EntryAndVocabularyTests(unittest.TestCase):
             self.assertIn(group, description)
         hint = meta["argument-hint"].strip('"')[1:-1]
         words = [part.strip() for part in hint.split("|")]
-        self.assertEqual(words, ["afk", "auto-merge", "checks", "companions", "compaction", "delegation", "metrics",
-                                 "project", "quota", "roles", "instructions", "doctor", "scan", "mode [args]"])
-        self.assertEqual(sorted(words[:10]), sorted(path.stem for path in FEATURES))
+        self.assertEqual(words, ["afk", "auto-merge", "companions", "compaction", "delegation", "metrics",
+                                 "project", "quota", "release", "roles", "verify", "instructions", "convert", "rollback", "doctor",
+                                 "scan", "mode [args]"])
+        self.assertEqual(sorted(words[:11]), sorted(path.stem for path in FEATURES))
         self.assertNotIn("add", hint.split())
         self.assertNotRegex(meta["description"], r"\badd\b|\bcheck\b")
         self.assertIn("doctor", meta["description"])
@@ -405,10 +408,6 @@ class EntryAndVocabularyTests(unittest.TestCase):
                 stale = [n for n, line in enumerate(text.splitlines(), 1) if retired.search(line)]
                 self.assertEqual(stale, [], path.name)
 
-    def test_dashboard_hint_names_the_setup_command(self):
-        text = (ROOT / "skills/status/assets/dashboard.js").read_text()
-        self.assertIn("project settings need setup again (/setup delegation).", text)
-
     def test_removed_skills_are_gone_and_scripts_moved(self):
         for name in ("fnl-setup-instructions", "fnl-scan-agents", "fnl-set-mode"):
             self.assertFalse((ROOT / "skills" / name).exists(), name)
@@ -429,6 +428,25 @@ class EntryAndVocabularyTests(unittest.TestCase):
         text = (ROOT / "README.md").read_text()
         self.assertIn("Codex and Antigravity have no verified equivalent", text)
         self.assertIn("disable-model-invocation: true", text)
+
+    def test_release_keeps_verification_and_bounds_hosted_ci(self):
+        # PR 553 security round 1: B1 keeps verify's checkpoint tests whatever the value, B2 bounds what a hosted
+        # runner may be read for (head-bound status only: no annotation reader was built, code review of PR 557 round 1), B3 always offers the opt-out while hosted CI is on.
+        text = (REFS / "features" / "release.md").read_text()
+        self.assertIn("saving a value changes no verification step", text)
+        self.assertIn("checkpoint tests that `verify` requires", text)
+        self.assertIn("never a job log", text)
+        self.assertIn("only the check status bound to that head", text)
+        self.assertIn("heavy_run.py run --batch", text)
+        self.assertNotRegex(text, r"test points ship|deferred testing ships|once it ships|reader ships")
+        self.assertIn("ask only the opt-out below, whether or not a workflow is still there", text)
+        stop = text.split("Stop using this repository's hosted CI", 1)[1]
+        self.assertIn("settings --clear hosted-ci", stop)
+        # PR 553 code round 2 B1: undoing the opt-out goes back through the workflow check and consent.
+        self.assertNotIn("--set hosted-ci=on", stop)
+        self.assertIn("Undo: run `/setup release` again", stop)
+        for path in (ROOT / "README.md", ROOT / "skills/help/references/skills/setup.md"):
+            self.assertIn("checkpoint tests still apply", path.read_text(), path.name)
 
     def test_check_reports_features_with_the_three_words(self):
         check = (REFS / "check.md").read_text()
