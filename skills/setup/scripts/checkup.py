@@ -1512,7 +1512,7 @@ def settings_evidence(snap):
     import settings
     # A valid file without these two is complete: the snapshot is retired, the other holds only declined features.
     unused = {"agent_snapshot", "setup_features"} if snap.source == "settings" else set()
-    unused = {area for area in unused if snap.state(area) == "missing"}
+    unused = {area for area in unused | {"release_flow"} if snap.state(area) == "missing"}
     quiet = {line for area in unused for line in (f"{area} source=missing", f"settings missing: {area}")}
     lines = [line for line in settings.show(snap) if line not in quiet]
     states = {snap.state(area) for area in settings.AREAS if area not in unused}

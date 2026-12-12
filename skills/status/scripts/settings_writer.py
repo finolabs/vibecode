@@ -513,6 +513,7 @@ def rollback_answers(document):
     if policy:
         policy = {**policy, "srt": str(policy["srt"])}
     away = settings.afk(snap) if snap.state("afk") == "settings" else "afk setup is missing"
+    release_flow = settings.release_flow(snap)
     return {
         "delegation": settings.delegation_canonical(snap),
         "agents": {"coordinator": settings.coordinator(snap), "inventory": settings.agents(snap, inventory=True)},
@@ -533,6 +534,7 @@ def rollback_answers(document):
         "compaction_stop": {"limit_bytes": settings.compaction_stop(snap), "nudge_bands": settings.nudge_bands(snap)},
         "setup_features": settings.setup_features(snap),
         "instruction_check": settings.instruction_check(snap),
+        **({"release_flow": release_flow} if release_flow else {}),
     }
 
 
@@ -548,8 +550,10 @@ def display(plan, approvals):
         current, restored = rollback_answers(plan.before), rollback_answers(plan.after)
         print("Effective machine settings by area:")
         for area in settings.AREAS:
-            print(area + ": " + json.dumps(current[area], ensure_ascii=False)
-                  + " -> " + json.dumps(restored[area], ensure_ascii=False))
+            if area not in current and area not in restored:
+                continue
+            print(area + ": " + json.dumps(current.get(area, {}), ensure_ascii=False)
+                  + " -> " + json.dumps(restored.get(area, {}), ensure_ascii=False))
     shown = copy.deepcopy(plan.after)
     if plan.refresh and "quota_probe" in shown and plan.file is not None:
         shown["quota_probe"]["changed"] = "set at apply"

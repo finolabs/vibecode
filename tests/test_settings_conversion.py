@@ -373,8 +373,9 @@ class Conversion(legacy.TemporaryRoot):
                     legacy_snap = settings.load(TODAY)
                 for area in settings.AREAS:
                     self.assertIn(settings.state(area, legacy_snap), ("legacy", "none"))
+                reported = [area for area in settings.AREAS if area != 'release_flow']
                 self.assertEqual(settings.show(legacy_snap),
-                                 [f"{area} source={settings.state(area, legacy_snap)}" for area in settings.AREAS])
+                                 [f"{area} source={settings.state(area, legacy_snap)}" for area in reported])
                 try:
                     stored, host = self.convert(raw)
                 except ValueError as error:
@@ -391,9 +392,9 @@ class Conversion(legacy.TemporaryRoot):
                                     for area in settings.AREAS}
                         self.assertEqual({area: settings.state(area, snap) for area in settings.AREAS}, expected)
                         self.assertEqual(settings.show(snap),
-                                         [f"{area} source={word}" for area, word in expected.items()]
-                                         + [f"settings missing: {area}" for area, word in expected.items()
-                                            if word == "missing"])
+                                         [f"{area} source={expected[area]}" for area in reported]
+                                         + [f"settings missing: {area}" for area in reported
+                                            if expected[area] == "missing"])
                     finally:
                         path.unlink()
 
@@ -405,7 +406,7 @@ class Conversion(legacy.TemporaryRoot):
                         snap = settings.load(TODAY)
                     self.assertEqual({settings.state(area, snap) for area in settings.AREAS}, {"invalid"})
                     self.assertEqual(settings.show(snap), [f"{area} source=invalid class=unknown-key"
-                                                          for area in settings.AREAS]
+                                                          for area in reported]
                                      + ["settings invalid: unknown-key"])
                 finally:
                     path.unlink()
