@@ -227,6 +227,12 @@ class ManifestTest(unittest.TestCase):
         self.assertIn("name: verify", main)
         self.assertNotIn("disable-model-invocation", main)
 
+    def test_status_is_model_invoked_for_project_progress(self):
+        self.assertFalse(user_only("status"))
+        frontmatter = (ROOT / "skills/status/SKILL.md").read_text().split("---", 2)[1]
+        self.assertIn("status report", frontmatter)
+        self.assertIn("what is blocking", frontmatter)
+
     def test_afk_and_help_descriptions_are_valid_yaml_scalars(self):
         # A plain YAML scalar cannot contain ": "; the unquoted descriptions that already ship are older.
         for name in ("afk", "help"):
