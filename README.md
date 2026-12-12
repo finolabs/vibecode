@@ -489,7 +489,7 @@ Release 0.4.0 ([release record](docs/specs/release-0.4.0.md)):
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/metrics/delegation-dark.png">
-    <img src="docs/metrics/delegation-light.png" alt="Delegated runs by model, 1 November to 12 December 2026: 4,846 finished runs in 30 repositories, 82% accepted, 78% accepted on the first pass, median 6 minutes. claude-opus-5-5 ran 1,463 runs with 86% accepted; gpt-6.2-sol 1,098 with 86%; gpt-6.1-sol 785 with 84%; gpt-6-astra 318 with 92%; gemini-3.8-flash 169 with 63%; claude-sonnet-5-5 147 with 83%; the Gemini 4 models between 39% and 72%; claude-fable-5-2 48 with 90%." width="800">
+    <img src="docs/metrics/delegation-light.png" alt="Delegated runs by model, 1 November to 12 December 2026: 4,846 finished runs in 30 repositories, 82% accepted, 78% accepted on the first pass, median 6 minutes. Claude Opus 5.5 ran 1,463 runs with 86% accepted; GPT-6.2 Sol 1,098 with 86%; GPT-6.1 Sol 785 with 84%; GPT-6 Astra 318 with 92%; Gemini 3.8 Flash 169 with 63%; Claude Sonnet 5.5 147 with 83%; the Gemini 4 models between 39% and 72%; Claude Fable 5.2 48 with 90%." width="800">
   </picture>
 </p>
 
