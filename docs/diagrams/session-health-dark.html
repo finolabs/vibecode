@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Session Health</title>
-<link href="https://fonts.googleapis.com/css2?family=Anton&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<title>Session Health and Host Takeover</title>
+<link href="https://fonts.googleapis.com/css2?family=Anton&amp;family=Space+Grotesk:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;700&amp;display=swap" rel="stylesheet">
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 body{background:#050510;color:#FFFFFF;font-family:'Space Grotesk', system-ui, sans-serif;padding:3rem 2rem}
@@ -13,11 +13,11 @@ svg{width:100%;min-width:900px;display:block}
 @media(max-width:1000px){.frame{overflow-x:auto}}
 </style></head><body><div class="frame">
 <p class="eyebrow">Loop · finolabs-vibecode</p>
-<h1>Keeping a long session healthy</h1>
-<p class="sub">tidy names the session, watches its context size and writes a handover before compaction, so the work picks up where it left off.</p>
-<svg viewBox="0 0 1280 568" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="session-health-dark-title session-health-dark-desc">
-<title id="session-health-dark-title">Keeping a long session healthy</title>
-<desc id="session-health-dark-desc">Loop of session hygiene: the agent names the session in its first turn whatever the task, when the phase changes and when a spec, story or large pull request is done; reads the context size from the status line snapshot or, on request, the probe (Claude Code&#x27;s /context or Codex&#x27;s app-server); context_steward.py answers ok, prepare from the first band, wait or compact at your threshold; on Claude Code and Codex the compaction nudge asks for tidy at both chosen bands; on prepare the agent writes a private handover; the host compacts at its threshold or you run /compact; the compact hook at session start re-injects the handover and reminds the agent to check the title.</desc>
+<h1>Session health and host takeover</h1>
+<p class="sub">tidy keeps the compaction loop going and saves handovers at milestones and low quota. Use handoff to ask coordinators to save or to choose repositories for a replacement host.</p>
+<svg viewBox="0 0 1280 716" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="session-health-dark-title session-health-dark-desc">
+<title id="session-health-dark-title">Session health and host takeover</title>
+<desc id="session-health-dark-desc">Loop of session hygiene: the agent names the session in its first turn whatever the task, when the phase changes and when a spec, story or large pull request is done; reads the context size from the status line snapshot or, on request, the probe (Claude Code&#x27;s /context or Codex&#x27;s app-server); context_steward.py answers ok, prepare from the first band, wait or compact at your threshold; on Claude Code and Codex the compaction nudge asks for tidy at both chosen bands; on prepare the agent writes a private handover; the host compacts at its threshold or you run /compact; the compact hook at session start re-injects the handover and reminds the agent to check the title. Coordinators also save repository handovers at milestones and at a low-quota warning. On request, every coordinator is asked to save. A replacement host can survey repositories so the user can choose which to take over. The replacement reads the latest saved handover, checks it against the work and records the takeover.</desc>
 <defs><marker id="session-health-dark-default" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#BCBCD0"/></marker><marker id="session-health-dark-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#E5D2F4"/></marker><marker id="session-health-dark-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#87D3E1"/></marker></defs>
 <rect width="100%" height="100%" fill="#050510"/>
 <path d="M360,96 H480" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#session-health-dark-default)"/>
@@ -76,17 +76,41 @@ svg{width:100%;min-width:900px;display:block}
 <text x="200" y="348" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">re-injects the handover</text>
 <text x="200" y="368" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">reminds to check the title</text>
 </g>
-<text x="40" y="436" fill="#BCBCD0" font-size="16" font-weight="400" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Re-injection is declared on Claude Code and Codex; live delivery is unverified. Antigravity keeps the manual handover,</text>
-<text x="40" y="460" fill="#BCBCD0" font-size="16" font-weight="400" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">and the probe does not cover it. On Claude Code and Codex the nudge asks for tidy at both chosen bands.</text>
-<line x1="40" y1="496" x2="1240" y2="496" stroke="rgba(255,255,255,0.12)" stroke-width="0.8"/>
-<text x="40" y="528" fill="#BCBCD0" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.14em" text-anchor="start">LEGEND</text>
-<rect x="160" y="516" width="32" height="16" rx="4" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
-<text x="204" y="528" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">the agent, on its own</text>
-<rect x="412" y="516" width="32" height="16" rx="4" fill="rgba(151,80,196,0.18)" stroke="#E5D2F4" stroke-width="1"/>
-<text x="456" y="528" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">before compaction</text>
-<rect x="632" y="516" width="32" height="16" rx="4" fill="rgba(188,188,208,0.10)" stroke="#8B8BA6" stroke-width="1" stroke-dasharray="4,3"/>
-<text x="676" y="528" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">the host or you</text>
-<path d="M836,524 H868" stroke="#BCBCD0" stroke-width="1.2" fill="none" marker-end="url(#session-health-dark-default)"/>
-<text x="880" y="528" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">next step</text>
+<g class="node">
+<rect x="40" y="420" width="320" height="112" rx="8" fill="#050510"/>
+<rect x="40" y="420" width="320" height="112" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
+<text x="200" y="452" fill="#FFFFFF" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Save as work progresses</text>
+<text x="200" y="476" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">save a repository handover</text>
+<text x="200" y="496" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">at milestones and</text>
+<text x="200" y="516" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">on a low-quota warning</text>
+</g>
+<g class="node">
+<rect x="480" y="420" width="320" height="112" rx="8" fill="#050510"/>
+<rect x="480" y="420" width="320" height="112" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
+<text x="640" y="452" fill="#FFFFFF" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Handoff across repositories</text>
+<text x="640" y="476" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">on request, ask all to save</text>
+<text x="640" y="496" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">replacement host surveys repos</text>
+<text x="640" y="516" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">you pick which repos it takes</text>
+</g>
+<g class="node">
+<rect x="920" y="420" width="320" height="112" rx="8" fill="#050510"/>
+<rect x="920" y="420" width="320" height="112" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
+<text x="1080" y="452" fill="#FFFFFF" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Take over on a new host</text>
+<text x="1080" y="476" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">read the latest handover</text>
+<text x="1080" y="496" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">check it against the work</text>
+<text x="1080" y="516" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">record the takeover</text>
+</g>
+<text x="40" y="584" fill="#BCBCD0" font-size="16" font-weight="400" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Re-injection is declared on Claude Code and Codex; live delivery is unverified. Antigravity keeps the manual handover,</text>
+<text x="40" y="608" fill="#BCBCD0" font-size="16" font-weight="400" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">and the probe does not cover it. On Claude Code and Codex the nudge asks for tidy at both chosen bands.</text>
+<line x1="40" y1="644" x2="1240" y2="644" stroke="rgba(255,255,255,0.12)" stroke-width="0.8"/>
+<text x="40" y="676" fill="#BCBCD0" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.14em" text-anchor="start">LEGEND</text>
+<rect x="160" y="664" width="32" height="16" rx="4" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
+<text x="204" y="676" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">the agent, on its own</text>
+<rect x="412" y="664" width="32" height="16" rx="4" fill="rgba(151,80,196,0.18)" stroke="#E5D2F4" stroke-width="1"/>
+<text x="456" y="676" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">before compaction</text>
+<rect x="632" y="664" width="32" height="16" rx="4" fill="rgba(188,188,208,0.10)" stroke="#8B8BA6" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="676" y="676" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">the host or you</text>
+<path d="M836,672 H868" stroke="#BCBCD0" stroke-width="1.2" fill="none" marker-end="url(#session-health-dark-default)"/>
+<text x="880" y="676" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">next step</text>
 </svg>
 </div></body></html>

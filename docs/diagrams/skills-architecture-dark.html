@@ -21,10 +21,10 @@ svg { width: 100%; min-width: 900px; display: block; }
 <div class="frame">
 <p class="eyebrow">Architecture · finolabs-vibecode</p>
 <h1>How the skills work together</h1>
-<p class="sub">Setup is one skill with Quick, Advanced and subcommands. The hook points the agent at the router; the router hands work to delegation (parallel pools), gates, and session and git skills; setup manages configuration, including the release branch and development builds. You or your agent can ask status for repository progress in chat.</p>
+<p class="sub">Setup is one skill with Quick, Advanced and subcommands. The hook points the agent at the router; the router hands work to delegation (parallel pools), gates, and session and git skills; setup manages configuration, including the release branch and development builds. You or your agent can ask status for repository progress in chat. Handoff handles requested saves and takeover. Tidy maintains sessions as work progresses.</p>
 <svg viewBox="0 0 1280 1324" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="skills-architecture-dark-title skills-architecture-dark-desc">
 <title id="skills-architecture-dark-title">How the finolabs-vibecode skills work together</title>
-<desc id="skills-architecture-dark-desc">A session-start hook points to the coding router, which sends open ideas to shape and routes work to delegation via the decision matrix, verification, review gates, and session and delivery skills. Light test batches run in parallel and heavy batches run serially. Advisor goal checks completeness at story or spec close and release preparation. Status reports tasks, open pull requests, delegated runs and the recorded development build in chat. Its seven-day kept-task count uses existing consented events. Agents can load it. Setup covers the decision matrix, conversion, release branch and development builds, and instructions for other installs.</desc>
+<desc id="skills-architecture-dark-desc">A session-start hook points to the coding router, which sends open ideas to shape and routes work to delegation via the decision matrix, verification, review gates, and session and delivery skills. The handoff skill dispatches, saves on request, and supports saves and takeover across repositories. The tidy skill maintains titles, saves proactively and cleans up eligible delegated worktrees and sessions the coordinator started. Light test batches run in parallel and heavy batches run serially. Advisor goal checks completeness at story or spec close and release preparation. Status reports tasks, open pull requests, delegated runs and the recorded development build in chat. Its seven-day kept-task count uses existing consented events. Agents can load it. Setup covers the decision matrix, conversion, release branch and development builds, and instructions for other installs.</desc>
 <defs>
 <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#BCBCD0"/></marker>
 <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#87D3E1"/></marker>
@@ -109,9 +109,10 @@ svg { width: 100%; min-width: 900px; display: block; }
 <text x="232" y="316" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">brief · dispatch · worker proof</text>
 <rect x="64" y="364" width="152" height="72" rx="8" fill="#050510"/>
 <rect x="64" y="364" width="152" height="72" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
-<text x="140.0" y="398" fill="#FFFFFF" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">handoff</text>
-<text x="140.0" y="413" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">brief_check.py</text>
-<text x="140.0" y="426" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">dispatch · resume</text>
+<text x="140.0" y="381" fill="#FFFFFF" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">handoff</text>
+<text x="140.0" y="396" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">dispatch · save</text>
+<text x="140.0" y="411" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">take over</text>
+<text x="140.0" y="426" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">all repositories</text>
 <rect x="248" y="364" width="152" height="72" rx="8" fill="#050510"/>
 <rect x="248" y="364" width="152" height="72" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
 <text x="324.0" y="392" fill="#FFFFFF" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">advisor</text>
@@ -137,9 +138,10 @@ svg { width: 100%; min-width: 900px; display: block; }
 <text x="632.0" y="550" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">review_route.py · post_review.py</text>
 <rect x="864" y="252" width="352" height="72" rx="8" fill="#050510"/>
 <rect x="864" y="252" width="352" height="72" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
-<text x="1040.0" y="284" fill="#FFFFFF" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">tidy</text>
-<text x="1040.0" y="301" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">context snapshots (Claude/Agy) · steward</text>
-<text x="1040.0" y="314" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">titles · handovers · knowledge</text>
+<text x="1040.0" y="269" fill="#FFFFFF" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">tidy</text>
+<text x="1040.0" y="284" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">context steward · knowledge</text>
+<text x="1040.0" y="299" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">titles · proactive handovers</text>
+<text x="1040.0" y="314" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">cleans worktrees · archives own sessions</text>
 <rect x="864" y="364" width="168" height="80" rx="8" fill="#050510"/>
 <rect x="864" y="364" width="168" height="80" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
 <text x="948.0" y="402" fill="#FFFFFF" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">commit-messages</text>
@@ -235,9 +237,9 @@ svg { width: 100%; min-width: 900px; display: block; }
 <text x="142.0" y="1200" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">ladder · gate</text>
 <rect x="234" y="1140" width="148" height="72" rx="8" fill="#050510"/>
 <rect x="234" y="1140" width="148" height="72" rx="8" fill="rgba(255,255,255,0.02)" stroke="rgba(255,255,255,0.35)" stroke-width="1" stroke-dasharray="4,3"/>
-<text x="308.0" y="1164" fill="#FFFFFF" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">tidy · handoff</text>
-<text x="308.0" y="1182" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">titles, handovers</text>
-<text x="308.0" y="1200" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">brief-review</text>
+<text x="308.0" y="1164" fill="#FFFFFF" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">handoff</text>
+<text x="308.0" y="1182" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">save · take over</text>
+<text x="308.0" y="1200" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">all repositories</text>
 <text x="410" y="1172" fill="#BCBCD0" font-size="13" font-style="italic" font-family="'Space Grotesk', system-ui, sans-serif">Typed by you, and loaded by agents too:</text>
 <text x="410" y="1192" fill="#BCBCD0" font-size="13" font-style="italic" font-family="'Space Grotesk', system-ui, sans-serif">advisor, shape, status, tidy, handoff, brief-review.</text>
 <line x1="40" y1="1268" x2="1240" y2="1268" stroke="rgba(255,255,255,0.12)" stroke-width="0.8"/>
