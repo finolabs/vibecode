@@ -24,6 +24,7 @@ In phase 0 the removals below are breaking, so this release bumps MINOR, and the
 ### Changed
 
 - Delegation and verify add advisory rules to record outcomes after reading output in a separate command, stagger session starts and check claims before asking the user to act.
+- UI review flags filled primary buttons repeated on dense cards when they compete with the content.
 
 - `/status` reports this repository’s progress in chat: tasks done and total per feature, what unfinished work waits on, open pull requests and open delegated runs. The agent may run it when asked about progress. The report writes and publishes nothing. Usage events are still recorded with consent; consent, purge and the Antigravity hook command now use `usage.py`.
 - Codex level 5 work and reviews now default to `gpt-6.3-astra` (released 11/12/2026) in place of `gpt-6.2-astra`, at the same `medium` effort. `gpt-6.2-astra` stays a known model, so a saved matrix that names it keeps working. If your Codex CLI does not list the new model, update it or name `gpt-6.2-astra` in `/setup roles`.
