@@ -1703,6 +1703,21 @@ def settings_evidence(snap):
     return item("machine settings", status, " | ".join(lines))
 
 
+def afk_registry_evidence():
+    import afk_registry
+
+    try:
+        entries = afk_registry.snapshot()
+    except (OSError, ValueError):
+        return item("afk registry", "unverified", "afk.json unreadable; inspect it locally")
+    stale = [f"{entry['name']} ({state})" for key, entry in entries.items()
+             if (state := afk_registry.checkout_state(key, entry["checkout"])) != "ready"]
+    reason = f"{len(entries)} repositories"
+    if stale:
+        reason += "; stale checkouts: " + ", ".join(stale)
+    return item("afk registry", "unverified" if stale else "ok", reason)
+
+
 def collect(payload=False):
     # A local copy keeps this skill usable when installed alone, including under -I.
     sys.dont_write_bytecode = True
@@ -1811,6 +1826,7 @@ def collect(payload=False):
     return {"principle": PRINCIPLE, "hosts": hosts, "instructions": instruction_block,
             "limits": effective_limits(root, snap), "setup": [
             item("data root", data_source, str(data_path)), host_config, settings_evidence(snap), inventory, quota,
+            afk_registry_evidence(),
             *legacy_evidence(config_status, config_text),
             *[row for row in [decision_matrix_evidence(matrix_status, matrix_text, repository_of(root))] if row],
             *review_gap_rows(matrix_status, matrix_text),

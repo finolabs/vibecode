@@ -214,8 +214,16 @@ def state(cwd):
     return 'in-force', text
 
 
-def lines(cwd):
-    """The text to print while a lease is live: the framed overlay, the fixed not-in-force line, or nothing."""
+def lines(cwd, current=None):
+    """Frame the overlay when a live lease covers cwd. Any lease or identity error prints nothing."""
+    import away_lease
+    from run_env import worker_mode
+
+    try:
+        if worker_mode() or away_lease.covered_lease(cwd, time.time() if current is None else current) is None:
+            return ''
+    except (OSError, ValueError, TypeError):
+        return ''
     kind, text = state(cwd)
     if kind == 'in-force':
         return HEADER + '\n' + text.rstrip('\n') + '\n' + FOOTER + '\n'

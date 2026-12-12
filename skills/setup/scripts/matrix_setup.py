@@ -817,17 +817,25 @@ def write_matrix(folder, raw, text, current):
 
 
 def lists(cell):
-    """Every candidate list of a cell (plain, typed, the run of a plan cell, committee seats)."""
+    """Every candidate list of a cell."""
+    for _, items in candidate_lists(cell):
+        yield items
+
+
+def candidate_lists(cell, path=()):
+    """Candidate lists of a cell, keyed by their path within it."""
     if isinstance(cell, list):
-        yield cell
+        yield path, cell
     elif isinstance(cell, dict):
         if isinstance(cell.get('types'), dict):
-            yield from (items for items in cell['types'].values() if isinstance(items, list))
+            for work_type, items in cell['types'].items():
+                if isinstance(items, list):
+                    yield (*path, 'types', work_type), items
         if 'run' in cell:
-            yield from lists(cell['run'])
+            yield from candidate_lists(cell['run'], (*path, 'run'))
         for key in ('seats', 'third'):
             if isinstance(cell.get(key), list):
-                yield cell[key]
+                yield (*path, key), cell[key]
 
 
 def spans(row, cells):
@@ -837,25 +845,31 @@ def spans(row, cells):
             yield key, range(max(span[0], 1), span[1] + 1), cell
 
 
-def product_rules(data, row, cells):
+def product_rules(data, row, cells, previous=None):
     """Part F rules `matrix_setup.py` enforces on a row the user wrote; (refusal or None, levels over the ceiling)."""
     if not isinstance(cells, dict):
         return None, []
-    if 'holder' in cells:
+    previous = previous or {}
+    if 'holder' in cells and ('holder' not in previous or cells['holder'] != previous['holder']):
         return 'holder is written only by convert', []
+    previous_lists = {levels: dict(candidate_lists(cell)) for _, levels, cell in spans(row, previous)}
     over = []
     for key, levels, cell in spans(row, cells):
-        for items in lists(cell):
+        for path, items in candidate_lists(cell):
             if len(items) > APPLY_CAP:
                 return 'at most four candidates per list', []
+            old = previous_lists.get(levels, {}).get(path, [])
             for index, item in enumerate(items):
                 if not isinstance(item, dict):
                     continue
-                if 'pin' in item or 'when' in item:
+                if 'when' in item:
+                    if not index or (items[index - 1], item) not in zip(old, old[1:]):
+                        return 'pin and when are written only by convert', []
+                elif 'pin' in item and item not in old:
                     return 'pin and when are written only by convert', []
                 install = item.get('install') or next(iter((data.get('pools') or {}).get(item.get('pool'), [])), None)
                 effort, model = item.get('effort'), item.get('model')
-                if row in dm.VOLUME and effort in ('high', 'xhigh', 'max'):
+                if row in dm.VOLUME and effort in ('high', 'xhigh', 'max') and item not in old:
                     return 'no high or above for volume shapes', []
                 if index == 0 and effort in ('xhigh', 'max'):
                     return 'xhigh and max are never a first pick', []
@@ -926,15 +940,16 @@ def plan_apply(folder, cells, token=None):
     # A changed allowlist can now reject a previously valid candidate. Check the preview first.
     if token is not None and token != token_of(raw, host_raw, text):
         raise Refusal('preview stale: preview again')
+    previous = source.data['rows'] if source.state == 'matrix' else {}
+    over = set()
     for row in changed:
         if row in data['rows']:
-            refused, _ = product_rules(data, row, data['rows'][row])
+            refused, above_ceiling = product_rules(data, row, data['rows'][row], previous.get(row))
             if refused:
                 raise Refusal(f'refused by product rule: {refused} ({row})')
+            over.update(above_ceiling)
     data, thin = checked(raw, text)
-    over = sorted({item for row in changed if row in data['rows']
-                   for item in product_rules(data, row, data['rows'][row])[1]})
-    return host_raw, text, current, source, data, raw, changed, thin, over
+    return host_raw, text, current, source, data, raw, changed, thin, sorted(over)
 
 
 def entries_of(text, data, state, row, level, work_type=None):

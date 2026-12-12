@@ -66,6 +66,7 @@ class UsageTest(unittest.TestCase):
             self.event(10, "e", Y, "review", kind="code", verdict="APPROVE", pr=7),
         ])
 
+    AFK_LINE = "purge: kept afk.json (the afk repository registry)"
     STATE_LINE = "purge: events in the state folder not fully purged; run purge again"
     TICKET_LINE = "purge: ticket folder not fully purged; run purge again"
     CANONICAL_LINE = "purge: events in the default state folder not fully purged; run purge again"
@@ -110,7 +111,7 @@ class UsageTest(unittest.TestCase):
         self.consent()
         folder = self.tickets("77", "78")
         result = self.usage("purge", "--yes")
-        self.assertEqual(result.stdout, "purge: removed 2 files\n")
+        self.assertEqual(result.stdout, "purge: removed 2 files\npurge: kept afk.json (the afk repository registry)\n")
         self.assertFalse(folder.exists())
 
     def test_purge_removes_kept_test_batches_and_baselines(self):
@@ -123,7 +124,7 @@ class UsageTest(unittest.TestCase):
                      baseline / "work-000000000000" / "m.py"):
             path.write_text("x")
         result = self.usage("purge", "--yes")
-        self.assertEqual(result.stdout, "purge: removed 4 files\n")
+        self.assertEqual(result.stdout, "purge: removed 4 files\npurge: kept afk.json (the afk repository registry)\n")
         self.assertFalse((self.dir / "test-batches").exists())
         self.assertFalse((self.dir / "test-baselines").exists())
         self.assertTrue((self.dir / "consent.json").exists())
@@ -134,7 +135,7 @@ class UsageTest(unittest.TestCase):
         (self.dir / "projects.json").write_text("{}")
         folder = self.tickets("77", mode=0o755)
         result = self.usage("purge", "--yes")
-        self.assertEqual(result.stdout.splitlines()[1:], [self.TICKET_LINE])
+        self.assertEqual(result.stdout.splitlines()[2:], [self.TICKET_LINE])
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["consent.json"])
         self.assertTrue((folder / "77").exists())
 
@@ -153,11 +154,14 @@ class UsageTest(unittest.TestCase):
 
     def test_purge_with_an_override_also_purges_the_default_state_folder(self):
         override = self.split_store()
+        registry = self.dir.parent / "afk.json"
+        registry.write_text('{"version":1,"repositories":{}}')
         outside = sorted(p for p in Path(self.tmp.name).resolve().rglob("*")  # home is resolved (macOS /private)
                          if self.home not in p.parents and override not in p.parents and p != override)
         result = self.usage("purge", "--yes")
-        self.assertEqual(result.stdout, "purge: removed 15 files\n")  # 7 per folder and projects.json
+        self.assertEqual(result.stdout, "purge: removed 15 files\npurge: kept afk.json (the afk repository registry)\n")  # 7 per folder and projects.json
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["consent.json", "markers"])
+        self.assertEqual(registry.read_text(), '{"version":1,"repositories":{}}')
         self.assertEqual(sorted(p.name for p in override.iterdir()), ["markers"])
         for folder in (self.dir, override):
             self.assertEqual(list((folder / "markers").iterdir()), [])
@@ -165,11 +169,11 @@ class UsageTest(unittest.TestCase):
                                 if self.home not in p.parents and override not in p.parents and p != override),
                          outside)
 
-    def test_purge_of_one_store_prints_no_extra_line(self):
+    def test_purge_of_one_store_reports_count_and_registry_retention(self):
         self.consent()
         self.fixture_store()
         result = self.usage("purge", "--yes")
-        self.assertEqual(len(result.stdout.splitlines()), 1)
+        self.assertEqual(result.stdout.splitlines()[1:], [self.AFK_LINE])
 
     def test_a_refused_default_state_folder_is_reported_and_purge_exits_0(self):
         override = self.split_store()
@@ -177,7 +181,7 @@ class UsageTest(unittest.TestCase):
         self.addCleanup(self.dir.chmod, 0o700)
         result = self.usage("purge", "--yes")
         # Kept test batches live in that same folder, so they are reported too.
-        self.assertEqual(result.stdout.splitlines()[1:], [self.TEST_RUNS_LINE, self.CANONICAL_LINE])
+        self.assertEqual(result.stdout.splitlines()[2:], [self.TEST_RUNS_LINE, self.CANONICAL_LINE])
         self.assertTrue((self.dir / "events-2026-11.jsonl").exists())
         self.assertEqual(sorted(p.name for p in override.iterdir()), ["markers"])
 
@@ -364,13 +368,13 @@ class PurgeStoresTest(unittest.TestCase):
     def test_a_ticket_folder_that_raises_counts_as_incomplete(self):
         with mock.patch.object(self.fm, "purge_tickets", side_effect=OSError):
             lines = self.purge()
-        self.assertEqual(lines[1:], [UsageTest.TICKET_LINE])
+        self.assertEqual(lines[1:], [UsageTest.AFK_LINE, UsageTest.TICKET_LINE])
         self.assertEqual(sorted(p.name for p in self.canonical.iterdir()), ["consent.json", "markers"])
 
     def test_an_unreadable_override_still_purges_the_default_state_folder(self):
         with mock.patch.object(self.fm, "_open_store", side_effect=PermissionError):
             lines = self.purge()
-        self.assertEqual(lines, ["purge: removed 4 files", UsageTest.STATE_LINE])
+        self.assertEqual(lines, ["purge: removed 4 files", UsageTest.AFK_LINE, UsageTest.STATE_LINE])
         self.assertEqual(sorted(p.name for p in self.canonical.iterdir()), ["consent.json", "markers"])
         self.assertEqual(list((self.canonical / "markers").iterdir()), [])
 

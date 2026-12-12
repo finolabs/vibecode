@@ -54,7 +54,7 @@ class PermitHookTest(unittest.TestCase):
         self.state.mkdir(parents=True, mode=0o700)
         (self.root / "state").chmod(0o700)
         self.work = self.home / "work"
-        self.work.mkdir()
+        (self.work / ".git").mkdir(parents=True)
         # A synthetic environment: only the switch under test is ever set, and nothing is printed from it.
         # Its PATH resolves a bare python3 to the interpreter the hook runs under.
         self.bin = self.home / "bin"
@@ -65,7 +65,8 @@ class PermitHookTest(unittest.TestCase):
     def lease(self, start=None, expiry=None):
         current = time.time()
         value = {"id": "a" * 32, "start": current - 60 if start is None else start,
-                 "expiry": current + 3600 if expiry is None else expiry, "settings_hash": "b" * 64}
+                 "expiry": current + 3600 if expiry is None else expiry, "settings_hash": "b" * 64,
+                 "repositories": [hashlib.sha256(str(self.work).encode()).hexdigest()]}
         path = self.state / "lease.json"
         path.write_text(json.dumps(value))
         path.chmod(0o600)
@@ -124,8 +125,9 @@ class PermitHookTest(unittest.TestCase):
         again = self.run_hook()
         self.assertTrue(again["message"].startswith(DENY_START))
         self.approve(value)
+        (self.work / "subfolder").mkdir()
         for other in (self.event("make deploy "), self.event("make deploy", tool="Write"),
-                      self.event("make deploy", cwd=self.home), self.event("make deploy", description="x")):
+                      self.event("make deploy", cwd=self.work / "subfolder"), self.event("make deploy", description="x")):
             with self.subTest(other=other):
                 self.assertEqual(self.run_hook(other)["behavior"], "deny")
         self.assertEqual(self.run_hook(), {"behavior": "allow"})
@@ -154,6 +156,9 @@ class PermitHookTest(unittest.TestCase):
                         f"python3 {AFK} effective", f"{sys.executable} -I {AFK} check --paths src/a.py",
                         f"python3 -I {AFK} log --kind decision --approve-request {'a' * 64} --topic run-it",
                         f"python3 -I {AFK} goal --items-file .finolabs/briefs/items.json",
+                        f"python3 -I {AFK} answers --items-file .finolabs/briefs/answers.json",
+                        f"python3 -I {AFK} repos coordinator --host claude-code --session local_A123456789012345",
+                        f"python3 -I {AFK} repos add --repo /path/to/checkout",
                         f"python3 -I {AFK} stop --all", f"python3 -I {AFK} log --kind idle --session s1",
                         f"python3 -I {AFK} log --help"):
             with self.subTest(command=command):
@@ -164,6 +169,8 @@ class PermitHookTest(unittest.TestCase):
                         f"python3 -I {AFK} log --note a*",
                         f"python3 -I {AFK} goal --items-file .finolabs/briefs/items.json; ls",
                         f"python3 -I {AFK} goal --items-file $(echo x)",
+                        f'python3 -I {AFK} repos add --repo "/path with spaces"',
+                        f"python3 -I {AFK} repos coordinator --session local_123;$x",
                         f"S={AFK}; python3 -I $S log --kind idle --session s1"):
             with self.subTest(command=command):
                 self.assertEqual(self.run_hook(self.event(command))["behavior"], "deny")
@@ -192,9 +199,22 @@ class PermitHookTest(unittest.TestCase):
         probe.write_text("import sys, time\nsys.path.insert(0, %r)\nimport away_lease\n"
                          "print(away_lease.answer_permit('c' * 64, time.time() - 30))\n" % str(HOOK.parent))
         result = subprocess.run([sys.executable, "-I", "-c", BOOT, str(self.home), str(probe)], env=self.env,
-                                capture_output=True, text=True, timeout=10)
+                                capture_output=True, text=True, timeout=10, cwd=self.work)
         self.assertEqual((result.returncode, result.stdout.strip(), result.stderr), (0, "None", ""))
         self.assertIn("c" * 64, (self.state / "permits.json").read_text())
+
+    def test_only_a_covered_repository_answers_permissions(self):
+        self.lease()
+        other = self.home / "other"
+        (other / ".git").mkdir(parents=True)
+        unknown = self.home / "unknown"
+        unknown.mkdir()
+        (unknown / ".git").symlink_to(self.work / ".git")
+        for cwd in (other, unknown, self.home):
+            self.assertIsNone(self.run_hook(self.event(cwd=cwd)))
+            self.assertIsNone(self.run_hook(self.event(f"python3 -I {AFK} repos list", cwd=cwd)))
+        self.assertFalse((self.state / "permits.json").exists())
+        self.assertEqual(self.run_hook()["behavior"], "deny")
 
     def test_no_lease_off_switch_and_errors_fall_back_to_the_host_prompt(self):
         self.assertIsNone(self.run_hook())  # no lease

@@ -174,6 +174,10 @@ Added by owner decision 08/12/2026, as an exception to "New work found on the wa
 - [ ] F4: The delegate contracts and help distinguish keeping work from dispatching to a different install of the same family, tell the caller to pass `--coordinator <family>` when the session's family differs from the recorded one, and never infer `self` for an install the caller cannot identify.
   - *Checked by:* the review gate on the F4 help pull request, after it lands on `origin/main`, which confirms on both surfaces, `skills/delegate/references/route.md` and `skills/help/references/skills/delegate.md`, that they state the same three points in matching wording. Until then this criterion stays open: the merged help states the first point only.
 
+### G. Coordinating host takeover
+
+The owner approved user-directed takeover on 12/12/2026. See [Coordinating host takeover](host-takeover.md) for the repository handover, advisory coordinator record and cached quota warning. Live host verification is pending.
+
 ## Completion
 
 There is no scope freeze date (owner decision 08/12/2026, answering O3). 0.4.0 ships when all six pillars and the separately scoped [review and merge throughput design](review-merge-throughput.md) meet their acceptance criteria. No pillar ships in part. The owner added throughput on 09/12/2026, with Lightweight CI and a local merge-tree preflight, no merge queue, and an off-by-default setup writer alongside the read-only doctor. New work found on the way goes to the next release.
@@ -311,10 +315,8 @@ Reviewed the first-parent changes from `1d910126` through `42cfb29a` (pull reque
 | Specs index and linked specs | Marked the chat report implemented, removed the stale code-pending qualifier from review scope and fixed its batch invocation. Updated the current level-5 review pin in the decision-matrix spec and the worker spec's distinction between batch negative evidence and reusable exact-command runs. |
 | Changelog | Checked the published 0.4.0 entries for model defaults and quota parsing, chat status, instruction checks, advisor completeness and parallel batching. The reserved older batch entry still describes a single admission and lock without qualifying it as serial. |
 | Deferred-test integration | Read `merge_check.py`'s default/no-receipt fall-through and the normal hosted/local checks path. Explicit `on` enters the deferred-receipt path; approved hosted CI can substitute, while failing or running hosted checks still hold it. The protected files stay with the companion change. |
-| [`afk-mechanism-light.html`](../diagrams/afk-mechanism-light.html) | Insert “Check work and ask about blockers” before “one lease for the machine” in the `/afk start` box. The setup boxes still feed that start step. |
-| [`afk-mechanism-dark.html`](../diagrams/afk-mechanism-dark.html) | Insert “Check work and ask about blockers” before “one lease for the machine” in the `/afk start` box. |
-| [`away-decision-sequence-light.html`](../diagrams/away-decision-sequence-light.html) | In the `/afk start` box, add “Checks work and asks about blockers before the lease” before “prints /goal, starts /loop”. Qualify the latter as “prints /goal; starts /loop on Claude Code when waiting”. |
-| [`away-decision-sequence-dark.html`](../diagrams/away-decision-sequence-dark.html) | In `/afk start`, add “Checks work and asks about blockers before the lease”, then “prints /goal; starts /loop on Claude Code when waiting”. |
+| afk mechanism ([light](../diagrams/afk-mechanism-light.html), [dark](../diagrams/afk-mechanism-dark.html)) | Open. The setup boxes omit the registry. Start omits repository ticks and blocker preflight. Scope the lease, hooks and merge gate to ticked repositories. |
+| Away decision sequence ([light](../diagrams/away-decision-sequence-light.html), [dark](../diagrams/away-decision-sequence-dark.html)) | Open. Start omits coordinator replies and the grouped interview before the lease. Show each queue and answers before its coordinator wakes, then the host goal and Claude Code loop. |
 | [`request-to-merge-light.html`](../diagrams/request-to-merge-light.html) | Replace “assignment matrix picks the agent” with “resolver picks the install, model and effort” (decision matrix, with legacy assignment fallback). Replace “requires a passing receipt for head” / “else it goes back to implementer” with “checks worker proof for this head; sends missing required proof back”. Show deferred test evidence at the ready point and add “completeness check of the release backlog” before “tag and publish on your yes”. |
 | [`request-to-merge-dark.html`](../diagrams/request-to-merge-dark.html) | Replace “assignment matrix picks the agent” with “resolver picks the install, model and effort”; replace the unconditional passing-receipt and return labels with “checks worker proof for this head; sends missing required proof back”, show deferred ready-point evidence and add the release backlog completeness check before the tag. |
 | [`skills-architecture-light.html`](../diagrams/skills-architecture-light.html) | Move `status` out of “YOU TYPE THESE” into the skills that agents can also load. Replace “Now tab & overview” and “repos · quota pools” with “repository progress in chat” and “tasks · open PRs · delegated runs”. Replace “add: assignment matrix” with “delegation: decision matrix”; add “convert · release” to setup. Replace “contracts · tracking” with “contracts · tracking · other installs”; add “completeness at story/spec close and release preparation” to `advisor goal` and “light batches in parallel; heavy batches serial” to verification. |
@@ -328,6 +330,13 @@ Reviewed the first-parent changes from `1d910126` through `42cfb29a` (pull reque
 | [`host-vs-vibecode-light.html`](../diagrams/host-vs-vibecode-light.html) | Replace “requires a passing receipt at the head” in `verify` with “checks head-bound evidence; deferred tests run at the ready point”. |
 | [`host-vs-vibecode-dark.html`](../diagrams/host-vs-vibecode-dark.html) | Replace the `verify` label “requires a passing receipt at the head” with “checks head-bound evidence; deferred tests run at the ready point”. |
 | Other diagram sources | Read both `assignment-matrix` variants (still valid as a legacy example) and both `session-health` variants. No change needed for this release delta. |
+
+### Coordinating host takeover drift (12/12/2026)
+
+| Surface | Result |
+| --- | --- |
+| `session-health` (light and dark) | Open for the diagram pull request. Add milestone and low-quota saves alongside the compaction loop, and show how a replacement host reads the handover and records the takeover. Update the matching README alt text with the renders. |
+| `skills-architecture` (light and dark) | Open for the diagram pull request. Add coordinator takeover to the handoff node. |
 
 ## Owner decisions
 
