@@ -48,6 +48,8 @@ The report schema, `nav_state.py` and `check-report` stay as they are: the judgm
 
 For a release, the items are everything planned for that version, whether or not it has a spec: the release record or milestone, issues and specs that target it, tasks deferred into it, and what the user asked for in this work. The changelog says what shipped, not what was planned. With no recorded list, draft one from those sources and have the user confirm it first.
 
+The host gathers the items and points to the evidence, but sends no verdict of its own: an agent that did the work reads it as done. The advisor gives the verdicts. For a release, route at level 3 or above and answer the drift check in the same run. When the host disagrees with a verdict, show the user both with their evidence.
+
 Also list what shipped that no item asked for. Any item not met goes to the user before the work is called done: finish it, defer it or drop it (advisory, agent judgment).
 
 ## Steps
