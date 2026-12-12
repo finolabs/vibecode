@@ -869,7 +869,7 @@ def product_rules(data, row, cells, previous=None):
                     return 'pin and when are written only by convert', []
                 install = item.get('install') or next(iter((data.get('pools') or {}).get(item.get('pool'), [])), None)
                 effort, model = item.get('effort'), item.get('model')
-                if row in dm.VOLUME and effort in ('high', 'xhigh', 'max'):
+                if row in dm.VOLUME and effort in ('high', 'xhigh', 'max') and item not in old:
                     return 'no high or above for volume shapes', []
                 if index == 0 and effort in ('xhigh', 'max'):
                     return 'xhigh and max are never a first pick', []

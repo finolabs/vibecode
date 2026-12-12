@@ -374,6 +374,25 @@ class Convert(Base):
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(self.matrix.read_text())['rows'], dict(data['rows'], **rows))
 
+    def test_edit_keeps_an_unchanged_high_effort_volume_candidate(self):
+        code, out, err = self.cli('convert')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.cli('convert', '--yes', self.token(out))[0], 0)
+        data = json.loads(self.matrix.read_text())
+        high, other = C('codex', 'gpt-6.2-sol', 'high'), C('claude', 'claude-opus-5-5', 'medium')
+        tail = {'5': {'plan': True, 'run': [other]}}
+        data['rows']['implement.mechanical'] = {'1-4': [other, high], **tail}
+        self.matrix.write_text(json.dumps(data))
+        self.assertEqual(self.state().state, 'matrix')
+        code, _, err = self.cli('preview', '--cells', self.cells({'rows': {'implement.mechanical': {'1-4': [high], **tail}}}))
+        self.assertEqual(code, 0, err)
+        for cells in ([other, dict(high, model='gpt-6.2-astra')], [dict(other, effort='high'), high]):
+            with self.subTest(cells=cells):
+                code, _, err = self.cli('preview', '--cells',
+                                        self.cells({'rows': {'implement.mechanical': {'1-4': cells, **tail}}}))
+                self.assertEqual(code, 3)
+                self.assertIn('no high or above for volume shapes', err)
+
     def test_convert_previews_classes_then_writes_only_the_file(self):
         before = self.host.read_bytes()
         legacy = self.dm.Context(LEGACY, None, 'legacy')
