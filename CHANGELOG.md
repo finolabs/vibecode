@@ -133,6 +133,7 @@ In phase 0 the removals below are breaking, so this release bumps MINOR, and the
 
 ### Fixed
 
+- Behavior eval fixtures isolate Git hooks and distinguish missing proof from missing implementation.
 - The Claude Code headless example for the shared sandbox uses the single delimiter that the dispatch wrapper accepts.
 
 - `/setup doctor` reads safe shared plugin folders, compares recorded installs, flags stale heavy-job hooks and reports instructions that use removed skills. It names the setup command for paths tied to a package version. Quota setup prefers an existing stable link that passes its path checks.

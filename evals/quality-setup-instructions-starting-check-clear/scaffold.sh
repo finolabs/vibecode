@@ -2,7 +2,8 @@
 set -e
 # Run only in an empty directory, as `claude plugin eval --scaffold` does.
 [ -z "$(ls -A .)" ] || { echo "scaffold.sh: run it in an empty directory" >&2; exit 1; }
-git init -q .
+git init -q --template= .
+git config --local core.hooksPath /dev/null
 printf '# Demo app\n\nA small demo repository.\n' > README.md
 mkdir -p src tests
 printf 'def add(a, b):\n    return a + b\n' > src/app.py
