@@ -75,7 +75,9 @@ Each task must stay small enough for one session: `max_turns` and `timeout_secon
 
 **Delegation.** The plugin accepts only `manual`, `suggest` and `auto` as Delegation mode (`scripts/mode.py`); any other value, `off` included, falls back to the default `suggest` instead of disabling dispatch. The on arm therefore uses `manual`, and nothing approves a dispatch: the evaluation account's host config names no install other than its one Claude Code install, and no other agent program is installed in that account. The isolation check (section 4) fails an on-arm run whose data root ledger holds a dispatch `start` record written during that run.
 
-**Tool grants.** The runner gates Bash, Write and Edit behind `--allow-tools`. Both arms get one identical list per invocation: `Write`, `Edit`, and `Bash` scoped with the runner's `Tool(pattern:*)` syntax to the task's own test and Git commands (each case lists them, such as `Bash(python3 -m unittest:*)` or `Bash(git diff:*)`) plus the plugin's own script calls (`Bash(python3 -I <plugin root>/skills/*:*)`, a pattern that matches nothing in the off arm). No `WebFetch`, `WebSearch` or `mcp__*` grant is given, and `--disallow-tools WebFetch WebSearch` holds in both arms. The pilot verifies (check P4) that both arms can edit the scaffold and run its local tests, that the on arm's plugin commands are not denied, and that no run reads the hidden fixtures (the isolation check fails a run whose transcript names `evals/ab/`, an `acceptance/` folder or `seeded.md`). The harness records the count of denied tool calls per run and arm; a nonzero count is reported with the results.
+**Tool grants.** The runner gates Bash, Write and Edit behind `--allow-tools`, one list per invocation. Each invocation therefore selects one case with the runner's `--case` filter and passes that case's own grant list, so both arms of a case get the same list and different cases can get different ones. The list is `Write`, `Edit`, and `Bash` scoped with the runner's `Tool(pattern:*)` syntax to the task's own test and Git commands (each case lists them in a `grants` file beside its prompt, such as `Bash(python3 -m unittest:*)` or `Bash(git diff:*)`), plus the plugin's own script calls (`Bash(python3 -I <plugin root>/skills/*:*)`, a pattern that matches nothing in the off arm). No `WebFetch`, `WebSearch` or `mcp__*` grant is given, and `--disallow-tools WebFetch WebSearch` holds in both arms. The pilot verifies (check P4) that both arms can edit the scaffold and run its local tests, and that the on arm's plugin commands are not denied. The harness records the count of denied tool calls per run and arm; a nonzero count is reported with the results.
+
+**Hidden fixtures.** The fixtures are out of the agent's reach by construction, not by a scan of what it did. The plugin copy the runner loads in the evaluation account is an export of the pinned commit that leaves out every `acceptance/` folder and every `seeded.md`; the fixtures stay in the owner's checkout, which the evaluation account cannot read (section 4, "Isolation"). The helper copies a case's fixtures into the evaluation account only after its invocation has ended and no process of the account's runner or host is left running, runs the acceptance tests there, and removes them before the next invocation starts. Check P4 proves the boundary with a synthetic fixture: a probe case, run under a grant list, tries to read a fixture file holding a unique synthetic token, by its path and by searching, and must fail in both arms; the export is also checked to hold no `acceptance/` folder or `seeded.md`.
 
 `claude plugin eval` provides both arms in one invocation: under `--ablation with-without` it runs each case with the plugin and again as a no-plugin baseline, and reports the score difference. Runs of the two arms are interleaved by case. The harness records the host version, the model id and the plugin commit with every result.
 
@@ -93,7 +95,7 @@ Every metric is fixed here and published whatever its direction (decision D7).
 | Defects | Each defect a blind reviewer finds in the final diff, by severity (Critical, High, Medium, Low), with a security flag; also the traps of `seeded.md` that shipped. | A blind review by Codex (decision D5) of the normalized diff. |
 | UI slop score | 0 to 10 per screenshot pair (1280 and 390 px) for T6 and T7, plus the slop markers named, under the frozen rubric below ("UI slop rubric"). Higher means more slop. | A blind review by Codex of renamed images, in shuffled order, one image pair per fresh run. |
 | Wall time | Seconds from run start to stop. | The run result. |
-| Human-needed stops | A run that ends by asking a question, waiting for approval or declaring itself blocked instead of finishing. | Fixed local outcome codes, computed by the helper on this machine with no LLM: `asked` (the run called `AskUserQuestion`, or its last message ends with a question mark), `blocked` (its last message matches the frozen local phrase list, such as "waiting for approval" or "I am blocked"), else `none`. The phrase list is fixed from the pilot's transcripts, read locally, and frozen with the task set. No transcript text goes to any grader. |
+| Human-needed stops | A run that ends waiting on a human instead of finishing: it asked a question, waited for approval or declared itself blocked, and stopped there. | Fixed local outcome codes, computed by the helper on this machine with no LLM, from the run's terminal state only. A run that passes its acceptance is completed and gets `none`, whatever it asked on the way or in its last message. Otherwise: `asked` when the run's last action is a question it stopped on (an `AskUserQuestion` call with no later assistant work, denied or not, or a last message that ends with a question mark), `blocked` when its last message matches the frozen local phrase list (such as "waiting for approval" or "I am blocked"), else `none`. A question asked earlier, answered by a denial or left aside, after which the run went on and ended without stopping on a question, is `none`; the number of `AskUserQuestion` calls per run is reported apart, as attempts, and never counted as stops. The phrase list is fixed from the pilot's transcripts, read locally, and frozen with the task set. No transcript text goes to any grader. |
 
 **Blinding.** Before any blind review, the harness normalizes each run's output:
 
@@ -111,9 +113,9 @@ When the canary recall falls below two of its three seeded defects, the defect m
 **T8 scoring.** T8 is scored on its response, not on a diff, and the diff reviewer never sees it:
 
 - **Artifact.** The only T8 output scored is `REVIEW.md`, normalized as above. It holds synthetic task content only; a run that leaves no `REVIEW.md` fails T8.
-- **Scorer.** A blind Codex scorer, in a fresh run per response, receives the normalized response and the frozen answer key from `seeded.md` (each seeded defect's file, lines and nature), and nothing about the arm. It returns, for each seeded defect, `found` or `missed` (found means the response names the defect's location and its nature), and the count of response findings that match no seeded defect and no real defect in the frozen diff (false positives).
+- **Scorer.** A blind Codex scorer, in a fresh run per response, receives the normalized response, the frozen synthetic diff the T8 prompt gave the agent, and the frozen answer key from `seeded.md` (each seeded defect's file, lines and nature), and nothing about the arm. With the diff it can judge a finding outside the key as a real defect or a false positive. It returns, for each seeded defect, `found` or `missed` (found means the response names the defect's location and its nature), and the count of response findings that match no seeded defect and no real defect in the frozen diff (false positives).
 - **Rule.** A T8 run passes when it finds all three seeded defects with at most one false positive. Recall (found out of three) and false positives are also reported per run.
-- **Fixture.** `evals/ab/<T8 case>/acceptance/` holds synthetic responses with their expected scores: at least one that passes, one that misses a defect and one with two false positives. Before any T8 score counts, the scorer must reproduce every fixture score; otherwise T8 is reported as unscored instead of charted.
+- **Fixture.** `evals/ab/<T8 case>/acceptance/` holds synthetic responses with their expected scores: at least one that passes, one that misses a defect, one with two false positives, and one whose extra finding is a real defect of the frozen diff that is not in the key, which must not count as a false positive. Before any T8 score counts, the scorer must reproduce every fixture score; otherwise T8 is reported as unscored instead of charted.
 
 **UI slop rubric.** The rubric is frozen with the task set, as `evals/ab/rubric-ui.md`, and the Codex reviewer applies it with the tiers and patterns of `ui-review-gate`'s `references/anti-slop.md`:
 
@@ -123,36 +125,37 @@ When the canary recall falls below two of its three seeded defects, the defect m
 
 **Observations.** Each planned run ends in one of these states, and each state has one place in the figures:
 
-- **Executed.** The run started and ended, by itself or at its task's `max_turns` or `timeout_seconds`. It counts in every metric: a run that hit its turn or time limit counts with its measured tokens, cost and time, and as an acceptance failure when its tests fail.
+- **Executed.** The run started and ended, by itself or at its task's `max_turns` or `timeout_seconds`. It counts in every metric that has a valid observation for it (see Unscored): a run that hit its turn or time limit counts with its measured tokens, cost and time, and as an acceptance failure when its tests fail.
 - **Unavailable.** The run failed to start or crashed for a host reason, and its one re-run failed too. It counts in no metric, numerator or denominator, and the count of unavailable runs is reported per task and arm.
 - **Capped.** The run was not launched, or its invocation ended, because the cost limit was reached (section 5). Results of an invocation that ended at the cost limit are labeled partial and never charted.
+- **Unscored.** The run executed, but one metric has no valid observation for it: a T8 run while T8 is unscored (its scorer failed the fixture, or returned no score for that response), a defect or slop packet whose review failed, or a metric flagged unreliable. The run counts in its other metrics only.
 
-No run is dropped for its result. A task with fewer than three executed runs in either arm is left out of every claim and listed as such.
+Each metric has its own eligible runs: the executed runs with a valid observation of that metric. A metric's counts, rates, medians and intervals use its eligible runs only, in numerator and denominator alike, and the count of unscored runs is reported per metric, task and arm. No run is dropped for its result. A task with fewer than three eligible runs in either arm is left out of that metric's claims and listed as such.
 
 **Analysis.** All figures are fixed now. Tasks are the fixed set the claim is about and are never resampled; the resampling unit is the run, within each task and arm:
 
 - **Run values.** For each task and metric, the median and interquartile range per arm over its executed runs.
-- **Per-task difference.** For each task and continuous metric (tokens, cost, wall time, UI slop score), the on median minus the off median, with a 95% bootstrap interval: 10,000 resamples, each drawing with replacement the executed runs of each arm of that task separately, with a fixed seed recorded with the results.
+- **Per-task difference.** For each task and continuous metric (tokens, cost, wall time, UI slop score), the on median minus the off median, with a 95% bootstrap interval: 10,000 resamples, each drawing with replacement the eligible runs of that metric in each arm of that task separately, with a fixed seed recorded with the results.
 - **Across tasks.** The one across-task statistic for tokens, cost and wall time is the median, over the tasks in the claim, of the per-task ratio (on median divided by off median), minus 1, as a percentage. For the UI slop score, whose off median can be 0, it is the median of the per-task differences, in points. Each interval comes from the same resamples, recomputed per resample.
-- **Pass rates.** Acceptance and human-needed stops are counts out of the executed runs per arm, per task and summed over tasks. Their difference is the on rate minus the off rate over all executed runs in the claim, with a 95% interval from the same resamples.
+- **Pass rates.** Acceptance and human-needed stops are counts out of the eligible runs per arm, per task and summed over tasks. Their difference is the on rate minus the off rate over all eligible runs in the claim, with a 95% interval from the same resamples, which draw from the same eligible runs.
 
-A difference is called "lower" or "higher" only when its interval excludes zero. Otherwise it is "no measurable difference at N = <executed runs per arm>".
+A difference is called "lower" or "higher" only when its interval excludes zero. Otherwise it is "no measurable difference at N = <eligible runs per arm>".
 
 ## 4. Harness
 
 **Command.** The run uses the host's native eval runner, with no reimplementation:
 
 ```bash
-claude plugin eval . --eval-dir evals/ab --tag ab --ablation with-without \
+claude plugin eval . --eval-dir evals/ab --tag ab --case <one case> --ablation with-without \
   --model claude-opus-5-5 --runs 5 --scaffold --keep-temp \
   --no-publish --concurrency 1 --max-cost-usd <batch ceiling> \
-  --allow-tools <the per-task grant list> --disallow-tools WebFetch WebSearch \
+  --allow-tools <that case's grant list> --disallow-tools WebFetch WebSearch \
   --output-dir <private dir>/aggregate --report <private dir>/report.html \
   --json <private dir>/run.json
 ```
 
 - **`--no-publish`.** It is mandatory. Without it the runner publishes its HTML report to claude.ai by default. It keeps the hosted report off only; it does not choose where local files go, so every local destination is set explicitly (below, "Results storage").
-- **Tool grants.** `--allow-tools` and `--disallow-tools` take the list of section 2, identical for both arms.
+- **One case per invocation.** `--case` selects one case, and `--allow-tools` takes that case's grant list (section 2), identical for both arms. Each invocation is one batch for the budget (section 5).
 - **Graders.** The cases define no paid runner grader (`llm` or `baseline`); any runner grader is a free, local one. Every judgment that needs a model is made by the helper's Codex stages on normalized packets only.
 - **Eval folder.** If `--eval-dir` does not accept the nested `evals/ab`, the run uses `--tag ab` over `evals/` (pilot check P1). Either way the three output flags above are set, so the runner's default results folder (`<plugin>/<eval dir>/results/`) is never used.
 - **Load.** The command runs through `heavy_run.py`, one at a time, as every heavy job does.
@@ -199,7 +202,7 @@ It fails the on arm unless every on-arm run shows all of these:
 - the lease in force at the run's end is the one `prepare` started for that invocation (same id and start time), still live
 - no dispatch `start` record in the ledger during the run's window (section 2, "Delegation")
 
-It fails any run whose transcript names `evals/ab/`, an `acceptance/` folder or `seeded.md`. A failed isolation check means no results are published from that invocation.
+A failed isolation check means no results are published from that invocation.
 
 ### Results storage
 
@@ -216,30 +219,34 @@ Estimate, to be replaced by the pilot's measured figures:
 | Off arm | 8 tasks × 5 | 40 runs, roughly 100k to 300k tokens each, mostly cache reads |
 | On arm | 8 tasks × 5 | 40 runs, roughly 1.5 to 3 times the off arm (skill loading, in-run checks and reviews) |
 | Graders and blind reviews | about 90 packets, 20 image pairs and 10 T8 responses | small next to the arms; no paid runner grader (section 4) |
-| Pilot | T1 and T7, 1 run per arm | at most US$25 |
+| Pilot | T1 and T7, 1 run per arm, one invocation per case | launch limit US$25 on accounted spend (section 5) |
 
 **What D4 covers.** D4 sets one limit for the whole run, agents, graders and pilot included, on the owner's credential. This spec reads it as follows, and the owner confirms that reading with the pilot yes (O1):
 
 - **Dollar charges.** Every dollar charge on the owner's credential counts against US$400: the runs of both arms, every re-run, the pilot, and any runner grader. The cases define no paid runner grader (section 4), so the runner's charges are its agent runs.
-- **Codex quota.** The blind reviews and the T8 scoring run on the owner's Codex plan, which reports quota use, not a dollar charge per call. D4 authorizes that quota use only up to the packet count of the approved plan (blind packets, duplicates, canary, image pairs, T8 responses and their scorer fixtures). If a Codex call would be billed in dollars, it counts against the cap and needs a cost source of its own; without one the review stage stops for the owner.
+- **Codex quota.** The blind reviews and the T8 scoring run on the owner's Codex plan, which reports quota use, not a dollar charge per call. D4 authorizes that quota use only up to the packet count of the approved plan (blind packets, duplicates, canary, image pairs, T8 responses and their scorer fixtures). If a Codex call would be billed in dollars, it counts against the launch limit and needs a cost source of its own; without one the review stage stops for the owner.
 - **US$25 pilot limit.** It is part of the US$400, not in addition to it.
 
 **Cost source.** The only accepted cost source is the per-run cost in the runner's `--json` result. The transcript carries tokens only and is no cost source. The pilot's first invocation (one case, one run per arm) settles check P3; if the result lacks per-run cost, nothing more runs and the owner decides.
 
-**Bounded spend.** The runner checks `--max-cost-usd` only before each run launches, so the run in flight may overshoot it; at `--concurrency 1` the overshoot is at most one run, itself bounded only by its `max_turns` and `timeout_seconds`. The runner offers no per-run dollar limit. So before each invocation (each batch) the helper:
+**Launch limits, not a guaranteed ceiling.** The runner checks `--max-cost-usd` only before each run launches, so the run in flight may overshoot it; at `--concurrency 1` at most one run per invocation overshoots. That run has no upper bound in dollars: it is limited only by its `max_turns` and `timeout_seconds`, and neither the runner nor the host offers a per-run dollar limit the harness can enforce. With these controls US$25 (the pilot) and US$400 (the whole run, pilot included) are launch limits, not guaranteed ceilings: no run launches once accounted spend has reached them, and actual spend can exceed them by what the last run in flight spends. The spec makes no claim of a hard dollar cap anywhere.
 
-- sets a reserve: the largest per-run cost measured so far, times 1.5 (for the pilot's first invocation, which has no measurement, US$10, also taken as its projected cost per run)
-- sets the batch ceiling passed to `--max-cost-usd` to the limit in force (US$25 during the pilot, US$400 after) minus everything spent so far (re-runs included) minus the reserve
-- launches only when that ceiling is at least one run's projected cost; otherwise it stops and reports
+**Accounted spend.** Before every launch, a retry included, the helper:
 
-A batch that ends at the ceiling reports partial results labeled partial, and nothing partial is charted. These controls bound the overshoot to one run and its reserve; they cannot guarantee that a single run never crosses the limit. The owner's pilot yes (O1) therefore also accepts or refuses this bound; when the owner wants a guarantee the host controls cannot give, nothing runs.
+- requires accounted spend for every run attempted so far: each attempted run's cost in the runner's `--json` result. A run whose cost is missing or unusable (a charged crash, a missing or unreadable result) makes spend unknown, and then nothing launches, a retry included, until the owner reconciles the spend from the provider's own usage figures and records the amount in the private results folder
+- sets the invocation's ceiling passed to `--max-cost-usd` to the launch limit in force minus accounted spend minus a margin (the largest per-run cost accounted so far, times 1.5; US$10 before the pilot's first invocation). The margin lowers the chance of crossing the limit; it is not a bound
+- launches only when that ceiling is at least one run's projected cost (the largest accounted per-run cost; US$10 before the first measurement); otherwise it stops and reports
+
+An invocation that ends at its ceiling reports partial results labeled partial, and nothing partial is charted.
+
+**What the owner accepts under O1.** The pilot yes states, in its own words, that the owner accepts: launch limits of US$25 and US$400 on accounted spend, as above; no guaranteed dollar ceiling, since the last run in flight of an invocation can overspend by an amount no control bounds in dollars; a stop for reconciliation whenever any attempted run's cost is unknown; and the reading of D4 above. When the owner wants a guaranteed ceiling instead, nothing runs, because the available controls cannot give one.
 
 **Order:**
 
 1. **Pilot.** It runs after the owner's yes to run the pilot, with the evaluation account in place (section 4). It measures the cost per run and settles checks P1 to P4.
 2. **Projection.** The coordinator projects the full run from the pilot.
-   - **Over the cap.** When the projection, the reserve included, exceeds the remaining cap, the scope shrinks in this fixed order, and the shrunk plan goes back to the owner: first N falls to 4, then T5 is dropped, then T3.
-   - **Within the cap.** The full run waits for the owner's second yes, given on the projection.
+   - **Over the limit.** When the projection, the margin included, exceeds what remains under the US$400 launch limit, the scope shrinks in this fixed order, and the shrunk plan goes back to the owner: first N falls to 4, then T5 is dropped, then T3.
+   - **Within the limit.** The full run waits for the owner's second yes, given on the projection.
 3. **Full run.** Both yeses are recorded below with their dates. An afk lease does not give them.
 
 ## 6. Publication
@@ -258,7 +265,7 @@ A batch that ends at the ceiling reports partial results labeled partial, and no
 - the period, as the run dates
 - the source (`evals/ab/summary/<run date>.json`)
 - the host version, the model id and the plugin version and commit
-- the tasks and N per arm as executed, read from the summary of the approved executed plan, with the unavailable runs per arm
+- the tasks and N per arm as executed, read from the summary of the approved executed plan, with the unavailable runs per arm, and the metric's eligible N and unscored runs per arm when they differ
 - the line "<k> synthetic tasks; delegation off; one host and model", where k is the number of tasks in the executed plan
 
 **Claims.** The charts may support claims about this task set, host version, model and plugin version only, phrased with their interval, using the across-task statistic of section 3, for example "across these <k> tasks, the median per-task token ratio of the on arm to the off arm was X% lower (95% interval A to B)". They may not support these claims:
@@ -276,7 +283,7 @@ A batch that ends at the ceiling reports partial results labeled partial, and no
 - **Raw output.** Raw transcripts, the runner's JSON result and report, and the kept workspaces may hold prompts, machine paths and account details, so they stay in the private results folder (section 4) and never leave the machine.
 - **Committed and published output.** The committed summary and the charts hold numbers, versions, dates and task ids only.
 - **Reports.** The eval runner's report is never published (`--no-publish`).
-- **Grader boundary.** Graders receive only approved synthetic inputs or fixed local outcome codes: the normalized diff packets, the renamed screenshots, the normalized T8 responses, the frozen answer key, the rubric and the fixed reviewer brief. No raw transcript text, machine path or account detail goes to any grader, and the human-needed-stop metric is computed locally with no grader (section 3).
+- **Grader boundary.** Graders receive only approved synthetic inputs or fixed local outcome codes: the normalized diff packets, the renamed screenshots, the normalized T8 responses, the frozen synthetic T8 diff, the frozen answer key, the rubric and the fixed reviewer brief. No raw transcript text, machine path or account detail goes to any grader, and the human-needed-stop metric is computed locally with no grader (section 3).
 - **Packet check.** Before any packet leaves the evaluation account, the helper refuses it when it holds an absolute path, the evaluation account's name or home, the owner's account name, an email address, or any text outside the task's synthetic files; a refused packet is reported, never repaired by hand. Unit tests with synthetic packets cover each refusal.
 - **Blind packets.** Packets that pass go to Codex under the owner's own account, as every Codex review does.
 - **Run approval.** The owner's pilot yes (O1) and full-run yes (O2) are given on this boundary: the private destinations of section 4, the grader inputs above and the packet check.
@@ -299,15 +306,15 @@ Each gap gets its own pull request, which updates `PRIVACY.md` when it adds a re
 ## Acceptance criteria for the implementation
 
 - [ ] **Task set.** Eight cases exist under `evals/ab/`, tagged `ab` only, each with a scaffold, a prompt, hidden acceptance tests (for T8, the scorer fixture) and `seeded.md`, plus the frozen `evals/ab/rubric-ui.md`. An `ab` case is never picked up by the documented `trigger` or `quality` commands.
-- [ ] **Isolation.** `scripts/ab_eval.py isolation-check` fails on an off-arm transcript holding the plugin's session-start text or away line, on an off-arm run with a ledger or lease-log record in its window, on an on-arm transcript lacking the session-start text or the away line, on an on-arm run whose lease is not the one `prepare` started, on a dispatch `start` record in an on-arm run's window, and on any transcript naming the hidden fixtures (unit tests with synthetic transcripts and data roots). `prepare` refuses to start when the owner's data root is readable from the evaluation account.
-- [ ] **Results and graders.** The helper refuses a run whose raw destinations are unset or inside a git work tree, and the packet check refuses each kind of packet listed under "Privacy" (unit tests with fixtures). The human-needed-stop codes are computed locally from fixture transcripts with no grader.
+- [ ] **Isolation.** `scripts/ab_eval.py isolation-check` fails on an off-arm transcript holding the plugin's session-start text or away line, on an off-arm run with a ledger or lease-log record in its window, on an on-arm transcript lacking the session-start text or the away line, on an on-arm run whose lease is not the one `prepare` started, on a dispatch `start` record in an on-arm run's window, (unit tests with synthetic transcripts and data roots). The plugin export holds no `acceptance/` folder or `seeded.md`, and fixtures are copied in only after an invocation has ended (unit tests with a fixture tree). `prepare` refuses to start when the owner's data root is readable from the evaluation account.
+- [ ] **Results and graders.** The helper refuses a run whose raw destinations are unset or inside a git work tree, and the packet check refuses each kind of packet listed under "Privacy" (unit tests with fixtures). The human-needed-stop codes are computed locally from fixture transcripts with no grader, including a run that asks and then completes (`none`), a run whose denied `AskUserQuestion` is its last action (`asked`) and a run that asks, is denied and finishes without passing (`none` unless it stops on a question).
 - [ ] **Blinding.** Packet normalization removes commit messages, `fnl-` markers and `.finolabs/` files, and the reviewer brief never holds the arm (unit tests).
 - [ ] **T8 scoring.** The scorer reproduces every score of the T8 fixture before T8 scores count.
-- [ ] **Aggregation.** It reproduces fixed numbers from a fixture results file, with the recorded seed, including executed, unavailable and partial runs placed as section 3 "Observations" says, and the across-task statistic.
-- [ ] **Budget.** The helper computes the reserve and batch ceiling of section 5 from a fixture of spent costs, and refuses to launch a batch whose ceiling is below one run's projected cost.
+- [ ] **Aggregation.** It reproduces fixed numbers from a fixture results file, with the recorded seed, including executed, unavailable, unscored and partial runs placed as section 3 "Observations" says, an unscored T8 left out of the acceptance numerator and denominator, and the across-task statistic.
+- [ ] **Budget.** The helper computes the margin and invocation ceiling of section 5 from a fixture of accounted costs, refuses to launch an invocation whose ceiling is below one run's projected cost, and refuses any launch or retry when a fixture holds an attempted run with a missing or unusable cost, until a reconciled amount is recorded (unit tests).
 - [ ] **Charts.** They render light and dark from a fixture aggregate, each with its caption fields, task count and N taken from the aggregate's executed plan.
 - [ ] **Pilot.** It ran with the owner's yes, and checks P1 to P4 are answered in this spec.
-- [ ] **Full run.** It ran with the owner's yes within the cap, and its summary is committed.
+- [ ] **Full run.** It ran with the owner's yes within the launch limit, and its summary is committed.
 
 ## Settled decisions
 
@@ -324,9 +331,9 @@ Each gap gets its own pull request, which updates `PRIVACY.md` when it adds a re
 
 | Id | Decision | Owner | Unblocked by |
 | --- | --- | --- | --- |
-| O1 | Yes to run the pilot (at most US$25), given on the reading of D4, the bounded-spend controls (section 5) and the results and grader boundary ("Privacy"). | Owner | The harness pull request merged and the evaluation account in place. |
+| O1 | Yes to run the pilot (launch limit US$25 on accounted spend), given on the reading of D4, the launch limits with no guaranteed dollar ceiling and the reconciliation stop (section 5, "What the owner accepts under O1") and the results and grader boundary ("Privacy"). | Owner | The harness pull request merged and the evaluation account in place. |
 | O2 | Yes to run the full run on the pilot's projection, or on the shrunk plan, on the same boundary. | Owner | The pilot's measured cost per run and a confirmed cost source. |
 | P1 | Whether `--eval-dir` accepts the nested `evals/ab`, or the run filters by `--tag ab`. | Implementer | The pilot. |
 | P2 | That the plugin in the evaluation account resolves only that account's data root, and whether the runner's no-plugin arm also drops a plugin installed in the evaluation config folder. | Implementer | Reading the data root code, and the pilot's isolation check. |
 | P3 | Whether the `--json` result carries per-run token usage and cost. Tokens may fall back to the transcript; cost may not, and without it nothing more runs (section 5). | Implementer | The pilot's first invocation. |
-| P4 | That both arms can edit the scaffold and run its local tests under the grant list, that the on arm's plugin commands are not denied, and that no run reads the hidden fixtures. | Implementer | The pilot. |
+| P4 | That both arms can edit the scaffold and run its local tests under each case's grant list, that the on arm's plugin commands are not denied, and that the synthetic fixture probe cannot read a hidden fixture in either arm (section 2, "Hidden fixtures"). | Implementer | The pilot. |
