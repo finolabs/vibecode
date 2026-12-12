@@ -58,11 +58,12 @@ def use_delegate_scripts():
         sys.path.insert(1, str(scripts))
 
 
-def register(main, key, host, session):
+def register(main, key, host, session, *, previous_holder=None):
     try:
         use_delegate_scripts()
         from repo_registry import record_coordinator
-        record_coordinator(main, key, "claude-code" if host == "claude" else host, session, time.time())
+        record_coordinator(main, key, "claude-code" if host == "claude" else host, session, time.time(),
+                           previous_holder=previous_holder)
     except Exception:
         pass  # an unavailable, busy or full registry must never invalidate a saved handover or holder
 
@@ -163,7 +164,8 @@ def take(repo, session, host):
         previous = read_holder(folder, key)
         record = {"session": session_digest(session), "host": host, "since": int(time.time())}
         dr.atomic_write(folder, holder_file(key), json.dumps(record).encode("utf-8"))
-        register(main, key, host, session)
+        prior_session = previous["session"] if previous is not None and previous["host"] == host else None
+        register(main, key, host, session, previous_holder=prior_session)
     return previous
 
 

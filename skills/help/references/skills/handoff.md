@@ -11,7 +11,7 @@ Typed by the user, or loaded by `delegate` or on session wrap-up.
 ## Tips
 
 - `/handoff all` costs a turn in every recipient session. Use it before quota runs out. The sender verifies save times and gives you paste text for unreachable coordinators after waiting at most five minutes.
-- `/handoff takeover all` lists holder, handover age, later activity, open runs and local work that needs attention. Choose the repositories to take. When taking several, one coordinator session per repository is recommended.
+- `/handoff takeover all` lists the holder, the last registered coordinator’s host and install, handover age, later activity, open runs and local work that needs attention. Choose the repositories to take. When taking several, one coordinator session per repository is recommended.
 - A replacement can reconstruct a missing or stale handover from recorded evidence. It marks inferences and asks about unrecorded decisions or approvals before dependent work. The previous host checks the holder and follows the same takeover steps when you give it back the repository.
 - Without `--agent`, `delegate` picks the agent and model.
 - `--worktree`, or any parallel dispatch, gives the run its own worktree on a short branch.

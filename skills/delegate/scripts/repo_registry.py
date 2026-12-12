@@ -1,5 +1,6 @@
 """The shared local repository registry for afk and handoff. It grants no lease authority."""
 from contextlib import contextmanager
+import hashlib
 try:
     import fcntl
 except ImportError:
@@ -11,6 +12,7 @@ import re
 import stat
 import unicodedata
 
+from assignments import NAME as INSTALL_NAME
 import away_lease
 import data_root as dr
 import project_store as store
@@ -18,6 +20,9 @@ import project_store as store
 NAME = 'repositories.json'
 CAP = 64 * 1024
 UUID = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+CLI_ID = re.compile(UUID)
+DESKTOP_ID = re.compile(rf'local_{UUID}')
+HOST_FAMILY = {'claude-code': 'claude', 'codex': 'codex', 'antigravity': 'antigravity'}
 SESSION_IDS = {host: re.compile(pattern) for host, pattern in {
     'claude-code': rf'(?:{UUID}|local_(?:[A-Za-z0-9]{{16,64}}|{UUID}))',
     'codex': UUID,
@@ -28,6 +33,42 @@ SESSION_IDS = {host: re.compile(pattern) for host, pattern in {
 def session_valid(host, session):
     return (isinstance(host, str) and host in SESSION_IDS and isinstance(session, str)
             and SESSION_IDS[host].fullmatch(session) is not None)
+
+
+def install_valid(host, install):
+    return install is None or (isinstance(install, str) and INSTALL_NAME.fullmatch(install) is not None
+                               and install.startswith(HOST_FAMILY[host]))
+
+
+def resolved_install(host):
+    from delegate_env import launch_install
+
+    family = HOST_FAMILY[host]
+    variable = {'claude': 'CLAUDE_CONFIG_DIR', 'codex': 'CODEX_HOME'}.get(family)
+    folder = (os.environ.get(variable) or None) if variable else None
+    try:
+        install = launch_install(family, family, folder)
+    except (OSError, ValueError):
+        return None
+    return install if install_valid(host, install) else None
+
+
+def coordinator_record(host, session, current, previous, *, install=None, previous_holder=None):
+    if install is None:
+        install = resolved_install(host)
+    if host == 'claude-code' and CLI_ID.fullmatch(session):
+        desktop = os.environ.get('CLAUDE_CODE_HOST_SESSION_ID', '')
+        if session == os.environ.get('CLAUDE_CODE_SESSION_ID') and DESKTOP_ID.fullmatch(desktop):
+            session = desktop
+        elif previous and previous['host'] == host and previous['session'].startswith('local_'):
+            other_install = install is not None and previous['install'] not in (None, install)
+            # A holder recorded with the desktop ID could be this CLI session's other ID.
+            other_holder = previous_holder is not None and previous_holder not in {
+                hashlib.sha256(value.encode()).hexdigest() for value in (session, previous['session'])
+            }
+            if not (other_install or other_holder):
+                return previous
+    return dict(host=host, install=install, session=session, updated=current)
 
 
 def display_text(value):
@@ -52,8 +93,9 @@ def valid_entry(entry):
         return False
     coordinator = entry['coordinator']
     return coordinator is None or (
-        isinstance(coordinator, dict) and set(coordinator) == {'host', 'session', 'updated'}
-        and session_valid(coordinator['host'], coordinator['session']) and away_lease.finite(coordinator['updated']))
+        isinstance(coordinator, dict) and set(coordinator) == {'host', 'install', 'session', 'updated'}
+        and session_valid(coordinator['host'], coordinator['session'])
+        and install_valid(coordinator['host'], coordinator['install']) and away_lease.finite(coordinator['updated']))
 
 
 def read(folder):
@@ -140,7 +182,7 @@ def write(folder, entries):
     dr.atomic_write(folder, NAME, raw)
 
 
-def record_coordinator(main, key, host, session, current):
+def record_coordinator(main, key, host, session, current, *, previous_holder=None):
     """Record a repository save or takeover without consulting or modifying lease coverage."""
     checkout = str(main)
     with locked_state(), dr.data_folder() as root:
@@ -152,7 +194,10 @@ def record_coordinator(main, key, host, session, current):
             raise ValueError('registry is full')
         entry = dict(name=main.name, checkout=checkout, coordinator=None)
         if session_valid(host, session):
-            entry['coordinator'] = dict(host=host, session=session, updated=current)
+            previous = entries[key]['coordinator'] if key in entries else None
+            entry['coordinator'] = coordinator_record(host, session, current, previous, previous_holder=previous_holder)
+            if entry['coordinator'] is previous:
+                return
         elif key in entries:
             return  # a session-only identifier cannot replace an observed coordinator
         if not valid_entry(entry):

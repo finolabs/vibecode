@@ -109,6 +109,68 @@ class HandoverRepositoriesTest(HandoverFixture):
         self.assertNotIn("Private next action", output)
         return json.loads(output)
 
+    def test_desktop_save_and_take_keep_the_holder_id_and_reachable_coordinator(self):
+        repo = self.repository()
+        key = hs.repository_key(repo)
+        from repo_registry import snapshot
+
+        desktop = "local_" + self.SECOND
+        env = {"CLAUDE_CODE_SESSION_ID": self.FIRST, "CLAUDE_CODE_HOST_SESSION_ID": desktop}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(self.register("write", repo), (0, "", ""))
+            self.assertEqual(snapshot()[key]["coordinator"]["session"], desktop)
+            self.assertEqual(self.register("take", repo), (0, "", ""))
+            self.assertEqual(self.register("write", repo), (0, "", ""))
+        recorded = snapshot()[key]["coordinator"]
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(self.register("write", repo), (0, "", ""))
+            self.assertEqual(self.cli("holder", "--repo", repo, "--session", self.FIRST)[1], "mine\n")
+            self.assertIn("Private next action", self.cli("read", "--session", self.FIRST)[1])
+            coord = snapshot()[key]["coordinator"]
+            self.assertEqual(coord, recorded)
+            self.assertEqual(set(coord), {"host", "install", "session", "updated"})
+            self.assertEqual((coord["install"], coord["session"]), ("claude", desktop))
+            row, = self.survey()
+            self.assertEqual(row["coordinator"], {"host": "claude-code", "install": "claude"})
+            self.assertEqual(row["holder"]["session"], hs.session_digest(self.FIRST))
+            self.assertIn("coordinator claude-code (claude)", self.cli("survey")[1])
+            self.assertIn("host=claude", self.register("take", repo, self.SECOND)[1])
+            self.assertEqual(snapshot()[key]["coordinator"]["session"], self.SECOND)
+            self.assertEqual(self.cli("holder", "--repo", repo, "--session", self.SECOND)[1], "mine\n")
+
+    def test_desktop_session_variables_must_match_and_be_valid(self):
+        from repo_registry import snapshot
+
+        values = ((self.SECOND, "local_" + self.SECOND),
+                  (self.FIRST, "local_A123456789012345"),
+                  ("bad", "local_" + self.SECOND))
+        for index, (cli, desktop) in enumerate(values):
+            repo = self.repository(f"example-{index}")
+            with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": cli,
+                                              "CLAUDE_CODE_HOST_SESSION_ID": desktop}, clear=True):
+                self.assertEqual(self.register("write", repo), (0, "", ""))
+            self.assertEqual(snapshot()[hs.repository_key(repo)]["coordinator"]["session"], self.FIRST)
+
+    def test_take_resolves_the_named_install_or_records_unknown(self):
+        from repo_registry import snapshot
+
+        repo = self.repository()
+        key = hs.repository_key(repo)
+        home = self.root.parents[1]
+        default, alt = home / ".codex", home / "codex-alt"
+        default.mkdir()
+        alt.mkdir()
+        config = self.root / "host.md"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text("## Quota probe\n- Quota probe: on\n- Date: 2026-11-01\n"
+                          f"- Agents: codex\n- Codex home: default: {default}\n- Codex home: alt: {alt}\n")
+        config.chmod(0o600)
+        for folder, install in ((alt, "codexalt"), (home / "unlisted", None)):
+            with mock.patch.dict(os.environ, {"CODEX_HOME": str(folder)}, clear=True):
+                self.assertEqual(self.register("take", repo, host="codex")[0], 0)
+            self.assertEqual(snapshot()[key]["coordinator"]["install"], install)
+        self.assertNotIn(str(alt), (self.root / "repositories.json").read_text())
+
     def test_register_write_take_and_displaced_save_share_main_checkout(self):
         from away_lease import covered_repository, live_lease
 

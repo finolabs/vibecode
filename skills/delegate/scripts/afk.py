@@ -2028,7 +2028,8 @@ def list_repos(args):
     print(f'Afk repositories: {len(rows)}')
     for row in rows:
         coord = row['coordinator']
-        session = f"{coord['host']}, {coord['age_seconds'] // 60} min ago" if coord else 'none'
+        session = 'none' if coord is None else (
+            f"{coord['host']} ({coord['install'] or 'unknown install'}), {coord['age_seconds'] // 60} min ago")
         print(f"{row['name']} | {row['checkout']} | {row['state']} | coordinator: {session}")
 
 
@@ -2084,14 +2085,21 @@ def edit_repos(folder, args):
         else:
             previous = entries[key]['coordinator']
             if args.clear:
-                if args.host is not None:
-                    raise Refusal('repos coordinator --clear takes no --host')
+                if args.host is not None or args.install is not None:
+                    raise Refusal('repos coordinator --clear takes no --host or --install')
                 coordinator, message = None, 'afk coordinator cleared'
             else:
                 if not repo_registry.session_valid(args.host, args.session):
                     raise Refusal('repos coordinator needs --host and a valid host session id, or --clear')
-                coordinator = dict(host=args.host, session=args.session, updated=current)
-                replaced = previous and (previous['host'], previous['session']) != (args.host, args.session)
+                if not repo_registry.install_valid(args.host, args.install):
+                    raise Refusal('repos coordinator needs a valid install label for the host')
+                coordinator = repo_registry.coordinator_record(args.host, args.session, current, previous,
+                                                               install=args.install)
+                if coordinator is previous:
+                    print('afk coordinator kept')
+                    return
+                replaced = previous and any(previous[field] != coordinator[field]
+                                            for field in ('host', 'install', 'session'))
                 message = 'afk coordinator replaced' if replaced else 'afk coordinator recorded'
             entries[key]['coordinator'] = coordinator
         repo_registry.write(root, entries)
@@ -2111,6 +2119,7 @@ def repos_parser(sub):
     coord = commands.add_parser('coordinator', allow_abbrev=False)
     coord.add_argument('--repo')
     coord.add_argument('--host', choices=sorted(repo_registry.SESSION_IDS))
+    coord.add_argument('--install', help='the coordinator install label for this host')
     mode = coord.add_mutually_exclusive_group(required=True)
     mode.add_argument('--session')
     mode.add_argument('--clear', action='store_true')

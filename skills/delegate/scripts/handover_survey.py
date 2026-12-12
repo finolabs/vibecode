@@ -254,8 +254,11 @@ def survey(handovers, read_holder, lifetime):
         if project is not None and list(projects.values()).count(project) != 1:
             project = None
         recent, open_runs = ledger_evidence(records, checkout_ids, project, stamp)
+        coord = entry["coordinator"]
+        coordinator = None if coord is None else {"host": coord["host"], "install": coord["install"]}
         rows.append(dict(name=entry["name"], checkout=checkout, checkout_state=state, holder=holder,
-                         handover=handover, commits_after_handover=commits, ledger_records_after_handover=recent,
+                         coordinator=coordinator, handover=handover, commits_after_handover=commits,
+                         ledger_records_after_handover=recent,
                          open_runs=open_runs, worktrees=trees))
     return sorted(rows, key=priority)
 
@@ -273,6 +276,8 @@ def render(rows, as_json):
         holder_text = holder.get("host", "unknown" if holder else "none")
         if "session" in holder:
             holder_text += " " + holder["session"][:12]
+        coord = row["coordinator"]
+        coord_text = "none" if coord is None else f"{coord['host']} ({coord['install'] or 'unknown install'})"
         handover = row["handover"] or {}
         saved = handover.get("saved_at", "unknown" if handover else "missing")
         if "age_seconds" in handover:
@@ -280,7 +285,8 @@ def render(rows, as_json):
         runs = row["open_runs"]
         run_text = "unknown" if runs is None else (", ".join(runs) or "none")
         trees = row["worktrees"] or {}
-        lines.append(f"{row['checkout']} | {row['checkout_state']} | holder {holder_text} | handover {saved} | "
+        lines.append(f"{row['checkout']} | {row['checkout_state']} | holder {holder_text} | "
+                     f"coordinator {coord_text} | handover {saved} | "
                      f"later commits {count(row['commits_after_handover'])} | "
                      f"later ledger records {count(row['ledger_records_after_handover'])} | "
                      f"open runs {run_text} | "
