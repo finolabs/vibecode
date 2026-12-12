@@ -1,6 +1,6 @@
 # Machine settings file: machine-read configuration out of `host.md`
 
-Status: draft; spec only (no code); owner decisions 08/12/2026; proposed for 0.4.0.
+Status: implemented; for 0.4.0 (reader, conversion, rollback and doctor; retiring the legacy reader follows 0.4.0); owner decisions 08/12/2026.
 
 Review bar (owner decision, 08/12/2026): this spec is a draft plan, not a final contract; a review of it blocks only a design defect that no implementing pull request could fix, and an implementation-level defect goes into part 13, which the implementing pull requests must close.
 
