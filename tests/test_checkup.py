@@ -916,6 +916,24 @@ class CheckupTest(unittest.TestCase):
                 self.assertEqual(row, {"check": "host config", "status": "ok",
                                        "reason": "required headings present; values not validated"})
 
+    def test_a_converted_file_without_the_two_unused_areas_is_complete(self):
+        class Snap:
+            source, converted, coinciding, collision = "settings", False, False, None
+            absent = {"agent_snapshot", "setup_features"}
+
+            def state(self, area):
+                return "missing" if area in self.absent else "settings"
+
+        snap = Snap()
+        row = checkup.settings_evidence(snap)
+        self.assertEqual(row["status"], "ok", row)
+        self.assertNotIn("missing", row["reason"])
+        self.assertNotIn("rollback", row["reason"])
+        snap.absent = snap.absent | {"delegation"}  # an area the plugin reads still counts
+        row = checkup.settings_evidence(snap)
+        self.assertEqual(row["status"], "missing", row)
+        self.assertIn("settings missing: delegation", row["reason"])
+
     def test_assignment_matrix_states_and_fixed_reasons(self):
         config = self.home / ".finolabs/vibecode/host.md"
         legacy = "\n".join("## " + h for h in sorted(checkup.HEADINGS)) + "\n"
