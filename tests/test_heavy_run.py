@@ -1944,6 +1944,13 @@ class BatchTest(HeavyRunBase):
             self.run_cli('run', '--batch', '--', 'python3', '-m', 'unittest', 'batch_ok')
         self.assertEqual(launched, [[sys.executable, '-m', 'unittest', 'batch_ok']])
 
+    def test_a_wait_that_ends_with_the_batch_names_the_batch_end(self):
+        # The batch can end between the two clock reads at the top of the loop.
+        stops = iter([None, 'the batch reached its maximum run time'])
+        with mock.patch.object(heavy, 'batch_recheck', side_effect=AssertionError('no reading past the end')):
+            why = heavy.batch_wait({}, 30, 0.01, lambda: next(stops), time.monotonic() - 1, mock.Mock())
+        self.assertEqual(why, 'the batch reached its maximum run time')
+
     def test_a_recheck_that_recovers_after_the_batch_end_starts_nothing(self):
         healthy_at = []
 
