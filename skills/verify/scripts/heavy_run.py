@@ -1238,7 +1238,7 @@ def batch_wait(config, wait, poll, stopped, end, out):
         if why:
             return why
         if time.monotonic() >= deadline:  # never start a reading past the cap
-            return 'the wait cap ended before the next module: %s' % reason
+            return stopped() or 'the wait cap ended before the next module: %s' % reason
         reason, kind = batch_recheck(config, deadline)
         now = time.monotonic()
         if reason is None:

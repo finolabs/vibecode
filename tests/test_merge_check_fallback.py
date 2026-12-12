@@ -1,9 +1,12 @@
 """Tests for skills/review-gate/scripts/merge_check.py: the same-family fallback."""
 
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
+from tests.data_root_fixture import account
 from tests.merge_check_fixture import (
     RECORDED_FALLBACK, ROUTED, SCRIPT, WRITERS, comment, ev, fam, marker, mc, out_from, pr, recorded)
 
@@ -474,6 +477,9 @@ class SameFamilyFallbackTest(unittest.TestCase):
         self.assertEqual(out_from([line], current, {}), set())
         self.assertEqual(out_from([line], current, {"codex": {"default"}}), {"codex"})
         import quota_probe
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        account(self, Path(tmp.name))  # never this machine's own converted settings
         self.installs = {}
         with patch.object(quota_probe.dr, "read_data", return_value=b"## Quota probe\n\n- Quota probe: on\n"), \
                 patch.object(quota_probe, "canonical_config", self.real_config):
