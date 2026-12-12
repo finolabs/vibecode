@@ -28,7 +28,7 @@ INVENTORY = [
     (6, "Let this plugin check your AI usage limits before sharing work with helpers?", "features/quota.md"),
     (6, "Use the programs at the locations shown to check your AI usage limits?", "features/quota.md"),
     (8, "Let your AI provider review your saved instructions during setup checks?", "features/roles.md"),
-    (9, "Save which AI helpers review code, check safety and watch project progress?", "features/roles.md"),
+    (9, "Save which AI helpers review changes, give advice and plan work?", "features/roles.md"),
     (9, "Set up this AI helper to post its own review comments on this repository’s pull requests?", "features/roles.md"),
     (10, "Let this plugin keep a private record of how its skills and helpers are used on this computer?", "features/metrics.md"),
     (14, "Choose when Claude Code or Codex shortens a long conversation to make room?", "features/compaction.md"),

@@ -25,5 +25,6 @@ Choices: "Yes, draft instructions" / "No, leave instructions unchanged".
 | `project` | project | ledger mapping, task file |
 | `verify` | project | the repository's check list; runs nothing |
 | `release` | project | test points, hosted CI |
+| `auto-merge` | user or project | merge without asking when the check passes |
 
 Install nothing (advisory, agent judgment).
