@@ -67,4 +67,4 @@ Record every dispatch with `scripts/ledger.py` in this skill's base directory, a
 
 - `handoff`: write the brief and dispatch one task.
 - `advisor`: one second opinion or two contrasting families for root cause or planning when stuck, all read-only.
-- `status`: the usage dashboard (router coverage, skill use, load cost, delegation, review gate) and the runs still open.
+- `status`: repository progress in chat, with per-feature task counts, what unfinished work waits on, open pull requests and open delegated runs.

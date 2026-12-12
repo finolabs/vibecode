@@ -1,6 +1,6 @@
 # Usage metrics and the status dashboard
 
-Status: implemented; in `0.1.6`; later releases add the `kept` event (`0.1.7`), `judge` receipts (`0.1.8`) and `relay` receipts (`0.3.3`). Depth: DEEP (hooks run on every matching tool call and record behavior data).
+Status: implemented; in `0.1.6`; later releases add the `kept` event (`0.1.7`), `judge` receipts (`0.1.8`) and `relay` receipts (`0.3.3`). Depth: DEEP (hooks run on every matching tool call and record behavior data). The dashboard page was removed in 0.4.0. Usage recording continues. See [status-report.md](status-report.md).
 
 ## Current contract and historical design
 

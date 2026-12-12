@@ -1,17 +1,13 @@
 # status
 
-Typed by the user only.
+**What it does.** Reports this repository's progress in chat: tasks done and total per feature, what unfinished work waits on, open pull requests and open delegated runs. The report writes and publishes nothing.
 
-**What it does.** Opens the usage dashboard, a local page built from the usage events and the dispatch ledger: router coverage, skill and agent use, load cost, depth against review outcome, delegation, relayed reviews per reviewer family and kind, and the review gate (tab `overview`), and a model x effort heatmap of first-pass acceptance, merge-gate outcomes and review rework rounds per pull request, and quota spent per dispatch (tab `overview`), and running lanes, quota (a weekly pool under the floor you recorded for that install shows amber, as implementation routing holds it back), heavy jobs over 14 days and active repositories (tab `now`). It also lists this repository's delegated runs still open. `purge` deletes the recorded usage data.
+**When to use it.** Ask how this repository is progressing and the agent can run it, or type the command yourself.
 
-**When to use it.** You want to see how the practice is working for you, check open delegated runs, or delete what was recorded.
-
-**Type:** Claude Code `/finolabs-vibecode:status` (the plain `/status` opens Claude Code's own status); Codex `$status`; Antigravity `/status`. Argument: `[purge]`.
+**Type.** Claude Code `/finolabs-vibecode:status` (plain `/status` opens Claude Code's own status), Codex `$status`, or Antigravity `/status`.
 
 ## Tips
 
-- Usage events and the dashboard panes for model x effort, quota per dispatch, merge outcomes, throughput and heavy jobs require consent in `/setup metrics`. `FNL_METRICS=off` turns them off; `FNL_STATE_DIR` suppresses new command events. Dispatch effort and available quota readings are local ledger fields.
-- Overview compares first recorded review-to-merge with latest approval-to-merge. Its throughput pane compares measured waits and rounds for matched cohorts in two calendar windows. Missing measurements read unknown. Review/rework tokens, where complete, exclude other development spend and are separate from estimated loading cost and quota.
-- Leave the page open: while its tab is visible it reloads its data every 5 seconds.
-- Run it inside a repository to add that repository to the page by name.
-- `purge` asks before deleting usage events, heavy-job tickets and kept test batches and baselines, and reports any unfinished cleanup. Stopping the recording is a separate question.
+- Status reports need no usage-metrics consent. `FNL_PROGRESS=off` and the saved project progress switch stop task reading. A missing source is reported with its reason.
+- Task counts measure completed checkboxes. The agent adds what unfinished work waits on from the evidence it reads.
+- Ask explicitly for `status purge` and confirm to delete usage events, heavy-job tickets, kept test batches and baselines, and files left by the old page. Stopping recording is a separate question.
