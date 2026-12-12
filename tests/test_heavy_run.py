@@ -1898,7 +1898,7 @@ class BatchTest(HeavyRunBase):
         self.assertEqual(code, 2)
         self.assertIn('--max-minutes-each needs --batch', err)
 
-    def test_light_modules_take_one_light_slot_for_the_whole_batch(self):
+    def test_light_modules_take_one_light_slot_when_no_heavy_job_waits(self):
         seen = []
         self.classify = lambda argv: seen.append(list(argv)) or False
         slots = []
@@ -1908,7 +1908,7 @@ class BatchTest(HeavyRunBase):
             slots.append(1)
             return real(*args)
         with mock.patch.object(heavy, 'take_slot', take), mock.patch.object(heavy, 'slots_usable', lambda count: True):
-            code, out, _ = self.batch('batch_ok', 'batch_ok', 'batch_ok')
+            code, out, _ = self.batch('batch_ok', 'batch_ok', 'batch_ok', options=('--jobs', '1'))
         self.assertEqual(code, 0)
         self.assertEqual(len(slots), 1)
         # Classified as each module would be on its own: `<python> -m unittest <module>`.
