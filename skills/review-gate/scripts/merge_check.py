@@ -1031,20 +1031,26 @@ def batch_status(root, code, pr, files, merge_base):
     return True, batch, sorted(masked)
 
 
+def hosted_blocks(pr):
+    """Why a present hosted check blocks while deferred tests are on (one failed, or one still running), else None."""
+    bad = [f"{check.get('name') or check.get('context') or '?'}="
+           f"{check.get('conclusion') or check.get('state') or check.get('status')}"
+           for check in pr.get("statusCheckRollup") or []
+           if (check.get("conclusion") or check.get("state") or "").upper() not in CHECK_OK
+           and (check.get("conclusion") or (check.get("status") or check.get("state") or "").upper() not in PENDING)]
+    if bad:
+        return ", ".join(bad) + " (a failing hosted check blocks)"
+    return "hosted checks are still running" if checks_pending(pr) else None
+
+
 def deferred_checks(pr, found, auto, carried):
     """(ok, detail) of the checks line while deferred tests are on: a failing or running hosted check blocks; else a
     matching batch receipt passes (auto-merge still needs a hosted SUCCESS), and without one hosted checks stand in
     only where hosted CI is on."""
     hosted, matched, reason, masked = found
-    rollup = pr.get("statusCheckRollup") or []
-    bad = [f"{check.get('name') or check.get('context') or '?'}="
-           f"{check.get('conclusion') or check.get('state') or check.get('status')}"
-           for check in rollup if (check.get("conclusion") or check.get("state") or "").upper() not in CHECK_OK
-           and (check.get("conclusion") or (check.get("status") or check.get("state") or "").upper() not in PENDING)]
-    if bad:
-        return False, ", ".join(bad) + " (a failing hosted check blocks)"
-    if checks_pending(pr):
-        return False, "hosted checks are still running"
+    blocked = hosted_blocks(pr)
+    if blocked:
+        return False, blocked
     if matched is None:  # the receipt itself blocks (R4): hosted checks never stand in for it
         return False, f"batch receipt: {reason}"
     if matched:
@@ -1056,7 +1062,8 @@ def deferred_checks(pr, found, auto, carried):
     if hosted:
         passed, detail = checks(pr, auto or carried, carried)
         return passed, f"{detail}; batch receipt: {reason}"
-    return False, f"batch receipt: {reason} (hosted checks stand in only where hosted CI is on)"
+    return False, f"batch receipt: {reason} (hosted checks stand in only where hosted CI is on" + (
+        "; in any language, `checks.py run` with the local receipt on also counts)" if reason == NO_RECEIPT else ")")
 
 
 def at_head(families, named, head):
@@ -1402,6 +1409,10 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
         found = local_receipt(head, repo) if local_receipt is not None else None
         if found is not None and found[0] is not True:
             passed, detail = False, detail + f"; local receipt: {found[1]}"  # Lightweight CI's receipt stays required
+        elif (found is not None and evidence[1] is False and evidence[2] == NO_RECEIPT and not (passed or auto or carried)
+                and not hosted_blocks(pr)):
+            # The approved check list ran whole at this head: the same proof as a batch, for any language or runner.
+            passed, detail = True, f"local receipt ({head[:12]}) of the approved check list"
         elif found is not None and passed:
             detail += f"; local receipt ({head[:12]})"
     else:

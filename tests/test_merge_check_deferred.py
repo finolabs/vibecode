@@ -59,12 +59,31 @@ class DeferredLineTest(unittest.TestCase):
         ok, lines = self.evaluate(pr(), (False, False, "no batch receipt at this head", []))
         self.assertFalse(ok)
         self.assertEqual(line(lines), "BLOCK checks: batch receipt: no batch receipt at this head "
-                                      "(hosted checks stand in only where hosted CI is on)")
+                                      "(hosted checks stand in only where hosted CI is on; in any language, "
+                                      "`checks.py run` with the local receipt on also counts)")
         ok, lines = self.evaluate(pr(), (True, False, "no batch receipt at this head", []))
         self.assertTrue(ok, lines)
         self.assertEqual(line(lines), "ok    checks: all passed; batch receipt: no batch receipt at this head")
         ok, lines = self.evaluate(pr(checks=[]), (True, False, "no batch receipt at this head", []))
         self.assertFalse(ok)
+
+    def test_the_approved_list_receipt_counts_as_a_batch_for_any_language(self):
+        none = (False, False, "no batch receipt at this head", [])
+        passed = {"local_receipt": lambda _head, _repo: (True, "matched")}
+        ok, lines = self.evaluate(pr(checks=[]), none, **passed)
+        self.assertTrue(ok, lines)
+        self.assertEqual(line(lines), f"ok    checks: local receipt ({HEAD[:12]}) of the approved check list")
+        red = (False, False, f"batch {BATCH}: new failures in tests.test_x", [])
+        failing = [{"name": "validate", "conclusion": "FAILURE"}]
+        running = [{"name": "validate", "status": "IN_PROGRESS"}]
+        cases = {"a red batch": (pr(checks=[]), red, {}), "a failing hosted check": (pr(checks=failing), none, {}),
+                 "a running hosted check": (pr(checks=running), none, {}),
+                 "auto-merge": (pr(checks=[]), none, {"need_success": True})}
+        for name, (data, found, extra) in cases.items():
+            with self.subTest(name):
+                self.assertFalse(self.evaluate(data, found, **passed, **extra)[0])
+        self.assertFalse(self.evaluate(pr(checks=[]), none, local_receipt=lambda _head, _repo: (False, "no receipt"))[0])
+        self.assertFalse(self.evaluate(pr(checks=[]), none, local_receipt=lambda _head, _repo: None)[0])
 
     def test_auto_merge_still_needs_a_hosted_success(self):
         skipped = [{"name": "validate", "conclusion": "SKIPPED"}]
