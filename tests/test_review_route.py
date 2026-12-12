@@ -638,7 +638,7 @@ class HigherModelRouteTest(unittest.TestCase):
         confirmed = route.dm.source_state(text, json.dumps(data).encode(), date(2026, 12, 9))
         self.assertEqual(confirmed.state, "matrix")
         sol = {"codex": (route.model_rank("codex", "gpt-6.2-sol"), True)}
-        row = ("codex", "headless", "assigned-higher-model", "codex", "gpt-6.2-astra", "effort=medium")
+        row = ("codex", "headless", "assigned-higher-model", "codex", "gpt-6.3-astra", "effort=medium")
         for kind in ("code", "security"):
             with self.subTest(kind=kind):
                 self.assertEqual(self.pick(text, author="codex", ranks=sol, level=5, kinds=(kind,), source=confirmed),
@@ -654,7 +654,7 @@ class HigherModelRouteTest(unittest.TestCase):
         none = route.dm.source_state(text, None)
         self.assertEqual(none.state, "none")
         sol = {"codex": (route.model_rank("codex", "gpt-6.2-sol"), True)}
-        row = ("codex", "headless", "assigned-higher-model", "codex", "gpt-6.2-astra", "effort=medium")
+        row = ("codex", "headless", "assigned-higher-model", "codex", "gpt-6.3-astra", "effort=medium")
         for kind in ("code", "security"):
             with self.subTest(kind=kind):
                 self.assertEqual(self.pick(text, author="codex", ranks=sol, level=5, kinds=(kind,), source=none),

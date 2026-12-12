@@ -546,7 +546,7 @@ class ModelsTest(unittest.TestCase):
         self.assertEqual(c("codex", None, "implement", 2), ("gpt-6.2-sol", "low", "matrix-implement-2,level-2", False))
         self.assertEqual(c("codex", None, "code-review", 4)[:2], ("gpt-6.2-sol", "high"))
         # Astra runs at medium wherever the defaults pick it (spec decision 41, owner decision 09/12/2026).
-        self.assertEqual(c("codex", None, "implement", 5)[:2], ("gpt-6.2-astra", "medium"))
+        self.assertEqual(c("codex", None, "implement", 5)[:2], ("gpt-6.3-astra", "medium"))
         self.assertEqual(c("codex", None, "implement", 2, "transcription")[:2], ("gpt-6.1-terra", "low"))
         self.assertEqual(c("codex", "gpt-6-luna", "code-review", 2)[:3],
                          ("gpt-6.1-terra", "medium", "excluded-pin,matrix-code-review-2,level-2"))
