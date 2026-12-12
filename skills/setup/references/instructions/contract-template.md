@@ -32,7 +32,7 @@ Each rule line says who enforces it: a host setting, a hook, the review gate, or
 - Surgical changes in the existing style; no unsolicited refactors or features.
 - Coding entry: "Before substantive coding, load `coding-router`." It covers routing, depth, review, verification and delegation.
 - Status words for reports: drafted, verified, integrated, delivered, parked.
-- Test scope (recommended: targeted tests for changed code and its consumers; full suites only on request, as `verify` says).
+- Test scope (recommended: targeted tests for changed code and its consumers; full suites only on request; independent tests run in parallel, and only tests that share state or an order share one runner, as `verify` says).
 - Commits and versions: point to `commit-messages` and `versioning`; add only the user's own deviations.
 - Learning from corrections: when the user corrects the same behavior twice in a session, propose one line for this contract at the end of the task, at most one proposal per session, and write it only after the user says yes.
 

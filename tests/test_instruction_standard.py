@@ -36,10 +36,10 @@ class InstructionStandardTests(unittest.TestCase):
         self.assertIn("ignores `CODEX_HOME`", hosts)
         self.assertIn("account-derived", hosts)
 
-    def test_check_lists_exactly_twenty_items_with_types(self):
+    def test_check_lists_exactly_twenty_one_items_with_types(self):
         check = text("setup", "references", "check.md")
         rows = re.findall(r"^\| (I\d+) \| [^|]+ \| ([SJ]) \|", check, re.M)
-        self.assertEqual([r[0] for r in rows], ["I%d" % n for n in range(1, 21)])
+        self.assertEqual([r[0] for r in rows], ["I%d" % n for n in range(1, 22)])
         self.assertEqual({r[1] for r in rows}, {"S", "J"})
 
     def test_judge_order_and_separate_consent(self):

@@ -87,6 +87,7 @@ Basis: the research recorded in the spec for package 11 (`docs/specs/release-0.1
 | I18 | Contradictions and scope | J | Do two lines, or a user-scope and a project line, contradict, with no stated winner? Does detail that matters on few tasks sit in the always-loaded file instead of a skill or reference? |
 | I19 | Reasons | J | Does each non-obvious rule give its reason, and is time-sensitive wording ("until August", "new") absent? |
 | I20 | Runtime load | J | Has the user, after the last edit, started a fresh session and seen the host list its instruction sources (Claude Code `/context`; Codex asked to summarize its current instructions; Gemini CLI `/memory show`; Antigravity has no documented equivalent)? User-attested, otherwise unverified. |
+| I21 | Machine limits | S | A stated one-minute load average limit matches the host config's `Load limit`. The host config wins, because scripts read only it; keep the number there and only a pointer in the instruction file. |
 
 On Claude Code also suggest `/doctor prompt-audit`, which flags stale or contradicting instructions; the user runs it.
 
