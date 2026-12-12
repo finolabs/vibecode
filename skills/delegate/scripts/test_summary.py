@@ -36,6 +36,11 @@ COMMIT = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}', re.ASCII)
 MODULE = re.compile(r'[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*', re.ASCII)
 KEEP_DAYS = 14
 KEEP_COUNT = 20
+
+
+class StoreOverflow(Exception):
+    """The batch store holds more than 2 * KEEP_COUNT batches (pruning was interrupted or failed), so no receipt is
+    read and none decides; the caller asks for a fresh batch run (pull request 557, code round 5, B1)."""
 MESSAGE_LIMIT = 160
 READ_LIMIT = 1024 * 1024
 RECEIPT_LIMIT = 4 * 1024 * 1024
@@ -326,7 +331,8 @@ def batch_at(code, head):
     receipt with a recorded `time_ns` is newer than every legacy one, timed receipts order by `time_ns` and legacy ones
     by their id's second, never the id's random suffix; when another batch at the head has the same order (equal
     `time_ns`, or two legacy receipts in one second), the answer is None, so no receipt decides. Receipts are ordered
-    by that key, never by a slice of the id order, and at most the 2 * KEEP_COUNT newest are considered, as a bound."""
+    by that key, never by a slice of the id order. A store with more than 2 * KEEP_COUNT batches raises StoreOverflow
+    before any receipt is opened, so a lookup never reads more than that bound (pull request 557, code round 5, B1)."""
     _check(CODE, code, 'repository code')
     _check(COMMIT, head, 'head')
     try:
@@ -334,6 +340,8 @@ def batch_at(code, head):
             names = [name for name in os.listdir(folder) if BATCH_ID.fullmatch(name)]
     except (FileNotFoundError, NotADirectoryError):
         return None
+    if len(names) > 2 * KEEP_COUNT:
+        raise StoreOverflow(len(names))
     read = []
     for name in names:
         try:
@@ -344,7 +352,7 @@ def batch_at(code, head):
         if isinstance(receipt, dict) and receipt.get('id') == name:
             read.append((_order(receipt, name), name, receipt))
     read.sort(key=lambda item: (item[0], item[1]), reverse=True)
-    found = [(order, receipt) for order, _, receipt in read[:2 * KEEP_COUNT] if receipt.get('head') == head]
+    found = [(order, receipt) for order, _, receipt in read if receipt.get('head') == head]
     if not found:
         return None
     best = found[0]

@@ -484,6 +484,15 @@ Release 0.4.0 ([release record](docs/specs/release-0.4.0.md)):
 - **Tests run once per layer.** A delegated run is a worker: its own test run writes the receipt and the coordinator does not rerun it. `heavy_run.py run --batch` runs many test modules under one lock and summarizes failures against a cached baseline; `/setup release` chooses deferred tests per repository.
 - **Other changes.** `/afk start` interviews you before the lease, `ui-review-gate` adds grid mode, the compaction reminder bands are yours to choose in `/setup compaction` (now 85% and 95%), and Claude Code hooks launch in exec form, so a project's shell prefix cannot intercept them.
 
+**Measured in use.** From 1 November to 12 December 2026 the plugin ran 4,846 delegated runs across 30 repositories with Claude Code, Codex and Antigravity: 82% were accepted, 78% on the first pass, in a median of 6 minutes. Reviewers posted 1,307 reports on 276 merged pull requests of this repository and sent 120 of them (43%) back at least once before merging. While the owner was away, 24 leases took 157 decisions and merged 51 pull requests; the owner later reversed 7 of the 31 decisions reviewed. Each new session starts with about 2,400 tokens from the plugin on Claude Code, 2,150 on Codex and 1,900 on Antigravity. The full tables, the other charts and how to reproduce them are in [Measured in use](docs/metrics/README.md).
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/metrics/delegation-dark.png">
+    <img src="docs/metrics/delegation-light.png" alt="Delegated runs by model, 1 November to 12 December 2026: 4,846 finished runs in 30 repositories, 82% accepted, 78% accepted on the first pass, median 6 minutes. claude-opus-5-5 ran 1,463 runs with 86% accepted; gpt-6.2-sol 1,098 with 86%; gpt-6.1-sol 785 with 84%; gpt-6-astra 318 with 92%; gemini-3.8-flash 169 with 63%; claude-sonnet-5-5 147 with 83%; the Gemini 4 models between 39% and 72%; claude-fable-5-2 48 with 90%." width="800">
+  </picture>
+</p>
+
 Release 0.3.7 ([release record](docs/specs/release-0.3.7.md)):
 
 - **`/update` installs the official release.** Until now a plugin installed from a source that follows `main` got the build still being worked on. `/update` now switches it to the release: on Claude Code and Codex once the catalog pins it, and until then the installed plugin stays as it is; on Antigravity straight from the release tag. Type `/update dev` when you want the development build.

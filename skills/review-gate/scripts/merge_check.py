@@ -964,7 +964,11 @@ def batch_status(root, code, pr, files, merge_base):
     import select_tests
     import test_summary
     head = pr["headRefOid"]
-    receipt = test_summary.batch_at(code, head)
+    try:
+        receipt = test_summary.batch_at(code, head)
+    except test_summary.StoreOverflow:
+        # An overfull store decides nothing and hosted checks never stand in for it (PR 557, code round 5, B1).
+        return None, "the batch store holds more receipts than it keeps; run `heavy_run.py run --batch` at this head", []
     if receipt is None:
         return False, "no batch receipt at this head", []
     batch = f"batch {receipt['id']}"

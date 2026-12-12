@@ -236,6 +236,24 @@ class BatchAtHeadTest(StoreBase):
         self.assertIsNone(ts.batch_at('abcd1234', 'c' * 40))
         self.assertIsNone(ts.batch_at('ffff0000', head))
 
+    def test_an_overfull_store_raises_before_any_receipt_is_read(self):
+        # Code round 5 B1 of PR 557: a store left with more than 2 * KEEP_COUNT batches (interrupted pruning) opens no
+        # receipt; the lookup raises so the merge check asks for a fresh run instead of reading the whole store.
+        head, now = 'a' * 40, time.time()
+        first = ts.new_batch_id()
+        ts.store_batch('abcd1234', first, dict(self.receipt(first), head=head), {}, now=now)
+        folder = self.data / 'state' / 'test-batches' / 'abcd1234'
+        for index in range(2 * ts.KEEP_COUNT):
+            name = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(now - 7200 + index)) + '-%06x' % index
+            (folder / name).mkdir(mode=0o700)
+        opened = mock.Mock(wraps=ts.data_root.data_folder)
+        with mock.patch.object(ts.data_root, 'data_folder', opened):
+            with self.assertRaises(ts.StoreOverflow):
+                ts.batch_at('abcd1234', head)
+        self.assertEqual([call.args[0] for call in opened.call_args_list], ['state/test-batches/abcd1234'])
+        (folder / name).rmdir()
+        self.assertEqual(ts.batch_at('abcd1234', head)['id'], first)
+
     def test_within_one_second_the_later_completion_wins_and_a_tie_decides_nothing(self):
         # Code review B6 of PR 557: the random suffix never orders two batches of one second.
         head, now = 'a' * 40, time.time()
