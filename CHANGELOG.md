@@ -4,10 +4,6 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
-### Added
-
-- Open another host in the repository and use `handoff takeover` to resume from the latest repository handover. The coordinator record is advisory, and dispatch warns when the current host should save before its quota runs out.
-
 ## [0.4.0] - 2026-12-12
 
 In phase 0 the removals below are breaking, so this release bumps MINOR, and the 0.3.8 work ships with it ([spec](docs/specs/advisor-goal-and-verify.md), owner decisions 05/12/2026).
@@ -93,6 +89,7 @@ In phase 0 the removals below are breaking, so this release bumps MINOR, and the
 
 ### Added
 
+- Open another host in the repository and use `handoff takeover` to resume from the latest repository handover. The coordinator record is advisory, and dispatch warns when the current host should save before its quota runs out.
 - `/status` shows seven days of implementation dispatches from the ledger and kept tasks from existing usage events. The kept count requires usage metrics.
 
 - Opt in to one release branch per version or use local development builds through `/setup release`. Approve your own build and return commands, then see the recorded build in `/status`. Both switches default to off. [Release flow](docs/specs/release-flow.md).
