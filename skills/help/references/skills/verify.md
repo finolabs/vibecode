@@ -16,7 +16,7 @@ Typed by the user, or loaded by the agent when the task matches.
 - Cover each new behavior or fixed defect once. Sweep a class of inputs in one property test when the defect applies to a class.
 - Timing tests use deterministic signals, clocks or events. Use at most ten sequential runs of one file. Artificial load, stress tools and parallel repeats are forbidden.
 - During UI iteration, serve the build and run at most one targeted check. Run a requested full suite once after you approve the look. Use one browser unless engine behavior matters, and fixtures of about 1,000 items unless you ask for more.
-- A wait that gives up is reported as "no test ran".
+- A wait that gives up is reported as "no test ran". The agent checks a claim with one cheap command before asking you to sign in, approve or run something (advisory).
 - A skipped or partly green run, a missing credential, an enabled setting or a tool's DONE is not a pass.
 - Store a check list with `/setup verify`; `checks.py run [--changed]` then runs it. Every check, light or heavy, runs through the heavy-job lock and waits while another job holds it; a wait that gives up names the holder. Checks that name test modules are saved light, which `show` marks.
 - When local receipts are enabled, each head keeps its own receipt, up to 20 per repository, and a check that gives up waiting reports `no test ran:` with the gate that held its start.
