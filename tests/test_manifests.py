@@ -118,6 +118,9 @@ class ManifestTest(unittest.TestCase):
                         for path in ("scripts/heavy_run.py", "skills/delegate/scripts/heavy_run.py"))
         self.assertNotEqual(target.returncode, 0)
         self.assertEqual((root.returncode, root.stdout, root.stderr), (target.returncode, target.stdout, target.stderr))
+        imported = subprocess.run([sys.executable, "-c", "import heavy_run; print(heavy_run.__file__, heavy_run.main)"],
+                                  cwd=ROOT / "scripts", capture_output=True, text=True, timeout=30)
+        self.assertIn(str(ROOT / "skills/delegate/scripts/heavy_run.py"), imported.stdout, imported.stderr)
 
     def test_exec_launcher_refuses_symlink_and_script_outside_plugin(self):
         with tempfile.TemporaryDirectory() as tmp:
