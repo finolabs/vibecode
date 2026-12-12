@@ -5,7 +5,7 @@ description: Route coding work by depth (MIN, NORMAL, DEEP), gates, proof and wo
 
 # Coding router
 
-For comparable non-code risks (live data queries, infrastructure, dashboards, reports or forecasts), read [references/non-code-work.md](references/non-code-work.md) beside this skill.
+Start coding work here. For comparable non-code risks (live queries, infrastructure, dashboards, reports, forecasts), read [references/non-code-work.md](references/non-code-work.md).
 **Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged.
 **Advisory (agent judgment):** When the coordinator starts work on a task in a session the user started by hand, run `python3 -I <this skill folder>/scripts/record.py task --id <id>`; the script validates the task id.
 
@@ -28,7 +28,7 @@ Read [references/proportion.md](references/proportion.md) before choosing a work
 A user-only pack without an adoption rule supplies tools on the none.md path. If two packs qualify, ask one question to choose. Adapters choose a skill per step and preserve depth, gates and proof. To add one, include detect, steps, what yields and gaps in `references/workflows/<name>.md`, plus a row here.
 Review-only requests use `review-gate`, plus `security-review-gate` when its triggers hit and `ui-review-gate` when it touches user-facing UI, on every path.
 Choose depth and activity by evidence and adapter. If needed, ask one deciding question (advisory, agent judgment).
-Name the workflow path, phase and next activity.
+Name the workflow path, phase and next activity from evidence.
 
 ## 3. Choose the depth
 - **MIN**: a bounded, reversible seam with known consumers and no unexplained failure, blocking finding, or contract, security, privacy, permission, runtime, dependency or migration risk. Work serially: no optional new spec, plan or interview, no implementation children, no broad reruns. Required acceptance, checks and specialist gates still apply. A no-runtime-impact text edit needs its applicable checks, not a new reviewer per edit; text that changes instructions, executable configuration, auth or data is not automatically harmless.
@@ -38,7 +38,7 @@ Depth sets effort inside the chosen path and decides its optional ceremony, what
 Record the receipt with `python3 -I <this skill's folder>/scripts/record.py router --depth <MIN|NORMAL|DEEP> --trigger <trigger>`. `record.py` prints the receipt and, in `auto`, points to `delegate` "Keep or hand off" before code reads (advisory). With metrics on, the hook records it. The trigger is what set the depth: `none`, `contract`, `security`, `privacy`, `permission`, `migration`, `dependency`, `uncertainty`, `consumers`, `irreversible`, `calculation`, `prediction`, `input`.
 A pull request body carries the same depth and trigger in one `fnl-router` marker line, written when you open it and updated before merge if the depth changed: [references/pr-marker.md](references/pr-marker.md) gives the format and the `add=` suffix (enforcer: `merge_check.py`).
 
-## 4. Work, then gate
+## 4. Work, then gate on every path
 
 - A spec or plan asks the user the decisions the user can settle. Date settled answers and leave only what the user cannot settle yet open, as [references/decisions.md](references/decisions.md) says. Enforcer: agent judgment, advisory.
 - A behavior change starts from a genuine red: a test or reproducer that fails for the reason the change addresses. The change is the smallest that turns it green (see "Proportion").

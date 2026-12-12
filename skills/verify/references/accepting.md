@@ -1,6 +1,6 @@
 # Accepting someone else's work
 
-Test once per layer (advisory, agent judgment). The delegate turns a failing test green on touched modules and writes the acceptance receipt. The coordinator follows the checks in "Accepting someone else's work" in the skill. A spec's integrated check runs once after its last PR lands.
+Test once per layer (advisory, agent judgment). The delegate writes a failing test first, turns it green on touched modules and writes the acceptance receipt from the scoped run. The coordinator follows "Accepting someone else's work" in the skill. A spec's integrated check runs once after its last PR lands.
 
 With no approved check list, the delegate runs the brief's tests with the self-contained command:
 

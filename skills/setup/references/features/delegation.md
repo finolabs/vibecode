@@ -56,7 +56,7 @@ Explain and report: protection is environment-only; HOME stays and credential fi
 root and keychain-backed helpers remain reachable. Interactive, desktop-app sessions and in-session subagents
 are not covered. Private HOME remains an open owner decision; do not offer or create one in this package.
 
-When Antigravity is a delegate, list this repository's test and check commands and ask for each: "Let Antigravity run this exact test command again in this repository without asking?"
+Explain that tests run their own code. For Antigravity, list this repo's test and check commands and ask for each: "Let Antigravity run this exact test command again in this repository without asking?"
 Yes: Save a remembered permission in Antigravity’s settings and record it in local host.md. Tests run whatever code they contain and may contact services; task data uses Google’s provider.
 No: Add no permission or record; ask later.
 Undo: Remove the exact permission in Antigravity’s settings and its host.md record.
