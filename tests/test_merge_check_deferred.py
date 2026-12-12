@@ -331,6 +331,27 @@ class DeferredReceiptTest(unittest.TestCase):
         importlib.import_module("project_store").write_setting(self.repo, "deferred-tests", "on")
         self.assertEqual(self.found(), (False, False, "no batch receipt at this head", []))
 
+    def test_tied_newest_receipts_block_with_green_hosted_checks(self):
+        project_store = importlib.import_module("project_store")
+        project_store.write_setting(self.repo, "hosted-ci", "on")
+        now = time.time()
+        for index, module in enumerate((self.module("tests.test_alpha"), self.module(
+                "tests.test_alpha", "failed", failed=["tests.test_alpha.T.test_new"]))):
+            batch = self.ts.new_batch_id(now - index)
+            receipt = {"id": batch, "head": self.head, "time_ns": int(now * 10 ** 9), "modules": [module],
+                       "clean_before": True, "clean_after": True, "at_top": True, "extra_env": False}
+            self.ts.store_batch(self.code, batch, receipt, {})
+        self.assertIsNone(self.ts.batch_at(self.code, self.head))
+        for setting in (None, "on"):
+            with self.subTest(setting=setting):
+                if setting:
+                    project_store.write_setting(self.repo, "deferred-tests", setting)
+                data = dict(pr(), headRefOid=self.head)
+                ok, lines = mc.evaluate(data, lambda who: who in WRITERS, adopted=False,
+                                        deferred=lambda _pr: self.found(), repo="acme/demo")
+                self.assertFalse(ok, lines)
+                self.assertEqual(line(lines), "BLOCK checks: batch receipt: the newest batch receipts at this head tie")
+
     def test_a_release_branch_needs_every_test_module(self):
         self.store([self.module("tests.test_alpha")])
         found = self.found(head_ref="dev/v1.2.0")
