@@ -4,7 +4,7 @@ Status: draft; scope and plan set by owner decisions 08/12/2026; not yet tagged.
 
 ## Why 0.4.0
 
-The next release is 0.4.0, not 0.3.8 (owner decision 08/12/2026). In `CHANGELOG.md` `Unreleased`, breaking changes have accumulated: the removal of the older aliases `ask`, `brb`, `gtg` and `session-hygiene`, and the removal of the `pause` and `restore-point` skills (pull request 468). Under `skills/versioning/SKILL.md` phase-0 rules (`0.y.z`), a breaking change bumps MINOR; compatible changes bump PATCH. The development branch was bumped to `0.4.0-dev`. To deliver a coherent, high-confidence release rather than an incremental patch with broken references, the owner decided that 0.4.0 ships complete pillars with nothing half-shipped.
+The next release is 0.4.0, not 0.3.8 (owner decision 08/12/2026). The 0.4.0 changelog records these breaking changes: the removal of the older aliases `ask`, `brb`, `gtg` and `session-hygiene`, and the removal of the `pause` and `restore-point` skills (pull request 468). Under `skills/versioning/SKILL.md` phase-0 rules (`0.y.z`), a breaking change bumps MINOR; compatible changes bump PATCH. The development branch was bumped to `0.4.0-dev`. To deliver a coherent, high-confidence release rather than an incremental patch with broken references, the owner decided that 0.4.0 ships complete pillars with nothing half-shipped.
 
 ## Already merged
 
@@ -63,22 +63,21 @@ Unified routing: replace hardcoded model tables, disparate level filters, and fr
   - *Checked by:* the end-to-end test defined in `docs/specs/decision-matrix.md` G5 (`tests/test_decision_matrix_e2e.py`), in CI.
 - [ ] Migration and setup conversation (I2, J2, J4): Automated fixture tests prove observable outcomes: `matrix_setup.py convert` generates expected `decision-matrix.json` matching legacy digest without modifying `host.md`; `preview` issues a token binding the payload and `host.md` digest; `apply` requires an explicit yes and matching preview token, rejecting a stale preview; atomic write with backup; fault injection across crash points and invalid backups verifies rollback to backup or state `legacy`; doctor checks report expected status.
   - *Checked by:* Automated unit and fault-injection tests on fixture host configs in CI (pull request 4).
-- [ ] Owner configuration verification and migration rehearsal: Rehearsal of `matrix_setup.py convert`, `preview`, `apply`, and `rollback` on a copy of the owner's real host configuration succeeds with matching preview token, unchanged `host.md`, and clean doctor output; then real dispatches match expected resolver outcomes while the converted matrix is active (before rollback or after reactivation), recorded before tagging in the verification table below using synthetic install aliases (`claudealt`, `codexalt`) without machine paths.
-  - *Checked by:* Owner manual execution, recorded dispatch log, and completed verification table before tagging.
+- Owner configuration verification: real use replaces the standalone migration rehearsal (owner decision, 12/12/2026). Dispatch observations are recorded below.
 
 ##### Owner real dispatch verification table
 
-Each verification case states that its expected install alias, model and effort, together with the controlling eligibility and quota state, are written down before the case runs. Comparison runs while the converted matrix is active. Where `docs/specs/decision-matrix.md` §J3 defines a named case with exact outputs, the case points to it.
+Each verification case states that its expected install alias, model and effort, together with the controlling eligibility and quota state, are written down before the case runs. Comparison runs while the converted matrix is active. Where `docs/specs/decision-matrix.md` §J3 defines a named case with exact outputs, the case points to it. The 12–13 December repository ledger confirms accepted runs in cases 1 and 5–7. The pre-run quota and eligibility comparison remains open.
 
 | Case | Parameters | Expected resolver outcome | Observed outcome | Result |
 | --- | --- | --- | --- | --- |
-| 1. Low-level implementation | `implement.fix` level 1 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `claudealt claude-sonnet-5-5 medium`, primary eligible, full quota, capped at `medium`) | to be recorded | pending |
-| 2. High-level implementation | `implement.feature` level 4 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `claudealt claude-opus-5-5 medium`, primary eligible, full quota) | to be recorded | pending |
-| 3. Code review | `review.code` level 3 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `codexalt gpt-6.2-sol medium`, independent candidate eligible, author is `claudealt`) | to be recorded | pending |
-| 4. Security review | `review.security` level 3 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `codexalt gpt-6.2-sol medium`, independent candidate eligible, author is `claudealt`) | to be recorded | pending |
-| 5. Standard advisor | `advisor` level 2 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `codexalt gpt-6.2-sol medium`, advisor candidate eligible, coordinator is `claudealt`) | to be recorded | pending |
-| 6. Choose-mode advisor | `advisor.choose` level 4 | Expected alias, model, effort, eligibility and quota for `advisor.choose` at level 4, read from the owner's converted matrix and recorded before the run. The controlled retry follows the named case in `docs/specs/decision-matrix.md` §J3. | to be recorded | pending |
-| 7. Planning | `plan` level 5 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `claudealt claude-opus-5-5 high`, plan candidate eligible, full quota) | to be recorded | pending |
+| 1. Low-level implementation | `implement.fix` level 1 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `claudealt claude-sonnet-5-5 medium`, primary eligible, full quota, capped at `medium`) | Gateway install `claudealt`, `auto/coding:fast`, accepted in 11 turns and 122 seconds; 78 tests and a passing receipt at `2520c05e`. An earlier stale-brief run recorded an error with a notional spend cap. | accepted run recorded; pre-run quota and route comparison unverified |
+| 2. High-level implementation | `implement.feature` level 4 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `claudealt claude-opus-5-5 medium`, primary eligible, full quota) | 11 accepted level-4 implementation runs used Codex at high effort. Their start records do not identify the feature shape. | exact case pending |
+| 3. Code review | `review.code` level 3 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `codexalt gpt-6.2-sol medium`, independent candidate eligible, author is `claudealt`) | No accepted level-3 review in the 12–13 December repository ledger sample. | pending |
+| 4. Security review | `review.security` level 3 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `codexalt gpt-6.2-sol medium`, independent candidate eligible, author is `claudealt`) | No accepted level-3 review in the 12–13 December repository ledger sample. | pending |
+| 5. Standard advisor | `advisor` level 2 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `codexalt gpt-6.2-sol medium`, advisor candidate eligible, coordinator is `claudealt`) | Default `codex`, `gpt-6.1-terra`, medium, accepted. The reported model matches the start. | accepted run recorded |
+| 6. Choose-mode advisor | `advisor.choose` level 4 | Expected alias, model, effort, eligibility and quota for `advisor.choose` at level 4, read from the owner's converted matrix and recorded before the run. The controlled retry follows the named case in `docs/specs/decision-matrix.md` §J3. | Default `codex`, `gpt-6.2-sol`, medium, accepted on the choose route. The reported model matches the start. | accepted run recorded; controlled retry unverified |
+| 7. Planning | `plan` level 5 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `claudealt claude-opus-5-5 high`, plan candidate eligible, full quota) | Default `codex`, `gpt-6.2-sol`, high, accepted on the plan route. The reported model matches the start. | accepted run recorded |
 
 ### B. Applying Anthropic's published vibe-coding lessons
 
@@ -139,8 +138,7 @@ Machine-read configuration moves out of the canonical `host.md` into one schema-
   - *Checked by:* `tests/test_settings_setup.py` fault injection, relocation and concurrent-write cases, the afk digest case of the parity test and the both-orders discovery and stale-preview tests, in CI.
 - [ ] Rule text: the `CLAUDE.md` texts listed in `docs/specs/settings-file.md` part 9.1 are reworded with the owner's approval and the `PRIVACY.md` sections of part 9.2 updated before the JSON read path is turned on; until then readers run in legacy-only mode and never open the settings file.
   - *Checked by:* git history on `origin/main` (the rule pull request E3 merges before the activation pull request E4), the legacy-only test in CI and the review gate.
-- [ ] Owner migration rehearsal: on a copy of the owner's real host configuration, `settings_setup.py show` gives the same answers before and after `convert` (compared before any intentional edit), and the converted `host.md` holds the marker and its prose unchanged; then one intentional `set`, a `rollback` to the settings backup and a `rollback` to the conversion `host.md` backup, after each of which `settings_setup.py show` equals the target its preview stated; doctor clean throughout. Recorded before tagging with states, class words and digests only, no machine paths, labels or values.
-  - *Checked by:* owner manual run, recorded with the Pillar A rehearsal.
+- Owner migration verification: real use replaces the standalone before-and-after rehearsal (owner decision, 12/12/2026). Synthetic conversion and rollback parity remain separate checks.
 - [ ] Implementation checks: every item in `docs/specs/settings-file.md` part 13 ("Implementation checks") is closed by the pull request it names, with the test it names.
   - *Checked by:* the review gate on that pull request.
 
@@ -168,15 +166,14 @@ Added by owner decision 08/12/2026, as an exception to "New work found on the wa
   - *Checked by:* the review gate on the F3 pull request, which compares the recorded measurement with the default it sets.
 - [x] F3: with a synthetic free-memory reading between the new two-module minimum and `Memory minimum GB` and pressure otherwise healthy, `heavy_run.py` admits a two-module `unittest` command while a heavy-class command (Docker, database, browser or build) still waits; an unreadable reading still blocks the heavy classes.
   - *Checked by:* `tests/test_heavy_run.py` in CI.
-- [ ] F3: a delegated run wrapped in the shared sandbox on macOS runs `heavy_run.py run -- python3 -m unittest <a> <b>` to completion through the lock.
-  - *Checked by:* one recorded run before tagging, with the `srt` version, the exit status, the lock's admission line and the memory reading's class only, no machine paths or labels.
+- [ ] F3: release triage records delegated two-module and batch runs under `srt` on 12/12/2026. Record the `srt` version, exit status, admission line and memory class from the matching output before closing this check.
 - [x] F4: With synthetic default and named installs, the picker marks only the exact coordinator install and moves the marker when the flag changes it. Tests verify the rest of the output stays byte-for-byte the same (`tests/test_route_pick.py`).
 - [ ] F4: The delegate contracts and help distinguish keeping work from dispatching to a different install of the same family, tell the caller to pass `--coordinator <family>` when the session's family differs from the recorded one, and never infer `self` for an install the caller cannot identify.
   - *Checked by:* the review gate on the F4 help pull request, after it lands on `origin/main`, which confirms on both surfaces, `skills/delegate/references/route.md` and `skills/help/references/skills/delegate.md`, that they state the same three points in matching wording. Until then this criterion stays open: the merged help states the first point only.
 
 ### G. Coordinating host takeover
 
-The owner approved user-directed takeover and multi-repository handoff on 12/12/2026. See [Coordinating host takeover](host-takeover.md) for milestone saves, the advisory holder record, save-all requests and selective takeover. Live host verification is pending.
+The owner approved user-directed takeover and multi-repository handoff on 12/12/2026. See [Coordinating host takeover](host-takeover.md) for milestone saves, the advisory holder record, save-all requests and selective takeover. Live host verification is pending. In real use on 12/12/2026, `ledger.py start` printed the low-quota save reminder, and the saved handover was read back with `latest`. A live takeover by another host remains unverified.
 
 ## Completion
 
@@ -196,7 +193,7 @@ Five lanes run in parallel, within the delegation slots; heavy test runs still g
 
 The throughput work follows its [implementation order and proof](review-merge-throughput.md#implementation-order-and-proof), sharing the routing and F2 receipt seams and landing the scoped rule before the settings writer. It adds no dispatch capacity.
 
-The owner's part: approve the [CLAUDE.md](../../CLAUDE.md) "Reviews" wording of A2 (Q7) and of D2, approve the rule wording of E3, run the Pillar A and Pillar E migration rehearsals and fill the Pillar A verification table, and give the go to tag.
+The owner's part: approve the [CLAUDE.md](../../CLAUDE.md) "Reviews" wording of A2 (Q7) and of D2, approve the rule wording of E3, record the Pillar A and Pillar E real-use evidence and fill the Pillar A verification table, and give the go to tag.
 
 ## Release gate
 
@@ -248,7 +245,7 @@ The drift walk was completed on 12/12/2026 against `dev/v0.4.0` at `1d910126`, f
 | Surface | Result |
 | --- | --- |
 | README install commands | Checked the Claude Code and Codex catalog commands and every tag pin; fixed: the Antigravity and skills.sh pins move from `v0.3.7` to `v0.4.0` (five places). The catalog commands are current; the catalog's own ref moves after the tag. |
-| README skill table | Checked against the 20 skill folders (15 model-invoked, 5 user-only by frontmatter), the removals and the `verify` rename (468, 541), `/advisor goal`, grid mode (545), review rounds and multi-kind posting (530, 552), worker mode (535) and the two groups; current. |
+| README skill table | Checked against the 20 skill folders (15 model-invoked, 5 user-only at that head, superseded by the second walk below), the removals and the `verify` rename (468, 541), `/advisor goal`, grid mode (545), review rounds and multi-kind posting (530, 552), worker mode (535) and the two groups; current. |
 | README setup table | Checked the 11 features against `setup`'s argument hint and `references/features/` (`release` from 553, `verify` from 541); fixed: the setup commands line now names `/setup rollback` beside `/setup convert` (537, 549). |
 | README release section and documented release | Fixed: added the Release 0.4.0 bullets (removals and rename, decision matrix, settings file, review evidence and rounds, tests once per layer, other changes) and set the documented release to 0.4.0 with `main` moving to `0.4.1-dev`. The "Measured in use" subsection is added in a separate change. |
 | README image alt text | Checked every alt text; current except the request-to-merge alt ("picks an agent from the assignment matrix") and the two afk alts (no pre-lease check and interview, 522), which change with their diagrams in the diagram pull request (see the diagram row). |
@@ -261,10 +258,10 @@ The drift walk was completed on 12/12/2026 against `dev/v0.4.0` at `1d910126`, f
 | `skills/update/references/upgrades.json` | The 0.4.0 entry was written by the feature pull requests (20 items); fixed: the auto gate note reads the canonical settings, the test level note points to `verify`, and one `0.4.0/stricter-dispatch` note covers enforced routing (493), `--actual-model` review evidence (529) and the worker brief rules (535). 21 items, all parsed; the release scenario stays within its token ceiling. |
 | `PRIVACY.md` | Checked the sections for every new stored file (test batches and baselines, verification receipts, worker mode, hook launch, event drain, UI grid, light slots, settings backups, matrix drift offers); fixed: `checks.py merge-tree`'s private temporary folder and its `merge-<head>.json` receipt are now described (536). |
 | `docs/how-it-compares.md` | Checked against the decision matrix, verify rename and afk start check; fixed: the scheduled runs line names the decision matrix and the machine settings beside the lease and the ledger. |
-| `docs/diagrams/` sources | Open, for the release's diagram pull request (text read only, no render): `request-to-merge` (and its README alt) says the assignment matrix picks the agent, where the resolver over the decision matrix now does (529); `skills-architecture`'s setup box says "add: assignment matrix" and names neither `convert` nor `release` (537, 553); `afk-mechanism` and `away-decision-sequence` (and their alts) omit `/afk start`'s blocker check and interview before the lease (522). `assignment-matrix`, `settings-scopes`, `task-lifecycle`, `session-health`, `delegation-sequence` and `host-vs-vibecode` are current. |
+| `docs/diagrams/` sources | Open, for the release's diagram pull request (text read only, no render): `request-to-merge` (and its README alt) says the assignment matrix picks the agent, where the resolver over the decision matrix now does (529); `skills-architecture`'s setup box says "add: assignment matrix" and names neither `convert` nor `release` (537, 553); `afk-mechanism` and `away-decision-sequence` (and their alts) omit `/afk start`'s blocker check and interview before the lease (522). The later walks record additional open rows. |
 | Specs index and linked specs | Checked that every spec is indexed with a valid status; fixed: the index rows of the decision matrix, settings file and review scope specs, and the settings file spec's own Status, no longer say "spec only" or "in review". Left: this record's Status stays draft until the tag, and its "Already merged" table covers 463 to 483 only (a scope record, not product drift). |
 | Changelog | Fixed: `Unreleased` moved to `[0.4.0] - 2026-12-12` with an empty `Unreleased` and the compare links; stale entries corrected (the settings rule entry's "no behaviour change", `/setup checks` to `/setup verify`, light slots shown by `heavy_run.py status`, the decision matrix design entry's "spec only", the auto gate reading the canonical machine settings). |
-| Plugin manifests and catalog | Fixed: the three manifests' top-level version is `0.4.0`. Descriptions match the Claude Code catalog entry (15 skills, 5 commands, about 2,300 tokens, checked by `tests.test_manifests`); neither catalog pins a version here, and the `finolabs/plugins` ref moves to `v0.4.0` after the tag. |
+| Plugin manifests and catalog | Fixed: the three manifests' top-level version is `0.4.0`. Descriptions match the Claude Code catalog entry (15 skills, 5 commands, about 2,300 tokens at that head, superseded by the second walk below); neither catalog pins a version here, and the `finolabs/plugins` ref moves to `v0.4.0` after the tag. |
 
 ### Status report drift (12/12/2026)
 
@@ -308,7 +305,7 @@ Reviewed the first-parent changes from `1d910126` through `42cfb29a` (pull reque
 | `skills/help/references/map.md` | Checked report and usage commands, scan, setup paths and retired names. Fixed the batch work split and negative receipt evidence, and added the completeness triggers. |
 | `skills/help/references/tips.md` | Added the story/spec and release completeness question beside the proportion question. The UI review example describes a product dashboard. |
 | `skills/help/references/troubleshooting.md` | Added a remedy for the doctor row on other installs' instructions. The missing report and usage source rows already describe current behavior. |
-| `skills/setup/references/check.md` | Checked the automatic hooks against the manifests, including the file-tools-only auto gate and removed dashboard refresh. Corrected `heavy_jobs.gate.enabled`, listed the light limits and described the other-install instruction row. Checked the I14 current names and command-only matching against the scanner. |
+| `skills/setup/references/check.md` | Checked the automatic hooks against the manifests, including removal of the dashboard refresh. The current auto gate also reads Bash for branch and worktree starts and skips Monitor. Corrected `heavy_jobs.gate.enabled`, listed the light limits and described the other-install instruction row. Checked the I14 current names and command-only matching against the scanner. |
 | `skills/update/references/upgrades.json` | Checked the conversion, retired names, dashboard purge and deferred receipts. The reserved receipt note states the explicit-`on` rule. It could distinguish absent from explicit `off` when a head has a batch receipt. |
 | `PRIVACY.md` | Checked the opt-in usage and separate purge, retired snapshot and project labels, report reads, batch outputs and baseline storage. Documented combined parallel results and worker batch negative evidence. Corrected the heavy-gate keys. |
 | `docs/how-it-compares.md` | Checked routing, chat progress, verification and away behavior against the skills. Added ready-point and release proof, and corrected the current-queue idle rule for the away stop hook. |
@@ -347,6 +344,17 @@ Reviewed the first-parent changes from `1d910126` through `42cfb29a` (pull reque
 | --- | --- |
 | `delegation-sequence` (light and dark) | Open for the diagram pull request. Show the coordinator following `tidy` cleanup after merge. `ledger.py` checks and removes eligible worktrees, and the coordinator archives eligible sessions and reports what stayed. Update the matching README alt text with the renders. |
 
+### Rule reach, Bash auto gate and shared handoff drift (13/12/2026)
+
+| Surface | Result |
+| --- | --- |
+| `request-to-merge` (both themes) | Open for the diagram pull request. Show the search for the unit's open integration branch and the keep-or-hand-off decision before the first write. |
+| `task-lifecycle` (both themes) | Open for the diagram pull request. Show one keep-or-hand-off decision per task in auto mode and the search for the integration branch before the first write. |
+| `delegation-sequence` (both themes) | Open for the diagram pull request. Show one draft pull request per unit before its tasks, local integration of task branches, and review at readiness. |
+| `skills-architecture` (both themes) | Open for the diagram pull request. Show the shared `repositories.json` registry for afk and handoff, plus the read-only repository survey and selective takeover. |
+| `host-vs-vibecode` (both themes) | Open for the diagram pull request. Show the opt-in Claude Code auto gate receiving file writes and lexical Bash branch/worktree starts. The per-task routing decision remains advisory. |
+| README renders and alt text | Open for the diagram pull request. Replace the light and dark renders for the five diagrams above and update their README alt text alongside them. |
+
 ## Owner decisions
 
 - 08/12/2026: Version 0.4.0: The next release is 0.4.0, not 0.3.8, because breaking removals in `Unreleased` require a MINOR bump under phase-0 SemVer; the release ships complete pillars with nothing half-shipped.
@@ -371,11 +379,24 @@ Reviewed the first-parent changes from `1d910126` through `42cfb29a` (pull reque
 
 - 08/12/2026, answering the open questions: O1, the coordinator takes Anthropic's own published Claude Code best-practices documentation and engineering posts as Pillar B's source; O2, each token ceiling is the baseline plus 10%; O3, no scope freeze date, the release ships when every pillar is complete; O4, Pillar D ships in 0.4.0 and holds the release.
 
+- 12/12/2026: Security support for 0.3.x ends when 0.4.0 ships. Upgrade to 0.4.x.
+- 12/12/2026: Real use replaces the standalone Pillar A and E migration rehearsals.
+
 ## Open questions
 
 None.
 
 ## Known follow-ups
+
+| Item | Release 0.4.0 disposition |
+| --- | --- |
+| Run-name gate | Rule and spec ship. The denying hook is deferred. |
+| Bash auto gate | Ships. The release triage records a live Claude Code 2.1.346 check: a quoted command passed, a multiline start with redirection and a pipe was denied once, and the next start passed. Code Mode remains unverified. |
+| Review scope I2 and I9 | Deferred verification debt and release coverage checks do not ship. The ready-point test receipt and its merge check ship. |
+| Throughput parts C/D and F | The C/D pilots and unwired part F producers do not ship. Lightweight CI and opt-in local merge-tree checks ship. |
+| Shared sandbox on Linux | Deferred until live policy proof. |
+| Reused-session task trigger | No fresh session-start trigger for a task received by message. The per-task routing rule ships. |
+| Machine settings over 256 KiB | Still refused. |
 
 - Item G: trim `delegate/references/heavy-jobs.md`, `review-gate/references/convergence.md` and `ui-review-gate/SKILL.md` toward their earlier budgets, and re-measure drifted scenario baselines ("delegated code review" measures about 510 above its recorded total on main at 09/12/2026, 147 when #512 measured it; "small fix" about 79).
 - `tests/test_token_budget.py`: compare startup handlers by count and matcher, not as a set; require `SCENARIOS` and `CONDITIONAL_CEILINGS` nonempty; return a synthetic account record instead of the real lookup; run the hook child with `-S`.
@@ -389,7 +410,7 @@ None.
 - Review and merge throughput (`docs/specs/review-merge-throughput.md`, #513; on main, not yet on this branch): merge-queue support, extra review lanes and batching, and a new token collector are out of scope for 0.4.0, which ships Lightweight CI and a local merge-tree preflight where configured.
 - Throughput part G writer: the opt-in setup writer for the up-to-date branch requirement and its `CLAUDE.md` rule move to after 0.4.0 (owner decision, 10/12/2026). 0.4.0 ships the read-only doctor and the BEHIND explanation in `merge_check.py` only; the writer stays unmerged on branch `claude/rt-g-branch-policy` (31c13578), and its rule must merge before it. Also open: the part F producers not wired in #542 (A split counts, C/D receipt and budget proof, G strict/BEHIND in `merge_check.py`, E admission wait, review token usage) and part A reviewer eval fixtures.
 - Shared sandbox on Linux stays refused until a recorded Linux run proves the policy.
-- Ledger: stale open records can pile up across projects; the stale preview and close exist (#219, #241), so the follow-up is a reminder in `status` or at session start to run `ledger.py stale`.
+- Ledger: when `delegate` is installed, `/status` runs the read-only `ledger.py stale` preview on every report and keeps an empty preview silent.
 - Ledger size: the open-dispatch nudge reads at most 4 MiB of the ledger and says nothing past it, and the run-name gate has the same 4 MiB limit specified in `CLAUDE.md`; read the ledger's tail or rotate it instead of raising each bound.
 - A reused session that receives a new task by message gets no fresh session-start trigger; 0.4.0 fixes the routing text only.
 - Low findings of the #506 code review, unresolved in the UI review gate files: `visual-evidence.md` allows "an accessible reference", which could read as permission to fetch a URL (suggested: a reference the user supplied), and an OS screenshot of a native app can capture unrelated windows (suggested: capture only the app window); `PRIVACY.md` does not say that captures go to the reviewing provider as model context; the help, `how-it-compares.md` and `check.md` surfaces were not stated as untouched in the PR.

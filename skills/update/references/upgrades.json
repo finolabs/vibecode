@@ -901,7 +901,7 @@
         {
           "id": "0.4.0/deferred-checks-line",
           "kind": "setup",
-          "text": "With deferred-tests unset, a batch receipt counts if present at the head. Otherwise usual checks apply. Explicit on needs a batch or checks.py run receipt.",
+          "text": "Unset: a head batch if present, else usual checks. Explicit on: a batch, an approved checks.py run (local receipts on), or hosted CI when on. Failing or running hosted checks block.",
           "setup": "/setup release"
         },
         {

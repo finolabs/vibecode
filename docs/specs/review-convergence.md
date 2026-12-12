@@ -199,7 +199,7 @@ Each pull request updates `CHANGELOG.md` under `[0.3.5]` and adds a row to `rele
 - **`README.md`.** Remove the stray space in `` ` lane=yes` ``.
 - **`docs/specs/index.md`.** The auto-merge row drops "merge waits for the owner's go".
 - **`test_heavy_run`.** Covers a known nonzero run duration.
-- **Setup help.** The `codex/finos=20` example's threshold text matches 20%.
+- **Setup help.** The `codex/alt=20` example's threshold text matches 20%.
 
 ## Acceptance
 

@@ -2,7 +2,7 @@
 
 What every delegate dispatch shares, whichever agent coordinates; each family's own contract is in its file under `agents/` (index below). Exact paths, wrappers and allow-rules for this machine live in the host config (see `SKILL.md`); recheck flags with each CLI's `--help`, since they change between versions.
 
-By agent judgment, dispatch only families recorded present in host config's `Agents on this machine`, as `SKILL.md` "Route" says. A missing section keeps previous routing behavior and suggests `/setup scan`; recorded presence never grants reachability, model access or permissions.
+By agent judgment, dispatch only families recorded present in the `agents` area of the canonical machine settings (`settings.json` once converted, else `## Agents on this machine` in `host.md`), as `SKILL.md` "Route" says. A missing inventory keeps previous routing behavior and suggests `/setup scan`; recorded presence never grants reachability, model access or permissions.
 
 Only the coordinator's exact install is its own host. A different install of the same family is a dispatch. Run `ledger.py start --agent <family> --install <label> --model <model>` with the picked values and other dispatch fields, then launch it through `delegate_env.py`. See [Route](route.md) for how the picker marks `self`.
 
