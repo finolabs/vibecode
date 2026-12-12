@@ -23,6 +23,8 @@ In phase 0 the removals below are breaking, so this release bumps MINOR, and the
 
 ### Changed
 
+- Decision matrix setup and conversion previews show the old and new candidates for each cell whose routing changes.
+
 - Delegation and verify add advisory rules to record outcomes after reading output in a separate command, stagger session starts and check claims before asking the user to act.
 - UI review flags filled primary buttons repeated on dense cards when they compete with the content.
 
