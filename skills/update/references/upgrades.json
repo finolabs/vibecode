@@ -902,7 +902,7 @@
         {
           "id": "0.4.0/status-report",
           "kind": "info",
-          "text": "/status now reports progress in chat. /status purge removes old dashboard files and usage data."
+          "text": "/status reports progress in chat; /status purge removes old dashboard files and usage data."
         },
         {
           "id": "0.4.0/stricter-dispatch",
