@@ -1,5 +1,5 @@
 ---
-name: trigger-tidy-wrap-up
+name: trigger-handoff-wrap-up
 tags: [trigger]
 runs: 3
 max_turns: 5

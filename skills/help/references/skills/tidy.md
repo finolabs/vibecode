@@ -2,13 +2,16 @@
 
 Typed by the user, or loaded by the agent when the task matches.
 
-**What it does.** Keeps sessions healthy: names and renames sessions, watches context pressure, saves handovers before a compaction or a fresh session and at coordinator milestones or the low-quota warning, and remembers or recalls decisions, lessons and project state in one shared knowledge base. It reports and prepares; it never runs a compaction itself.
+**What it does.** Keeps sessions healthy: names and renames sessions, watches context pressure, saves handovers on its own before compaction or a fresh session and at coordinator milestones or the low-quota warning, and remembers or recalls decisions, lessons and project state in one shared knowledge base. It reports and prepares; it never runs a compaction itself.
 
-**When to use it.** A session's first task starts, right after a compaction, when the task or phase changes, when you ask to wrap up, save progress, hand over or resume later, or when you ask to remember or recall something.
+**When to use it.** A session's first task starts, right after a compaction, when the task or phase changes, when the writer changes, after a delegated merge or a spec or release ends, at the compaction nudge, or when you ask to clean up, remember or recall something. Use `handoff` if you ask to wrap up, save progress or resume later.
 
 **Type:** Claude Code `/finolabs-vibecode:tidy` or `/tidy`; Codex `$tidy`; Antigravity `/tidy`.
 
 ## Tips
+
+- Follow `tidy` "Cleanup" for your repository's delegated worktrees and the idle sessions you started. It reports what was removed, archived or kept. `ledger.py clean-worktrees --dry-run` previews the worktrees, and repeatable `--worktree <path>` adds a linked worktree you created for delegated work.
+- The cleaner accepts remote default or approved release ancestry, or a merged pull request at the exact head with remote base ancestry. It preserves Git-ignored results from `.finolabs/` and `evals/results/` in the main checkout before removal.
 
 - In a delegated run, `tidy` is the coordinator's: `context_snapshot.py probe`, `quota_probe.py read` and `handover_state.py write` refuse there with `coordinator-only; report to the coordinator`.
 - Titles read `<emoji> <project> <scope>: <activity>`, for example `🐛 billing-api: fix webhook retries`. The agent names the session in its first turn whatever the task (a title the app made from the first prompt does not count), at a phase change, after a compaction, and when a spec, story or large pull request it ran is done, so a long coordinator session shows its current work. A session the agent starts for other work gets the same format.
@@ -19,7 +22,7 @@ Typed by the user, or loaded by the agent when the task matches.
 - Choose the two nudge bands for Claude Code and Codex in `/setup compaction` (defaults 85% and 95%). On Claude Code the nudge measures them as percentages of the effective auto-compact threshold for the current model, or, when no threshold is set (`auto` counts as unset), of an assumed 400K, because Claude Code 2.1.334 compacts current 1M models near 367K on `auto` as that change rolls out. At 400K and above, or when the window is known to be 400K or smaller, it measures them against the context window; with a valid `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`, of that share of it. To change when the reminders appear, choose new bands in `/setup compaction`.
 - `/autocompact <tokens>` saves the threshold for the current model, and since 0.3.3 the reminder follows the session's model too.
 - Before the agent archives a session in the Claude Code desktop app, it turns that session's Remote Control off first, as a precaution: whether a switch left on reconnects after an unarchive has not been verified.
-- A desktop session a coordinator started for a task that ends in a pull request turns on its own pull request monitor's auto-archive, so it archives itself when the pull request merges or closes; the coordinator archives a linked session that is idle and whose pull request merged. Sessions are archived, never deleted.
+- The coordinator archives idle sessions it started in this repository after their pull request merges or their one-shot work is accepted. Sessions are archived, never deleted.
 - A wholly new task starts in a fresh, correctly named session with a short handover.
 - Notes, briefs and logs go in `.finolabs/` at the main checkout's root, kept out of git; temporary folders are wiped on restart.
 - Configuration is local by default. Plugin and agent settings go in the data root or untracked local files. Use a tracked file only when you name it.

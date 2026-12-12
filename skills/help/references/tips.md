@@ -9,7 +9,7 @@ Read the shared rules in [map.md](map.md#rules). Give the tips that fit the ques
 - **Convert machine settings once.** `/setup` offers to move the settings that scripts read from `host.md` into `settings.json` in the data folder, after a preview and with backups; update the plugin on every host first. Afterwards change them through `/setup`, and keep only prose in `host.md`.
 - **See how reviews and heavy jobs are going.** Opt in with `/setup metrics`, then open the plugin's `status` for merge outcomes, before/after wait and round coverage, dispatch effort, quota spent and heavy-job waits.
 - **Type the full name when a host command shares it.** On Claude Code, `/finolabs-vibecode:help` and `/finolabs-vibecode:status` reach this plugin; on Codex type `$` instead of `/`.
-- **Keep the main checkout on the default branch.** Every branch gets its own worktree; after a merge, `worktree_sweep.py list` shows which ones can go (`commit-messages`), and `delegate` removes its finished runs' worktrees on its own once merged.
+- **Keep the main checkout on the default branch.** Every branch gets its own worktree. After a merge, `worktree_sweep.py list` shows which ones can go (`commit-messages`). For delegated work, `tidy` cleans up its repository's worktrees and archives the coordinator's eligible sessions.
 - **Shape before you build.** Say "let's brainstorm" or "let's discuss" and `shape` interviews you; nothing is acted on until you confirm.
 - **Ask for proof, not a summary.** "Did the tests pass?" makes the agent run `verify` and report what ran, what skipped and what was filtered out.
 - **Ask for the test level.** When an agent proposes many tests, paid evals or a trial by you, ask "what level is this, and what does it answer that we do not know yet?" `verify` makes it take the lowest level that fits.
@@ -18,7 +18,7 @@ Read the shared rules in [map.md](map.md#rules). Give the tips that fit the ques
 - **Let Claude Code stop unqueued heavy jobs.** `/setup delegation` can turn on the heavy-job gate: a command like `docker compose up` must then run through `heavy_run.py`, one heavy job at a time on the machine.
 - **See the grid before you change routing.** `/setup delegation` shows the decision matrix as a grid and writes nothing until you say yes to that exact preview; `/setup doctor` says which source routes and which rows have fewer than two candidates.
 - **Save before quota runs out.** Save a repository handover after each accepted run, merge or settled decision and at the ledger's low-quota warning.
-- **Wrap up instead of losing context.** Ask to save progress or hand over; `tidy` writes the handover and the next session continues from it.
+- **Wrap up instead of losing context.** Ask `handoff` to save progress or hand over. It saves the handover through `tidy` so the next session can continue.
 - **One pull request per spec.** The agent opens a draft pull request before the first task and reviews it once, when every task has landed; ask follow-ups to join the open pull request instead of a new one.
 - **Let a stalled review stop.** When a review kind's blocking count stops falling, routing stops for you with a checkpoint and the merge check prints `stop due`; continue with `--owner-scope` and `--checkpoint`, or change the plan.
 - **Merge the base without a new review.** When the pull request is behind, merge the base branch and change nothing else in that commit: the posted reviews still count once the hosted checks pass, unless both sides changed the same code or instruction file.

@@ -2,7 +2,7 @@
 
 Typed by the user, or loaded by `delegate` or on session wrap-up.
 
-**What it does.** Writes a self-contained brief for an agent that starts with zero context. In Dispatch mode it sends one task to another agent now, under a hard time budget; in Resume mode it saves a handover through `tidy` so a later session or another agent continues, and launches nothing. In Take over mode, a replacement host finds the repository's latest handover, checks it against git, pull requests and the ledger, and records itself as coordinator after the user hands over.
+**What it does.** Writes a self-contained brief for an agent that starts with zero context. In Dispatch mode it sends one task to another agent now, under a hard time budget; in Resume mode it follows `tidy` "Handover content" to save progress and "Remember or recall" to write back new decisions and lessons. A later session or another agent can continue from the handover. In Take over mode, a replacement host finds the repository's latest handover, checks it against git, pull requests and the ledger, and records itself as coordinator after the user hands over.
 
 **When to use it.** Handing one task or half-finished work to an agent, restarting a timed-out or stalled run with a fresh brief, sending review findings back for a fix, wrapping up to resume later, or continuing when the current host runs out of quota.
 

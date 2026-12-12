@@ -43,9 +43,10 @@ SETTINGS_FILE = 'settings.json'
 SETTINGS_LIMIT = 16384
 SETTINGS_APPROVED = 'state/settings-approved'
 RELEASE_FLOW_KEYS = ('release-branch', 'dev-build')
+RELEASE_BASE = 'release-base'
 # The retired 'label' key is still valid in approved files written before 0.4.0.
 SETTING_KEYS = ('ledger', 'tasks', 'parallel', 'parallel-caps', 'label', 'autopilot', 'auto-merge',
-                'decision-matrix', 'deferred-tests', 'hosted-ci', *RELEASE_FLOW_KEYS)
+                'decision-matrix', 'deferred-tests', 'hosted-ci', RELEASE_BASE, *RELEASE_FLOW_KEYS)
 # The release keys of docs/specs/review-scope.md I8, `on` or `off`, with the value an absent key means in an approved
 # file (or with no file at all); an unreadable or unapproved file means `off` for both.
 RELEASE_DEFAULTS = {'deferred-tests': 'on', 'hosted-ci': 'off'}
@@ -449,6 +450,13 @@ def valid_setting(key, value):
         return value in ('on', 'off')  # docs/specs/auto-merge.md
     if key in RELEASE_DEFAULTS or key in RELEASE_FLOW_KEYS:
         return value in ('on', 'off')
+    if key == RELEASE_BASE:
+        prefix = 'refs/remotes/origin/'
+        branch = value.removeprefix(prefix)
+        return (value.startswith(prefix) and bool(re.fullmatch(r'[A-Za-z0-9_./-]{1,200}', branch))
+                and '..' not in branch and not branch.endswith('.')
+                and all(part and not part.startswith('.') and not part.endswith('.lock')
+                        for part in branch.split('/')))
     if key in ('ledger', 'label'):
         return bool(LABEL.fullmatch(value) and value.strip())
     if key == 'tasks':
