@@ -1190,12 +1190,13 @@ def batch_launch(module):
     return [sys.executable, '-m', 'unittest', module]
 
 
-def batch_recheck(config, deadline=None):
+def batch_recheck(config, deadline=None, *, unit_test=False):
     """(reason, kind) to wait before the next module of a batch, else (None, None).
 
     A cheap reading only: the one-minute load and, where the memory gates exist, the kernel's pressure level (a
-    warning blocks only below the memory minimum, as at admission). No swap-out window. With a `deadline` (monotonic),
-    no probe starts at or after it and each probe's timeout ends at it."""
+    warning blocks only below the memory minimum, as at admission). A plain unit test can use the free-memory
+    estimate if pressure is unreadable. No swap-out window. With a `deadline` (monotonic), no probe starts at or
+    after it and each probe's timeout ends at it."""
     global PROBE_DEADLINE
     load = read_load()
     if load is None:
@@ -1209,22 +1210,24 @@ def batch_recheck(config, deadline=None):
         if probe_late():
             return 'the wait cap ended before the memory pressure reading', 'memory'
         level = read_pressure()
-        if level is None:
+        if level is None and not unit_test:
             return 'memory pressure is unreadable', 'memory'
         if level == 'critical':
             return 'memory pressure is critical', 'memory'
-        if level == 'warning':
+        if level is None or level == 'warning':
             if probe_late():
                 return 'the wait cap ended before the free memory reading', 'memory'
             free = read_free_gb()
             if free is None or free < config['memory_gb']:
+                if level is None:
+                    return 'memory pressure is unreadable', 'memory'
                 return 'memory pressure is warning', 'memory'
         return None, None
     finally:
         PROBE_DEADLINE = None
 
 
-def batch_wait(config, wait, poll, stopped, end, out):
+def batch_wait(config, wait, poll, stopped, end, out, *, unit_test=False):
     """None once the recheck passes; else the reason to stop: the last reading when the wait cap ends, or the stop
     that `stopped()` names (a signal or the batch's own end). The wait never runs past `end` (a monotonic time or
     None); the lock stays held throughout, and progress goes through `out` once a minute."""
@@ -1239,7 +1242,7 @@ def batch_wait(config, wait, poll, stopped, end, out):
             return why
         if time.monotonic() >= deadline:  # never start a reading past the cap
             return 'the wait cap ended before the next module: %s' % reason
-        reason, kind = batch_recheck(config, deadline)
+        reason, kind = batch_recheck(config, deadline, unit_test=unit_test)
         now = time.monotonic()
         if reason is None:
             # A healthy reading counts only when it came back within the cap.
@@ -1659,7 +1662,8 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
             if index:
                 # A pause stops the wait too, so a batch never keeps admission through an unhealthy wait (final round B2).
                 stop_reason = batch_wait(config, wait, args.poll,
-                                         lambda: stopped() or ('a pause is active' if pause_active() else None), end, out)
+                                         lambda: stopped() or ('a pause is active' if pause_active() else None), end, out,
+                                         unit_test=unit_test)
                 if stop_reason:
                     break
                 if pause_active():
