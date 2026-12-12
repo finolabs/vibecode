@@ -159,7 +159,18 @@ BASE = "d" * 40
 FAKE_GH = """#!/usr/bin/env python3
 import json, os, sys
 args = sys.argv[1:]
-if args[0] == 'pr':
+if args[:2] == ['pr', 'list']:
+    listed = json.loads(os.environ['FAKE_OPEN_PRS'])
+    if listed is None:
+        sys.exit(1)
+    author = args[args.index('--author') + 1]
+    base = args[args.index('--base') + 1]
+    assert args[args.index('--state') + 1] == 'open'
+    assert '--draft=false' in args
+    limit = int(args[args.index('--limit') + 1])
+    print(json.dumps([item for item in listed if item['author']['login'] == author
+                      and item['baseRefName'] == base and item['state'] == 'OPEN' and not item['isDraft']][:limit]))
+elif args[:2] == ['pr', 'view']:
     data = json.loads(@PR@)
     data['baseRefOid'] = os.environ.get('FAKE_BASE', 'd' * 40)
     print(json.dumps(data))
@@ -205,7 +216,8 @@ def contents_file(content):
             "content": base64.encodebytes(raw).decode("ascii")}
 
 
-def run_cli(data, *extra, files="CHANGELOG.md", base_files=None, base=None, head_files=None, cwd=None, modes=""):
+def run_cli(data, *extra, files="CHANGELOG.md", base_files=None, base=None, head_files=None, cwd=None, modes="",
+            open_prs=None):
     """Serve base/head contents through fake gh; run without creating any git repository.
 
     Strings/bytes become file responses, dictionaries model API responses or errors,
@@ -226,7 +238,7 @@ def run_cli(data, *extra, files="CHANGELOG.md", base_files=None, base=None, head
         fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
         env = {"PATH": f"{bin_dir}{os.pathsep}{os.defpath}", "FAKE_FILES": files,
                "FAKE_BASE": BASE if base is None else base, "GIT_CEILING_DIRECTORIES": tmp,
-               "FAKE_MODES": modes}
+               "FAKE_MODES": modes, "FAKE_OPEN_PRS": json.dumps(open_prs)}
         return subprocess.run([sys.executable, "-I", str(SCRIPT), "7", "--repo", "acme/demo", *extra],
                               capture_output=True, text=True, env=env, cwd=cwd or tmp)
 

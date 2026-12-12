@@ -99,11 +99,11 @@ class SessionStartTest(SyntheticStateTest):
             self.assertIn(b'apply the delegate skill\'s "Keep or hand off"', out)
             self.assertIn(b"another agent family", out)
         out, _ = self.run_hook(raw, delegation="manual")
-        self.assertNotIn(b"Keep or hand off", out)
+        self.assertNotIn(hook.COMPACT_DELEGATION.encode(), out)
         for source in ("startup", "resume", "clear"):
             startup = json.dumps({"source": source, "session_id": "synthetic"}).encode()
             out, _ = self.run_hook(startup, delegation="auto")
-            self.assertNotIn(b"Keep or hand off", out)
+            self.assertNotIn(hook.COMPACT_DELEGATION.encode(), out)
 
     def test_compact_reminds_to_check_the_title_in_every_mode_and_startup_never_does(self):
         raw = json.dumps({"source": "compact", "session_id": "synthetic"}).encode()
@@ -349,7 +349,7 @@ class SessionStartTest(SyntheticStateTest):
                 (None, 'precompact.py', [], 5, False),
             ],
             "PreToolUse": [
-                ('Write|Edit|MultiEdit|NotebookEdit', 'auto_gate_hook.py', [], 5, False),
+                ('Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor', 'auto_gate_hook.py', [], 5, False),
                 ('AskUserQuestion', 'away_gate_hook.py', [], 5, False),
             ],
             "StopFailure": [

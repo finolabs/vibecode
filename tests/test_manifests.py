@@ -67,7 +67,7 @@ class ManifestTest(unittest.TestCase):
             ("Stop", None, "afk_stop_hook.py", (), 5, None),
             ("PermissionRequest", None, "afk_permit_hook.py", (), 5, None),
             ("PreCompact", None, "precompact.py", (), 5, None),
-            ("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit", "auto_gate_hook.py", (), 5, None),
+            ("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor", "auto_gate_hook.py", (), 5, None),
             ("PreToolUse", "AskUserQuestion", "away_gate_hook.py", (), 5, None),
             ("StopFailure", None, "quota_limit_hook.py", (), 5, None),
         ])

@@ -801,9 +801,9 @@
           "text": "record.py keep checks the route and needs --level <1-5>, like route_pick.py. Update callers to avoid exit 2."
         },
         {
-          "id": "0.4.0/auto-gate-files-only",
+          "id": "0.4.0/auto-gate-bash",
           "kind": "info",
-          "text": "The opt-in auto gate reads canonical Delegation mode and denies the first file write per repository. The Bash matcher ships later."
+          "text": "On Claude Code, the opt-in auto gate can now nudge on the first file edit or Bash branch/worktree start per repository in eight hours."
         },
         {
           "id": "0.4.0/claude-dispatch-rules",
@@ -830,7 +830,7 @@
         {
           "id": "0.4.0/removed-aliases",
           "kind": "rename",
-          "text": "The older names were removed with no alias: type help instead of ask, afk instead of brb, and tidy instead of session-hygiene. /setup doctor lists instruction files that still name them."
+          "text": "Use help, afk and tidy for ask, brb and session-hygiene (no aliases). /setup doctor finds old names. Refresh the Agent skills block with project /setup."
         },
         {
           "id": "0.4.0/settings-file",

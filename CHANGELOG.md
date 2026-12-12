@@ -26,6 +26,11 @@ In phase 0 the removals below are breaking, so this release bumps MINOR, and the
 
 ### Changed
 
+- Before writing or creating a branch or worktree, every coordinator in Delegation mode `auto` decides whether to keep or hand off each implementation task, including a single task. Chat decisions and preferences can travel in the brief.
+- The router checks for the unit’s open integration branch before anyone branches or opens a pull request. A unit without one gets one draft pull request. The merge check reminds authors with other open, non-draft pull requests on the same base of the rule without affecting its verdict.
+- To refresh an existing instruction block, run project-scope `/setup` and approve the Agent skills preview.
+- The opt-in Claude Code auto gate can now nudge on the first Bash branch or worktree start, sharing the file tools’ eight-hour repository window. It recognizes top-level links across lines, pipes, redirections and repeated `git -C` options. Monitor goes through without a decision.
+- Accepted review finishes without `--actual-model` warn that a marker naming a model will fail the merge check. The review can still be recorded.
 - `handoff` handles requests to wrap up, save or resume later. It uses `tidy` to save the handover and write back new decisions and lessons. `tidy` continues to save handovers proactively at milestones and under context or quota pressure.
 
 - `tidy` owns delegated cleanup. The cleaner accepts a recorded release base or a forge-proved merge with remote base ancestry, includes detached review and explicitly named worktrees, and previews removals with `--dry-run`. It preserves ignored results locally before removing worktrees.
@@ -152,6 +157,7 @@ In phase 0 the removals below are breaking, so this release bumps MINOR, and the
 - Matrix conversion explains when a row adds another install of the same family and model.
 - Decision matrix conversion keeps identical installs of a plan or review holder's family as ordered fallback candidates. When a review's legacy order cannot be represented, conversion names the installs and explains how to reorder their assignment lines.
 - Batches of plain unittest modules now continue between modules in the shared sandbox when kernel memory pressure is unreadable and the available-memory estimate meets the unit-test minimum.
+- Light test batches yield their slots and shared lock between modules when a heavy job is waiting. The first worker queues again within its remaining admission wait budget and batch time limit. Extra workers hand back unfinished modules, and any modules the batch cannot start are reported `NOT RUN`.
 - The merge check reports tied newest batch receipts as a block even when hosted checks pass and `deferred-tests` is unset.
 - `/setup doctor` no longer calls a converted `settings.json` incomplete, with advice to roll back, when it only lacks the retired agent snapshot and the list of declined features.
 - The quota probe reads the usage replies of Claude Code 2.1.346 and Antigravity CLI 1.5.29 again. Claude now prints `day N of 7` before a weekly reset, and both leave out the reset time of a 5-hour window nothing was spent in; the whole reading failed on either change. Such an unused window is skipped and the weekly one is kept.

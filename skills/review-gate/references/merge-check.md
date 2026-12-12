@@ -50,6 +50,7 @@ When `review_route.py` finds no independent reviewer with quota for a kind, ask 
 
 ## Notes that never block
 
+- **One pull request per unit.** When the same author has another open, non-draft pull request on the same base, the check prints one reminder to use one pull request per unit. A failed lookup stays silent.
 - **Merge order.** Before `AUTO-MERGE OK`, one `note  merge order: ...` line names each other open pull request into the same base branch (at most 20 read) holding a counted approval, not under an owner exception, that this merge may cost its carry, because both change the same code or instruction file. The note is advisory: that approval's own carry evidence (ledger ties, the carry walk) is not read. Merging the other one first keeps its approval when it carries. A list that cannot be read prints one note instead.
 - **Diagrams.** Every deciding mode and `--kinds` print a note when the pull request changes `docs/diagrams/` and is not the release's diagram pull request (whose files are all under `docs/diagrams/`, `assets/*.png`, `README.md` or `docs/specs/release-*.md`): record the drift in the release record instead.
 

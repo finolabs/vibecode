@@ -4,7 +4,7 @@ The spec's starting session coordinates spec and plan. Use `delegate` for agents
 
 ## When to coordinate
 
-Coordinate a feature that has three or more user stories, or ten or more tasks in total. A smaller one runs in a single session, to save context and quota.
+Coordinate a feature across sessions at three or more user stories or ten or more tasks. One session coordinates smaller features and still applies "Keep or hand off" to each implementation task under `auto` (advisory, agent judgment).
 
 ## Runners first, a session per unit
 

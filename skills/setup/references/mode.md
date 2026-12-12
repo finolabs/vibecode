@@ -2,10 +2,10 @@
 
 Script: preview, atomic sections, no symlinks/network/model. Questions: `interview.md` (advisory). Offer neutral Yes and No choices with none preselected or marked recommended; a default, a timeout or an auto-selected option never counts as the yes.
 
-1. Run `python3 -I <this skill folder>/scripts/mode.py show`; show values, sources and overrides. `FNL_DELEGATION_MODE`/`FNL_ROUTING` win over host config, then suggest/on. Invalid values use defaults. Only canonical `## Auto gate` on enables the gate. `FNL_AUTO_GATE=off|0|false|no` disables.
+1. Run `python3 -I <this skill folder>/scripts/mode.py show`; report values and sources. `FNL_DELEGATION_MODE`/`FNL_ROUTING` override host config. Unset or invalid values default to suggest/on. Only canonical Auto gate on enables the hook. `FNL_AUTO_GATE=off|0|false|no` disables.
 2. Ask the preferences question in every mode: "When should other AI helpers join, and should the coding guide start with each session?"
-Description: Choose requested-only (manual), ask-first (suggest) or independent tested handoffs (auto); coding guide on/off. Saving asks first. Helpers use their providers.
-Default suggest/on; offer manual/suggest; ask auto separately: "Let the lead AI hand independent tasks to other AI helpers without asking each time?"
+Description: Choose requested-only (manual), ask-first (suggest) or a per-task decision (auto); coding guide on/off. Saving asks first.
+Default suggest/on; offer manual/suggest; ask auto separately: "Let the lead AI keep or hand off each task to other AI helpers without asking each time?"
 Yes: Save auto in the previewed mode target; helpers get tasks via providers.
 No: Keep the mode; ask later.
 Undo: /setup mode manual or suggest.
@@ -16,10 +16,10 @@ Yes: Write the shown machine preferences; nothing sent now; helpers use provider
 No: Keep the sections; answer later.
 Undo: /setup mode.
 Choices: "Yes, save preferences" / "No, keep preferences".
-3. Only for effective auto, preview `set --auto-gate on|off`. Claude Code hook may deny first repository write absent decision/prior denial in eight hours; Bash not yet; grants no security/approval. Ask: "Require a handoff decision before the first file edit in a repository?"
-Yes: Save the canonical Auto gate setting; Claude may refuse that edit; elsewhere advisory. Nothing sent.
+3. In effective auto, preview `set --auto-gate on|off`. Ask: "Require a handoff decision before the first file edit or Bash branch/worktree start in a repository? Bash commands are read in memory to detect those starts."
+Yes: Save the canonical setting. Claude Code may deny that call once in eight hours. It stores or sends no command text. Elsewhere advisory.
 No: Keep that setting; ask later.
 Undo: /setup mode auto-gate off.
 Choices: "Yes, require a decision" / "No, keep the setting".
 Routing off removes the session-start reminder; stronger/named instructions remain.
-4. After yes repeat with `--yes --token <full token>` for a canonical write, or `--yes` for a separate mode override, then `show`; exit 0 alone proves nothing. Routing and Auto gate use canonical settings: data-root `settings.json` after conversion, else `host.md`. A separate `ORCHESTRATION_HOST_CONFIG` is the mode-only target. Confirm split targets separately. Report refusals, pending and overrides without bypass. Change only requested sections.
+4. After yes, repeat with `--yes --token <full token>` for canonical writes or `--yes` for a separate mode override. Verify with `show`. Routing and Auto gate use canonical data-root `settings.json` after conversion, else `host.md`. Confirm a separate `ORCHESTRATION_HOST_CONFIG` target for mode on its own. Change only requested sections and report refusals, pending items and overrides.
