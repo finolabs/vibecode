@@ -900,6 +900,11 @@
           "setup": "/setup release"
         },
         {
+          "id": "0.4.0/status-report",
+          "kind": "info",
+          "text": "/status now reports repository progress in chat without metrics consent. Delete old dashboard files by hand, or use /status purge to remove them and the saved usage data."
+        },
+        {
           "id": "0.4.0/stricter-dispatch",
           "kind": "info",
           "text": "Update scripts and kept briefs: ledger.py start needs --level and the routed install; finish reviews with --actual-model <id>; briefs need the worker and foreground rules."

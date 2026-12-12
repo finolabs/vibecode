@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parent.parent
 HELP = ROOT / "skills/help"
 PAGES = HELP / "references/skills"
 # Typed by the user only: their pages say so.
-USER_ONLY = {"help", "setup", "status", "afk", "update"}
+USER_ONLY = {"help", "setup", "afk", "update"}
 
 
 def skill_names():
