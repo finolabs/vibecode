@@ -6,6 +6,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [0.4.0] - 2026-12-12
 
+- Token-budget checks verify startup handler counts and matchers and measure hooks with a synthetic account.
 - Brief lint rejects unfilled bracket placeholders and ignores fenced examples of batch fields.
 
 In phase 0 the removals below are breaking, so this release bumps MINOR, and the 0.3.8 work ships with it ([spec](docs/specs/advisor-goal-and-verify.md), owner decisions 05/12/2026).
