@@ -5,6 +5,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 ## [Unreleased]
 
 - The opt-in Claude Code auto gate can now nudge on the first Bash branch or worktree start, sharing the file tools’ eight-hour repository window. It recognizes top-level links across lines, pipes, redirections and repeated `git -C` options. Monitor goes through without a decision.
+- Accepted review finishes without `--actual-model` warn that a marker naming a model will fail the merge check. The review can still be recorded.
 
 ## [0.4.0] - 2026-12-12
 

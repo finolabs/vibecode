@@ -816,6 +816,9 @@ def finish_locked(args, status, thread=None):
         **({"quota_finish": snapshot} if snapshot is not None else {}),
         **evidence,
     })
+    if args.actual_model is None and (args.review_url is not None or (kind == "review" and args.outcome == "accepted")):
+        print("ledger: warning: review accepted without --actual-model; merge_check.py will refuse "
+              "a review marker that names a model", file=sys.stderr)
 
 
 def finish_evidence(start, actual):
