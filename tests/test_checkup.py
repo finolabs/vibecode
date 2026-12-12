@@ -190,6 +190,69 @@ class CheckupTest(unittest.TestCase):
         self.assertEqual(checkup.read_json(manifest), ("unverified", {}))
         self.assertIsNone(checkup.folder_install(self.home / ".claude/plugins", ["example"]))
 
+    def test_shared_plugin_folder_is_read_only_if_its_target_is_safe(self):
+        shared = self.base / "shared-build"
+        self.write(shared / ".codex-plugin/plugin.json", json.dumps({
+            "name": "finolabs-vibecode", "version": "1.0.0"}))
+        link = self.home / ".codex/plugins/cache/example/finolabs-vibecode"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(shared)
+        self.assertIn("version 1.0.0", self.plugin_row("codex")["reason"])
+        for mode in (0o775, 0o757):
+            shared.chmod(mode)
+            self.assertIn("plugin folder link refused", self.plugin_row("codex")["reason"])
+        link.unlink()
+        link.symlink_to(self.base / "missing")
+        self.assertIn("plugin folder link refused", self.plugin_row("codex")["reason"])
+
+    def test_doctor_compares_each_recorded_plugin_version(self):
+        self.install_claude()
+        current = json.loads((ROOT / ".claude-plugin/plugin.json").read_text())["version"]
+        for folder, manifest, value in (
+            (".codex", ".codex-plugin", current),
+            ("alternate", ".codex-plugin", "0.1.0"),
+            (".gemini/config", ".antigravity-plugin", None),
+        ):
+            self.write(self.home / folder / "plugins/finolabs-vibecode" / manifest / "plugin.json",
+                       json.dumps({"name": "finolabs-vibecode", "version": value}))
+        self.write(self.home / ".finolabs/vibecode/host.md",
+                   "## Quota probe\n- Quota probe: on\n- Date: 2026-11-01\n- Agents: codex\n"
+                   f"- Codex home: default: {self.home / '.codex'}\n"
+                   f"- Codex home: extra: {self.home / 'alternate'}\n")
+        row = self.setup_item("install versions")
+        for expected in (".claude: 1.0.0 (ahead)", f".codex: {current} (same)",
+                         "extra: 0.1.0 (behind)", ".gemini: unknown (unknown)",
+                         "2 installs differ; run /update in each"):
+            self.assertIn(expected, row["reason"])
+
+    def test_doctor_reports_a_stale_heavy_gate_for_each_claude_install(self):
+        import heavy_gate_setup as gate
+        install = self.install_claude()
+        scripts = install / "scripts"
+        launcher = self.write(scripts / "launch_hook.sh", "")
+        hook = self.write(scripts / gate.HOOK, "")
+        other = install.with_name("0.9.0") / "scripts"
+        self.write(other / launcher.name, "")
+        old_hook = self.write(other / hook.name, "")
+        settings = self.home / ".claude/settings.json"
+
+        def use(path):
+            self.write(settings, json.dumps({"hooks": {"PreToolUse": [gate.group(gate.handler(path))]}}))
+
+        use(hook)
+        self.assertFalse(any(row["check"] == "heavy-job gate" for row in self.data()["setup"]))
+        use(old_hook)
+        self.assertIn("different plugin copy", self.setup_item("heavy-job gate")["reason"])
+        same = self.base / "other" / "1.0.0" / "scripts"
+        self.write(same / launcher.name, "")
+        use(self.write(same / hook.name, ""))
+        self.assertFalse(any(row["check"] == "heavy-job gate" for row in self.data()["setup"]))
+        use(hook)
+        launcher.unlink()
+        row = self.setup_item("heavy-job gate")
+        self.assertIn("file missing", row["reason"])
+        self.assertIn("heavy_gate_setup.py preview --on", row["reason"])
+
     def test_claude_config_dir_selects_the_home_the_session_uses(self):
         other = self.home / ".claude-elsewhere"
         root = other / "plugins/cache/example/finolabs-vibecode/3.0.0"
@@ -577,10 +640,27 @@ class CheckupTest(unittest.TestCase):
         self.assertEqual(self.setup_item("retired skill pointers")["status"], "ok")
 
 
+    def test_retired_skill_mentions_only_flag_instruction_lines(self):
+        old = "fnl-" + "knowledge"
+        alias = "restore-point"
+        self.write(self.repo / "AGENTS.md", f"- 2026-11-02: /{old} was replaced by /help.\n"
+                   f"`{alias}` was replaced by /help.\n"
+                   f"- 2026-11-03: We used ${old} for review.\n"
+                   f"A guide might use `{alias}` in an example.\n")
+        data = self.data()
+        self.assertFalse(any(r["check"] == "old skill names" for r in data["setup"]))
+        self.assertEqual(next(r for r in data["setup"] if r["check"] == "retired skill pointers")["status"], "ok")
+        self.assertFalse([row for row in self.instruction_rows("I14") if row["status"] == "warn"])
+
+        self.write(self.repo / "AGENTS.md", f"/{old}\nRun `{alias}`.\nInvoke ${old} next.\n")
+        self.assertIn(old, self.setup_item("retired skill pointers")["reason"])
+        self.assertIn(alias, self.setup_item("old skill names")["reason"])
+        self.assertEqual({row["line"] for row in self.instruction_rows("I14")}, {1, 2, 3})
+
     def test_old_fnl_skill_names_are_listed_with_their_new_names(self):
         # The fnl- names were removed in 0.3.2, so a file that names one points at nothing.
         self.write(self.repo / "AGENTS.md", "Use fnl-coding-router, then fnl-ask.\nfnl-review markers stay.\n")
-        self.write(self.home / ".claude/CLAUDE.md", "Help: fnl-ask.\n")
+        self.write(self.home / ".claude/CLAUDE.md", "Use fnl-ask for help.\n")
         row = self.setup_item("old skill names")
         self.assertEqual(row["status"], "missing")
         for pair in ("fnl-coding-router -> coding-router", "fnl-ask -> help"):
@@ -805,6 +885,33 @@ class CheckupTest(unittest.TestCase):
             self.assertEqual(checkup.quota_config(), ("config: codex ok", False))
         self.write(config, "## Quota probe\n- Quota probe: off\n")
         self.assertIsNone(checkup.quota_config())
+
+    def test_doctor_names_the_setup_command_for_a_version_bound_desktop_node(self):
+        import sandbox_policy
+        import settings
+        node = str(self.base / "Cellar/node/1.2.3/bin/node")
+        sandbox = {"srt": Path("/synthetic/bin/srt"), "version": "1.0.0",
+                   "desktop": [node, "/synthetic/bin/runner"]}
+        with mock.patch.object(settings, "load"), mock.patch.object(settings, "sandbox", return_value=sandbox), \
+                mock.patch.object(sandbox_policy, "every_writable", return_value=[]), \
+                mock.patch.object(sandbox_policy, "check_srt"), \
+                mock.patch.object(sandbox_policy, "check_desktop", side_effect=ValueError), \
+                mock.patch.object(sandbox_policy, "PLATFORMS", {sys.platform}):
+            _, rows = checkup.sandbox_evidence()
+        self.assertIn("Antigravity desktop Node tied to one package version", rows[0]["reason"])
+        self.assertIn("/setup delegation", rows[0]["reason"])
+
+    def test_doctor_names_the_setup_command_for_a_version_bound_program(self):
+        import quota_probe
+        target = str(self.base / "Cellar/example/1.2.3/bin/codex")
+        self.write(self.home / ".finolabs/vibecode/host.md",
+                   "## Quota probe\n- Quota probe: on\n- Date: 2026-11-01\n- Agents: codex\n"
+                   f"- Executable codex: {target}\n- Resolved codex: {target}\n"
+                   f"- Resolved digest codex: {hashlib.sha256(target.encode()).hexdigest()}\n")
+        with mock.patch.object(quota_probe, "checked_executable", return_value=[target]):
+            reason, _ = checkup.quota_config()
+        self.assertIn("tied to one package version", reason)
+        self.assertIn("/setup quota", reason)
 
     def test_quota_config_names_a_changed_program_without_running_it(self):
         import hashlib as h

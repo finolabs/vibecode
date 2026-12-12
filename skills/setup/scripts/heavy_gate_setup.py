@@ -42,6 +42,8 @@ def hook_command():
     if any(placeholder in str(root) for placeholder in
            ('${CLAUDE_PROJECT_DIR}', '${CLAUDE_PLUGIN_ROOT}', '${CLAUDE_PLUGIN_DATA}')):
         raise Refusal('install path contains a host path placeholder')
+    install_advice = ('use the installed copy under the Claude config folder’s plugins/cache; '
+                      'install from the plugin marketplace, then run /setup delegation there')
     try:
         with dr.relocated_folder(root / 'scripts') as folder:
             for name in ('launch_hook.sh', HOOK):
@@ -51,11 +53,11 @@ def hook_command():
                 if name == 'launch_hook.sh' and not info.st_mode & stat.S_IXUSR:
                     raise Refusal('the hook launcher must be executable')
     except FileNotFoundError:
-        raise Refusal('install the whole finolabs-vibecode plugin') from None
+        raise Refusal(install_advice) from None
     except ValueError as error:
         if isinstance(error, Refusal):
             raise
-        raise Refusal('plugin folder is unsafe or inside a git work tree; use the installed copy of the plugin') from None
+        raise Refusal(install_advice) from None
     return handler(root / 'scripts' / HOOK)
 
 
