@@ -120,6 +120,16 @@ class WorktreeCleanTest(unittest.TestCase):
         self.assertIn("ledger: worktree cleanup: 1 removed", out.stderr)
         self.assertEqual(out.stdout, "")
 
+    def test_clean_worktrees_keeps_a_locked_finished_merged_worktree(self):
+        path = self.worktree("feat-locked")
+        self.dispatch(path)
+        self.git(self.main, "worktree", "lock", str(path))
+
+        self.ledger_run("clean-worktrees")
+
+        self.assertTrue(path.exists())
+        self.assertIn("feat-locked", self.branches())
+
     def test_unmerged_dirty_open_and_foreign_worktrees_stay(self):
         unmerged = self.worktree("feat-c", merge=False)
         self.dispatch(unmerged)

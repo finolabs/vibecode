@@ -2,7 +2,8 @@
 set -e
 # Run only in an empty directory, as `claude plugin eval --scaffold` does.
 [ -z "$(ls -A .)" ] || { echo "scaffold.sh: run it in an empty directory" >&2; exit 1; }
-git init -q .
+git init -q --template= .
+git config --local core.hooksPath /dev/null
 mkdir -p .specify/memory specs/007-order-currency .claude/skills/speckit-tasks .claude/skills/speckit-implement src web tests
 printf '# Constitution\n\nTests first for behavior changes. Every pull request gets a code review and a security review.\n' > .specify/memory/constitution.md
 for s in tasks implement; do printf -- '---\nname: speckit-%s\ndescription: Spec Kit %s step.\n---\n\nRun the Spec Kit %s step.\n' $s $s $s > .claude/skills/speckit-$s/SKILL.md; done
