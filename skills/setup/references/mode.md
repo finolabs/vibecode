@@ -1,10 +1,10 @@
 # Delegation mode and Routing (`/setup mode`)
 
-Script: preview, atomic sections, no symlinks/network/model. Questions: `interview.md` (advisory). Offer neutral Yes and No choices with none preselected or marked recommended; a default, a timeout or an auto-selected option never counts as the yes.
+Script: preview, atomic sections, no symlinks/network/model. Questions: `interview.md` (advisory). Offer neutral Yes and No, neither preselected nor recommended. Defaults, timeouts and auto-selection never count.
 
-1. Run `python3 -I <this skill folder>/scripts/mode.py show`; show values/sources/overrides. `FNL_DELEGATION_MODE`/`FNL_ROUTING` wins, then host config, then suggest/on; invalid values use defaults. Auto gate needs canonical `## Auto gate` on; environment cannot enable it; `FNL_AUTO_GATE=off|0|false|no` disables.
+1. Run `python3 -I <this skill folder>/scripts/mode.py show`; show values, sources and overrides. `FNL_DELEGATION_MODE`/`FNL_ROUTING` win over host config, then suggest/on. Invalid values use defaults. Only canonical `## Auto gate` on enables the gate. `FNL_AUTO_GATE=off|0|false|no` disables.
 2. Ask the preferences question in every mode: "When should other AI helpers join, and should the coding guide start with each session?"
-Description: Choose requested-only (manual), ask-first (suggest) or independent tested handoffs (auto); coding guide on/off. Nothing is saved before a later approval; change via mode. Helpers use their providers.
+Description: Choose requested-only (manual), ask-first (suggest) or independent tested handoffs (auto); coding guide on/off. Approve separately to save. Change via mode. Helpers use their providers.
 Default suggest/on; offer manual/suggest; ask auto separately: "Let the lead AI hand independent tasks to other AI helpers without asking each time?"
 Yes: Save auto in the previewed mode target; helpers get tasks via providers.
 No: Keep the mode; ask later.
@@ -22,4 +22,4 @@ No: Keep that setting; ask later.
 Undo: /setup mode auto-gate off.
 Choices: "Yes, require a decision" / "No, keep the setting".
 Routing off removes the supported session-start reminder; stronger/named instructions remain.
-4. After yes repeat with `--yes --token <full token>` for a canonical write, or `--yes` for a separate mode override, then `show`; exit 0 alone proves nothing. Routing and Auto gate use canonical machine settings. Those live in the data root's `settings.json` after conversion and in `host.md` before it. A separate `ORCHESTRATION_HOST_CONFIG` remains the target for a mode-only change. Confirm split targets separately; report refusals/pending/overrides, never bypass. Only requested sections change.
+4. After yes repeat with `--yes --token <full token>` for a canonical write, or `--yes` for a separate mode override, then `show`; exit 0 alone proves nothing. Routing and Auto gate use canonical settings: data-root `settings.json` after conversion, else `host.md`. A separate `ORCHESTRATION_HOST_CONFIG` is the mode-only target. Confirm split targets separately. Report refusals, pending and overrides without bypass. Change only requested sections.
