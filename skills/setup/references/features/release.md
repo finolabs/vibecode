@@ -13,7 +13,7 @@ With either source `unapproved` or `unreadable`, ask neither question below: res
 
 ## Deferred tests
 
-Show the exact value and where it goes: `"deferred-tests": "off"` in this repository's own settings file (`.finolabs/vibecode/settings.json` of the main checkout; a linked worktree shares it). An absent key means on, the default. While the effective value is on, ask: "Run each task's own tests in this repository instead of deferring them to the test points?"
+Show the exact value and where it goes: `"deferred-tests": "off"` in this repository's own settings file (`.finolabs/vibecode/settings.json` of the main checkout; a linked worktree shares it). An absent key means on, the default: the merge check then uses a batch receipt when the head has one, and otherwise hosted checks or the local receipt, as for any language. The value `on` requires the batch receipt, which only Python `unittest` modules can produce. While the effective value is on, ask: "Run each task's own tests in this repository instead of deferring them to the test points?"
 Yes: Save `off` for this repository; the merge check reads the hosted checks at the head instead of the batch receipt, and tasks keep their own tests. Nothing is sent.
 No: Leave the key unchanged, so deferred testing keeps applying here; ask later with /setup release.
 Undo: `python3 -I <this skill folder>/scripts/project_progress.py settings --clear deferred-tests`, so the default (on) applies again.
