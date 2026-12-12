@@ -65,7 +65,8 @@ advances after this check, or a merge outside the plugin, is not covered. The
 gate applies in every mode except --ci-context.
 
 Deferred tests (docs/specs/review-scope.md I2, I4.4): when the current checkout's `origin` names `--repo` and its
-project settings leave `deferred-tests` on (absent means on; an unreadable or unapproved file means off), the checks
+project settings leave `deferred-tests` on (absent means on, but then a head with no batch receipt keeps the hosted
+rule; an unreadable or unapproved file means off), the checks
 line takes the newest batch receipt `heavy_run.py run --batch` kept for this repository at the pull request head. It
 matches when the checkout was clean before and after, every module ran, every failure is in the baseline (a baseline
 that masks one must be the pull request's merge base), and its modules cover those `select_tests.py` picks for the
@@ -919,13 +920,16 @@ def merge_tree_receipt(base, head, repo):
 
 RELEASE_BRANCH = re.compile(r"dev/v[0-9]+\.[0-9]+\.[0-9]+")
 TEST_ID = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", re.ASCII)
+NO_RECEIPT = "no batch receipt at this head"
 BATCH_RESULTS = {"passed", "failed", "timeout", "stopped", "not-run"}
 
 
 def deferred_receipt(pr, repo, files, merge_base):
     """The deferred checks line's evidence (docs/specs/review-scope.md I2, I4.4): None when deferred tests are off for
-    the current checkout's repository (`project_store.release_settings`), when its `origin` is not `repo`, or when it
-    cannot be read, so the hosted rule stands; else (hosted CI on, matched, reason, baseline-masked test ids).
+    the current checkout's repository (`project_store.release_settings`), when they are on only by default and
+    the head has no batch receipt (the runner starts only Python unittest modules, so most repositories cannot have
+    one), when its `origin` is not `repo`, or when it cannot be read,
+    so the hosted rule stands; else (hosted CI on, matched, reason, baseline-masked test ids).
 
     The newest batch `heavy_run.py run --batch` kept for this repository at the pull request head decides. It
     matches when the checkout was clean before and after, the modules ran at its top level with the standard
@@ -953,7 +957,9 @@ def deferred_receipt(pr, repo, files, merge_base):
     except (ImportError, OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError):
         return None
     try:
-        return (hosted, *batch_status(root, code, pr, files, merge_base))
+        status = batch_status(root, code, pr, files, merge_base)
+        # Only a repository that set the key itself must have the receipt; a receipt that exists always decides.
+        return None if status[1] == NO_RECEIPT and release["deferred-tests"][1] == "default" else (hosted, *status)
     except (ImportError, OSError, ValueError, TypeError, KeyError, AttributeError, UnicodeError, RecursionError):
         return hosted, False, "the batch receipt could not be checked", []
 
@@ -970,7 +976,7 @@ def batch_status(root, code, pr, files, merge_base):
         # An overfull store decides nothing and hosted checks never stand in for it (PR 557, code round 5, B1).
         return None, "the batch store holds more receipts than it keeps; run `heavy_run.py run --batch` at this head", []
     if receipt is None:
-        return False, "no batch receipt at this head", []
+        return False, NO_RECEIPT, []
     batch = f"batch {receipt['id']}"
     modules = receipt.get("modules")
     if not isinstance(modules, list) or not modules or not all(

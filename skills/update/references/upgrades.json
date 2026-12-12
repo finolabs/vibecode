@@ -896,7 +896,7 @@
         {
           "id": "0.4.0/deferred-checks-line",
           "kind": "setup",
-          "text": "With deferred tests on (the default), the merge check needs a heavy_run.py run --batch receipt at the head; hosted checks stand in only with hosted CI on. A failing hosted check always blocks.",
+          "text": "The merge check accepts a heavy_run.py run --batch receipt at the head. It is required only where you set deferred-tests to on (Python unittest only); otherwise your usual checks count.",
           "setup": "/setup release"
         },
         {

@@ -309,6 +309,7 @@ class DeferredReceiptTest(unittest.TestCase):
 
     def test_no_receipt_at_the_head(self):
         self.store([self.module("tests.test_alpha")], head=self.base)
+        importlib.import_module("project_store").write_setting(self.repo, "deferred-tests", "on")
         self.assertEqual(self.found(), (False, False, "no batch receipt at this head", []))
 
     def test_a_release_branch_needs_every_test_module(self):
@@ -333,6 +334,15 @@ class DeferredReceiptTest(unittest.TestCase):
         ledger.chmod(0o600)
         self.assertTrue(callable(mc.ledger_walk("acme/demo")))
         self.assertIsNone(mc.ledger_walk("acme/other"))
+
+    def test_by_default_a_head_without_a_receipt_keeps_the_hosted_rule(self):
+        # The batch runner starts only Python unittest modules: a repository in another language has no receipt.
+        self.assertIsNone(self.found())
+        self.assertIsNone(self.found(head_ref="dev/v1.2.0"))
+
+    def test_by_default_a_receipt_at_the_head_still_decides(self):
+        self.store([self.module("tests.test_alpha", "failed", failed=["tests.test_alpha.T.test_new"])])
+        self.assertEqual(self.found()[:2], (False, False))
 
     def test_another_origin_or_no_checkout_leaves_the_hosted_rule(self):
         self.git("remote", "set-url", "origin", "https://github.com/acme/other.git")
