@@ -499,10 +499,10 @@ def pick_fields(args):
     except Exception:
         sys.exit(f"ledger: refused: decision matrix query failed; route: {first}")
     fields.update(found)
-    args.model = stored
     if args.exception is not None:
         fields["exception"] = args.exception
     if ranked is None:
+        args.model = stored
         return fields, None
     rank, reason = ranked
     if rank == 0:
@@ -518,6 +518,8 @@ def pick_fields(args):
         if refusal:
             sys.exit(f"ledger: refused: {refusal}; route: {first}")
         fields.update({"phase": entry.phase, "step": entry.step, **({"seat": entry.seat} if entry.seat else {})})
+    # The routing answer uses the raw gateway id. Store the opaque key only after matching the tuple.
+    args.model = stored
     fields["pick_rank"] = rank
     return fields, f"off the preferred order: rank {rank}" if rank > 1 else None
 
