@@ -723,7 +723,7 @@ def out_families(evidence, text=None, kinds=("code", "security"), source=None):
     return out or set()
 
 
-def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("code", "security")):
+def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("code", "security"), repo=None):
     """(granted, detail) for the same-family fallback; every unknown refuses and the detail never echoes text.
     `markers` is `head_markers` of the pull request; without it a changed enforcer or instruction file refuses.
     Under a live lease only `open_fallback` applies (afk has one mode since 0.3.3). Outside a lease it applies only
@@ -734,7 +734,8 @@ def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("
         import away_lease
         import quota_probe
         import review_config
-        leased = away_lease.live_lease(time.time()) is not None
+        target = f"github.com/{repo.casefold().removesuffix('.git')}" if repo else None
+        leased = away_lease.covered_lease(os.getcwd(), time.time(), target) is not None
         # Outside a lease only the recorded `## Reviews` choice opens the fallback (owner decision 17/11/2026).
         machine = review_config.host_text()
         if not leased and not review_config.security_fallback(machine):
@@ -1340,7 +1341,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
         if valid and fallback_family is not None:
             # A fallback request treats every review as same-family, whatever family a marker names.
             granted, detail = fallback(pr, fallback_family, families, changed_files or (lambda: []),
-                                       found, head_markers(pr, can_write, eligible, walk), tuple(reviewed))
+                                       found, head_markers(pr, can_write, eligible, walk), tuple(reviewed), repo=repo)
             lines.append(f"{'ok   ' if granted else 'BLOCK'} same-family review: {detail}")
             ok = ok and granted
             for kind in reviewed:

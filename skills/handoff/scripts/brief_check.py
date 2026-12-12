@@ -23,6 +23,7 @@ FOREGROUND_RULE = ('in a delegated run, run every command in the foreground. nev
                    'end your turn while one runs. commit before you report.')
 HEADING = re.compile(r'^#{1,6}[ \t]+')
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
+PLACEHOLDER = re.compile(r'(?<![\w\\\]])\[([A-Za-z][^\s\[\]]*[ \t]+[^\s\[\]][^\[\]]*)\](?![(:\[])')
 REVIEW = re.compile(r'(?<![a-z0-9])review(?![a-z0-9])', re.I)
 ADVICE = re.compile(r'(?<![a-z0-9])advi(?:ce|sor)(?![a-z0-9])', re.I)
 DISPOSITION = re.compile(r'^(?:#{3,6}[ \t]+)?(?:\*\*)?(fix[ -]now|defer|reject):?(?:\*\*)?:?$', re.I)
@@ -210,6 +211,8 @@ def lint(text, filename=''):
     hits = sp.findings(text)
     text = text.removeprefix('\ufeff')
     lines = text.splitlines()
+    raw, lines = lines, list(visible_lines(lines))
+    text = '\n'.join(lines)
     errors = [('rule_1_heading', 1) for name in HEADINGS if '## ' + name not in lines]
     constraints = text.split('## Constraints\n', 1)[-1].split('\n## ', 1)[0] if '## Constraints\n' in text else ''
     if ENV_RULE not in ' '.join(constraints.split()):
@@ -219,7 +222,10 @@ def lint(text, filename=''):
     at = next((i for i, line in enumerate(lines, 1) if line == '## Constraints'), 1)
     errors.extend((rule, at) for rule, text in (('rule_1_worker', WORKER_RULE), ('rule_1_foreground', FOREGROUND_RULE))
                   if text not in flat)
-    raw, lines = lines, list(visible_lines(lines))
+    references = {' '.join(m[1].casefold().split()) for line in lines
+                  if (m := re.match(r'^ {0,3}\[([^\[\]]+)\]:[ \t]*\S', line))}
+    errors.extend(('rule_1_placeholder', i) for i, line in enumerate(lines, 1)
+                  if any(' '.join(m[1].casefold().split()) not in references for m in PLACEHOLDER.finditer(line)))
     title = next((line for line in lines if HEADING.match(line)), '')
     rework = 'rework' in title.lower() or 'rework' in filename.lower()
     if rework:

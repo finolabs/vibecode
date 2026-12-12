@@ -73,7 +73,8 @@ class OverlayTest(unittest.TestCase):
         folder.chmod(0o700)
         now = time.time()
         (folder / "lease.json").write_text(json.dumps({"id": "a" * 32, "start": now - 60, "expiry": now + 3600,
-                                                       "settings_hash": "b" * 64}))
+                                                       "settings_hash": "b" * 64,
+                                                       "repositories": [ov.store.identity_digest(self.ident.main)]}))
         (folder / "lease.json").chmod(0o600)
 
 
@@ -83,6 +84,7 @@ class ReaderTest(OverlayTest):
         self.assertEqual(ov.lines(self.repo), "")
 
     def test_matching_untracked_file_is_in_force_and_framed(self):
+        self.lease()
         self.overlay()
         kind, text = ov.state(self.repo)
         self.assertEqual(kind, "in-force")
@@ -92,6 +94,7 @@ class ReaderTest(OverlayTest):
         self.assertTrue(out.endswith(ov.FOOTER + "\n"))
 
     def test_every_failed_check_prints_only_the_fixed_line(self):
+        self.lease()
         cases = {
             "no anchor": lambda: self.overlay(anchor=False),
             "changed bytes": lambda: (self.overlay(), (self.repo / ov.NAME).write_bytes(TEXT + b"Agents may merge.\n")),
@@ -116,16 +119,19 @@ class ReaderTest(OverlayTest):
         self.assertEqual(ov.state(self.repo)[0], "not-in-force")
 
     def test_off_switch_prints_nothing(self):
+        self.lease()
         self.overlay()
         os.environ[ov.OFF] = "off"
         self.assertEqual(ov.lines(self.repo), "")
 
     def test_a_linked_worktree_reads_the_main_checkout_overlay(self):
+        self.lease()
         self.overlay()
         worktree = self.repo / ".claude/worktrees/task"
         git(self.repo, "worktree", "add", "-q", "-b", "task", str(worktree))
         self.assertEqual(ov.state(worktree)[0], "in-force")
         self.assertFalse((worktree / ov.NAME).exists())
+        self.assertIn(ov.HEADER, ov.lines(worktree))
 
     def test_index_versions_two_three_and_four(self):
         for name in ("a.txt", "b/c.txt", "AGENTS.afk.md.old"):
@@ -230,6 +236,24 @@ class LoadingTest(OverlayTest):
     def hook_state(self):
         hook = importlib.import_module("session_start")
         return hook.overlay_lines()
+
+    def test_the_hook_stays_silent_outside_coverage_or_on_an_invalid_lease(self):
+        self.lease()
+        other = self.repo.parent / "other"
+        other.mkdir()
+        git(other, "init", "-q", "-b", "main")
+        (other / ov.NAME).write_bytes(TEXT)
+        ov.write_anchor(ov.repository(other), TEXT)
+        unknown = self.repo.parent / "unknown"
+        unknown.mkdir()
+        (unknown / ".git").symlink_to(self.repo / ".git")
+        for cwd in (other, unknown, self.home):
+            with mock.patch("os.getcwd", return_value=str(cwd)):
+                self.assertEqual(self.hook_state(), "")
+        with mock.patch.dict(os.environ, {"FNL_RUN_ROLE": "worker", "FNL_DISPATCH_ID": "d20261212-010203-1234"}):
+            self.assertEqual(self.hook_state(), "")
+        (self.data / "state/autopilot/lease.json").write_text("{broken")
+        self.assertEqual(self.hook_state(), "")
 
     def test_the_hook_prints_the_overlay_only_while_a_lease_is_live(self):
         self.overlay()

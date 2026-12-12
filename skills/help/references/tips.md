@@ -1,10 +1,11 @@
 # Tips
 
-Read the shared rules in [map.md](map.md#rules). Give the tips that fit the user's question, not the whole list.
+Read the shared rules in [map.md](map.md#rules). Give the tips that fit the question.
 
 - **Open a new session after installing or updating.** Plugins load when a session starts.
 - **Ask whether the work is still on track.** `/advisor goal` checks the work against its confirmed goal and criteria; when work grows past what the goal needs, the agent asks it the proportion question and you choose `continue`, `narrow` or `stop`. Before closing a story or spec or preparing a release, the agent asks which planned items are met, missing or deferred.
-- **Check before you change.** `/setup doctor` changes no setting and shows what is set up and what happens automatically on this host.
+- **Check before you change.** Use `/setup doctor` to see what is configured.
+- **Set away coverage.** Tick repositories in `/afk start`. `/afk repos` lists defaults.
 - **Convert machine settings once.** `/setup` offers to move the settings that scripts read from `host.md` into `settings.json` in the data folder, after a preview and with backups; update the plugin on every host first. Afterwards change them through `/setup`, and keep only prose in `host.md`.
 - **See how reviews and heavy jobs are going.** Opt in with `/setup metrics`, then open the plugin's `status` for merge outcomes, before/after wait and round coverage, dispatch effort, quota spent and heavy-job waits.
 - **Type the full name when a host command shares it.** On Claude Code, `/finolabs-vibecode:help` and `/finolabs-vibecode:status` reach this plugin; on Codex type `$` instead of `/`.
@@ -16,6 +17,7 @@ Read the shared rules in [map.md](map.md#rules). Give the tips that fit the user
 - **Give every helper the same limits.** On macOS, `/setup delegation` can turn on the shared sandbox: delegated runs write only where the preview shows, and connect only to the hosts it lists and to services on your own machine. They can commit and use `gh` by themselves, and push when you answer yes to that question. Install `srt` yourself first, with the command setup prints.
 - **Let Claude Code stop unqueued heavy jobs.** `/setup delegation` can turn on the heavy-job gate: a command like `docker compose up` must then run through `heavy_run.py`, one heavy job at a time on the machine.
 - **See the grid before you change routing.** `/setup delegation` shows the decision matrix as a grid and writes nothing until you say yes to that exact preview; `/setup doctor` says which source routes and which rows have fewer than two candidates.
+- **Save before quota runs out.** Save a repository handover after each accepted run, merge or settled decision and at the ledger's low-quota warning.
 - **Wrap up instead of losing context.** Ask to save progress or hand over; `tidy` writes the handover and the next session continues from it.
 - **One pull request per spec.** The agent opens a draft pull request before the first task and reviews it once, when every task has landed; ask follow-ups to join the open pull request instead of a new one.
 - **Let a stalled review stop.** When a review kind's blocking count stops falling, routing stops for you with a checkpoint and the merge check prints `stop due`; continue with `--owner-scope` and `--checkpoint`, or change the plan.

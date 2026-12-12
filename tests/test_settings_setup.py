@@ -77,7 +77,7 @@ class SettingsTransactions(E2aRoot):
         self.assertEqual(len(notices), 2)
         start = datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc).timestamp()
         lease = {'id': 'a' * 32, 'start': start, 'expiry': start + 3600,
-                 'settings_hash': afk.digest(applied)}
+                 'settings_hash': afk.digest(applied), 'repositories': ['b' * 64]}
         during_lease = lease['start'] + 60
         path = self.root / 'state/autopilot/lease.json'
         with afk.private_folder() as folder:

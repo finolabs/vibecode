@@ -5,8 +5,9 @@ In worker mode (a run `delegate_env.py` launched; docs/specs/worker-mode.md) it 
 After the reminder it prints the plugin's state from local files only: the
 delegation mode, roles and posting state, cached quota and this project's open ledger
 dispatches (per-family words only for the families the host config lists as present), a fixed warning when the repository's main checkout is off its default
-branch and, when available, this session's fresh context counts. Every value
-printed is a fixed word or a capped integer, never text read from a file, because the hook also runs in untrusted repositories.
+branch and, when available, this session's fresh context counts. The coordinator advisory prints a validated host and
+UTC timestamp for another session's holder record. The state summary uses fixed words and capped integers because
+the hook also runs in untrusted repositories.
 One scoped exception: while an away lease is live, the afk overlay the owner approved for this repository (its bytes
 must match the recorded digest; see `afk_overlay.py`).
 The one exception is the host's own session id, printed only when it is a lowercase UUID, so the agent can run the
@@ -237,11 +238,11 @@ AWAY_RUN_LINE = ('Away mandate active, and this is a delegated run: follow its b
 
 
 def away_line():
-    """The fixed away line, or the one for a delegated run, only while a valid, unexpired lease exists; it reads nothing else and prints no content."""
+    """The fixed away line only when a live lease covers this working repository."""
     try:
         import time
         import away_lease
-        if away_lease.live_lease(time.time()) is None:
+        if away_lease.covered_lease(os.getcwd(), time.time()) is None:
             return ""
         return AWAY_RUN_LINE if os.environ.get("FNL_DISPATCH_ID") else AWAY_LINE
     except Exception:
@@ -255,10 +256,6 @@ def overlay_lines():
     local, untracked `AGENTS.afk.md` whose SHA-256 equals the trust anchor the owner approved. Any error prints nothing.
     """
     try:
-        import time
-        import away_lease
-        if away_lease.live_lease(time.time()) is None:
-            return ""
         import afk_overlay
         return afk_overlay.lines(os.getcwd())
     except Exception:
@@ -387,6 +384,14 @@ def main():
             event = json.loads(raw.decode("utf-8"))
             if isinstance(event, dict) and isinstance(event.get("session_id"), str) and SESSION_ID.fullmatch(event["session_id"]):
                 print(f"Session id: {event['session_id']}")
+            if isinstance(event, dict) and isinstance(event.get("session_id"), str) and event["session_id"]:
+                try:
+                    from handover_state import holder
+                    status = holder(os.getcwd(), event["session_id"])
+                    if status.startswith("other "):
+                        print(f"Another session coordinates this repository ({status[6:]}). Ask the user before writing.")
+                except Exception:
+                    pass
             if (isinstance(event, dict) and event.get("source") != "compact"
                     and isinstance(event.get("session_id"), str) and event["session_id"]):
                 try:

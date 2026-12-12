@@ -8,6 +8,8 @@ the doctor grid (`decision_matrix.py show` and `checkup.py --grid`). Synthetic d
 network, no environment read or printed.
 """
 import contextlib
+from copy import deepcopy
+import hashlib
 import io
 import json
 import os
@@ -28,6 +30,7 @@ LEDGER = ROOT / "skills/delegate/scripts/ledger.py"
 CHECKUP = ROOT / "skills/setup/scripts/checkup.py"
 PROGRESS = ROOT / "skills/setup/scripts/project_progress.py"
 RESOLVER = ROOT / "skills/delegate/scripts/decision_matrix.py"
+WRITER = ROOT / "skills/setup/scripts/matrix_setup.py"
 
 
 def C(install, model, effort):
@@ -170,6 +173,63 @@ class OneCellEveryConsumer(unittest.TestCase):
         self.assertEqual(self.ledger_rank("claude", "claude-opus-5-5", "high"), ("implement.fix", 1))
         self.place(fix_4=[C("codex", "gpt-6.2-astra", "medium"), C("claude", "claude-opus-5-5", "high")])
         self.assertEqual(self.ledger_rank("claude", "claude-opus-5-5", "high"), ("implement.fix", 2))
+
+    def test_a_single_cells_file_moves_a_converted_install_to_a_gateway(self):
+        install = "claudealt"
+        self.text = machine() + reach() + section([
+            "claudealt: levels 1-2; models claude-sonnet-5-5 for implement, plan; roles plan",
+            "codexalt: levels 1-5; roles code-review",
+            "codex: levels 1-5",
+        ])
+        self.write("host.md", self.text.encode())
+        self.quota(alt=0.8)
+        path = self.root / "decision-matrix.json"
+        path.unlink()
+        preview = self.script(WRITER, "convert")
+        self.script(WRITER, "convert", "--yes", preview.split("Token: ")[1].split()[0])
+        before = json.loads(path.read_text())
+
+        fast, plan = "auto/fast-coder", "auto/planner"
+        installs = deepcopy(before["installs"])
+        installs[install]["gateway"] = [fast, plan]
+        rows = deepcopy(before["rows"])
+        for row, cells in rows.items():
+            for cell in cells.values():
+                run = cell.get("run", cell) if isinstance(cell, dict) else cell
+                lists = run.get("types", {}).values() if isinstance(run, dict) else [run] if isinstance(run, list) else []
+                for candidates in lists:
+                    for index in reversed(range(len(candidates))):
+                        item = candidates[index]
+                        if item.get("install") != install:
+                            continue
+                        if row.startswith("review."):
+                            del candidates[index]
+                        elif row.startswith("implement.") or row == "plan":
+                            candidates[index] = C(install, plan if row == "plan" else fast, item["effort"])
+        self.assertNotEqual(rows["review.code"], before["rows"]["review.code"])
+        self.assertTrue(any(item.get("pin") == "default" for cell in rows["review.code"].values() for item in cell))
+        cells = self.home / "cells.json"
+        cells.write_text(json.dumps({"installs": installs, "rows": {row: cell for row, cell in rows.items()
+                                                                   if cell != before["rows"][row]}}))
+        preview = self.script(WRITER, "preview", "--cells", cells)
+        self.assertEqual(json.loads(path.read_text()), before)
+        self.script(WRITER, "apply", "--cells", cells, "--yes", preview.split("Token: ")[1].split()[0])
+        after = json.loads(path.read_text())
+        self.assertEqual(after["rows"], rows)
+        self.assertEqual(after["installs"], installs)
+
+        key = "gw-claudealt-" + hashlib.sha256(fast.encode()).hexdigest()[:12]
+        for level in (1, 2):
+            with self.subTest(level=level):
+                first = self.script(PICK, "pick", "--shape", "fix", "--level", str(level),
+                                    "--coordinator", "antigravity").splitlines()[0].split()
+                self.assertEqual(first[:2], [install, fast])
+                effort = first[2].removeprefix("effort=")
+                done = self.start_tuple(install, fast, effort, "--shape", "fix", level=level)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                record = json.loads(self.starts()[-1])
+                self.assertEqual((record["model"], record["family"], record["gateway"]), (key, "unknown", True))
+                self.assertNotIn(fast, self.starts()[-1])
 
     def review_start(self, agent, model, level=3):
         return self.run_script(LEDGER, "start", "--project", "e2e", "--task", "review", "--kind", "review",

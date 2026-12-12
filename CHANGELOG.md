@@ -6,6 +6,9 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [0.4.0] - 2026-12-12
 
+- Token-budget checks verify startup handler counts and matchers and measure hooks with a synthetic account.
+- Brief lint rejects unfilled bracket placeholders and ignores fenced examples of batch fields.
+
 In phase 0 the removals below are breaking, so this release bumps MINOR, and the 0.3.8 work ships with it ([spec](docs/specs/advisor-goal-and-verify.md), owner decisions 05/12/2026).
 
 ### Security
@@ -66,7 +69,7 @@ In phase 0 the removals below are breaking, so this release bumps MINOR, and the
 - Under Delegation mode `auto`, `record.py keep` refuses a keep of more than one task against another install's route unless the user chose it (`user-choice --route-by user`); `--kind` accepts only the `route_pick.py` kinds; `needs-context` and `never-delegated` are narrowed to unrecorded conversation decisions and the "Never delegated" list; a session opened for a few tasks counts as keeping them; and the router receipt adds one line to decide keep or hand off before reading code. The metrics hook no longer records a keep whose tool response reports a failure ([spec](docs/specs/auto-gate-start-of-work.md)).
 - Base merges into a pull request's branch route to its latest implementation head's author family at any level. Use `--kind base-merge --author <family>` for the pick and `--pick-kind base-merge --author <family>` for the implementation start.
 - Choose the two compaction reminder bands for Claude Code and Codex in `/setup compaction`. The defaults move from 80% and 90% to 85% and 95%, and `tidy` prepares the handover at the first band.
-- `/afk start` now checks for blockers, interviews you and summarizes covered and parked work before starting the lease. Say "start now" to skip unanswered questions.
+- **Breaking for existing leases.** Run `/afk start` again. The starting session collects registered coordinators' preflight replies for up to five minutes before asking you to select coverage and interviewing you one repository at a time ("start now" skips unanswered work questions). Covered repositories keep their own queue and answers, and `/afk repos` lists the registry.
 - `review-gate` asks the independent reviewer to trace each written acceptance criterion and specified edge case to proof and to flag any without it, accepting equivalent proof without a duplicate test (`reviewers.md` "Criteria trace"; advisory (agent judgment); no change to `merge_check.py` or the marker; [spec](docs/specs/vibe-coding-lessons.md) B2).
 - `review-gate` asks the reviewer to label a finding whose invariant other code shares `cross-cutting` with the shared invariant, sibling consumers and whether the change introduces, worsens or only exposes it, and the coordinator to open one local work item in the first round and reuse it on a repeated sighting, while a pull request that introduces or worsens the defect stays blocked (`rework.md` "Cross-cutting findings", three examples; advisory, agent judgment; no change to `brief_check.py`, the marker or the round count; [spec](docs/specs/review-merge-throughput.md) A).
 - Routing and the existing review gate defer new orchestration layers without an observed improvement over the current simple route on the same outcome tied to an acceptance criterion (advisory, agent judgment).
@@ -89,6 +92,7 @@ In phase 0 the removals below are breaking, so this release bumps MINOR, and the
 
 ### Added
 
+- Open another host in the repository and use `handoff takeover` to resume from the latest repository handover. The coordinator record is advisory, and dispatch warns when the current host should save before its quota runs out.
 - `/status` shows seven days of implementation dispatches from the ledger and kept tasks from existing usage events. The kept count requires usage metrics.
 
 - Opt in to one release branch per version or use local development builds through `/setup release`. Approve your own build and return commands, then see the recorded build in `/status`. Both switches default to off. [Release flow](docs/specs/release-flow.md).
@@ -130,6 +134,13 @@ In phase 0 the removals below are breaking, so this release bumps MINOR, and the
 
 ### Fixed
 
+- `/setup doctor` names routed Claude and Codex installs missing a config folder and points to `/setup quota`.
+- The open-dispatch reminder reads whole lines in the last 4 MiB of the ledger.
+- The upgrade checklist keeps the settings step open when a converted install loses `settings.json`.
+- UI review uses user-supplied references and captures only the app window. Captures are model context for the reviewing provider.
+- Document how to lock a merged worktree that another process still uses.
+- Behavior eval fixtures isolate Git hooks and distinguish missing proof from missing implementation.
+- Editing a converted decision matrix with `--cells` preserves unchanged candidate pins, quota fallback slots and advisor holders.
 - The Claude Code headless example for the shared sandbox uses the single delimiter that the dispatch wrapper accepts.
 
 - `/setup doctor` reads safe shared plugin folders, compares recorded installs, flags stale heavy-job hooks and reports instructions that use removed skills. It names the setup command for paths tied to a package version. Quota setup prefers an existing stable link that passes its path checks.

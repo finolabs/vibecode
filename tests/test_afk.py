@@ -145,7 +145,7 @@ class AfkTest(AfkBase):
             '- Hosts: Claude Code', '- Quota floor percent: 15', '- Excerpts leave the machine: no'])
         for word in ('Mode', 'Max ', 'Merge', 'strict'):
             self.assertNotIn(word, summary)
-        self.assertEqual(set(self.lease()), {'id', 'start', 'expiry', 'settings_hash'})  # no per-project counters
+        self.assertEqual(set(self.lease()), {'id', 'start', 'expiry', 'settings_hash', 'repositories'})  # no per-project counters
         self.assertEqual(self.lease()['expiry'] - self.lease()['start'], 7200)
         self.assertEqual(stat.S_IMODE(self.state.stat().st_mode), 0o700)
         self.assertEqual(stat.S_IMODE((self.state / 'lease.json').stat().st_mode), 0o600)
@@ -153,7 +153,7 @@ class AfkTest(AfkBase):
         status, joined = self.invoke('start')
         self.assertEqual(status, 0, joined)  # a second session joins the machine-wide lease instead of failing
         self.assertIn('afk already live until ', joined)
-        self.assertIn('covers every session on this machine', joined)
+        self.assertIn('Covered by this lease: yes', joined)
         self.assertEqual((self.state / 'lease.json').read_bytes(), before)  # nothing extended or reset
         for _ in range(2):
             status, output = self.invoke('stop', '--all')
@@ -238,6 +238,7 @@ class AfkTest(AfkBase):
         self.assertFalse(any(ord(c) < 32 for c in record['note']))
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         self.clock += 31 * 86400
+        self.start()
         self.assertEqual(self.invoke('log', '--kind', 'stop', '--note', 'Returned')[0], 0)
         self.assertEqual(len(path.read_text().splitlines()), 1)
         self.assertEqual(self.invoke('log', '--kind', 'action', '--note', 'git push origin topic')[0], 0)
@@ -327,13 +328,15 @@ class AwayDecisionTest(AfkBase):
 
     def test_every_row_of_the_attempt_schema_records_its_fields_and_nothing_else(self):
         self.start()
-        lease_start = self.lease()['start']
+        lease = self.lease()
+        lease_start = lease['start']
         for name, (flags, stored) in ROWS.items():
             with self.subTest(row=name):
                 identifier, line = self.recorded(*flags)
                 rung, settled = flags[1], flags[3]
                 self.assertEqual(line, dict(event='decision', id=identifier, ts=line['ts'], project='demo',
-                                            lease_start=lease_start, rung=rung, settled=settled, precedents=1,
+                                            lease_start=lease_start, lease=lease['id'], repository=lease['repositories'][0][:16],
+                                            rung=rung, settled=settled, precedents=1,
                                             topic='schema choice', **stored))
                 self.assertRegex(line['ts'], r'^[0-9]{4}-[0-9]{2}-[0-9]{2}T')
 
@@ -428,7 +431,7 @@ class AwayDecisionTest(AfkBase):
         self.assertEqual((status, output), (3, 'afk refused: --decision names no recorded decision id\n'))
         # Without a live lease, or with unreadable private state, the refusal stays generic.
         self.assertEqual(self.invoke('stop', '--all')[0], 0)
-        self.assertEqual(self.decide(*ROWS['park yes'][0]), (3, 'afk refused: --kind decision needs a live lease\n'))
+        self.assertEqual(self.decide(*ROWS['park yes'][0]), (3, 'afk refused: log needs a live lease (the lease is stopped)\n'))
         self.state.chmod(0o755)
         self.addCleanup(self.state.chmod, 0o700)
         self.assertEqual(self.decide(*ROWS['park yes'][0]), (3, generic))
@@ -595,8 +598,8 @@ class AwayFlowTest(AfkBase):
         return repo, git
 
     def test_a_merge_entry_needs_an_allowed_merge_check_of_this_lease(self):
-        self.start()
         self.cwd, _ = self.git_repo('pinned')
+        self.start()
         head, other = 'c' * 40, 'd' * 40
         self.assertEqual(self.invoke('log', '--kind', 'merge', '--pr', '7', '--head', head)[0], 3)  # no check yet
         self.check(['gh', 'pr', 'merge', '7', '--squash', '--match-head-commit=' + head, '--repo', 'github.com/example/demo'])
@@ -646,11 +649,13 @@ class AwayFlowTest(AfkBase):
         self.assertEqual(self.invoke('check', '--argv-json', '["git", "status"]')[0], 3)  # no lease
 
     def test_a_merge_entry_matching_pins_of_two_repositories_is_refused(self):
-        self.start()
+        self.setup_config()
         head = 'c' * 40
         first, _ = self.git_repo('first')
         second, git = self.git_repo('second')
         git('remote', 'set-url', 'origin', 'https://github.com/other/demo.git')
+        status, output = self.invoke('start', '--repo', str(first), '--repo', str(second))
+        self.assertEqual(status, 0, output)
         self.cwd = first
         self.check(['gh', 'pr', 'merge', '7', '--merge', '--match-head-commit', head, '--repo', 'github.com/example/demo'])
         self.cwd = second
@@ -661,8 +666,8 @@ class AwayFlowTest(AfkBase):
     def test_a_merge_check_with_an_unwritable_log_pins_nothing(self):
         # merge-gate.md: the check still answers, but a log that cannot be written records no pin, so the merge
         # entry for that head is refused and the cleanup parks.
-        self.start()
         self.cwd, _ = self.git_repo('unwritable')
+        self.start()
         head = 'c' * 40
         log = self.state / 'log.jsonl'
         log.write_text('[]\n')  # an invalid line makes every append refuse
@@ -702,7 +707,7 @@ class RetiredSetupTest(AfkBase):
         self.assertEqual(lines.count(ap.LIMITS_REMOVED), 1)
         for word in ('- Mode', '- Max', '- Merge', 'Task choice', 'Production', 'Test commands'):
             self.assertNotIn(word, output)
-        self.assertEqual(set(self.lease()), {'id', 'start', 'expiry', 'settings_hash'})
+        self.assertEqual(set(self.lease()), {'id', 'start', 'expiry', 'settings_hash', 'repositories'})
         # The retired lines are not read: what strict denied is Tier 1, and no hourly cap of 30 applies.
         for argv in (['npm', 'publish'], ['gh', 'pr', 'merge', '7'], ['git', 'tag', 'v2.0.0']):
             self.check(argv)

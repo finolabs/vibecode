@@ -791,36 +791,41 @@
       "version": "0.4.0",
       "items": [
         {
+          "id": "0.4.0/afk-repositories",
+          "kind": "info",
+          "text": "Pre-0.4.0 away leases read as no lease. Run /afk start again and tick the repositories to cover. /afk repos lists the registry."
+        },
+        {
           "id": "0.4.0/keep-level",
           "kind": "info",
-          "text": "record.py keep now needs --level <1-5>, as for route_pick.py, and checks the route first. Update callers; without --level it exits 2."
+          "text": "record.py keep checks the route and needs --level <1-5>, like route_pick.py. Update callers to avoid exit 2."
         },
         {
           "id": "0.4.0/auto-gate-files-only",
           "kind": "info",
-          "text": "The opt-in auto gate denies only the first file write in a repository for now; its Bash matcher ships later. It reads Delegation mode from the canonical settings."
+          "text": "The opt-in auto gate reads canonical Delegation mode and denies the first file write per repository. The Bash matcher ships later."
         },
         {
           "id": "0.4.0/claude-dispatch-rules",
           "kind": "setup",
-          "text": "If the shared sandbox is on, you may run /setup delegation to preview Claude Code allow-rules for wrapped Codex or headless Antigravity dispatches.",
+          "text": "With the shared sandbox on, /setup delegation previews Claude Code allow-rules for wrapped Codex and headless Antigravity.",
           "setup": "/setup delegation"
         },
         {
           "id": "0.4.0/compaction-nudge-bands",
           "kind": "info",
-          "text": "Compaction reminders now default to 85% and 95% (were 80% and 90%). Choose both in /setup compaction. The first also tells tidy to prepare a handover."
+          "text": "Compaction defaults to 85% and 95% (was 80% and 90%). Set both in /setup compaction. The first prompts a tidy handover."
         },
         {
           "id": "0.4.0/heavy-gate-launch",
           "kind": "setup",
-          "text": "If you already enabled the heavy-job gate on Claude Code, rerun its preview and apply step to replace the old shell hook with the exec-form hook from the current plugin copy.",
+          "text": "Rerun Claude Code heavy-job gate preview and apply to replace its old shell hook with the current exec-form hook.",
           "setup": "/setup delegation"
         },
         {
           "id": "0.4.0/brief-test-level",
           "kind": "info",
-          "text": "Add 'Level: <0 to 4>' under '## Tests to run' in briefs you keep, and 'Question:', 'Cost:' and 'Stop:' at 3 and 4; brief_check.py warns without them. See verify, 'Test levels'."
+          "text": "Briefs need 'Level: <0 to 4>' under '## Tests to run' and 'Question:', 'Cost:' and 'Stop:' at 3 and 4. brief_check.py warns. See verify 'Test levels'."
         },
         {
           "id": "0.4.0/removed-aliases",
@@ -830,14 +835,14 @@
         {
           "id": "0.4.0/settings-file",
           "kind": "setup",
-          "text": "Update all hosts, then run /setup convert to move machine settings from host.md to settings.json (preview, yes, backup); /setup rollback undoes it. Older versions then turn opt-ins off.",
+          "text": "Update all hosts. /setup convert previews moving host.md settings to settings.json and backs them up on yes. /setup rollback undoes it. Old versions then turn opt-ins off.",
           "setup": "/setup convert",
           "check": ["skills/setup/scripts/upgrade_state.py", "settings-file"]
         },
         {
           "id": "0.4.0/decision-matrix",
           "kind": "setup",
-          "text": "Routing can now read decision-matrix.json. Run /setup delegation to convert your assignment matrix; until then routing reads it as before.",
+          "text": "/setup delegation converts the assignment matrix to decision-matrix.json. Routing reads the current matrix until conversion.",
           "setup": "/setup delegation",
           "check": ["skills/setup/scripts/upgrade_state.py", "decision-matrix"]
         },

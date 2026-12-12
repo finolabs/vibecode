@@ -3,6 +3,7 @@
 Synthetic accounts and install names only. Covers the preview token, the setup lock, backups, product-rule refusals,
 the one-time ceiling warning, thin rows, conversion, rollback, the compatibility checks and fault injection."""
 import contextlib
+from copy import deepcopy
 from datetime import date
 import fcntl
 import importlib.util
@@ -332,6 +333,65 @@ class Convert(Base):
     def setUp(self):
         super().setUp()
         self.set_host(LEGACY)
+
+    def test_apply_keeps_a_slot_and_its_holder_when_another_candidate_is_removed(self):
+        self.set_host(host(['codex: levels 1-5; roles advisor', 'claude: levels 1-5', 'codexalt: levels 1-5']))
+        code, out, err = self.cli('convert')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.cli('convert', '--yes', self.token(out))[0], 0)
+        data = json.loads(self.matrix.read_text())
+        primary = dict(C('codex', 'gpt-6.2-sol', 'medium'), pin='default')
+        fallback = dict(C('codex', 'gpt-6.2-astra', 'medium'), when='then')
+        other = C('claude', 'claude-opus-5-5', 'medium')
+        slot = [primary, fallback]
+        advisor = {'holder': 'codex', '1-5': [other, *slot]}
+        fix = {'1-4': {'types': {'*': [other, *slot], 'frontend': [other]}}, '5': {'plan': True, 'run': [other]}}
+        data['rows'].update({'advisor': advisor, 'implement.fix': fix})
+        self.matrix.write_text(json.dumps(data))
+        self.assertEqual(self.state().state, 'matrix')
+
+        cases = (
+            ('holder', {'advisor': dict(advisor, holder='claude')}),
+            ('pin and when', {'advisor': {'holder': 'codex', '1-5': [primary, dict(fallback, effort='low')]}}),
+            ('pin and when', {'advisor': {'holder': 'codex', '1-5': [dict(primary, effort='low'), fallback]}}),
+            ('pin and when', {'advisor': {'holder': 'codex', '1': slot, '2-5': [other]}}),
+            ('pin and when', {'review.docs': {'1-5': slot}}),
+            ('pin and when', {'implement.fix': dict(fix, **{'1-4': {'types': {'*': [other], 'frontend': slot}}})}),
+        )
+        for field, rows in cases:
+            with self.subTest(rows=rows):
+                code, _, err = self.cli('preview', '--cells', self.cells({'rows': rows}))
+                self.assertEqual(code, 3)
+                self.assertIn(f'{field} is written only by convert' if field == 'holder' else
+                              'pin and when are written only by convert', err)
+
+        edited = deepcopy(fix)
+        edited['1-4']['types']['*'].pop(0)
+        rows = {'advisor': {'holder': 'codex', '1-5': slot}, 'implement.fix': edited}
+        value = {'rows': rows}
+        _, token = self.preview(value)
+        code, _, err = self.cli('apply', '--cells', self.cells(value), '--yes', token)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(self.matrix.read_text())['rows'], dict(data['rows'], **rows))
+
+    def test_edit_keeps_an_unchanged_high_effort_volume_candidate(self):
+        code, out, err = self.cli('convert')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.cli('convert', '--yes', self.token(out))[0], 0)
+        data = json.loads(self.matrix.read_text())
+        high, other = C('codex', 'gpt-6.2-sol', 'high'), C('claude', 'claude-opus-5-5', 'medium')
+        tail = {'5': {'plan': True, 'run': [other]}}
+        data['rows']['implement.mechanical'] = {'1-4': [other, high], **tail}
+        self.matrix.write_text(json.dumps(data))
+        self.assertEqual(self.state().state, 'matrix')
+        code, _, err = self.cli('preview', '--cells', self.cells({'rows': {'implement.mechanical': {'1-4': [high], **tail}}}))
+        self.assertEqual(code, 0, err)
+        for cells in ([other, dict(high, model='gpt-6.2-astra')], [dict(other, effort='high'), high]):
+            with self.subTest(cells=cells):
+                code, _, err = self.cli('preview', '--cells',
+                                        self.cells({'rows': {'implement.mechanical': {'1-4': cells, **tail}}}))
+                self.assertEqual(code, 3)
+                self.assertIn('no high or above for volume shapes', err)
 
     def test_convert_previews_classes_then_writes_only_the_file(self):
         before = self.host.read_bytes()

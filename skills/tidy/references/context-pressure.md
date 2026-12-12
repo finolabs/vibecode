@@ -25,3 +25,5 @@ An agent reads its own context percentage only from a fresh snapshot or probe of
 Before a compaction, a fresh session or the end of the work, write back a decision or lesson that would change what an agent does next time, through the knowledge-base procedure ([knowledge.md](knowledge.md)). A compaction with nothing new to keep carries only the handover.
 
 Read [context-settings.md](context-settings.md) before suggesting native settings, the Antigravity compaction stop, the compaction nudge or PreCompact.
+
+For a repository handover that another coordinating host can find, see [save-handover.md](save-handover.md).

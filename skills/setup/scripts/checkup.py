@@ -1703,6 +1703,21 @@ def settings_evidence(snap):
     return item("machine settings", status, " | ".join(lines))
 
 
+def afk_registry_evidence():
+    import afk_registry
+
+    try:
+        entries = afk_registry.snapshot()
+    except (OSError, ValueError):
+        return item("afk registry", "unverified", "afk.json unreadable; inspect it locally")
+    stale = [f"{entry['name']} ({state})" for key, entry in entries.items()
+             if (state := afk_registry.checkout_state(key, entry["checkout"])) != "ready"]
+    reason = f"{len(entries)} repositories"
+    if stale:
+        reason += "; stale checkouts: " + ", ".join(stale)
+    return item("afk registry", "unverified" if stale else "ok", reason)
+
+
 def collect(payload=False):
     # A local copy keeps this skill usable when installed alone, including under -I.
     sys.dont_write_bytecode = True
@@ -1787,6 +1802,22 @@ def collect(payload=False):
     if configured:
         quota["reason"] += " | " + configured[0]
         quota["status"] = "missing" if configured[1] else quota["status"]
+    if matrix_status == "ok":
+        import decision_matrix as dm
+        from quota_probe import canonical_config
+        source = dm.load_source(matrix_text)
+        installs = source.data["installs"] if source.state == "matrix" else dm.recorded_installs(matrix_text, source)
+        configs = canonical_config(inventory=True, snap=snap)
+        missing = []
+        for install in sorted(installs):
+            family = dm.family_of(install)
+            if family in ("claude", "codex") and install != family:
+                folders = configs.get(family, {}).get("configs", {})
+                if not any(folders.get(label) for label in dm.install_labels(install)):
+                    missing.append(install)
+        if missing:
+            quota["status"] = "missing"
+            quota["reason"] += " | no recorded config folder: " + ", ".join(missing) + "; run /setup quota"
     from load_guard_config import configuration as load_guard_configuration
     from compaction_bands import configured as nudge_bands
     first, second = nudge_bands()
@@ -1795,6 +1826,7 @@ def collect(payload=False):
     return {"principle": PRINCIPLE, "hosts": hosts, "instructions": instruction_block,
             "limits": effective_limits(root, snap), "setup": [
             item("data root", data_source, str(data_path)), host_config, settings_evidence(snap), inventory, quota,
+            afk_registry_evidence(),
             *legacy_evidence(config_status, config_text),
             *[row for row in [decision_matrix_evidence(matrix_status, matrix_text, repository_of(root))] if row],
             *review_gap_rows(matrix_status, matrix_text),
