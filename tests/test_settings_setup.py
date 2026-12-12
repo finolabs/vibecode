@@ -169,7 +169,8 @@ class SettingsTransactions(E2aRoot):
                 self.assertTrue(lines[0].startswith('reviews.auto_merge: off -> on from '))
                 self.assertNotIn('Token: ', output.getvalue())
                 for area in writer.settings.AREAS:
-                    self.assertTrue(any(line.startswith(area + ': ') and ' -> ' in line for line in lines), area)
+                    self.assertEqual(any(line.startswith(area + ': ') and ' -> ' in line for line in lines),
+                                     area != 'release_flow', area)
                 reviews = next(line for line in lines if line.startswith('reviews: '))
                 old, new = map(json.loads, reviews.removeprefix('reviews: ').split(' -> '))
                 self.assertEqual(old['fix_now_cap'], 5)
@@ -511,6 +512,22 @@ class SettingsTransactions(E2aRoot):
         self.assertEqual(len(self.backups('host.md')), 1)
         self.assertEqual((self.root / writer.BACKUPS).stat().st_mode & 0o777, 0o700)
         self.assertTrue(all(path.stat().st_mode & 0o777 == 0o600 for path in kept))
+
+    def test_update_keeps_five_backups_when_a_descriptor_caches_its_listing(self):
+        real, seen, close = os.listdir, {}, os.close
+
+        def cached(path='.'):
+            return real(path) if not isinstance(path, int) else seen.setdefault(path, real(path))
+
+        def forget(fd):
+            seen.pop(fd, None)
+            close(fd)
+
+        self.save('convert')
+        with mock.patch.object(writer.os, 'listdir', cached), mock.patch.object(writer.os, 'close', forget):
+            for cap in range(7):
+                self.save('set', area='reviews', value={'fix_now_cap': cap})
+        self.assertEqual(len(self.backups('settings.json')), 5)
 
     def test_ordinary_routing_discards_captured_out_after_real_rebind(self):
         import copy

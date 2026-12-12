@@ -46,6 +46,7 @@ AREAS = {
     "compaction_stop": ("## Compaction stop",),
     "setup_features": ("## Setup features",),
     "instruction_check": ("## Instruction check",),
+    "release_flow": (),
 }
 
 # Test-only injection (docs/specs/settings-file.md part 5): tests set this to True to reach the JSON read path
@@ -447,6 +448,15 @@ def _check_enabled(area, today):
         _bool(area["enabled"])
 
 
+def _check_release_flow(area, today):
+    keys = ("release_branch", "dev_build")
+    _obj(area, keys)
+    if not all(key in area for key in keys):
+        raise Refused("required")
+    for key in keys:
+        _bool(area[key])
+
+
 def _check_compaction_stop(area, today):
     _obj(area, ("enabled", "limit_bytes", "nudge_bands"))
     if "enabled" in area:
@@ -489,6 +499,7 @@ CHECKS = {
     "sandbox": _check_sandbox, "afk": _check_afk, "agent_snapshot": _check_enabled,
     "project_progress": _check_enabled, "compaction_stop": _check_compaction_stop,
     "setup_features": _check_setup_features, "instruction_check": _check_instruction_check,
+    "release_flow": _check_release_flow,
 }
 
 
@@ -711,6 +722,8 @@ def show(snap=None):
     lines = []
     for area in AREAS:
         current = snap.state(area)
+        if area == "release_flow" and current != "settings":
+            continue
         line = f"{area} source={current}"
         if current == "invalid":
             line += f" class={snap.word}"
@@ -720,7 +733,8 @@ def show(snap=None):
     elif snap.source == "unsupported":
         lines.append("settings written by a newer version; update the plugin")
     elif snap.source in ("settings", "missing"):
-        lines += [f"settings missing: {area}" for area in AREAS if snap.state(area) == "missing"]
+        lines += [f"settings missing: {area}" for area in AREAS
+                  if area != "release_flow" and snap.state(area) == "missing"]
     if snap.converted and snap.source is not None:
         stale = {area for _, _, _, _, area in _conversion_spans(snap.host(), {})}
         lines.extend(f"stale section: {area}" for area in sorted(stale))
@@ -1834,6 +1848,12 @@ def agent_snapshot(snap=None):
     if current in ("missing", "invalid", "unsupported") or snap.error is not None:
         return False
     return _legacy_snapshot_pause(snap.host())
+
+
+def release_flow(snap=None):
+    """The explicitly stored user defaults, with no legacy or environment form."""
+    current, area = _area(snap or load(canonical_only=True), "release_flow")
+    return dict(area) if current == "settings" else {}
 
 
 def project_progress(snap=None):

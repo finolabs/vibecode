@@ -116,7 +116,7 @@ class StatusReportTest(unittest.TestCase):
     def test_standalone_missing_sources_and_progress_off(self):
         standalone = self.folder / "installed/status/scripts"
         standalone.mkdir(parents=True)
-        for name in ("status_report", "project_progress", "data_root", "project_store",
+        for name in ("status_report", "dev_build_state", "project_progress", "data_root", "project_store",
                      "git_metadata", "settings", "run_env"):
             shutil.copyfile(SCRIPT.with_name(name + ".py"), standalone / (name + ".py"))
         report = json.loads(self.run_report(script=standalone / SCRIPT.name))

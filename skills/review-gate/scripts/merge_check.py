@@ -185,6 +185,7 @@ not the release's diagram pull request (every changed file under `docs/diagrams/
 import argparse
 import base64
 import json
+import os
 import re
 import subprocess
 import sys
@@ -1479,6 +1480,27 @@ def diagram_note(files):
     return None
 
 
+def release_flow_note(pr, repo):
+    """A release-branch advisory for this pull request, independent of the review verdict."""
+    head, base = pr.get('headRefName'), pr.get('baseRefName')
+    if not isinstance(base, str) or not base or not isinstance(head, str) or not head:
+        return None
+    if RELEASE_BRANCH.fullmatch(head) or head.startswith('hotfix/'):
+        return None
+    try:
+        import project_progress as pp
+        root = pp.find_root(os.getcwd())
+        if root is not None and checkout_origin(root) != tuple(repo.lower().split('/')):
+            root = None
+        if pp.release_flow(root)['release-branch'][0] == 'on':
+            default = gh('repo', 'view', repo, '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name').strip()
+            if default == base:
+                return 'note: release flow is on; target the release branch for version work.'
+    except (Unknown, OSError, ValueError, ImportError):
+        pass
+    return None
+
+
 def merge_order_notes(repo, number, files, can_write, base):
     """`note` lines for the other open pull requests into the same base branch `base` (at most MERGE_ORDER_CAP read)
     holding a counted approval that may carry over a base merge, when both change the same code or instruction file,
@@ -1643,6 +1665,9 @@ def main(argv=None):
     can_write = None
     try:
         pr = read_pull_request(args.number, args.repo, FIELDS + ",baseRefOid,baseRefName,headRefName", gh)
+        flow_note = release_flow_note(pr, args.repo)
+        if flow_note:
+            print(flow_note)
         if args.ci_context is not None and isinstance(pr.get("statusCheckRollup"), list):
             pr["statusCheckRollup"] = [check for check in pr["statusCheckRollup"] if not isinstance(check, dict)
                                        or (check.get("name") or check.get("context")) != args.ci_context]

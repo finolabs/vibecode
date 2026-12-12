@@ -288,6 +288,19 @@ def checkout_line():
         return ""
 
 
+def release_flow_line():
+    """Read settings only, and print fixed words when either release preference is on."""
+    try:
+        from project_progress import find_root, release_flow
+        flow = release_flow(find_root(os.getcwd()))
+        release, build = flow['release-branch'][0], flow['dev-build'][0]
+        if 'on' in (release, build):
+            return f"Release flow: release branch {release}, dev build {build}\n"
+    except (OSError, ValueError, ImportError):
+        pass
+    return ""
+
+
 def state_block():
     # Read the host text once; when the reader is unavailable each line falls back to its own fixed words.
     try:
@@ -305,6 +318,7 @@ def state_block():
             f"Parallel slots: {parallel_words(families)}\n"
             f"{away_line()}"
             f"{overlay_lines()}"
+            f"{release_flow_line()}"
             f"{checkout_line()}")
 
 

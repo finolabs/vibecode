@@ -17,7 +17,8 @@ Run these steps for the current repository. Use the paths in this skill's base d
 3. For each open dispatch past half its budget, check artifacts as `delegate` "Budget and liveness" says. Report **running**, **stalled** or **ended without a finish line** from evidence (agent judgment). When dispatch rows were omitted, check their ages with `python3 -I <ledger.py> open --project <this repository's ledger project>` only if the project is known. A coordinator closes a run when its log or the repository shows how it ended, with that outcome and a note that it was closed late. Otherwise report it and ask the user.
    When the `delegate` skill is installed, run `python3 -I <ledger.py> stale` on every report. If it lists records, follow [references/open-runs.md](references/open-runs.md). Keep an empty stale check silent.
 4. Read the `Review by` date at the top of `delegate`'s `references/models.md` when installed. If today is past it, report that the capability map is stale and give the date.
-5. Sort the work of the recorded next release, or all work when none is recorded, into running, waiting on the user, to do and done. Render with [references/report.md](references/report.md).
+5. Keep the `Development build:` line the script prints when a build is recorded. Without one it prints nothing, and neither do you. Advisory (agent judgment).
+6. Sort the work of the recorded next release, or all work when none is recorded, into running, waiting on the user, to do and done. Render with [references/report.md](references/report.md).
 
 ## Purge
 

@@ -35,6 +35,7 @@
 | [Release 0.3.6: scope](release-0.3.6.md) | released; tagged v0.3.6 on 2026-12-04; a real upgrade from 0.3.5 on a user's machine remains unverified. |
 | [Release 0.3.7: scope](release-0.3.7.md) | released; tagged v0.3.7 on 2026-12-04; a real upgrade from 0.3.6 on a user's machine remains unverified. |
 | [Release 0.4.0: scope](release-0.4.0.md) | draft; scope and plan set by owner decisions 08/12/2026; not yet tagged. |
+| [Release flow](release-flow.md) | in progress; opt-in release branches and approved local development builds for 0.4.0. Real use on the plugin repository is an acceptance criterion. |
 | [Vibe-coding lessons (Pillar B)](vibe-coding-lessons.md) | draft; source gap analysis and proposed 0.4.0 changes. |
 | [Release 0.3.4: scope](release-0.3.4.md) | released; tagged v0.3.4 on 2026-11-27; a real upgrade from 0.3.3 on a user's machine remains unverified. |
 | [Checks](checks.md) | implemented; in 0.2.4: `verification` became checks (alias removed in 0.3.1), a per-repository check list from `/setup checks`, `checks.py run`, an optional pre-push hook, a cheaper cloud workflow and a labelled local receipt when cloud CI cannot run. |

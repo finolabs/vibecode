@@ -900,6 +900,12 @@
           "setup": "/setup release"
         },
         {
+          "id": "0.4.0/release-flow",
+          "kind": "setup",
+          "text": "Optional, off by default: one branch per version and development builds on your machine.",
+          "setup": "/setup release"
+        },
+        {
           "id": "0.4.0/status-report",
           "kind": "info",
           "text": "/status reports progress in chat; /status purge removes old dashboard files and usage data."
