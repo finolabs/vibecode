@@ -602,35 +602,35 @@ class DataRootTest(unittest.TestCase):
         decoy = self.home / "events"
         decoy.mkdir()
         (decoy / "consent.json").write_text("keep decoy unchanged")
-        spec = importlib.util.spec_from_file_location("root_refresh", ROOT / "skills/status/scripts/refresh.py")
-        refresh = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(refresh)
+        spec = importlib.util.spec_from_file_location("root_usage", ROOT / "skills/status/scripts/usage.py")
+        usage = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(usage)
         with mock.patch.dict(os.environ, {"FNL_STATE_DIR": str(decoy)}), mock.patch("builtins.print"):
-            refresh.cmd_consent(SimpleNamespace(revoke=True, yes=True))
+            usage.cmd_consent(SimpleNamespace(revoke=True, yes=True))
         self.assertIsNone(fm.read_consent())
         self.assertEqual((decoy / "consent.json").read_text(), "keep decoy unchanged")
 
     def test_invalid_root_consent_commands_exit_with_one_error_and_no_writes(self):
         self.pointer_to(identity="mismatch")
-        spec = importlib.util.spec_from_file_location("root_refresh_invalid", ROOT / "skills/status/scripts/refresh.py")
-        refresh = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(refresh)
+        spec = importlib.util.spec_from_file_location("root_usage_invalid", ROOT / "skills/status/scripts/usage.py")
+        usage = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(usage)
         before = {p.relative_to(self.home): p.read_bytes() for p in self.home.rglob("*") if p.is_file()}
         for revoke in (True, False):
             with self.subTest(revoke=revoke), mock.patch("builtins.print") as output:
                 with self.assertRaises(SystemExit) as error:
-                    refresh.cmd_consent(SimpleNamespace(revoke=revoke, retention=30, yes=True))
+                    usage.cmd_consent(SimpleNamespace(revoke=revoke, retention=30, yes=True))
                 self.assertEqual(str(error.exception), "consent: invalid data root; nothing recorded")
                 output.assert_not_called()
             self.assertEqual(before, {p.relative_to(self.home): p.read_bytes() for p in self.home.rglob("*") if p.is_file()})
 
     def test_revoke_without_state_is_idempotent(self):
-        spec = importlib.util.spec_from_file_location("root_refresh_empty", ROOT / "skills/status/scripts/refresh.py")
-        refresh = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(refresh)
+        spec = importlib.util.spec_from_file_location("root_usage_empty", ROOT / "skills/status/scripts/usage.py")
+        usage = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(usage)
         with mock.patch("builtins.print"):
-            refresh.cmd_consent(SimpleNamespace(revoke=True, yes=True))
-            refresh.cmd_consent(SimpleNamespace(revoke=True, yes=True))
+            usage.cmd_consent(SimpleNamespace(revoke=True, yes=True))
+            usage.cmd_consent(SimpleNamespace(revoke=True, yes=True))
         self.assertFalse(self.default.exists())
 
     def test_move_makes_existing_empty_target_private(self):

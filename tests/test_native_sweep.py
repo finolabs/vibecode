@@ -10,7 +10,6 @@ YES = "Offer neutral Yes and No choices with none preselected or marked recommen
 QUESTIONS = {
     "setup/SKILL.md": ("A bare run says", "Offer the beginner path"),
     "setup/references/mode.md": ("2. Ask the preferences question",),
-    "setup/references/features/metrics.md": ("Let Antigravity record plugin usage for your private dashboard?",),
     "setup/references/features/compaction.md": (
         "Choose when Claude Code or Codex shortens a long conversation to make room?", "Save the shown limit and both reminder percentages?",
         "Set up Antigravity to ask for a fresh session when a saved conversation grows too large?", "Save the shown Antigravity session stop and its size limit?",

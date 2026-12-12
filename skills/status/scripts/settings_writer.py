@@ -528,7 +528,7 @@ def rollback_answers(document):
         "heavy_jobs": {"limits": settings.heavy_limits(snap)[0], "gate": settings.heavy_gate(snap),
                        "load_guard": settings.load_guard(snap)},
         "sandbox": policy, "afk": away,
-        "agent_snapshot": {view: settings.agent_snapshot(view, snap) for view in ("dashboard", "pause")},
+        "agent_snapshot": {"pause": settings.agent_snapshot(snap)},
         "project_progress": settings.project_progress(snap) is not None,
         "compaction_stop": {"limit_bytes": settings.compaction_stop(snap), "nudge_bands": settings.nudge_bands(snap)},
         "setup_features": settings.setup_features(snap),

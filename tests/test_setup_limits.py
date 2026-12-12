@@ -31,9 +31,6 @@ INVENTORY = [
     (9, "Save which AI helpers review code, check safety and watch project progress?", "features/roles.md"),
     (9, "Set up this AI helper to post its own review comments on this repository’s pull requests?", "features/roles.md"),
     (10, "Let this plugin keep a private record of how its skills and helpers are used on this computer?", "features/metrics.md"),
-    (11, "Let Antigravity record plugin usage for your private dashboard?", "features/metrics.md"),
-    (12, "Show progress from task lists and work records on your private dashboard?", "features/metrics.md"),
-    (13, "Show how many Claude, Codex and Antigravity programs are running under your account?", "features/metrics.md"),
     (14, "Choose when Claude Code or Codex shortens a long conversation to make room?", "features/compaction.md"),
     (14, "Where should this limit apply?", "features/compaction.md"),
     (14, "How many tokens should the conversation reach before it is shortened?", "features/compaction.md"),
@@ -44,9 +41,6 @@ INVENTORY = [
     (16, "Hide this plugin’s local working files from Git’s untracked-file list?", "core.md"),
     (17, "Save these plugin rules for AI sessions in this repository?", "core.md"),
     (18, "How does this repository keep its building plan and task progress?", "core.md"),
-    (19, "Link this repository’s dashboard progress to the task records named here?", "features/project.md"),
-    (19, "Use this checkbox file to count this repository’s tasks on the dashboard?", "features/project.md"),
-    (20, "Show this name for the repository on your private dashboard?", "features/project.md"),
     (21, "Save these instructions for future AI sessions in the scope shown?", "instructions/procedure.md"),
     (22, "Which kinds of work would you like optional helpers for?", "features/companions.md"),
     (23, "Show how you can install this optional helper yourself?", "features/companions.md"),
@@ -282,8 +276,8 @@ class ConsentInventoryTests(unittest.TestCase):
             self.assertEqual(hits, [REFS / home], "row %d: %r" % (row, sentence))
 
     def test_inventory_covers_every_row(self):
-        # Row 7, the judge question, was removed with Jev (26/11/2026).
-        self.assertEqual({row for row, _, _ in INVENTORY}, set(range(1, 25)) - {7})
+        # This inventory pins verbatim wording for the questions outside the status-report change.
+        self.assertEqual({row for row, _, _ in INVENTORY}, set(range(1, 25)) - {7, 11, 12, 13, 19, 20})
 
     def test_core_read_back_holds_inert_facts_only(self):
         core = (REFS / "core.md").read_text()
@@ -424,10 +418,6 @@ class EntryAndVocabularyTests(unittest.TestCase):
             else:
                 stale = [n for n, line in enumerate(text.splitlines(), 1) if retired.search(line)]
                 self.assertEqual(stale, [], path.name)
-
-    def test_dashboard_hint_names_the_setup_command(self):
-        text = (ROOT / "skills/status/assets/dashboard.js").read_text()
-        self.assertIn("project settings need setup again (/setup delegation).", text)
 
     def test_removed_skills_are_gone_and_scripts_moved(self):
         for name in ("fnl-setup-instructions", "fnl-scan-agents", "fnl-set-mode"):
