@@ -92,8 +92,8 @@ Translate Anthropic's published engineering lessons on agentic workflows and vib
 - **Enforcer rule:** Only changes with an explicit, named enforcer enter the release: a host setting, a hook, the review gate, or agent judgment explicitly marked advisory. Unenforced rules are excluded.
 
 #### Acceptance criteria
-- [ ] Every lesson from the sources named in the gap table is evaluated in `docs/specs/vibe-coding-lessons.md`. Open (12/12/2026): `docs/specs/vibe-coding-lessons.md` evaluates all 113 pinned lessons, but the four live sources still need the recorded re-sweep.
-  - *Checked by:* #487 evaluates every lesson of its pinned source inventory (113 lesson IDs in 85 rows) in `docs/specs/vibe-coding-lessons.md`. The box stays open until the live-page re-sweep listed in "Known follow-ups" confirms the live pages add no lesson beyond that inventory.
+- [x] Every lesson from the sources named in the gap table is evaluated in `docs/specs/vibe-coding-lessons.md`. Evidence (12/12/2026): the table evaluates all 113 pinned lessons, and "Live page re-sweep (12/12/2026)" compares the four live pages with it.
+  - *Checked by:* #487 for the pinned inventory, and the re-sweep section for the live pages.
 - [x] Every adopted rule specifies its exact enforcer (host setting, hook, review gate, or advisory agent judgment).
   - *Checked by:* the review gate on each pull request that adopts a rule; each adopted item names its enforcer, approved by an independent review (#500, #501, #502, #504).
 - [ ] Required hook, script, or documentation changes are implemented with corresponding automated tests. Open (12/12/2026): The mechanical batch has unit and copy-parity tests, but passing behavior evals for the starting check, criterion trace and orchestration evidence are unrecorded.
@@ -369,7 +369,7 @@ None.
 - The baseline reproduction instructions in `docs/specs/token-budget.md` (code review of #512): point its pinned-checkout instructions at the re-measured exceptions in "Targets".
 - Pillar B evals: prompts may penalize a clarifying turn (#501), scaffolds do not isolate Git hooks (#501, #502), a stronger negative fixture for #502 (its negative case should implement the edge case but omit its proof), and `tests/test_eval_graders.py` does not catch a two-document `case.yaml`.
 - `brief_check.py` accepts an unfilled bracket placeholder and lacks fenced marker and label tests (#500).
-- Pillar B lessons: re-check the four named live pages for lessons added since the #487 inventory, for example deciding whether a hook failure should block the action.
+- Pillar B lessons: hints deferred by the re-sweep of 12/12/2026 (a project hook that must block on its own failure, `.worktreeinclude`, a fresh session after a long idle time).
 - Pillar B evals: run the eval cases of #501, #502 and #504, and check the third B criterion when they pass.
 - Hook launch: Codex, and any host without an exec-form hook launch, keeps a shell launch for its hooks as a recorded host limit (owner decision, 09/12/2026). Revisit when the host documents an argument-list launch.
 - Review carry: shipped in #524, not deferred. `review_route.py` now walks verified base merges before the first verdict too, and a binding on such a merge is ignored. The newest non-exempt head still needs its own binding, as before.
