@@ -18,7 +18,7 @@ import run_env
 from run_env import DISPATCH_ID
 
 REPOSITORY_SECONDS = 5
-MAX_WORKTREES = 16
+MAX_WORKTREES = 64
 MAX_STATE_ENTRIES = 4096
 MAX_GIT_BYTES = 64 * 1024
 MAX_COMMITS = 10000
@@ -85,8 +85,8 @@ def worktree_heads(output):
             if not OBJECT_ID.fullmatch(head):
                 raise ValueError("invalid detached worktree head")
             detached.append(head.decode("ascii"))
-    if not 1 <= len(paths) <= MAX_WORKTREES:
-        raise ValueError("repository exceeds the worktree survey bound")
+    if not paths:
+        raise ValueError("empty worktree list")
     return paths, detached
 
 
@@ -119,7 +119,7 @@ def git_evidence(checkout, stamp):
     try:
         paths, detached = worktree_heads(git(deadline, checkout, "worktree", "list", "--porcelain", "-z"))
     except GIT_ERRORS:
-        return [], None, None
+        return None, None, None
     commits = None
     if stamp is not None:
         try:
@@ -130,7 +130,8 @@ def git_evidence(checkout, stamp):
         except GIT_ERRORS:
             pass
     validated = {path for path in paths if matching_worktree(path, checkout)}
-    states = [worktree_state(deadline, path) if path in validated else (None, None) for path in paths]
+    states = [worktree_state(deadline, path) if index < MAX_WORKTREES and path in validated else (None, None)
+              for index, path in enumerate(paths)]
     dirty, unpushed = zip(*states)
     summary = {"total": len(paths), "dirty": None if None in dirty else sum(dirty),
                "unpushed": None if None in unpushed else sum(unpushed),
@@ -248,12 +249,15 @@ def survey(handovers, read_holder, lifetime):
         checkout = entry["checkout"]
         state = repo_registry.checkout_state(key, checkout)
         holder, handover, stamp = holder_and_handover(key, current, entries, read_holder, handovers, lifetime)
-        paths, commits, trees = git_evidence(checkout, stamp) if state == "ready" else ([], None, None)
-        checkout_ids = {store.identity_digest(path) for path in (checkout, *paths) if repo_registry.display_text(path)}
-        project = projects[key]
-        if project is not None and list(projects.values()).count(project) != 1:
-            project = None
-        recent, open_runs = ledger_evidence(records, checkout_ids, project, stamp)
+        paths, commits, trees = git_evidence(checkout, stamp) if state == "ready" else (None, None, None)
+        if paths is None:
+            recent, open_runs = None, None
+        else:
+            checkout_ids = {store.identity_digest(path) for path in (checkout, *paths) if repo_registry.display_text(path)}
+            project = projects[key]
+            if project is not None and list(projects.values()).count(project) != 1:
+                project = None
+            recent, open_runs = ledger_evidence(records, checkout_ids, project, stamp)
         coord = entry["coordinator"]
         coordinator = None if coord is None else {"host": coord["host"], "install": coord["install"]}
         rows.append(dict(name=entry["name"], checkout=checkout, checkout_state=state, holder=holder,
