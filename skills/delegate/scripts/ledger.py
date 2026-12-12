@@ -611,6 +611,12 @@ def cmd_start(args):
     print("label: " + run_label(args.agent, args.model, args.project, args.task), file=sys.stderr)
     for warning in warnings:
         print(warning, file=sys.stderr)
+    coordinator = args.coordinator or "claude"
+    if low_coordinator_quota(coordinator):
+        from shlex import quote
+        script = quote(str(Path(__file__).resolve().with_name("handover_state.py")))
+        print(f"Coordinator quota is low. Save the handover now: python3 -I {script} "
+              f"write --repo . --session '<session-id>' --host {coordinator} < '<handover-file>'", file=sys.stderr)
     spawn_cleanup(args.checkout)
 
 
@@ -1649,6 +1655,31 @@ def claude_label_owned(account, labels, entries, qp):
         if any(other in known for other in quota_labels("claude", quota_account("claude", owner)) if other != label):
             return False
     return True
+
+
+def low_coordinator_quota(coordinator):
+    """Use the coordinator family's cached pools and rate-limit marker without probing."""
+    agent = QUOTA_FAMILY.get(coordinator)
+    if agent is None:
+        return False
+    try:
+        import quota_probe as qp
+        current = qp.now()
+        with qp.state_folder(read_only=True) as folder:
+            cache = qp.read_cache(folder)
+            if any(qp.fresh(entry, current) and any(pool["remaining_fraction"] <= 0.10 for pool in entry["groups"])
+                   for entry in cache.get(agent, {}).values()):
+                return True
+            marked = qp.limit_markers(folder).get(agent)
+            if marked:
+                try:
+                    backoffs = qp.read_json(folder, "backoff.json")
+                except FileNotFoundError:
+                    backoffs = {}
+                return qp.limited_until(agent, marked, cache, current, backoffs) is not None
+    except Exception:
+        pass
+    return False
 
 
 def quota_snapshot(agent, install, model):

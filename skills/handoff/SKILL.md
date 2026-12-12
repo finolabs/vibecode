@@ -1,8 +1,8 @@
 ---
 name: handoff
-description: Write a self-contained brief and dispatch one task to an agent under a hard time budget, or save a handover. Use when handing one task or half-finished work to an agent, writing its brief, restarting a stalled or timed-out run, sending findings back for a fix, or wrapping up to resume. Choosing agents is delegate.
+description: Write a brief and dispatch one task under a hard time budget, restart stalled or timed-out runs, send findings for a fix, or save a handover to resume later. Use when asked to take over, continue from the other agent, or when Claude is out of quota. Agent choice is delegate.
 user-invocable: true
-argument-hint: "[--agent claude|codex|antigravity|zcode] [--model <id>] [--worktree] <task>"
+argument-hint: "[--agent claude|codex|antigravity|zcode] [--model <id>] [--worktree] <task> | takeover"
 ---
 
 # Handoff
@@ -15,6 +15,8 @@ The receiving agent starts with **zero context**: the brief is everything it kno
 
 - **Dispatch**: a task goes to another agent now, with or without a named agent (`delegate` picks the agent when none is named). Everything below applies.
 - **Resume**: the user is stopping or switching and asks to save the state, wrap up, continue later or hand over for later, to a new session or another agent. You write the handover and launch nothing; see "Resume".
+
+- **Take over**: on a takeover request or `/handoff takeover`, follow `tidy`’s `references/takeover.md`.
 
 When unsure whether the work starts now or later, ask in one line.
 
@@ -40,7 +42,7 @@ Read [references/brief-template.md](references/brief-template.md) in full before
 
 **Prose output.** Write the brief in English and name the output language and tone in the Task. When the result is social content or a document for readers, and the user's instructions give an editing pass for that language, the coordinator runs the pass at acceptance; the agent does not. A plain reply to a user needs no pass.
 
-For Antigravity runs outside the shared sandbox, write an edit-only brief when its commands fall outside both its allow-rules and what the user granted for this run (`delegate` "Route"), and paste the search results or excerpts it would otherwise fetch.
+For Antigravity outside the shared sandbox, read [references/antigravity.md](references/antigravity.md).
 
 ## Dispatch
 

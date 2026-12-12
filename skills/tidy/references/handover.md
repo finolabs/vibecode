@@ -18,3 +18,5 @@ The reader is a future session or agent with zero context. Use the `handoff` bri
 2. Do the first unfinished step.
 3. Stop and ask the user before a merge, a deploy, a deletion, or anything outside the handoff's constraints.
 4. Update the same note as each step finishes, so the next reader sees the current state; open a new handoff only when the work changes hands again.
+
+For milestone and low-quota saves, see [save-handover.md](save-handover.md).

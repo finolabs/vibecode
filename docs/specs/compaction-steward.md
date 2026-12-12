@@ -33,6 +33,8 @@ Context numbers can now come from the opt-in Claude Code and Antigravity status-
 
 ### 1. Handover state (F)
 
+For 0.4.0, [coordinating host takeover](host-takeover.md) defines repository-scoped saves with `--repo <path>` and their priority within the cap. The session-only format and read lifetime below still apply.
+
 `scripts/handover_state.py`, stdlib only, no network, no subprocess.
 
 - `write --session <id> [--repo <code>]` reads UTF-8 text on stdin (at most 8 KiB;

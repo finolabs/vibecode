@@ -4,6 +4,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Added
+
+- Open another host in the repository and use `handoff takeover` to resume from the latest repository handover. The coordinator record is advisory, and dispatch warns when the current host should save before its quota runs out.
+
 ## [0.4.0] - 2026-12-12
 
 In phase 0 the removals below are breaking, so this release bumps MINOR, and the 0.3.8 work ships with it ([spec](docs/specs/advisor-goal-and-verify.md), owner decisions 05/12/2026).
