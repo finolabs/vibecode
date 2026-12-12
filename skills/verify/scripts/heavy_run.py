@@ -1518,6 +1518,7 @@ class Share:
         try:
             # Its waiting lines would repeat this batch's own, so only its module lines are shown.
             self.child = subprocess.Popen(share_launch([*options, '--', *command]), stdin=subprocess.DEVNULL,
+                                          env=run_env.environment(names=args.pass_env),
                                           stderr=subprocess.DEVNULL, pass_fds=(self.file.fileno(),))
         except OSError:
             self.file.close()
