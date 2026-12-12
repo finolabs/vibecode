@@ -27,7 +27,7 @@ Name the triggered boundaries in the receipt. A trigger raises depth to at least
 - The reviewer is independent, as `review-gate` says, with the security coverage named in the packet.
 - A diff review uses the two rings of `review-gate` "Review scope", with the second ring traced along **trust paths**: every entry point that reaches the changed code (API routes, CLI commands, background jobs, tool calls and model prompts), the authentication and authorization checks on each path, and every store and output the changed code writes (databases, caches, search indexes, logs, exports).
 - When no trigger matches, the report is short: the trust paths checked and the verdict.
-- Code and security review run as separate reviewers in parallel by default; one reviewer covers both only when scoped policy permits and the packet names both coverages.
+- Follow the router for code and security: one run with one comment per kind when it prints `dispatch <family> review-kind=<kinds>`, otherwise separate reviewers in parallel.
 
 ## Instruments
 

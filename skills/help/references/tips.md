@@ -7,7 +7,7 @@ Read the shared rules in [map.md](map.md#rules). Give the tips that fit the ques
 - **Check before you change.** Use `/setup doctor` to see what is configured.
 - **Set away coverage.** Tick repositories in `/afk start`. `/afk repos` lists defaults.
 - **Convert machine settings once.** `/setup` offers to move the settings that scripts read from `host.md` into `settings.json` in the data folder, after a preview and with backups; update the plugin on every host first. Afterwards change them through `/setup`, and keep only prose in `host.md`.
-- **See how reviews and heavy jobs are going.** Opt in with `/setup metrics`, then open the plugin's `status` for merge outcomes, before/after wait and round coverage, dispatch effort, quota spent and heavy-job waits.
+- **See repository progress.** Ask about progress or run `/status` for task counts, open pull requests and delegated runs. With usage metrics on, the seven-day delegation line also counts kept tasks. For run results by model and effort, use the `delegate` skill’s `ledger.py summary --scorecard`, or use `--quota` for quota spent per dispatch.
 - **Type the full name when a host command shares it.** On Claude Code, `/finolabs-vibecode:help` and `/finolabs-vibecode:status` reach this plugin; on Codex type `$` instead of `/`.
 - **Keep the main checkout on the default branch.** Every branch gets its own worktree. After a merge, `worktree_sweep.py list` shows which ones can go (`commit-messages`). For delegated work, `tidy` cleans up its repository's worktrees and archives the coordinator's eligible sessions.
 - **Shape before you build.** Say "let's brainstorm" or "let's discuss" and `shape` interviews you; nothing is acted on until you confirm.

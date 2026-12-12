@@ -100,6 +100,10 @@ class HandoverRepositoriesTest(HandoverFixture):
     RUN = "d20261212-120000-abcd"
     FINISHED = "d20261212-120001-abcd"
 
+    def setUp(self):
+        super().setUp()
+        hs.use_delegate_scripts()  # the tests import repo_registry themselves, in any order
+
     def register(self, action, repo, session=FIRST, host="claude", raw=b"Private next action\n"):
         return self.cli(action, "--repo", repo, "--session", session, "--host", host, raw=raw)
 
@@ -266,10 +270,59 @@ class HandoverRepositoriesTest(HandoverFixture):
         self.git(healthy, "config", "core.fsmonitor", "exit 99")
         with mock.patch("handover_survey.MAX_WORKTREES", 1):
             rows = {row["name"]: row for row in self.survey()}
-        self.assertIsNone(rows["bounded"]["worktrees"])
+        self.assertEqual(rows["bounded"]["worktrees"], {"total": 2, "dirty": None, "unpushed": None, "unknown": 1})
         self.assertEqual(rows["healthy"]["worktrees"]["unknown"], 0)
         self.assertIsNone(rows["filtered"]["worktrees"]["dirty"])
         self.assertEqual(rows["filtered"]["worktrees"]["unknown"], 1)
+
+    def test_survey_worktrees_exceeding_limit_preserves_open_runs_and_counts_unknown(self):
+        repo = self.repository("many-worktrees")
+        self.assertEqual(self.register("write", repo), (0, "", ""))
+        key = hs.repository_key(repo)
+        saved, = self.folder.glob(f"*-{key}-*.md")
+        old = time.time() - 60
+        os.utime(saved, (old, old))
+        linked1 = str(Path(repo).with_name("many-linked-1"))
+        linked2 = str(Path(repo).with_name("many-linked-2"))
+        self.git(repo, "worktree", "add", "-q", "--detach", linked1)
+        self.git(repo, "worktree", "add", "-q", "--detach", linked2)
+        self.git(linked2, "commit", "-q", "--allow-empty", "-m", "Detached")
+        records = [
+            dict(event="start", id=self.RUN, project="many-worktrees",
+                 checkout_id=hs.session_digest(linked2),
+                 ts=hs.utc(time.time() + 60), task="Private ledger task",
+                 kind="implement", grade=1, agent="codex", model="test", reason="test")
+        ]
+        journal = self.root / "ledger.jsonl"
+        journal.write_text("".join(json.dumps(record) + "\n" for record in records))
+        with mock.patch("handover_survey.MAX_WORKTREES", 1):
+            rows = self.survey()
+        row, = rows
+        self.assertEqual(row["commits_after_handover"], 2)
+        self.assertEqual(row["worktrees"], {"total": 3, "dirty": None, "unpushed": None, "unknown": 2})
+        self.assertEqual(row["open_runs"], [self.RUN])
+
+    def test_survey_failed_worktree_list_reports_open_runs_and_ledger_as_unknown(self):
+        repo = self.repository("failed-worktrees")
+        self.assertEqual(self.register("write", repo), (0, "", ""))
+        records = [
+            dict(event="start", id=self.RUN, project="failed-worktrees",
+                 checkout_id=hs.session_digest(repo),
+                 ts=hs.utc(time.time() + 60), task="Private ledger task",
+                 kind="implement", grade=1, agent="codex", model="test", reason="test")
+        ]
+        journal = self.root / "ledger.jsonl"
+        journal.write_text("".join(json.dumps(record) + "\n" for record in records))
+        with mock.patch("handover_survey.git", side_effect=subprocess.SubprocessError("worktree list failed")):
+            row, = self.survey()
+            self.assertIsNone(row["open_runs"])
+            self.assertIsNone(row["ledger_records_after_handover"])
+            code, output, error = self.cli("survey")
+            self.assertEqual((code, error), (0, ""))
+            self.assertIn("open runs unknown", output)
+            self.assertIn("later ledger records unknown", output)
+            self.assertNotIn("open runs none", output)
+            self.assertNotIn(self.RUN, output)
 
     def test_worker_cannot_survey(self):
         with mock.patch.dict(os.environ, {"FNL_RUN_ROLE": "worker", "FNL_DISPATCH_ID": self.RUN}):

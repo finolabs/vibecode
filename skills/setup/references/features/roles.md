@@ -26,7 +26,7 @@ A yes does not follow from any other answer. After conversion use `settings_setu
 
 ## Roles
 
-Ask after showing the exact matrix lines: "Save which AI helpers review code, check safety and watch project progress?"
+Ask after showing the exact matrix lines: "Save which AI helpers review changes, give advice and plan work?"
 Yes: Carry the shown roles into the assignment matrix preview; the matrix's save question writes them in local host.md. Saving sends nothing; later tasks use the selected helpers’ providers. This grants no access or posting rights.
 No: Leave assignments unchanged; ask later.
 Undo: Restore or change these role lines through setup.

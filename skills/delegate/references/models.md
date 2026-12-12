@@ -6,7 +6,7 @@ Benchmark figures below are BenchLM's (benchlm.ai, data as of 2026-12-06, read 2
 
 Codex and Antigravity lineups come from `codex debug models` (codex-cli 0.177.3) and `agy models` (agy 1.5.29), their tiers from the providers' model pages.
 
-This file is seed data and evidence, not a routing table. The machine's user-confirmed `Agents on this machine` section in host config wins for presence, coordinator family and allowed models; `unverified` is not permission to probe or dispatch. Refresh it with `/setup scan`.
+This file is seed data and evidence, not a routing table. The machine's user-confirmed agent inventory wins for presence, coordinator family and allowed models; `unverified` is not permission to probe or dispatch. Refresh it with `/setup scan`.
 
 Model lineups, quotas and flags change every few weeks: before routing on a model, confirm it still exists with the recheck command, and update the catalog (`matrix_defaults.json` beside `decision_matrix.py`) when it has drifted, then regenerate the block below. Past the review-by date, treat every model as unverified until its recheck command confirms it; whoever updates the file sets both dates again as ISO dates (`YYYY-MM-DD`), the review-by date at most a month after the check. Vendor benchmark numbers are the vendor's own; the ledger summary (`status`) is the evidence that counts on this machine.
 

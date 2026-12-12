@@ -9,7 +9,7 @@ A repository may reorder or remove, for itself only, the `implement.*` and `plan
 On a legacy install create the prose from `delegate`'s `references/host-template.md`, preserving the scan section byte for byte, and fill how this computer invokes the present agents and the durable folder for briefs and logs. The template holds prose only, so write the two machine sections below by hand in canonical `host.md`, in exactly these shapes:
 
 - `## Coordinators and reach`: one table whose header row is `| Coordinator | Claude Code | Codex | Antigravity | ZCode |`, then the separator row, then one row per agent that may coordinate, named as in the header, with `—` in its own column and `yes` or `no: <reason>` in each other column. A row of another width, or a header that does not start with `Coordinator`, is ignored, so every `no` in it is lost.
-- `## Heavy jobs`: `- Load limit: <n>`, `- Memory minimum GB: <n>`, `- Unit test memory minimum GB: <n>`, `- Unit test memory ceiling GB: <n>`, `- Memory window seconds: <n>`, `- Swap-out limit MB per second: <n>`, `- Wait cap minutes: <n>`, `- Max job minutes: <n>`, `- Light slots: <n>` and `- Light load: <n>`. A missing line takes its default (25, 4, 0.5, 2, 60, 5, 40, 90, 3 and 15); these are starting values, not measured safe limits.
+- `## Heavy jobs`: `- Load limit: <n>`, `- Memory minimum GB: <n>`, `- Unit test memory minimum GB: <n>`, `- Unit test memory ceiling GB: <n>`, `- Memory window seconds: <n>`, `- Swap-out limit MB per second: <n>`, `- Wait cap minutes: <n>`, `- Max job minutes: <n>`, `- Light slots: <n>` and `- Light load: <n>`. A missing line takes its default (25, 4, 1.5, 2, 60, 5, 40, 90, 3 and 15); these are starting values, not measured safe limits.
 
 ## Routing sources
 
