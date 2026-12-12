@@ -277,6 +277,11 @@ def preview(target, content_file, block):
                         if existing is not None else "not needed"))
     if overlay:
         print("Also: adds AGENTS.afk.md* to .git/info/exclude and records this file's SHA-256 as the overlay's trust anchor")
+    for line in old_text.splitlines()[:10]:
+        if re.match(r"^\s*(?:<!--\s*|[#;/*%-]+\s*)?(?:this file is )?generated from\b", line, re.I):
+            print(line)
+            print("Edit the source instead. The next build will drop this change.")
+            break
     for line in diff:
         print(line)
     print("Digest: " + value)

@@ -325,6 +325,13 @@ class Convert(Base):
                              [(e.install, e.model, e.effort) for e in entries])
         self.assertEqual(self.cli('convert')[0], 3)
 
+    def test_convert_names_a_second_install_without_an_unexpected_change(self):
+        self.set_host(host(['claude: levels 1-5', 'codex: levels 1-5; model gpt-6.2-sol',
+                            'codexalt: levels 1-5; model gpt-6.2-sol']))
+        code, out, err = self.cli('convert')
+        self.assertEqual(code, 0, err)
+        self.assertIn('expected change 7 (lists another install for the same model family and model)', out)
+
     def test_what_cannot_convert_writes_nothing(self):
         self.set_host(host(['claude: levels 1-5; model claude-sonnet-5-5', 'codex: levels 5-5']))
         code, out, _ = self.cli('convert')

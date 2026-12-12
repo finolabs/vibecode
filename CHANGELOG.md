@@ -127,6 +127,9 @@ In phase 0 the removals below are breaking, so this release bumps MINOR, and the
 
 ### Fixed
 
+- `/setup doctor` reads safe shared plugin folders, compares recorded installs, flags stale heavy-job hooks and reports instructions that use removed skills. It names the setup command for paths tied to a package version. Quota setup prefers an existing stable link that passes its path checks.
+- `/setup instructions` shows the source of generated instruction files before asking to write.
+- Matrix conversion explains when a row adds another install of the same family and model.
 - Decision matrix conversion keeps identical installs of a plan or review holder's family as ordered fallback candidates. When a review's legacy order cannot be represented, conversion names the installs and explains how to reorder their assignment lines.
 - Batches of plain unittest modules now continue between modules in the shared sandbox when kernel memory pressure is unreadable and the available-memory estimate meets the unit-test minimum.
 - The merge check reports tied newest batch receipts as a block even when hosted checks pass and `deferred-tests` is unset.
