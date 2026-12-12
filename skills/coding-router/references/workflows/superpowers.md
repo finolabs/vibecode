@@ -8,6 +8,8 @@ The pack's skills are installed for this repository, or the repository's or the 
 
 ## Steps
 
+Use an implementation-plan phase as the pull request unit, with the fallback in none.md.
+
 | Step in none.md | Carried by |
 | --- | --- |
 | 1. Clarify | `brainstorming` when the intent or design is open; `shape` when `brainstorming` is missing. Stop when the criteria are checkable. Run that skill's interview, but put its questions through the host's native question tool (advisory, agent judgment). |

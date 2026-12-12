@@ -1501,6 +1501,23 @@ def release_flow_note(pr, repo):
     return None
 
 
+def unit_note(pr, repo, number):
+    """Remind the author about pull request units when another open, non-draft pull request shares the base."""
+    try:
+        author, base = login(pr), pr.get("baseRefName")
+        if not author or not base:
+            return None
+        # The current pull request can occupy one result.
+        listed = json.loads(gh("pr", "list", "--repo", repo, "--state", "open", "--base", base, "--author", author,
+                               "--draft=false", "--limit", "2", "--json", "number,isDraft"))
+        if any(type(item["number"]) is int and item["number"] != int(number) and item["isDraft"] is False
+               for item in listed):
+            return "note  one unit takes one pull request. Check whether the other open pull requests share this unit."
+    except (Unknown, OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return None
+
+
 def merge_order_notes(repo, number, files, can_write, base):
     """`note` lines for the other open pull requests into the same base branch `base` (at most MERGE_ORDER_CAP read)
     holding a counted approval that may carry over a base merge, when both change the same code or instruction file,
@@ -1668,6 +1685,9 @@ def main(argv=None):
         flow_note = release_flow_note(pr, args.repo)
         if flow_note:
             print(flow_note)
+        note = unit_note(pr, args.repo, args.number)
+        if note:
+            print(note)
         if args.ci_context is not None and isinstance(pr.get("statusCheckRollup"), list):
             pr["statusCheckRollup"] = [check for check in pr["statusCheckRollup"] if not isinstance(check, dict)
                                        or (check.get("name") or check.get("context")) != args.ci_context]

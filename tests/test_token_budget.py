@@ -160,7 +160,7 @@ CONDITIONAL_CEILINGS = {
 }
 
 # The spec's isolated startup profile: an empty home as working folder and as the password database's home,
-# a literal environment, `{}` on stdin, and update_check.py's detached fetch replaced with a no-op.
+# a literal environment, `{}` on stdin, and an installed version fixture with no detached fetch.
 CHILD = (
     "import importlib, os, pwd, runpy, sys\n"
     "home, scripts, script = sys.argv[1:4]\n"
@@ -170,6 +170,7 @@ CHILD = (
     "if script.endswith('/update_check.py'):\n"
     "    module = importlib.import_module('update_check')\n"
     "    module.start_fetch = lambda: None\n"
+    "    module.installed_version = lambda: '0.4.0'\n"
     "    sys.exit(module.main(sys.argv[1:]))\n"
     "runpy.run_path(script, run_name='__main__')\n"
 )

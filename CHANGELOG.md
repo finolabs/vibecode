@@ -4,6 +4,12 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Changed
+
+- Before writing or creating a branch or worktree, every coordinator in Delegation mode `auto` decides whether to keep or hand off each implementation task, including a single task. Chat decisions and preferences can travel in the brief.
+- The router checks for the unit’s open integration branch before anyone branches or opens a pull request. A unit without one gets one draft pull request. The merge check reminds authors with other open, non-draft pull requests on the same base of the rule without affecting its verdict.
+- To refresh an existing instruction block, run project-scope `/setup` and approve the Agent skills preview.
+
 ## [0.4.0] - 2026-12-12
 
 - Token-budget checks verify startup handler counts and matchers and measure hooks with a synthetic account.

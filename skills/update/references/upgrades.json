@@ -830,7 +830,7 @@
         {
           "id": "0.4.0/removed-aliases",
           "kind": "rename",
-          "text": "The older names were removed with no alias: type help instead of ask, afk instead of brb, and tidy instead of session-hygiene. /setup doctor lists instruction files that still name them."
+          "text": "Use help, afk and tidy for ask, brb and session-hygiene (no aliases). /setup doctor finds old names. Refresh the Agent skills block with project /setup."
         },
         {
           "id": "0.4.0/settings-file",

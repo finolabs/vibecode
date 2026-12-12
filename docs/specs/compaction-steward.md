@@ -61,9 +61,10 @@ a `session_id` is present it appends the output of the `read` function of
 `handover_state.py` under the heading `Handover before compaction`. It exits 0 and
 fails closed (adds no handover text) on any error, uses no network, and leaves its existing
 output unchanged. On the same `compact` input, when Delegation mode is not `manual`,
-it first prints one fixed reminder of at most 500 characters and no data: apply
-`delegate` "Keep or hand off" before the first of two or more independent tasks,
-send reviews and parallel work to another agent family when one is present, and
+it first prints one fixed reminder of at most 500 characters and no data: under
+`auto`, apply `delegate` "Keep or hand off" to each implementation task before code
+reads, writes or branch and worktree creation. Under `suggest`, apply it before
+starting multiple independent tasks. Send reviews and parallel work to another agent family when one is present, and
 re-read `delegate` if its steps are not in context. A compaction drops the skill
 body; in a small sample of 10 sessions (November 2026 usage events) runs handed to
 other families fell from 1.37 to 0.70 per hour after the first compaction, with
