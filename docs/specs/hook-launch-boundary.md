@@ -1,6 +1,6 @@
 # Hook launch boundary
 
-Status: implemented; Claude Code command hooks use direct launch; live host acceptance remains unverified.
+Status: implemented. Claude Code command hooks use direct launch. Auto-gate launch and fail-open checks were recorded on headless Claude Code 2.1.346 on 13 December 2026. Code Mode remains unverified.
 
 ## Contract
 
@@ -44,7 +44,7 @@ All rows previously used shell form and `python3` through `PATH`. All now use ex
 | Stop | All | afk_stop_hook.py | Event, session ID, cwd, stop-hook-active flag |
 | PermissionRequest | All | afk_permit_hook.py | Event, tool name, tool input and cwd for lease command recognition and request digest |
 | PreCompact | All | precompact.py | None |
-| PreToolUse | Write, Edit, MultiEdit, NotebookEdit | auto_gate_hook.py | Tool name, cwd |
+| PreToolUse | Write, Edit, MultiEdit, NotebookEdit, Bash, Monitor | auto_gate_hook.py | Tool name, cwd and command only for Bash. Monitor makes no decision. |
 | PreToolUse | AskUserQuestion | away_gate_hook.py | Tool name |
 | StopFailure | All | quota_limit_hook.py | Error category |
 | PreToolUse (installed by heavy_gate_setup.py) | Bash or Monitor | heavy_gate_hook.py | Tool name, then command only for Bash |

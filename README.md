@@ -275,7 +275,7 @@ The following distinguishes shipped support from live delivery; local tests do n
 | PreCompact summary instructions | Stdout feeds summary instructions | Plain stdout does not reach the model | No declaration |
 | Merge notice and dispatch nudge | `PostToolUse` line after `gh pr merge`, which can also start the worktree cleaner used by `tidy`; `UserPromptSubmit` line for this session's runs with no outcome | No declaration | No declaration |
 | Compaction handover re-injection | Declared on compact SessionStart; live order unverified | Declared on compact SessionStart; live order unverified | No automatic re-injection |
-| Auto gate / rate-limit marker | Opt-in auto gate and quota StopFailure marker; live delivery unverified | Neither declared | Neither declared |
+| Auto gate / rate-limit marker | Opt-in file/Bash auto gate and quota StopFailure marker (quota delivery unverified) | Neither declared | Neither declared |
 | Update check / update command | Startup check/notice verified; native `plugin update` help checked | Check/notice unverified; update commands run in an empty profile; recheck hook trust after updates | No automatic check hook; update command run in an empty profile |
 
 See [context snapshot](docs/specs/context-snapshot.md), [compaction delivery](docs/specs/compaction-steward.md#2-re-injection), [quota](docs/specs/quota-on-demand.md) and [update limits](skills/update/references/hosts.md) for the recorded contracts and remaining live checks.
@@ -478,6 +478,7 @@ The [0.2.0 changes](CHANGELOG.md#020---2026-11-08) include [review roles, the na
 
 Release 0.4.0 ([release record](docs/specs/release-0.4.0.md)):
 
+- **Opt-in auto gate on Bash.** Claude Code can nudge before a Bash branch or worktree start under Delegation mode `auto`. File tools and Bash share the same eight-hour repository window.
 - **One branch for a version, one build in use.** Opt in through `/setup release` or user setup. Units land on `dev/vX.Y.Z` before one release pull request. On your own machine the agent can apply each green landing with your approved commands (advisory, agent judgment). `/status` shows the recorded build. `dev_build.py return` restores the stable build. [Release flow](docs/specs/release-flow.md)
 
 - **Breaking: removed and renamed skills.** The names `ask`, `brb`, `gtg` and `session-hygiene` were removed in 0.4.0 (type `help`, `afk` and `tidy`), as were the pause and restore point skills; the navigator agent is now `/advisor goal`, and `checks` is renamed `verify` (`/setup checks` is now `/setup verify`). None keeps an alias. `/setup doctor` flags retired names and gaps in other local Claude Code and Codex installs with the plugin. Use `/setup instructions` to review and repair those files.
@@ -706,7 +707,7 @@ The main preferences are yours. They live in the machine settings (`delegation` 
 - **Routing.** `on` (default) or `off`. Off removes the Claude Code/Codex session-start router reminder; the skill still works when called by name. Antigravity's static always-on rule cannot honor this switch.
 - **Parallel runs.** The user sets a total from 1 to 32 and optional per-family caps in `/setup delegation`. The limit is per repository; a missing setting defaults to 3 and a malformed one reads as unknown. [`parallel_slots.py`](docs/specs/parallel-instances.md) checks advisory capacity snapshots, not reservations; the ledger does not enforce these limits.
 
-For Delegation mode `auto`, `/setup mode auto-gate on` offers a separate opt-in with a clear Yes or No. On Claude Code, the installed hook may deny the first file write in a repository without a decision in the last 8 hours, and, once its Bash matcher ships (held back until a shared fix of how hooks are launched lands), the first Bash call that, read lexically, starts a branch or worktree (`git worktree add`, `git switch -c`, `git checkout -b`); a recorded decision or prior denial allows later writes in that window, and expiry can cause one more denial. The hook allows on errors. It covers no other shell command and is not an approval or security control. Turn it off with `/setup mode auto-gate off` or `FNL_AUTO_GATE=off`. Antigravity and Codex have no auto gate declaration; agent judgment remains advisory there. Real-session delivery of this implementation is not verified.
+For Delegation mode `auto`, `/setup mode auto-gate on` offers a separate opt-in with a clear Yes or No. On Claude Code, the hook can nudge on the first file edit or Bash branch/worktree start in a repository (`git worktree add`, `git switch -c`, `git checkout -b`). Within the same eight-hour window, a recorded decision or prior denial lets later calls through. The hook allows on errors and skips Monitor. Turn it off with `/setup mode auto-gate off` or `FNL_AUTO_GATE=off`. On Antigravity and Codex the step is advisory. Host checks and the lexical grammar are in the [auto gate spec](docs/specs/auto-gate-start-of-work.md).
 
 Setup is user-invoked on Claude Code through `disable-model-invocation: true`. Codex and Antigravity have no verified equivalent; their invocation policy remains unverified.
 
