@@ -150,11 +150,7 @@ class SizeLimitTests(unittest.TestCase):
             self.assertTrue(path.is_relative_to(SKILL), str(path))
             loaded.add(path)
             text = path.read_text()
-            next_paths = references(text, path.parent)
-            if path == REFS / "core.md":
-                # Release flow loads only on request, after the bare core path.
-                next_paths = [p for p in next_paths if p.resolve() != REFS / "release-flow.md"]
-            pending += next_paths
+            pending += references(text, path.parent)
         for name in ("core.md", "scan.md", "mode.md", "work-tracking.md", "interview.md", "plain-language.md"):
             self.assertIn(REFS / name, loaded)
         total = sum(len(p.read_bytes()) for p in loaded)

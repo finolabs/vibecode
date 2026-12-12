@@ -902,7 +902,7 @@
         {
           "id": "0.4.0/release-flow",
           "kind": "setup",
-          "text": "Use /setup release to opt in to one branch per version or run development builds on your own machine. Both are off by default.",
+          "text": "Optional, off by default: one branch per version and development builds on your machine.",
           "setup": "/setup release"
         },
         {

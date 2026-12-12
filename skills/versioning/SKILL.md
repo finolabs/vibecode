@@ -22,14 +22,14 @@ One standard for every repository: applications, libraries, CLIs, services, plug
 
 - One bump per release, never per commit, PR, task or amendment. Unreleased changes accumulate into one pending bump, and its release notes (or a Sync Impact Report for a governance document) list every change in it.
 - An agent never cuts a release on its own. A release usually follows each finished spec: propose one when a spec is merged, summarizing what has accumulated, and let the owner decide. In phase 0 a spec's compatible changes bump the last digit; MINOR only when something breaks.
-- **Check the backlog first.** When the user starts preparing a version, or you propose one, run `/advisor goal` with its completeness question over everything planned for it, on the commit to release. Put the verdicts in the proposal; the user settles each item not met before the tag (advisory).
-- Before proposing a release, review everything that describes the product against what ships: diagrams, the README, docs, and in-product help with its feature map. Update what drifted, or say in the proposal why not (advisory, agent judgment).
+- **Check the backlog first.** When preparing or proposing a version, run `/advisor goal` with its completeness question over everything planned for it, on the commit to release. Put the verdicts in the proposal; the user settles each item not met before the tag (advisory).
+- Before proposing a release, review what describes the product against what ships: diagrams, README, docs, in-product help and its feature map. Update drift or say in the proposal why not (advisory).
 - **Diagrams drift into one pull request per release** (advisory):
-  1. A feature pull request that changes what a diagram shows leaves the diagram's source and its published renders (such as the image pairs the README embeds) unchanged, and adds one row to the release record's drift review: the diagram, and what in it no longer matches.
-  2. Before the release tag, one pull request redesigns every diagram the drift review lists, against the repository at that time, and changes nothing else apart from those diagrams' published renders and the alt text and links that describe them.
-  3. Its UI review covers every redesigned diagram and its published renders in one pass.
-  4. An open drift row for a diagram keeps the release not done until the diagram pull request has merged or the owner defers the row.
-- In a plugin or skill repository, that review includes the README checklist of `plugin-packaging` (its `references/readme.md` and `readme_check.py`): run it on the release branch, fix each failure in the release pull request or record per item why not, list the owner decisions it leaves in the proposal, and rerun it on the commit you tag (advisory, agent judgment).
+  1. A feature pull request that changes what a diagram shows leaves the diagram's source and published renders (such as README images) unchanged and adds one row to the release record's drift review: the diagram and what no longer matches.
+  2. Before the release tag, one pull request redesigns every diagram the drift review lists, against the repository at that time, and changes only those diagrams, their published renders, and the alt text and links that describe them.
+  3. One UI review pass covers every redesigned diagram and its renders.
+  4. An open diagram row blocks the release until that pull request merges or the owner defers the row.
+- In a plugin or skill repository, that review includes the README checklist of `plugin-packaging` (its `references/readme.md` and `readme_check.py`): run it on the release branch, fix each failure or record why not, list the owner decisions left in the proposal, and rerun it on the commit you tag (advisory, agent judgment).
 - A product release is a tag. A governance document is released when it merges to the default branch. A release is two pull requests: the release (version and dated changelog), then the bump to the next `-dev`, so the default branch never carries a released version as its build.
 - Between releases, builds report the next expected version with `-dev` (`0.4.0-dev`); build metadata such as `+<short-sha>` may follow and never affects precedence.
 - Pre-releases use `-alpha.N`, `-beta.N`, `-rc.N`, N from 1. A release candidate is the final bytes except the version string; any other change makes a new candidate.
@@ -43,9 +43,8 @@ One standard for every repository: applications, libraries, CLIs, services, plug
 
 - Format `vX.Y.Z`, pre-release `vX.Y.Z-rc.1`. A repository releasing several components prefixes the component path: `<path>/vX.Y.Z`, one tag per released component.
 - Annotated tags with the message `Release vX.Y.Z` and a short summary; signed where signing is configured.
-- With `release-branch` on, finish the version and run its release checks on `dev/vX.Y.Z`. After approval, merge its one release pull request into the default branch before tagging. Advisory (agent judgment). The review gate checks the pull request.
+- With `release-branch` on, merge its one release pull request before tagging (`commit-messages` "Branches"); after the tag, leave the development build (`verify`). Advisory.
 - Tag only a commit on the default branch, or on a maintenance branch `release/X.Y` for older lines (created and fed as `commit-messages` "Branches" says), after required CI and release gates pass on that exact commit.
-- After tagging, return from the local development build with `dev_build.py return` or install the release using the repository's normal install procedure. Use `/update` for this plugin's installs. Choose and carry out the step in the coordinator session on the user's machine (advisory, agent judgment). `dev_build.py` refuses `return` in worker mode.
 - Published tags are **immutable**: never move, delete or reuse one. A bad release is superseded by a new version and marked (release note, Go `retract`, npm `deprecate`).
 - Go modules at major version 2 or later need the `/vN` module path suffix; plan it with the MAJOR decision.
 
@@ -56,8 +55,8 @@ One standard for every repository: applications, libraries, CLIs, services, plug
 - Every breaking entry names the consumer action needed.
 - The forge release body comes from the same changelog section.
 - In a repository that ships upgrade notes (as `update` does in its `references/upgrades.json`), the release pull request writes or updates the entry for its version, as part of the documentation review; a test fails when a released manifest version has none.
-- **Advisory (agent judgment):** After the tag and GitHub release, and only with the owner's explicit go for that repository (name it and the fields it changes first; the target is read from the user's marketplace entry, so the owner confirms it), open a pull request in the catalog repository that entry points to, moving `ref` to the new tag in every host catalog there that pins the plugin (a host catalog left unpinned installs the default branch, so `/update` would report a release its refresh does not install) and syncing name, description and keywords with the default-branch manifests. The catalog's CI enforces the content against the raw default-branch files, which can lag a few minutes.
-- **Advisory (agent judgment):** When the release is done (the tag, the forge release, the bump to the next `-dev` and, where the owner said go, the catalog pull request), invoke `tidy` before any other work: save the handover, write back the release's owner decisions and lessons, and rename or retire the session; start the next release's work in a fresh session.
+- **Advisory (agent judgment):** After the tag and GitHub release, and only with the owner's explicit go for that repository (name it, read from the user's marketplace entry, and the fields it changes first), open a pull request in the catalog repository that entry points to, moving `ref` to the new tag in every host catalog there that pins the plugin (an unpinned one installs the default branch, not the release `/update` reports) and syncing name, description and keywords with the default-branch manifests. The catalog's CI enforces the content against the raw default-branch files, which can lag a few minutes.
+- **Advisory (agent judgment):** When the release is done (tag, forge release, next `-dev` bump and any approved catalog pull request), invoke `tidy` before other work: handover, owner decisions and lessons, session title. Start the next release in a fresh session.
 
 ## Authority
 

@@ -19,24 +19,17 @@ Pairs with `tdd` and `diagnosing-bugs` from [mattpocock/skills](https://github.c
 - Run a **full suite** only when the owner asks. Gates and pull requests use targeted tests; CI runs the rest after an authorized push. When the change touches widely shared code whose consumers you cannot trace in full, propose a full suite and wait for the owner's yes.
 - A repository's stored check list (`/setup verify`, any language) runs with `<this skill folder>/scripts/checks.py run [--changed] [--base <ref>]`; see [references/checks.md](references/checks.md) for `--changed`, light checks (which take the heavy-job lock like every other check), the local receipt and the pre-push hook, and [references/ci.md](references/ci.md) for a cheaper cloud workflow and `checks.py usage`.
 - Before choosing how many tests to write or run, read [Proportion](references/proportion.md) for regression coverage, timing tests, UI iteration, browsers and fixtures.
-- **Every local test and heavy job**, a light targeted test included, runs through `scripts/heavy_run.py` (`checks.py` and `verify_claim.py` launch theirs through it). A heavy job (the machine settings' heavy commands, `heavy_jobs.gate.commands`, else the built-in list) runs alone per machine at or below the one-minute `Load limit` (default 25); every other command, such as `python3 -m unittest <module> [<module>]`, takes one of `Light slots` (default 3) at or below `Light load` (default 15), and never starts while a heavy job holds or waits for the lock. A running review or delegated run does not by itself block tests.
-  Run more than two test modules with `run --batch` (parallel; `--together a,b` if dependent). Only plain targeted unittest commands use the lower memory minimum and the macOS fallback described by `delegate` "Heavy jobs". Keep the machine awake for long runs.
+- **Every local test and heavy job**, a light targeted test included, runs through `scripts/heavy_run.py` (`checks.py` and `verify_claim.py` launch theirs through it). A heavy job (listed in `heavy_jobs.gate.commands`, else the built-in list) runs alone per machine at or below the one-minute `Load limit` (default 25); every other command, such as `python3 -m unittest <module> [<module>]`, takes one of `Light slots` (default 3) at or below `Light load` (default 15), and never starts while a heavy job holds or waits for the lock. A running review or delegated run does not block tests.
+  Run more than two test modules with `run --batch` (parallel; `--together a,b` if dependent). Only plain targeted unittest commands use the lower memory minimum and the macOS fallback described by `delegate` "Heavy jobs". Keep the machine awake.
 
 ## Read the evidence
 
 - Read the output, not the exit code alone: count what ran, what skipped and what was filtered out. A skipped or partially green run is not a pass.
-- When a wait gives up, report "no test ran".
+- If a wait gives up, report "no test ran".
 - Missing setup, a missing API or credential is not a behavioral pass: report it as blocked.
 - Enabled configuration, a tool's DONE, a tick in a task list or a moved HEAD is not proof of behavior.
+- With `dev-build` on, read [dev-build.md](references/dev-build.md) after a release-branch landing (advisory).
 - For queries, reports, infrastructure changes and forecasts, a run that completed is not proof the result is right: see `coding-router` `references/non-code-work.md`.
-
-## Use the development build
-
-After a pull request lands on `dev/vX.Y.Z`, check that its checks are green. With `dev-build` on, update the release checkout to the landed commit and run `dev_build.py apply` from it on the user's own machine. The approved commands are the standing yes. This timing and the decision to run are advisory (agent judgment).
-
-Run `python3 -I <this skill folder>/scripts/dev_build.py <command>` from inside the checkout. `show` reads the effective switches, sources and approved commands. `apply` requires an approved command file, `dev-build` on, a clean `dev/vX.Y.Z` checkout and a run outside worker mode. It runs `backup` first if present. A failed backup stops the build. A failed apply keeps the previous good commit in the record and points to `return`. If `current` prints the first seven characters of the commit, the result is `confirmed`. Otherwise it is `unconfirmed`. `return` restores stable on any branch, even with `dev-build` off. Workers cannot apply or return. `dev_build.py` enforces these rules. It runs the approved arrays without a shell through `heavy_run.py`, in the checkout root, with the checks environment allowlist and a 30-minute limit per command.
-
-For evidence from using the build, report the acceptance criterion, the commit used and what you observed. A build record alone proves no criterion. Run the targeted tests too. Evidence selection is advisory (agent judgment).
 
 ## Bind proof to final bytes
 
@@ -46,7 +39,7 @@ Report each check as **PASS**, **FAIL**, **PENDING**, **SKIP**, **WAIVED** (with
 
 `run_env.py` is the only way the plugin starts a delegate or test command: it builds an allowlisted child environment, shared with `delegate_env.py`, `verify_claim.py` and `checks.py` (script-enforced).
 For a manual targeted test: `python3 -I <this skill folder>/scripts/heavy_run.py run -- <test argv>`.
-The quota probe and `ps` snapshot keep their own scoped allowlists under the `CLAUDE.md` exceptions.
+The quota probe keeps its own scoped allowlist.
 Never print, dump, log or assert on the process environment; test synthetic mappings and key names only.
 
 ## Accepting someone else's work
