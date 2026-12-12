@@ -499,10 +499,10 @@ def pick_fields(args):
     except Exception:
         sys.exit(f"ledger: refused: decision matrix query failed; route: {first}")
     fields.update(found)
-    args.model = stored
     if args.exception is not None:
         fields["exception"] = args.exception
     if ranked is None:
+        args.model = stored
         return fields, None
     rank, reason = ranked
     if rank == 0:
@@ -518,6 +518,8 @@ def pick_fields(args):
         if refusal:
             sys.exit(f"ledger: refused: {refusal}; route: {first}")
         fields.update({"phase": entry.phase, "step": entry.step, **({"seat": entry.seat} if entry.seat else {})})
+    # The routing answer uses the raw gateway id. Store the opaque key only after matching the tuple.
+    args.model = stored
     fields["pick_rank"] = rank
     return fields, f"off the preferred order: rank {rank}" if rank > 1 else None
 
@@ -611,6 +613,12 @@ def cmd_start(args):
     print("label: " + run_label(args.agent, args.model, args.project, args.task), file=sys.stderr)
     for warning in warnings:
         print(warning, file=sys.stderr)
+    coordinator = args.coordinator or "claude"
+    if low_coordinator_quota(coordinator):
+        from shlex import quote
+        script = quote(str(Path(__file__).resolve().with_name("handover_state.py")))
+        print(f"Coordinator quota is low. Save the handover now: python3 -I {script} "
+              f"write --repo . --session '<session-id>' --host {coordinator} < '<handover-file>'", file=sys.stderr)
     spawn_cleanup(args.checkout)
 
 
@@ -1649,6 +1657,31 @@ def claude_label_owned(account, labels, entries, qp):
         if any(other in known for other in quota_labels("claude", quota_account("claude", owner)) if other != label):
             return False
     return True
+
+
+def low_coordinator_quota(coordinator):
+    """Use the coordinator family's cached pools and rate-limit marker without probing."""
+    agent = QUOTA_FAMILY.get(coordinator)
+    if agent is None:
+        return False
+    try:
+        import quota_probe as qp
+        current = qp.now()
+        with qp.state_folder(read_only=True) as folder:
+            cache = qp.read_cache(folder)
+            if any(qp.fresh(entry, current) and any(pool["remaining_fraction"] <= 0.10 for pool in entry["groups"])
+                   for entry in cache.get(agent, {}).values()):
+                return True
+            marked = qp.limit_markers(folder).get(agent)
+            if marked:
+                try:
+                    backoffs = qp.read_json(folder, "backoff.json")
+                except FileNotFoundError:
+                    backoffs = {}
+                return qp.limited_until(agent, marked, cache, current, backoffs) is not None
+    except Exception:
+        pass
+    return False
 
 
 def quota_snapshot(agent, install, model):

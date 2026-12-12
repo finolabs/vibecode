@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import timedelta
 from pathlib import Path
 from tests.data_root_fixture import account
 from unittest import mock
@@ -2220,6 +2221,32 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         self.assertEqual(len(self.records()), len(fixed) + 1)
 
     # Quota snapshots.
+    def test_start_warns_at_coordinators_lowest_cached_pool_only(self):
+        current = self.qp.now()
+        measured = self.qp.stamp(current - timedelta(minutes=5))
+        reset = self.qp.stamp(current + timedelta(hours=1))
+        warning = "Save the handover now:"
+        self.assertNotIn(warning, self.run_ledger(*START, "--coordinator", "codex").stderr)
+        for fraction in (0.11, 0.10):
+            self.cache({"codex": {"codex": self.entry("codex-rate-limits", [
+                ("codex", "5h", 0.8, reset), ("codex", "weekly", fraction, reset)], measured)}})
+            result = self.run_ledger(*START, "--coordinator", "codex")
+            self.assertEqual(result.stderr.count(warning), int(fraction <= 0.10))
+        self.assertIn("handover_state.py write --repo . --session", result.stderr)
+        self.assertIn("--host codex", result.stderr)
+        self.assertNotIn(warning, self.run_ledger(*START, "--coordinator", "claude").stderr)
+
+    def test_start_warns_for_live_rate_limit_marker_without_quota_reading(self):
+        current = self.qp.now()
+        warning = "Save the handover now:"
+        for age in (90, 5):
+            with self.qp.state_folder(create=True) as folder:
+                self.qp.write_json(folder, "limits.json",
+                                   {"claude": self.qp.stamp(current - timedelta(minutes=age))})
+            result = self.run_ledger(*START, "--coordinator", "claude")
+            self.assertEqual(result.stderr.count(warning), int(age == 5))
+        self.assertNotIn(warning, self.run_ledger(*START, "--coordinator", "codex").stderr)
+
     def test_quota_snapshot_per_family_and_none_where_no_single_reading(self):
         agy = self.entry("agy-usage", [("gemini", "5h", 0.5, "2026-11-10T05:00:00Z"),
                                        ("claude-gpt", "weekly", 0.9, "2026-11-14T00:00:00Z")])

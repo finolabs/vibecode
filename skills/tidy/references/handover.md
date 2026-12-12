@@ -16,3 +16,5 @@ Use the `handoff` brief template for a reader without context (or its headings: 
 2. Do the first unfinished step.
 3. Stop and ask the user before a merge, a deploy, a deletion, or anything outside the handoff's constraints.
 4. Update the same note as each step finishes, so the next reader sees the current state; open a new handoff only when the work changes hands again.
+
+For milestone and low-quota saves, see [save-handover.md](save-handover.md).

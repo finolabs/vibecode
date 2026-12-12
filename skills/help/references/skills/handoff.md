@@ -2,11 +2,11 @@
 
 Typed by the user, or loaded by `delegate` or on session wrap-up.
 
-**What it does.** Writes a self-contained brief for an agent that starts with zero context. In Dispatch mode it sends one task to another agent now, under a hard time budget; in Resume mode it saves a handover through `tidy` so a later session or another agent continues, and launches nothing.
+**What it does.** Writes a self-contained brief for an agent that starts with zero context. In Dispatch mode it sends one task to another agent now, under a hard time budget; in Resume mode it saves a handover through `tidy` so a later session or another agent continues, and launches nothing. In Take over mode, a replacement host finds the repository's latest handover, checks it against git, pull requests and the ledger, and records itself as coordinator after the user hands over.
 
-**When to use it.** Handing one task or half-finished work to an agent, restarting a timed-out or stalled run with a fresh brief, sending review findings back for a fix, or wrapping up to resume later.
+**When to use it.** Handing one task or half-finished work to an agent, restarting a timed-out or stalled run with a fresh brief, sending review findings back for a fix, wrapping up to resume later, or continuing when the current host runs out of quota.
 
-**Type:** Claude Code `/finolabs-vibecode:handoff` or `/handoff`; Codex `$handoff`; Antigravity `/handoff`. Arguments: `[--agent claude|codex|antigravity|zcode] [--model <id>] [--worktree] <task>`.
+**Type:** Claude Code `/finolabs-vibecode:handoff` or `/handoff`; Codex `$handoff`; Antigravity `/handoff`. For a takeover, type `/handoff takeover` (Codex `$handoff takeover`) from the replacement host. Dispatch arguments are `[--agent claude|codex|antigravity|zcode] [--model <id>] [--worktree] <task>`.
 
 ## Tips
 
@@ -18,4 +18,4 @@ Typed by the user, or loaded by `delegate` or on session wrap-up.
 - A review brief also carries `Round: <n>`, its scope (`Scope: whole (<reason>)`, or `Reviewed head:`, `Shared base:` and `## Delta`) and `## Earlier findings` from `review_route.py --rounds`. `rule_8_scope` and `rule_8_earlier_findings` refuse a brief without them; `warning rule_8_round` does not, and reads it as round 1. A review brief without `## Need` or a test-module count in `## Budget` gets `warning rule_9_need` or `warning rule_9_budget`, never a refusal.
 - `rule_6_proportion` means a review or rework brief needs `## Proportion`. `rule_5_dispositions` means a rework brief needs `## Dispositions` or its fix-now list exceeds `Fix-now cap` (default 5).
 - `warning rule_7_test_level` does not refuse the brief: `## Tests to run` should have one `Level: <0 to 4>` line, and from level 3 up a `Question:`, a `Cost:` and a `Stop:` line.
-- Dispatch needs `delegate` installed beside it and Resume needs `tidy`; a missing one is named with its install command.
+- Dispatch needs `delegate`, Resume needs `tidy`, and Take over uses both; a missing one is named with its install command.

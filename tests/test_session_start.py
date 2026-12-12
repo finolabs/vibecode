@@ -58,7 +58,7 @@ class SyntheticStateTest(unittest.TestCase):
 
 
 class SessionStartTest(SyntheticStateTest):
-    def run_hook(self, raw, routing="on", reader=None, delegation=None):
+    def run_hook(self, raw, routing="on", reader=None, delegation=None, holder=None):
         out = io.StringIO()
         quota = mock.Mock()
         mode = mock.Mock()
@@ -67,6 +67,7 @@ class SessionStartTest(SyntheticStateTest):
             mode.effective.return_value["delegation_mode"] = delegation
         handover = mock.Mock()
         handover.read = reader or mock.Mock(return_value="Saved next action\n")
+        handover.holder = holder or mock.Mock(return_value="none")
         with mock.patch.dict(sys.modules, {"quota_probe": quota, "mode": mode,
                                           "handover_state": handover}), \
                 mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8")), \
@@ -74,6 +75,19 @@ class SessionStartTest(SyntheticStateTest):
             code = hook.main()
         self.assertEqual(code, 0)
         return out.getvalue().encode(), handover.read
+
+    def test_other_holder_adds_one_advisory_and_errors_are_silent(self):
+        raw = b'{"source":"startup","session_id":"synthetic"}'
+        baseline, _ = self.run_hook(raw)
+        holder = mock.Mock(return_value="other host=codex since=2026-12-12T01:00:00Z")
+        out, _ = self.run_hook(raw, holder=holder)
+        self.assertEqual(out, baseline + b"Another session coordinates this repository (host=codex "
+                                        b"since=2026-12-12T01:00:00Z). Ask the user before writing.\n")
+        holder.assert_called_once_with(os.getcwd(), "synthetic")
+        holder.return_value = "mine"
+        self.assertEqual(self.run_hook(raw, holder=holder)[0], baseline)
+        holder.side_effect = OSError("private")
+        self.assertEqual(self.run_hook(raw, holder=holder)[0], baseline)
 
     def after_compact(self):
         return self.baseline("on") + hook.COMPACT_TITLE.encode() + hook.COMPACT_DELEGATION.encode()
