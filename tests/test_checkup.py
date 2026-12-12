@@ -1726,10 +1726,10 @@ class CheckupTest(unittest.TestCase):
             with self.subTest(pattern=name):
                 self.write(self.repo / "AGENTS.md", "SAFE BUT OMIT\n" + value[:200000])
                 self.write(self.repo / "AGENTS.md.bak-test", value[:200000])
-                start = time.perf_counter()
+                start = time.process_time()  # CPU time: other test modules may run beside this one
                 block, files, _ = self.scan_direct()
                 self.assertEqual(checkup.judge_payload(files), "")
-                elapsed = time.perf_counter() - start
+                elapsed = time.process_time() - start
                 print(f"long-line {name}: {elapsed:.4f}s")
                 self.assertLess(elapsed, 0.1)
                 rows = [r for r in block["results"] if r["pattern"] == "line-too-long"]
