@@ -195,6 +195,23 @@ class StoreTest(StoreBase):
         ts.store_batch('ffff0000', other, self.receipt(other), {})
         self.assertEqual(len(list((self.data / 'state' / 'test-batches' / 'abcd1234').iterdir())), 20)
 
+    def test_a_legacy_batch_with_an_invalid_date_orders_oldest_instead_of_failing(self):
+        # Code review of PR 557, round 5: an id that matches the pattern with an impossible calendar date made `_order`
+        # raise ValueError outside the read handler, aborting the lookup and the pruning of every other batch.
+        now, head = time.time(), 'a' * 40
+        good = ts.new_batch_id(now)
+        ts.store_batch('abcd1234', good, dict(self.receipt(good), head=head, time_ns=int(now * 10 ** 9)), {}, now=now)
+        folder = self.data / 'state' / 'test-batches' / 'abcd1234'
+        for bad, receipt_head in (('20261399T250000Z-abcdef', 'b' * 40), ('20261332T000000Z-abcdef', head)):
+            (folder / bad).mkdir(mode=0o700)
+            (folder / bad / 'batch.json').write_text(json.dumps(dict(self.receipt(bad), head=receipt_head)))
+            (folder / bad / 'batch.json').chmod(0o600)
+        self.assertEqual(ts._order({}, '20261399T250000Z-abcdef'), (0, -1))
+        self.assertEqual(ts.batch_at('abcd1234', head)['id'], good)
+        later = ts.new_batch_id(now + 1)
+        ts.store_batch('abcd1234', later, dict(self.receipt(later), time_ns=int(now * 10 ** 9) + 1), {}, now=now)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), sorted({good, later}))  # pruned as expired
+
     def test_retention_keeps_exactly_20_and_prunes_a_legacy_receipt_before_a_timed_one(self):
         # Code round 2 deferrable of PR 557: at the cutoff, the batch that completed later in one second survives,
         # whatever its random suffix. Round 4 B1 (owner decision, 12/12/2026): a legacy receipt, with no `time_ns`,
@@ -333,7 +350,7 @@ class BaselineCacheTest(StoreBase):
         self.assertEqual(ts.load_baseline('abcd1234', self.commit), {'m': ['m.T.test_a'], 'n': []})
         path = self.data / 'state' / 'test-baselines' / 'abcd1234' / (self.commit + '.json')
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-        self.assertEqual(set(json.loads(path.read_text())), {'commit', 'modules', 'time'})
+        self.assertEqual(set(json.loads(path.read_text())), {'commit', 'env', 'modules', 'time'})
 
     def test_a_bad_commit_or_unreadable_cache_reads_as_empty(self):
         with self.assertRaises(ValueError):
@@ -384,6 +401,30 @@ class CommandTest(StoreBase):
         missing = self.run_cli(ts.new_batch_id(), cwd=repo)
         self.assertEqual(missing.returncode, 2)
         self.assertEqual(self.run_cli('../etc', cwd=repo).returncode, 2)
+
+
+    def test_replay_reads_the_kept_stderr_evidence_not_the_combined_output(self):
+        # code review of PR 557, round 2: the live batch reads failures from stderr alone; a replay from the combined
+        # output let stdout noise (here an inner unittest report a test printed) replace the real failure.
+        repo = self.home / 'repo'
+        (repo / '.git').mkdir(parents=True)
+        code = ts.checkout_code(str(repo))
+        batch = ts.new_batch_id()
+        real = output(block('FAIL', 'test_a (m.T.test_a)', [(str(repo.resolve() / 'm.py'), 3)], 'AssertionError: a 1'),
+                      status='FAILED (failures=1)')
+        noise = output(block('ERROR', 'test_inner (inner.T.test_inner)', [(str(repo.resolve() / 'inner.py'), 9)],
+                             'RuntimeError: inner'), status='FAILED (errors=1)')
+        ts.store_batch(code, batch, self.receipt(batch), {0: (noise + real).encode()}, evidence={0: real.encode()})
+        folder = self.data / 'state' / 'test-batches' / code / batch
+        self.assertEqual(stat.S_IMODE((folder / '0.err').stat().st_mode), 0o600)
+        done = self.run_cli(batch, cwd=repo)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn('m.T.test_a AssertionError m.py:3 a 1', done.stdout)
+        self.assertNotIn('test_inner', done.stdout)
+        # A batch kept before the evidence file existed still replays from its combined output.
+        legacy = ts.new_batch_id()
+        ts.store_batch(code, legacy, self.receipt(legacy), {0: real.encode()})
+        self.assertIn('m.T.test_a AssertionError m.py:3 a 1', self.run_cli(legacy, cwd=repo).stdout)
 
 
 if __name__ == '__main__':

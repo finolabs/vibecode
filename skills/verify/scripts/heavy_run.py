@@ -1419,7 +1419,8 @@ def keep_batch(code, before, reports, outputs, baseline, launch=None):
                'clean_after': None if after is None or head is None else after == (head, True),
                'at_top': at_top, 'extra_env': extra_env,
                'baseline': baseline, 'time': int(time.time()), 'time_ns': time.time_ns(), 'modules': reports}
-    test_summary.store_batch(code, batch, receipt, outputs)
+    test_summary.store_batch(code, batch, receipt, {index: kept[0] for index, kept in outputs.items()},
+                             evidence={index: kept[1] for index, kept in outputs.items()})
     return batch
 
 
@@ -1546,7 +1547,10 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
             begin, begin_wall = time.monotonic(), time.time()
             limit = begin + each if end is None else min(begin + each, end)
             try:
-                child = subprocess.Popen(batch_launch(module), env=run_env.environment(names=extra),
+                # A baseline is merge evidence only in the standard environment, so its modules never get the
+                # --pass-env names (security review of PR 557, round 2).
+                child = subprocess.Popen(batch_launch(module),
+                                         env=run_env.environment(names=extra if phase == 'head' else []),
                                          close_fds=True, pass_fds=inherited, start_new_session=True,
                                          cwd=str(worktree) if phase == 'baseline' else (root if at_top else None),
                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -1634,7 +1638,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                     report['complete'] = False
                 reports.append(report)
                 if words != 'OK':
-                    outputs[len(reports) - 1] = output
+                    outputs[len(reports) - 1] = (output, evidence)
             if group_alive(child.pid):
                 stop_reason = 'a module left processes running in its group'
                 break

@@ -451,13 +451,15 @@ class EntryAndVocabularyTests(unittest.TestCase):
         self.assertIn("disable-model-invocation: true", text)
 
     def test_release_keeps_verification_and_bounds_hosted_ci(self):
-        # PR 553 security round 1: B1 keeps verify's checkpoint tests until the test points ship, B2 bounds what a
-        # hosted runner may be read for, B3 always offers the opt-out while hosted CI is on.
+        # PR 553 security round 1: B1 keeps verify's checkpoint tests whatever the value, B2 bounds what a hosted
+        # runner may be read for (head-bound status only: no annotation reader was built, code review of PR 557 round 1), B3 always offers the opt-out while hosted CI is on.
         text = (REFS / "features" / "release.md").read_text()
         self.assertIn("saving a value changes no verification step", text)
         self.assertIn("checkpoint tests that `verify` requires", text)
         self.assertIn("never a job log", text)
-        self.assertIn("bounded failure-annotation summary", text)
+        self.assertIn("only the check status bound to that head", text)
+        self.assertIn("heavy_run.py run --batch", text)
+        self.assertNotRegex(text, r"test points ship|deferred testing ships|once it ships|reader ships")
         self.assertIn("ask only the opt-out below, whether or not a workflow is still there", text)
         stop = text.split("Stop using this repository's hosted CI", 1)[1]
         self.assertIn("settings --clear hosted-ci", stop)
