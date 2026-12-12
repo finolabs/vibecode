@@ -1,3 +1,4 @@
+import contextlib
 import importlib.util
 import pathlib
 import re
@@ -39,6 +40,26 @@ class PartitionTests(unittest.TestCase):
     def test_an_empty_shard_fails(self):
         with unittest.mock.patch.object(ci_shard.unittest.defaultTestLoader, "discover", return_value=unittest.TestSuite()):
             self.assertEqual(ci_shard.main(["1", "1"]), 1)
+
+    def test_failing_tests_are_named_in_annotations_on_ci_only(self):
+        class Broken(unittest.TestCase):
+            def test_one(self):
+                with self.subTest(value="private text"):
+                    self.fail("private message")
+
+        for value, expected in (("true", 1), ("", 0)):
+            with self.subTest(value=value), tempfile.TemporaryFile("w+") as out, \
+                    unittest.mock.patch.dict(ci_shard.os.environ, {"GITHUB_ACTIONS": value}), \
+                    contextlib.redirect_stdout(out):
+                result = unittest.TestResult()
+                Broken("test_one").run(result)
+                ci_shard.annotate(result)
+                out.seek(0)
+                lines = out.read().splitlines()
+                self.assertEqual(len(lines), expected)
+                for line in lines:
+                    self.assertTrue(line.startswith("::error title=Test failed::") and line.endswith("Broken.test_one"))
+                    self.assertNotIn("private", line)
 
     def test_bad_arguments_are_refused(self):
         for argv in ([], ["0", "4"], ["5", "4"], ["x", "4"], ["1"]):

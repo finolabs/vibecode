@@ -39,6 +39,16 @@ def partition(suites, count):
     return shards
 
 
+def annotate(result):
+    """On GitHub Actions, name each failing test in an annotation, so a red shard can be read without its log."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    for kind, entries in (("failed", result.failures), ("error", result.errors)):
+        for test, _ in entries[:10]:
+            test = getattr(test, "test_case", test)  # a subtest is named by its test, never by its parameters
+            print(f"::error title=Test {kind}::{test.id()}", flush=True)
+
+
 def main(argv):
     if len(argv) != 2 or not all(arg.isdigit() for arg in argv) or not 1 <= int(argv[0]) <= int(argv[1]):
         print("usage: ci_shard.py <index> <count>, 1 <= index <= count", file=sys.stderr)
@@ -53,6 +63,7 @@ def main(argv):
         return 1
     print(f"shard {index} of {count}: " + " ".join(name for name, _ in mine), flush=True)
     result = unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(suite for _, suite in mine))
+    annotate(result)
     return 0 if result.wasSuccessful() else 1
 
 
