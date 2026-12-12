@@ -106,6 +106,19 @@ class ManifestTest(unittest.TestCase):
                                     input=b"", capture_output=True, timeout=5)
             self.assertEqual((failed.returncode, failed.stdout, failed.stderr), (0, b"", b""))
 
+    def test_plugin_ships_no_symlink(self):
+        # Codex loads no hook, and prints nothing, when the plugin folder holds a symlink.
+        tracked = subprocess.run(["git", "ls-files", "-s"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+        self.assertTrue(tracked)
+        self.assertEqual([line for line in tracked.splitlines() if line.startswith("120000")], [])
+
+    def test_root_heavy_run_forwards_arguments_and_exit_status(self):
+        root, target = (subprocess.run([sys.executable, "-I", str(ROOT / path), "run", "--no-such-option"],
+                                       capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+                        for path in ("scripts/heavy_run.py", "skills/delegate/scripts/heavy_run.py"))
+        self.assertNotEqual(target.returncode, 0)
+        self.assertEqual((root.returncode, root.stdout, root.stderr), (target.returncode, target.stdout, target.stderr))
+
     def test_exec_launcher_refuses_symlink_and_script_outside_plugin(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
