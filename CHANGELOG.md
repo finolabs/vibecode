@@ -4,10 +4,6 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
-### Fixed
-
-- Editing a converted decision matrix with `--cells` preserves unchanged candidate pins, quota fallback slots and advisor holders.
-
 ## [0.4.0] - 2026-12-12
 
 In phase 0 the removals below are breaking, so this release bumps MINOR, and the 0.3.8 work ships with it ([spec](docs/specs/advisor-goal-and-verify.md), owner decisions 05/12/2026).
@@ -134,6 +130,7 @@ In phase 0 the removals below are breaking, so this release bumps MINOR, and the
 
 ### Fixed
 
+- Editing a converted decision matrix with `--cells` preserves unchanged candidate pins, quota fallback slots and advisor holders.
 - The Claude Code headless example for the shared sandbox uses the single delimiter that the dispatch wrapper accepts.
 
 - `/setup doctor` reads safe shared plugin folders, compares recorded installs, flags stale heavy-job hooks and reports instructions that use removed skills. It names the setup command for paths tied to a package version. Quota setup prefers an existing stable link that passes its path checks.
