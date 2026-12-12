@@ -9,7 +9,7 @@ description: Shape commits, branches and their messages. Use when staging or spl
 
 ## What goes in a commit
 
-- **Atomic**: one logical change per commit, buildable on its own where the project expects that. Keep a change and its tests together. One commit holds one whole seam: not one file or one edit of it, and not unrelated seams together.
+- **Atomic**: one logical change per commit, buildable on its own where the project expects that. Keep a change and its tests together. One commit holds one whole seam across its files.
 - Stage explicit paths. Leave out secrets, env files, credentials, and incidental build, cache or tool output. Generated files that the repository tracks are regenerated and verified the way the repository prescribes.
 - Dependency changes pin versions and include the lockfile.
 - Preserve other people's uncommitted work: commit only what this task changed.
@@ -45,4 +45,4 @@ Committing locally is part of the task when the task calls for it: commit when a
 
 When `pr` from [mattpocock/skills](https://github.com/mattpocock/skills) is installed, let it shape the body and keep the verification and review-status lines and the router marker line below.
 
-Summary of the change, how it was verified (commands and results), what was not verified, and the review status (`review-gate`), each in one to a few lines. When `coding-router` routed the work, add its marker on a line of its own, exactly `<!-- fnl-router depth=<MIN|NORMAL|DEEP> trigger=<trigger> -->` with the depth and trigger of its receipt (`coding-router` "3. Choose the depth"); a repository that adopted `review-gate` blocks the merge without it (enforcer: its `merge_check.py`). Leave the changelog entry out: `CHANGELOG.md` is the one place that records a public change. End with the attribution line the host asks for.
+Summarize the change, verification commands and results, unverified items and `review-gate` status in one to a few lines each. When `coding-router` routed the work, add its marker on a line of its own, exactly `<!-- fnl-router depth=<MIN|NORMAL|DEEP> trigger=<trigger> -->` with the depth and trigger of its receipt (`coding-router` "3. Choose the depth"); a repository that adopted `review-gate` blocks the merge without it (enforcer: its `merge_check.py`). Leave the changelog entry out: `CHANGELOG.md` is the one place that records a public change. End with the attribution line the host asks for.

@@ -82,11 +82,17 @@ class LegacyParity(TemporaryRoot):
              lambda: settings.routing_review_settings(snap)),
             ("rework limit", lambda: b["review_limits"].rework_limit(text), lambda: settings.rework_limit(snap)),
             ("fix-now cap", lambda: b["review_limits"].fix_now_cap(text), lambda: settings.fix_now_cap(snap)),
+            ("review test modules", lambda: b["review_limits"].review_test_modules(text),
+             lambda: settings.review_test_modules(snap)),
+            ("PR size limit", lambda: b["review_limits"].pr_size_limit(text), lambda: settings.pr_size_limit(snap)),
             ("fallback", lambda: b["review_config"].security_fallback(text, today),
              lambda: settings.security_fallback(snap, today)),
             ("auto-merge", lambda: b["review_config"].auto_merge(text, today), lambda: settings.auto_merge(snap, today)),
             ("posting", lambda: b["review_config"].read_posting(text, today), lambda: settings.review_posting(snap, today)),
             ("families", lambda: b["review_config"].machine_families(text), lambda: settings.agents(snap)),
+            ("matrix inventory", lambda: b["matrix_setup"].inventory_rows(text), lambda: settings.matrix_inventory(snap)),
+            ("matrix models", lambda: b["matrix_setup"].allowed_models(text), lambda: settings.matrix_allowed_models(snap)),
+            ("matrix posting", lambda: b["matrix_setup"].posting_summary(text), lambda: settings.matrix_posting_summary(snap)),
             ("coordinator", lambda: b["run_choice"].coordinator(text), lambda: settings.coordinator(snap)),
             ("reach", lambda: b["run_choice"].unreachable(text), lambda: settings.reach(snap)),
             ("reach own", lambda: b["run_choice"].unreachable(text, "claude"), lambda: settings.reach(snap, "claude")),
@@ -106,14 +112,61 @@ class LegacyParity(TemporaryRoot):
              lambda: settings.quota_probe(snap, inventory=True, strict=True)),
             ("quota executable strict", lambda: b["quota_probe"].canonical_config(strict=True),
              lambda: settings.quota_probe(snap, strict=True)),
+            ("quota canonical", b["quota_probe"].canonical_config, lambda: settings.quota_probe(snap)),
             ("quota executable", b["quota_probe"].config, lambda: settings.quota_config(snap)),
             ("quota floors", b["quota_probe"].weekly_floors, lambda: settings.weekly_floors(snap)),
             ("sandbox", b["sandbox_policy"].configuration, lambda: settings.sandbox(snap)),
             ("afk", b["afk"].read_settings, lambda: settings.afk(snap)),
+            ("afk preview", b["project_progress"].user_away, lambda: settings.afk_preview(snap)),
         ] + [
             (f"delegate environment {family}", lambda f=family: b["delegate_env"].parse_section(text, f),
              lambda f=family: settings.delegate_environment(f, snap)) for family in settings.FAMILIES
         ]
+
+    def revision_views(self, today):
+        """The e5cec10 views, with narrowly scoped expectations for later changes."""
+        b = BASE
+        text = b["e5_review_limits"].host_text()
+        snap = settings.load()
+        for name, old, new in self.views(today):
+            if name in ("delegation without environment", "nudge bands",
+                        "review test modules", "PR size limit"):
+                # These views did not exist at e5cec10. The refreshed views test them separately.
+                continue
+            if name == "delegation":
+                old = b["e5_mode"].effective
+            elif name == "delegation details":
+                old = lambda: b["e5_mode"].effective(details=True)
+            elif name == "delegation gate":
+                old = lambda: b["e5_mode"].effective(keys=["auto_gate", "delegation_mode"], gate_opt_in=True)
+            elif name in ("review settings", "routing review settings", "rework limit", "fix-now cap"):
+                values, lines = b["e5_review_limits"].review_settings(text)
+                if "Rework limit" not in lines:
+                    values["Rework limit"] = 4  # Review rounds Q6, 08/12/2026.
+                if name in ("review settings", "routing review settings"):
+                    # These two keys were added by cc5e6184. Keep the old answer for all existing keys.
+                    refreshed_values, refreshed_lines = b["review_limits"].review_settings(text)
+                    for key in ("Review test modules", "PR size limit"):
+                        values[key] = refreshed_values[key]
+                        if key in refreshed_lines:
+                            lines[key] = refreshed_lines[key]
+                    old = lambda: (values, lines)
+                elif name == "rework limit":
+                    old = lambda: values["Rework limit"]
+                else:
+                    old = lambda: b["e5_review_limits"].fix_now_cap(text)
+            elif name == "heavy limits":
+                values, lines = b["e5_host_limits"].heavy_limits(text)
+                # The unit-test tier and shared light slots added four keys after e5cec10.
+                refreshed_values, refreshed_lines = b["host_limits"].heavy_limits(text)
+                for key in ("unit_test_memory_gb", "unit_test_ceiling_gb", "light_slots", "light_load"):
+                    values[key] = refreshed_values[key]
+                    if key in refreshed_lines:
+                        lines[key] = refreshed_lines[key]
+                old = lambda: (values, lines)
+            yield name, outcome(old), outcome(new)
+        yield "canonical delegation", outcome(lambda: b["e5_mode"].effective(gate_opt_in=True)), \
+            outcome(lambda: settings.delegation_canonical(snap))
 
     def provenance(self, text):
         values, lines = BASE["review_limits"].review_settings(text)
@@ -149,6 +202,16 @@ class LegacyParity(TemporaryRoot):
                     self.compare(path.stem)
                 continue
             self.compare(path.stem)
+
+    def test_every_fixture_against_named_revision(self):
+        fixtures = sorted(FIXTURES.glob("*/*.md"))
+        self.assertGreaterEqual(len(fixtures), 50)
+        with mock.patch.object(settings, "LEGACY_ONLY", True):
+            for path in fixtures:
+                self.host(path.read_text())
+                for view, old, new in self.revision_views(datetime.date.today()):
+                    with self.subTest(fixture=path.stem, view=view):
+                        self.assertEqual(old, new)
 
     def test_missing_host_file(self):
         self.compare("no host.md")

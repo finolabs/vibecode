@@ -1868,7 +1868,8 @@ class AdvisorParity(unittest.TestCase):
 #     ranks above the author's model keeps a same-family review (an `unknown` model family never does);
 #   class 3 (level-5 `implement.*` plans first): the baseline `plan` answer at level 5, then the run answer;
 #   class 4 (volume shapes capped at `medium`): every effort above `medium` lowered, the model's suffix with it;
-#   class 5 (`--retry` follows part D5) is checked by the Retry tests, not here; class 6 (`image`) has not activated.
+#   class 5 (`--retry` follows part D5) is checked by the generated retry comparison below;
+#   class 6 (`image`) has not activated.
 # Part E1's type fallback is today's `route.md` step 2 made a resolver rule: when no line of the type is in levels,
 # the baseline side is `pick` run again without `--type`. Outcome words map one to one: the baseline's `no preference:
 # use the strength table` after a valid section with no survivor is `no eligible candidate` in state `matrix`.
@@ -2143,6 +2144,102 @@ class ConversionParity(unittest.TestCase):
         mismatches.check(self)
         self.assertGreater(checked, 30000)
         self.assertTrue({1, 3, 4} <= set(by_class), by_class)
+
+    @staticmethod
+    def expected_retry(ctx, row, level, candidates, failed):
+        """Walk D5 from the failed tuple, independently of the resolver's sequence and cursor code.
+
+        Legacy conversion writes individual installs. Reuse the catalog's limits and dispatch filters.
+        """
+        firsts = dm.first_explicits(candidates)
+        seen = set()
+        passed = False
+        remaining = False
+        for candidate in candidates:
+            if candidate.drop:
+                continue
+            install, = candidate.members
+            model, effort = candidate.model, candidate.effort
+            options = [(model, effort)]
+            if row != "mechanical" and effort in dm.SCALE:
+                family = dm.family_of(install)
+                top, _ = dm.model_cap(family, model, row in dm.VOLUME)
+                options.extend((model, word) for word in dm.SCALE[dm.SCALE.index(effort) + 1:dm.SCALE.index(top) + 1])
+                next_model = dm.next_model(ctx, [install], model, level)
+                if next_model:
+                    top, _ = dm.model_cap(family, next_model, row in dm.VOLUME)
+                    options.append((next_model, min((effort, top), key=dm.SCALE.index)))
+            for model, effort in options:
+                entry = install, dm.printed(install, model, effort), effort
+                if entry in seen:
+                    continue
+                seen.add(entry)
+                if not passed:
+                    passed = entry == failed
+                    continue
+                remaining = True
+                probe = candidate.clone(model=model, effort=effort)
+                explicit = dm.is_first_explicit(firsts, candidate, install, model, effort)
+                if not dm.member_drop(ctx, row, probe, install, explicit, quota=True):
+                    return entry
+        assert passed, failed
+        return "no eligible candidate" if remaining else "retry exhausted"
+
+    def test_generated_retries_follow_d5_after_conversion(self):
+        samples, queries = [], []
+        rng = random.Random(SEED + 3)
+        for index, (text, _, quota, coordinator, authors, counts) in enumerate(generated(1500, SEED)):
+            data, _ = dm.convert_legacy(text, TODAY)
+            if data is None:
+                continue
+            row = CONVERT_ROWS[index % len(CONVERT_ROWS)]
+            level = 1 + (index // len(CONVERT_ROWS)) % 5
+            work_type = rng.choice((None, "frontend", "transcription")) if row.startswith("implement.") else None
+            authors = authors if row.startswith("review.") else None
+            query = pick_case(text, dm.LEGACY_KIND[row], level, work_type, authors, quota, coordinator, True, counts)
+            queries.append(query)
+            samples.append((index, data, row))
+        baseline = run_baseline(queries)
+        self.assertEqual(len(baseline), len(samples))
+        compared = set()
+        same = changed = 0
+        mismatches = Mismatches()
+        for (index, data, row), query, pinned in zip(samples, queries, baseline):
+            text, level, work_type = query["text"], query["level"], query["type"]
+            quota, coordinator, authors, counts = (query[k] for k in ("quota", "coordinator", "authors", "counts"))
+            legacy = resolver_pick(text, row, level, work_type, authors, quota, coordinator, True, counts)
+            if legacy != outcome(legacy, pinned):
+                mismatches.add((row, level, "legacy retry"), f"host {index}: {legacy} != {pinned}")
+            source = dm.source_state(text, json.dumps(data).encode(), TODAY)
+            ctx = dm.Context(text, source.data, source.state, coordinator, quota, lambda: dict(counts), authors=authors)
+            initial = dm.resolve_lines(ctx, source, row, level, work_type)
+            first = {}
+            for install, model, fields in runnable(initial):
+                first.setdefault(fields["step"].split(".")[0], (fields["step"], install, model, fields["effort"]))
+            for phase, candidates, _ in dm.configured_phases(ctx, row, level, work_type, False):
+                if phase not in first:
+                    continue
+                cursor = first[phase]
+                expected = self.expected_retry(ctx, row, level, candidates, cursor[1:])
+                retried = dm.resolve_lines(ctx, source, row, level, work_type, retry_from=(origin(initial), *cursor))
+                found = runnable(retried)
+                if isinstance(expected, tuple):
+                    answer = [(i, m, f["effort"], f["step"].split(".")[0]) for i, m, f in found]
+                    want = [(*expected, phase)]
+                else:
+                    answer = [line for line in retried[1:] if not line.startswith("drop ")]
+                    want = [expected]
+                if answer != want or "retry origin changed" in retried or (isinstance(expected, str) and found):
+                    mismatches.add((row, level, "matrix retry"), f"host {index}, {cursor}: {retried} != {want}")
+                if phase == "run" and pinned["survivors"]:
+                    legacy_tuple = tuple(pinned["survivors"][0][:3])
+                    compared.add(row)
+                    same += expected == legacy_tuple
+                    changed += expected != legacy_tuple
+        mismatches.check(self)
+        self.assertEqual(compared, set(CONVERT_ROWS))
+        self.assertGreater(same, 0)
+        self.assertGreater(changed, 0)
 
     def test_then_slot_switches_with_quota_after_conversion(self):
         data, problems = dm.convert_legacy(LegacyParity.THEN, TODAY)
