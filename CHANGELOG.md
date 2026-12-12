@@ -816,6 +816,7 @@ This release makes delegated work easier to direct, review and check, with a sho
 ### Fixed
 
 - Tighten consent withdrawal, instruction checks, judge receipt recognition, restore validation and ledger error reporting.
+- `/advisor goal` answers a completeness question: before a story, spec or release is called done, each planned item is met with evidence, not met, or deferred by the user. `coding-router` now lists this among the gates that hold on every path.
 - `/setup doctor` reports other installs that have the plugin but no user instruction file naming `coding-router`, and a load limit in an instruction file that differs from the host config. `/setup instructions` compares the instruction files with the host config, finds test rules stricter than `verify`, and can write the user file of an existing `~/.claude-<name>` or `~/.codex-<name>` install after the same preview and yes.
 - `heavy_run.py run --batch` runs independent light test modules in parallel over the free light slots (`--jobs N` or `auto`, the default), keeps modules that depend on each other in one runner with `--together a,b`, and writes one receipt; heavy batches still run one module at a time. A targeted unit test now starts at once when memory pressure is normal instead of after a minute of readings ([spec](docs/specs/heavy-jobs.md), part F; owner decision 12/12/2026).
 - Allow retired skill names in dated changelog releases and the Unreleased migration mapping, preserving released history while rejecting other uses.

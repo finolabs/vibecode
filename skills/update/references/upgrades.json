@@ -908,12 +908,6 @@
           "id": "0.4.0/stricter-dispatch",
           "kind": "info",
           "text": "Update scripts and kept briefs: ledger.py start needs --level and the routed install; finish reviews with --actual-model <id>; briefs need the worker and foreground rules."
-        },
-        {
-          "id": "0.4.0/parallel-tests",
-          "kind": "setup",
-          "text": "heavy_run.py run --batch now runs light test modules in parallel. /setup instructions finds lines that still say one module at a time, and installs without instructions.",
-          "setup": "/setup instructions"
         }
       ]
     }

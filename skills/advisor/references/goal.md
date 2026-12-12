@@ -38,6 +38,16 @@ An **anchor changed without a decision** is itself a finding. The host judges an
 
 The report schema, `nav_state.py` and `check-report` stay as they are: the judgment and its context go in the report's explanation, and the answer is the recommended option with its cost. Work with no collected reference yet (a plan, a pending test, an uncommitted diff) is described in the explanation. The user decides, or afk "Decide" under a lease; the host never widens the work on the advisor's word alone (advisory, agent judgment).
 
+## The completeness question
+
+`coding-router` sends the host here before a story, spec or release is called done. The briefing carries the planned items (the acceptance criteria, the task list or the release backlog) with their dated decisions, and asks of each: does what ships do this? Give every item one row in the report's explanation:
+
+- **met**, with the evidence: a test run, a merged change that does it, or an observed result. A merged pull request or a ticked box alone is not evidence that the behavior works;
+- **not met**, with what is missing;
+- **deferred**, with the user's dated decision. Without one the item is not met.
+
+Also list what shipped that no item asked for. Any item not met goes to the user before the work is called done: finish it, defer it or drop it (advisory, agent judgment).
+
 ## Steps
 
 1. **Collect.** Run
