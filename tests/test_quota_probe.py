@@ -630,7 +630,7 @@ class QuotaTest(unittest.TestCase):
                               "tool_input": {"skill": "setup"}, "tool_response": "x" * 70000}).encode()
         stream = io.BytesIO(payload)
         with mock.patch.object(sys, "stdin", SimpleNamespace(buffer=stream)), \
-             mock.patch.object(qp, "command") as command, mock.patch.object(module, "refresh_if_stale"):
+             mock.patch.object(qp, "command") as command:
             module.main()
         events = [json.loads(line) for path in (self.root / "state").glob("events-*.jsonl")
                   for line in path.read_text().splitlines()]
@@ -668,7 +668,7 @@ class QuotaTest(unittest.TestCase):
         raw = json.dumps(payload).encode()[:65536]
         self.assertNotIn("tool_input", module.bounded_payload(raw))
         with mock.patch.object(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(raw))), \
-             mock.patch.object(qp, "command"), mock.patch.object(module, "refresh_if_stale"):
+             mock.patch.object(qp, "command"):
             module.main()
         events = [json.loads(line) for path in (self.root / "state").glob("events-*.jsonl")
                   for line in path.read_text().splitlines()]

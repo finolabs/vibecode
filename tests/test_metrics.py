@@ -136,7 +136,7 @@ class MetricsTest(unittest.TestCase):
             with self.subTest(event=event, fields=fields):
                 self.assertFalse(m.record(event, SID, self.repo, **fields))
         self.assertEqual(self.events(), [])
-        self.assertEqual(m.errors_count(), len(bad))
+        self.assertEqual((self.dir / "errors.count").read_bytes(), b"x" * len(bad))
 
     def test_task_accepts_only_a_bounded_id_and_exact_fields(self):
         self.assertEqual(set(m.SCHEMA.get("task", {})), {"id"})
@@ -716,7 +716,7 @@ class MetricsTest(unittest.TestCase):
         self.ticket(self.ticket_folder(0o755), "77")
         self.assertEqual(m.purge_tickets(), (0, False))
         self.assertEqual(m.purge_store(), 1)
-        self.assertEqual(m.read_events(), ([], 0))
+        self.assertFalse(list(self.dir.glob("events-*.jsonl")))
 
     def split_store(self):
         """Events in the canonical folder and in an override folder; returns the override."""
@@ -945,18 +945,18 @@ class MetricsTest(unittest.TestCase):
     def test_a_failed_write_keeps_the_error_class_but_never_its_message(self):
         self.consent()
         m.bump_errors(ValueError("secret text in /var/private/note"))
-        self.assertEqual(m.errors_count(), 1)
-        last = m.errors_last()
+        self.assertEqual((self.dir / "errors.count").read_bytes(), b"x")
+        last = (self.dir / "errors.last").read_text().strip()
         self.assertTrue(last.endswith(" ValueError"), last)
         self.assertNotIn("secret", (self.dir / "errors.last").read_text())
         m.purge_store()
-        self.assertIsNone(m.errors_last())
-        self.assertEqual(m.errors_count(), 0)
+        self.assertFalse((self.dir / "errors.last").exists())
+        self.assertFalse((self.dir / "errors.count").exists())
 
     def test_a_record_that_fails_leaves_its_class_in_errors_last(self):
         self.consent()
         self.assertFalse(m.record("skill", SID, self.repo, name="not-an-fnl-name"))
-        self.assertIn("ValueError", m.errors_last())
+        self.assertIn("ValueError", (self.dir / "errors.last").read_text())
 
     def test_a_commondir_that_is_a_pipe_does_not_hang_the_lookup(self):
         folder = Path(self.tmp.name) / "tree"
@@ -981,7 +981,7 @@ class MetricsTest(unittest.TestCase):
         self.consent()
         for _ in range(3):
             m.bump_errors()
-        self.assertEqual(m.errors_count(), 3)
+        self.assertEqual((self.dir / "errors.count").read_bytes(), b"xxx")
 
     def test_a_symlinked_markers_folder_is_refused_and_never_followed(self):
         self.consent()
@@ -1055,25 +1055,6 @@ class MetricsTest(unittest.TestCase):
         self.assertEqual(left, ["consent.json", "events-2026-10.jsonl", "events-2026-11.jsonl", "notes.txt"])
         self.assertEqual(sorted(p.name for p in (self.dir / "markers").iterdir()), ["fresh"])
 
-    def test_read_events_skips_bad_lines(self):
-        self.consent()
-        self.record()
-        with open(next(self.dir.glob("events-*.jsonl")), "a") as handle:
-            handle.write("garbage\n{\"event\": \"unknown\"}\n")
-        events, skipped = m.read_events()
-        self.assertEqual((len(events), skipped), (1, 2))
-
-    def test_a_tampered_line_is_not_read_back(self):
-        self.consent()
-        self.record()
-        good = json.loads(next(self.dir.glob("events-*.jsonl")).read_text().splitlines()[0])
-        tampered = [{**good, "name": "</script><img src=x>"}, {**good, "extra": "x"}, {**good, "sid": "../x"},
-                    {**good, "ts": "yesterday"}, {k: v for k, v in good.items() if k != "repo"}]
-        with open(next(self.dir.glob("events-*.jsonl")), "a") as handle:
-            handle.write("".join(json.dumps(line) + "\n" for line in tampered))
-        events, skipped = m.read_events()
-        self.assertEqual((len(events), skipped), (1, len(tampered)))
-
     def test_purge_removes_the_store_but_keeps_consent(self):
         self.consent()
         self.record()
@@ -1081,7 +1062,7 @@ class MetricsTest(unittest.TestCase):
         m.bump_errors()
         self.assertEqual(m.purge_store(), 3)
         self.assertIsNotNone(m.read_consent())
-        self.assertEqual(m.read_events(), ([], 0))
+        self.assertFalse(list(self.dir.glob("events-*.jsonl")))
 
     def test_a_damaged_or_oddly_named_event_file_does_not_stop_the_pruning(self):
         self.consent(30)
@@ -1093,7 +1074,8 @@ class MetricsTest(unittest.TestCase):
         m.prune(30, at=datetime(2026, 11, 3, tzinfo=timezone.utc))
         self.assertFalse((self.dir / "events-2026-06.jsonl").exists())
         self.assertFalse((self.dir / "markers" / "old").exists())
-        self.assertEqual(m.read_events()[0], [])
+        self.assertEqual(sorted(p.name for p in self.dir.glob("events-*.jsonl")),
+                         ["events-0000-01.jsonl", "events-2026-10.jsonl", "events-2026-13.jsonl"])
 
     def test_an_impossible_date_or_a_trailing_newline_is_not_valid(self):
         self.consent()

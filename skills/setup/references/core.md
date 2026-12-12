@@ -66,4 +66,4 @@ After yes: `instructions_write.py apply --digest <full digest> --yes`. Read back
 3. **Workflow detection.** Ask: "How does this repository keep its building plan and task progress?"
 Description: Choose Spec Kit (plan/task files), work records (goals/evidence), or neither. Undecided keeps notes; choose/correct later. Nothing sent; separate write approval.
 Instructions owns Work tracking/open questions.
-4. **Read-back and report.** Inert facts; report as user step 6. Dashboard settings/label: `project` feature (metrics/progress prerequisites).
+4. **Read-back and report.** Inert facts; report as user step 6. Ledger and task-file settings: `project` feature (metrics/progress prerequisites).

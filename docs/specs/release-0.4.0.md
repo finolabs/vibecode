@@ -262,6 +262,23 @@ The drift walk was completed on 12/12/2026 against `dev/v0.4.0` at `1d910126`, f
 | Changelog | Fixed: `Unreleased` moved to `[0.4.0] - 2026-12-12` with an empty `Unreleased` and the compare links; stale entries corrected (the settings rule entry's "no behaviour change", `/setup checks` to `/setup verify`, light slots shown by `heavy_run.py status`, the decision matrix design entry's "spec only", the auto gate reading the canonical machine settings). |
 | Plugin manifests and catalog | Fixed: the three manifests' top-level version is `0.4.0`. Descriptions match the Claude Code catalog entry (15 skills, 5 commands, about 2,300 tokens, checked by `tests.test_manifests`); neither catalog pins a version here, and the `finolabs/plugins` ref moves to `v0.4.0` after the tag. |
 
+### Status report drift (12/12/2026)
+
+| Surface | Result |
+| --- | --- |
+| README skill and setup tables | Status reports repository progress in chat and can start when asked. Metrics setup covers consent, retention and the Antigravity hook. Project setup covers ledger and task-file settings. |
+| README release section and image alt text | The release section describes the replacement. The old screenshot is unlinked, and the skills architecture alt no longer says commands refresh the dashboard. |
+| Help pages, start, map, tips and troubleshooting | Status and the start page describe the chat report. The map lists the report reader and usage commands. Review help describes event recording, and troubleshooting covers missing report sources and missing usage events. The UI review tip describes product dashboards. |
+| Setup Check and feature references | Describe the project progress preference, approved project settings and the remaining metrics consent and Antigravity hook. The snapshot and project label prompts are retired. |
+| Privacy, security, contributing and comparison | Describe the read-only report and current usage recording, consent and purge. The load guard remains documented. |
+| Upgrade notes and changelog | Describe the breaking removal, the new report and how to remove old files. |
+| Specs index and earlier dashboard specs | Mark the page as removed in 0.4.0 while keeping the design record. |
+| Plugin and Claude Code marketplace descriptions | Open for integration with the invocation change. The descriptions still count 15 model-invoked skills and 5 user-only commands. With `status` model-invoked, the counts are 16 and 4. |
+| [`skills-architecture-light.html`](../diagrams/skills-architecture-light.html) | Open for the diagram pull request. The `status` node shows Now and Overview tabs, repositories and quota pools. Show a repository progress report in chat and that the agent can start it. |
+| [`skills-architecture-dark.html`](../diagrams/skills-architecture-dark.html) | Open for the diagram pull request. The `status` node has the same retired tabs and quota pools. Apply the same update for the dark variant. |
+
+The [chat template](../../skills/status/references/report.md) and the [usage commands](../../skills/status/scripts/usage.py) are delivered by the companion implementation changes.
+
 ## Owner decisions
 
 - 08/12/2026: Version 0.4.0: The next release is 0.4.0, not 0.3.8, because breaking removals in `Unreleased` require a MINOR bump under phase-0 SemVer; the release ships complete pillars with nothing half-shipped.

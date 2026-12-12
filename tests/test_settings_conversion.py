@@ -197,7 +197,7 @@ class Conversion(legacy.TemporaryRoot):
         old_defaults = self.reader_answers()
         for word, value in {"fallback": False, "auto-merge": False, "posting": {}, "quota executable": {},
                             "sandbox": None, "heavy gate": (False, []), "load guard": None,
-                            "snapshot dashboard": False, "snapshot pause": False, "compaction stop": None,
+                            "snapshot pause": False, "compaction stop": None,
                             "nudge bands": (85, 95),
                             "instruction check": False, "project progress": {},
                             "delegation gate": {"auto_gate": "off", "delegation_mode": "suggest"}}.items():

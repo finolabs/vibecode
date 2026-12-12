@@ -962,8 +962,8 @@ MAX_PROJECT = 200  # characters of a project name a stale preview binds
 def this_project(cwd=None):
     """This repository's ledger project as `status` resolves it, or None.
 
-    The approved `ledger` entry of the repository's project settings, else the checkout folder name; None outside a
-    repository or when approved settings broke (status then reports the join as unknown)."""
+    The approved `ledger` entry of the repository's project settings, else the main checkout's folder name, so every
+    worktree of a repository shares one project; None outside a repository or when approved settings broke (status then reports the join as unknown)."""
     try:
         import project_store as store
         found, ident = store.identity(os.getcwd() if cwd is None else cwd)
@@ -974,7 +974,7 @@ def this_project(cwd=None):
         return None
     if state == "broken":
         return None
-    name = values.get("ledger", ident.checkout.name)
+    name = values.get("ledger", ident.main.name)
     return name if isinstance(name, str) and 0 < len(name) <= MAX_PROJECT else None
 
 

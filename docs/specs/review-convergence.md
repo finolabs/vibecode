@@ -169,7 +169,7 @@ The guard is off unless `setup` turned it on, records nothing else, sends nothin
 >   - **Opt-in.** It is off unless the user turned it on in `setup`, with a consent question of its own and a shown preview, recorded as `Load guard: on` in `## Heavy jobs` of the canonical host config. If that cannot be resolved, it is off.
 >   - **Process group.** It runs only around a child that `delegate_env.py` itself starts, in that child's own process group.
 >   - **Readings.** It reads the one-minute load average every 15 seconds and the core count once.
->   - **The `ps` call.** It runs `ps` at most once per check, under the third exception's rules: fixed argv, an absolute root-owned path, no shell, an allowlisted environment, a 2-second limit and a 256 KiB cap. It keeps only the group's summed `%cpu` and the largest other group's sum.
+>   - **The `ps` call.** It runs `ps` at most once per check, under these rules: fixed argv, an absolute root-owned path, no shell, an allowlisted environment, a 2-second limit and a 256 KiB cap. It keeps only the group's summed `%cpu` and the largest other group's sum.
 >   - **When it acts.** Only when the load average has stayed above `Load guard limit` (default 4 × cores) for `Load guard minutes` (default 3), and the child's group is the largest contributor. It then sends SIGTERM to that group, then SIGKILL after 10 seconds, and records the dispatch's `ended` line with exit `load_guard`.
 >   - **What it never does.** It never signals any other process, never reads command lines, arguments, paths or environment values, stores nothing else and sends nothing anywhere.
 >   - **Errors.** On any error it stops watching and lets the child run.

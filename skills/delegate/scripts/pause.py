@@ -201,11 +201,11 @@ def checkpoint_problem(session, started):
 def host_section_on():
     """Whether the pause view of the agent snapshot opt-in is on."""
     from settings import agent_snapshot
-    return agent_snapshot("pause")
+    return agent_snapshot()
 
 
 def process_counts():
-    """{family: count} from the dashboard's last snapshot, read as data only; None when not observed.
+    """{family: count} from a snapshot kept by an older installation, read as data only; None when not observed.
 
     No collection happens here. Metrics consent, the snapshot setting and both off switches must allow it, and the
     snapshot must be recent and without a failure reason."""

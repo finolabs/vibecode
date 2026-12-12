@@ -316,7 +316,7 @@ class UpdateTest(unittest.TestCase):
                 result = subprocess.run(argv(hook, self.folder), env=env, capture_output=True, timeout=hook['timeout'])
             self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'', b''))
             metric_hooks = [h for groups in data['hooks'].values() for g in groups for h in g['hooks'] if 'metrics_hook.py' in target(h)]
-            self.assertEqual(len(metric_hooks), 4 if host == 'claude' else 3)
+            self.assertEqual(len(metric_hooks), 3 if host == 'claude' else 2)
             self.assertTrue(all(h.get('async') for h in metric_hooks))
 
     def test_hook_import_does_not_load_urllib_request(self):
