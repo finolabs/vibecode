@@ -1787,6 +1787,22 @@ def collect(payload=False):
     if configured:
         quota["reason"] += " | " + configured[0]
         quota["status"] = "missing" if configured[1] else quota["status"]
+    if matrix_status == "ok":
+        import decision_matrix as dm
+        from quota_probe import canonical_config
+        source = dm.load_source(matrix_text)
+        installs = source.data["installs"] if source.state == "matrix" else dm.recorded_installs(matrix_text, source)
+        configs = canonical_config(inventory=True, snap=snap)
+        missing = []
+        for install in sorted(installs):
+            family = dm.family_of(install)
+            if family in ("claude", "codex") and install != family:
+                folders = configs.get(family, {}).get("configs", {})
+                if not any(folders.get(label) for label in dm.install_labels(install)):
+                    missing.append(install)
+        if missing:
+            quota["status"] = "missing"
+            quota["reason"] += " | no recorded config folder: " + ", ".join(missing) + "; run /setup quota"
     from load_guard_config import configuration as load_guard_configuration
     from compaction_bands import configured as nudge_bands
     first, second = nudge_bands()
