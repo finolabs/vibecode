@@ -215,11 +215,19 @@ class Apply(Base):
         self.assertEqual(code, 0)
         self.assertTrue(out.startswith('source=unsupported; matrix written by a newer version; routing reads'), out)
 
-    def test_legacy_section_must_convert_first(self):
-        self.set_host(LEGACY)
+    def test_legacy_section_with_a_role_twin_must_convert_first(self):
+        fields = 'levels 3-5; model gpt-6.2-sol'
+        self.set_host(host([f'codex: {fields}; roles code-review', f'codexalt: {fields}', 'claude: levels 1-5']))
+        before = self.host.read_bytes()
         code, _, err = self.cli('preview', '--cells', self.cells(DOCS))
         self.assertEqual(code, 3)
         self.assertIn('convert first', err)
+        code, out, err = self.cli('convert')
+        self.assertEqual(code, 0, out + err)
+        code, _, err = self.cli('convert', '--yes', self.token(out))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.host.read_bytes(), before)
+        self.preview(DOCS)
 
 
 class Faults(Base):
