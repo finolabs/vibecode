@@ -111,7 +111,7 @@ The model table lists models with 40 runs or more.
   </picture>
 </p>
 
-| ISO week (starts) | Claude Code | Codex | Antigravity | Total |
+| ISO week (dates in this report) | Claude Code | Codex | Antigravity | Total |
 |---|---:|---:|---:|---:|
 | W44 (1 Nov) | 0 | 0 | 4 | 4 |
 | W45 (2 Nov) | 36 | 404 | 87 | 527 |
@@ -119,7 +119,7 @@ The model table lists models with 40 runs or more.
 | W47 (16 Nov) | 281 | 197 | 16 | 494 |
 | W48 (23 Nov) | 358 | 211 | 74 | 643 |
 | W49 (30 Nov) | 319 | 818 | 66 | 1,203 |
-| W50 (7 Dec) | 401 | 565 | 60 | 1,026 |
+| W50 (7–12 Dec) | 401 | 565 | 60 | 1,026 |
 
 <p align="center">
   <picture>
