@@ -36,8 +36,6 @@ Undo: Run `checks_setup.py receipt off` and approve its preview. Removing the li
 Choices: "Yes, turn on the local receipt" / "No, keep it off".
 On yes run `checks_setup.py apply --yes --digest <Digest>`. The mode is `local_receipt` in the check file, written only by this script.
 
-With `deferred-tests` unset and no batch receipt at the head, `merge_check.py` uses the usual hosted checks and local receipt rules. The `hosted-ci` opt-in in [release](release.md) applies only when hosted checks stand in for deferred test evidence.
-
 ## Merge-tree budget check (optional, its own question)
 
 Offer this only after a list is saved, and only when the user names a check that guards an additive budget (a token ceiling, a size or count limit) that two pull requests can break together though each passes alone. Off by default. Run `checks_setup.py merge-tree on --check <name>` (one `--check` per stored check to mark), show the printed preview (which check runs, its command, the rerun cost, that missing proof blocks the merge), then ask: "Run this check on the merged result of the base and each pull request?"
