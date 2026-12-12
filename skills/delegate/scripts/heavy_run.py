@@ -1419,7 +1419,8 @@ def keep_batch(code, before, reports, outputs, baseline, launch=None):
                'clean_after': None if after is None or head is None else after == (head, True),
                'at_top': at_top, 'extra_env': extra_env,
                'baseline': baseline, 'time': int(time.time()), 'time_ns': time.time_ns(), 'modules': reports}
-    test_summary.store_batch(code, batch, receipt, outputs)
+    test_summary.store_batch(code, batch, receipt, {index: kept[0] for index, kept in outputs.items()},
+                             evidence={index: kept[1] for index, kept in outputs.items()})
     return batch
 
 
@@ -1634,7 +1635,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                     report['complete'] = False
                 reports.append(report)
                 if words != 'OK':
-                    outputs[len(reports) - 1] = output
+                    outputs[len(reports) - 1] = (output, evidence)
             if group_alive(child.pid):
                 stop_reason = 'a module left processes running in its group'
                 break

@@ -206,7 +206,8 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   kept under `<data root>/state/test-batches/<repository code>/<batch id>/` (folders 0700, files 0600): `batch.json`,
   a metadata receipt (head, checkout identity digest, clean before and after, baseline commit, time, and per module
   its result, exit code, counts and failing test ids split into new and baseline ones), and `<n>.out`, the kept output
-  of each module that did not pass; a line `=== kept as batch <id>; test_summary.py <id> prints this again` names it.
+  of each module that did not pass, with `<n>.err`, its stderr alone, from which `test_summary.py <id>` rebuilds the
+  report as the live batch read it (`<n>.out` only for a batch kept without it); a line `=== kept as batch <id>; test_summary.py <id> prints this again` names it.
   A batch is kept for 14 days or among the 20 newest of its repository, whichever is fewer, pruned when the next is
   kept; `status purge` removes the folder. When it cannot be kept (no repository, an unsafe data root, the shared
   sandbox), one stderr line says so and the summary on stdout is all there is.

@@ -386,5 +386,29 @@ class CommandTest(StoreBase):
         self.assertEqual(self.run_cli('../etc', cwd=repo).returncode, 2)
 
 
+    def test_replay_reads_the_kept_stderr_evidence_not_the_combined_output(self):
+        # code review of PR 557, round 2: the live batch reads failures from stderr alone; a replay from the combined
+        # output let stdout noise (here an inner unittest report a test printed) replace the real failure.
+        repo = self.home / 'repo'
+        (repo / '.git').mkdir(parents=True)
+        code = ts.checkout_code(str(repo))
+        batch = ts.new_batch_id()
+        real = output(block('FAIL', 'test_a (m.T.test_a)', [(str(repo.resolve() / 'm.py'), 3)], 'AssertionError: a 1'),
+                      status='FAILED (failures=1)')
+        noise = output(block('ERROR', 'test_inner (inner.T.test_inner)', [(str(repo.resolve() / 'inner.py'), 9)],
+                             'RuntimeError: inner'), status='FAILED (errors=1)')
+        ts.store_batch(code, batch, self.receipt(batch), {0: (noise + real).encode()}, evidence={0: real.encode()})
+        folder = self.data / 'state' / 'test-batches' / code / batch
+        self.assertEqual(stat.S_IMODE((folder / '0.err').stat().st_mode), 0o600)
+        done = self.run_cli(batch, cwd=repo)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn('m.T.test_a AssertionError m.py:3 a 1', done.stdout)
+        self.assertNotIn('test_inner', done.stdout)
+        # A batch kept before the evidence file existed still replays from its combined output.
+        legacy = ts.new_batch_id()
+        ts.store_batch(code, legacy, self.receipt(legacy), {0: real.encode()})
+        self.assertIn('m.T.test_a AssertionError m.py:3 a 1', self.run_cli(legacy, cwd=repo).stdout)
+
+
 if __name__ == '__main__':
     unittest.main()

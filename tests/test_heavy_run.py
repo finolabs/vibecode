@@ -2284,6 +2284,12 @@ class BatchKeepTest(HeavyRunBase):
         self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
         self.assertIn('=== kept as batch %s; test_summary.py %s prints this again' % (folder.name, folder.name), out)
         self.assertIn('private line', (folder / '0.out').read_text())
+        # The stderr evidence the live batch read its failures from is kept beside it, so a replay reads the same
+        # (code review of PR 557, round 2).
+        evidence = (folder / '0.err').read_text()
+        self.assertIn('FAIL: test_a', evidence)
+        self.assertNotIn('private line', evidence)
+        self.assertEqual(stat.S_IMODE((folder / '0.err').stat().st_mode), 0o600)
         receipt = json.loads((folder / 'batch.json').read_text())
         self.assertEqual(receipt['head'], self.git('rev-parse', 'HEAD'))
         self.assertEqual((receipt['clean_before'], receipt['clean_after'], receipt['baseline']), (True, True, None))
