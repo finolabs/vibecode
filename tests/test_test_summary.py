@@ -195,6 +195,23 @@ class StoreTest(StoreBase):
         ts.store_batch('ffff0000', other, self.receipt(other), {})
         self.assertEqual(len(list((self.data / 'state' / 'test-batches' / 'abcd1234').iterdir())), 20)
 
+    def test_a_legacy_batch_with_an_invalid_date_orders_oldest_instead_of_failing(self):
+        # Code review of PR 557, round 5: an id that matches the pattern with an impossible calendar date made `_order`
+        # raise ValueError outside the read handler, aborting the lookup and the pruning of every other batch.
+        now, head = time.time(), 'a' * 40
+        good = ts.new_batch_id(now)
+        ts.store_batch('abcd1234', good, dict(self.receipt(good), head=head, time_ns=int(now * 10 ** 9)), {}, now=now)
+        folder = self.data / 'state' / 'test-batches' / 'abcd1234'
+        for bad, receipt_head in (('20261399T250000Z-abcdef', 'b' * 40), ('20261332T000000Z-abcdef', head)):
+            (folder / bad).mkdir(mode=0o700)
+            (folder / bad / 'batch.json').write_text(json.dumps(dict(self.receipt(bad), head=receipt_head)))
+            (folder / bad / 'batch.json').chmod(0o600)
+        self.assertEqual(ts._order({}, '20261399T250000Z-abcdef'), (0, -1))
+        self.assertEqual(ts.batch_at('abcd1234', head)['id'], good)
+        later = ts.new_batch_id(now + 1)
+        ts.store_batch('abcd1234', later, dict(self.receipt(later), time_ns=int(now * 10 ** 9) + 1), {}, now=now)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), sorted({good, later}))  # pruned as expired
+
     def test_retention_keeps_exactly_20_and_prunes_a_legacy_receipt_before_a_timed_one(self):
         # Code round 2 deferrable of PR 557: at the cutoff, the batch that completed later in one second survives,
         # whatever its random suffix. Round 4 B1 (owner decision, 12/12/2026): a legacy receipt, with no `time_ns`,

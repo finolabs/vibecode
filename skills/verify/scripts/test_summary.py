@@ -244,6 +244,14 @@ def _batch_time(name):
     return calendar.timegm(time.strptime(name[:16], '%Y%m%dT%H%M%SZ'))
 
 
+def _young(name, now):
+    """Whether a batch's id second is within KEEP_DAYS of `now`; an id whose date is not a calendar date is not."""
+    try:
+        return now - _batch_time(name) < KEEP_DAYS * 86400
+    except (ValueError, OverflowError):
+        return False
+
+
 def _remove_tree(folder, name):
     """Remove one entry of an opened folder, a folder by a walk that never follows a link."""
     info = os.stat(name, dir_fd=folder, follow_symlinks=False)
@@ -277,7 +285,7 @@ def prune(folder, names, now):
     batches = [name for name in names if BATCH_ID.fullmatch(name)]
     orders = {name: _kept_order(folder, name) for name in batches}
     ordered = sorted(batches, key=lambda name: (orders[name], name), reverse=True)
-    keep = {name for name in ordered[:KEEP_COUNT] if now - _batch_time(name) < KEEP_DAYS * 86400}
+    keep = {name for name in ordered[:KEEP_COUNT] if _young(name, now)}
     for name in sorted(batches):
         if name not in keep:
             _remove_tree(folder, name)
@@ -328,7 +336,10 @@ def _order(receipt, name):
     value = receipt.get('time_ns')
     if isinstance(value, int) and not isinstance(value, bool) and value > 0:
         return 1, value
-    return 0, _batch_time(name) * 10 ** 9
+    try:
+        return 0, _batch_time(name) * 10 ** 9
+    except (ValueError, OverflowError):
+        return 0, -1  # an id whose date is not a calendar date: the oldest order (code review of PR 557, round 5)
 
 
 def batch_at(code, head):
