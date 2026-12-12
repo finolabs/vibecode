@@ -1,6 +1,6 @@
 # Status report in chat, dashboard removed
 
-Status: in progress; for 0.4.0 (owner decision, 12/12/2026); replaces the local dashboard page.
+Status: implemented; for 0.4.0 (owner decision, 12/12/2026); replaces the local dashboard page.
 
 ## Why
 
