@@ -5,7 +5,8 @@ Needs: a git repository; run it from inside the repository whose test points you
 Every question follows [interview.md](../interview.md): native question tool, neutral Yes and No with none preselected or marked recommended, explicit yes; fallback only as stated there (advisory, agent judgment). A default, timeout or auto-selected option never counts as the yes.
 
 What it does, said first in plain words: it saves and reports two settings of this repository, `deferred-tests` and `hosted-ci`, that deferred testing reads (design in the plugin's `docs/specs/review-scope.md` part I). Deferred testing moves tests from each task to test points: before a unit's pull request is marked ready, and once over the whole suite on a release branch.
-The test points run locally: the coordinator runs the modules `select_tests.py` picks in one `heavy_run.py run --batch` at a unit's ready point, and over the whole suite on a release branch, and while `deferred-tests` is on `merge_check.py` takes that batch's receipt at the pull request head as its test evidence. Tasks and stories then run the diff read and the lints instead of their own tests, except a DEEP or security unit, which keeps them (the task layer is advisory, agent judgment; the receipt is enforced by `merge_check.py`). Say this before each question.
+The test points run locally: the coordinator runs the modules `select_tests.py` picks in one `heavy_run.py run --batch` at a unit's ready point, and over the whole suite on a release branch, and while `deferred-tests` is on `merge_check.py` takes that batch's receipt at the pull request head as its test evidence. With it off, `merge_check.py` reads the hosted checks instead.
+For tasks and stories, saving a value changes no verification step: they keep the checkpoint tests that `verify` requires, whatever the value (advisory, agent judgment; `merge_check.py` enforces the receipt). Say this before each question.
 
 Before asking, run `python3 -I <this skill folder>/scripts/project_progress.py settings --show release` from inside the repository and say the current values and their sources (`repository`, `default`, `unapproved` or `unreadable`). Unapproved or unreadable settings read as off for both keys.
 With either source `unapproved` or `unreadable`, ask neither question below: resolve that state first through the reset in [project-settings.md](../project-settings.md), then run `--show release` again. Any first write starts a new approved file, in which an absent `deferred-tests` reads on: so ask the deferred-tests question first, and name the resulting deferred-tests value in the hosted CI preview.
@@ -13,7 +14,7 @@ With either source `unapproved` or `unreadable`, ask neither question below: res
 ## Deferred tests
 
 Show the exact value and where it goes: `"deferred-tests": "off"` in this repository's own settings file (`.finolabs/vibecode/settings.json` of the main checkout; a linked worktree shares it). An absent key means on, the default. While the effective value is on, ask: "Run each task's own tests in this repository instead of deferring them to the test points?"
-Yes: Save `off` for this repository; every task and story here runs its own tests again, and the merge check reads hosted checks as before instead of the batch receipt. Nothing is sent.
+Yes: Save `off` for this repository; the merge check reads the hosted checks at the head instead of the batch receipt, and tasks keep their own tests. Nothing is sent.
 No: Leave the key unchanged, so deferred testing keeps applying here; ask later with /setup release.
 Undo: `python3 -I <this skill folder>/scripts/project_progress.py settings --clear deferred-tests`, so the default (on) applies again.
 Choices: "Yes, run task tests" / "No, keep deferring tests".
