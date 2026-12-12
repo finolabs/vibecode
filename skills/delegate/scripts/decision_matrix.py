@@ -2822,13 +2822,9 @@ def convert_legacy(text, today=None):
     # under B11; the owner may override).
     pools = {}
     roles = {kind: agent for kind, agent in matrix.roles.items() if kind == "plan" or kind.endswith("-review")}
-    # Today's picker hands an out holder's role to its first twin (same family, same line apart from roles), which a
-    # cell of single installs cannot express: such a section is not converted (part J2 "What cannot convert").
-    for agent in set(roles.values()):
-        if any(name != agent and family_of(name) == family_of(agent)
-               and line_of(entry) == line_of(matrix.agents[agent]) for name, entry in matrix.agents.items()):
-            problems.append("not converted: pool holder")
-            break
+    twins = {holder: [name for name in names if name != holder and family_of(name) == family_of(holder)
+                      and line_of(matrix.agents[name]) == line_of(matrix.agents[holder])]
+             for holder in set(roles.values())}
     for entry in matrix.agents.values():
         for model in [entry["model"]] + [m for r in entry.get("models", []) for m in (r["model"], r["then"])]:
             if model and SUFFIX.search(model) and not model.startswith("gemini-"):
@@ -2841,7 +2837,9 @@ def convert_legacy(text, today=None):
 
     def compiled(kind, level, work_type, holder):
         items, seen_pools = [], set()
-        order = ([holder] if holder else []) + [n for n in names if n != holder]
+        followers = twins.get(holder, ()) if kind in roles else ()
+        preferred = [holder, *followers] if holder else []
+        order = preferred + [n for n in names if n not in preferred]
         for name in order:
             entry = matrix.agents[name]
             if name != holder:
@@ -2858,13 +2856,28 @@ def convert_legacy(text, today=None):
             if kind == "advisor" and not within(entry, level):
                 options = options[:1]  # Only direct attempts can reach this line, and they take its primary.
             for run in options:
-                item = candidate_of(run, not run.pinned)
+                item = candidate_of(run, not run.pinned or (kind.endswith("-review") and name in followers))
                 if pool:
                     seen_pools.add(pool)
                     del item["install"]
                     item = dict({"pool": pool}, **item)
                 items.append(item)
         return items
+
+    def check_review_twin_order(row, holder, items):
+        allowed = host_allowed(text)
+        # Only the holder and its twins: the holder's place among the other installs is an expected change (part J2).
+        group = [holder, *twins[holder]]
+        order = list(dict.fromkeys(item["install"] for item in items if item.get("install") in group
+                                   and serves(None, item["install"], item["model"], item["effort"], allowed)))
+        original = [name for name in names if name in order]
+        # A ready, pinned review promotes the holder or its first ready twin. The reserve keeps assignment order.
+        # An unpinned review keeps assignment order even when ready.
+        reserve = {name for name in order if family_of(name) in ("claude", "codex", "antigravity")}
+        if (items[0].get("pin") == "default" and order != original
+                or [name for name in order if name in reserve] != [name for name in original if name in reserve]):
+            problems.append(f"not converted: role twin order ({', '.join(group)}) for {row}. "
+                            "Put the holder first and its twins directly after it in the assignment matrix.")
 
     def pinned(kind, level, work_type=None):
         for name, entry in matrix.agents.items():
@@ -2906,6 +2919,8 @@ def convert_legacy(text, today=None):
                         del cell["types"]["*"]
                 else:
                     cell = compiled(kind, level, None, here)
+                    if row.startswith("review.") and twins.get(here) and within(matrix.agents[here], level):
+                        check_review_twin_order(row, here, cell)
                 if not cell or isinstance(cell, dict) and not cell["types"]:
                     cell = {"default": True}
             else:

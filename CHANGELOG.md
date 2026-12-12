@@ -122,6 +122,7 @@ In phase 0 the removals below are breaking, so this release bumps MINOR, and the
 
 ### Fixed
 
+- Decision matrix conversion keeps identical installs of a plan or review holder's family as ordered fallback candidates. When a review's legacy order cannot be represented, conversion names the installs and explains how to reorder their assignment lines.
 - Batches of plain unittest modules now continue between modules in the shared sandbox when kernel memory pressure is unreadable and the available-memory estimate meets the unit-test minimum.
 - The merge check blocks when the newest batch receipts for a head tie, even when hosted checks pass and the repository leaves `deferred-tests` at its default.
 - `/setup doctor` no longer calls a converted `settings.json` incomplete, with advice to roll back, when it only lacks the retired agent snapshot and the list of declined features.
