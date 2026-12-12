@@ -1510,8 +1510,12 @@ def heading_check(status, text, snap):
 
 def settings_evidence(snap):
     import settings
-    lines = settings.show(snap)
-    states = {snap.state(area) for area in settings.AREAS}
+    # A valid file without these two is complete: the snapshot is retired, the other holds only declined features.
+    unused = {"agent_snapshot", "setup_features"} if snap.source == "settings" else set()
+    unused = {area for area in unused if snap.state(area) == "missing"}
+    quiet = {line for area in unused for line in (f"{area} source=missing", f"settings missing: {area}")}
+    lines = [line for line in settings.show(snap) if line not in quiet]
+    states = {snap.state(area) for area in settings.AREAS if area not in unused}
     if snap.coinciding:
         lines.append("repository settings at the data root; move the data root through /setup")
     elif snap.collision == settings.INDETERMINATE:
