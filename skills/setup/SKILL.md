@@ -7,7 +7,7 @@ argument-hint: "[afk | auto-merge | companions | compaction | delegation | metri
 
 # Set up finolabs-vibecode
 
-Show the data root before approvals. In user setup, including named features, follow the `references/core.md` conversion offer before the first machine settings write. See its recovery procedure for rollback.
+Show the data root before approvals. In user setup, including named features, follow the `references/core.md` conversion offer before the first machine settings write. Its recovery step covers rollback.
 
 | Command (Codex: `$setup <word>`) | Loads |
 | --- | --- |
