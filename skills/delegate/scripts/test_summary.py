@@ -41,6 +41,12 @@ KEEP_COUNT = 20
 class StoreOverflow(Exception):
     """The batch store holds more than 2 * KEEP_COUNT batches (pruning was interrupted or failed), so no receipt is
     read and none decides; the caller asks for a fresh batch run (pull request 557, code round 5, B1)."""
+
+
+class BatchTie(Exception):
+    """Two newest batch receipts at the same head have the same completion order."""
+
+
 MESSAGE_LIMIT = 160
 READ_LIMIT = 1024 * 1024
 RECEIPT_LIMIT = 4 * 1024 * 1024
@@ -342,12 +348,12 @@ def _order(receipt, name):
         return 0, -1  # an id whose date is not a calendar date: the oldest order (code review of PR 557, round 5)
 
 
-def batch_at(code, head, *, tie=None):
+def batch_at(code, head):
     """The receipt of the newest kept batch of this repository whose head is `head`, else None (the merge check's
     test evidence, docs/specs/review-scope.md I4.4). A batch that cannot be read is skipped. Newest is `_order`: a
     receipt with a recorded `time_ns` is newer than every legacy one, timed receipts order by `time_ns` and legacy ones
     by their id's second, never the id's random suffix; when another batch at the head has the same order (equal
-    `time_ns`, or two legacy receipts in one second), the answer is `tie` (None by default). Receipts are ordered
+    `time_ns`, or two legacy receipts in one second), raise BatchTie. Receipts are ordered
     by that key, never by a slice of the id order. A store with more than 2 * KEEP_COUNT batches raises StoreOverflow
     before any receipt is opened, so a lookup never reads more than that bound (pull request 557, code round 5, B1)."""
     _check(CODE, code, 'repository code')
@@ -374,7 +380,7 @@ def batch_at(code, head, *, tie=None):
         return None
     best = found[0]
     if any(other is not best and other[0] == best[0] for other in found):
-        return tie
+        raise BatchTie
     return best[1]
 
 
