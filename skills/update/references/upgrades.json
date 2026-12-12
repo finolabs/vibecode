@@ -793,12 +793,12 @@
         {
           "id": "0.4.0/keep-level",
           "kind": "info",
-          "text": "record.py keep now needs --level <1-5>, as for route_pick.py, and checks the route first. Update scripts or instructions that call it without --level; it exits 2 otherwise."
+          "text": "record.py keep now needs --level <1-5>, as for route_pick.py, and checks the route first. Update callers; without --level it exits 2."
         },
         {
           "id": "0.4.0/auto-gate-files-only",
           "kind": "info",
-          "text": "The opt-in auto gate denies only the first file write in a repository for now; its Bash matcher for branch and worktree starts ships later. It reads Delegation mode from the canonical settings."
+          "text": "The opt-in auto gate denies only the first file write in a repository for now; its Bash matcher ships later. It reads Delegation mode from the canonical settings."
         },
         {
           "id": "0.4.0/claude-dispatch-rules",
@@ -809,7 +809,7 @@
         {
           "id": "0.4.0/compaction-nudge-bands",
           "kind": "info",
-          "text": "Compaction reminders now default to 85% and 95% (previously 80% and 90%). Choose both percentages in /setup compaction. The first also tells tidy when to prepare a handover."
+          "text": "Compaction reminders now default to 85% and 95% (were 80% and 90%). Choose both in /setup compaction. The first also tells tidy to prepare a handover."
         },
         {
           "id": "0.4.0/heavy-gate-launch",
@@ -864,7 +864,7 @@
         {
           "id": "0.4.0/restore-point-cleanup",
           "kind": "info",
-          "text": "Plain git update-ref -d runs configured hooks; where policy allows, git -c core.hooksPath=/dev/null update-ref -d <ref> skips them. It deletes the ref only: objects and copies already made stay."
+          "text": "Plain git update-ref -d runs configured hooks; where policy allows, git -c core.hooksPath=/dev/null update-ref -d <ref> skips them. It deletes the ref only; objects and copies stay."
         },
         {
           "id": "0.4.0/review-kind-required",
@@ -902,7 +902,7 @@
         {
           "id": "0.4.0/status-report",
           "kind": "info",
-          "text": "/status now reports repository progress in chat without metrics consent. Delete old dashboard files by hand, or use /status purge to remove them and the saved usage data."
+          "text": "/status now reports progress in chat. /status purge removes old dashboard files and usage data."
         },
         {
           "id": "0.4.0/stricter-dispatch",

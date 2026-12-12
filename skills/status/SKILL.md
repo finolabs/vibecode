@@ -8,6 +8,8 @@ argument-hint: "[purge]"
 
 **Arguments:** $ARGUMENTS
 
+**Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged.
+
 Run these steps for the current repository. Use the paths in this skill's base directory and the sibling `delegate` skill when installed. The script supplies the counts. Evidence selection, grouping and waiting lines are advisory (agent judgment).
 
 1. Run `python3 -I <status_report.py>` using `scripts/status_report.py`. It reads local task evidence and open ledger dispatches without writing anything or requiring metrics consent. Relay missing sources and any omitted rows. `FNL_PROGRESS=off` and the saved project progress switch disable task reading. For a missing ledger, see `delegate` "Ledger". If the repository's ledger project is unknown, point to `setup`.
@@ -19,8 +21,8 @@ Run these steps for the current repository. Use the paths in this skill's base d
 
 ## Purge
 
-When the argument is `purge`, skip the report. Confirm that the user wants to delete the recorded usage events, old `data.js`, `dashboard.html`, `dashboard.js`, registered names in `projects.json`, heavy-job tickets, and saved test batches and baselines. Use the host's native question tool when available, otherwise ask in text. Offer neutral Yes and No choices with neither preselected. A clear yes is required (agent judgment). A headless run records the open decision when nobody can answer.
+When the argument is `purge`, skip the report. Confirm that the user wants to delete the recorded usage events, old `data.js`, `dashboard.html`, `dashboard.js`, registered names in `projects.json`, heavy-job tickets, and saved test batches and baselines. Ask through the host's native question tool when the session has one. Offer neutral Yes and No choices with none preselected or marked recommended; a default, a timeout or an auto-selected option never counts as the yes. Ask in text when there is no such tool, the tool is refused or fails, or the answer is free text. A headless run records the open decision and never assumes an answer. This is advisory (agent judgment).
 
 After confirmation run `python3 -I <usage.py> purge --yes` using `scripts/usage.py` and report how many files it removed and any store it could not fully reach.
 
-Their consent record stays, so recording continues. Ask separately whether to withdraw consent, using the same confirmation rules. After a second yes run `python3 -I <usage.py> consent --revoke --yes` (or the user sets `FNL_METRICS=off`).
+Their consent record stays, so recording continues. Ask separately whether to withdraw consent, through the host's native question tool when the session has one. Offer neutral Yes and No choices with none preselected or marked recommended; a default, a timeout or an auto-selected option never counts as the yes. After a second yes run `python3 -I <usage.py> consent --revoke --yes` (or the user sets `FNL_METRICS=off`).

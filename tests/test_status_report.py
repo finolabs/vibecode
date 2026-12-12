@@ -117,7 +117,7 @@ class StatusReportTest(unittest.TestCase):
         standalone = self.folder / "installed/status/scripts"
         standalone.mkdir(parents=True)
         for name in ("status_report", "project_progress", "data_root", "project_store",
-                     "git_metadata", "settings"):
+                     "git_metadata", "settings", "run_env"):
             shutil.copyfile(SCRIPT.with_name(name + ".py"), standalone / (name + ".py"))
         report = json.loads(self.run_report(script=standalone / SCRIPT.name))
         self.assertEqual(report["source"], "none")

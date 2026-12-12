@@ -1,6 +1,6 @@
 # Feature: metrics (user scope)
 
-Needs: the plugin's hooks installed (the whole plugin on Claude Code, Codex or Antigravity; a single skill installed alone has none), otherwise skip. Optional. The Antigravity hook requires recorded metrics consent. Every question uses neutral Yes and No with none preselected or recommended; a default, a timeout or an auto-selected option never counts as the yes.
+Needs: the plugin's hooks installed (the whole plugin on Claude Code, Codex or Antigravity; a single skill installed alone has none), otherwise skip. Optional. The Antigravity hook requires recorded metrics consent (declining it ends that step without recording any). Every question uses neutral Yes and No with none preselected or recommended; a default, a timeout or an auto-selected option never counts as the yes.
 
 Every question follows [interview.md](../interview.md): native question tool, neutral approvals, explicit yes; fallback only as stated there (advisory, agent judgment).
 
@@ -27,3 +27,7 @@ No: Leave the shared Gemini file unchanged; ask later.
 Undo: Run usage.py antigravity-hook --remove.
 Choices: "Yes, add usage recording" / "No, leave the file unchanged".
 Only after the yes run `python3 -I <status folder>/scripts/usage.py antigravity-hook --yes`. It merges one group, `finolabs-vibecode`, into `~/.gemini/config/hooks.json` with an absolute path to the script, leaves every other group alone and keeps a backup; `--remove` takes it out. It refuses unless the skill sits inside the `finolabs-vibecode` plugin. That file is shared Gemini configuration, so never run it unasked.
+
+## Project progress
+
+Ask nothing here: `/status` shows project progress in chat from local task files and the ledger, needs no metrics consent and writes nothing. When the user wants it off, `FNL_PROGRESS=off` stops it, or preview with `python3 -I <this skill folder>/scripts/project_progress.py off --dry-run` and, after a yes, run `... off --yes --token <preview token>` (`on` turns it back on). A readable machine setting defaults to on; if the root cannot be resolved it is off.

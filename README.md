@@ -19,7 +19,7 @@ Depth routing, cross-agent delegation and review gates for Claude Code, Codex an
   <a href="#antigravity"><img src="https://img.shields.io/badge/Antigravity-plugin-7FE2CE" alt="Antigravity plugin"></a>
 </p>
 
-<p align="center">vibecode by FINOLABS (plugin <code>finolabs-vibecode</code>) is a set of Agent Skills for AI code review, security review and task delegation in Claude Code, Codex and Antigravity. On Claude Code, at session start it loads about 2,300 tokens: 15 skill descriptions the model can call, 2 agent descriptions and a short status note; its 5 commands load only when you type them.</p>
+<p align="center">vibecode by FINOLABS (plugin <code>finolabs-vibecode</code>) is a set of Agent Skills for AI code review, security review and task delegation in Claude Code, Codex and Antigravity. On Claude Code, at session start it loads about 2,400 tokens: 15 skill descriptions the model can call, 2 agent descriptions and a short status note; its 5 commands load only when you type them.</p>
 
 <p align="center"><strong><a href="https://finolabs.io/finolabs/vibecode/">vibecode on finolabs.io</a></strong> · more from <a href="https://finolabs.io/">FINOLABS</a></p>
 
@@ -478,7 +478,7 @@ The [0.2.0 changes](CHANGELOG.md#020---2026-11-08) include [review roles, the na
 Release 0.4.0 ([release record](docs/specs/release-0.4.0.md)):
 
 - **Breaking: removed and renamed skills.** The names `ask`, `brb`, `gtg` and `session-hygiene` were removed in 0.4.0 (type `help`, `afk` and `tidy`), as were the pause and restore point skills; the navigator agent is now `/advisor goal`, and `checks` is renamed `verify` (`/setup checks` is now `/setup verify`). None keeps an alias; `/setup doctor` lists instruction files that still name them.
-- **Repository progress in chat.** Ask about progress or run `/status` to see per-feature task counts, what unfinished work waits on, open pull requests and open delegated runs. The local usage dashboard is removed. Status reports need no metrics consent and write nothing.
+- **Repository progress in chat.** Ask about progress or run `/status` to see per-feature task counts, what unfinished work waits on, open pull requests and open delegated runs. The local usage dashboard is removed. Status reports need no metrics consent and write nothing. `FNL_PROGRESS=off` stops it reading task files.
 - **One decision matrix.** Every choice of helper, model and effort comes from one resolver. `/setup delegation` converts your assignment matrix into `decision-matrix.json`, or builds one with you, after a preview; until then routing reads the assignment matrix as before. `ledger.py start` refuses a dispatch the resolver did not route.
 - **Machine settings move to `settings.json`.** `/setup convert` (offered once by `/setup` and by `/update`) moves the sections scripts read out of `host.md`, after a preview and a backup. Update the plugin on every host first.
 - **Reviews count the model that ran.** A review counts for the family and model its run reported (`ledger.py finish --actual-model`), one review pass may post several kinds, a later round reviews only what changed and rules on each earlier blocker, and a stalled review stops for you.

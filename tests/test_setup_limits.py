@@ -335,7 +335,7 @@ class PrerequisiteTests(unittest.TestCase):
             self.assertIn("declining it ends", (REFS / "features" / (name + ".md")).read_text())
         self.assertIn("declining it ends the dependent feature and never records consent as given",
                       (REFS / "menu.md").read_text())
-        self.assertIn("declining it ends them without recording any", (REFS / "features/metrics.md").read_text())
+        self.assertIn("declining it ends that step without recording any", (REFS / "features/metrics.md").read_text())
         self.assertIn("leaves this feature pending", (REFS / "features/project.md").read_text())
 
     def test_declined_is_recorded_distinctly_and_add_asks_again(self):
