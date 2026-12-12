@@ -45,12 +45,12 @@ No: Keep the list; ask later.
 Undo: Remove those entries.
 Choices: "Yes, hide these files" / "No, keep the list".
 `.gitignore` only on request.
-2. **Agent skills block.** Offer to add or refresh in `AGENTS.md` or `CLAUDE.md` (skip importers):
+2. **Agent skills block.** Offer or refresh in `AGENTS.md` or `CLAUDE.md` (skip importers):
 
 ```markdown
 ## Agent skills
 
-Routing on: use `coding-router`. In mode `auto`, use `delegate` "Keep or hand off" for each implementation task before writes or branch or worktree creation. Use one PR per unit (`commit-messages` "Branches"). <Spec Kit line, when present: use Spec Kit.> <Work-record line, when adopted: use work records.> Follow `review-gate` "Pull requests". Reviewers may post code, security, docs and UI reviews. Help: `/finolabs-vibecode:help` (Codex `$help`).
+This repository uses the finolabs-vibecode skills. Routing on: use `coding-router`. In mode `auto`, use `delegate` "Keep or hand off" per task before writes, branches or worktrees. One PR per unit (`commit-messages` "Branches"). <Spec Kit line, when present: use Spec Kit.> <Work-record line, when adopted: use work records.> Pull requests follow `review-gate` "Pull requests"; reviewers may post code, security, docs and UI reviews. Help: `/finolabs-vibecode:help` (Codex `$help`).
 ```
 
    Include only the confirmed workflow line, neither when none. `python3 -I <this skill folder>/scripts/instructions_write.py preview --target <file> --content-file <draft> --block "Agent skills"`; show diff/full digest. Ask: "Save these plugin rules for AI sessions in this repository?"
@@ -58,7 +58,7 @@ Yes: Save only Agent skills in the shown file with backup; future sessions use t
 No: Keep the file; ask later.
 Undo: Restore the backup.
 Choices: "Yes, save the rules" / "No, keep the file".
-After yes: `instructions_write.py apply --digest <full digest> --yes`. Read back. It checks target, digest and expiry, rejects symlinks and writes both atomically.
+After yes: `instructions_write.py apply --digest <full digest> --yes`. Read back. It checks target, digest, expiry; rejects symlinks, writes both atomically.
 3. **Workflow detection.** Ask: "How does this repository keep its building plan and task progress?"
 Description: Spec Kit (plan/task files), work records (goals/evidence), or neither. If undecided, keep notes and choose or correct later. Nothing sent; approve writes separately.
 Instructions owns Work tracking/open questions.
