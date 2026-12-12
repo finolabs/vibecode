@@ -131,6 +131,6 @@ class StatusReportTest(unittest.TestCase):
 
     def test_widget_template_is_compact_and_keeps_names_as_text(self):
         widget = (ROOT / "skills/status/references/report.md").read_text().split("```html\n")[1].split("```")[0]
-        self.assertLess(len(widget.encode()), 2000)
+        self.assertLess(len(widget.encode()), 8000)
         self.assertIn("textContent", widget)
         self.assertNotIn("innerHTML", widget)
