@@ -41,8 +41,9 @@ def resolved(text, raw, row, level=2, outs=()):
     return dm.resolve_lines(ctx, source, row, level)
 
 
-def picked(text, kind="implement", level=2):
-    return rp.lines(rp.pick(text, None, level, kind=kind), "claude")
+def picked(text, kind="implement", level=2, raw=None):
+    source = dm.source_state(text, raw, TODAY)
+    return rp.lines(rp.pick(text, None, level, kind=kind, source=source), "claude")
 
 
 class Outcome(unittest.TestCase):
@@ -60,8 +61,14 @@ class Outcome(unittest.TestCase):
                 self.assertOwned(resolved(text, raw, row, outs=outs), f"{case} {row}")
 
     def test_the_judge_is_host_managed_in_every_state(self):
-        for text, raw in ((BARE, None), (host(["claude: levels 6-7"]), None), (BARE, matrix_file(extra=1))):
-            self.assertOwned(resolved(text, raw, "judge", 1), "judge")
+        legacy = host(["claude: levels 1-5", "codex: levels 1-5"])
+        for text, raw, state in ((BARE, None, "none"), (legacy, None, "legacy"),
+                                 (legacy, matrix_file(), "legacy-newer"), (BARE, matrix_file(), "matrix"),
+                                 (BARE, matrix_file(extra=1), "invalid"),
+                                 (BARE, matrix_file(schema=2), "unsupported")):
+            with self.subTest(state=state):
+                self.assertEqual(resolved(text, raw, "judge", 1), [
+                    f"host-managed source={state} judge: the host's small model sets the model and effort"])
 
     def test_invalid_file_without_a_section(self):
         self.each_row(BARE, matrix_file(extra=1), "invalid")
@@ -71,6 +78,11 @@ class Outcome(unittest.TestCase):
 
     def test_invalid_file_with_a_usable_section(self):
         self.each_row(host(["claude: levels 1-5", "codex: levels 1-5"]), matrix_file(extra=1), "invalid+section")
+
+    def test_stale_and_newer_files_with_a_usable_section(self):
+        text = host(["claude: levels 1-5", "codex: levels 1-5"])
+        self.each_row(text, matrix_file(), "legacy-newer")
+        self.each_row(text, matrix_file(schema=2), "unsupported+section")
 
     def test_matrix_with_every_candidate_out(self):
         outs = [("dispatch", install, model) for install in ("claude", "codex", "antigravity", "zcode")
@@ -90,6 +102,39 @@ class Outcome(unittest.TestCase):
     def test_invalid_legacy_section(self):
         self.each_row(host(["claude: levels 6-7"]), None, "legacy invalid")
         self.assertOwned(picked(host(["claude: levels 6-7"])), "pick legacy invalid")
+
+
+    def test_picker_uses_the_resolver_source_and_drops_at_the_boundary(self):
+        legacy = host(["claude: levels 1-5", "codex: levels 1-5"])
+        data = json.loads(matrix_file())
+        data["rows"]["implement.fix"]["1-4"] = [
+            {"install": "claude", "model": "claude-fable-5-2", "effort": "medium"},
+            {"install": "codex", "model": "gpt-6.2-sol", "effort": "medium"}]
+        confirmed = json.dumps(data).encode()
+        for text, raw, expected_source, first in (
+                (BARE, None, "none", None),
+                (legacy, None, "legacy", "claude"),
+                (legacy, confirmed, "legacy-newer", "claude"),
+                (legacy, matrix_file(extra=1), "invalid", "claude"),
+                (legacy, matrix_file(schema=2), "unsupported", "claude"),
+                (BARE, confirmed, "matrix", "codex"),
+                (BARE, matrix_file(extra=1), "invalid", None),
+                (BARE, matrix_file(schema=2), "unsupported", None)):
+            with self.subTest(source=expected_source, legacy=text == legacy):
+                source = dm.source_state(text, raw, TODAY)
+                self.assertEqual(source.state, expected_source)
+                lines = picked(text, "implement.fix", raw=raw)
+                self.assertOwned(lines, expected_source)
+                if source.note and not source.legacy and expected_source in ("invalid", "unsupported"):
+                    self.assertEqual(lines, [source.note])
+                else:
+                    answer = resolved(text, raw, "implement.fix")
+                    first_tuple = next(line.split()[:3] for line in answer if " effort=" in line)
+                    self.assertEqual(lines[0].split()[:3], first_tuple)
+                    if first:
+                        self.assertEqual(first_tuple[0], first)
+                if expected_source == "matrix":
+                    self.assertIn("drop claude: below level floor", lines)
 
 
 if __name__ == "__main__":
