@@ -744,10 +744,21 @@ class HeavyRunTest(HeavyRunBase):
             'import unittest\nclass Target(unittest.TestCase):\n    def test_runs(self):\n        pass\n')
         cwd = os.getcwd()
         os.chdir(self.home)
-        try:
-            self.assertEqual(self.run_cli('run', '--', 'python3', '-m', 'unittest', 'tests.test_x')[0], 0)
-        finally:
-            os.chdir(cwd)
+        # heavy_run passes the child's stderr to file descriptor 2 itself, past redirect_stderr: capture that
+        # descriptor too, so the inner unittest summary never reaches this run's own stderr and a batch reading it
+        # sees one summary only.
+        saved = os.dup(2)
+        with tempfile.TemporaryFile() as inner:
+            try:
+                os.dup2(inner.fileno(), 2)
+                code = self.run_cli('run', '--', 'python3', '-m', 'unittest', 'tests.test_x')[0]
+            finally:
+                os.dup2(saved, 2)
+                os.close(saved)
+                os.chdir(cwd)
+            inner.seek(0)
+            self.assertEqual(code, 0)
+            self.assertIn(b'Ran 1 test', inner.read())
 
     WORKER = 'd20261209-101500-a1b2'
 
