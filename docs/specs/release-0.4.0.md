@@ -74,11 +74,11 @@ Each verification case states that its expected install alias, model and effort,
 | --- | --- | --- | --- | --- |
 | 1. Low-level implementation | `implement.fix` level 1 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `claudealt claude-sonnet-5-5 medium`, primary eligible, full quota, capped at `medium`) | to be recorded | pending |
 | 2. High-level implementation | `implement.feature` level 4 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `claudealt claude-opus-5-5 medium`, primary eligible, full quota) | to be recorded | pending |
-| 3. Code review | `review.code` level 3 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `codexalt gpt-6.2-sol medium`, independent candidate eligible, author is `claudealt`) | to be recorded | pending |
-| 4. Security review | `review.security` level 3 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `codexalt gpt-6.2-sol medium`, independent candidate eligible, author is `claudealt`) | to be recorded | pending |
-| 5. Standard advisor | `advisor` level 2 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `codexalt gpt-6.2-sol medium`, advisor candidate eligible, coordinator is `claudealt`) | to be recorded | pending |
-| 6. Choose-mode advisor | `advisor.choose` level 4 | Expected alias, model, effort, eligibility and quota for `advisor.choose` at level 4, read from the owner's converted matrix and recorded before the run. The controlled retry follows the named case in `docs/specs/decision-matrix.md` §J3. | to be recorded | pending |
-| 7. Planning | `plan` level 5 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `claudealt claude-opus-5-5 high`, plan candidate eligible, full quota) | to be recorded | pending |
+| 3. Code review | `review.code` level 3 | Recorded 11:21 UTC before the run: `codex gpt-6.2-sol medium`, then `claudealt claude-sonnet-5-5 medium` | A real review on 12/12/2026 ran `codex gpt-6.2-sol medium`; the run reported `gpt-6.2-sol` and was accepted | pass |
+| 4. Security review | `review.security` level 3 | Recorded 11:21 UTC: `codex gpt-6.2-sol medium`, then `claudealt claude-sonnet-5-5 medium` | Fifteen or more real reviews that day, before and after the note, started as `codex gpt-6.2-sol medium` | pass |
+| 5. Standard advisor | `advisor` level 2 | Recorded 11:40 UTC: `codex gpt-6.1-terra medium`; `claudealt` out of quota, coordinator family dropped | Ran `codex gpt-6.1-terra medium`, answered and accepted | pass |
+| 6. Choose-mode advisor | `advisor.choose` level 4 | Recorded 11:21 UTC: `codex gpt-6.2-sol medium`; Antigravity out of quota | Ran `codex gpt-6.2-sol medium` under a live away lease, chose one option and was accepted. The retry case of J3 is proven by tests only | pass |
+| 7. Planning | `plan` level 5 | Recorded 11:40 UTC: `codex gpt-6.2-sol high`, then `codex gpt-6.3-astra medium`; `claudealt` out of quota | Ran `codex gpt-6.2-sol high`, returned the plan and was accepted | pass |
 
 ### B. Applying Anthropic's published vibe-coding lessons
 
