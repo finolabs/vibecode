@@ -195,29 +195,30 @@ class StoreTest(StoreBase):
         ts.store_batch('ffff0000', other, self.receipt(other), {})
         self.assertEqual(len(list((self.data / 'state' / 'test-batches' / 'abcd1234').iterdir())), 20)
 
-    def test_retention_follows_completion_order_and_keeps_an_ambiguous_boundary(self):
+    def test_retention_keeps_exactly_20_and_prunes_a_legacy_receipt_before_a_timed_one(self):
         # Code round 2 deferrable of PR 557: at the cutoff, the batch that completed later in one second survives,
-        # whatever its random suffix. Round 3 B1: never more than 20 stay, so a receipt with only its id's second that
-        # overlaps the cutoff takes the kept batch it cannot be ordered against with it.
-        now = time.time()
+        # whatever its random suffix. Round 4 B1 (owner decision, 12/12/2026): a legacy receipt, with no `time_ns`,
+        # orders older than every timed one, so it goes first and exactly 20 stay, the timed one of its second kept.
+        now, head = time.time(), 'a' * 40
         second = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(now - 3600))
         start = int(calendar.timegm(time.gmtime(now - 3600))) * 10 ** 9
         later, earlier = second + '-000000', second + '-ffffff'
         for name, at in ((earlier, start + 100), (later, start + 900)):
-            ts.store_batch('abcd1234', name, dict(self.receipt(name), time_ns=at), {}, now=now)
+            ts.store_batch('abcd1234', name, dict(self.receipt(name), head=head, time_ns=at), {}, now=now)
         made = []
         for index in range(19):
-            batch = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(now - 1800 + index)) + '-%06x' % index
-            ts.store_batch('abcd1234', batch, self.receipt(batch), {}, now=now)
+            at = now - 1800 + index
+            batch = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(at)) + '-%06x' % index
+            ts.store_batch('abcd1234', batch, dict(self.receipt(batch), time_ns=int(at) * 10 ** 9), {}, now=now)
             made.append(batch)
         folder = self.data / 'state' / 'test-batches' / 'abcd1234'
         self.assertEqual(sorted(p.name for p in folder.iterdir()), sorted(made + [later]))
-        legacy = second + '-777777'  # no `time_ns`: its whole second overlaps the oldest kept, so both go
+        legacy = second + '-777777'  # no `time_ns`: older than every timed receipt, whatever its second
         ts.store_batch('abcd1234', legacy, self.receipt(legacy), {}, now=now)
         kept = sorted(p.name for p in folder.iterdir())
-        self.assertLessEqual(len(kept), ts.KEEP_COUNT)
-        self.assertEqual(kept, sorted(made))
-        self.assertIsNone(ts.batch_at('abcd1234', 'a' * 40))
+        self.assertEqual(len(kept), ts.KEEP_COUNT)
+        self.assertEqual(kept, sorted(made + [later]))
+        self.assertEqual(ts.batch_at('abcd1234', head)['id'], later)
 
 
 class BatchAtHeadTest(StoreBase):
@@ -246,9 +247,38 @@ class BatchAtHeadTest(StoreBase):
             receipt['modules'] = [dict(receipt['modules'][0], result=result)]
             ts.store_batch('abcd1234', name, receipt, {}, now=now)
         self.assertEqual(ts.batch_at('abcd1234', head)['id'], newer)
-        legacy = second + '-777777'  # no `time_ns`: its whole second overlaps both, so no receipt decides
+        legacy = second + '-777777'  # no `time_ns`: older than every timed receipt, so it never decides over one
         ts.store_batch('abcd1234', legacy, dict(self.receipt(legacy), head=head), {}, now=now)
-        self.assertIsNone(ts.batch_at('abcd1234', head))
+        self.assertEqual(ts.batch_at('abcd1234', head)['id'], newer)
+        other = 'c' * 40  # two legacy receipts in one second at one head are a genuine tie: no receipt decides
+        for name in (second + '-111111', second + '-222222'):
+            ts.store_batch('abcd1234', name, dict(self.receipt(name), head=other), {}, now=now)
+        self.assertIsNone(ts.batch_at('abcd1234', other))
+        tied = 'd' * 40  # so are two timed receipts with equal `time_ns`
+        for name in (second + '-333333', second + '-444444'):
+            ts.store_batch('abcd1234', name, dict(self.receipt(name), head=tied, time_ns=start + 500), {}, now=now)
+        self.assertIsNone(ts.batch_at('abcd1234', tied))
+
+    def test_a_timed_release_receipt_at_the_cutoff_survives_an_overlapping_legacy_receipt(self):
+        # Code and security round 4 B1 of PR 557: the only receipt of a release head, the oldest of the 20 kept, is
+        # never deleted because a legacy receipt of another head shares its second.
+        release, now = 'a' * 40, time.time()
+        second = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(now - 3600))
+        start = int(calendar.timegm(time.gmtime(now - 3600))) * 10 ** 9
+        kept = second + '-ffffff'
+        ts.store_batch('abcd1234', kept, dict(self.receipt(kept), head=release, time_ns=start + 500), {}, now=now)
+        for index in range(19):
+            at = now - 1800 + index
+            batch = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(at)) + '-%06x' % index
+            ts.store_batch('abcd1234', batch, dict(self.receipt(batch), head='b' * 40, time_ns=int(at) * 10 ** 9),
+                           {}, now=now)
+        legacy = second + '-000000'
+        ts.store_batch('abcd1234', legacy, dict(self.receipt(legacy), head='c' * 40), {}, now=now)
+        names = sorted(p.name for p in (self.data / 'state' / 'test-batches' / 'abcd1234').iterdir())
+        self.assertEqual(len(names), ts.KEEP_COUNT)
+        self.assertIn(kept, names)
+        self.assertNotIn(legacy, names)
+        self.assertEqual(ts.batch_at('abcd1234', release)['id'], kept)
 
     def test_every_kept_batch_is_read_not_the_first_20_ids(self):
         # Code and security round 3 B1 of PR 557: the receipt that completed last decides even when its id sorts

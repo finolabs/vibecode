@@ -248,39 +248,31 @@ def _remove_tree(folder, name):
         os.unlink(name, dir_fd=folder)
 
 
-def _kept_completion(folder, name):
-    """(earliest, latest) completion of one kept batch, read as `batch_at` reads it; a receipt that cannot be read
-    counts as one with only its id's second."""
+def _kept_order(folder, name):
+    """The order key of one kept batch, read as `batch_at` reads it; a receipt that cannot be read counts as a legacy
+    receipt with only its id's second."""
     try:
         with data_root.descend(folder, name, private=True) as batch:
             receipt = json.loads(data_root.read_file(batch, 'batch.json', RECEIPT_LIMIT))
         if isinstance(receipt, dict) and receipt.get('id') == name:
-            return _completed(receipt, name)
+            return _order(receipt, name)
     except (OSError, ValueError, UnicodeError):
         pass
-    return _completed({}, name)
+    return _order({}, name)
 
 
 def prune(folder, names, now):
     """Keep the batches younger than KEEP_DAYS among the KEEP_COUNT newest; remove the rest. Never more than
     KEEP_COUNT batches stay, with their raw output (the privacy limit).
 
-    Newest is the order `batch_at` uses, the recorded completion time, never the id's random suffix (pull request
-    557, code round 2). A kept batch whose order against a removed one cannot be settled (their completion windows
-    overlap, as a receipt with only its id's second can) is removed too, so no ambiguous survivor can decide by
-    itself; fewer than KEEP_COUNT may then stay (pull request 557, code and security round 3, B1)."""
+    Newest is the order `batch_at` uses (`_order`): a legacy receipt, with no recorded `time_ns`, is older than every
+    receipt that has one; legacy receipts order by id (second, then suffix), timed ones by `time_ns`. Exactly the
+    KEEP_COUNT newest stay, and a kept batch is never removed for ambiguity (owner decision, 12/12/2026; pull request
+    557, code and security round 4, B1)."""
     batches = [name for name in names if BATCH_ID.fullmatch(name)]
-    windows = {name: _kept_completion(folder, name) for name in batches}
-    ordered = sorted(batches, key=lambda name: (windows[name][0], windows[name][1], name), reverse=True)
-    newest, dropped = ordered[:KEEP_COUNT], ordered[KEEP_COUNT:]
-    while dropped:
-        latest = max(windows[name][1] for name in dropped)
-        ambiguous = [name for name in newest if windows[name][0] <= latest]
-        if not ambiguous:
-            break
-        newest = [name for name in newest if name not in ambiguous]
-        dropped = dropped + ambiguous
-    keep = {name for name in newest if now - _batch_time(name) < KEEP_DAYS * 86400}
+    orders = {name: _kept_order(folder, name) for name in batches}
+    ordered = sorted(batches, key=lambda name: (orders[name], name), reverse=True)
+    keep = {name for name in ordered[:KEEP_COUNT] if now - _batch_time(name) < KEEP_DAYS * 86400}
     for name in sorted(batches):
         if name not in keep:
             _remove_tree(folder, name)
@@ -318,43 +310,45 @@ def load_batch(code, batch):
         return receipt, outputs
 
 
-def _completed(receipt, name):
-    """(earliest, latest) nanosecond a batch can have completed: its recorded `time_ns`, else the whole second its id
-    names (a receipt kept before `time_ns` was recorded)."""
+def _order(receipt, name):
+    """The completion order key of one batch: (1, `time_ns`) when the receipt records a readable `time_ns`, else
+    (0, nanosecond of its id's second), so a legacy receipt always orders older than every timed one (owner decision,
+    12/12/2026). Equal keys are a genuine tie; `prune` breaks one by the id, `batch_at` answers None."""
     value = receipt.get('time_ns')
     if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-        return value, value
-    start = _batch_time(name) * 10 ** 9
-    return start, start + 10 ** 9 - 1
+        return 1, value
+    return 0, _batch_time(name) * 10 ** 9
 
 
 def batch_at(code, head):
     """The receipt of the newest kept batch of this repository whose head is `head`, else None (the merge check's
-    test evidence, docs/specs/review-scope.md I4.4). A batch that cannot be read is skipped. The newest is the latest
-    recorded completion time, never the id's order (whose random suffix breaks ties within one second); when it cannot
-    be told apart from another batch at the head (equal times, or a receipt with only its id's second that overlaps),
-    the answer is None, so no receipt decides. Every kept batch is read, never a slice of the id order (pull request
-    557, code and security round 3, B1); at most 2 * KEEP_COUNT of the newest ids, as a bound."""
+    test evidence, docs/specs/review-scope.md I4.4). A batch that cannot be read is skipped. Newest is `_order`: a
+    receipt with a recorded `time_ns` is newer than every legacy one, timed receipts order by `time_ns` and legacy ones
+    by their id's second, never the id's random suffix; when another batch at the head has the same order (equal
+    `time_ns`, or two legacy receipts in one second), the answer is None, so no receipt decides. Receipts are ordered
+    by that key, never by a slice of the id order, and at most the 2 * KEEP_COUNT newest are considered, as a bound."""
     _check(CODE, code, 'repository code')
     _check(COMMIT, head, 'head')
     try:
         with data_root.data_folder('%s/%s' % (BATCHES, code), private=True) as folder:
-            names = sorted((name for name in os.listdir(folder) if BATCH_ID.fullmatch(name)), reverse=True)
+            names = [name for name in os.listdir(folder) if BATCH_ID.fullmatch(name)]
     except (FileNotFoundError, NotADirectoryError):
         return None
-    found = []
-    for name in names[:2 * KEEP_COUNT]:
+    read = []
+    for name in names:
         try:
             with data_root.data_folder('%s/%s/%s' % (BATCHES, code, name), private=True) as folder:
                 receipt = json.loads(data_root.read_file(folder, 'batch.json', RECEIPT_LIMIT))
         except (OSError, ValueError, UnicodeError):
             continue
-        if isinstance(receipt, dict) and receipt.get('head') == head and receipt.get('id') == name:
-            found.append((_completed(receipt, name), receipt))
+        if isinstance(receipt, dict) and receipt.get('id') == name:
+            read.append((_order(receipt, name), name, receipt))
+    read.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    found = [(order, receipt) for order, _, receipt in read[:2 * KEEP_COUNT] if receipt.get('head') == head]
     if not found:
         return None
-    best = max(found, key=lambda item: item[0][0])
-    if any(other is not best and other[0][1] >= best[0][0] for other in found):
+    best = found[0]
+    if any(other is not best and other[0] == best[0] for other in found):
         return None
     return best[1]
 
