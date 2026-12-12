@@ -508,6 +508,8 @@ class SetupTest(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             self.assertEqual(setup.main(), 1)
         self.assertIn('installed copy', err.getvalue())
+        self.assertIn("plugins/cache", err.getvalue())
+        self.assertIn("/setup delegation", err.getvalue())
         # Removal needs no script copy.
         self.preview('--remove')
 

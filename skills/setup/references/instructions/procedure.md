@@ -52,7 +52,7 @@ Enforcers: agent judgment while drafting (advisory), then `/setup doctor` measur
 ## 5. Confirm and write
 
 1. Count each proposed file's lines and bytes against the host limits in `hosts.md` (Claude Code 200 lines, Codex 32 KiB for the whole chain, Antigravity 24,000 bytes per file after includes), flagging any file over a limit or the 150-line house limit (advisory). For user scope recommend a layout with one source of truth.
-2. Save each draft to a scratch file, then for every file run `python3 -I <this skill folder>/scripts/instructions_write.py preview --target <path> --content-file <draft>`. For the `## Agent skills` or `## Work tracking` block add `--block "Agent skills"` or `--block "Work tracking"`, with the block text alone in the draft; the script replaces only that section. Show the diff and the full `Digest:`.
+2. Save each draft to a scratch file, then for every file run `python3 -I <this skill folder>/scripts/instructions_write.py preview --target <path> --content-file <draft>`. For the `## Agent skills` or `## Work tracking` block add `--block "Agent skills"` or `--block "Work tracking"`, with the block text alone in the draft; the script replaces only that section. Show the diff and the full `Digest:`. If the script shows a “generated from” header, tell the user to edit the source because the next build will drop the proposed change.
 3. **Advisory (agent judgment):** Get explicit yes. Ask for each file: "Save these instructions for future AI sessions in the scope shown?"
 Yes: Write only the shown file or block at the shown user or repository location, with a backup. Saving sends nothing; future sessions load it through their AI provider.
 No: Leave this file unchanged; ask later. Other files still need their own approval.

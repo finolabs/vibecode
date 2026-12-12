@@ -1305,6 +1305,32 @@ class QuotaTest(unittest.TestCase):
         self.assertEqual(qp.config(), {})
         self.assertIn("- Quota probe: off", dr.read_data("host.md").decode())
 
+    def test_setup_prefers_the_stable_link_only_when_it_passes_path_checks(self):
+        setup = self.setup_module()
+        path = self.home / "Cellar/codex/1.2.3/bin/codex"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"fake executable")
+        path.chmod(0o700)
+        stable = self.home / "opt/codex"
+        stable.parent.mkdir()
+        stable.symlink_to(path.parents[1])
+        with mock.patch.object(setup.shutil, "which", return_value=str(path)), \
+                mock.patch.object(setup, "excluded"):
+            entry = setup.resolve_executable("codex")
+            self.assertEqual(entry["executable"], str(stable / "bin/codex"))
+            self.assertEqual(entry["resolved"], str(path))
+            checked = qp.checked_executable
+
+            def reject_link(agent, command):
+                if command["executable"] != str(path):
+                    raise ValueError("link refused")
+                return checked(agent, command)
+
+            with mock.patch.object(qp, "checked_executable", side_effect=reject_link):
+                self.assertEqual(setup.resolve_executable("codex")["executable"], str(path))
+            stable.unlink()
+            self.assertEqual(setup.resolve_executable("codex")["executable"], str(path))
+
     def test_setup_refuses_temporary_downloads_repository_wrong_name(self):
         setup = self.setup_module()
         entry = self.fake("agy")

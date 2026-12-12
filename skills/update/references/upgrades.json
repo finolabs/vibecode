@@ -896,7 +896,7 @@
         {
           "id": "0.4.0/deferred-checks-line",
           "kind": "setup",
-          "text": "The merge check accepts a heavy_run.py run --batch receipt at the head. Only deferred-tests on requires it, or a checks.py run receipt in any language.",
+          "text": "With deferred-tests unset, a batch receipt counts if present at the head. Otherwise usual checks apply. Explicit on needs a batch or checks.py run receipt.",
           "setup": "/setup release"
         },
         {

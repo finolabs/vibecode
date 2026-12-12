@@ -6,8 +6,8 @@ or remove the optional git pre-push hook, and write one cheaper CI workflow file
 call.
 
 A check is a short name and a JSON argument array, never a shell string. A check that names test modules
-(`<python> -m unittest <module>...`) is saved light by default (`"heavy": false`: `checks.py` runs it outside the
-machine-wide heavy-job lock); every other check is heavy and queues for the lock. `--light NAME` and `--heavy NAME`
+(`<python> -m unittest <module>...`) is saved light by default (`"heavy": false`). `checks.py` sends every check
+through `heavy_run.py`, which enforces the machine-wide heavy-job lock. `--light NAME` and `--heavy NAME`
 override the default per check, and the preview shows the result before the approval. Only this script writes the
 check file and its approval. Detection, the list and the mode run no command; the hook commands run only fixed git queries, with no
 shell, to find where git reads hooks.

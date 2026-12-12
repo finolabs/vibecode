@@ -39,6 +39,17 @@ def excluded(path):
         raise ValueError("repository path")
 
 
+def package_opt(path):
+    """The package manager's stable spelling for a file inside a versioned Cellar folder."""
+    path = Path(path)
+    if not path.is_absolute():
+        return None
+    for index, part in enumerate(path.parts[:-3]):
+        if part == "Cellar" and re.fullmatch(qp.VERSION_FOLDER.pattern + r"(?:_[0-9]+)?", path.parts[index + 2]):
+            return Path(*path.parts[:index], "opt", path.parts[index + 1], *path.parts[index + 3:])
+    return None
+
+
 def resolve_executable(agent):
     if agent not in qp.SOURCES:
         raise ValueError("agent")
@@ -72,6 +83,16 @@ def resolve_executable(agent):
         qp.checked_path(interpreter)
     entry = {"executable": str(Path(found).absolute()), "resolved": str(path), "interpreter": interpreter}
     qp.checked_executable(agent, entry)
+    stable = package_opt(entry["executable"])
+    if stable is not None:
+        try:
+            excluded(stable)
+            if stable.resolve(strict=True) == path:
+                candidate = dict(entry, executable=str(stable))
+                qp.checked_executable(agent, candidate)
+                return candidate
+        except (OSError, RuntimeError, ValueError):
+            pass
     return entry
 
 

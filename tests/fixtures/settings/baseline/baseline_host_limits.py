@@ -1,6 +1,7 @@
 # Frozen copy of the reader functions of skills/checks/scripts/host_limits.py at dev/v0.4.0 (858eea53), with the
 # light slots and light load of 669ab335, the last change to its own reader before it read through settings.py.
 # Test fixture for tests/test_settings_parity.py (docs/specs/settings-file.md part 8.3); not imported by product code.
+# The unit test memory default follows the product (0.5 to 1.5 on 12/12/2026, from the measured peak in release-0.4.0.md F3).
 import datetime
 import math
 import os
@@ -14,7 +15,7 @@ import data_root
 import data_root as dr
 
 
-HEAVY_DEFAULTS = {'load': 25.0, 'memory_gb': 4.0, 'unit_test_memory_gb': 0.5, 'unit_test_ceiling_gb': 2.0,
+HEAVY_DEFAULTS = {'load': 25.0, 'memory_gb': 4.0, 'unit_test_memory_gb': 1.5, 'unit_test_ceiling_gb': 2.0,
                   'wait_minutes': 40.0, 'max_minutes': 90.0,
                   'memory_window_seconds': 60.0, 'swapout_mb_per_second': 5.0, 'light_slots': 3, 'light_load': 15.0}
 BOUNDS = {'load': (1.0, 256.0), 'memory_gb': (0.0, 64.0), 'unit_test_memory_gb': (0.125, 4.0), 'unit_test_ceiling_gb': (0.125, 4.0),
