@@ -6,6 +6,9 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [0.4.0] - 2026-12-12
 
+- Token-budget checks verify startup handler counts and matchers and measure hooks with a synthetic account.
+- Brief lint rejects unfilled bracket placeholders and ignores fenced examples of batch fields.
+
 In phase 0 the removals below are breaking, so this release bumps MINOR, and the 0.3.8 work ships with it ([spec](docs/specs/advisor-goal-and-verify.md), owner decisions 05/12/2026).
 
 ### Security
@@ -131,6 +134,12 @@ In phase 0 the removals below are breaking, so this release bumps MINOR, and the
 
 ### Fixed
 
+- `/setup doctor` names routed Claude and Codex installs missing a config folder and points to `/setup quota`.
+- The open-dispatch reminder reads whole lines in the last 4 MiB of the ledger.
+- The upgrade checklist keeps the settings step open when a converted install loses `settings.json`.
+- UI review uses user-supplied references and captures only the app window. Captures are model context for the reviewing provider.
+- Document how to lock a merged worktree that another process still uses.
+- Behavior eval fixtures isolate Git hooks and distinguish missing proof from missing implementation.
 - Editing a converted decision matrix with `--cells` preserves unchanged candidate pins, quota fallback slots and advisor holders.
 - The Claude Code headless example for the shared sandbox uses the single delimiter that the dispatch wrapper accepts.
 

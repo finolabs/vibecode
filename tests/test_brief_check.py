@@ -32,6 +32,24 @@ class BriefCheckTest(unittest.TestCase):
         self.assertIn(('rule_1_heading', 1), brief_check.lint(self.brief().replace('## Task', 'Task')))
         self.assertIn('rule_1_environment', [e[0] for e in brief_check.lint(self.brief().replace('never print', 'print'))])
 
+    def test_unfilled_placeholder_is_refused_but_bracketed_syntax_is_allowed(self):
+        for content, rule in (
+            ('- [ ] [Checkable criterion]', 'rule_1_placeholder'),
+            ('Plan acknowledgment: [Who reviewed the plan]', 'rule_1_placeholder'),
+            ('[Read the docs](guide.md), [x], [word], and `list[str]`', None),
+            ('[Read the docs][project guide] or [Project guide]\n\n[project guide]: guide.md', None),
+            ('Use `tuple[str, int]` or the literal \\[bracketed example].', None),
+        ):
+            with self.subTest(content=content):
+                brief = self.brief() + '\n' + content
+                self.assertEqual(brief_check.lint(brief), [(rule, len(brief.splitlines()))] if rule else [])
+
+    def test_fenced_mechanical_marker_is_ignored_and_fenced_label_is_not_evidence(self):
+        base = self.brief() + '\n```md\nBatch: mechanical\nPlan acknowledgment: [Example only]\n```'
+        self.assertEqual(brief_check.lint(base), [])
+        actual = base + '\nBatch: mechanical\nPilot result and scale decision: Proceed.'
+        self.assertEqual(brief_check.lint(actual), [('rule_b3_plan_acknowledgment', len(base.splitlines()) + 1)])
+
     def test_mechanical_batch_requires_both_fields(self):
         base = self.brief() + '\nBatch: mechanical\n'
         marker_line = len(base.splitlines())
@@ -257,7 +275,7 @@ class BriefCheckTest(unittest.TestCase):
 
     def test_template_and_constraint_extension(self):
         text = (ROOT / 'skills/handoff/references/brief-template.md').read_text().split('```\n', 1)[1].split('\n```', 1)[0]
-        self.assertEqual(brief_check.lint(text), [])
+        self.assertEqual({rule for rule, _ in brief_check.lint(text)}, {'rule_1_placeholder'})
         self.assertIn('never read env or credential files; ' + brief_check.ENV_RULE, text)
 
     def test_the_worker_rule_is_required_in_constraints(self):

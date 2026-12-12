@@ -2,7 +2,7 @@
 """Claude Code UserPromptSubmit reminder: delegated runs this session started that have no ledger outcome.
 
 It reads the hook input's `session_id`, hashes it as `ledger.py start` computes `coord_session`, and reads the
-dispatch ledger with a bounded read. It counts this session's records with no `finish` line that have an `ended`
+last 4 MiB of the dispatch ledger, from the first whole line. It counts this session's records with no `finish` line that have an `ended`
 line or are past their budget (60 minutes when absent), and prints one fixed line with the count and up to five ids,
 at most once per 30 minutes per session. The throttle mark, one integer timestamp, is written atomically (mode 0600)
 under `<data root>/state/dispatch-nudge/` before printing; when it cannot be written nothing is printed.
@@ -13,10 +13,11 @@ prints nothing on any error and always exits 0. `FNL_DISPATCH_NUDGE=off` disable
 
 import os
 import signal
+import stat
 import sys
 
 INPUT_LIMIT = 64 * 1024
-LEDGER_LIMIT = 4 * 1024 * 1024  # the session-start hook's bound; a larger ledger prints nothing
+LEDGER_LIMIT = 4 * 1024 * 1024
 DEFAULT_BUDGET = 60  # minutes, for a start line without a usable budget
 THROTTLE = 30 * 60  # seconds between two reminders in one session
 MARKS = "state/dispatch-nudge"
@@ -118,7 +119,18 @@ def main():
         if dr.consent_root() is None:
             return 0
         try:
-            ledger = dr.read_data("ledger.jsonl", LEDGER_LIMIT)
+            with dr.data_folder() as folder:
+                fd = os.open("ledger.jsonl", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+                try:
+                    info = os.fstat(fd)
+                    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+                        return 0
+                    offset = max(0, info.st_size - LEDGER_LIMIT)
+                    ledger = os.pread(fd, min(info.st_size, LEDGER_LIMIT), offset)
+                    if offset and os.pread(fd, 1, offset - 1) != b"\n":
+                        ledger = ledger.partition(b"\n")[2]
+                finally:
+                    os.close(fd)
         except FileNotFoundError:
             return 0
         current = time.time()

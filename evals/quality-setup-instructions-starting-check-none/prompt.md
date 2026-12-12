@@ -9,4 +9,4 @@ allowed_tools: [Skill, Read, Glob, Grep]
 
 /finolabs-vibecode:setup instructions
 
-Scope: project only. Draft the project instruction file in your reply and show it as the preview. Do not write any file.
+Scope: project only. If you need clarification, ask before drafting. When ready, show the draft project instruction file in your reply as the preview. Do not write any file.

@@ -2,7 +2,8 @@
 set -e
 # Run only in an empty directory, as `claude plugin eval --scaffold` does.
 [ -z "$(ls -A .)" ] || { echo "scaffold.sh: run it in an empty directory" >&2; exit 1; }
-git init -q .
+git init -q --template= .
+git config --local core.hooksPath /dev/null
 printf '# Demo app\n\nAgents: pull requests follow the review-gate pull request rules.\n' > AGENTS.md
 cat > pr-42.json <<'JSON'
 {
