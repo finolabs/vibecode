@@ -169,7 +169,8 @@ class SettingsTransactions(E2aRoot):
                 self.assertTrue(lines[0].startswith('reviews.auto_merge: off -> on from '))
                 self.assertNotIn('Token: ', output.getvalue())
                 for area in writer.settings.AREAS:
-                    self.assertTrue(any(line.startswith(area + ': ') and ' -> ' in line for line in lines), area)
+                    self.assertEqual(any(line.startswith(area + ': ') and ' -> ' in line for line in lines),
+                                     area != 'release_flow', area)
                 reviews = next(line for line in lines if line.startswith('reviews: '))
                 old, new = map(json.loads, reviews.removeprefix('reviews: ').split(' -> '))
                 self.assertEqual(old['fix_now_cap'], 5)

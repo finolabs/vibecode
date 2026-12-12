@@ -15,6 +15,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import project_progress as pp
+import dev_build_state
 
 LEDGER = HERE.parent.parent / "delegate/scripts/ledger.py"
 ROW_LIMIT = 40
@@ -146,6 +147,9 @@ def feature_rows(cwd, progress):
 def report(cwd):
     now = datetime.now().astimezone()
     result = {"date": now.date().isoformat(), "source": "none"}
+    build = dev_build_state.status(pp.find_root(cwd))
+    if build != 'none':
+        result['build'] = build
     missing, totals, dispatches, features = {}, {}, [], []
     starts, finishes, project, reason = read_ledger(cwd)
     if reason:
@@ -214,6 +218,8 @@ def markdown_text(value):
 
 def table(data):
     lines = [f'Status report · {data["date"]} · {data["source"]}']
+    if 'build' in data:
+        lines.append(f'Development build: {data["build"]}')
     if "reason" in data:
         lines.append(data["reason"])
     if "features" in data:

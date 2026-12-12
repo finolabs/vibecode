@@ -162,7 +162,7 @@ def set_setting(cwd, key, value, expect=None):
         changed = store.write_setting(ident.checkout, key, value, ident=ident)
         store.ensure_excluded(ident.checkout)
         return changed
-    if (key not in ('ledger', 'tasks', 'parallel', 'parallel-caps', 'auto-merge', *store.RELEASE_DEFAULTS)
+    if (key not in ('ledger', 'tasks', 'parallel', 'parallel-caps', *store.RELEASE_DEFAULTS, *store.RELEASE_FLOW_KEYS)
             or value is not None and not valid_setting(key, value)):
         raise ValueError('invalid project setting')
     # Keep the consent schema shared with metrics, without a cross-skill import. The parallel, auto-merge and release
@@ -183,10 +183,39 @@ def set_setting(cwd, key, value, expect=None):
     return changed
 
 
+def release_flow(root, *, stored=None, user=None):
+    """Effective switches and their provenance. A present but untrusted project file fails closed."""
+    import settings
+
+    if stored is None:
+        stored = store.release_project_settings(root) if root is not None else ('default', {})
+    source, values = stored
+    if source in ('unapproved', 'unreadable'):
+        return {key: ('off', source) for key in store.RELEASE_FLOW_KEYS}
+    user = settings.release_flow() if user is None else user
+    result = {}
+    for key in store.RELEASE_FLOW_KEYS:
+        area_key = key.replace('-', '_')
+        if key in values:
+            result[key] = values[key], 'project'
+        elif area_key in user:
+            result[key] = ('on' if user[area_key] else 'off'), 'user'
+        else:
+            result[key] = 'off', 'default'
+    return result
+
+
 def release_lines(cwd):
     """The `settings --show release` lines: each release key's effective value and its source, nothing else."""
-    values = store.release_settings(find_root(cwd))
-    return ['%s: %s (%s)' % (key, *values[key]) for key in store.RELEASE_DEFAULTS]
+    import settings
+
+    root = find_root(cwd)
+    stored = store.release_project_settings(root)
+    values = store.release_settings(root, stored=stored)
+    user = settings.release_flow()
+    if user or any(key in stored[1] for key in store.RELEASE_FLOW_KEYS):
+        values.update(release_flow(root, stored=stored if root is not None else None, user=user))
+    return ['%s: %s (%s)' % (key, *value) for key, value in values.items()]
 
 
 def reset_settings(cwd):
@@ -195,7 +224,9 @@ def reset_settings(cwd):
     root = find_root(cwd)
     if root is None:
         raise ValueError('no repository')
+    had_release_flow = any(key in store.read_settings(root) for key in store.RELEASE_FLOW_KEYS)
     store.reset_settings(root)
+    return had_release_flow
 
 
 def reader_lines(text, include_fenced=False):
@@ -1036,7 +1067,7 @@ def main(argv=None):
     parser.add_argument('choice', choices=('on', 'off', 'settings'))
     parser.add_argument('--set')
     parser.add_argument('--clear', choices=('ledger', 'tasks', 'parallel', 'parallel-caps', 'autopilot', 'auto-merge',
-                                                  'decision-matrix', 'deferred-tests', 'hosted-ci'))
+                                           'decision-matrix', *store.RELEASE_DEFAULTS, *store.RELEASE_FLOW_KEYS))
     parser.add_argument('--show', choices=('release',))
     parser.add_argument('--reset', action='store_true')
     parser.add_argument('--yes', action='store_true')
@@ -1050,8 +1081,10 @@ def main(argv=None):
             if (args.choice != 'settings' or args.set is not None or args.clear is not None
                     or args.show is not None or args.dry_run or args.yes or args.expect is not None):
                 raise ValueError('reset takes no other option')
-            reset_settings(os.getcwd())
+            had_release_flow = reset_settings(os.getcwd())
             print('Project settings reset.')
+            if had_release_flow:
+                print('release-branch and dev-build now take their user defaults.')
             return 0
         if args.show is not None:
             # Read-only: the effective release keys of this repository (docs/specs/review-scope.md I8).
