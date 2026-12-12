@@ -63,7 +63,6 @@ import signal
 import stat
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 
@@ -1496,13 +1495,14 @@ def share_launch(options):
 
 class Share:
     """One extra worker of a parallel batch: a `run --batch` of its own over a share of the modules. It holds its own
-    lock and slot, so every rule of a serial batch holds per worker, and it hands its results back in an unnamed file."""
+    lock and slot, so every rule of a serial batch holds per worker, and it hands its results back through a pipe once its lock is released."""
 
     def __init__(self, args, modules, positions, commit, end):
         self.positions = positions
-        self.file = tempfile.TemporaryFile()
+        reader, writer = os.pipe()
+        self.file = os.fdopen(reader, 'rb')
         options = ['--poll', str(min(args.poll, SHARE_WAIT_SECONDS / 5)), 'run', '--batch', '--jobs', '1',
-                   '--label', args.label, '--share-fd', str(self.file.fileno()),
+                   '--label', args.label, '--share-fd', str(writer),
                    '--wait-seconds', str(SHARE_WAIT_SECONDS)]
         for name in args.pass_env:
             options += ['--pass-env', name]
@@ -1519,20 +1519,19 @@ class Share:
             # Its waiting lines would repeat this batch's own, so only its module lines are shown.
             self.child = subprocess.Popen(share_launch([*options, '--', *command]), stdin=subprocess.DEVNULL,
                                           env=run_env.environment(names=args.pass_env),
-                                          stderr=subprocess.DEVNULL, pass_fds=(self.file.fileno(),))
+                                          stderr=subprocess.DEVNULL, pass_fds=(writer,))
         except OSError:
             self.file.close()
             raise
+        finally:
+            os.close(writer)  # only the worker holds it, so its end is the end of the results
 
     def results(self):
         """({position: (result, report, kept output or None)}, why it stopped or None), once the worker has ended. A
         module it did not run is absent. A worker that handed nothing back took no slot and ran nothing."""
-        code = self.child.wait()
-        try:
-            self.file.seek(0)
+        with self.file:
             raw = self.file.read()
-        finally:
-            self.file.close()
+        code = self.child.wait()
         if not raw:
             return {}, None if code == 75 else 'a parallel worker ended without its results'
         data = json.loads(raw)
