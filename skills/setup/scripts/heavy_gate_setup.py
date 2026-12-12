@@ -42,7 +42,7 @@ def hook_command():
     if any(placeholder in str(root) for placeholder in
            ('${CLAUDE_PROJECT_DIR}', '${CLAUDE_PLUGIN_ROOT}', '${CLAUDE_PLUGIN_DATA}')):
         raise Refusal('install path contains a host path placeholder')
-    install_advice = ('use the installed copy under the Claude config folder’s plugins/cache; '
+    install_advice = ('use the installed copy under plugins/cache in the Claude config folder; '
                       'install from the plugin marketplace, then run /setup delegation there')
     try:
         with dr.relocated_folder(root / 'scripts') as folder:
