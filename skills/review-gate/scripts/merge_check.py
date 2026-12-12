@@ -966,17 +966,21 @@ def deferred_receipt(pr, repo, files, merge_base):
 
 def batch_status(root, code, pr, files, merge_base):
     """(matched, reason, masked ids) for the newest batch receipt at the pull request head; matched is None when the
-    receipt blocks whatever hosted checks say (a release's baseline failure in a module it touched)."""
+    receipt evidence blocks whatever hosted checks say (such as a tie or a release's baseline failure in a module it
+    touched)."""
     import select_tests
     import test_summary
     head = pr["headRefOid"]
+    tie = object()
     try:
-        receipt = test_summary.batch_at(code, head)
+        receipt = test_summary.batch_at(code, head, tie=tie)
     except test_summary.StoreOverflow:
         # An overfull store decides nothing and hosted checks never stand in for it (PR 557, code round 5, B1).
         return None, "the batch store holds more receipts than it keeps; run `heavy_run.py run --batch` at this head", []
     if receipt is None:
         return False, NO_RECEIPT, []
+    if receipt is tie:
+        return None, "the newest batch receipts at this head tie", []
     batch = f"batch {receipt['id']}"
     modules = receipt.get("modules")
     if not isinstance(modules, list) or not modules or not all(
