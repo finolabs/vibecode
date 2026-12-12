@@ -72,7 +72,7 @@ Each verification case states that its expected install alias, model and effort,
 
 | Case | Parameters | Expected resolver outcome | Observed outcome | Result |
 | --- | --- | --- | --- | --- |
-| 1. Low-level implementation | `implement.fix` level 1 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `claudealt claude-sonnet-5-5 medium`, primary eligible, full quota, capped at `medium`) | to be recorded | pending |
+| 1. Low-level implementation | `implement.fix` level 1 | Recorded 11:40 UTC: `claudelite claude-haiku-5-5 low`; `claudealt` and Antigravity out of quota | Routed and recorded as expected at 12:10 UTC, but the run did not start: the shared sandbox refused the install because its quota label differs from its command name | pending a run that completes |
 | 2. High-level implementation | `implement.feature` level 4 | Expected alias, model, effort, eligibility and quota recorded before run (e.g. `claudealt claude-opus-5-5 medium`, primary eligible, full quota) | to be recorded | pending |
 | 3. Code review | `review.code` level 3 | Recorded 11:21 UTC before the run: `codex gpt-6.2-sol medium`, then `claudealt claude-sonnet-5-5 medium` | A real review on 12/12/2026 ran `codex gpt-6.2-sol medium`; the run reported `gpt-6.2-sol` and was accepted | pass |
 | 4. Security review | `review.security` level 3 | Recorded 11:21 UTC: `codex gpt-6.2-sol medium`, then `claudealt claude-sonnet-5-5 medium` | Fifteen or more real reviews that day, before and after the note, started as `codex gpt-6.2-sol medium` | pass |
