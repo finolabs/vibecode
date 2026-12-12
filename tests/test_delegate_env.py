@@ -280,12 +280,29 @@ class EndedLineTest(unittest.TestCase):
                 forms.extend(form.split(' -- ', 1)[1] if ' -- ' in form else form
                              for form in re.findall(r'`([^`]+)`', review) if 'model_reasoning_effort=' in form)
                 forms.append(forms[1].replace('--base <branch>', '--uncommitted'))
-            commands = [wrapper + ' -- ' + form for form in forms]
+            commands = [(wrapper + ' -- ' + form, False) for form in forms]
+            if family != 'zcode':
+                shared = next(line for line in doc_lines if line.startswith('- **With the shared sandbox on**'))
+                options = re.findall(r'`([^`]+)`', shared)
+                if family == 'claude':
+                    prompt = next(option for option in options if option.startswith('-p '))
+                    settings = next(option for option in options if option.startswith('--settings '))
+                    wrapped = [forms[0].replace(prompt, '').strip() + ' ' + settings + ' ' + prompt]
+                elif family == 'codex':
+                    flags = next(option for option in options if option.startswith('--dangerously-bypass-'))
+                    wrapped = [forms[0].replace('-s workspace-write', flags),
+                               *(form + ' ' + flags for form in forms[1:])]
+                else:
+                    settings = next(option for option in options if option.startswith('--settings '))
+                    flag = next(option for option in options if option == '--dangerously-skip-permissions')
+                    wrapped = [forms[0] + ' ' + settings + ' ' + flag]
+                commands.extend((wrapper + ' -- ' + form, True) for form in wrapped)
             if named:
                 declared = next(line for line in doc_lines if line.startswith('- **Declared '))
                 shell_form, = [form for form in re.findall(r'`([^`]+)`', declared)
                                if '<headless arguments>' in form]
-                commands.append('python3 -I ' + shell_form.replace('<headless arguments>', command.split('> ', 1)[1]))
+                commands.append(('python3 -I ' + shell_form.replace('<headless arguments>', command.split('> ', 1)[1]),
+                                 False))
             record = {'event': 'start', 'id': DISPATCH, 'agent': family, 'install': install,
                       'model': routed_model, 'effort': routed_effort, 'kind': 'implement'}
             if family != 'zcode':
@@ -298,7 +315,7 @@ class EndedLineTest(unittest.TestCase):
                       'full model id': routed_model,
                       'model id with its effort suffix, as route_pick.py prints it; a pin without a suffix is printed '
                       'with the routed one': routed_model}
-            for form in commands:
+            for form, wrapped in commands:
                 with self.subTest(family=family, form=form):
                     command = form.replace('"$(cat "$B")"', shlex.quote('synthetic brief'))
                     full = re.sub(r'<([^>]+)>', lambda m: shlex.quote(values[m[1]]), command)
@@ -307,6 +324,9 @@ class EndedLineTest(unittest.TestCase):
                     if argv[start] == 'codex':  # The nested review form names the same recorded executable.
                         argv[start] = executable
                     expected = argv[start:]
+                    sandbox = types.SimpleNamespace(prefix=['synthetic-sandbox'], env={}, close=mock.Mock())
+                    if wrapped:
+                        expected = sandbox.prefix + expected
                     inherited = '--dispatch-id' not in argv
                     if family in ('claude', 'codex'):
                         flag = '--model' if family == 'claude' else '-m'
@@ -336,6 +356,9 @@ class EndedLineTest(unittest.TestCase):
                         with mock.patch.dict(os.environ, env, clear=True), \
                                 mock.patch.object(sys, 'argv', actual), \
                                 mock.patch.object(delegate_env, 'check_dispatch_program'), \
+                                mock.patch.object(delegate_env.sandbox_policy, 'prepare',
+                                                  return_value=sandbox if wrapped else None), \
+                                mock.patch.object(delegate_env, 'stage_event_drain', return_value=None), \
                                 mock.patch.object(delegate_env, 'watch_load', return_value=None), \
                                 mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs), \
                                 mock.patch.object(subprocess, 'call', return_value=0) as uncapped, \
