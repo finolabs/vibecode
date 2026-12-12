@@ -15,14 +15,16 @@ again with the lock held; a missing, invalid or expired marker or any error mean
 is unsafe; 124: stopped after the maximum run time; 2: bad usage. Exit 75 means the wait cap ended and no command ran;
 exit 77 means a pause refused the start; a command that itself exits 75 or 77 is reported as 1.
 
-`run --batch [--max-minutes-each N] -- python3 -m unittest <module>...` takes one admission and one lock (classified as
-its modules would be one by one) and runs each module as its own child. A heavy batch runs one module at a time. A
+`run --batch [--max-minutes-each N] -- python3 -m unittest <module>...` is admitted as its modules would be one by one
+and runs each module as its own child. A heavy batch runs one module at a time under one exclusive lock. A
 light batch runs up to `--jobs N` at once (default `auto`: the machine's light slots): each extra worker is a batch of
 its own over a share of the modules, with its own admission, lock and light slot, so the machine-wide cap and a waiting
 heavy job's turn hold; one that finds no slot at once runs nothing and its modules run in the first worker.
 `--together a,b` keeps modules that depend on each other in one worker, in that order. One receipt covers them all.
-Before each later module a cheap
-recheck (one-minute load and pressure level, no swap-out window) waits with the lock held, up to the wait cap. Each
+Before each later module a cheap recheck (one-minute load and pressure level, no swap-out window) waits with the
+lock held, up to the wait cap. If a heavy job is waiting, a light worker releases its slot and shared lock between
+modules. The first worker queues for ordinary light admission within its remaining admission wait budget and batch
+time limit. Extra workers hand their unfinished modules back. The batch reports any unstarted modules as `NOT RUN`. Each
 module has its own maximum run time; `--max-minutes` then caps the whole batch. It prints one `=== <module> rc=<n>
 <seconds>s <outcome>` line per module, one `=== batch:` summary line and the failure summary of `test_summary.py`
 (never the raw output, which it keeps privately as a batch in a repository), and exits 0 when every module passed or
@@ -111,7 +113,7 @@ def read_load():
         return None
 
 
-PROBE_DEADLINE = None  # the monotonic time a batch recheck's probes must end by; None outside a recheck
+PROBE_DEADLINE = None  # the monotonic cap for memory probes between batch modules
 
 
 class ProbeLate(subprocess.SubprocessError):
@@ -213,7 +215,8 @@ def read_pressure():
 def read_swapout_bytes():
     """Bytes swapped out since boot, from the `vm_stat` Swapouts count and page size; None when unreadable."""
     try:
-        done = subprocess.run([TOOLS['vm_stat']], env=run_env.environment(), capture_output=True, timeout=5, text=True)
+        done = subprocess.run([TOOLS['vm_stat']], env=run_env.environment(), capture_output=True,
+                              timeout=probe_timeout(), text=True)
         if done.returncode != 0:
             return None
         page = int(re.search(r'page size of (\d+) bytes', done.stdout)[1])
@@ -485,19 +488,23 @@ def intent_state():
     except Refused:
         return 'refused'
     try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return 'admitting'
-            fcntl.flock(fd, fcntl.LOCK_UN)
-            return 'held'
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        return 'free'
+        return intent_lock_state(fd)
     finally:
         os.close(fd)
+
+
+def intent_lock_state(fd):
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 'admitting'
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return 'held'
+    fcntl.flock(fd, fcntl.LOCK_UN)
+    return 'free'
 
 
 def held_exclusively(fd):
@@ -1555,8 +1562,43 @@ def send_share(number, results, reports, outputs, stop_reason):
         json.dump({'rows': rows, 'stopped': stopped}, stream)
 
 
-def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_wait, queue):
-    """Run each module as its own child under the one admission and lock the caller holds; release them at the end.
+def batch_readmit(args, config, lock, intent, began, deadline, stopped, out, *, unit_test):
+    """Queue for normal light admission after a yield. Return the slot, stop reason and last wait kind."""
+    _, ticket = enqueue()
+    reason, last_wait, next_report = YIELD_TO_HEAVY, 'lock', began
+    watch = MemoryWatch(unit_test=unit_test)
+    try:
+        while True:
+            why = stopped()
+            if why:
+                return None, why, last_wait
+            if time.monotonic() >= deadline:
+                return None, 'the wait cap ended before the next module: %s' % reason, last_wait
+            reason, kind, slot = try_admission(config, watch, lock, intent, True, deadline=deadline)
+            why = stopped()
+            now = time.monotonic()
+            if slot is not None:
+                if now >= deadline:
+                    why = why or 'the wait cap ended before the next module: admission ended past the cap'
+                return slot, why, last_wait
+            if why:
+                return None, why, kind
+            last_wait = kind
+            if now >= next_report:
+                out.put(waiting_line(kind, now - began, deadline - now, holder()), err=True)
+                next_report = now + REPORT_SECONDS
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                time.sleep(min(args.poll, remaining))
+    finally:
+        dequeue(ticket)
+
+
+YIELD_TO_HEAVY = 'a heavy job is waiting for the lock'
+
+
+def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_wait, queue, intent, wait_left):
+    """Run each module as its own child with the caller's admission, yielding between light modules for heavy work.
 
     Each module runs as `sys.executable -m unittest <module>`. With `--baseline`, the modules the cached baseline of
     the merge base lacks run first in a detached worktree of that commit under the data root's private state, removed
@@ -1565,7 +1607,9 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     `test_summary.py`, all written by one writer thread so a stalled sink never holds the lock; the raw output is kept
     privately for test_summary.py, never printed. Before
     every module after the first, a cheap recheck of load and memory pressure waits, lock held, up to the wait cap or
-    the batch's end; the end and a signal are checked again right before each launch. From a successful launch on,
+    the batch's end. A light worker that sees a heavy waiter releases its slot and shared lock. The first worker
+    queues again within its remaining admission wait budget and the batch's end; extra workers return their results
+    and leave the rest to the first worker. The end and a signal are checked again right before each launch. From a successful launch on,
     every child is supervised or, when its setup fails, stopped and reaped. Exit 0 when every module passed or failed
     only tests in the baseline, 128 + the signal number after a forwarded signal, else 1.
 
@@ -1574,8 +1618,6 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     import test_summary
     fd, lock, slot = held
     sharing = args.share_fd is not None
-    inherited = (lock,) if slot is None else (lock, slot[1])
-    own = fd if slot is None else slot[0]
     each = args.max_seconds_each if args.max_seconds_each is not None else (
         args.max_minutes_each if args.max_minutes_each is not None else config['max_minutes']) * 60
     overall = args.max_seconds if args.max_seconds is not None else (
@@ -1584,6 +1626,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     started = time.monotonic()
     end = None if overall is None else started + overall
     state = {'child': None, 'signal': None}
+    readmit_wait = 0
 
     def forward(number, _frame):
         state['signal'] = state['signal'] or number
@@ -1599,6 +1642,17 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
             return 'a signal stopped the batch'
         if end is not None and time.monotonic() >= end:
             return 'the batch reached its maximum run time'
+        return None
+
+    def cannot_start():
+        return stopped() or ('a pause is active' if pause_active() else None)
+
+    def before_next():
+        why = cannot_start()
+        if why:
+            return why
+        if intent is not None and (heavy_pending(intent) or intent_lock_state(intent) == 'held'):
+            return YIELD_TO_HEAVY
         return None
 
     commit = getattr(args, 'baseline_commit', None)
@@ -1661,9 +1715,21 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                 break
             if index:
                 # A pause stops the wait too, so a batch never keeps admission through an unhealthy wait (final round B2).
-                stop_reason = batch_wait(config, wait, args.poll,
-                                         lambda: stopped() or ('a pause is active' if pause_active() else None), end, out,
-                                         unit_test=unit_test)
+                stop_reason = batch_wait(config, wait, args.poll, before_next, end, out, unit_test=unit_test)
+                if stop_reason == YIELD_TO_HEAVY:
+                    # The previous group is gone; only this wrapper holds the slot and shared lock now.
+                    release(lock, slot)
+                    slot = None
+                    if sharing:
+                        stop_reason = None
+                        break
+                    began = time.monotonic()
+                    deadline = began + max(0, wait_left - readmit_wait)
+                    if end is not None:
+                        deadline = min(deadline, end)
+                    slot, stop_reason, last_wait = batch_readmit(args, config, lock, intent, began, deadline,
+                                                                 cannot_start, out, unit_test=unit_test)
+                    readmit_wait += time.monotonic() - began
                 if stop_reason:
                     break
                 if pause_active():
@@ -1689,6 +1755,8 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                 break
             begin, begin_wall = time.monotonic(), time.time()
             limit = begin + each if end is None else min(begin + each, end)
+            inherited = (lock,) if slot is None else (lock, slot[1])
+            own = fd if slot is None else slot[0]
             try:
                 # A baseline is merge evidence only in the standard environment, so its modules never get the
                 # --pass-env names (security review of PR 557, round 2).
@@ -1866,7 +1934,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     out.close(BATCH_OUTPUT_GRACE)  # the lock is already released: only this wrapper waits on a slow sink
     clean = passed == len(modules)
     record_job('ran', 'ok' if clean else ('stopped' if stop_reason or timeouts else 'failed'), last_wait,
-               started - entry, time.monotonic() - started, queue)
+               started - entry + readmit_wait, max(0, time.monotonic() - started - readmit_wait), queue)
     if state['signal']:
         return 128 + state['signal']
     return 0 if test_summary.only_known(reports) else 1
@@ -1970,6 +2038,7 @@ def run(args):
         light = False
     queue, ticket = enqueue()
     slot = None
+    keep_intent = False
     try:
         deadline = time.monotonic() + wait
         reason = None
@@ -1979,14 +2048,13 @@ def run(args):
         while True:
             if not light:
                 announce_waiting(intent, until=deadline)
-            reason, wait_kind = resource_wait_kind(config, watch)
+            reason, wait_kind, slot = try_admission(config, watch, lock, intent, light)
             if reason is None:
-                reason, wait_kind, slot = take_slot(lock, intent, config['light_slots']) if light else take_lock(lock)
-                if reason is None and time.monotonic() > deadline:
+                if time.monotonic() > deadline:
                     release(lock, slot)
                     slot = None
                     reason, wait_kind = 'the wait cap ended before the start', 'cap'
-                elif reason is None:
+                else:
                     if not light:
                         os.ftruncate(fd, 0)
                     break
@@ -2017,12 +2085,18 @@ def run(args):
             os.close(fd)
             record_job('denied', 'paused', last_wait, time.monotonic() - entry, None, queue)
             return refuse_paused()
+        keep_intent = modules is not None and slot is not None
     finally:
         dequeue(ticket)
-        if intent is not None:
+        if intent is not None and not keep_intent:
             os.close(intent)  # a heavy run stops announcing itself once it holds the lock or gives up
     if modules is not None:
-        return run_batch(args, config, modules, unit_test, extra, wait, (fd, lock, slot), entry, last_wait, queue)
+        try:
+            return run_batch(args, config, modules, unit_test, extra, wait, (fd, lock, slot), entry, last_wait, queue,
+                             intent if keep_intent else None, deadline - time.monotonic())
+        finally:
+            if keep_intent:
+                os.close(intent)
     dispatch, before, tail, copier, finished = receipt_dispatch(args.command), None, bytearray(), None, []
     if dispatch is not None:
         try:
@@ -2332,6 +2406,21 @@ def take_slot(fd, intent, count):
         fcntl.flock(intent, fcntl.LOCK_UN)
 
 
+def try_admission(config, watch, lock, intent, light, *, deadline=None):
+    """Check resources then acquire the kernel locks, both at entry and when a light batch queues again."""
+    global PROBE_DEADLINE
+    PROBE_DEADLINE = deadline
+    try:
+        reason, kind = resource_wait_kind(config, watch)
+    finally:
+        PROBE_DEADLINE = None
+    if reason is not None:
+        return reason, kind, None
+    if deadline is not None and time.monotonic() >= deadline:
+        return 'the last reading ended past the cap', 'cap', None
+    return take_slot(lock, intent, config['light_slots']) if light else take_lock(lock)
+
+
 def admit_light(fd, count):
     try:
         fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
@@ -2423,7 +2512,7 @@ def main(argv=None):
     runner.add_argument('--wait-seconds', type=float, default=None, help=argparse.SUPPRESS)
     runner.add_argument('--max-seconds', type=float, default=None, help=argparse.SUPPRESS)
     runner.add_argument('--batch', action='store_true',
-                        help='run each module of `python3 -m unittest <module>...` as its own child under one admission')
+                        help='run each unittest module as its own child; light workers yield to waiting heavy jobs')
     runner.add_argument('--max-minutes-each', type=float, default=None,
                         help='with --batch: stop one module after this long (default 90)')
     runner.add_argument('--max-seconds-each', type=float, default=None, help=argparse.SUPPRESS)
