@@ -1880,14 +1880,26 @@ REFUSALS = {"not converted: pool order", "not converted: role twin order", "not 
             "not converted: mechanical level 5"}
 
 
+def twins_of(text, holder):
+    """The other lines of the holder's family that match its line apart from roles, in assignment order."""
+    lines = dict(re.findall(r"^- ([a-z0-9]+): (levels .*|works on .*|model.*)$", text, flags=re.M))
+    bare = {name: re.sub(r"(^|; )roles [^;]*", "", line) for name, line in lines.items()}
+    return [name for name in lines if name != holder and dm.family_of(name) == dm.family_of(holder)
+            and bare[name] == bare.get(holder)]
+
+
 def widened(text, install):
-    """The host text with one line's levels set to 1-5 (J2 class 1) and that line moved first in the section (J2
-    class 2: the holder's place no longer depends on its pin, so it takes its family's one install before any
-    earlier line of that family), computed on the baseline."""
+    """The host text with one line's levels set to 1-5 (J2 class 1) and that line moved first in the section, its
+    twins directly after it (J2 class 2: the holder's place no longer depends on its pin, so it takes its family's
+    one install before any earlier line of that family), computed on the baseline."""
+    twins = twins_of(text, install)
     text = re.sub(rf"^(- {re.escape(install)}: )levels [1-5]-[1-5]", r"\g<1>levels 1-5", text, flags=re.M)
-    line = re.search(rf"^- {re.escape(install)}: .*\n", text, flags=re.M)[0]
-    text = text.replace(line, "", 1)
-    return text.replace("- Judge: host\n", "- Judge: host\n" + line, 1)
+    moved = ""
+    for name in [install, *twins]:
+        line = re.search(rf"^- {re.escape(name)}: .*\n", text, flags=re.M)[0]
+        text = text.replace(line, "", 1)
+        moved += line
+    return text.replace("- Judge: host\n", "- Judge: host\n" + moved, 1)
 
 
 def model_family_of(install, model):
@@ -1960,7 +1972,8 @@ class ConversionParity(unittest.TestCase):
         install on weekly reserve never reviews, in either state."""
         kept, dropped = [], []
         agents = am.parse(text).agents
-        order = ([holder] if holder else []) + [name for name in agents if name != holder]
+        first = [holder, *twins_of(text, holder)] if holder else []
+        order = first + [name for name in agents if name not in first]
         for install, reason in drops:
             options = rc.options(install, agents[install], kind, level) if install in agents else []
             if reason != "author family" or len(options) != 1:
@@ -2239,6 +2252,25 @@ class ConversionParity(unittest.TestCase):
                 phases, drops, _, lines = self.matrix_answer(text, data, row, level, None, quota, "claude", None, {})
                 self.assertEqual(phases.get("run", []), self.survivors(expected), lines)
                 self.assertEqual(drops, expected["drops"], lines)
+
+    def test_role_twins_convert_behind_another_family(self):
+        # Another family's line above the holder is no twin order problem: real hosts list the coordinator first.
+        fields = "levels 3-5; model gpt-6.2-sol"
+        text = host(["claudealt: levels 1-5; roles plan", f"codex: {fields}; roles code-review, security-review",
+                     f"codexalt: {fields}", "antigravity: levels 1-5"])
+        data, problems = dm.convert_legacy(text, TODAY)
+        self.assertEqual(problems, [])
+        cases, queries = [], []
+        for row, level in product(("review.code", "review.security"), range(3, 6)):
+            for holder, twin in product(((80, 80), (80, 12), (3, 80)), repeat=2):
+                quota = [reading("codex", "default", *holder, floor=20), reading("codex", "alt", *twin, floor=20)]
+                cases.append(pick_case(text, dm.LEGACY_KIND[row], level, None, None, quota, "claude", False, {}))
+                queries.append((row, level, holder, twin, quota))
+        for (row, level, holder, twin, quota), expected in zip(queries, run_baseline(cases)):
+            with self.subTest(row=row, level=level, holder=holder, twin=twin):
+                phases, _, _, lines = self.matrix_answer(text, data, row, level, None, quota, "claude", None, {})
+                codex = [run for run in phases.get("run", []) if run[0].startswith("codex")]
+                self.assertEqual(codex, [run for run in self.survivors(expected) if run[0].startswith("codex")], lines)
 
     def test_plan_twins_follow_the_holder_in_assignment_order(self):
         fields = "levels 3-5; model gpt-6.2-sol"

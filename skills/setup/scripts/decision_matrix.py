@@ -2866,7 +2866,9 @@ def convert_legacy(text, today=None):
 
     def check_review_twin_order(row, holder, items):
         allowed = host_allowed(text)
-        order = list(dict.fromkeys(item["install"] for item in items if "install" in item
+        # Only the holder and its twins: the holder's place among the other installs is an expected change (part J2).
+        group = [holder, *twins[holder]]
+        order = list(dict.fromkeys(item["install"] for item in items if item.get("install") in group
                                    and serves(None, item["install"], item["model"], item["effort"], allowed)))
         original = [name for name in names if name in order]
         # A ready, pinned review promotes the holder or its first ready twin. The reserve keeps assignment order.
@@ -2874,8 +2876,7 @@ def convert_legacy(text, today=None):
         reserve = {name for name in order if family_of(name) in ("claude", "codex", "antigravity")}
         if (items[0].get("pin") == "default" and order != original
                 or [name for name in order if name in reserve] != [name for name in original if name in reserve]):
-            group = ", ".join([holder, *twins[holder]])
-            problems.append(f"not converted: role twin order ({group}) for {row}. "
+            problems.append(f"not converted: role twin order ({', '.join(group)}) for {row}. "
                             "Put the holder first and its twins directly after it in the assignment matrix.")
 
     def pinned(kind, level, work_type=None):
