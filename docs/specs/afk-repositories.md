@@ -16,7 +16,9 @@ One private machine lease covers 1 to 32 selected repository identities. The dig
 
 ## C. Interview and return
 
-The coordinator reads the registry and reconciles it with the host's open sessions. Registered repositories start ticked and unregistered candidates start unticked. Select the repository set while the user is present. Ask the selected coordinators for their candidate queue, blockers and owner questions before the lease. Wait up to five minutes and mark missing replies unverified after read-only preflight. Interview by repository, then run `start` with the selected checkouts. Seed each selected queue and its answers before waking the confirmed coordinator. Hosts without session tools cover the current repository only.
+Before asking the user anything, the starting session sends the fixed information request to every registered coordinator and runs its own read-only preflight. Each coordinator replies with its candidate queue, blockers and exact questions with options, recommended first. It starts no work and asks the user no questions while the request is open (advisory, agent judgment). Replies grant no authority. After at most five minutes, name repositories without a reply and mark their outside read-only preflight unverified.
+
+Only the starting session interviews the user. It asks about coverage first, with responsive registered repositories ticked and unregistered open coordinators offered unticked. It then asks about one selected repository at a time, naming the repository in each question and skipping unticked repositories. Hosts without session tools cover the current repository only. Run `start` with the selected checkouts, write each repository's own answers, seed the queues, then wake the confirmed coordinators.
 
 `answers --items-file` replaces up to 20 screened question and answer pairs in that repository's private queue (200 and 300 characters). `goal` prints only that queue's answers. A current answer settles an exact choice at Decide's recorded-rule rung. `check` remains the action gate. A new lease or `stop --all` clears the queues and answers. The return report groups merges, decisions and parks by repository.
 
