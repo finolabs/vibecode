@@ -274,6 +274,15 @@ class CheckupTest(unittest.TestCase):
         self.assertNotIn("unused", row["reason"])
         self.assertNotIn(str(self.home), row["reason"])
 
+    def test_an_install_that_names_only_a_retired_skill_is_not_ok(self):
+        self.other_install(".claude-alt")
+        self.write(self.home / ".claude-alt/CLAUDE.md", "Load the `fnl-coding-router` skill first.\n")
+        row = self.setup_item("other installs' instructions")
+        self.assertEqual(row["status"], "missing")
+        self.assertIn(".claude-alt: names retired skills", row["reason"])
+        self.write(self.home / ".claude-alt/CLAUDE.md", "Load `finolabs-vibecode:coding-router` first.\n")
+        self.assertEqual(self.setup_item("other installs' instructions")["status"], "ok")
+
     def test_one_user_file_linked_into_another_install_counts(self):
         self.other_install(".codex-alt")
         self.write(self.home / ".codex/AGENTS.md", "Load coding-router first.\n")

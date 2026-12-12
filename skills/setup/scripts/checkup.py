@@ -73,6 +73,11 @@ def renamed_in(line):
                           | {match.group(1) or match.group(2) for match in CHECKS_USE.finditer(line)})
 
 
+def names_router(text):
+    """Whether the text names the current skill: the retired `fnl-coding-router` points at nothing."""
+    return re.search(r"(?<![\w-])coding-router(?![\w-])", text) is not None
+
+
 def open_safe(path, directory=False):
     """Open every component without following symlinks, including parent folders."""
     path = Path(os.path.abspath(path))
@@ -1374,7 +1379,10 @@ def other_home_instructions(home, claude, codex):
             status, text = read(path)
             if status == "missing":
                 continue
-            state = "unread" if status != "ok" else "ok" if "coding-router" in text else "no coding-router line"
+            state = ("unread" if status != "ok"
+                     else "names retired skills" if any(renamed_in(line) for line in text.splitlines()
+                                                        if len(line) <= 4096)
+                     else "ok" if names_router(text) else "no coding-router line")
             break
         gaps |= state != "ok"
         rows.append(folder.name + ": " + state)
@@ -1565,7 +1573,7 @@ def collect(payload=False):
         user_context.extend(instructions)
         plugin, found = plugin_evidence(host, folder)
         hosts[host] = [cli_present(host), plugin, hooks_evidence(host, folder, found),
-                       text_check("instructions", instructions, lambda t: "coding-router" in t,
+                       text_check("instructions", instructions, names_router,
                                   "user file names coding-router; pointer only",
                                   "user file or coding-router pointer absent", reader=context_read),
                        item("runtime", "unverified", "hook trust/execution and approval policy not exercised"),
