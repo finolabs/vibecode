@@ -100,6 +100,10 @@ class HandoverRepositoriesTest(HandoverFixture):
     RUN = "d20261212-120000-abcd"
     FINISHED = "d20261212-120001-abcd"
 
+    def setUp(self):
+        super().setUp()
+        hs.use_delegate_scripts()  # the tests import repo_registry themselves, in any order
+
     def register(self, action, repo, session=FIRST, host="claude", raw=b"Private next action\n"):
         return self.cli(action, "--repo", repo, "--session", session, "--host", host, raw=raw)
 
