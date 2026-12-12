@@ -256,6 +256,38 @@ class DeferredReceiptTest(unittest.TestCase):
                 self.assertFalse(ok, lines)
                 self.assertEqual(line(lines), f"BLOCK checks: batch receipt: {reason}")
 
+    def test_a_release_receipt_at_the_retention_cutoff_still_blocks_with_green_hosted_checks(self):
+        # Code and security round 4 B1 of PR 557: a legacy receipt of another head in the same second never prunes
+        # the only release receipt, so R4 still blocks and hosted checks never stand in.
+        project_store = importlib.import_module("project_store")
+        project_store.write_setting(self.repo, "hosted-ci", "on")
+        old = "tests.test_beta.T.test_old"
+        beta = [{"filename": "scripts/beta.py", "status": "modified"}]
+        now = time.time()
+        release = self.ts.new_batch_id(now - 3600)
+        start = self.ts._batch_time(release) * 10 ** 9
+        failed = self.module("tests.test_beta", "failed", known=[old])
+        receipt = {"kind": "test-batch", "id": release, "head": self.head, "checkout_id": None, "clean_before": True,
+                   "clean_after": True, "at_top": True, "extra_env": False, "baseline": self.base,
+                   "time": int(now), "time_ns": start + 500, "modules": [failed]}
+        self.ts.store_batch(self.code, release, receipt, {}, now=now)
+        for index in range(19):
+            batch = self.ts.new_batch_id(now - 1800 + index)
+            self.ts.store_batch(self.code, batch, dict(receipt, id=batch, head=self.base,
+                                                       time_ns=int(now - 1800 + index) * 10 ** 9), {}, now=now)
+        legacy = release[:17] + "000000"
+        other = {key: value for key, value in receipt.items() if key != "time_ns"}
+        self.ts.store_batch(self.code, legacy, dict(other, id=legacy, head=self.base), {}, now=now)
+        self.assertEqual(self.ts.batch_at(self.code, self.head)["id"], release)
+        found = self.found(beta, head_ref="dev/v1.2.0")
+        reason = f"batch {release}: baseline failures in tests.test_beta, which the release touches"
+        self.assertEqual(found, (True, None, reason, []))
+        data = dict(pr(), headRefOid=HEAD, headRefName="dev/v1.2.0")
+        ok, lines = mc.evaluate(data, lambda who: who in WRITERS, adopted=False, deferred=lambda _pr: found,
+                                repo="acme/demo")
+        self.assertFalse(ok, lines)
+        self.assertEqual(line(lines), f"BLOCK checks: batch receipt: {reason}")
+
     def test_no_receipt_at_the_head(self):
         self.store([self.module("tests.test_alpha")], head=self.base)
         self.assertEqual(self.found(), (False, False, "no batch receipt at this head", []))
