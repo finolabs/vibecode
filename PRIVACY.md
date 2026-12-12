@@ -203,6 +203,14 @@ Previews are saved before you approve them, in `<data root>/state/checks-setup/p
 
 `/setup doctor` also reads the `permissions.allow` list of Antigravity's `~/.gemini/antigravity-cli/settings.json`, only to count the rules that name `post_review.py` and whether each points to this install; it prints the count only, never a rule, a path or another rule, stores nothing, sends nothing and never writes that file. Only `agy_rules_setup.py`, run from `/setup roles` after its preview and your yes, writes it: it adds rules from a closed list (read-only git prefixes and this install's `post_review.py`), removes only `post_review.py` rules that point to no script of this install, keeps every other key and rule, keeps a backup beside the file and stores its preview (the target path, the chosen rules and the file's digest) in `<data root>/state/agy-rules-setup/preview.json` until it is applied; it prints no other rule.
 
+## Release flow
+
+The data root's `settings.json` holds the user defaults on converted installs. The repository's approved `.finolabs/vibecode/settings.json` holds its overrides. Both settings default to off.
+
+`dev-build.json` beside the main checkout's `checks.json` holds your own argument arrays for `apply`, `return`, and optional `current` and `backup`. The plugin binds this file to an approved digest in private state. `dev_build.py` runs only the approved commands on your machine. The plugin sends nothing for this feature. Your commands have their own effects.
+
+The private record in `state/dev-build/<repository code>.json` holds the commit, branch, time, outcome word and previous good commit. The record is written atomically and omits command text, output and paths.
+
 ## What the plugin stores on your machine
 
 - With the auto gate enabled, `<data root>/state/auto-gate/<key>.json`: a repository key in the filename (the first 12 hex characters of SHA-256 of the normalized repository root), `decision` (`handoff` or `keep`) with `decided`, and optionally `denied`, both ISO timestamps. Before a decision, the file can contain only `denied`. The script stores no path, task label or session id and sends nothing over the network. This local-only state is independent of usage metrics. The account home comes from the operating system, never `HOME`, `FNL_STATE_DIR` or `XDG_STATE_HOME`. The hook uses an 8-hour window; stale state can be replaced on the next write, not automatically purged. Turning the gate off leaves existing files unchanged; delete them to clear the state.

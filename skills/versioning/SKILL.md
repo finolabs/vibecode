@@ -43,7 +43,9 @@ One standard for every repository: applications, libraries, CLIs, services, plug
 
 - Format `vX.Y.Z`, pre-release `vX.Y.Z-rc.1`. A repository releasing several components prefixes the component path: `<path>/vX.Y.Z`, one tag per released component.
 - Annotated tags with the message `Release vX.Y.Z` and a short summary; signed where signing is configured.
+- With `release-branch` on, finish the version and run its release checks on `dev/vX.Y.Z`. After approval, merge its one release pull request into the default branch before tagging. Advisory (agent judgment). The review gate checks the pull request.
 - Tag only a commit on the default branch, or on a maintenance branch `release/X.Y` for older lines (created and fed as `commit-messages` "Branches" says), after required CI and release gates pass on that exact commit.
+- After tagging, return from the local development build with `dev_build.py return` or install the release using the repository's normal install procedure. Use `/update` for this plugin's installs. Choose and carry out the step in the coordinator session on the user's machine (advisory, agent judgment). `dev_build.py` refuses `return` in worker mode.
 - Published tags are **immutable**: never move, delete or reuse one. A bad release is superseded by a new version and marked (release note, Go `retract`, npm `deprecate`).
 - Go modules at major version 2 or later need the `/vN` module path suffix; plan it with the MAJOR decision.
 

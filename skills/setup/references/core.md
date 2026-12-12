@@ -30,14 +30,16 @@ After yes: `data_location.py apply --to <path> --yes --digest <full 64-hex diges
 Then run `python3 -I <update skill folder>/scripts/update_check.py onboard first` (fresh root only).
 2. **Scan.** `references/scan.md`.
 3. **Mode/Routing.** `references/mode.md`.
-4. **Knowledge base.** Save judge/date, coordinators/limit/host path through the access those instructions approve; follow `tidy` "Remember or recall". It asks nothing new; no consent row; report any write that failed.
+4. **Knowledge base.** Follow `tidy` "Remember or recall" to save judge/date, coordinators/limit/host path with approved access. No new consent. Report write failures.
 5. **Read-back.** Nothing that grants something is in it. Both scopes ask:
 "Save only the notes shown about this setup?"
 Yes: Save shown inert notes at listed local targets; saving sends nothing.
 No: Keep notes unchanged; answer later.
 Undo: Restore prior notes.
 Choices: "Yes, save these notes" / "No, keep current notes".
-6. **Report.** Writes/skips/pending/reasons. **After your first result**: offer instructions (not beginner; before Codex coding), missing-companion reminders, `/setup doctor`; ask what to build.
+6. **Report.** Writes, skips, pending items and reasons. After the first result offer instructions (except beginner, before Codex coding), missing companions and doctor. Ask what to build.
+
+For user [release flow](release-flow.md), load on request.
 
 ## Project scope
 

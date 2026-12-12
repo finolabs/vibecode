@@ -30,6 +30,14 @@ Pairs with `tdd` and `diagnosing-bugs` from [mattpocock/skills](https://github.c
 - Enabled configuration, a tool's DONE, a tick in a task list or a moved HEAD is not proof of behavior.
 - For queries, reports, infrastructure changes and forecasts, a run that completed is not proof the result is right: see `coding-router` `references/non-code-work.md`.
 
+## Use the development build
+
+After a pull request lands on `dev/vX.Y.Z`, check that its checks are green. With `dev-build` on, update the release checkout to the landed commit and run `dev_build.py apply` from it on the user's own machine. The approved commands are the standing yes. This timing and the decision to run are advisory (agent judgment).
+
+Run `python3 -I <this skill folder>/scripts/dev_build.py <command>` from inside the checkout. `show` reads the effective switches, sources and approved commands. `apply` requires an approved command file, `dev-build` on, a clean `dev/vX.Y.Z` checkout and a run outside worker mode. It runs `backup` first if present. A failed backup stops the build. A failed apply keeps the previous good commit in the record and points to `return`. If `current` prints the first seven characters of the commit, the result is `confirmed`. Otherwise it is `unconfirmed`. `return` restores stable on any branch, even with `dev-build` off. Workers cannot apply or return. `dev_build.py` enforces these rules. It runs the approved arrays without a shell through `heavy_run.py`, in the checkout root, with the checks environment allowlist and a 30-minute limit per command.
+
+For evidence from using the build, report the acceptance criterion, the commit used and what you observed. A build record alone proves no criterion. Run the targeted tests too. Evidence selection is advisory (agent judgment).
+
 ## Bind proof to final bytes
 
 Evidence belongs to the exact revision, contracts, dependencies, configuration and environment it ran on. A later change invalidates only the evidence it affects; rerun those checks and keep the required final ones.
