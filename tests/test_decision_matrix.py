@@ -738,7 +738,7 @@ class Retry(unittest.TestCase):
                                 "medium", coordinator="claude"))
         # The next distinct eligible tuple: Sol's effort steps normalize back to Sol at `medium` and are skipped, so
         # the model step on the same install comes next (never Sol at `high`, never Sol at `medium` again).
-        self.assertEqual(nxt, [("codex", "gpt-6.2-astra", "medium")])
+        self.assertEqual(nxt, [("codex", "gpt-6.3-astra", "medium")])
         # Codex serves only Sol here, so no model step exists; the file states no other row, because every model a
         # row names must be served (a stated Astra or Terra would make the file invalid).
         only = base()
@@ -874,8 +874,8 @@ class Families(unittest.TestCase):
     def test_an_owner_marked_default_is_the_only_default_pin(self):
         # Spec decision 37 (owner decision 10/12/2026): only the marked level-5 Codex default of `review.code` and
         # `review.security` prints `pin=explicit`; every other default cell stays `pin=default`.
-        self.assertEqual(dm.D["review_pins"], {"code-review": {"codex": {"5": "gpt-6.2-astra"}},
-                                               "security-review": {"codex": {"5": "gpt-6.2-astra"}}})
+        self.assertEqual(dm.D["review_pins"], {"code-review": {"codex": {"5": "gpt-6.3-astra"}},
+                                               "security-review": {"codex": {"5": "gpt-6.3-astra"}}})
         for kind, families in dm.D["review_pins"].items():
             for family, levels in families.items():
                 for level, model in levels.items():
@@ -1057,14 +1057,14 @@ class Cursors(unittest.TestCase):
                                                 C("claude", "claude-sonnet-5-5", "medium")]
         steps = self.walk(data, "implement.fix", 3)
         pool = [(s[0], s[2], s[3]) for s in steps if s[1].pool == "codex-accounts"]
-        self.assertEqual(pool[-1], ("run.c1.m1.e0", "gpt-6.2-astra", "medium"))
+        self.assertEqual(pool[-1], ("run.c1.m1.e0", "gpt-6.3-astra", "medium"))
         tight = [reading("codex", "default", five=40), reading("codex", "alt", five=95)]
         lines = answer(data, "implement.fix", 3, lines=tight)
         self.assertEqual(runnable(lines)[0][0], "codexalt")
         last_effort = pool[-2]
         again = self.retry(data, "implement.fix", 3, origin(lines), last_effort[0], "codexalt", "gpt-6.2-sol",
                            last_effort[2], lines=tight)
-        self.assertEqual(tuples(again), [("codexalt", "gpt-6.2-astra", "medium")])
+        self.assertEqual(tuples(again), [("codexalt", "gpt-6.3-astra", "medium")])
         self.assertEqual(runnable(again)[0][2]["step"], "run.c1.m1.e0")
 
     def test_choose_mode_retry_names_the_next_tuple(self):
@@ -1075,9 +1075,9 @@ class Cursors(unittest.TestCase):
         self.assertEqual(tuples(lines)[0], ("codex", "gpt-6.2-sol", "medium"))
         nxt = self.retry(data, "advisor.choose", 4, origin(lines), "run.c1.m0.e0", "codex", "gpt-6.2-sol", "medium",
                          coordinator="claude")
-        self.assertEqual(tuples(nxt), [("codex", "gpt-6.2-astra", "medium")])
+        self.assertEqual(tuples(nxt), [("codex", "gpt-6.3-astra", "medium")])
         self.assertEqual(runnable(nxt)[0][2]["step"], "run.c1.m1.e0")
-        then = self.retry(data, "advisor.choose", 4, origin(lines), "run.c1.m1.e0", "codex", "gpt-6.2-astra",
+        then = self.retry(data, "advisor.choose", 4, origin(lines), "run.c1.m1.e0", "codex", "gpt-6.3-astra",
                           "medium", coordinator="claude")
         self.assertEqual(tuples(then), [("antigravity", "gemini-4-neon-medium", "medium")])
 
