@@ -1,6 +1,6 @@
 # Auto gate: the start of work, and keep after routing
 
-Status: implemented for 0.4.0. Fix 1 ships with the Bash matcher and the widened reader (owner decisions 08/12/2026 and 13/12/2026). Host acceptance was recorded on Claude Code 2.1.346; Code Mode remains unverified. The rule text in `CLAUDE.md` (the auto gate bullet) governs; this spec may only narrow it.
+Status: implemented; for 0.4.0. Fix 1 ships with the Bash matcher and the widened reader (owner decisions 08/12/2026 and 13/12/2026). Host acceptance was recorded on Claude Code 2.1.346; Code Mode remains unverified. The rule text in `CLAUDE.md` (the auto gate bullet) governs; this spec may only narrow it.
 
 ## Problem
 

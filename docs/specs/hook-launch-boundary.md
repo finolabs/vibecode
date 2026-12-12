@@ -1,6 +1,6 @@
 # Hook launch boundary
 
-Status: implemented. Claude Code command hooks use direct launch. Auto-gate launch and fail-open checks were recorded on headless Claude Code 2.1.346 on 13 December 2026. Code Mode remains unverified.
+Status: implemented; Claude Code command hooks use direct launch. Auto-gate launch and fail-open checks were recorded on headless Claude Code 2.1.346 on 13 December 2026. Code Mode remains unverified.
 
 ## Contract
 
