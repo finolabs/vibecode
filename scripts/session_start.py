@@ -33,7 +33,7 @@ OPEN_CAP = 99
 
 
 # The skills marked `disable-model-invocation: true` (tests/test_session_start.py keeps this list equal to the folders).
-USER_ONLY = ("help", "setup", "status", "afk", "update")
+USER_ONLY = ("help", "setup", "afk", "update")
 USER_ONLY_LINE = (
     "User-only skills (" + ", ".join(USER_ONLY) + ") are for the user to type; never call them "
     "with the Skill tool. Answer questions about this plugin by reading the help skill's references{route}; "
