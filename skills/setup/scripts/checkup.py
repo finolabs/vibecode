@@ -73,6 +73,11 @@ def renamed_in(line):
                           | {match.group(1) or match.group(2) for match in CHECKS_USE.finditer(line)})
 
 
+def names_router(text):
+    """Whether the text names the current skill: the retired `fnl-coding-router` points at nothing."""
+    return re.search(r"(?<![\w-])coding-router(?![\w-])", text) is not None
+
+
 def open_safe(path, directory=False):
     """Open every component without following symlinks, including parent folders."""
     path = Path(os.path.abspath(path))
@@ -548,6 +553,8 @@ def instruction_scan(home, codex, root, cwd, git, common_git=None, claude=None):
     files, cache, results, visited = {}, {}, [], set()
     limited = directory_limited = backup_limited = False
     result_keys = set()
+    from host_limits import heavy_limits
+    load_limit = heavy_limits()[0]["load"]
 
     def label(path):
         if path is None:
@@ -825,6 +832,9 @@ def instruction_scan(home, codex, root, cwd, git, common_git=None, claude=None):
                            "setup-instructions", "scan-agents", "set-mode"):
                 if re.search(r"(?<![\w-])fnl-" + suffix + r"(?![\w-])", line):
                     add("I14", "warn", path, number, "retired-skill", "retired skill pointer")
+            stated = re.search(r"\bload average\b[^.;\n]{0,40}?\b(\d+(?:\.\d+)?)\b", visible, re.I)
+            if stated and abs(float(stated.group(1)) - load_limit) >= 0.5:
+                add("I21", "warn", path, number, "load-limit", "differs from the host config's limit, which scripts enforce")
             for name in renamed_in(line):
                 add("I14", "warn", path, number, "old-skill-name", name + (": " if successor(name) == GONE else ": use ") + successor(name))
         try:
@@ -1303,7 +1313,7 @@ def compaction_evidence(claude_home, root):
                  "; turn auto-compaction on or remove the window")]
 
 
-def claude_home_names(home):
+def claude_home_names(home, stem=".claude"):
     """Directory names shaped like Claude config homes among up to 4096 entries, no links followed."""
     try:
         fd = open_safe(home, directory=True)
@@ -1314,7 +1324,7 @@ def claude_home_names(home):
                     seen += 1
                     if seen > 4096:
                         return sorted(names), True
-                    if (entry.name == ".claude" or re.fullmatch(r"\.claude-[\w.-]{1,40}", entry.name)) \
+                    if (entry.name == stem or re.fullmatch(re.escape(stem) + r"-[\w.-]{1,40}", entry.name)) \
                             and entry.is_dir(follow_symlinks=False):
                         names.append(entry.name)
                 return sorted(names), False
@@ -1342,6 +1352,45 @@ def other_claude_homes(home, active):
         ("; more homes not shown" if len(rows) > 8 else "")
     return [item("other claude homes", "unverified" if truncated or any("no install" in r for r in rows) else "ok",
                  "; ".join(rows[:8]) + notes + "; launch commands are not inspected")]
+
+
+def other_home_instructions(home, claude, codex):
+    """Other installs that have this plugin, by folder name, and whether their own user file names coding-router."""
+    names = {".claude": ("CLAUDE.md",), ".codex": ("AGENTS.override.md", "AGENTS.md")}
+    homes = [(stem, home / name) for stem in names for name in claude_home_names(home, stem)[0]]
+    known = {folder / name for stem, folder in homes for name in names[stem]}
+    rows, gaps = [], False
+    for stem, folder in homes:
+        if os.path.abspath(folder) in {os.path.abspath(claude), os.path.abspath(codex)}:
+            continue
+        if stem == ".claude":
+            row, found = plugin_evidence("claude", folder)
+            installed = bool(found) or row["reason"].startswith("install recorded")
+        else:  # the cache entry may be a link to one shared build
+            cache = folder / "plugins/cache"
+            installed = any(os.path.lexists(cache / vendor / PLUGIN) for vendor in folders(cache))
+        if not installed:
+            continue
+        state = "no user file"
+        for name in names[stem]:
+            path = folder / name
+            if path.is_symlink() and path.resolve() in known:  # one shared file, linked into each install
+                path = path.resolve()
+            status, text = read(path)
+            if status == "missing":
+                continue
+            state = ("unread" if status != "ok"
+                     else "names retired skills" if any(renamed_in(line) for line in text.splitlines()
+                                                        if len(line) <= 4096)
+                     else "ok" if names_router(text) else "no coding-router line")
+            break
+        gaps |= state != "ok"
+        rows.append(folder.name + ": " + state)
+    if not rows:
+        return []
+    return [item("other installs' instructions", "missing" if gaps else "ok", "; ".join(rows[:8]) +
+                 ("; more not shown" if len(rows) > 8 else "") +
+                 ("; write them with /setup instructions" if gaps else ""))]
 
 
 def claude_plugin_enablement(home, active):
@@ -1524,7 +1573,7 @@ def collect(payload=False):
         user_context.extend(instructions)
         plugin, found = plugin_evidence(host, folder)
         hosts[host] = [cli_present(host), plugin, hooks_evidence(host, folder, found),
-                       text_check("instructions", instructions, lambda t: "coding-router" in t,
+                       text_check("instructions", instructions, names_router,
                                   "user file names coding-router; pointer only",
                                   "user file or coding-router pointer absent", reader=context_read),
                        item("runtime", "unverified", "hook trust/execution and approval policy not exercised"),
@@ -1580,7 +1629,7 @@ def collect(payload=False):
             *[row for row in [decision_matrix_evidence(matrix_status, matrix_text, repository_of(root))] if row],
             *review_gap_rows(matrix_status, matrix_text),
             *sandbox_rows, *compaction_evidence(claude_home, root),
-            *other_claude_homes(home, claude_home),
+            *other_claude_homes(home, claude_home), *other_home_instructions(home, claude_home, codex),
             *claude_plugin_enablement(home, claude_home),
             *posting_rule_evidence(home), *dispatch_rule_evidence(claude_home, sandbox),
             retired_evidence([*user_context, *context], reader=context_read),

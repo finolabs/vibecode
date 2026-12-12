@@ -79,6 +79,11 @@ def allowed(target):
     rel = Path(path).relative_to(home).parts if path.startswith(home.rstrip("/") + "/") else None
     if rel is not None and rel in USER_TARGETS:
         return home, rel
+    # Another install's user file: a config folder beside the default one that already exists and is not a link.
+    if (rel is not None and len(rel) == 2 and re.fullmatch(r"\.(claude|codex)-[\w.-]{1,40}", rel[0], re.ASCII)
+            and rel[1] in (("CLAUDE.md",) if rel[0].startswith(".claude") else ("AGENTS.md", "AGENTS.override.md"))
+            and stat.S_ISDIR(os.lstat(os.path.join(home, rel[0])).st_mode)):
+        return home, rel
     # Environment overrides cannot expand the instruction writer's closed target list.
     codex = os.path.join(home, ".codex")
     if (".." not in Path(codex).parts and os.path.dirname(path) == str(Path(codex))

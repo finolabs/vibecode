@@ -58,6 +58,18 @@ class InstructionsWriteTest(unittest.TestCase):
         self.addCleanup(os.chdir, cwd)
         self.plans = self.home / ".finolabs/vibecode/state/instructions"
 
+    def test_other_existing_installs_are_targets_and_links_or_new_folders_are_not(self):
+        for name in (".claude-alt", ".codex-alt"):
+            (self.home / name).mkdir()
+        draft = self.home / "draft.md"
+        draft.write_text("text\n")
+        (self.home / ".codex-link").symlink_to(self.home / ".codex-alt")
+        for target, code in ((".claude-alt/CLAUDE.md", 0), (".codex-alt/AGENTS.md", 0), (".codex-alt/config.toml", 1),
+                             (".claude-alt/AGENTS.md", 1), (".codex-link/AGENTS.md", 1), (".claude-new/CLAUDE.md", 1)):
+            with self.subTest(target=target):
+                self.assertEqual(self.run_cli("preview", "--target", str(self.home / target),
+                                              "--content-file", str(draft))[0], code)
+
     def run_cli(self, *args):
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(sys, "argv", [str(SCRIPT), *args]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):

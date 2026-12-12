@@ -252,6 +252,49 @@ class CheckupTest(unittest.TestCase):
         row = next(r for r in self.data()["hosts"]["claude"] if r["check"] == "instructions")
         self.assertEqual(row["status"], "ok")
 
+    def other_install(self, name):
+        family = "claude" if name.startswith(".claude") else "codex"
+        root = self.home / name / "plugins/cache/example/finolabs-vibecode/0.5.0"
+        self.write(root / f".{family}-plugin/plugin.json", json.dumps({"name": "finolabs-vibecode", "version": "0.5.0"}))
+        if family == "claude":
+            self.write(self.home / name / "plugins/installed_plugins.json", json.dumps({
+                "plugins": {"finolabs-vibecode@example": [{"installPath": str(root)}]}}))
+
+    def test_each_other_install_with_the_plugin_needs_its_own_instructions(self):
+        for name in (".claude-alt", ".claude-bare", ".codex-alt", ".codex-bare"):
+            self.other_install(name)
+        (self.home / ".codex-unused").mkdir()
+        self.write(self.home / ".claude-alt/CLAUDE.md", "Load coding-router first.\n")
+        self.write(self.home / ".codex-alt/AGENTS.md", "Be brief.\n")
+        row = self.setup_item("other installs' instructions")
+        self.assertEqual(row["status"], "missing")
+        for text in (".claude-alt: ok", ".claude-bare: no user file", ".codex-alt: no coding-router line",
+                     ".codex-bare: no user file"):
+            self.assertIn(text, row["reason"])
+        self.assertNotIn("unused", row["reason"])
+        self.assertNotIn(str(self.home), row["reason"])
+
+    def test_an_install_that_names_only_a_retired_skill_is_not_ok(self):
+        self.other_install(".claude-alt")
+        self.write(self.home / ".claude-alt/CLAUDE.md", "Load the `fnl-coding-router` skill first.\n")
+        row = self.setup_item("other installs' instructions")
+        self.assertEqual(row["status"], "missing")
+        self.assertIn(".claude-alt: names retired skills", row["reason"])
+        self.write(self.home / ".claude-alt/CLAUDE.md", "Load `finolabs-vibecode:coding-router` first.\n")
+        self.assertEqual(self.setup_item("other installs' instructions")["status"], "ok")
+
+    def test_one_user_file_linked_into_another_install_counts(self):
+        self.other_install(".codex-alt")
+        self.write(self.home / ".codex/AGENTS.md", "Load coding-router first.\n")
+        (self.home / ".codex-alt/AGENTS.md").symlink_to(self.home / ".codex/AGENTS.md")
+        self.assertEqual(self.setup_item("other installs' instructions")["status"], "ok")
+
+    def test_a_load_limit_that_differs_from_the_host_config_is_reported(self):
+        self.write(self.home / ".finolabs/vibecode/host.md", "# Host\n\n## Heavy jobs\n- Load limit: 30.01\n")
+        self.write(self.home / ".claude/CLAUDE.md", "Run tests when the one-minute load average is at or below 30.\n")
+        self.write(self.home / ".codex/AGENTS.md", "Run tests when the one-minute load average is at or below 25.\n")
+        self.assertEqual([r["file"] for r in self.instruction_rows("I21")], ["~/.codex/AGENTS.md"])
+
     def test_other_claude_homes_row_absent_without_any_extra_home(self):
         self.assertFalse(any(r["check"] == "other claude homes" for r in self.data()["setup"]))
 
@@ -1692,10 +1735,10 @@ class CheckupTest(unittest.TestCase):
             with self.subTest(pattern=name):
                 self.write(self.repo / "AGENTS.md", "SAFE BUT OMIT\n" + value[:200000])
                 self.write(self.repo / "AGENTS.md.bak-test", value[:200000])
-                start = time.perf_counter()
+                start = time.process_time()  # CPU time: other test modules may run beside this one
                 block, files, _ = self.scan_direct()
                 self.assertEqual(checkup.judge_payload(files), "")
-                elapsed = time.perf_counter() - start
+                elapsed = time.process_time() - start
                 print(f"long-line {name}: {elapsed:.4f}s")
                 self.assertLess(elapsed, 0.1)
                 rows = [r for r in block["results"] if r["pattern"] == "line-too-long"]

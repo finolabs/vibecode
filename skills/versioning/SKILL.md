@@ -22,10 +22,11 @@ One standard for every repository: applications, libraries, CLIs, services, plug
 
 - One bump per release, never per commit, PR, task or amendment. Unreleased changes accumulate into one pending bump, and its release notes (or a Sync Impact Report for a governance document) list every change in it.
 - An agent never cuts a release on its own. A release usually follows each finished spec: propose one when a spec is merged, summarizing what has accumulated, and let the owner decide. In phase 0 a spec's compatible changes bump the last digit; MINOR only when something breaks.
-- Before proposing a release, review everything that describes the product against what ships: diagrams, the README, docs, and in-product help with its feature map. Update what drifted, or say in the proposal why not, and check the release against its goal with `/advisor goal` (advisory, agent judgment).
-- **Diagrams drift into one pull request per release** (owner decision, 09/12/2026; advisory: agent judgment, the review gate and the release drift review):
-  1. A feature pull request that changes what a diagram shows leaves the diagram's source and its published renders (such as the image pairs the README embeds) unchanged, and adds one row to the release record's drift review: the diagram, and what in it no longer matches. Its review kinds then follow its own files.
-  2. Before the release tag, one pull request redesigns every diagram the drift review lists, against the repository at that time, and changes nothing else apart from those diagrams' published renders and the alt text and links that describe them. It takes the review kinds its files need.
+- **Check the backlog first.** When the user starts preparing a version, or you propose one, run `/advisor goal` with its completeness question over everything planned for it, on the commit to release. Put the verdicts in the proposal; the user settles each item not met before the tag (advisory).
+- Before proposing a release, review everything that describes the product against what ships: diagrams, the README, docs, and in-product help with its feature map. Update what drifted, or say in the proposal why not (advisory, agent judgment).
+- **Diagrams drift into one pull request per release** (advisory):
+  1. A feature pull request that changes what a diagram shows leaves the diagram's source and its published renders (such as the image pairs the README embeds) unchanged, and adds one row to the release record's drift review: the diagram, and what in it no longer matches.
+  2. Before the release tag, one pull request redesigns every diagram the drift review lists, against the repository at that time, and changes nothing else apart from those diagrams' published renders and the alt text and links that describe them.
   3. Its UI review covers every redesigned diagram and its published renders in one pass.
   4. An open drift row for a diagram keeps the release not done until the diagram pull request has merged or the owner defers the row.
 - In a plugin or skill repository, that review includes the README checklist of `plugin-packaging` (its `references/readme.md` and `readme_check.py`): run it on the release branch, fix each failure in the release pull request or record per item why not, list the owner decisions it leaves in the proposal, and rerun it on the commit you tag (advisory, agent judgment).
@@ -49,7 +50,7 @@ One standard for every repository: applications, libraries, CLIs, services, plug
 ## Release notes
 
 - `CHANGELOG.md` in [Keep a Changelog](https://keepachangelog.com/) form, with an `Unreleased` section updated in each merged change that alters the public surface. A release moves those entries under the version heading with its date, in the date format the file already uses; a new file uses ISO 8601 (`2026-11-01`).
-- Keep each entry to one or two sentences: the change and any consumer action. The reasons live in the skill, the commit and the pull request.
+- Keep each entry to one or two sentences: the change and any consumer action.
 - Every breaking entry names the consumer action needed.
 - The forge release body comes from the same changelog section.
 - In a repository that ships upgrade notes (as `update` does in its `references/upgrades.json`), the release pull request writes or updates the entry for its version, as part of the documentation review; a test fails when a released manifest version has none.
