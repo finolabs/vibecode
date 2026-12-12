@@ -1161,6 +1161,24 @@ def ledger_walk(repo):
         return None
 
 
+def standalone_approval(pr, verdict, walk, kind, heads):
+    """True for a deciding APPROVE the plain check's ledger walk refused only because no review dispatch recorded it
+    ("pending": a reviewer outside the plugin posting through the documented no-dispatch path, merge-check.md rule 6)
+    and that closes no earlier finding (no rulings). The walk still decides which approvals may close earlier blockers;
+    it no longer rejects every standalone reviewer (security review of PR 557, round 2)."""
+    import review_pr
+    if verdict[0] != "APPROVE" or verdict[4] is None:
+        return False
+    bodies = [comment.get("body") or "" for comment in pr["comments"] if comment_id(comment) == verdict[4]]
+    if len(bodies) != 1 or review_pr.rulings(bodies[0]) != {}:
+        return False
+    try:
+        named = heads[verdict[5]]
+        return walk({"body": bodies[0], "cid": verdict[4]}, literal_kind(kind, verdict), named) == "pending"
+    except Exception:  # noqa: BLE001 - any doubt keeps the refusal
+        return False
+
+
 def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, families=None, local_receipt=None,
              repo=None, fallback_family=None, changed_files=None, blocked_ok=False, ui_adopted=False,
              required=None, reasons=None, need_success=False, carry=None, merge_tree=None,
@@ -1221,7 +1239,8 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
         if verdict is None:
             ok = False
             lines.append(f"BLOCK {kind} review: no counted verdict for this head")
-        elif eligible is None and walk is not None and not verdict[7]:
+        elif (eligible is None and walk is not None and not verdict[7]
+              and not standalone_approval(pr, verdict, walk, kind, heads)):
             # The plain check's ledger walk refused it, as posting would (code review B3 of PR 557).
             ok = False
             lines.append(f"BLOCK {kind} review: no counted verdict for this head; the latest ({verdict[1]}) is not "

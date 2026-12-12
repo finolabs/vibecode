@@ -333,6 +333,29 @@ class MergeCheckTest(unittest.TestCase):
                 mc.main(["7", "--repo", "owner/demo", "--preflight", *flags])
                 self.assertEqual(evaluate.call_args.kwargs["history"], expected)
 
+    def test_the_plain_check_counts_a_standalone_approval_that_closes_nothing(self):
+        # Security review of PR 557, round 2: the ledger walk still decides which approvals close earlier blockers, but a
+        # reviewer outside the plugin, posting with no review dispatch (merge-check.md rule 6), decides when its
+        # APPROVE has nothing to close. One that a dispatch of another model recorded still does not count.
+        import review_route
+        approve = comment(report("code", "APPROVE"), cid=302, at="2026-11-02T03:00:00Z")
+
+        def walk(records):
+            return review_route.history_eligibility(None, None, None, None, reviews_at=lambda named: records)
+        ok, lines = mc.evaluate(pr(comments=[approve], body=""), lambda who: who in WRITERS, adopted=False,
+                                required={"code"}, history=walk({}))
+        self.assertTrue(ok, lines)
+        rework = comment(report("code", "REWORK", HEAD), cid=301)
+        closing = comment(report("code", "APPROVE", rulings=[ruling(301)]), cid=303, at="2026-11-02T04:00:00Z")
+        ok, lines = mc.evaluate(pr(comments=[rework, closing], body=""), lambda who: who in WRITERS, adopted=False,
+                                required={"code"}, history=walk({}))
+        self.assertFalse(ok, lines)  # a standalone APPROVE never closes an earlier REWORK in the walk
+        tied = comment(report("code", "APPROVE").replace("model=synthetic", "model=gpt-other"),
+                       cid=302, at="2026-11-02T03:00:00Z")
+        ok, lines = mc.evaluate(pr(comments=[tied], body=""), lambda who: who in WRITERS, adopted=False,
+                                required={"code"}, history=walk({(302, "codex"): ("synthetic", "d-codex-302")}))
+        self.assertFalse(ok, lines)
+
     def test_preflight_rejects_other_modes_before_reading_a_pull_request(self):
         for flags in (["--lane"], ["--kinds"], ["--ci-context", "merge-check"],
                       ["--auto-merge"], ["--independent", "--fallback-family", "codex"]):
