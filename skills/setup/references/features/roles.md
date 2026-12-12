@@ -15,7 +15,7 @@ Setup no longer asks who judges evidence. The judge is the small model of your c
 A matrix's existing `Judge:` line stays valid and both values (`jev`, `host`) mean the host model; `matrix_setup.py --judge` still takes either; setup writes `host`, and a line that says `jev` stays until the matrix is saved again.
 The optional `typesafe-ai` skill is a companion for the user's own projects and is no part of this path. Deterministic rules and explicit choices precede a bounded judge question. Receipts hold the answer and an identifier, never the criterion text.
 
-Explain the data and retention below before asking separately: "Let your AI provider review your saved instructions during setup checks?"
+Explain the data and retention below, then ask a separate question: "Let your AI provider review your saved instructions during setup checks?"
 Yes: Save the instruction-check opt-in and today's date. Send selected lines from files telling AI how to behave, excluding secret/path matches, to the small host model under that provider’s retention.
 No: Record off; the agent assesses those items itself. Ask later.
 Undo: Set Instruction check to off through setup.
