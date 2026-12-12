@@ -74,6 +74,20 @@ class StatusReportTest(unittest.TestCase):
         self.assertEqual(run, {"id": "abc-1", "label": "002 T002", "agent": "codex", "budget_min": 30})
         self.assertEqual(before, {p: p.read_bytes() for p in self.folder.rglob("*") if p.is_file()})
 
+    def test_a_linked_worktree_reports_the_repository_dispatches(self):
+        def git(*args):
+            subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=Example", "-c", "user.email=dev@example.com",
+                            "-c", "commit.gpgsign=false", *args], check=True, capture_output=True, timeout=8,
+                           env={"PATH": os.defpath, "HOME": str(self.home)})
+        (self.repo / ".git").rmdir()
+        git("init", "-q")
+        git("commit", "-q", "--allow-empty", "-m", "Start")
+        linked = self.folder / "topic"
+        git("worktree", "add", "-q", str(linked))
+        self.ledger(self.dispatch(1), self.dispatch(2, project="topic"))
+        self.repo = linked
+        self.assertEqual([run["id"] for run in json.loads(self.run_report())["dispatches"]], ["abc-1"])
+
     def test_work_record_name_counts_and_table(self):
         self.write("docs/specs/ignored.md", "Status: draft\n")
         (self.repo / "docs/specs/unreadable.md").symlink_to("missing.md")
