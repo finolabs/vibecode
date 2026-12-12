@@ -20,7 +20,7 @@ INVENTORY = [
     (1, "Move this plugin’s saved settings and records to another folder?", "core.md"),
     (1, "Copy the saved settings and records to the folder shown?", "core.md"),
     (2, "When should other AI helpers join, and should the coding guide start with each session?", "mode.md"),
-    (3, "Let the lead AI hand independent tasks to other AI helpers without asking each time?", "mode.md"),
+    (3, "Let the lead AI keep or hand off each task to other AI helpers without asking each time?", "mode.md"),
     (3, "Require a handoff decision before the first file edit in a repository?", "mode.md"),
     (4, "Save this list of AI helpers and models for future tasks?", "scan.md"),
     (5, "Save how this computer starts and shares work with other AI helpers?", "features/delegation.md"),

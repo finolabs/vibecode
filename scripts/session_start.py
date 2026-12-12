@@ -51,11 +51,11 @@ COMPACT_TITLE = (
     "rename it in the session-start title format if it is stale, then continue from the handover.\n")
 
 COMPACT_DELEGATION = (
-    "\nDelegation after compaction (advisory, agent judgment): before the first of two or more independent "
-    "tasks, apply the delegate skill's \"Keep or hand off\" (under auto, before reading code); send reviews and "
-    "parallel work to another agent family when one is present, not yourself or a session of your own family; "
-    "start each run in the host's background mode, never `( … ) &` or nohup; "
-    "name it with the label `ledger.py start` prints; re-read the delegate skill if its steps are not in context.\n")
+    "\nDelegation after compaction (advisory, agent judgment): under auto, apply the delegate skill's "
+    "\"Keep or hand off\" to each implementation task before reading code, any write, or creating its branch or "
+    "worktree. In suggest, apply it before starting multiple independent tasks. Send reviews and parallel work "
+    "to another agent family when present. Start runs in the host's background mode, never `( … ) &` or nohup; "
+    "use the label from `ledger.py start`. Re-read delegate if needed.\n")
 
 
 def delegation_word():

@@ -3,12 +3,12 @@
 Keep the default branch releasable. Use short-lived PR branches unless the repository uses another documented scheme.
 
 - **Main checkout**: clean, on default, read-only for reading and cutting worktrees. Never commit, `git switch` or `git checkout <branch>` there. One worktree per branch, including coordinator fixes. Advisory (agent judgment); the session start warns when the main checkout is off its default branch.
-- **Start**: fetch and cut your branch at its base tip (default, open release for a unit, or `release/X.Y` for an older fix) under its worktree folder (e.g. `.claude/worktrees/`): `git worktree add -b <name> <path> origin/<base>`. A unit's parallel tasks get one worktree and sub-branch each, cut from its integration branch ("Units" below; `delegate` "Parallel dispatch").
+- **Start**: check "Units" below first. Fetch and cut a new integration branch at its base tip (default, open release or `release/X.Y` for an older fix): `git worktree add -b <name> <path> origin/<base>`. Cut each parallel task's worktree and sub-branch from the unit's integration branch (`delegate` "Parallel dispatch").
 - **Name**: `<type>/<task>` in lowercase kebab case, with a type from `feat`, `fix`, `docs`, `chore`, `refactor`, `hotfix`, and the task ID where the project tracks one (`fix/142-parser-null`). Keep host-generated worktree branch names.
 - **Lifetime**: days, not weeks. Split a larger change by pillar ("Units" below), each pull request leaving the base releasable.
 - **Units** (advisory, agent judgment except the draft rule): a unit lands as one integration branch, one PR and one review pass regardless of task count.
   - *What a unit is.* Use a top-level plan item with its own criteria (spec, phase, release pillar or workflow equivalent; `coding-router` "2. Pick the workflow path"). With no plan, group tasks in one area that land, get reviewed and can revert together.
-  - *Shape it first.* During planning and before the first task, define units, cut integration branches from the base and open draft PRs listing each unit's tasks so CI can run.
+  - *Shape it first.* Before creating a branch or PR, identify the unit and join its open integration branch. If none exists, cut it from the base and open one draft PR listing the unit's tasks.
   - *Never gathered afterwards.* Keep separate PRs for work already landed on separate branches.
   - *Tasks on sub-branches.* Parallel tasks work on sub-branches of the integration branch, merged into it locally by the writing family, with no pull request or review each (`delegate` "Parallel dispatch" holds the integration, family and base-merge rules).
   - *Ready, then reviewed.* The pull request leaves draft when every task of the unit has landed; reviews run then, never on a draft (enforcer: `review_route.py`; `review-gate` "When the gate applies").

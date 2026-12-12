@@ -26,6 +26,9 @@ In phase 0 the removals below are breaking, so this release bumps MINOR, and the
 
 ### Changed
 
+- Before writing or creating a branch or worktree, every coordinator in Delegation mode `auto` decides whether to keep or hand off each implementation task, including a single task. Chat decisions and preferences can travel in the brief.
+- The router checks for the unit’s open integration branch before anyone branches or opens a pull request. A unit without one gets one draft pull request. The merge check reminds authors with other open, non-draft pull requests on the same base of the rule without affecting its verdict.
+- To refresh an existing instruction block, run project-scope `/setup` and approve the Agent skills preview.
 - `handoff` handles requests to wrap up, save or resume later. It uses `tidy` to save the handover and write back new decisions and lessons. `tidy` continues to save handovers proactively at milestones and under context or quota pressure.
 
 - `tidy` owns delegated cleanup. The cleaner accepts a recorded release base or a forge-proved merge with remote base ancestry, includes detached review and explicitly named worktrees, and previews removals with `--dry-run`. It preserves ignored results locally before removing worktrees.

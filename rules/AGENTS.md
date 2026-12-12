@@ -2,7 +2,9 @@
 
 The finolabs-vibecode plugin is installed.
 Your first step on any coding request (a bug fix, feature, refactor, test or review), before reading code or writing a plan, plan mode included: invoke the `coding-router` skill. It picks the workflow and depth and routes to the plugin's other skills.
-A headless delegated run that `delegate` launched (`claude -p`, `codex exec`, `agy -p` or a runner, with a complete brief: checkout, task, rules, tests to run) follows the brief instead, and says so in its report. A session a coordinator opened for a task (the desktop app's session-start tool, or a session the user started from a task card) is not a delegated run: it still invokes `coding-router` first and, under Delegation mode `auto`, runs `delegate`'s load sharing and route before it writes code itself, giving a one-line reason for each task it keeps.
+A headless run launched by `delegate` with a complete brief (checkout, task, rules, tests) follows it and says so in its report. Coordinator-opened task sessions still load `coding-router`.
+In a coordinating session under Delegation mode `auto`, apply `delegate` "Keep or hand off" for each implementation task before any write or branch or worktree creation.
+Use one pull request per unit. Before branching or opening a pull request, join the unit's open integration branch or open one draft pull request for the unit (`commit-messages` "Branches").
 Invoke `delegate` before handing work to another agent.
 A report is a claim, yours or another agent's: before saying work is done, fixed or passing, run the targeted tests yourself and read the output (counts, failures, skips), except for a delegated run, whose own single test run and matching receipt are the evidence: read that receipt and its report and run none of its tests again (`ledger.py finish` enforces the receipt); a missing setup, service or credential is BLOCKED, not PASS (advisory, agent judgment).
 Invoke `verify` before accepting a delegated run, and before you choose, propose or ask for any test, eval or manual trial: it picks the lowest test level that answers an open question (advisory, agent judgment).

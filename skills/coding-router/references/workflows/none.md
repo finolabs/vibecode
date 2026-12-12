@@ -4,7 +4,7 @@ Read this when the repository uses neither Spec Kit nor a workflow skill pack. T
 
 ## Work record
 
-Advisory (agent judgment): when this adapter's existing spec or plan trigger applies (NORMAL work across more than one seam, or any DEEP work in step 2), create or resume one work record using this skill's `references/work-record.md` template in the repository's spec folder (`docs/specs/`, else `docs/spec/`, else flat `specs/`). This adds no new trigger; MIN depth never creates one. Keep accepted artifacts and decisions instead of duplicating them. The record is where the steps below leave their output; an available phase tool may carry a step without replacing its done-condition.
+Advisory (agent judgment): when this adapter's existing spec or plan trigger applies (NORMAL work across more than one seam, or any DEEP work in step 2), create or resume one work record using this skill's `references/work-record.md` template in the repository's spec folder (`docs/specs/`, else `docs/spec/`, else flat `specs/`). This adds no new trigger; MIN depth never creates one. Use a plan phase as the pull request unit. Without a plan, use work in one area that lands, is reviewed and can be reverted together. The record is where the steps below leave their output; an available phase tool may carry a step without replacing its done-condition.
 
 ## Steps
 
