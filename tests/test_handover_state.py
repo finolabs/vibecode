@@ -90,7 +90,7 @@ class HandoverStateTest(unittest.TestCase):
         subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True,
                        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.root.parents[1]),
                             "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "Test", "GIT_COMMITTER_NAME": "Test",
-                            "GIT_AUTHOR_EMAIL": "test@example.invalid", "GIT_COMMITTER_EMAIL": "test@example.invalid"})
+                            "GIT_AUTHOR_EMAIL": "test@example.com", "GIT_COMMITTER_EMAIL": "test@example.com"})
 
     def test_takeover_across_hosts_and_worktrees_preserves_new_hosts_state(self):
         repo = self.repository()
