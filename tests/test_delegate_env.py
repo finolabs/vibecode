@@ -258,9 +258,12 @@ class EndedLineTest(unittest.TestCase):
             row = 'implement.fix' if family == 'zcode' else 'review.code'
             named = family in ('claude', 'codex')
             wanted_install = family + 'alt' if named else family
+            candidates = [{'install': wanted_install, 'model': model, 'effort': effort}]
+            cells = ({'1-4': candidates, '5': {'plan': True, 'run': candidates}}
+                     if family == 'zcode' else {'1-5': candidates})
             data = {'schema': 1, 'consent': '2026-12-08', 'source': {'legacy_digest': None, 'converted': None},
                     'installs': {wanted_install: {'levels': [1, 5]}},
-                    'rows': {row: {'3': [{'install': wanted_install, 'model': model, 'effort': effort}]}}}
+                    'rows': {row: cells}}
             source = dm.source_state(text, json.dumps(data).encode())
             self.assertEqual(source.state, 'matrix', source.note)
             ctx = dm.Context(text, source.data, source.state)

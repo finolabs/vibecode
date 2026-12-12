@@ -139,10 +139,12 @@ class Apply(Base):
     def test_preview_diffs_a_changed_work_type_with_the_same_untyped_cell(self):
         candidates = DOCS['rows']['review.docs']['1-5']
         installs = {item['install']: {'levels': [1, 5], 'works_on': ['frontend']} for item in candidates}
-        original = {'installs': installs, 'rows': {'implement.fix': {'3': candidates}}}
+        levels = {'1-2': candidates, '3': candidates, '4': candidates, '5': {'plan': True, 'run': candidates}}
+        original = {'installs': installs, 'rows': {'implement.fix': levels}}
         _, token = self.preview(original)
         self.assertEqual(self.cli('apply', '--cells', self.cells(original), '--yes', token)[0], 0)
-        typed = {'rows': {'implement.fix': {'3': {'types': {'*': candidates, 'frontend': candidates[::-1]}}}}}
+        typed = {'rows': {'implement.fix': {**levels,
+                                           '3': {'types': {'*': candidates, 'frontend': candidates[::-1]}}}}}
         out, _ = self.preview(typed)
         codex = 'run:codex gpt-6.2-sol medium'
         claude = 'run:claude claude-opus-5-5 medium'
