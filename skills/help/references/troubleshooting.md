@@ -4,6 +4,7 @@ Read the shared rules in [map.md](map.md#rules). Match the user's problem to one
 
 | Problem | Fix |
 | --- | --- |
+| A process still uses a merged worktree | Run `git worktree lock <path>` before cleanup to keep it. Unlock it when the process is finished. |
 | A script stops on Windows with a message about the platform | Native Windows is not supported: the scripts rely on POSIX file APIs. Run Claude Code, Codex or Antigravity with the plugin under WSL. The hooks never block a session on Windows. |
 | The plugin's skills or hooks do not show up after installing | Plugins load when a session starts: open a new session. |
 | Claude Code plugin hooks stop running after the 0.4.0 update | The hooks now use exec form and a fixed launcher, not the Python on `PATH`. If none of the supported interpreters is available, the hooks do nothing and Claude Code continues. Check for Python 3 at `/opt/homebrew/bin/python3`, `/usr/local/bin/python3` or `/usr/bin/python3` (the macOS system path requires Command Line Tools). |

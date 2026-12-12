@@ -133,6 +133,7 @@ In phase 0 the removals below are breaking, so this release bumps MINOR, and the
 
 ### Fixed
 
+- Document how to lock a merged worktree that another process still uses.
 - Behavior eval fixtures isolate Git hooks and distinguish missing proof from missing implementation.
 - The Claude Code headless example for the shared sandbox uses the single delimiter that the dispatch wrapper accepts.
 
