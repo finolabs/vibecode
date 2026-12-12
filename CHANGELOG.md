@@ -814,6 +814,7 @@ This release makes delegated work easier to direct, review and check, with a sho
 ### Fixed
 
 - Tighten consent withdrawal, instruction checks, judge receipt recognition, restore validation and ledger error reporting.
+- `heavy_run.py run --batch` runs independent light test modules in parallel over the free light slots (`--jobs N` or `auto`, the default), keeps modules that depend on each other in one runner with `--together a,b`, and writes one receipt; heavy batches still run one module at a time. A targeted unit test now starts at once when memory pressure is normal instead of after a minute of readings ([spec](docs/specs/heavy-jobs.md), part F; owner decision 12/12/2026).
 - Allow retired skill names in dated changelog releases and the Unreleased migration mapping, preserving released history while rejecting other uses.
 - Check tracked documents with Git so untracked and git-ignored local context files cannot fail reference validation.
 - Remove the unused argument placeholder from the advisor's committee instructions.

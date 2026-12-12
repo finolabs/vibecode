@@ -322,6 +322,18 @@ A `PreToolUse` hook with a `Bash|Monitor` matcher (it makes no decision for `Mon
   bound leaves the same deny bytes. A month file that is a symlink, a FIFO, a hard link (two links), another owner's file or of a
   mode other than 0600 is left unwritten, with the same deny bytes and exit 0.
 
+## F. Parallel light batches (owner decision, 2026-12-12)
+
+The owner asked to split tests so they run in parallel and to keep only tests that depend on each other in one runner. On one machine, 3,323 recorded runs (1 November to 12 December 2026) waited 178 hours to run 49, and the 2,686 that ran for at most a minute waited 118 hours to run 7: each start first read memory for a full window of 60 seconds.
+
+1. A plain targeted unit test starts at the first poll that reads `normal` pressure, a readable swap-out count, free memory at or above its floor and load at or below its limit. Any other pressure, and every heavy job, keeps the window. The unit test's own memory ceiling still stops a group that grows.
+2. `run --batch --jobs N|auto` (default `auto`) shares a light batch's modules out to as many workers as the machine has light slots, at most N. The first worker is the batch itself. Each other one is a `run --batch` of its own over its share, so admission, the lock, its slot record, limits, signals and reaping are the serial ones. It gives up on a slot after 5 seconds, and the first worker then runs its modules. A heavy batch runs one module at a time.
+3. `--together a,b` keeps modules that share state or an order in one worker, in that order. Which modules depend on each other is the caller's judgment (advisory); a group that names a module outside the batch, or one twice, is refused.
+4. One receipt lists every module in the order given, with the worktree state read before the first worker starts and after the last one ends, so `merge_check.py` reads it as before. A worker that ends without its results fails the batch.
+5. A batch that still has to build a baseline runs serially; the next one finds it cached.
+
+Limits: shares are dealt out in turn, not by duration, so one long module can outlast the rest. When the wrapper is killed with SIGKILL, an extra worker finishes its share under its own slot and its results are lost.
+
 ## Acceptance (behavior; tests use synthetic commands and fake readers, no real heavy work)
 
 1. With a job holding the lock, a second `run` waits and exits 75 when the cap ends without starting its command; the
