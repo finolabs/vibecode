@@ -511,7 +511,7 @@ Allowlist (each entry with its reason and class in the test; a new entry is a re
 
 - the resolver, its defaults file and their copies;
 - the generated block of `models.md` (checked by G3 instead);
-- `docs/specs/**` and `CHANGELOG.md` (dated design and release records);
+- `docs/specs/**`, `docs/metrics/**` and `CHANGELOG.md` (dated design and release records, and dated usage measurements);
 - [CLAUDE.md](../../CLAUDE.md) "Reviews" (owner-approved rule text; a second test checks that its model ladder and the Fable and Mythos levels equal the catalog's);
 - grammar examples, each named by file and line pattern: `delegate` `references/agents/*.md` command forms (a match must be inside a placeholder or a recheck command), `delegate` `references/ledger.md`'s example lines, `review-gate` `references/reviewers.md`'s marker grammar;
 - the Codex manifest's judge note (a product rule, not an order);
