@@ -135,9 +135,8 @@ class DeferredReceiptTest(unittest.TestCase):
     def setUp(self):
         from tests.data_root_fixture import account
         root = Path(__file__).resolve().parent.parent
-        scratch = root / ".finolabs/tmp"  # git-ignored; keeps test files inside the checkout
-        scratch.mkdir(parents=True, exist_ok=True)
-        temp = tempfile.TemporaryDirectory(dir=scratch)
+        # Keep synthetic .git/config and hooks in the run's temporary area.
+        temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         base = Path(temp.name).resolve()
         self.home = account(self, base / "home")

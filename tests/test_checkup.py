@@ -64,6 +64,19 @@ class CheckupTest(unittest.TestCase):
     def setup_item(self, name):
         return next(row for row in self.data()["setup"] if row["check"] == name)
 
+    def test_doctor_reports_afk_registry_count_stale_and_unreadable_state(self):
+        self.assertEqual(self.setup_item("afk registry")["reason"], "0 repositories")
+        key = hashlib.sha256(str(self.repo).encode()).hexdigest()
+        registry = self.write(self.home / ".finolabs/vibecode/afk.json", json.dumps({
+            "version": 1, "repositories": {key: {"name": self.repo.name, "checkout": str(self.repo),
+                                                  "coordinator": None}}}))
+        registry.chmod(0o600)
+        self.assertEqual(self.setup_item("afk registry")["reason"], "1 repositories")
+        (self.repo / ".git").rename(self.repo / "git-moved")
+        self.assertIn("identity mismatch", self.setup_item("afk registry")["reason"])
+        registry.chmod(0o644)
+        self.assertIn("unreadable", self.setup_item("afk registry")["reason"])
+
     def agy_rules(self, *allow, extra=None):
         settings = {"permissions": {"allow": list(allow), **(extra or {})}}
         return self.write(self.home / ".gemini/antigravity-cli/settings.json", json.dumps(settings))

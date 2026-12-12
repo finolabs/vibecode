@@ -1,10 +1,11 @@
 # Tips
 
-Read the shared rules in [map.md](map.md#rules). Give the tips that fit the user's question, not the whole list.
+Read the shared rules in [map.md](map.md#rules). Give the tips that fit the question.
 
 - **Open a new session after installing or updating.** Plugins load when a session starts.
 - **Ask whether the work is still on track.** `/advisor goal` checks the work against its confirmed goal and criteria; when work grows past what the goal needs, the agent asks it the proportion question and you choose `continue`, `narrow` or `stop`. Before closing a story or spec or preparing a release, the agent asks which planned items are met, missing or deferred.
-- **Check before you change.** `/setup doctor` changes no setting and shows what is set up and what happens automatically on this host.
+- **Check before you change.** Use `/setup doctor` to see what is configured.
+- **Set away coverage.** Tick repositories in `/afk start`. `/afk repos` lists defaults.
 - **Convert machine settings once.** `/setup` offers to move the settings that scripts read from `host.md` into `settings.json` in the data folder, after a preview and with backups; update the plugin on every host first. Afterwards change them through `/setup`, and keep only prose in `host.md`.
 - **See how reviews and heavy jobs are going.** Opt in with `/setup metrics`, then open the plugin's `status` for merge outcomes, before/after wait and round coverage, dispatch effort, quota spent and heavy-job waits.
 - **Type the full name when a host command shares it.** On Claude Code, `/finolabs-vibecode:help` and `/finolabs-vibecode:status` reach this plugin; on Codex type `$` instead of `/`.

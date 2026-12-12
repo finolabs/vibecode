@@ -433,7 +433,7 @@ def history_eligibility(checkout, base, head):
         return None
 
 
-def check_relay(body, relay):
+def check_relay(body, relay, checkout, repo):
     """The relay receipt's fields, refused when they or the record do not fit this body's review kind; None when not relayed."""
     if relay is None:
         return None
@@ -445,8 +445,8 @@ def check_relay(body, relay):
         raise ValueError("invalid relay")
     # The one record this script can check: a lease relay needs a live away lease. The standing record and
     # the owner's yes are labels the coordinator declares, not proof (agent-roles.md part D).
-    if authority == "lease-security" and away_lease.live_lease(time.time()) is None:
-        raise ValueError("no live away lease")
+    if authority == "lease-security" and away_lease.covered_lease(checkout, time.time(), repo.casefold()) is None:
+        raise ValueError("no live away lease covering this repository")
     return fields
 
 
@@ -582,7 +582,7 @@ def post(pr, path, checkout, relay=None, dispatch=None):
     several = len(sections) > 1
     if relay is not None and several:
         raise ValueError("a relay posts one kind")
-    relayed = check_relay(body, relay)
+    relayed = check_relay(body, relay, checkout, repo)
     # An owner exception covers one kind at one head (docs/specs/review-scope.md D1): it never rides in a batch.
     if several and any(review_pr.exception_field(second_line(section)) != (None, None) for section in sections):
         raise Refused("a review under an owner exception posts its one kind alone")

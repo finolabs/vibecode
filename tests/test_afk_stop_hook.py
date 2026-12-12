@@ -76,13 +76,14 @@ class StopHookTest(unittest.TestCase):
         logged = self.afk("log", "--kind", "idle", "--session", SESSION, cwd=repo)
         self.assertEqual(logged.returncode, 0, logged.stdout)
 
-    def lease(self, start=None, expiry=None, setup=OPEN):
+    def lease(self, start=None, expiry=None, setup=OPEN, other=None):
         """A lease started by afk.py itself, so `check`'s view of setup holds; `start`/`expiry` then move its window."""
         (self.root / "host.md").write_text(setup)
         (self.root / "host.md").chmod(0o600)
         for name in ("lease.json", "stop"):
             (self.state / name).unlink(missing_ok=True)
-        started = self.afk("start")
+        repos = ("--repo", str(self.repo), "--repo", str(other)) if other else ()
+        started = self.afk("start", *repos)
         self.assertEqual(started.returncode, 0, started.stdout)
         path = self.state / "lease.json"
         value = json.loads(path.read_text())
@@ -163,7 +164,7 @@ class StopHookTest(unittest.TestCase):
 
     def test_an_idle_record_of_another_repository_with_the_same_revision_does_not_count(self):
         other = self.checkout("other")
-        self.lease()
+        self.lease(other=other)
         self.goal([])
         self.goal([], repo=other)  # both queues are at revision 1
         self.assert_blocks(self.run_hook())
@@ -173,10 +174,18 @@ class StopHookTest(unittest.TestCase):
         self.idle(repo=other)
         self.assertIsNone(self.run_hook(cwd=other))
 
-    def test_a_session_outside_a_repository_is_sent_back_once(self):
+    def test_outside_coverage_or_in_worker_mode_a_stop_passes_without_a_mark(self):
         self.lease()
-        self.assert_blocks(self.run_hook(cwd=self.home))
-        self.assertIsNone(self.run_hook(cwd=self.home, active=True))
+        other = self.checkout("other")
+        unknown = self.home / "unknown"
+        unknown.mkdir()
+        (unknown / ".git").symlink_to(self.repo / ".git")
+        for cwd in (other, unknown, self.home):
+            self.assertIsNone(self.run_hook(cwd=cwd))
+        self.assertIsNone(self.run_hook(env=dict(self.env, FNL_RUN_ROLE="worker",
+                                                 FNL_DISPATCH_ID="d20261212-010203-1234")))
+        self.assertFalse((self.root / "state/afk-stop").exists())
+        self.assert_blocks(self.run_hook())
 
     def test_another_sessions_record_or_one_before_the_last_stop_does_not_count(self):
         self.lease()

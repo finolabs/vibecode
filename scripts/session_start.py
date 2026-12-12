@@ -237,11 +237,11 @@ AWAY_RUN_LINE = ('Away mandate active, and this is a delegated run: follow its b
 
 
 def away_line():
-    """The fixed away line, or the one for a delegated run, only while a valid, unexpired lease exists; it reads nothing else and prints no content."""
+    """The fixed away line only when a live lease covers this working repository."""
     try:
         import time
         import away_lease
-        if away_lease.live_lease(time.time()) is None:
+        if away_lease.covered_lease(os.getcwd(), time.time()) is None:
             return ""
         return AWAY_RUN_LINE if os.environ.get("FNL_DISPATCH_ID") else AWAY_LINE
     except Exception:
@@ -255,10 +255,6 @@ def overlay_lines():
     local, untracked `AGENTS.afk.md` whose SHA-256 equals the trust anchor the owner approved. Any error prints nothing.
     """
     try:
-        import time
-        import away_lease
-        if away_lease.live_lease(time.time()) is None:
-            return ""
         import afk_overlay
         return afk_overlay.lines(os.getcwd())
     except Exception:

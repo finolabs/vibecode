@@ -20,6 +20,9 @@ class SameFamilyFallbackTest(unittest.TestCase):
 
     def setUp(self):
         from datetime import datetime, timedelta, timezone
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        account(self, Path(temporary.name) / "home")
         sys.path.insert(0, str(SCRIPT.parent))
         import away_lease
         import quota_probe
@@ -30,7 +33,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
                     f"Quota agy: rate-limit marker {iso(timedelta(minutes=-5))}; out of quota until {iso(timedelta(hours=1))} (advisory)"]
         self.iso = iso
         self.quota = list(self.out)
-        self.lease = patch.object(away_lease, "live_lease", return_value=None)
+        self.lease = patch.object(away_lease, "covered_lease", return_value=None)
         self.present = patch.object(review_config, "present_families", return_value={"claude", "codex", "antigravity"})
         self.host = patch.object(review_config, "host_text", return_value=RECORDED_FALLBACK)
         self.real_status_lines = quota_probe.status_lines
@@ -73,7 +76,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
         import review_config
         with patch.object(review_config, "host_text", return_value="synthetic"):
             self.assertFalse(self.evaluate()[0])  # no recorded fallback
-        with patch.object(away_lease, "live_lease", side_effect=OSError):
+        with patch.object(away_lease, "covered_lease", side_effect=OSError):
             self.assertFalse(self.evaluate()[0])
         self.assertFalse(self.evaluate(family="codex")[0])  # not the author's family
         for name in ("skills/delegate/scripts/afk.py", "skills/x/SKILL.md", "CLAUDE.md", "sub/AGENTS.md",
@@ -678,7 +681,7 @@ class RecordedSecurityFallbackTest(unittest.TestCase):
     def outside(self, text=None):
         import away_lease
         import review_config
-        for p in (patch.object(away_lease, "live_lease", return_value=None),
+        for p in (patch.object(away_lease, "covered_lease", return_value=None),
                   patch.object(review_config, "host_text", return_value=self.RECORDED if text is None else text)):
             p.start()
             self.addCleanup(p.stop)
@@ -697,7 +700,7 @@ class RecordedSecurityFallbackTest(unittest.TestCase):
     def test_a_live_lease_takes_the_lease_fallback_whatever_the_trigger(self):
         import away_lease
         import review_config
-        with patch.object(away_lease, "live_lease", return_value={"start": 1}), \
+        with patch.object(away_lease, "covered_lease", return_value={"start": 1}), \
                 patch.object(review_config, "read_roles", return_value={"judge": "host"}):
             for trigger in ("security", "permission", "privacy"):
                 with self.subTest(trigger=trigger):
@@ -717,7 +720,7 @@ class RecordedSecurityFallbackTest(unittest.TestCase):
                      "## Afk\n- Same-family security fallback: yes (2026-11-17)\n",
                      self.RECORDED + "## Reviews\n"):
             with self.subTest(text=text):
-                with patch.object(away_lease, "live_lease", return_value=None), \
+                with patch.object(away_lease, "covered_lease", return_value=None), \
                         patch.object(review_config, "host_text", return_value=text):
                     ok, lines = self.evaluate()
                 self.assertFalse(ok)
@@ -776,7 +779,7 @@ class OpenLeaseFallbackTest(SameFamilyFallbackTest):
         super().setUp()
         import away_lease
         import review_config
-        for patcher in (patch.object(away_lease, "live_lease", return_value={"start": 1}),
+        for patcher in (patch.object(away_lease, "covered_lease", return_value={"start": 1}),
                         patch.object(review_config, "host_text", return_value="synthetic")):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -822,11 +825,11 @@ class OpenLeaseFallbackTest(SameFamilyFallbackTest):
 
     def test_each_failed_condition_blocks(self):
         import away_lease
-        with patch.object(away_lease, "live_lease", return_value=None):
+        with patch.object(away_lease, "covered_lease", return_value=None):
             ok, lines = self.evaluate()
             self.assertFalse(ok)
             self.assertIn("BLOCK same-family review: no live away lease", lines)
-        with patch.object(away_lease, "live_lease", side_effect=OSError):
+        with patch.object(away_lease, "covered_lease", side_effect=OSError):
             self.assertFalse(self.evaluate()[0])
         self.assertFalse(self.evaluate(family="codex")[0])  # not the author's family
         for second in ("", "report", "Reviewer: claude", self.LINE + "x", "x " + self.LINE,

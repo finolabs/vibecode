@@ -71,6 +71,7 @@ def cmd_purge(args):
     except (OSError, ValueError):
         pass
     print("purge: removed %d files" % removed)
+    print("purge: kept afk.json (the afk repository registry)")
     for line in incomplete:
         print(line)
 

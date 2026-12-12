@@ -50,7 +50,8 @@ INVENTORY = [
 EXTRA_APPROVALS = [
     ('Save the shown away-session settings?', REFS / "features" / "afk.md"),
     ('Save these away settings for this repository?', REFS / "afk-project.md"),
-    ('Let these afk overlay entries replace the named rules while an away lease is live?', REFS / "afk-project.md"),
+    ('Let these afk overlay entries replace the named rules while an away lease covers this repository?', REFS / "afk-project.md"),
+    ('Save this change to the away repository list?', REFS / "features" / "afk.md"),
     ('Let excerpts of your past decisions go to the judge or another AI provider when agents decide for you?',
      REFS / "afk-decisions.md"),
     ("Start with only the essential setup questions?", SKILL / "SKILL.md"),
