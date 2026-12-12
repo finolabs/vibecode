@@ -501,6 +501,24 @@ class StateBlockTest(SyntheticStateTest):
                 self.assertNotIn("Assignments:", state)
                 self.assertNotIn("gemini", state)
 
+    def test_confirmed_decision_matrix_supplies_roles_and_count(self):
+        from tests.decision_matrix_fixture import host
+
+        self.write("host.md", host(["claude: levels 1-5; roles code-review"]))
+        text = self.dr.read_data("host.md").decode()
+        import decision_matrix as dm
+        data = {"schema": 1, "consent": "2026-12-08",
+                "source": {"legacy_digest": dm.legacy_digest(text), "converted": "2026-12-08"},
+                "installs": {"claude": {"levels": [1, 5]}, "codex": {"levels": [1, 5]}},
+                "rows": {"review.code": {"1-5": [{"install": "codex", "model": "gpt-6.2-sol", "effort": "medium"}]}}}
+        for new_data, role, count in ((data, "codex", 2), (dict(data, schema=2), "claude", 1),
+                                      (dict(data, bogus=1), "claude", 1)):
+            with self.subTest(role=role, keys=tuple(new_data)):
+                self.write("decision-matrix.json", json.dumps(new_data))
+                result = self.state()
+                self.assertIn(f"Roles: code review {role};", result)
+                self.assertIn(f"Assignments: {count} agents set;", result)
+
     def test_role_reader_failure_prints_only_unknown_words(self):
         with mock.patch.dict(sys.modules, {"review_config": mock.Mock()}):
             self.assertIn(ROLES_UNKNOWN, self.state())

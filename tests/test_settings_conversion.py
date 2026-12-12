@@ -178,14 +178,19 @@ class Conversion(legacy.TemporaryRoot):
         return {name: legacy.outcome(new if converted else old) for name, old, new in views}
 
     @staticmethod
-    def semantic_answer(name, outcome):
+    def expected_converted_answer(name, outcome):
         kind, value = outcome
         if kind != "value":
             return outcome
-        if name in ("review settings", "routing review settings", "heavy limits", "load guard reading"):
-            return kind, value[0]  # provenance is asserted separately
-        if name == "project progress":
-            return kind, value is not None  # enabled() and collect() do not consume the "Project progress" entry
+        # The JSON reader reports provenance separately from the removed Markdown line numbers.
+        if name in ("review settings", "routing review settings", "heavy limits"):
+            return kind, (value[0], {})
+        if name == "load guard reading":
+            return kind, (value[0], None)
+        if name == "project progress" and value is not None:
+            return kind, {}  # The JSON schema stores only enabled.
+        if name == "matrix models":
+            return kind, [model for model in value if model != "Allowed models (confirmed by user)"]
         return outcome
 
     def test_every_convertible_fixture_keeps_its_answers(self):
@@ -235,8 +240,7 @@ class Conversion(legacy.TemporaryRoot):
                     answers = self.reader_answers(converted=True)
                     for view in before:
                         with self.subTest(view=view):
-                            self.assertEqual(self.semantic_answer(view, before[view]),
-                                             self.semantic_answer(view, answers[view]))
+                            self.assertEqual(answers[view], self.expected_converted_answer(view, before[view]))
                     with mock.patch.object(settings, "_TEST_JSON_PATH", True):
                         snap = settings.load(TODAY)
                     self.assert_matrix_views(raw.decode(), host.decode(), snap)
