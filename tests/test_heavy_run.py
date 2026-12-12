@@ -250,7 +250,7 @@ class HeavyRunTest(HeavyRunBase):
     def test_plain_unit_tests_can_start_at_load_limit_with_readable_fallback(self):
         # Plain unit tests the heavy list does not name are light (669ab335): their limit is the light load.
         self.classify = lambda argv: False
-        self.load, self.free, self.pressure = heavy.DEFAULTS['light_load'], 1.0, None
+        self.load, self.free, self.pressure = heavy.DEFAULTS['light_load'], 2.0, None
         with mock.patch.object(heavy.subprocess, 'Popen', side_effect=OSError) as start:
             code, _, _ = self.run_cli('run', '--wait-seconds', '0.1', '--',
                                       'python3', '-m', 'unittest', 'tests.test_one', 'tests.test_two')
@@ -262,8 +262,8 @@ class HeavyRunTest(HeavyRunBase):
         for free, pressure, swapped, reason in (
                 (None, None, 0, 'free memory is unreadable'),
                 (0.1, None, 0, 'memory minimum'),
-                (1.0, None, None, 'the swap-out count is unreadable'),
-                (1.0, 'critical', 0, 'memory pressure is critical')):
+                (2.0, None, None, 'the swap-out count is unreadable'),
+                (2.0, 'critical', 0, 'memory pressure is critical')):
             with self.subTest(reason=reason):
                 self.free, self.pressure, self.swapped = free, pressure, swapped
                 code, _, err = self.run_cli('run', '--wait-seconds', '0.06', '--',
@@ -2626,12 +2626,12 @@ class MemoryWatchTest(unittest.TestCase):
         watch = heavy.MemoryWatch(unit_test=True)
         self.pressure = None
         self.config['memory_gb'] = self.config['unit_test_memory_gb']
-        self.assertIn('acceptable for', watch.reason(self.config, 0, free=1.0))
+        self.assertIn('acceptable for', watch.reason(self.config, 0, free=2.0))
         self.assertIn('unreadable', watch.reason(self.config, 30, free=0.1))
-        self.assertIn('acceptable for 0', watch.reason(self.config, 60, free=1.0))
+        self.assertIn('acceptable for 0', watch.reason(self.config, 60, free=2.0))
         self.swapped = 400 * 2 ** 20
-        self.assertIn('swap-out', watch.reason(self.config, 120, free=1.0))
-        self.assertIsNone(watch.reason(self.config, 180, free=1.0))
+        self.assertIn('swap-out', watch.reason(self.config, 120, free=2.0))
+        self.assertIsNone(watch.reason(self.config, 180, free=2.0))
 
     def test_swap_out_above_the_limit_over_the_window_waits(self):
         self.at(0, swapped_mb=0)
