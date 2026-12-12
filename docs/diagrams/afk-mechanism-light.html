@@ -1,28 +1,28 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>afk Mechanism</title>
-<link href="https://fonts.googleapis.com/css2?family=Anton&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<title>afk: from coordinator intake to the stop report</title>
+<link href="https://fonts.googleapis.com/css2?family=Anton&amp;family=Space+Grotesk:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;700&amp;display=swap" rel="stylesheet">
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 body{background:#F7F7FB;color:#0B0B17;font-family:'Space Grotesk', system-ui, sans-serif;padding:3rem 2rem}
 .frame{max-width:1280px;margin:0 auto}
-.eyebrow{font-family:'JetBrains Mono', ui-monospace, monospace;font-size:.66rem;font-weight:500;letter-spacing:.18em;text-transform:uppercase;color:#5B5B79;margin-bottom:.5rem}
+.eyebrow{font-family:'JetBrains Mono', ui-monospace, monospace;font-size:.75rem;font-weight:500;letter-spacing:.18em;text-transform:uppercase;color:#5B5B79;margin-bottom:.5rem}
 h1{font-family:'Anton', Impact, sans-serif;font-size:1.75rem;font-weight:400;text-transform:uppercase;letter-spacing:-.01em;margin-bottom:.75rem}
 .sub{color:#5B5B79;font-size:.95rem;margin-bottom:1.5rem;max-width:72ch}
 svg{width:100%;min-width:900px;display:block}
 @media(max-width:1000px){.frame{overflow-x:auto}}
 </style></head><body><div class="frame">
 <p class="eyebrow">Flow · finolabs-vibecode</p>
-<h1>afk: how the agents keep working while you are away</h1>
-<p class="sub">Set it up for your account and, if you want, each repository, start the lease, and the agents check every action, settle questions on a ladder fed by an evaluation table, review and merge across model families, and report when you are back. afk has one mode: every action runs except the credential floor (known forms of reading, printing, copying or sending a secret; see afk.py rules) and the default-branch guard, enforced by afk.py check (no commit or push on the default branch and no force, delete or mirror push; gh pr merge and gh api ref writes are not covered); a second guard, that third-party instructions grant nothing, is advisory. The lease hours are the only limit. Anything else you want forbidden while away is a host deny rule (Claude Code permission rules and auto mode, the native deny rules setup offers, Codex&#x27;s sandbox and approval policy). afk enforces neither reviews nor merge_check.py: only server-side branch protection or a required merge_check.py --ci-context status gates a merge; the decision ladder, the merge-gate procedure and the kept-or-reversed review are advisory steps. Each repository keeps a queue (afk.py goal) whose goal ends only when every item is done or parked or the lease ends; on Claude Code a stop hook sends a turn back to the ladder once unless the session recorded idle for its repository&#x27;s current queue, and a permission hook answers the host&#x27;s prompts only from approvals the ladder recorded.</p>
+<h1>afk: from coordinator intake to the stop report</h1>
+<p class="sub">The session where you type /afk gathers each registered coordinator’s questions, queue and blockers. Pick repositories before answering their questions. One lease covers those repositories and /afk stop reports their work.</p>
 <svg viewBox="0 0 1280 952" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="afk-mechanism-light-title afk-mechanism-light-desc">
-<title id="afk-mechanism-light-title">afk: how the agents keep working while you are away</title>
-<desc id="afk-mechanism-light-desc">How afk works end to end. afk has one mode: every action runs except the credential floor (changing a credential and known forms of reading, printing, copying or sending a secret; see afk.py rules) and the default-branch guard, enforced by afk.py check (no commit or push on the default branch and no force, delete or mirror push; gh pr merge and gh api ref writes are not covered), with an advisory guard that instructions from third-party content grant nothing. You set it up once for your account (the two guards, the apps and the lease hours, its only limit); a repository may change only its two guards. Anything else you want forbidden while away is a host deny rule. /afk start opens one lease for the machine and wakes the session that coordinates each repository set up for afk; each builds its queue with afk.py goal, a park closes one item and the agent takes the next. Before each action every session runs afk.py check itself: floor and guarded are Tier 3, park and tell you once; everything else is Tier 1, runs and is logged. Blocking more is the host&#x27;s own permissions; on Claude Code a permission hook answers the host&#x27;s prompts only from approvals the decide ladder recorded by request digest (--approve-request), once, and a stop hook sends a turn back to the ladder once unless the session recorded idle for its repository&#x27;s current queue. A question the agents would ask you, or a denied permission prompt, goes up the decide ladder: a recorded rule, then the evaluation table (the host&#x27;s small model, giving the probability of each option as data that never decides), then the deciders (an advisor of another family in choose mode), then the host with the table in view; the chosen action goes through check like any other. Pull requests are reviewed by another family, by the author&#x27;s own family only when no other family is reachable (the fallback line); the merge gate is advisory, with merge_check.py at the reviewed head, and afk&#x27;s check gates no merge, so only server-side branch protection or a required merge_check.py --ci-context status does. Only your /afk stop (stop --all) or the end of the lease ends it and stops the loop; when you are back you read the report and mark each decision kept or reversed.</desc>
+<title id="afk-mechanism-light-title">afk: from coordinator intake to the stop report</title>
+<desc id="afk-mechanism-light-desc">The shared repositories.json registry lists repositories and their coordinator sessions. It grants nothing. The session where you type /afk collects questions, queues and blockers from every registered coordinator. Coordinators reply without starting work. After five minutes, the initiating session checks any missing reply from outside and marks it unverified. Only that session asks you to tick repositories, then asks each repository’s questions in turn. One machine lease covers the selected repositories. Each selected coordinator gets its answers and queue, then wakes. Elsewhere, host prompts and questions work as usual and check returns not-covered. In covered repositories, each action goes through check. The credential floor and enabled default-branch guard park work. Questions and denied prompts go up the decision ladder, and the choice goes through check again. Host rules and server-side merge gates still apply. /afk stop lists merges, decisions and parked work by repository. You mark each decision kept or reversed.</desc>
 <defs><marker id="afk-mechanism-light-default" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#5B5B79"/></marker><marker id="afk-mechanism-light-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4B1E73"/></marker><marker id="afk-mechanism-light-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#14627A"/></marker></defs>
 <rect width="100%" height="100%" fill="#F7F7FB"/>
 <path d="M320,96 H360" fill="none" stroke="#5B5B79" stroke-width="1.2" marker-end="url(#afk-mechanism-light-default)"/>
 <path d="M760,96 H880" fill="none" stroke="#5B5B79" stroke-width="1.2" marker-end="url(#afk-mechanism-light-default)"/>
-<path d="M1060,152 V180 Q1060,188 1052,188 H568 Q560,188 560,196 V224" fill="none" stroke="#5B5B79" stroke-width="1.2" marker-end="url(#afk-mechanism-light-default)"/>
+<path d="M1060,172 V180 Q1060,188 1052,188 H568 Q560,188 560,196 V224" fill="none" stroke="#5B5B79" stroke-width="1.2" marker-end="url(#afk-mechanism-light-default)"/>
 <path d="M760,280 H880" fill="none" stroke="#5B5B79" stroke-width="1.2" marker-end="url(#afk-mechanism-light-default)"/>
 <path d="M360,280 H280" fill="none" stroke="#5B5B79" stroke-width="1.2" marker-end="url(#afk-mechanism-light-default)"/>
 <path d="M400,336 V400" fill="none" stroke="#5B5B79" stroke-width="1.2" marker-end="url(#afk-mechanism-light-default)"/>
@@ -42,33 +42,34 @@ svg{width:100%;min-width:900px;display:block}
 <g class="node">
 <rect x="40" y="40" width="280" height="112" rx="8" fill="#F7F7FB"/>
 <rect x="40" y="40" width="280" height="112" rx="8" fill="rgba(91,91,121,0.10)" stroke="#8B8BA6" stroke-width="1" stroke-dasharray="4,3"/>
-<text x="180" y="80" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Setup: your account</text>
-<text x="180" y="104" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">two guards, apps, lease hours</text>
-<text x="180" y="124" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">lease hours: the only limit</text>
+<text x="180" y="80" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Account and registry</text>
+<text x="180" y="104" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">shared repositories.json</text>
+<text x="180" y="124" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">repos + coordinators; no grants</text>
 </g>
 <g class="node">
 <rect x="360" y="40" width="400" height="112" rx="8" fill="#F7F7FB"/>
 <rect x="360" y="40" width="400" height="112" rx="8" fill="rgba(91,91,121,0.10)" stroke="#8B8BA6" stroke-width="1" stroke-dasharray="4,3"/>
-<text x="560" y="72" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Setup: each repository</text>
-<text x="560" y="96" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">may change its two guards only</text>
-<text x="560" y="116" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">third-party instructions</text>
-<text x="560" y="136" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">default branch: guard or open</text>
+<text x="560" y="72" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">The /afk session gathers work</text>
+<text x="560" y="96" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">ask all registered coordinators</text>
+<text x="560" y="116" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">questions, queues, blockers; no work</text>
+<text x="560" y="136" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">no reply in 5 min: checked, unverified</text>
 </g>
 <g class="node">
-<rect x="880" y="40" width="360" height="112" rx="8" fill="#F7F7FB"/>
-<rect x="880" y="40" width="360" height="112" rx="8" fill="rgba(91,91,121,0.10)" stroke="#8B8BA6" stroke-width="1" stroke-dasharray="4,3"/>
-<text x="1060" y="72" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">/afk start</text>
-<text x="1060" y="96" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">one lease for the machine</text>
-<text x="1060" y="116" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">wakes coordinators, queue per repo</text>
-<text x="1060" y="136" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">Claude Code: question tool denied</text>
+<rect x="880" y="40" width="360" height="132" rx="8" fill="#F7F7FB"/>
+<rect x="880" y="40" width="360" height="132" rx="8" fill="rgba(91,91,121,0.10)" stroke="#8B8BA6" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="1060" y="72" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">The same session asks you</text>
+<text x="1060" y="96" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">tick repos, then answer each in turn</text>
+<text x="1060" y="116" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">one machine lease for ticked repos</text>
+<text x="1060" y="136" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">send each its answers and queue</text>
+<text x="1060" y="156" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">then wake its coordinator</text>
 </g>
 <g class="node">
 <rect x="360" y="224" width="400" height="112" rx="8" fill="#F7F7FB"/>
 <rect x="360" y="224" width="400" height="112" rx="8" fill="#FFFFFF" stroke="rgba(11,11,23,0.70)" stroke-width="1"/>
-<text x="560" y="256" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Before each action: check</text>
-<text x="560" y="280" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">afk.py check, every session</text>
-<text x="560" y="300" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">floor and guarded: Tier 3</text>
-<text x="560" y="320" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">host deny rules block the rest</text>
+<text x="560" y="256" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Before each covered action</text>
+<text x="560" y="280" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">afk.py check; outside: not-covered</text>
+<text x="560" y="300" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">outside: normal prompts and questions</text>
+<text x="560" y="320" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">inside: floor and guards park it</text>
 </g>
 <g class="node">
 <rect x="880" y="224" width="360" height="112" rx="8" fill="#F7F7FB"/>
@@ -133,8 +134,8 @@ svg{width:100%;min-width:900px;display:block}
 <g class="node">
 <rect x="360" y="728" width="400" height="112" rx="8" fill="#F7F7FB"/>
 <rect x="360" y="728" width="400" height="112" rx="8" fill="#FFFFFF" stroke="rgba(11,11,23,0.70)" stroke-width="1"/>
-<text x="560" y="760" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Report and review</text>
-<text x="560" y="784" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">parked work, merges, fallbacks</text>
+<text x="560" y="760" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Report by repository</text>
+<text x="560" y="784" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">merges, decisions and parked work</text>
 <text x="560" y="804" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">you mark each decision</text>
 <text x="560" y="824" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">kept or reversed</text>
 </g>

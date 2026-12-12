@@ -1,12 +1,12 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Delegation Sequence</title>
-<link href="https://fonts.googleapis.com/css2?family=Anton&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Anton&amp;family=Space+Grotesk:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;700&amp;display=swap" rel="stylesheet">
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 body{background:#050510;color:#FFFFFF;font-family:'Space Grotesk', system-ui, sans-serif;padding:3rem 2rem}
 .frame{max-width:1280px;margin:0 auto}
-.eyebrow{font-family:'JetBrains Mono', ui-monospace, monospace;font-size:.66rem;font-weight:500;letter-spacing:.18em;text-transform:uppercase;color:#8B8BA6;margin-bottom:.5rem}
+.eyebrow{font-family:'JetBrains Mono', ui-monospace, monospace;font-size:.75rem;font-weight:500;letter-spacing:.18em;text-transform:uppercase;color:#8B8BA6;margin-bottom:.5rem}
 h1{font-family:'Anton', Impact, sans-serif;font-size:1.75rem;font-weight:400;text-transform:uppercase;letter-spacing:-.01em;margin-bottom:.75rem}
 .sub{color:#BCBCD0;font-size:.95rem;margin-bottom:1.5rem;max-width:72ch}
 svg{width:100%;min-width:900px;display:block}
@@ -14,131 +14,139 @@ svg{width:100%;min-width:900px;display:block}
 </style></head><body><div class="frame">
 <p class="eyebrow">Sequence · finolabs-vibecode</p>
 <h1>One delegated task, dispatch to merge</h1>
-<p class="sub">The ledger records the run and prints its name; the coordinator verifies and accepts; reviewers, of another family when one is available, post markers that merge_check.py reads for the current head; after the merge ledger.py removes its merged, clean worktree.</p>
-<svg viewBox="0 0 1280 1060" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="delegation-sequence-dark-title delegation-sequence-dark-desc">
+<p class="sub">The coordinator opens one draft pull request per unit, verifies and accepts each run, and gets the required reviews. The merge check can carry eligible approvals and reads ready-point evidence. After merge, the coordinator follows tidy cleanup.</p>
+<svg viewBox="0 0 1280 1136" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="delegation-sequence-dark-title delegation-sequence-dark-desc">
 <title id="delegation-sequence-dark-title">One delegated task, dispatch to merge</title>
-<desc id="delegation-sequence-dark-desc">Example for a code change, across six lanes: coordinator (delegate), dispatch ledger (ledger.py), implementer, code reviewer (reviewer), security reviewer (security-reviewer) and the pull request. The coordinator grades, routes with route_pick.py and briefs; ledger.py start returns the id and prints the run label on stderr, which goes into the host's name field; the implementer runs in the background in a worktree of its own branch, while the main checkout stays on the default branch, and reports; its own test run (checks.py or verify_claim.py) writes the receipt. The coordinator runs log_scan.py and reads that test output and receipt without running the tests again, sends the task back to the implementer when there is no passing receipt for the current head, then ledger.py finish, which by default refuses an accepted outcome without a passing receipt at the head (an --accept-unverified acceptance is logged). The coordinator opens the pull request, review_route.py picks a reviewer family other than the author's when one is available (otherwise the same family, and a security trigger then needs the user's decision or the same-family fallback recorded in setup), each reviewer posts its marker with post_review.py, a REWORK verdict sends the work back for a new head, and when merge_check.py passes the merge is pinned to the reviewed head with the owner's go; after the merge ledger.py (from finish or the merge notice) removes in the background the merged, clean worktree and branch the run was given, and the worktree sweep lists the rest.</desc>
+<desc id="delegation-sequence-dark-desc">Example for a code change, across six lanes: coordinator (delegate), dispatch ledger (ledger.py), implementer, code reviewer (reviewer), security reviewer (security-reviewer) and the pull request. The coordinator grades, routes with route_pick.py and briefs. The unit’s tasks share one draft pull request. The ledger.py start command returns the id and prints the run label on stderr, which goes into the host's name field; the implementer runs in the background in a worktree of its own branch, while the main checkout stays on the default branch, and reports; its own test run (checks.py or verify_claim.py) writes the receipt. The coordinator runs log_scan.py and reads that test output and receipt without running the tests again, sends the task back to the implementer when there is no passing receipt for the current head, then ledger.py finish, which by default refuses an accepted outcome without a passing receipt at the head (an --accept-unverified acceptance is logged). The coordinator marks the unit’s pull request ready once its tasks land. The review_route.py script picks a reviewer family other than the author's when one is available (otherwise the same family, and a security trigger then needs the user's decision or the same-family fallback recorded in setup). Reviewers use post_review.py to post the required kinds and rule on blockers after rework, reviewing a delta in qualifying later rounds. Deferred tests supply a batch or eligible approved check receipt at the ready point. The merge check counts each required approval at the head or carried over an eligible unchanged base merge. When the check passes, the merge is pinned to the checked head with the owner's go. After the merge the coordinator follows tidy. The ledger.py cleaner removes eligible worktrees, and the coordinator archives eligible idle sessions it started and reports what stayed and why.</desc>
 <defs>
 <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#BCBCD0"/></marker>
 <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#E5D2F4"/></marker>
 </defs>
 <rect width="100%" height="100%" fill="#050510"/>
-<path d="M140,104 L140,928" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="1" stroke-dasharray="2,4"/>
-<path d="M340,104 L340,928" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="1" stroke-dasharray="2,4"/>
-<path d="M540,104 L540,928" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="1" stroke-dasharray="2,4"/>
-<path d="M740,104 L740,928" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="1" stroke-dasharray="2,4"/>
-<path d="M940,104 L940,928" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="1" stroke-dasharray="2,4"/>
-<path d="M1140,104 L1140,928" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="1" stroke-dasharray="2,4"/>
-<rect x="52" y="40" width="176" height="64" rx="8" fill="#050510"/>
-<rect x="52" y="40" width="176" height="64" rx="8" fill="rgba(151,80,196,0.18)" stroke="#E5D2F4" stroke-width="1.2"/>
-<rect x="60" y="46" width="38" height="12" rx="2" fill="none" stroke="#E5D2F4" stroke-opacity="0.5" stroke-width="0.8"/>
-<text x="79" y="55" fill="#E5D2F4" font-size="8" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">COORD</text>
-<text x="140" y="72" fill="#FFFFFF" font-size="13" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Coordinator</text>
-<text x="140" y="86" fill="#BCBCD0" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">delegate</text>
-<text x="140" y="98" fill="#BCBCD0" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">grades, routes, accepts</text>
-<rect x="252" y="40" width="176" height="64" rx="8" fill="#050510"/>
-<rect x="252" y="40" width="176" height="64" rx="8" fill="rgba(127,226,206,0.14)" stroke="#BFF0E3" stroke-width="1" stroke-opacity="0.75"/>
-<rect x="260" y="46" width="32" height="12" rx="2" fill="none" stroke="#BFF0E3" stroke-opacity="0.5" stroke-width="0.8"/>
-<text x="276" y="55" fill="#BFF0E3" font-size="8" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">FILE</text>
-<text x="340" y="72" fill="#FFFFFF" font-size="13" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Dispatch ledger</text>
-<text x="340" y="86" fill="#BCBCD0" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">ledger.py</text>
-<text x="340" y="98" fill="#BCBCD0" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">start · finish · summary</text>
-<rect x="452" y="40" width="176" height="64" rx="8" fill="#050510"/>
-<rect x="452" y="40" width="176" height="64" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
-<text x="540" y="72" fill="#FFFFFF" font-size="13" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Implementer</text>
-<text x="540" y="86" fill="#BCBCD0" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">background run</text>
-<text x="540" y="98" fill="#BCBCD0" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">own worktree, not main checkout</text>
-<rect x="652" y="40" width="176" height="64" rx="8" fill="#050510"/>
-<rect x="652" y="40" width="176" height="64" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
-<rect x="660" y="46" width="38" height="12" rx="2" fill="none" stroke="#BCBCD0" stroke-opacity="0.5" stroke-width="0.8"/>
-<text x="679" y="55" fill="#BCBCD0" font-size="8" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">AGENT</text>
-<text x="740" y="72" fill="#FFFFFF" font-size="13" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Code reviewer</text>
-<text x="740" y="86" fill="#BCBCD0" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">reviewer</text>
-<text x="740" y="98" fill="#BCBCD0" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">another family</text>
-<rect x="852" y="40" width="176" height="64" rx="8" fill="#050510"/>
-<rect x="852" y="40" width="176" height="64" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
-<rect x="860" y="46" width="38" height="12" rx="2" fill="none" stroke="#BCBCD0" stroke-opacity="0.5" stroke-width="0.8"/>
-<text x="879" y="55" fill="#BCBCD0" font-size="8" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">AGENT</text>
-<text x="940" y="72" fill="#FFFFFF" font-size="13" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Security reviewer</text>
-<text x="940" y="86" fill="#BCBCD0" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">security-reviewer</text>
-<text x="940" y="98" fill="#BCBCD0" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">another family</text>
-<rect x="1052" y="40" width="176" height="64" rx="8" fill="#050510"/>
-<rect x="1052" y="40" width="176" height="64" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
-<text x="1140" y="72" fill="#FFFFFF" font-size="13" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Pull request</text>
-<text x="1140" y="86" fill="#BCBCD0" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">review comments</text>
-<text x="1140" y="98" fill="#BCBCD0" font-size="8.5" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">marker on the first line</text>
+<path d="M140,124 L140,1004" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="1" stroke-dasharray="2,4"/>
+<path d="M340,124 L340,1004" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="1" stroke-dasharray="2,4"/>
+<path d="M540,124 L540,1004" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="1" stroke-dasharray="2,4"/>
+<path d="M740,124 L740,1004" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="1" stroke-dasharray="2,4"/>
+<path d="M940,124 L940,1004" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="1" stroke-dasharray="2,4"/>
+<path d="M1140,124 L1140,1004" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="1" stroke-dasharray="2,4"/>
+<rect x="52" y="40" width="176" height="84" rx="8" fill="#050510"/>
+<rect x="52" y="40" width="176" height="84" rx="8" fill="rgba(151,80,196,0.18)" stroke="#E5D2F4" stroke-width="1.2"/>
+<rect x="60" y="44" width="66" height="18" rx="2" fill="none" stroke="#E5D2F4" stroke-opacity="0.5" stroke-width="0.8"/>
+<text x="93" y="58" fill="#E5D2F4" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">COORD</text>
+<text x="140" y="77" fill="#FFFFFF" font-size="13" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Coordinator</text>
+<text x="140" y="95" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">delegate</text>
+<text x="140" y="111" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">grade, route, accept</text>
+<rect x="252" y="40" width="176" height="84" rx="8" fill="#050510"/>
+<rect x="252" y="40" width="176" height="84" rx="8" fill="rgba(127,226,206,0.14)" stroke="#BFF0E3" stroke-width="1" stroke-opacity="0.75"/>
+<rect x="260" y="44" width="58" height="18" rx="2" fill="none" stroke="#BFF0E3" stroke-opacity="0.5" stroke-width="0.8"/>
+<text x="289" y="58" fill="#BFF0E3" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">FILE</text>
+<text x="340" y="77" fill="#FFFFFF" font-size="13" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Dispatch ledger</text>
+<text x="340" y="95" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">ledger.py</text>
+<text x="340" y="111" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">start, finish, report</text>
+<rect x="452" y="40" width="176" height="84" rx="8" fill="#050510"/>
+<rect x="452" y="40" width="176" height="84" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
+<text x="540" y="77" fill="#FFFFFF" font-size="13" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Implementer</text>
+<text x="540" y="95" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">background run</text>
+<text x="540" y="111" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">own worktree</text>
+<rect x="652" y="40" width="176" height="84" rx="8" fill="#050510"/>
+<rect x="652" y="40" width="176" height="84" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
+<rect x="660" y="44" width="66" height="18" rx="2" fill="none" stroke="#BCBCD0" stroke-opacity="0.5" stroke-width="0.8"/>
+<text x="693" y="58" fill="#BCBCD0" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">AGENT</text>
+<text x="740" y="77" fill="#FFFFFF" font-size="13" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Code reviewer</text>
+<text x="740" y="95" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">reviewer</text>
+<text x="740" y="111" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">another family</text>
+<rect x="852" y="40" width="176" height="84" rx="8" fill="#050510"/>
+<rect x="852" y="40" width="176" height="84" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
+<rect x="860" y="44" width="66" height="18" rx="2" fill="none" stroke="#BCBCD0" stroke-opacity="0.5" stroke-width="0.8"/>
+<text x="893" y="58" fill="#BCBCD0" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">AGENT</text>
+<text x="940" y="77" fill="#FFFFFF" font-size="13" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Security reviewer</text>
+<text x="940" y="95" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">security-reviewer</text>
+<text x="940" y="111" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">another family</text>
+<rect x="1052" y="40" width="176" height="84" rx="8" fill="#050510"/>
+<rect x="1052" y="40" width="176" height="84" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
+<text x="1140" y="77" fill="#FFFFFF" font-size="13" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Pull request</text>
+<text x="1140" y="95" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">review comments</text>
+<text x="1140" y="111" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">marker on first line</text>
 <line x1="40" y1="128" x2="1240" y2="128" stroke="rgba(255,255,255,0.12)" stroke-width="0.8"/>
-<rect x="1178.4" y="132" width="61.6" height="12" fill="#050510"/>
-<text x="1236" y="141" fill="#8B8BA6" font-size="8" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.18em" text-anchor="end">DISPATCH</text>
+<rect x="1141" y="129" width="99" height="16" fill="#050510"/>
+<text x="1228" y="141" fill="#8B8BA6" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.18em" text-anchor="end">DISPATCH</text>
 <path d="M140,152 L162,152 L162,166 L146,166" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="168" y="153" width="227.4" height="12" fill="#050510"/>
-<text x="172" y="162" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">1 grade · route_pick.py · brief (handoff)</text>
-<path d="M140,198 L334,198" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="135.9" y="182" width="208.2" height="12" fill="#050510"/>
-<text x="240" y="191" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">2 ledger.py start --task &lt;scope activity&gt;</text>
-<path d="M340,238 L146,238" fill="none" stroke="#BCBCD0" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
-<rect x="128.7" y="222" width="222.6" height="12" fill="#050510"/>
-<text x="240" y="231" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">3 id, then label: &lt;runner&gt;: &lt;project&gt; &lt;task&gt;</text>
-<path d="M140,278 L534,278" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="195.1" y="262" width="289.8" height="12" fill="#050510"/>
-<text x="340" y="271" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">4 background run, label in the name field, --dispatch-id</text>
-<path d="M540,318 L146,318" fill="none" stroke="#BCBCD0" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
-<rect x="271.9" y="302" width="136.2" height="12" fill="#050510"/>
-<text x="340" y="311" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">5 report, diff and run log</text>
-<line x1="40" y1="336" x2="1240" y2="336" stroke="rgba(255,255,255,0.12)" stroke-width="0.8"/>
-<rect x="1122.6" y="340" width="117.4" height="12" fill="#050510"/>
-<text x="1236" y="349" fill="#8B8BA6" font-size="8" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.18em" text-anchor="end">VERIFY AND ACCEPT</text>
-<path d="M140,360 L162,360 L162,374 L146,374" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="168" y="361" width="160.2" height="12" fill="#050510"/>
-<text x="172" y="370" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">6 log_scan.py scan + show &lt;log&gt;</text>
+<rect x="174" y="150" width="320" height="16" fill="#050510"/>
+<text x="186" y="162" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">1 grade · route_pick.py · brief (handoff)</text>
+<path d="M140,190 L1134,190" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="460" y="168" width="360" height="18" fill="#050510"/>
+<text x="640" y="182" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">One draft PR per unit · tasks share it</text>
+<path d="M140,238 L334,238" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="80" y="219" width="320" height="16" fill="#050510"/>
+<text x="240" y="231" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">2 ledger.py start --task &lt;scope activity&gt;</text>
+<path d="M340,278 L146,278" fill="none" stroke="#BCBCD0" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+<rect x="69.5" y="259" width="341" height="16" fill="#050510"/>
+<text x="240" y="271" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">3 id, then label: &lt;runner&gt;: &lt;project&gt; &lt;task&gt;</text>
+<path d="M140,318 L534,318" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="126" y="299" width="428" height="16" fill="#050510"/>
+<text x="340" y="311" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">4 background run, label in the name field, --dispatch-id</text>
+<path d="M540,358 L146,358" fill="none" stroke="#BCBCD0" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+<rect x="234" y="339" width="212" height="16" fill="#050510"/>
+<text x="340" y="351" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">5 report, diff and run log</text>
+<line x1="40" y1="376" x2="1240" y2="376" stroke="rgba(255,255,255,0.12)" stroke-width="0.8"/>
+<rect x="1056" y="377" width="184" height="16" fill="#050510"/>
+<text x="1228" y="389" fill="#8B8BA6" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.18em" text-anchor="end">VERIFY AND ACCEPT</text>
 <path d="M140,400 L162,400 L162,414 L146,414" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="168" y="401" width="261" height="12" fill="#050510"/>
-<text x="172" y="410" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">7 accept worker&#x27;s receipt, else back to implementer</text>
-<path d="M140,446 L334,446" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="145.5" y="430" width="189" height="12" fill="#050510"/>
-<text x="240" y="439" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">8 ledger.py finish --outcome accepted</text>
-<path d="M340,486 L146,486" fill="none" stroke="#E5D2F4" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow-accent)"/>
-<rect x="138.3" y="470" width="203.4" height="12" fill="#050510"/>
-<text x="240" y="479" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">no passing receipt at the head → refused</text>
-<line x1="40" y1="504" x2="1240" y2="504" stroke="rgba(255,255,255,0.12)" stroke-width="0.8"/>
-<rect x="1190.8" y="508" width="49.2" height="12" fill="#050510"/>
-<text x="1236" y="517" fill="#8B8BA6" font-size="8" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.18em" text-anchor="end">REVIEW</text>
-<path d="M140,534 L1134,534" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="538.3" y="518" width="203.4" height="12" fill="#050510"/>
-<text x="640" y="527" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">9 push the branch, open the pull request</text>
-<path d="M140,568 L162,568 L162,582 L146,582" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="168" y="569" width="241.8" height="12" fill="#050510"/>
-<text x="172" y="578" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">10 review_route.py: another family when one is available</text>
-<path d="M140,614 L734,614" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="340.7" y="598" width="198.6" height="12" fill="#050510"/>
-<text x="440" y="607" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">11 packet (base, head, criteria, tests)</text>
-<path d="M740,654 L1134,654" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="847.9" y="638" width="184.2" height="12" fill="#050510"/>
-<text x="940" y="647" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">12 post_review.py: kind=code verdict</text>
-<path d="M140,694 L934,694" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="443.1" y="678" width="193.8" height="12" fill="#050510"/>
-<text x="540" y="687" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">13 packet, security coverage requested</text>
-<path d="M940,734 L1134,734" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="938.3" y="718" width="203.4" height="12" fill="#050510"/>
-<text x="1040" y="727" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">14 post_review.py: kind=security verdict</text>
-<path d="M1140,774 L146,774" fill="none" stroke="#E5D2F4" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow-accent)"/>
-<rect x="521.5" y="758" width="237" height="12" fill="#050510"/>
-<text x="640" y="767" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">REWORK: fix, new head, both review the new head</text>
-<line x1="40" y1="792" x2="1240" y2="792" stroke="rgba(255,255,255,0.12)" stroke-width="0.8"/>
-<rect x="1197" y="796" width="43" height="12" fill="#050510"/>
-<text x="1236" y="805" fill="#8B8BA6" font-size="8" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.18em" text-anchor="end">MERGE</text>
-<path d="M140,822 L1134,822" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="497.5" y="806" width="285" height="12" fill="#050510"/>
-<text x="640" y="815" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">15 merge_check.py &lt;number&gt;: exit 0, markers name the head</text>
+<rect x="174" y="398" width="248" height="16" fill="#050510"/>
+<text x="186" y="410" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">6 log_scan.py scan + show &lt;log&gt;</text>
+<path d="M140,440 L162,440 L162,454 L146,454" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="174" y="436" width="514" height="18" fill="#050510"/>
+<text x="186" y="450" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">7 check worker proof for the head. Missing required proof goes back.</text>
+<path d="M140,486 L334,486" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="94.5" y="465" width="291" height="18" fill="#050510"/>
+<text x="240" y="479" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">8 ledger.py finish --outcome accepted</text>
+<path d="M340,526 L146,526" fill="none" stroke="#E5D2F4" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow-accent)"/>
+<rect x="87.5" y="505" width="305" height="18" fill="#050510"/>
+<text x="240" y="519" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">required head receipt missing → refused</text>
+<line x1="40" y1="544" x2="1240" y2="544" stroke="rgba(255,255,255,0.12)" stroke-width="0.8"/>
+<rect x="1159" y="545" width="81" height="16" fill="#050510"/>
+<text x="1228" y="557" fill="#8B8BA6" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.18em" text-anchor="end">REVIEW</text>
+<path d="M140,574 L1134,574" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="401" y="552" width="478" height="18" fill="#050510"/>
+<text x="640" y="566" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">9 mark unit PR ready · batch or approved checks receipt</text>
+<path d="M140,608 L162,608 L162,622 L146,622" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="174" y="606" width="428" height="16" fill="#050510"/>
+<text x="186" y="618" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">10 review_route.py: another family when one is available</text>
+<path d="M140,654 L734,654" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="287.5" y="635" width="305" height="16" fill="#050510"/>
+<text x="440" y="647" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">11 packet (base, head, criteria, tests)</text>
+<path d="M740,694 L1134,694" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="852" y="656" width="176" height="34" fill="#050510"/>
+<text x="940" y="670" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">12 post_review.py:</text>
+<text x="940" y="686" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">post required kind(s)</text>
+<path d="M140,734 L934,734" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="391" y="715" width="298" height="16" fill="#050510"/>
+<text x="540" y="727" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">13 packet, security coverage requested</text>
+<path d="M940,774 L1134,774" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="952" y="736" width="176" height="34" fill="#050510"/>
+<text x="1040" y="750" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">14 post_review.py:</text>
+<text x="1040" y="766" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">post required kind(s)</text>
+<path d="M1140,814 L146,814" fill="none" stroke="#E5D2F4" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow-accent)"/>
+<rect x="426" y="776" width="428" height="34" fill="#050510"/>
+<text x="640" y="790" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">REWORK: required kinds rule on blockers at the new head.</text>
+<text x="640" y="806" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">Use a delta in qualifying later rounds.</text>
+<line x1="40" y1="832" x2="1240" y2="832" stroke="rgba(255,255,255,0.12)" stroke-width="0.8"/>
+<rect x="1169" y="833" width="71" height="16" fill="#050510"/>
+<text x="1228" y="845" fill="#8B8BA6" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.18em" text-anchor="end">MERGE</text>
 <path d="M140,862 L1134,862" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="507.1" y="846" width="265.8" height="12" fill="#050510"/>
-<text x="640" y="855" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">16 merge pinned to the reviewed head SHA (owner's go)</text>
-<path d="M140,896 L162,896 L162,910 L146,910" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
-<rect x="168" y="897" width="290" height="12" fill="#050510"/>
-<text x="172" y="906" fill="#8B8BA6" font-size="8" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">17 ledger.py removes the merged, clean worktree and branch</text>
-<rect x="40" y="948" width="1200" height="88" rx="8" fill="none" stroke="rgba(255,255,255,0.55)" stroke-opacity="0.5" stroke-width="1" stroke-dasharray="4,3"/>
-<text x="60" y="970" fill="#8B8BA6" font-size="8" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.18em">WHAT ENFORCES WHAT</text>
-<text x="60" y="990" fill="#FFFFFF" font-size="12" font-family="'Space Grotesk', system-ui, sans-serif">Scripts: by default ledger.py refuses an accepted finish without a passing receipt for the current head (--accept-unverified is logged);</text>
-<text x="60" y="1008" fill="#FFFFFF" font-size="12" font-family="'Space Grotesk', system-ui, sans-serif">merge_check.py requires an APPROVE marker at the current head for each review kind the changed files need.</text>
-<text x="60" y="1026" fill="#BCBCD0" font-size="9" font-family="'JetBrains Mono', ui-monospace, monospace">Advisory (agent judgment): grade, route, brief, copying the label into the host's name field, the verdict. Merges: owner's go, or auto-merge when on.</text>
+<rect x="361.5" y="840" width="557" height="18" fill="#050510"/>
+<text x="640" y="854" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">15 merge_check.py: approval at head or eligible unchanged-base-merge carry</text>
+<path d="M140,902 L1134,902" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="440.5" y="880" width="399" height="18" fill="#050510"/>
+<text x="640" y="894" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">16 merge pinned to the checked head SHA (owner's go)</text>
+<path d="M140,936 L162,936 L162,950 L146,950" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="174" y="934" width="448" height="52" fill="#050510"/>
+<text x="186" y="946" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">17 tidy cleanup: ledger.py removes eligible worktrees</text>
+<text x="186" y="962" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">Coordinator archives eligible sessions it started</text>
+<text x="186" y="978" fill="#8B8BA6" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">Coordinator reports what stayed and why</text>
+<rect x="40" y="1024" width="1200" height="88" rx="8" fill="none" stroke="rgba(255,255,255,0.55)" stroke-opacity="0.5" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="60" y="1046" fill="#8B8BA6" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.18em">WHAT ENFORCES WHAT</text>
+<text x="60" y="1066" fill="#FFFFFF" font-size="12" font-family="'Space Grotesk', system-ui, sans-serif">Scripts: by default ledger.py refuses an accepted finish without a passing receipt for the current head (--accept-unverified is logged);</text>
+<text x="60" y="1084" fill="#FFFFFF" font-size="12" font-family="'Space Grotesk', system-ui, sans-serif">merge_check.py counts each required approval at the head or carried across an eligible unchanged base merge.</text>
+<text x="60" y="1102" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace">Advisory: grade, route, brief, copy the run label and decide the verdict. Merge with owner approval or auto-merge.</text>
 </svg></div></body></html>
