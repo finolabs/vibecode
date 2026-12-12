@@ -49,7 +49,7 @@ Done when the depth and its reason are in the receipt, the command above has run
 ## 4. Work, then gate
 
 These hold on every path:
-- A spec or plan asks the user the decisions the user can settle and records the answers as settled decisions with the date; only what the user cannot settle yet stays open, as [references/decisions.md](references/decisions.md) says (advisory).
+- A spec or plan asks the user the decisions the user can settle and records the answers as settled decisions with the date; only what the user cannot settle yet stays open, as [references/decisions.md](references/decisions.md) says. Enforcer: agent judgment, advisory.
 - A behavior change starts from a genuine red: a test or reproducer that fails for the reason the change addresses. The change is the smallest that turns it green (see "Proportion").
 - Invoke `verify` before you report work as done, fixed or passing, and before you accept a delegated run: run per criterion; it needs its receipt (enforcer: `ledger.py finish`). Advisory.
 - Every pull request needs a posted review of each kind its content needs before merge (`review-gate` "Pull requests" rule 7: code and security for code, docs alone for docs-only, UI beside them); `security-review-gate` runs in full when its triggers hit.
